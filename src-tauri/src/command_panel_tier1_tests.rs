@@ -74,12 +74,20 @@ fn burst_only_updates_memory_and_yields_one_persist_of_last_size_after_quiet() {
     let mut d = SizeDebouncer::new(QUIET, Some((800, 600)));
     for i in 0..200u32 {
         d.record((801 + i, 601 + i), t0 + ms(u64::from(i) * 5));
-        assert_eq!(d.poll(t0 + ms(u64::from(i) * 5)), None, "no persist mid-burst");
+        assert_eq!(
+            d.poll(t0 + ms(u64::from(i) * 5)),
+            None,
+            "no persist mid-burst"
+        );
     }
     let last_at = t0 + ms(199 * 5);
     assert_eq!(d.pending(), Some((1000, 800)));
     assert_eq!(d.due_at(), Some(last_at + QUIET));
-    assert_eq!(d.poll(last_at + QUIET - ms(1)), None, "quiet period not over");
+    assert_eq!(
+        d.poll(last_at + QUIET - ms(1)),
+        None,
+        "quiet period not over"
+    );
     assert_eq!(d.poll(last_at + QUIET), Some((1000, 800)));
     assert_eq!(d.poll(last_at + QUIET + ms(1)), None, "exactly one persist");
 }
@@ -154,7 +162,11 @@ fn failed_write_does_not_wedge_later_writes() {
     let s = d.poll(t0 + ms(3500)).unwrap();
     d.record((720, 520), t0 + ms(3600)); // arrives while write in flight
     d.report_err(s, t0 + ms(3700));
-    assert_eq!(d.pending(), Some((720, 520)), "newer size not clobbered by failed older");
+    assert_eq!(
+        d.pending(),
+        Some((720, 520)),
+        "newer size not clobbered by failed older"
+    );
     assert_eq!(d.poll(t0 + ms(4100)), Some((720, 520)));
 }
 
@@ -196,7 +208,10 @@ fn saver_burst_persists_once_last_size_off_the_recording_thread() {
         saver.record((500 + i, 400 + i));
     }
     assert_eq!(saver.pending(), Some((799, 699)));
-    assert!(calls.lock().unwrap().is_empty(), "record() must not persist inline");
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "record() must not persist inline"
+    );
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (799, 699));
     assert!(
         rx.recv_timeout(ms(250)).is_err(),
@@ -204,7 +219,11 @@ fn saver_burst_persists_once_last_size_off_the_recording_thread() {
     );
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
-    assert_ne!(calls[0].1, std::thread::current().id(), "persist runs off caller thread");
+    assert_ne!(
+        calls[0].1,
+        std::thread::current().id(),
+        "persist runs off caller thread"
+    );
     drop(calls);
     assert_eq!(saver.pending(), None);
     saver.shutdown(Duration::from_secs(1));
@@ -237,7 +256,10 @@ fn saver_shutdown_is_bounded_when_persist_hangs() {
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let release_rx = Mutex::new(release_rx);
     let saver = DebouncedSizeSaver::spawn(ms(10), None, move |_| {
-        let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        let _ = release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
         Ok(())
     });
     saver.record((300, 300));
@@ -269,7 +291,9 @@ fn saver_failed_write_does_not_wedge_later_ones() {
     saver.record((100, 100));
     // retry of the failed size, or a later size, must still land
     saver.record((101, 101));
-    let got = rx.recv_timeout(Duration::from_secs(5)).expect("a later write succeeds");
+    let got = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a later write succeeds");
     assert_eq!(got, (101, 101));
     saver.shutdown(Duration::from_secs(1));
 }
@@ -300,7 +324,11 @@ fn consecutive_failures_back_off_exponentially_capped_then_give_up_at_five() {
     assert_eq!(d.due_at(), None, "gives up after 5 consecutive failures");
     assert_eq!(d.pending(), Some((300, 200)));
     assert_eq!(d.poll(t0 + Duration::from_secs(100_000)), None);
-    assert_eq!(d.flush(), Some((300, 200)), "explicit flush after give-up still works");
+    assert_eq!(
+        d.flush(),
+        Some((300, 200)),
+        "explicit flush after give-up still works"
+    );
 }
 
 #[test]
@@ -324,12 +352,20 @@ fn failure_counter_resets_on_record_and_on_report_ok() {
     fail_once(&mut d, (1, 1)); // next delay would be 8*quiet
     d.record((2, 2), t0 + ms(60_000));
     let at = fail_once(&mut d, (2, 2));
-    assert_eq!(d.due_at(), Some(at + QUIET), "record resets the failure streak");
+    assert_eq!(
+        d.due_at(),
+        Some(at + QUIET),
+        "record resets the failure streak"
+    );
 
     let ok_at = at + ms(10);
     let s = d.poll(d.due_at().unwrap()).unwrap();
     d.report_ok(s);
     d.record((3, 3), ok_at + ms(1_000));
     let at = fail_once(&mut d, (3, 3));
-    assert_eq!(d.due_at(), Some(at + QUIET), "report_ok resets the failure streak");
+    assert_eq!(
+        d.due_at(),
+        Some(at + QUIET),
+        "report_ok resets the failure streak"
+    );
 }

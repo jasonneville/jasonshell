@@ -4,9 +4,9 @@ import TaskGallerySurface from '../../../src/components/TaskGallerySurface.svelt
 import BottomBar from '../../../src/components/BottomBar.svelte';
 import ContextMenuOverlaySurface from '../../../src/components/ContextMenuOverlaySurface.svelte';
 import { handlers, ledger, pending, pendingSync, publish, state, openNative, syncResult, capturedTestImage } from './bridge';
-const icon = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#82b5ef"/></svg>');
+const icon = 'http://icon.localhost/00000000000000000000000000000000';
 const rows = ['Alpha', 'Beta', 'Gamma — exceptionally long document title that must truncate without moving Close'].map((title, index) => ({
-  hwnd: String(101 + index), title, processName: 'Fixture Editor', processId: 42, iconDataUrl: icon,
+  hwnd: String(101 + index), title, processName: 'Fixture Editor', processId: 42, iconUrl: icon,
   isActive: index === 0, isMinimized: index === 2,
   activityState: 'idle', attentionState: 'idle', toastCount: 0
 }));

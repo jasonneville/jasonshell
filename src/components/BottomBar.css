@@ -3,7 +3,7 @@
   background: var(--js-bg-bar);
   border-top: 1px solid var(--js-color-border-soft);
   box-sizing: border-box;
-  box-shadow: var(--js-shadow-raised), var(--js-inset-highlight);
+  box-shadow: var(--js-inset-highlight);
   color: var(--js-color-text);
   display: flex;
   height: 100%;
@@ -68,19 +68,19 @@
   align-self: stretch;
   background: var(--js-color-surface-overlay);
   border: 1px solid var(--js-color-border);
-  border-radius: 2px;
+  border-radius: var(--js-radius-sm);
   box-shadow: var(--js-inset-highlight);
   color: var(--js-color-text-muted);
   cursor: pointer;
   display: inline-flex;
   flex: 0 0 1.55rem;
-  font-size: 0.86rem;
-  font-weight: 800;
+  font-size: var(--js-text-body-strong);
+  font-weight: var(--js-weight-semibold);
   height: auto;
   justify-content: center;
   line-height: 1;
   padding: 0;
-  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition: background-color var(--js-duration-fast) var(--js-ease-standard), color var(--js-duration-fast) var(--js-ease-standard), box-shadow var(--js-duration-fast) var(--js-ease-standard);
 }
 
 .bottom-bar .process-manager-button:hover {
@@ -103,22 +103,18 @@
   position: relative;
 }
 
-.bottom-bar .launcher-strip-launchers {
-  display: flex;
-  align-items: stretch;
-}
 
 .bottom-bar .quick-launch-button {
   background: var(--js-color-surface-overlay);
   border: 1px solid var(--js-color-border);
-  border-radius: 2px;
+  border-radius: var(--js-radius-sm);
   box-shadow: var(--js-inset-highlight);
   color: var(--js-color-text-muted);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  font-size: 0.65rem;
-  font-weight: 799;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   padding: 0 0.5rem;
 }
 
@@ -134,62 +130,28 @@
   outline-offset: -2px;
 }
 
-.bottom-bar .launcher-button {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  cursor: pointer;
-  display: inline-flex;
-  align-self: stretch;
-  height: auto;
-  justify-content: center;
-  transition:
-    border-color 140ms ease,
-    background 140ms ease,
-    box-shadow 140ms ease;
-  width: 1.46rem;
-}
 
-.bottom-bar .launcher-button:hover:not(:disabled) {
-  background: var(--js-color-control-hover);
-  border-color: var(--js-color-accent-border);
-  box-shadow: var(--js-inset-highlight);
-}
 
-.bottom-bar .launcher-button:active:not(:disabled) {
-  background: var(--js-color-control-active);
-}
 
-.bottom-bar .launcher-button-dragging {
-  cursor: grabbing;
-  opacity: 0.58;
-  transition: none;
-  user-select: none;
-  will-change: transform;
-}
 
-.bottom-bar .launcher-button:focus-visible {
-  outline: 2px solid var(--js-focus-color);
-  outline-offset: 2px;
-}
 
 .bottom-bar .task-button:focus-visible {
   outline: 2px solid var(--js-focus-color);
   outline-offset: -2px;
 }
 
-.bottom-bar .launcher-button:disabled,
 .bottom-bar .task-button:disabled {
   cursor: progress;
   opacity: 0.72;
 }
 
-.bottom-bar .launcher-icon {
-  display: block;
-  height: 0.86rem;
-  pointer-events: none;
-  width: 0.86rem;
+
+.bottom-bar .quick-launch-error {
+  align-self: center;
+  color: var(--js-fg-danger);
+  font: var(--js-type-caption);
+  padding: 0 var(--js-space-2);
+  white-space: nowrap;
 }
 
 .bottom-bar .task-strip {
@@ -226,7 +188,7 @@
   align-items: stretch;
   align-self: stretch;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--js-radius-sm);
   display: inline-flex;
   flex: var(--task-window-count, 1) 1 0;
   max-width: calc(10rem * var(--task-window-count, 1));
@@ -244,10 +206,10 @@
   position: relative;
   touch-action: none;
   transition:
-    border-color 140ms ease,
-    background 140ms ease,
-    opacity 140ms ease,
-    transform 140ms ease;
+    border-color var(--js-duration-fast) var(--js-ease-standard),
+    background-color var(--js-duration-fast) var(--js-ease-standard),
+    opacity var(--js-duration-fast) var(--js-ease-standard),
+    transform var(--js-duration-fast) var(--js-ease-standard);
 }
 
 .bottom-bar .task-group-direct {
@@ -302,7 +264,7 @@
 }
 
 .bottom-bar .task-group-busy::after {
-  animation: taskbar-activity-slide 1.15s linear infinite;
+  animation: taskbar-activity-slide var(--js-duration-pulse) linear infinite;
   background: rgba(147, 202, 249, 0.96);
   bottom: 0;
   /* Keep the animated 2px blur above the old face bottom, not in the hit tail. */
@@ -355,8 +317,8 @@
   color: var(--js-color-text);
   display: inline-flex;
   flex: 0 0 auto;
-  font-size: 0.54rem;
-  font-weight: 700;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   justify-content: center;
   min-width: 0.7rem;
   padding: 0;
@@ -405,23 +367,23 @@
   /* Keep inset tile faces opaque and theme-derived. */
   background-color: color-mix(in srgb, var(--js-bg-bar) 93%, var(--js-color-text) 7%);
   border: 1px solid var(--js-color-border);
-  border-radius: 2px;
+  border-radius: var(--js-radius-sm);
   box-shadow: var(--js-inset-highlight);
   color: var(--js-color-text);
   cursor: pointer;
   display: inline-flex;
   flex: 1 1 0;
-  font-size: 0.62rem;
-  font-weight: 600;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   gap: 0.28rem;
   height: auto;
   min-height: 0;
   min-width: 0;
   padding: 0 0.38rem;
   transition:
-    border-color 140ms ease,
-    background 140ms ease,
-    box-shadow 140ms ease;
+    border-color var(--js-duration-fast) var(--js-ease-standard),
+    background-color var(--js-duration-fast) var(--js-ease-standard),
+    box-shadow var(--js-duration-fast) var(--js-ease-standard);
 }
 
 .bottom-bar .task-capsule {
@@ -478,8 +440,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--js-color-text-muted);
-  font-size: 0.62rem;
-  font-weight: 600;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   padding: 0 0.2rem;
   white-space: nowrap;
 }
@@ -490,15 +452,13 @@
   border-left: 1px solid var(--js-color-border);
   color: var(--js-color-text-muted);
   display: none;
-  font-size: 0.54rem;
-  font-weight: 800;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   height: calc(100% - 2px);
-  letter-spacing: 0;
   padding: 0 0.42rem;
   pointer-events: none;
   position: absolute;
   right: 0;
-  text-transform: uppercase;
   top: 0;
   z-index: 2;
 }

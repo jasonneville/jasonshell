@@ -179,7 +179,7 @@ async function mountPreview() {
   await waitFor(() => expect(vi.mocked(URL.createObjectURL).mock.calls.length).toBeGreaterThan(urlsBefore));
   for (const image of view.container.querySelectorAll('img')) await fireEvent.load(image);
   await view.findByRole('img', { name: 'Snip preview' });
-  await view.findByRole('button', { name: 'Copy', exact: true });
+  await view.findByRole('button', { name: 'Copy', });
   return view;
 }
 async function pointer(target: Element, type: string, x: number, y: number, pointerId = 1, isPrimary = true) {
@@ -319,22 +319,22 @@ it('rendered fake-native journey starts, selects, retries Copy, cancels/errors/s
   // Automatic clipboard publication belongs to native completion, never a second
   // renderer Copy on preview mount (coordinator suite verifies native ordering).
   expect(calls('copy_snip')).toHaveLength(0);
-  await fireEvent.click(view.getByRole('button', { name: 'Copy', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Copy', }));
   await waitFor(() => expect(view.container.textContent).toMatch(/clipboard.*busy|try.*again/i));
   copyResult = { status: 'committed', committed: true, durable: true };
-  await fireEvent.click(view.getByRole('button', { name: 'Copy', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Copy', }));
   await waitFor(() => expect(view.container.textContent).toMatch(/copied/i));
-  await fireEvent.click(view.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Save', }));
   await waitFor(() => expect(calls('save_snip')).toHaveLength(1));
   expect(view.queryByRole('alert')).toBeNull();
   saveResult = { status: 'error', code: 'save-access-denied' };
-  await fireEvent.click(view.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Save', }));
   await waitFor(() => expect(view.container.textContent).toMatch(/could not save|unable to save|access.*denied/i));
   saveResult = { status: 'saved' };
-  await fireEvent.click(view.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Save', }));
   await waitFor(() => expect(view.container.textContent).toMatch(/saved/i));
   for (const [, args] of calls('save_snip')) expect(args).toEqual(token());
-  await fireEvent.click(view.getByRole('button', { name: 'Dismiss', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss', }));
   await waitFor(() => expect(calls('dismiss_snip')).toHaveLength(1));
 });
 
@@ -343,7 +343,7 @@ it.each([
   [{ status: 'committed-warning', committed: true, durable: false, code: 'clipboard-durability-lost' }, /warning|not durable|durability.*not.*guaranteed|may.*lost|could not.*keep/i]
 ])('preview truthfully renders native Copy outcome %j without claiming durable success', async (result, message) => {
   copyResult = result; const view = await mountPreview();
-  await fireEvent.click(view.getByRole('button', { name: 'Copy', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Copy', }));
   await waitFor(() => expect(view.container.textContent).toMatch(message));
   expect(view.container.textContent).not.toMatch(/copied successfully|saved successfully/i);
 });
@@ -353,20 +353,20 @@ it('preview does not dismiss on blur and serializes Copy/Save/Dismiss while pick
   const invoke = tauriMocks().invoke.getMockImplementation()!;
   tauriMocks().invoke.mockImplementation((command, args) => command === 'save_snip' ? pending.promise : invoke(command, args));
   await fireEvent.blur(window); expect(calls('dismiss_snip')).toHaveLength(0);
-  await fireEvent.click(view.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Save', }));
   for (const name of ['Copy', 'Save', 'Dismiss', 'Close screen snip']) {
-    const button = view.getByRole('button', { name, exact: true }) as HTMLButtonElement;
+    const button = view.getByRole('button', { name, }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(true)); await fireEvent.click(button);
   }
   expect(calls('save_snip')).toHaveLength(1); expect(calls('copy_snip')).toHaveLength(0); expect(calls('dismiss_snip')).toHaveLength(0);
   pending.resolve({ ...token(), status: 'cancelled' });
-  await waitFor(() => expect((view.getByRole('button', { name: 'Copy', exact: true }) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect((view.getByRole('button', { name: 'Copy', }) as HTMLButtonElement).disabled).toBe(false));
 });
 
 it('preview uses the exact decorative Quick Commands trash asset for Dismiss and keeps the separate header close icon', async () => {
   const view = await mountPreview();
   const image = view.getByRole('img', { name: 'Snip preview' });
-  const actions = ['Copy', 'Save', 'Dismiss'].map(name => view.getByRole('button', { name, exact: true }));
+  const actions = ['Copy', 'Save', 'Dismiss'].map(name => view.getByRole('button', { name, }));
   for (const button of actions) {
     expect(button.getAttribute('aria-label')).toBeTruthy();
     expect(image.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -375,14 +375,13 @@ it('preview uses the exact decorative Quick Commands trash asset for Dismiss and
     expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   }
   const dismiss = actions[2];
-  const trash = dismiss.querySelector('img');
+  const trash = dismiss.querySelector<HTMLElement>('.js-asset-icon');
   expect(trash).not.toBeNull();
   // Vite may inline this SVG; compare its asset URL, not a dev-server pathname.
-  expect(trash!.getAttribute('src')).toBe(quickCommandsTrashAssetUrl);
-  expect(trash!.getAttribute('alt')).toBe('');
+  expect(trash!.style.getPropertyValue('--js-asset-icon')).toBe(`url("${quickCommandsTrashAssetUrl}")`);
   expect(trash!.getAttribute('aria-hidden')).toBe('true');
   expect(dismiss.querySelector('svg')).toBeNull();
-  const close = view.getByRole('button', { name: 'Close screen snip', exact: true });
+  const close = view.getByRole('button', { name: 'Close screen snip', });
   expect(close.closest('header')).not.toBeNull();
   expect(close.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   expect(close.querySelector('svg path')?.getAttribute('d')).toBe(
@@ -396,12 +395,12 @@ it('preview uses the exact decorative Quick Commands trash asset for Dismiss and
 it.each(['Dismiss', 'Close screen snip'])('%s dismisses the exact preview token once and releases its image', async name => {
   const view = await mountPreview();
   const url = (view.getByRole('img', { name: 'Snip preview' }) as HTMLImageElement).src;
-  await fireEvent.click(view.getByRole('button', { name, exact: true }));
+  await fireEvent.click(view.getByRole('button', { name, }));
   await waitFor(() => expect(calls('dismiss_snip')).toHaveLength(1));
   expect(calls('dismiss_snip')[0][1]).toEqual(token());
   await waitFor(() => expect(view.queryByRole('img', { name: 'Snip preview' })).toBeNull());
   expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
-  await fireEvent.click(view.getByRole('button', { name, exact: true }));
+  await fireEvent.click(view.getByRole('button', { name, }));
   expect(calls('dismiss_snip')).toHaveLength(1);
   expect(calls('copy_snip')).toHaveLength(0);
 });
@@ -412,10 +411,10 @@ it('preview loading disables Copy/Save but permits token-bound header Close with
   const view = render(await component('SnipPreviewSurface'));
   await waitFor(() => expect(calls('get_snip_image')).toHaveLength(1));
   for (const name of ['Copy', 'Save']) {
-    const button = view.getByRole('button', { name, exact: true }) as HTMLButtonElement;
+    const button = view.getByRole('button', { name, }) as HTMLButtonElement;
     expect(button.disabled).toBe(true); await fireEvent.click(button);
   }
-  const close = view.getByRole('button', { name: 'Close screen snip', exact: true }) as HTMLButtonElement;
+  const close = view.getByRole('button', { name: 'Close screen snip', }) as HTMLButtonElement;
   expect(close.disabled).toBe(false); await fireEvent.click(close);
   await waitFor(() => expect(calls('dismiss_snip')).toHaveLength(1));
   pending.resolve(png); await Promise.resolve(); await Promise.resolve();
@@ -476,7 +475,7 @@ it('preview reports a decode rejection after binary IPC succeeds without enablin
   expect((await view.findByRole('alert')).textContent).toBe('Could not load screenshot.');
   expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   expect(view.queryByRole('img', { name: 'Snip preview' })).toBeNull();
-  for (const name of ['Copy', 'Save']) expect((view.getByRole('button', { name, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+  for (const name of ['Copy', 'Save']) expect((view.getByRole('button', { name, }) as HTMLButtonElement).disabled).toBe(true);
   expect(calls('get_snip_image')).toHaveLength(1);
 });
 
@@ -484,9 +483,9 @@ it.each(['copy_snip', 'dismiss_snip'])('pending %s disables all action controls 
   const view = await mountPreview(); const pending = deferred<unknown>();
   const invoke = tauriMocks().invoke.getMockImplementation()!;
   tauriMocks().invoke.mockImplementation((name, args) => name === command ? pending.promise : invoke(name, args));
-  await fireEvent.click(view.getByRole('button', { name: command === 'copy_snip' ? 'Copy' : 'Close screen snip', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: command === 'copy_snip' ? 'Copy' : 'Close screen snip', }));
   for (const name of ['Copy', 'Save', 'Dismiss', 'Close screen snip']) {
-    const button = view.getByRole('button', { name, exact: true }) as HTMLButtonElement;
+    const button = view.getByRole('button', { name, }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(true)); await fireEvent.click(button);
   }
   expect(calls(command)).toHaveLength(1); expect(calls('save_snip')).toHaveLength(0);
@@ -499,14 +498,14 @@ it('stale header Close settlement cannot dismiss a replacement preview or revoke
   const view = await mountPreview(); const pending = deferred<unknown>();
   const oldToken = token(); const invoke = tauriMocks().invoke.getMockImplementation()!;
   tauriMocks().invoke.mockImplementation((name, args) => name === 'dismiss_snip' ? pending.promise : invoke(name, args));
-  await fireEvent.click(view.getByRole('button', { name: 'Close screen snip', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Close screen snip', }));
   context = { ...preview, generation: '8', captureId: '88888888888888888888888888888888' };
   handlers.get('snip:context')!({ payload: context });
   await waitFor(() => expect(calls('get_snip_image')).toHaveLength(2));
   await waitFor(() => expect(vi.mocked(URL.createObjectURL).mock.calls).toHaveLength(2));
   const replacementUrl = vi.mocked(URL.createObjectURL).mock.results[1].value;
   pending.resolve({ ...oldToken, closed: true });
-  await waitFor(() => expect((view.getByRole('button', { name: 'Copy', exact: true }) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect((view.getByRole('button', { name: 'Copy', }) as HTMLButtonElement).disabled).toBe(false));
   expect((view.getByRole('img', { name: 'Snip preview' }) as HTMLImageElement).src).toBe(replacementUrl);
   expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(replacementUrl);
   expect(calls('dismiss_snip')[0][1]).toEqual(oldToken);
@@ -516,7 +515,7 @@ it('new context ignores stale pending Copy success and releases previous image b
   const pending = deferred<unknown>(); const view = await mountPreview();
   const invoke = tauriMocks().invoke.getMockImplementation()!;
   tauriMocks().invoke.mockImplementation((command, args) => command === 'copy_snip' ? pending.promise : invoke(command, args));
-  await fireEvent.click(view.getByRole('button', { name: 'Copy', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Copy', }));
   await waitFor(() => expect(handlers.has('snip:context')).toBe(true));
   context = { ...preview, generation: '8', captureId: '88888888888888888888888888888888' };
   handlers.get('snip:context')!({ payload: context });
@@ -631,13 +630,13 @@ it('pending Save plus concurrent TopBar start returns busy; cancellation retains
     if (command === 'start_snip') return Promise.reject({ code: 'busy' });
     return invoke(command, args);
   });
-  await fireEvent.click(view.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Save', }));
   native.label = 'top-bar'; const bar = render(await component('TopBar'));
   await fireEvent.click(await bar.findByRole('button', { name: 'Capture screen region' }));
   await waitFor(() => expect(calls('start_snip')).toHaveLength(1));
   expect(calls('complete_snip')).toHaveLength(0); expect(calls('dismiss_snip')).toHaveLength(0);
   pending.resolve({ ...token(), status: 'cancelled' });
-  await waitFor(() => expect((view.getByRole('button', { name: 'Copy', exact: true }) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect((view.getByRole('button', { name: 'Copy', }) as HTMLButtonElement).disabled).toBe(false));
   expect(view.getByRole('img', { name: 'Snip preview' })).toBeTruthy();
   expect(view.container.textContent).not.toMatch(/saved|copied/i);
 });

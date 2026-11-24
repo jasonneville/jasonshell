@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchQueryRequest {
     pub query: String,
+    #[specta(type = specta_typescript::Number)]
     pub sequence: u64,
+    #[specta(type = specta_typescript::Number)]
     pub limit: usize,
     pub presentation: SearchPresentation,
     #[serde(default)]
@@ -25,7 +27,7 @@ impl SearchQueryRequest {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchQueryContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -34,7 +36,7 @@ pub(crate) struct SearchQueryContext {
     pub open_windows: Vec<SearchOpenWindowContext>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchOpenWindowContext {
     pub id: String,
@@ -44,20 +46,21 @@ pub(crate) struct SearchOpenWindowContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon_data_url: Option<String>,
+    pub icon_url: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SearchPresentation {
     Anchored,
     Centered,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchEngineResponse {
     pub query: String,
+    #[specta(type = specta_typescript::Number)]
     pub sequence: u64,
     pub results: Vec<SearchResult>,
     pub provider_timings: Vec<SearchProviderTiming>,
@@ -107,7 +110,7 @@ pub(crate) enum SearchProgressPhase {
     Error,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchResult {
     pub id: String,
@@ -129,15 +132,22 @@ pub(crate) struct SearchResult {
     pub match_reason: String,
     pub record_key: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(type = Vec<specta_typescript::Number>)]
     pub title_highlight_data: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(type = Vec<specta_typescript::Number>)]
     pub subtitle_highlight_data: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon_data_url: Option<String>,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[derive(specta::Type)]
 pub(crate) enum SearchResultAction {
     OpenApp {
         path: String,
@@ -215,7 +225,7 @@ pub(crate) fn is_safe_ms_settings_uri(uri: &str) -> bool {
         .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SearchResultKind {
     App,
@@ -229,7 +239,7 @@ pub(crate) enum SearchResultKind {
     Bookmark,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SearchProviderId {
     Apps,
@@ -244,7 +254,7 @@ pub(crate) enum SearchProviderId {
     Diagnostics,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchProviderTiming {
     pub provider_id: SearchProviderId,
@@ -254,13 +264,15 @@ pub(crate) struct SearchProviderTiming {
     pub duration_ms: f64,
     pub cache: SearchProviderCacheState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub cache_age_ms: Option<u64>,
+    #[specta(type = specta_typescript::Number)]
     pub result_count: usize,
     pub applied: bool,
     pub discarded_as_stale: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SearchProviderCacheState {
     Hit,
@@ -270,7 +282,7 @@ pub(crate) enum SearchProviderCacheState {
     Disabled,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchProviderHealth {
     pub provider_id: SearchProviderId,
@@ -281,7 +293,7 @@ pub(crate) struct SearchProviderHealth {
     pub message: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SearchProviderHealthState {
     Ready,
@@ -291,7 +303,7 @@ pub(crate) enum SearchProviderHealthState {
     Disabled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SearchProviderReasonCode {
     NotInitialized,
@@ -301,7 +313,7 @@ pub(crate) enum SearchProviderReasonCode {
     ProviderError,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchDiagnostics {
     pub coordinator: String,
@@ -422,7 +434,7 @@ mod tests {
         }
         .is_safe());
         assert!(SearchResultAction::RunCommand {
-            command_id: "command:open-control-plane".to_string()
+            command_id: "command:open-settings".to_string()
         }
         .is_safe());
     }

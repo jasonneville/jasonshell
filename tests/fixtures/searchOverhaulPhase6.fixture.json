@@ -44,7 +44,7 @@
     },
     {
       "name": "sync storage/filesystem/icon work",
-      "patterns": ["localStorage", "readFileSync\\(", "readdirSync\\(", "statSync\\(", "iconDataUrl"]
+      "patterns": ["localStorage", "readFileSync\\(", "readdirSync\\(", "statSync\\(", "iconUrl"]
     }
   ],
   "legacyHotPathImports": [

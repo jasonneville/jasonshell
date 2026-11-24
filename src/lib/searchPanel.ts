@@ -1,18 +1,19 @@
-import { invoke } from '@tauri-apps/api/core';
+import { EVENTS } from '../ipc/events.js';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import { isEverythingSetupConsentAllowed } from './searchSettings.js';
 import type { EverythingSetupConsentRequest, EverythingSetupResult } from './searchSettings';
 
 export const SEARCH_PANEL_LABEL = 'search-panel';
-export const SEARCH_PANEL_UPDATE_EVENT = 'search-panel:update';
-export const SEARCH_PANEL_ACTIVATE_EVENT = 'search-panel:activate';
-export const SEARCH_PANEL_SELECT_EVENT = 'search-panel:select';
-export const SEARCH_PANEL_QUERY_EVENT = 'search-panel:query';
-export const SEARCH_PANEL_KEY_EVENT = 'search-panel:key';
-export const SEARCH_PANEL_PIN_FOLDER_EVENT = 'search-panel:pin-folder';
-export const SEARCH_PANEL_EXPAND_GROUP_EVENT = 'search-panel:expand-group';
-export const SEARCH_PANEL_INTERACTION_EVENT = 'search-panel:interaction';
-export const SEARCH_PANEL_CLOSED_EVENT = 'search-panel:closed';
+export const SEARCH_PANEL_UPDATE_EVENT = EVENTS.searchPanelUpdate;
+export const SEARCH_PANEL_ACTIVATE_EVENT = EVENTS.searchPanelActivate;
+export const SEARCH_PANEL_SELECT_EVENT = EVENTS.searchPanelSelect;
+export const SEARCH_PANEL_QUERY_EVENT = EVENTS.searchPanelQuery;
+export const SEARCH_PANEL_KEY_EVENT = EVENTS.searchPanelKey;
+export const SEARCH_PANEL_PIN_FOLDER_EVENT = EVENTS.searchPanelPinFolder;
+export const SEARCH_PANEL_EXPAND_GROUP_EVENT = EVENTS.searchPanelExpandGroup;
+export const SEARCH_PANEL_INTERACTION_EVENT = EVENTS.searchPanelInteraction;
+export const SEARCH_PANEL_CLOSED_EVENT = EVENTS.searchPanelClosed;
 
 export const SEARCH_RESULT_KINDS = [
   'app',
@@ -137,7 +138,7 @@ export type SearchPanelResult = {
   terms: string;
   priority: number;
   score?: number;
-  iconDataUrl?: string;
+  iconUrl?: string;
   path?: string;
   url?: string;
   actionId?: string;
@@ -231,16 +232,6 @@ export type SearchQuickCommandRunResult =
 
 export function runSearchQuickCommand(id: string): Promise<SearchQuickCommandRunResult> {
   return invoke(IPC_COMMANDS.runSearchQuickCommand, { request: { id } });
-}
-
-export function getSearchProviderHealth(): Promise<ProviderHealthContract[]> {
-  return invoke(IPC_COMMANDS.getSearchProviderHealth);
-}
-
-export function requestEverythingSetup(
-  request: EverythingSetupConsentRequest
-): Promise<EverythingSetupResult> {
-  return invoke(IPC_COMMANDS.requestEverythingSetup, { request });
 }
 
 export function searchResultActionId(result: Pick<SearchPanelResult, 'actionId' | 'kind'>): SearchActivationKind {

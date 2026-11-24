@@ -2,7 +2,7 @@ use crate::search::contracts::{
     SearchProviderCacheState, SearchProviderHealth, SearchProviderHealthState, SearchProviderId,
     SearchProviderTiming, SearchResult, SearchResultAction, SearchResultKind,
 };
-use crate::search::icons::icon_data_url_for_path;
+use crate::search::icons::icon_url_for_path;
 use crate::search::matcher::{
     best_match, full_highlight, query_tokens as match_query_tokens, MatchData, MatchField,
 };
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 const APP_INDEX_TTL: Duration = Duration::from_secs(60);
 const APP_INDEX_CACHE_FILE: &str = "search-app-index-v1.json";
@@ -181,7 +181,7 @@ pub(crate) fn initialize_app_index_cache(app_handle: &AppHandle) {
             .and_then(|path| match read_persisted_app_index(path) {
                 Ok(cache) => cache,
                 Err(error) => {
-                    eprintln!(
+                    tracing::warn!(
                         "ignoring corrupt app index cache {}: {error}",
                         path.display()
                     );
@@ -238,7 +238,9 @@ fn emit_app_index_refreshed(entry_count: usize) {
         .ok()
         .and_then(|guard| guard.app_handle.clone());
     if let Some(app_handle) = app_handle {
-        let _ = app_handle.emit(
+        let _ = crate::ipc::emit::to_label(
+            &app_handle,
+            crate::shell_windows::TOP_BAR_LABEL,
             crate::contracts::events::SEARCH_INDEX_REFRESHED,
             AppSearchIndexRefreshedPayload {
                 provider_id: "apps",
@@ -592,7 +594,7 @@ fn app_result(entry: &AppIndexEntry, score: i32, matched: MatchData) -> SearchRe
             MatchField::Subtitle => Vec::new(),
         },
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: icon_data_url_for_path(&entry.path),
+        icon_url: icon_url_for_path(&entry.path),
     }
 }
 

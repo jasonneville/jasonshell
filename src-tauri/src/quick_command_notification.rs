@@ -1,5 +1,6 @@
 //! Completion admission, notification-window lifecycle, and scoped IPC.
 
+use crate::ipc::IpcError;
 use crate::{
     contracts::{commands, events},
     graceful_exit,
@@ -516,13 +517,31 @@ fn authorize(
     .map_err(CallerAuthError::into_string)
 }
 
+/// The renderer's registration channel. Deserializes through tauri's raw
+/// `JavaScriptChannelId` and presents itself to the bindings as its wire string (`Channel.toJSON()`).
+pub(crate) struct NotificationChannel(JavaScriptChannelId);
+
+impl<'de> serde::Deserialize<'de> for NotificationChannel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        JavaScriptChannelId::deserialize(deserializer).map(Self)
+    }
+}
+
+impl specta::Type for NotificationChannel {
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        // On the wire a JS `Channel` serializes to its `__CHANNEL__:<id>` string.
+        <String as specta::Type>::definition(types)
+    }
+}
+
 #[tauri::command]
+#[specta::specta]
 pub(crate) fn get_quick_command_notification(
     window: WebviewWindow,
     webview: Webview,
-    channel: Option<JavaScriptChannelId>,
+    channel: Option<NotificationChannel>,
     rendered_id: Option<String>,
-) -> Result<Option<Banner>, String> {
+) -> Result<Option<Banner>, IpcError> {
     authorize(
         &window,
         commands::GET_QUICK_COMMAND_NOTIFICATION,
@@ -539,7 +558,7 @@ pub(crate) fn get_quick_command_notification(
     let registering = channel.is_some();
     if let Some(channel) = channel {
         let next = Renderer {
-            channel: channel.channel_on(webview),
+            channel: channel.0.channel_on(webview),
             last_pull: None,
             wake_pending: false,
         };
@@ -582,11 +601,12 @@ pub(crate) fn get_quick_command_notification(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) fn act_on_quick_command_notification(
     window: WebviewWindow,
     id: String,
     action: BannerAction,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     authorize(
         &window,
         commands::ACT_ON_QUICK_COMMAND_NOTIFICATION,
@@ -660,9 +680,10 @@ pub(crate) fn panel_hidden_clear_target(app: &AppHandle) {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) fn take_quick_command_notification_target(
     window: WebviewWindow,
-) -> Result<Option<RunTarget>, String> {
+) -> Result<Option<RunTarget>, IpcError> {
     authorize(
         &window,
         commands::TAKE_QUICK_COMMAND_NOTIFICATION_TARGET,

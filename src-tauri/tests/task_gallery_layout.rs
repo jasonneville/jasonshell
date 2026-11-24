@@ -6,10 +6,13 @@ use layout::task_gallery_layout;
 use serde_json::{to_value, Value};
 
 fn geometry(count: usize, width: f64, height: f64) -> Value {
-    to_value(task_gallery_layout(count, width, height)).expect("native layout must serialize to IPC")
+    to_value(task_gallery_layout(count, width, height))
+        .expect("native layout must serialize to IPC")
 }
 fn number(value: &Value, name: &str) -> f64 {
-    value[name].as_f64().unwrap_or_else(|| panic!("missing numeric IPC field {name}: {value}"))
+    value[name]
+        .as_f64()
+        .unwrap_or_else(|| panic!("missing numeric IPC field {name}: {value}"))
 }
 
 #[test]
@@ -76,10 +79,23 @@ fn logical_geometry_does_not_depend_on_dpi_and_all_contract_dimensions_are_finit
         // Native caller converts physical monitor space to logical before this seam.
         let logical = geometry(count, 900.0, 600.0);
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            assert_eq!(logical, geometry(count, 900.0 * scale / scale, 600.0 * scale / scale));
+            assert_eq!(
+                logical,
+                geometry(count, 900.0 * scale / scale, 600.0 * scale / scale)
+            );
         }
-        for field in ["columns", "cardWidth", "cardHeight", "thumbnailWidth", "thumbnailHeight",
-            "footerHeight", "viewportWidth", "viewportHeight", "panelWidth", "panelHeight"] {
+        for field in [
+            "columns",
+            "cardWidth",
+            "cardHeight",
+            "thumbnailWidth",
+            "thumbnailHeight",
+            "footerHeight",
+            "viewportWidth",
+            "viewportHeight",
+            "panelWidth",
+            "panelHeight",
+        ] {
             assert!(number(&logical, field).is_finite());
             assert!(number(&logical, field) > 0.0);
         }

@@ -49,3 +49,4 @@ export function delayList() { pendingList = deferred<unknown[]>(); return pendin
 export function delaySnapshot() { pendingSnapshot = deferred<unknown>(); return pendingSnapshot; }
 export function failList() { failNext = true; }
 export function delayKill(){pendingKill=deferred<unknown>();return pendingKill;}
+export const getCurrentWebviewWindow = getCurrentWindow;

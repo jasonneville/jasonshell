@@ -20,8 +20,8 @@ function snapshot(index: number, running = false): QuickCommandRunHistoryEntry {
 async function fixture() {
   // Polls are explicitly triggered below, never wall-clock timing dependent.
   const nativeInterval = window.setInterval.bind(window);
-  vi.spyOn(window, 'setInterval').mockImplementation((handler, delay, ...args) =>
-    delay === 1100 ? 0 : nativeInterval(handler, delay, ...args));
+  vi.spyOn(window, 'setInterval').mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+    delay === 1100 ? 0 : nativeInterval(handler, delay, ...args)) as never);
   let deliver!: (event: { payload: QuickCommandRunUpdatedEvent }) => void;
   let history: QuickCommandRunHistoryEntry[] = [];
   let pending: Promise<QuickCommandRunHistoryEntry[]> | null = null;

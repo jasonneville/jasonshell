@@ -6,15 +6,31 @@
 
   import { Select } from 'melt/builders';
 
-  let className = '';
-
-  export let label = '';
-  export let value = '';
-  export let options: MeltSelectOption[] = [];
-  export let placeholder = 'Select';
-  export let restoreFocusOnClose = true;
-  export let onChange: (value: string) => void = () => undefined;
-  export { className as class };
+  let {
+    label = '',
+    value = '',
+    options = [],
+    placeholder = 'Select',
+    restoreFocusOnClose = true,
+    id,
+    disabled = false,
+    ariaLabel,
+    ariaDescribedby,
+    onChange = () => undefined,
+    class: className = ''
+  }: {
+    label?: string;
+    value?: string;
+    options?: MeltSelectOption[];
+    placeholder?: string;
+    restoreFocusOnClose?: boolean;
+    id?: string;
+    disabled?: boolean;
+    ariaLabel?: string;
+    ariaDescribedby?: string;
+    onChange?: (value: string) => void;
+    class?: string;
+  } = $props();
 
   const select = new Select<string>({
     value: () => value,
@@ -27,17 +43,19 @@
     focus: { onClose: () => restoreFocusOnClose ? undefined : null },
     scrollAlignment: 'nearest'
   });
+  // The builder looks its own trigger up by id, so a caller id must replace it there.
+  if (id) select.ids = { ...select.ids, trigger: id };
 
-  $: selectedLabel = options.find((option) => option.value === value)?.label ?? placeholder;
+  const selectedLabel = $derived(options.find((option) => option.value === value)?.label ?? placeholder);
 </script>
 
 <div class={`melt-select-field ${className}`.trim()}>
   {#if label}
     <label {...select.label} class="melt-select-label">{label}</label>
   {/if}
-  <button {...select.trigger} class="melt-select-trigger" type="button" aria-label={label || placeholder}>
+  <button {...select.trigger} class="melt-select-trigger" type="button" {disabled} aria-label={ariaLabel || label || placeholder} aria-describedby={ariaDescribedby}>
     <span>{selectedLabel}</span>
-    <span class="melt-select-caret" aria-hidden="true">⌄</span>
+    <span class="melt-select-caret" aria-hidden="true"></span>
   </button>
   <div {...select.content} class="melt-select-content">
     {#each options as option (option.value)}
@@ -58,14 +76,14 @@
 <style>
   .melt-select-field {
     display: grid;
-    gap: 0.26rem;
+    gap: var(--js-space-1);
     min-width: 0;
   }
 
   .melt-select-label {
     color: var(--js-color-text-muted);
-    font-size: 0.62rem;
-    font-weight: 750;
+    font-size: var(--js-text-caption);
+    font-weight: var(--js-weight-semibold);
   }
 
   .melt-select-trigger {
@@ -76,16 +94,21 @@
     color: var(--js-color-text);
     display: inline-flex;
     font: inherit;
-    font-size: 0.7rem;
+    font-size: var(--js-text-body);
     justify-content: space-between;
-    min-height: 1.65rem;
+    min-height: max(var(--js-target-min), var(--js-control-md));
     min-width: 0;
-    padding: 0 0.48rem;
+    padding: 0 var(--js-space-2);
     text-align: left;
     width: 100%;
   }
 
-  .melt-select-trigger:hover,
+  .melt-select-trigger:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .melt-select-trigger:hover:not(:disabled),
   .melt-select-trigger[data-open] {
     background: var(--js-color-control-hover);
     border-color: var(--js-color-accent-border);
@@ -100,26 +123,33 @@
 
   .melt-select-caret {
     color: var(--js-color-text-muted);
+    display: inline-flex;
     flex: 0 0 auto;
-    font-size: 0.82rem;
-    line-height: 1;
-    margin-left: 0.45rem;
+    margin-left: var(--js-space-2);
+  }
+
+  .melt-select-caret::before {
+    background: currentColor;
+    content: '';
+    height: 6px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    width: 10px;
   }
 
   .melt-select-content {
-    background: var(--js-color-surface-raised);
+    background: var(--js-surface-flyout);
     border: 1px solid var(--js-color-border);
     border-radius: var(--js-radius-md);
-    box-shadow: var(--js-shadow-raised);
+    box-shadow: var(--js-elevation-2);
     color: var(--js-color-text);
     display: grid;
-    gap: 0.12rem;
+    gap: var(--js-space-0-5);
     margin: 0;
     max-height: min(16rem, var(--melt-popover-available-height, 16rem));
     min-width: var(--melt-invoker-width, 12rem);
     overflow: auto;
-    padding: 0.24rem;
-    z-index: 50;
+    padding: var(--js-space-1);
+    z-index: var(--js-z-popover);
   }
 
   .melt-select-content:not([data-open]) {
@@ -131,11 +161,11 @@
     border-radius: var(--js-radius-sm);
     color: var(--js-color-text);
     display: flex;
-    font-size: 0.7rem;
-    gap: 0.6rem;
+    font-size: var(--js-text-body);
+    gap: var(--js-space-2);
     justify-content: space-between;
-    min-height: 1.65rem;
-    padding: 0 0.44rem;
+    min-height: max(var(--js-target-min), var(--js-control-md));
+    padding: 0 var(--js-space-2);
   }
 
   .melt-select-option[data-highlighted],

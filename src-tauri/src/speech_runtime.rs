@@ -1,6 +1,7 @@
 //! Bounded native microphone capture and in-process speech worker.
 
 use crate::contracts;
+use crate::ipc::IpcError;
 use crate::speech::{
     CopySpeechHistoryTranscriptRequest, SpeechController, SpeechHistoryEntry, SpeechSessionNonce,
     SpeechStatusEvent, SpeechStatusKind, SpeechVoiceLevelEvent, StartSpeechCaptureRequest,
@@ -143,14 +144,14 @@ struct ModelOperation {
     missing: bool,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 pub(crate) struct ModelStatus {
     state: &'static str,
     source: Option<&'static str>,
     error: Option<String>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, specta::Type)]
 pub(crate) struct ImportModelResponse {
     cancelled: bool,
     model: ModelStatus,
@@ -286,25 +287,33 @@ fn update_history_outcome(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) fn get_speech_history(
+    window: tauri::WebviewWindow,
     state: State<'_, SpeechRuntimeState>,
-) -> Result<Vec<SpeechHistoryEntry>, String> {
-    state
+) -> Result<Vec<SpeechHistoryEntry>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_speech_history")?;
+    (state
         .history
         .lock()
         .map(|history| history.iter().cloned().collect())
-        .map_err(|_| GENERIC_ERROR.to_owned())
+        .map_err(|_| GENERIC_ERROR.to_owned()))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) fn get_speech_status(
+    window: tauri::WebviewWindow,
     state: State<'_, SpeechRuntimeState>,
-) -> Result<crate::speech::SpeechStatusResponse, String> {
-    state
+) -> Result<crate::speech::SpeechStatusResponse, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_speech_status")?;
+    (state
         .inner
         .lock()
         .map(|inner| inner.controller.status())
-        .map_err(|_| GENERIC_ERROR.to_owned())
+        .map_err(|_| GENERIC_ERROR.to_owned()))
+    .map_err(IpcError::from)
 }
 
 fn copy_retained_history_transcript<F>(
@@ -327,16 +336,24 @@ where
 }
 
 #[tauri::command]
-pub(crate) fn copy_speech_history_transcript(
+#[specta::specta]
+pub(crate) async fn copy_speech_history_transcript(
+    window: tauri::WebviewWindow,
     app: AppHandle,
-    state: State<'_, SpeechRuntimeState>,
     request: CopySpeechHistoryTranscriptRequest,
-) -> Result<(), String> {
-    let _admission = crate::graceful_exit::admit_mutation(&app)?;
-    let _work = state.workers.enter()?;
-    copy_retained_history_transcript(&state, request, |transcript| {
-        crate::speech_clipboard::write_unicode_text(transcript)
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "copy_speech_history_transcript")?;
+    let admission = crate::graceful_exit::admit_mutation(&app)?;
+    let work = app.state::<SpeechRuntimeState>().workers.enter()?;
+    (crate::ipc::blocking::run_blocking("copy_speech_history_transcript", move || {
+        let (_admission, _work) = (admission, work);
+        let state = app.state::<SpeechRuntimeState>();
+        copy_retained_history_transcript(&state, request, |transcript| {
+            crate::speech_clipboard::write_unicode_text(transcript)
+        })
     })
+    .await)
+        .map_err(IpcError::from)
 }
 
 impl SpeechRuntimeState {
@@ -493,7 +510,9 @@ pub(crate) fn spawn_warm_model_async(app: AppHandle) {
         return;
     }
     drop(operation);
-    let Ok(work) = state.workers.enter() else { return; };
+    let Ok(work) = state.workers.enter() else {
+        return;
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let _work = work;
         let resolved = resolve_model_resource(&app);
@@ -570,12 +589,18 @@ fn require_model_settings(window: &tauri::WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn get_speech_model_status(
+#[specta::specta]
+pub(crate) async fn get_speech_model_status(
     window: tauri::WebviewWindow,
-    state: State<'_, SpeechRuntimeState>,
-) -> Result<ModelStatus, String> {
+    app: AppHandle,
+) -> Result<ModelStatus, IpcError> {
     require_model_settings(&window)?;
-    model_status(&state)
+    (crate::ipc::blocking::run_blocking("get_speech_model_status", move || {
+        let state = app.state::<SpeechRuntimeState>();
+        model_status(&state)
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 struct ImportReservation<'a, W: FnOnce()> {
@@ -600,35 +625,39 @@ enum ModelImportKind {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) async fn import_speech_model(
     window: tauri::WebviewWindow,
     app: AppHandle,
-) -> Result<ImportModelResponse, String> {
+) -> Result<ImportModelResponse, IpcError> {
     require_model_settings(&window)?;
     let admission = crate::graceful_exit::admit_mutation(&app)?;
     let work = app.state::<SpeechRuntimeState>().workers.enter()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let (_admission, _work) = (admission, work);
         import_model_blocking(app, window, ModelImportKind::Archive)
     })
     .await
-    .map_err(|_| "Model import could not complete. Try again.".to_owned())?
+    .map_err(|_| "Model import could not complete. Try again.".to_owned())?)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) async fn import_speech_model_folder(
     window: tauri::WebviewWindow,
     app: AppHandle,
-) -> Result<ImportModelResponse, String> {
+) -> Result<ImportModelResponse, IpcError> {
     require_model_settings(&window)?;
     let admission = crate::graceful_exit::admit_mutation(&app)?;
     let work = app.state::<SpeechRuntimeState>().workers.enter()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let (_admission, _work) = (admission, work);
         import_model_blocking(app, window, ModelImportKind::Folder)
     })
     .await
-    .map_err(|_| "Model import could not complete. Try again.".to_owned())?
+    .map_err(|_| "Model import could not complete. Try again.".to_owned())?)
+    .map_err(IpcError::from)
 }
 
 fn import_model_blocking(
@@ -764,13 +793,36 @@ where
     }
 }
 
+/// Speech commands share one FIFO lane: capture target -> start -> stop must apply in
+/// invocation order, and the blocking UIA/cpal work stays off the IPC thread.
+static SPEECH_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
+const SPEECH_LANE_KEY: &str = "speech";
+
 #[tauri::command]
-pub(crate) fn capture_speech_paste_target(
+#[specta::specta]
+pub(crate) async fn capture_speech_paste_target(
+    window: tauri::WebviewWindow,
     app: AppHandle,
-    state: State<'_, SpeechRuntimeState>,
+    capture: Option<bool>,
+) -> Result<crate::ipc::wire::SafeU64, IpcError> {
+    crate::ipc::policy::authorize(&window, "capture_speech_paste_target")?;
+    let admission = crate::graceful_exit::admit_mutation(&app)?;
+    (SPEECH_LANE
+        .run(SPEECH_LANE_KEY, "capture_speech_paste_target", move || {
+            let _admission = admission;
+            let state = app.state::<SpeechRuntimeState>();
+            capture_speech_paste_target_blocking(&state, capture)
+        })
+        .await)
+        .map(crate::ipc::wire::SafeU64)
+        .map_err(IpcError::from)
+}
+
+fn capture_speech_paste_target_blocking(
+    state: &SpeechRuntimeState,
     capture: Option<bool>,
 ) -> Result<u64, String> {
-    let _admission = crate::graceful_exit::admit_mutation(&app)?;
     let reservation_id = {
         let mut inner = state.inner.lock().map_err(|_| GENERIC_ERROR.to_owned())?;
         if inner.capture.is_some() || inner.controller.status().status != SpeechStatusKind::Idle {
@@ -805,12 +857,29 @@ pub(crate) fn capture_speech_paste_target(
 }
 
 #[tauri::command]
-pub(crate) fn start_speech_capture(
+#[specta::specta]
+pub(crate) async fn start_speech_capture(
+    window: tauri::WebviewWindow,
     app: AppHandle,
-    state: State<'_, SpeechRuntimeState>,
+    request: StartSpeechCaptureRequest,
+) -> Result<StartSpeechCaptureResponse, IpcError> {
+    crate::ipc::policy::authorize(&window, "start_speech_capture")?;
+    let admission = crate::graceful_exit::admit_mutation(&app)?;
+    (SPEECH_LANE
+        .run(SPEECH_LANE_KEY, "start_speech_capture", move || {
+            let _admission = admission;
+            let state = app.state::<SpeechRuntimeState>();
+            start_speech_capture_blocking(app.clone(), &state, request)
+        })
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn start_speech_capture_blocking(
+    app: AppHandle,
+    state: &SpeechRuntimeState,
     request: StartSpeechCaptureRequest,
 ) -> Result<StartSpeechCaptureResponse, String> {
-    let _admission = crate::graceful_exit::admit_mutation(&app)?;
     let commit = state.commit.lock().map_err(|_| GENERIC_ERROR)?;
     if state
         .model_operation
@@ -855,7 +924,8 @@ pub(crate) fn start_speech_capture(
             nonce: event.nonce.ok_or(GENERIC_ERROR)?,
             target,
         });
-        drop(prepared_target);
+        // Option<SessionPasteTarget> has no Drop glue: nothing to release here.
+        let _ = prepared_target;
         event
     };
     let nonce = event.nonce.ok_or_else(|| GENERIC_ERROR.to_string())?;
@@ -952,18 +1022,24 @@ pub(crate) fn start_speech_capture(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) async fn stop_speech_capture(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, SpeechRuntimeState>,
     request: StopSpeechCaptureRequest,
-) -> Result<crate::speech::SpeechStatusResponse, String> {
+) -> Result<crate::speech::SpeechStatusResponse, IpcError> {
+    crate::ipc::policy::authorize(&window, "stop_speech_capture")?;
     let admission = crate::graceful_exit::admit_mutation(&app)?;
     let work = state.workers.enter()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let (_admission, _work) = (admission, work);
-        let state = app.state::<SpeechRuntimeState>();
-        stop_speech_capture_blocking(app.clone(), &state, request)
-    }).await.map_err(|_| "Speech stop worker unavailable".to_string())?
+    (SPEECH_LANE
+        .run(SPEECH_LANE_KEY, "stop_speech_capture", move || {
+            let (_admission, _work) = (admission, work);
+            let state = app.state::<SpeechRuntimeState>();
+            stop_speech_capture_blocking(app.clone(), &state, request)
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 fn stop_speech_capture_blocking(
@@ -1214,6 +1290,7 @@ fn run_streaming_worker(
     }
 }
 
+#[tracing::instrument(level = "debug", name = "speech_transcribe", skip_all, fields(segments = segments.len(), final_window))]
 fn transcribe_window(
     model: &mut parakeet_rs::ParakeetTDT,
     segments: &VecDeque<Box<[f32]>>,
@@ -1476,7 +1553,9 @@ fn schedule_terminal_reset(app: AppHandle, nonce: SpeechSessionNonce) {
         .load(Ordering::Acquire);
     let workers = app.state::<SpeechRuntimeState>().workers.clone();
     let _ = workers.spawn(move || {
-        if !speech_delay(&app, TERMINAL_RESET_DELAY) { return; }
+        if !speech_delay(&app, TERMINAL_RESET_DELAY) {
+            return;
+        }
         let state = app.state::<SpeechRuntimeState>();
         if let Some(event) = reset_terminal_if_current(&state, nonce, generation) {
             let _commit = match state.commit.lock() {
@@ -1496,9 +1575,12 @@ fn schedule_terminal_reset(app: AppHandle, nonce: SpeechSessionNonce) {
 fn schedule_recording_limit(app: AppHandle, nonce: SpeechSessionNonce, activated_at: Instant) {
     let workers = app.state::<SpeechRuntimeState>().workers.clone();
     let _ = workers.spawn(move || {
-        if !speech_delay(&app,
+        if !speech_delay(
+            &app,
             (activated_at + MAX_RECORDING_DURATION).saturating_duration_since(Instant::now()),
-        ) { return; }
+        ) {
+            return;
+        }
         let state = app.state::<SpeechRuntimeState>();
         let _commit = match state.commit.lock() {
             Ok(value) => value,
@@ -1634,7 +1716,9 @@ fn schedule_transcription_limit(app: AppHandle, nonce: SpeechSessionNonce) {
     };
     let workers = app.state::<SpeechRuntimeState>().workers.clone();
     let _ = workers.spawn(move || {
-        if !speech_delay(&app, delay) { return; }
+        if !speech_delay(&app, delay) {
+            return;
+        }
         let (event, generation) = {
             let state = app.state::<SpeechRuntimeState>();
             let _commit = match state.commit.lock() {
@@ -1681,31 +1765,62 @@ pub(crate) fn shutdown(state: &SpeechRuntimeState) {
 fn speech_delay(app: &AppHandle, delay: Duration) -> bool {
     let deadline = Instant::now() + delay;
     loop {
-        if app.state::<SpeechRuntimeState>().shutting_down.load(Ordering::Acquire) { return false; }
+        if app
+            .state::<SpeechRuntimeState>()
+            .shutting_down
+            .load(Ordering::Acquire)
+        {
+            return false;
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() { return true; }
+        if remaining.is_zero() {
+            return true;
+        }
         std::thread::sleep(remaining.min(Duration::from_millis(25)));
     }
 }
 
 /// Real capture, inference/model tasks and native visibility workers all cross
 /// this barrier. A slow WASAPI/ONNX operation retains its original owned worker.
-pub(crate) fn stop_and_drain_speech(app: &AppHandle) -> Result<crate::graceful_exit::DrainReceipt, String> {
+pub(crate) fn stop_and_drain_speech(
+    app: &AppHandle,
+) -> Result<crate::graceful_exit::DrainReceipt, String> {
     let state = app.state::<SpeechRuntimeState>();
     state.shutting_down.store(true, Ordering::Release);
     {
-        let mut focus = state.focus_admission.try_lock().map_err(|_| "Speech focus admission busy")?;
+        let mut focus = state
+            .focus_admission
+            .try_lock()
+            .map_err(|_| "Speech focus admission busy")?;
         focus.closed = true;
-        if focus.in_flight != 0 { return Err("Speech focus work still draining".into()); }
+        if focus.in_flight != 0 {
+            return Err("Speech focus work still draining".into());
+        }
     }
     let capture = {
-        let _delivery = state.delivery.try_lock().map_err(|_| "Speech delivery still draining")?;
-        let _commit = state.commit.try_lock().map_err(|_| "Speech lifecycle still draining")?;
-        let mut operation = state.model_operation.try_lock().map_err(|_| "Speech model work still draining")?;
-        operation.epoch = operation.epoch.checked_add(1).ok_or("Speech model epoch exhausted")?;
+        let _delivery = state
+            .delivery
+            .try_lock()
+            .map_err(|_| "Speech delivery still draining")?;
+        let _commit = state
+            .commit
+            .try_lock()
+            .map_err(|_| "Speech lifecycle still draining")?;
+        let mut operation = state
+            .model_operation
+            .try_lock()
+            .map_err(|_| "Speech model work still draining")?;
+        operation.epoch = operation
+            .epoch
+            .checked_add(1)
+            .ok_or("Speech model epoch exhausted")?;
         state.generation.fetch_add(1, Ordering::AcqRel);
-        let mut inner = state.inner.try_lock().map_err(|_| "Speech capture still draining")?;
-        inner.prepared = None; inner.paste_target = None;
+        let mut inner = state
+            .inner
+            .try_lock()
+            .map_err(|_| "Speech capture still draining")?;
+        inner.prepared = None;
+        inner.paste_target = None;
         inner.capture.take()
     };
     if let Some(capture) = capture {
@@ -1716,14 +1831,28 @@ pub(crate) fn stop_and_drain_speech(app: &AppHandle) -> Result<crate::graceful_e
     }
     state.workers.drain()?;
     let model = {
-        let mut model = state.model_pool.try_lock().map_err(|_| "Speech model ownership unavailable")?;
+        let mut model = state
+            .model_pool
+            .try_lock()
+            .map_err(|_| "Speech model ownership unavailable")?;
         std::mem::replace(&mut *model, WarmModelState::Failed)
     };
     drop(model);
-    state.history.try_lock().map_err(|_| "Speech history unavailable")?.clear();
+    state
+        .history
+        .try_lock()
+        .map_err(|_| "Speech history unavailable")?
+        .clear();
     if let Some(indicator) = app.get_webview_window(crate::shell_windows::SPEECH_INDICATOR_LABEL) {
-        indicator.hide().map_err(|_| "Speech indicator retirement failed")?;
-        if indicator.is_visible().map_err(|_| "Speech indicator state unavailable")? { return Err("Speech indicator is still visible".into()); }
+        indicator
+            .hide()
+            .map_err(|_| "Speech indicator retirement failed")?;
+        if indicator
+            .is_visible()
+            .map_err(|_| "Speech indicator state unavailable")?
+        {
+            return Err("Speech indicator is still visible".into());
+        }
     }
     Ok(crate::graceful_exit::DrainReceipt { finished: true })
 }
@@ -1762,8 +1891,16 @@ fn emit(app: &AppHandle, event: &SpeechStatusEvent) -> Result<(), String> {
     let _speech_surface = app.get_webview_window(crate::shell_windows::SPEECH_INDICATOR_LABEL);
     // SpeechStatusKind::Recording is deferred to speech_surface.show(); _ is deferred to speech_surface.hide().
     apply_indicator_visibility(app.clone(), event.clone());
-    app.emit(contracts::events::SPEECH_STATUS_CHANGED, event)
-        .map_err(|_| GENERIC_ERROR.to_string())
+    crate::ipc::emit::to_labels(
+        app,
+        &[
+            crate::shell_windows::TOP_BAR_LABEL,
+            crate::shell_windows::SPEECH_INDICATOR_LABEL,
+        ],
+        contracts::events::SPEECH_STATUS_CHANGED,
+        event,
+    )
+    .map_err(|_| GENERIC_ERROR.to_string())
 }
 
 /// Applies a current speech-status visibility decision outside the lifecycle commit gate.
@@ -1772,11 +1909,13 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
     let workers = app.state::<SpeechRuntimeState>().workers.clone();
     let _ = workers.spawn(move || {
         let state = app.state::<SpeechRuntimeState>();
-        if state.shutting_down.load(Ordering::Acquire) { return; }
+        if state.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
         // Every status plan passes through this gate. It keeps native actions ordered
         // while lifecycle transitions remain free to release `commit` before I/O.
         let Ok(_visibility_order) = state.visibility_order.lock() else {
-            eprintln!("speech indicator visibility ordering unavailable");
+            tracing::warn!("speech indicator visibility ordering unavailable");
             return;
         };
         let _generation = state.generation.load(Ordering::Acquire);
@@ -1798,7 +1937,7 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
             indicator.hide()
         };
         if let Err(_) = result {
-            eprintln!("speech indicator visibility update failed");
+            tracing::warn!("speech indicator visibility update failed");
             return;
         }
         if event.status == SpeechStatusKind::Recording {
@@ -1809,7 +1948,7 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
             });
             if !recording_still_current {
                 if let Err(_) = indicator.hide() {
-                    eprintln!("speech indicator stale visibility correction failed");
+                    tracing::warn!("speech indicator stale visibility correction failed");
                 }
                 // A newer recording may have committed between the stale plan's
                 // validation and its compensating hide. Reconcile to that state.
@@ -1819,7 +1958,7 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
                 });
                 if current_recording.is_some() {
                     if let Err(_) = indicator.show() {
-                        eprintln!("speech indicator recording reconciliation failed");
+                        tracing::warn!("speech indicator recording reconciliation failed");
                     } else {
                         // The terminal plan may have committed while this stale plan
                         // reconciled. Converge before releasing visibility ordering.
@@ -1829,7 +1968,7 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
                             });
                         if terminal_after_reconciliation {
                             if let Err(_) = indicator.hide() {
-                                eprintln!("speech indicator terminal reconciliation failed");
+                                tracing::warn!("speech indicator terminal reconciliation failed");
                             }
                         }
                     }
@@ -2060,7 +2199,7 @@ fn debug_diagnostic(
     } else {
         "high"
     };
-    eprintln!(
+    tracing::debug!(
         "speech_diag code={} stage={} nonce={} duration_ms={} source_rate={} channels={} samples={} finite={} peak={}",
         failure.code(), failure.code().split('-').next().unwrap_or("state"), nonce.0,
         elapsed.as_millis(), source_rate, channels, samples, finite, bucket
@@ -2109,7 +2248,10 @@ mod tests {
     use super::*;
     use crate::speech::MAX_SPEECH_OPERATION_DURATION;
 
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/speech_model_folder_runtime.rs"));
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/speech_model_folder_runtime.rs"
+    ));
 
     #[test]
     fn focus_lease_shutdown_waits_for_admitted_focus_and_rejects_late_admission() {

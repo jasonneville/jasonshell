@@ -1,9 +1,11 @@
+import type { RenderResult } from '@testing-library/svelte';
 import { cleanup, fireEvent, render, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalPanelSurface from '../../src/components/TerminalPanelSurface.svelte';
 import type { StackTerminalSession } from '../../src/lib/persistentTerminal';
 import { tauriMocks } from './setup';
+import { encodeTerminalFrame } from '../../src/features/terminal/terminalFrames';
 
 // A DOM-owning xterm double: attachment/replay/focus exercise the real pane actions.
 const xterms = vi.hoisted(() => ({ instances: [] as any[] }));
@@ -15,7 +17,7 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   buffer = { active: { baseY: 0, cursorY: 0, cursorX: 0 } };
   parser = { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) };
   data: (value: string) => void = () => {};
-  write = vi.fn((value: string) => { if (this.element) this.element.textContent += value; });
+  write = vi.fn((input: string | Uint8Array, done?: () => void) => { if (this.element) this.element.textContent += typeof input === 'string' ? input : new TextDecoder().decode(input); done?.(); });
   focus = vi.fn(() => this.element?.focus());
   dispose = vi.fn(() => this.element?.remove());
   constructor(options: Record<string, unknown>) { this.options = options; xterms.instances.push(this); }
@@ -41,7 +43,6 @@ const unlisteners: ReturnType<typeof vi.fn>[] = [];
 let sessions: StackTerminalSession[];
 let nextSessionNumber: number;
 let start: () => Promise<StackTerminalSession>;
-let read: (sessionId: string) => Promise<unknown>;
 let resize: () => Promise<unknown>;
 let stop: (sessionId: string) => Promise<void>;
 
@@ -53,20 +54,60 @@ async function event(name: string, payload: unknown = {}) {
   await settle();
 }
 async function advance(ms: number) { await vi.advanceTimersByTimeAsync(ms); await settle(); }
+// Output Channel mocked as the backend would see it: `attach_stack_terminal_session` hands over the channel.
+const channels = new Map<string, { onmessage: (message: unknown) => void }>();
+const offsets = new Map<string, number>();
+// The mocked backend's replay ring: replayed from the renderer's position when a channel (re)attaches.
+const produced = new Map<string, Array<{ offset: number; bytes: Uint8Array }>>();
+const closedSessions = new Set<string>();
+function replayFrom(sessionId: string, fromOffset: number) {
+  for (const piece of produced.get(sessionId) ?? []) {
+    const skip = Math.max(0, fromOffset - piece.offset);
+    if (piece.offset + piece.bytes.length <= fromOffset) continue;
+    frame(sessionId, { kind: 'output', offset: piece.offset + skip, bytes: piece.bytes.subarray(skip) });
+  }
+  if (closedSessions.has(sessionId)) frame(sessionId, { kind: 'closed', reason: 'exited' });
+}
+let attach: (sessionId: string) => Promise<unknown>;
+function frame(sessionId: string, value: Parameters<typeof encodeTerminalFrame>[0]) {
+  const bytes = encodeTerminalFrame(value);
+  channels.get(sessionId)?.onmessage(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+}
+async function output(sessionId: string, text: string) {
+  const bytes = new TextEncoder().encode(text);
+  const offset = offsets.get(sessionId) ?? 0;
+  offsets.set(sessionId, offset + bytes.length);
+  produced.set(sessionId, [...(produced.get(sessionId) ?? []), { offset, bytes }]);
+  frame(sessionId, { kind: 'output', offset, bytes });
+  await settle();
+}
+async function outputAt(sessionId: string, text: string, offset: number) {
+  const bytes = new TextEncoder().encode(text);
+  offsets.set(sessionId, Math.max(offsets.get(sessionId) ?? 0, offset + bytes.length));
+  produced.set(sessionId, [...(produced.get(sessionId) ?? []), { offset, bytes }]);
+  frame(sessionId, { kind: 'output', offset, bytes });
+  await settle();
+}
+/** The shell ended: CLOSED frame after the final output, then the targeted closed event. */
+async function exit(sessionId: string) {
+  closedSessions.add(sessionId);
+  frame(sessionId, { kind: 'closed', reason: 'exited' });
+  await event('stack-terminal:closed', { sessionId });
+}
 async function open() {
   const view = render(TerminalPanelSurface);
   await settle();
   await event('terminal-panel:open');
   return view;
 }
-function noStartupNotice(view: ReturnType<typeof render>) {
+function noStartupNotice(view: RenderResult<any>) {
   expect(view.queryAllByRole('alert')).toHaveLength(0);
   expect(view.queryAllByRole('status')).toHaveLength(0);
   expect(view.container.textContent).not.toMatch(/starting terminal|prewarming|attaching terminal|waiting for terminal output|idle prewarm|starts with the app/i);
 }
-async function action(view: ReturnType<typeof render>, name: string) {
+async function action(view: RenderResult<any>, name: string) {
   await fireEvent.click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-  await fireEvent.click(view.getByRole('menuitem', { name, exact: true }));
+  await fireEvent.click(view.getByRole('menuitem', { name }));
   await settle();
 }
 
@@ -78,7 +119,7 @@ beforeEach(() => {
   sessions = [];
   nextSessionNumber = 1;
   start = async () => { const session = makeSession(`session-${nextSessionNumber++}`); sessions.push(session); return session; };
-  read = async (sessionId) => ({ sessionId, cwd: 'C:\\dev', chunks: [], output: '', exited: false });
+  channels.clear(); offsets.clear(); produced.clear(); closedSessions.clear(); attach = async () => undefined;
   resize = async () => undefined;
   stop = async () => undefined;
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -95,10 +136,12 @@ beforeEach(() => {
   tauri.invoke.mockImplementation(async (command: string, args?: any) => {
     if (command === 'list_stack_terminals') return [...sessions];
     if (command === 'start_persistent_terminal' || command === 'start_stack_terminal') return start();
-    if (command === 'poll_stack_terminal_session') {
-      const { exited, output: _output, exitCode: _exitCode, ...result } = await read(args.sessionId) as any;
-      return { ...result, running: !exited };
+    if (command === 'attach_stack_terminal_session') {
+      channels.set(args.sessionId, args.channel);
+      replayFrom(args.sessionId, Number(args.fromOffset));
+      return attach(args.sessionId);
     }
+    if (command === 'ack_stack_terminal_output' || command === 'detach_stack_terminal_session') return undefined;
     if (command === 'resize_stack_terminal') return resize();
     if (command === 'stop_stack_terminal') {
       await stop(args.sessionId);
@@ -139,9 +182,9 @@ describe('persistent terminal quiet startup presentation', () => {
 
   it.each(['', ' \r\n\t', '\x1b[2J\x1b[H\x1b[?25h', 'PS C:\\dev> '])('does not show startup text for output %j', async (text) => {
     const view = await open();
-    await event('stack-terminal:output', { sessionId: 'session-1', sequence: 1, text });
+    await output('session-1', text);
     await advance(1201);
-    if (text) expect(xterms.instances[0].write).toHaveBeenCalledWith(text);
+    if (text) expect(xterms.instances[0].write.mock.calls.map(([input]: [string | Uint8Array]) => (typeof input === 'string' ? input : new TextDecoder().decode(input)))).toContain(text);
     noStartupNotice(view);
   });
 
@@ -172,7 +215,7 @@ describe('persistent terminal quiet startup presentation', () => {
     await advance(1201);
     noStartupNotice(view);
     expect(tauriMocks().invoke.mock.calls.some(([name]) => name === 'start_persistent_terminal')).toBe(false);
-    expect(tauriMocks().invoke).toHaveBeenCalledWith('poll_stack_terminal_session', { sessionId: 'existing' });
+    expect(tauriMocks().invoke).toHaveBeenCalledWith('attach_stack_terminal_session', expect.objectContaining({ sessionId: 'existing', fromOffset: 0 }));
   });
 });
 
@@ -181,13 +224,13 @@ describe('persistent terminal terminal-state notices', () => {
     const schedule = window.setTimeout.bind(window);
     let startupSchedules = 0;
     vi.spyOn(window, 'setTimeout').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
-      // First 1200ms timer precedes startup; the second is scheduled after the
+      // The only 1200ms timer is the pane's still-waiting timer, scheduled after the
       // primary runtime exists, inside startTerminalOnce's guarded startup.
-      if (timeout === 1200 && ++startupSchedules === 2) throw new Error('Pane startup timer unavailable');
+      if (timeout === 1200 && ++startupSchedules === 1) throw new Error('Pane startup timer unavailable');
       return schedule(handler, timeout, ...args);
     }) as typeof window.setTimeout);
     const view = await open();
-    expect(startupSchedules).toBe(2);
+    expect(startupSchedules).toBe(1);
     const pane = view.getByRole('log').closest('section')!;
     expect(view.getAllByRole('alert')).toHaveLength(1);
     expect(pane.contains(view.getByRole('alert'))).toBe(true);
@@ -222,42 +265,38 @@ describe('persistent terminal terminal-state notices', () => {
     await settle();
     await advance(1201);
     noStartupNotice(view);
-    await event('stack-terminal:closed', { sessionId: 'session-1' });
+    await exit('session-1');
     expect(view.getAllByRole('alert')).toHaveLength(1);
   });
 
-  it.each(['event', 'poll'])('shows exit before output through %s', async (transport) => {
+  it.each(['frame', 'event-only'])('shows exit before output through %s', async (transport) => {
     const view = await open();
-    if (transport === 'event') await event('stack-terminal:closed', { sessionId: 'session-1' });
-    else { read = async (sessionId) => ({ sessionId, chunks: [], exited: true }); await advance(1000); }
+    if (transport === 'frame') await exit('session-1');
+    else { await event('stack-terminal:closed', { sessionId: 'session-1' }); await advance(400); }
     expect(view.getAllByRole('alert')).toHaveLength(1);
     expect(view.getByRole('alert').textContent).toContain('Terminal exited before output');
     await advance(1201);
     expect(view.getByRole('alert').textContent).toContain('Terminal exited before output');
   });
 
-  it.each(['event', 'poll', 'read-error'])('keeps one truthful notice after prior output through %s', async (transport) => {
+  it.each(['frame', 'event-only'])('keeps one truthful notice after prior output through %s', async (transport) => {
     const view = await open();
-    await event('stack-terminal:output', { sessionId: 'session-1', sequence: 1, text: 'retained output' });
+    await output('session-1', 'retained output');
     expect(view.getByRole('log').textContent).toContain('retained output');
-    if (transport === 'event') await event('stack-terminal:closed', { sessionId: 'session-1' });
-    else {
-      read = transport === 'read-error' ? async () => { throw new Error('PTY read failed'); }
-        : async (sessionId) => ({ sessionId, chunks: [], exited: true });
-      await advance(1000);
-    }
+    if (transport === 'frame') await exit('session-1');
+    else { await event('stack-terminal:closed', { sessionId: 'session-1' }); await advance(400); }
     const notices = [...view.queryAllByRole('alert'), ...view.queryAllByRole('status')];
     expect(notices).toHaveLength(1);
-    expect(notices[0].textContent).toContain(transport === 'read-error' ? 'PTY read failed' : 'Terminal exited');
+    expect(notices[0].textContent).toContain('Terminal exited');
     expect(view.getByRole('log').textContent).toContain('retained output');
   });
 
-  it('shows a read failure without prior output and clears it on pane restart', async () => {
-    read = async () => { throw new Error('PTY unavailable'); };
+  it('shows an attach failure without prior output and clears it on pane restart', async () => {
+    attach = async () => { throw new Error('PTY unavailable'); };
     const view = await open();
     expect(view.getAllByRole('alert')).toHaveLength(1);
     expect(view.getByRole('alert').textContent).toContain('PTY unavailable');
-    read = async (sessionId) => ({ sessionId, chunks: [], exited: false });
+    attach = async () => undefined;
     await action(view, 'Restart terminal');
     await advance(1201);
     noStartupNotice(view);
@@ -266,7 +305,7 @@ describe('persistent terminal terminal-state notices', () => {
 
   it('shows stopped state after stopping the final tab without creating a replacement', async () => {
     const view = await open();
-    await event('stack-terminal:output', { sessionId: 'session-1', sequence: 1, text: 'previous output' });
+    await output('session-1', 'previous output');
     const startsBefore = tauriMocks().invoke.mock.calls.filter(([name]) => name === 'start_persistent_terminal' || name === 'start_stack_terminal').length;
     await action(view, 'Stop terminal');
     expect(view.queryAllByRole('tab')).toHaveLength(0);
@@ -355,7 +394,7 @@ describe('persistent terminal terminal-state notices', () => {
       replacementLog = view.getByRole('log');
       replacementXterm = replacementLog.querySelector('.xterm');
       expect(replacementXterm).not.toBeNull();
-      await event('stack-terminal:output', { sessionId: 'session-2', sequence: 1, text: 'replacement remains live' });
+      await output('session-2', 'replacement remains live');
       noStartupNotice(view);
     } finally {
       if (outcome === 'rejected') pending.reject(new Error('Stale ConPTY stop denied'));
@@ -383,26 +422,23 @@ describe('persistent terminal terminal-state notices', () => {
 });
 
 describe('persistent terminal presentation preserves workbench contracts', () => {
-  it.each(['exit', 'read-error'])('scopes split %s to its pane and preserves the notice on reopen', async (failure) => {
+  it.each(['exit', 'attach-error'])('scopes split %s to its pane and preserves the notice on reopen', async (failure) => {
     const view = await open();
-    await event('stack-terminal:output', { sessionId: 'session-1', sequence: 1, text: 'healthy primary output' });
+    await output('session-1', 'healthy primary output');
+    if (failure === 'attach-error') {
+      attach = async (sessionId) => { if (sessionId === 'session-2') throw new Error('Secondary PTY attach failed'); };
+    }
     await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
     await settle();
-    await event('stack-terminal:output', { sessionId: 'session-2', sequence: 1, text: 'secondary output' });
+    if (failure === 'exit') await output('session-2', 'secondary output');
     const [primaryLog, secondaryLog] = view.getAllByRole('log');
     const primaryPane = primaryLog.closest('section')!;
     const secondaryPane = secondaryLog.closest('section')!;
     if (failure === 'exit') {
       sessions = sessions.map((session) => session.sessionId === 'session-2' ? { ...session, running: false } : session);
-      await event('stack-terminal:closed', { sessionId: 'session-2' });
-    } else {
-      read = async (sessionId) => {
-        if (sessionId === 'session-2') throw new Error('Secondary PTY read failed');
-        return { sessionId, chunks: [], exited: false };
-      };
-      await advance(1000);
+      await exit('session-2');
     }
-    const message = failure === 'exit' ? 'Terminal exited' : 'Secondary PTY read failed';
+    const message = failure === 'exit' ? 'Terminal exited' : 'Secondary PTY attach failed';
     const assertScopedNotice = () => {
       expect([...within(primaryPane).queryAllByRole('alert'), ...within(primaryPane).queryAllByRole('status')]).toHaveLength(0);
       const notices = [...view.queryAllByRole('alert'), ...view.queryAllByRole('status')];
@@ -418,7 +454,7 @@ describe('persistent terminal presentation preserves workbench contracts', () =>
     assertScopedNotice();
 
     expect(primaryLog.textContent).toContain('healthy primary output');
-    expect(secondaryLog.textContent).toContain('secondary output');
+    if (failure === 'exit') expect(secondaryLog.textContent).toContain('secondary output');
   });
 
   it('targets the newly active split session and then the explicitly activated primary pane for input', async () => {
@@ -447,21 +483,18 @@ describe('persistent terminal presentation preserves workbench contracts', () =>
     ]);
   });
 
-  it('retains a pane read diagnostic while its tab is inactive without leaking it into the healthy tab', async () => {
+  it('retains a pane attach diagnostic while its tab is inactive without leaking it into the healthy tab', async () => {
+    attach = async (sessionId) => { if (sessionId === 'session-1') throw new Error('First tab PTY unavailable'); };
     const view = await open();
-    await event('stack-terminal:output', { sessionId: 'session-1', sequence: 1, text: 'first tab transcript' });
-    read = async () => { throw new Error('First tab PTY unavailable'); };
-    await advance(1000);
     const assertFirstTabDiagnostic = () => {
       const notices = [...view.queryAllByRole('alert'), ...view.queryAllByRole('status')];
       expect(notices).toHaveLength(1);
       expect(notices[0].textContent).toContain('First tab PTY unavailable');
       expect(view.getByRole('log').closest('section')!.contains(notices[0])).toBe(true);
-      expect(view.getByRole('log').textContent).toContain('first tab transcript');
     };
     assertFirstTabDiagnostic();
-    // A successful empty read is not an explicit retry/restart of the failed pane.
-    read = async (sessionId) => ({ sessionId, chunks: [], exited: false });
+    // A later successful attach (the new tab) is not an explicit retry/restart of the failed pane.
+    attach = async () => undefined;
     await fireEvent.click(view.getByRole('button', { name: 'New terminal tab' }));
     await settle();
     expect(view.getAllByRole('tab')).toHaveLength(2);
@@ -482,12 +515,11 @@ describe('persistent terminal presentation preserves workbench contracts', () =>
 
   it('reports an inactive tab exit only when that tab is restored, retaining its replayed output', async () => {
     const view = await open();
-    await event('stack-terminal:output', { sessionId: 'session-1', sequence: 1, text: 'hidden tab transcript' });
+    await output('session-1', 'hidden tab transcript');
     await fireEvent.click(view.getByRole('button', { name: 'New terminal tab' }));
     await settle();
     sessions = sessions.map((session) => session.sessionId === 'session-1' ? { ...session, running: false } : session);
-    read = async (sessionId) => ({ sessionId, chunks: [], exited: sessionId === 'session-1' });
-    await event('stack-terminal:closed', { sessionId: 'session-1' });
+    await exit('session-1');
     noStartupNotice(view);
     await fireEvent.click(view.getAllByRole('tab')[0]);
     await settle();
@@ -500,18 +532,18 @@ describe('persistent terminal presentation preserves workbench contracts', () =>
     noStartupNotice(view);
   });
 
-  it('keeps tabs/splits, replays hidden output once, and does not duplicate a push/poll chunk', async () => {
+  it('keeps tabs/splits, replays hidden output once, and does not duplicate a replayed range', async () => {
     const view = await open();
-    const chunk = { sessionId: 'session-1', sequence: 1, text: 'original transcript' };
-    await event('stack-terminal:output', chunk);
-    read = async (sessionId) => ({ sessionId, chunks: sessionId === 'session-1' ? [chunk] : [], exited: false });
+    const chunk = { text: 'original transcript' };
+    await outputAt('session-1', chunk.text, 0);
+    await outputAt('session-1', chunk.text, 0);
     await advance(1000);
-    expect(xterms.instances[0].write.mock.calls.filter(([text]: [string]) => text === chunk.text)).toHaveLength(1);
+    expect(xterms.instances[0].write.mock.calls.filter(([input]: [string | Uint8Array]) => (typeof input === 'string' ? input : new TextDecoder().decode(input)) === chunk.text)).toHaveLength(1);
     await fireEvent.click(view.getByRole('button', { name: 'New terminal tab' }));
     await settle();
     expect(view.getAllByRole('tab')).toHaveLength(2);
     expect(view.getAllByRole('log')).toHaveLength(1);
-    await event('stack-terminal:output', { sessionId: 'session-1', sequence: 2, text: ' hidden output' });
+    await output('session-1', ' hidden output');
     await fireEvent.click(view.getAllByRole('tab')[0]);
     await settle();
     expect(view.getByRole('log').textContent).toBe('original transcript hidden output');

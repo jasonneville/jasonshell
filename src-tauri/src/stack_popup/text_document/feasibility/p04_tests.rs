@@ -217,6 +217,8 @@ fn t04_03_external_mutations_revalidate_fail_closed() {
         assert_ne!(fs::read(&target).unwrap(), b"ours", "{name}");
         if mutate == 3 {
             let mut p = fs::metadata(&target).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            // Windows-only test: clears the readonly attribute
             p.set_readonly(false);
             fs::set_permissions(&target, p).unwrap();
         }

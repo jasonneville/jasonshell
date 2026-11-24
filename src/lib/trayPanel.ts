@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { EVENTS } from '../ipc/events.js';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import {
   invokeSystemTrayIcon,
@@ -15,8 +16,8 @@ export interface ShowTrayPanelRequest {
   anchorWidth: number;
 }
 
-export const TRAY_PANEL_CLOSED_EVENT = 'tray-panel:closed';
-export const TRAY_PANEL_OPEN_EVENT = 'tray-panel:open';
+export const TRAY_PANEL_CLOSED_EVENT = EVENTS.trayPanelClosed;
+export const TRAY_PANEL_OPEN_EVENT = EVENTS.trayPanelOpen;
 
 export function showTrayPanel(request: ShowTrayPanelRequest): Promise<void> {
   return invoke(IPC_COMMANDS.showTrayPanel, { request });

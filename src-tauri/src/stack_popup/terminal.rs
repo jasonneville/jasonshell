@@ -2,6 +2,7 @@ use crate::settings::{self, TerminalProfile};
 #[cfg(all(test, windows))]
 #[path = "../../tests/fixtures/graceful_exit_terminal_probe.rs"]
 pub(crate) mod shutdown_test_probe;
+use super::terminal_stream::{FrameSink, TerminalStream, REPLAY_RING_BYTES};
 use crate::shell_windows;
 use crate::stack_popup::models::StackPopupRuntimeState;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -12,10 +13,10 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
 use tauri::{AppHandle, Emitter, Manager, State};
 #[cfg(windows)]
 use windows::core::PCWSTR;
@@ -28,7 +29,7 @@ const STACK_TERMINAL_SESSION_PREFIX: &str = "stack-term-";
 
 static STACK_TERMINAL_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StackTerminalStartRequest {
     pub folder_path: String,
@@ -68,7 +69,7 @@ pub struct StackTerminalRenameRequest {
     pub title: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StackTerminalSessionSnapshot {
     pub session_id: String,
@@ -76,7 +77,9 @@ pub struct StackTerminalSessionSnapshot {
     pub cwd: String,
     pub running: bool,
     pub title: String,
+    #[specta(type = specta_typescript::Number)]
     pub created_at: u64,
+    #[specta(type = Option<specta_typescript::Number>)]
     pub last_output_at: Option<u64>,
     pub command_count: u32,
     pub cols: u16,
@@ -85,49 +88,25 @@ pub struct StackTerminalSessionSnapshot {
     pub pixel_height: Option<u16>,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StackTerminalPollResult {
-    pub session_id: String,
-    pub cwd: String,
-    pub running: bool,
-    pub chunks: Vec<StackTerminalOutputChunk>,
+/// One raw Channel message (see `terminal_stream` for the frame format). Sent as a raw body, never as
+/// JSON; the specta shape only exists so the command signature is representable.
+#[derive(Clone, Debug, specta::Type)]
+pub struct TerminalFrame(pub Vec<u8>);
+
+impl IpcResponse for TerminalFrame {
+    fn body(self) -> tauri::Result<InvokeResponseBody> {
+        Ok(InvokeResponseBody::Raw(self.0))
+    }
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StackTerminalReadResult {
-    pub session_id: String,
-    pub cwd: String,
-    pub output: String,
-    pub chunks: Vec<StackTerminalOutputChunk>,
-    pub exited: bool,
-    pub exit_code: Option<i32>,
-}
+struct ChannelSink(Channel<TerminalFrame>);
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StackTerminalOutputChunk {
-    pub session_id: String,
-    pub stream: StackTerminalOutputStream,
-    pub text: String,
-    pub sequence: u64,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum StackTerminalOutputStream {
-    Stdout,
-    #[allow(dead_code)]
-    Stderr,
-    System,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StackTerminalCwdUpdate {
-    pub session_id: String,
-    pub cwd: String,
+impl FrameSink for ChannelSink {
+    fn send(&self, frame: Vec<u8>) -> Result<(), String> {
+        self.0
+            .send(TerminalFrame(frame))
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,6 +127,22 @@ struct StackTerminalSize {
 pub(crate) struct StackTerminalRegistry {
     sessions: HashMap<String, StackTerminalSession>,
     draining: HashMap<String, Arc<Mutex<TerminalDrain>>>,
+    /// Sessions whose shell exited on its own. The PTY and process are reaped (see `drain`), but the
+    /// session stays listed (`running: false`) and attachable (ring replay, then CLOSED) until the
+    /// renderer stops it, its owner window resets, or the app shuts down. Not a live session: it holds
+    /// no child, no PTY and no reader, and is bounded by [`MAX_EXITED_SESSIONS`].
+    exited: HashMap<String, ExitedSession>,
+}
+
+/// Newest naturally exited sessions kept for replay; older ones are forgotten.
+const MAX_EXITED_SESSIONS: usize = 32;
+static EXITED_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+struct ExitedSession {
+    snapshot: StackTerminalSessionSnapshot,
+    target: String,
+    stream: Arc<TerminalStream>,
+    sequence: u64,
 }
 
 // A timed-out worker remains owned here. Retry observes the SAME worker; only
@@ -155,7 +150,8 @@ pub(crate) struct StackTerminalRegistry {
 struct TerminalDrain {
     snapshot: StackTerminalSessionSnapshot,
     target: String,
-    worker: Option<thread::JoinHandle<Result<StackTerminalSession, (StackTerminalSession, String)>>>,
+    worker:
+        Option<thread::JoinHandle<Result<StackTerminalSession, (StackTerminalSession, String)>>>,
     retained: Option<StackTerminalSession>,
     failed: bool,
 }
@@ -165,6 +161,7 @@ impl Default for StackTerminalRegistry {
         Self {
             sessions: HashMap::new(),
             draining: HashMap::new(),
+            exited: HashMap::new(),
         }
     }
 }
@@ -193,6 +190,67 @@ impl StackTerminalRegistry {
             .ok_or_else(|| "Terminal session not found".to_string())
     }
 
+    /// Records a natural shell exit: the session keeps its listing and its replay ring.
+    fn mark_exited(&mut self, session_id: &str) {
+        let Some(session) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        session.running = false;
+        let entry = ExitedSession {
+            snapshot: session.snapshot(),
+            target: session.target_label.clone(),
+            stream: Arc::clone(&session.stream),
+            sequence: EXITED_SEQUENCE.fetch_add(1, Ordering::Relaxed),
+        };
+        self.exited.insert(session_id.to_string(), entry);
+        while self.exited.len() > MAX_EXITED_SESSIONS {
+            let oldest = self
+                .exited
+                .iter()
+                .min_by_key(|(_, entry)| entry.sequence)
+                .map(|(id, _)| id.clone());
+            match oldest {
+                Some(id) => {
+                    self.exited.remove(&id);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Authorizes `caller_label` and returns the output stream of a live or exited session.
+    fn authorized_stream(
+        &self,
+        caller_label: &str,
+        session_id: &str,
+        command: &str,
+    ) -> Result<Arc<TerminalStream>, String> {
+        validate_stack_terminal_session_id(session_id)?;
+        if let Some(session) = self.sessions.get(session_id) {
+            authorize_stack_terminal_session_target(caller_label, &session.target_label, command)?;
+            return Ok(Arc::clone(&session.stream));
+        }
+        if let Some(entry) = self.exited.get(session_id) {
+            authorize_stack_terminal_session_target(caller_label, &entry.target, command)?;
+            return Ok(Arc::clone(&entry.stream));
+        }
+        Err("Terminal session not found".to_string())
+    }
+
+    /// Removes an exited entry for an authorized stop. `Ok(None)` when there is none.
+    fn remove_exited(
+        &mut self,
+        caller_label: &str,
+        session_id: &str,
+        command: &str,
+    ) -> Result<Option<StackTerminalSessionSnapshot>, String> {
+        let Some(entry) = self.exited.get(session_id) else {
+            return Ok(None);
+        };
+        authorize_stack_terminal_session_target(caller_label, &entry.target, command)?;
+        Ok(self.exited.remove(session_id).map(|entry| entry.snapshot))
+    }
+
     fn list_by_target(&self, target_label: Option<&str>) -> Vec<StackTerminalSessionSnapshot> {
         let mut sessions = self
             .sessions
@@ -204,6 +262,17 @@ impl StackTerminalRegistry {
             })
             .map(StackTerminalSession::snapshot)
             .collect::<Vec<_>>();
+        sessions.extend(
+            self.exited
+                .iter()
+                .filter(|(id, entry)| {
+                    !self.sessions.contains_key(*id)
+                        && target_label
+                            .map(|label| entry.target == label)
+                            .unwrap_or(true)
+                })
+                .map(|(_, entry)| entry.snapshot.clone()),
+        );
         sessions.sort_by_key(|session| session.created_at);
         sessions
     }
@@ -259,9 +328,8 @@ impl StackTerminalRegistry {
                 master: None,
                 writer: None,
                 input_buffer: String::new(),
-                output_rx: mpsc::sync_channel(1024).1,
+                stream: TerminalStream::new(REPLAY_RING_BYTES),
                 target_label,
-                next_sequence: 1,
                 running: true,
                 title: "PowerShell".to_string(),
                 created_at: stack_terminal_epoch_ms(),
@@ -332,9 +400,8 @@ struct StackTerminalSession {
     master: Option<Arc<Mutex<Box<dyn MasterPty + Send>>>>,
     writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
     input_buffer: String,
-    output_rx: Receiver<TerminalReaderMessage>,
+    stream: Arc<TerminalStream>,
     target_label: String,
-    next_sequence: u64,
     running: bool,
     title: String,
     created_at: u64,
@@ -345,11 +412,11 @@ struct StackTerminalSession {
     test_size: Option<StackTerminalSize>,
 }
 
-#[derive(Clone, Debug)]
-struct TerminalReaderMessage {
-    stream: StackTerminalOutputStream,
-    text: String,
-    sequence: u64,
+impl Drop for StackTerminalSession {
+    fn drop(&mut self) {
+        // Ends the flusher thread; a stream nobody references has nothing left to deliver.
+        self.stream.shutdown();
+    }
 }
 
 pub(crate) async fn start_stack_terminal_session(
@@ -359,8 +426,17 @@ pub(crate) async fn start_stack_terminal_session(
     request: StackTerminalStartRequest,
 ) -> Result<StackTerminalSessionSnapshot, String> {
     let admission = crate::graceful_exit::admit_mutation(app_handle)?;
-    let cwd = PathBuf::from(super::paths::normalize_existing_dir(&request.folder_path)?);
-    let shell_settings = settings::load_shell_settings_for_app(app_handle)?;
+    let (cwd, shell_settings) = {
+        let folder_path = request.folder_path.clone();
+        let settings_app = app_handle.clone();
+        crate::ipc::blocking::run_blocking("start_stack_terminal_prepare", move || {
+            Ok((
+                PathBuf::from(super::paths::normalize_existing_dir(&folder_path)?),
+                settings::load_shell_settings_for_app(&settings_app)?,
+            ))
+        })
+        .await?
+    };
     let profile = request
         .profile
         .unwrap_or(shell_settings.stack_browser.terminal_profile);
@@ -371,7 +447,12 @@ pub(crate) async fn start_stack_terminal_session(
         // The worker owns admission through registry publication, even if its
         // awaiting renderer disappears while ConPTY is being constructed.
         let _admission = admission;
-        let session = spawn_terminal_session(Some(app_handle_for_spawn.clone()), profile, cwd, target_label)?;
+        let session = spawn_terminal_session(
+            Some(app_handle_for_spawn.clone()),
+            profile,
+            cwd,
+            target_label,
+        )?;
         let snapshot = session.snapshot();
         let state = app_handle_for_spawn.state::<Mutex<StackPopupRuntimeState>>();
         // A poisoned lock must not drop a newly created live child.
@@ -382,9 +463,12 @@ pub(crate) async fn start_stack_terminal_session(
     .await
     .map_err(|error| format!("Failed to join terminal spawn task: {error}"))??;
     let _ = state;
-    emit_cwd_update(app_handle, caller_label, &snapshot);
     Ok(snapshot)
 }
+
+/// FIFO lane per terminal session for PTY writes and resizes (see ipc::lane).
+pub(crate) static TERMINAL_IO_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
 
 pub(crate) async fn write_stack_terminal_session(
     app_handle: &AppHandle,
@@ -418,18 +502,20 @@ pub(crate) async fn write_stack_terminal_session(
     }
     let input = request.input;
     let input_for_write = input.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _admission = admission;
-        let mut writer = writer
-            .lock()
-            .map_err(|_| "Failed to lock terminal writer".to_string())?;
-        writer
-            .write_all(input_for_write.as_bytes())
-            .and_then(|_| writer.flush())
-            .map_err(|error| format!("Failed to write terminal input: {error}"))
-    })
-    .await
-    .map_err(|error| format!("Failed to join terminal write task: {error}"))??;
+    // Per-session FIFO lane: the writer mutex alone is not fair, so rapid keystroke
+    // writes could otherwise reorder on the blocking pool.
+    TERMINAL_IO_LANE
+        .run(&request.session_id, "write_stack_terminal", move || {
+            let _admission = admission;
+            let mut writer = writer
+                .lock()
+                .map_err(|_| "Failed to lock terminal writer".to_string())?;
+            writer
+                .write_all(input_for_write.as_bytes())
+                .and_then(|_| writer.flush())
+                .map_err(|error| format!("Failed to write terminal input: {error}"))
+        })
+        .await?;
     let snapshot = {
         let mut runtime = state
             .lock()
@@ -437,10 +523,14 @@ pub(crate) async fn write_stack_terminal_session(
         let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
         if let Some(cwd) = session.observe_terminal_input_for_cwd(&input) {
             session.cwd = cwd;
+            // Only a real change reaches the renderer, ordered with the output frames.
+            session
+                .stream
+                .set_cwd(&stack_terminal_cwd_string(&session.cwd));
         }
         session.snapshot()
     };
-    emit_cwd_update(app_handle, &target_label, &snapshot);
+    let _ = &target_label;
     Ok(snapshot)
 }
 
@@ -500,65 +590,74 @@ pub(crate) fn resize_stack_terminal_session(
     Ok(())
 }
 
-pub(crate) fn read_stack_terminal(
-    app_handle: &AppHandle,
+/// Looks the session up and authorizes `caller_label` against its target, exactly like write/resize.
+fn authorized_session_stream(
     state: &State<'_, Mutex<StackPopupRuntimeState>>,
     caller_label: &str,
-    session_id: String,
-) -> Result<StackTerminalReadResult, String> {
-    let result = poll_stack_terminal_session(app_handle, state, caller_label, session_id)?;
-    let output = result
-        .chunks
-        .iter()
-        .map(|chunk| chunk.text.as_str())
-        .collect::<String>();
-    Ok(StackTerminalReadResult {
-        session_id: result.session_id,
-        cwd: result.cwd,
-        output,
-        chunks: result.chunks,
-        exited: !result.running,
-        exit_code: None,
-    })
+    session_id: &str,
+    command: &str,
+) -> Result<Arc<TerminalStream>, String> {
+    let runtime = state
+        .lock()
+        .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+    runtime
+        .terminal_sessions
+        .authorized_stream(caller_label, session_id, command)
 }
 
-pub(crate) fn poll_stack_terminal_session(
-    app_handle: &AppHandle,
+/// Binds the renderer's Channel to the session's output stream. The renderer passes the stream position
+/// it already holds (0 for a fresh surface); the replay from that position and the switch to live
+/// delivery are atomic. Re-attaching replaces the previous channel.
+pub(crate) fn attach_stack_terminal_session(
     state: &State<'_, Mutex<StackPopupRuntimeState>>,
     caller_label: &str,
-    session_id: String,
-) -> Result<StackTerminalPollResult, String> {
-    reap_finished_terminal_drains(app_handle, state)?;
-    let (returned_session_id, cwd, running, chunks) = {
-        let mut runtime = state
-            .lock()
-            .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
-        let session = runtime.terminal_sessions.session_mut(&session_id)?;
-        authorize_stack_terminal_session_target(
-            caller_label,
-            &session.target_label,
-            crate::contracts::commands::POLL_STACK_TERMINAL_SESSION,
-        )?;
-        let mut chunks = drain_terminal_output(session);
-        let running = refresh_session_running(session, &mut chunks);
-        (
-            session.id.clone(),
-            stack_terminal_cwd_string(&session.cwd),
-            running,
-            chunks,
-        )
-    };
-    if !running {
-        // Natural root exit does not establish PTY/reader completion. Retain a
-        // drain slot rather than dropping the session from a polling callback.
-        let _ = stage_terminal_drain(app_handle, state, &session_id, false)?;
-    }
-    Ok(StackTerminalPollResult {
-        session_id: returned_session_id,
-        cwd,
-        running,
-        chunks,
-    })
+    session_id: &str,
+    from_offset: u64,
+    owner: u64,
+    channel: Channel<TerminalFrame>,
+) -> Result<(), String> {
+    let stream = authorized_session_stream(
+        state,
+        caller_label,
+        session_id,
+        crate::contracts::commands::ATTACH_STACK_TERMINAL_SESSION,
+    )?;
+    stream.attach_owned(from_offset, Arc::new(ChannelSink(channel)), owner)
+}
+
+/// The renderer received every byte before `offset`; opens the send window.
+pub(crate) fn ack_stack_terminal_output(
+    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    caller_label: &str,
+    session_id: &str,
+    offset: u64,
+    owner: u64,
+) -> Result<(), String> {
+    authorized_session_stream(
+        state,
+        caller_label,
+        session_id,
+        crate::contracts::commands::ACK_STACK_TERMINAL_OUTPUT,
+    )?
+    .ack_owned(owner, offset);
+    Ok(())
+}
+
+/// Stops delivery to the attached channel; output keeps accumulating in the replay ring.
+pub(crate) fn detach_stack_terminal_session(
+    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    caller_label: &str,
+    session_id: &str,
+    owner: u64,
+) -> Result<(), String> {
+    authorized_session_stream(
+        state,
+        caller_label,
+        session_id,
+        crate::contracts::commands::DETACH_STACK_TERMINAL_SESSION,
+    )?
+    .detach_owned(owner);
+    Ok(())
 }
 
 pub(crate) fn stop_stack_terminal_session(
@@ -567,22 +666,54 @@ pub(crate) fn stop_stack_terminal_session(
     caller_label: &str,
     request: StackTerminalStopRequest,
 ) -> Result<StackTerminalSessionSnapshot, String> {
+    let exited_snapshot = {
+        let mut runtime = state
+            .lock()
+            .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+        runtime.terminal_sessions.remove_exited(
+            caller_label,
+            &request.session_id,
+            crate::contracts::commands::STOP_STACK_TERMINAL,
+        )?
+    };
     let target_label = {
         let mut runtime = state
             .lock()
             .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+        if let Some(snapshot) = &exited_snapshot {
+            if !runtime
+                .terminal_sessions
+                .draining
+                .contains_key(&request.session_id)
+                && !runtime
+                    .terminal_sessions
+                    .sessions
+                    .contains_key(&request.session_id)
+            {
+                // A naturally exited session: nothing is left to drain, the renderer just closed it.
+                return Ok(snapshot.clone());
+            }
+        }
         if let Some(slot) = runtime.terminal_sessions.draining.get(&request.session_id) {
-            let target = slot.lock().map_err(|_| "Terminal drain unavailable")?.target.clone();
-            authorize_stack_terminal_session_target(caller_label, &target, crate::contracts::commands::STOP_STACK_TERMINAL)?;
+            let target = slot
+                .lock()
+                .map_err(|_| "Terminal drain unavailable")?
+                .target
+                .clone();
+            authorize_stack_terminal_session_target(
+                caller_label,
+                &target,
+                crate::contracts::commands::STOP_STACK_TERMINAL,
+            )?;
             target
         } else {
-        let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
-        authorize_stack_terminal_session_target(
-            caller_label,
-            &session.target_label,
-            crate::contracts::commands::STOP_STACK_TERMINAL,
-        )?;
-        session.target_label.clone()
+            let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
+            authorize_stack_terminal_session_target(
+                caller_label,
+                &session.target_label,
+                crate::contracts::commands::STOP_STACK_TERMINAL,
+            )?;
+            session.target_label.clone()
         }
     };
     let Some(slot) = stage_terminal_drain(app_handle, state, &request.session_id, false)? else {
@@ -605,7 +736,12 @@ pub(crate) fn stop_stack_terminal_session(
     };
     let snapshot = wait_terminal_drain(app_handle, &slot)?;
     let mut runtime = state.lock().map_err(|_| "Terminal ownership unavailable")?;
-    runtime.terminal_sessions.draining.remove(&request.session_id);
+    runtime
+        .terminal_sessions
+        .draining
+        .remove(&request.session_id);
+    // The exit watcher may have recorded a natural exit between the check above and staging.
+    runtime.terminal_sessions.exited.remove(&request.session_id);
     let _ = target_label;
     Ok(snapshot)
 }
@@ -669,11 +805,28 @@ pub(crate) fn stop_terminal_sessions_for_target(
     target_label: &str,
 ) -> Result<(), String> {
     let ids = {
-        let runtime = state.lock().map_err(|_| "Terminal ownership unavailable")?;
+        let mut runtime = state.lock().map_err(|_| "Terminal ownership unavailable")?;
+        // Owner reset and shutdown also forget naturally exited sessions of this target.
+        runtime
+            .terminal_sessions
+            .exited
+            .retain(|_, entry| entry.target != target_label);
         let registry = &runtime.terminal_sessions;
-        let mut ids = registry.sessions.values().filter(|session| session.target_label == target_label).map(|session| session.id.clone()).collect::<Vec<_>>();
+        let mut ids = registry
+            .sessions
+            .values()
+            .filter(|session| session.target_label == target_label)
+            .map(|session| session.id.clone())
+            .collect::<Vec<_>>();
         for (id, slot) in &registry.draining {
-            if slot.lock().map_err(|_| "Terminal drain ownership unavailable")?.target == target_label { ids.push(id.clone()); }
+            if slot
+                .lock()
+                .map_err(|_| "Terminal drain ownership unavailable")?
+                .target
+                == target_label
+            {
+                ids.push(id.clone());
+            }
         }
         ids
     };
@@ -683,127 +836,254 @@ pub(crate) fn stop_terminal_sessions_for_target(
     let mut slots = Vec::new();
     for id in ids {
         match stage_terminal_drain(app_handle, state, &id, true) {
-            Ok(Some(slot)) => slots.push((id, slot)), Ok(None) => {}, Err(_) => failed = true,
+            Ok(Some(slot)) => slots.push((id, slot)),
+            Ok(None) => {}
+            Err(_) => failed = true,
         }
     }
     for (id, slot) in slots {
         match wait_terminal_drain(app_handle, &slot) {
-            Ok(_) => { state.lock().map_err(|_| "Terminal ownership unavailable")?.terminal_sessions.draining.remove(&id); },
+            Ok(_) => {
+                let mut runtime = state.lock().map_err(|_| "Terminal ownership unavailable")?;
+                runtime.terminal_sessions.draining.remove(&id);
+                runtime.terminal_sessions.exited.remove(&id);
+                drop(runtime);
+            }
             Err(_) => failed = true,
         }
     }
-    if failed { Err("Owned terminal cleanup is incomplete; retry retained sessions".into()) } else { Ok(()) }
+    if failed {
+        Err("Owned terminal cleanup is incomplete; retry retained sessions".into())
+    } else {
+        Ok(())
+    }
 }
 
-fn stage_terminal_drain(app: &AppHandle, state: &State<'_, Mutex<StackPopupRuntimeState>>, id: &str, cleanup: bool) -> Result<Option<Arc<Mutex<TerminalDrain>>>, String> {
+fn stage_terminal_drain(
+    app: &AppHandle,
+    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    id: &str,
+    cleanup: bool,
+) -> Result<Option<Arc<Mutex<TerminalDrain>>>, String> {
     let mut runtime = state.lock().map_err(|_| "Terminal ownership unavailable")?;
     let registry = &mut runtime.terminal_sessions;
-    if let Some(slot) = registry.draining.get(id) { return Ok(Some(slot.clone())); }
-    let Some(session) = registry.request_stop(id)? else { return Ok(None); };
-    let slot = Arc::new(Mutex::new(TerminalDrain { snapshot: session.snapshot(), target: session.target_label.clone(), worker: None, retained: Some(session), failed: false }));
+    if let Some(slot) = registry.draining.get(id) {
+        return Ok(Some(slot.clone()));
+    }
+    let Some(session) = registry.request_stop(id)? else {
+        return Ok(None);
+    };
+    let slot = Arc::new(Mutex::new(TerminalDrain {
+        snapshot: session.snapshot(),
+        target: session.target_label.clone(),
+        worker: None,
+        retained: Some(session),
+        failed: false,
+    }));
     registry.draining.insert(id.into(), slot.clone());
     launch_terminal_drain(app, &slot, cleanup)?;
     Ok(Some(slot))
 }
 
-pub(crate) fn reap_finished_terminal_drains(app: &AppHandle, state: &State<'_, Mutex<StackPopupRuntimeState>>) -> Result<(), String> {
-    let slots = state.lock().map_err(|_| "Terminal ownership unavailable")?.terminal_sessions.draining.iter().map(|(id, slot)| (id.clone(), slot.clone())).collect::<Vec<_>>();
+pub(crate) fn reap_finished_terminal_drains(
+    app: &AppHandle,
+    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+) -> Result<(), String> {
+    let slots = state
+        .lock()
+        .map_err(|_| "Terminal ownership unavailable")?
+        .terminal_sessions
+        .draining
+        .iter()
+        .map(|(id, slot)| (id.clone(), slot.clone()))
+        .collect::<Vec<_>>();
     for (id, slot) in slots {
         let completed = {
             let mut slot = slot.lock().map_err(|_| "Terminal drain unavailable")?;
-            if slot.worker.as_ref().is_some_and(|worker| worker.is_finished()) {
-                match slot.worker.take().ok_or("Terminal worker unavailable")?.join() {
-                    Ok(Ok(session)) => { slot.snapshot = session.snapshot(); true },
-                    Ok(Err((session, _))) => { slot.retained = Some(session); false },
-                    Err(_) => { slot.failed = true; false },
+            if slot
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.is_finished())
+            {
+                match slot
+                    .worker
+                    .take()
+                    .ok_or("Terminal worker unavailable")?
+                    .join()
+                {
+                    Ok(Ok(session)) => {
+                        slot.snapshot = session.snapshot();
+                        true
+                    }
+                    Ok(Err((session, _))) => {
+                        slot.retained = Some(session);
+                        false
+                    }
+                    Err(_) => {
+                        slot.failed = true;
+                        false
+                    }
                 }
-            } else { false }
+            } else {
+                false
+            }
         };
         if completed {
-            state.lock().map_err(|_| "Terminal ownership unavailable")?.terminal_sessions.draining.remove(&id);
+            state
+                .lock()
+                .map_err(|_| "Terminal ownership unavailable")?
+                .terminal_sessions
+                .draining
+                .remove(&id);
         }
     }
     let _ = app;
     Ok(())
 }
 
-fn launch_terminal_drain(app: &AppHandle, slot: &Arc<Mutex<TerminalDrain>>, cleanup: bool) -> Result<(), String> {
+fn launch_terminal_drain(
+    app: &AppHandle,
+    slot: &Arc<Mutex<TerminalDrain>>,
+    cleanup: bool,
+) -> Result<(), String> {
     let mut slot = slot.lock().map_err(|_| "Terminal drain unavailable")?;
-    if slot.worker.is_some() { return Ok(()); }
+    if slot.worker.is_some() {
+        return Ok(());
+    }
     let admission = match crate::graceful_exit::admit_mutation(app) {
         Ok(admission) => Some(admission),
         Err(error) => {
-            if !cleanup || !crate::graceful_exit::is_exit_accepted(app) { return Err(error); }
+            if !cleanup || !crate::graceful_exit::is_exit_accepted(app) {
+                return Err(error);
+            }
             None
         }
     };
-    let Some(session) = slot.retained.take() else { return Ok(()); };
+    let Some(session) = slot.retained.take() else {
+        return Ok(());
+    };
     let app = app.clone();
     slot.worker = Some(thread::spawn(move || {
         // Admission follows the ACTUAL worker across caller timeout/cancellation.
         // Only the committed native cleanup path may operate under the fence.
         let _admission = admission;
         let mut session = session;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drain_terminal_session(&mut session)))
-            .unwrap_or_else(|_| Err("Terminal drain worker panicked; ownership retained".into()));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drain_terminal_session(&mut session)
+        }))
+        .unwrap_or_else(|_| Err("Terminal drain worker panicked; ownership retained".into()));
         match result {
-            Ok(()) => { session.running = false; emit_terminal_closed(&app, &session.target_label, &session.snapshot()); Ok(session) },
+            Ok(()) => {
+                session.running = false;
+                // CLOSED follows the last output frame; the flusher exits once it is delivered.
+                session.stream.finish(None, "stopped");
+                session.stream.shutdown();
+                // The closed event must not overtake the last output frame or the CLOSED frame.
+                session.stream.wait_delivered(Duration::from_millis(500));
+                emit_terminal_closed(&app, &session.target_label, &session.snapshot());
+                Ok(session)
+            }
             Err(error) => Err((session, error)),
         }
     }));
     Ok(())
 }
 
-fn wait_terminal_drain(app: &AppHandle, slot: &Arc<Mutex<TerminalDrain>>) -> Result<StackTerminalSessionSnapshot, String> {
+fn wait_terminal_drain(
+    app: &AppHandle,
+    slot: &Arc<Mutex<TerminalDrain>>,
+) -> Result<StackTerminalSessionSnapshot, String> {
     launch_terminal_drain(app, slot, true)?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         {
             let mut slot = slot.lock().map_err(|_| "Terminal drain unavailable")?;
-            if slot.failed { return Err("Terminal worker failed; ownership retained".into()); }
-            if slot.worker.is_none() && slot.retained.is_none() && !slot.snapshot.running { return Ok(slot.snapshot.clone()); }
-            if slot.worker.as_ref().is_some_and(|worker| worker.is_finished()) {
+            if slot.failed {
+                return Err("Terminal worker failed; ownership retained".into());
+            }
+            if slot.worker.is_none() && slot.retained.is_none() && !slot.snapshot.running {
+                return Ok(slot.snapshot.clone());
+            }
+            if slot
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.is_finished())
+            {
                 let worker = slot.worker.take().ok_or("Terminal worker unavailable")?;
                 match worker.join() {
-                    Ok(Ok(session)) => { slot.snapshot = session.snapshot(); return Ok(slot.snapshot.clone()); },
-                    Ok(Err((session, error))) => { slot.retained = Some(session); return Err(error); },
-                    Err(_) => { slot.failed = true; return Err("Terminal worker failed; ownership retained".into()); },
+                    Ok(Ok(session)) => {
+                        slot.snapshot = session.snapshot();
+                        return Ok(slot.snapshot.clone());
+                    }
+                    Ok(Err((session, error))) => {
+                        slot.retained = Some(session);
+                        return Err(error);
+                    }
+                    Err(_) => {
+                        slot.failed = true;
+                        return Err("Terminal worker failed; ownership retained".into());
+                    }
                 }
             }
         }
-        if Instant::now() >= deadline { return Err("Terminal worker still draining; retry retained worker".into()); }
+        if Instant::now() >= deadline {
+            return Err("Terminal worker still draining; retry retained worker".into());
+        }
         thread::sleep(Duration::from_millis(10));
     }
 }
 
 fn drain_terminal_session(session: &mut StackTerminalSession) -> Result<(), String> {
+    // From here the exit is ours (explicit stop or already-finished natural exit): the exit watcher
+    // must not append its own "exited" text.
+    session.stream.mark_stopping();
     let kill = session.child.kill();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         match session.child.try_wait() {
             Ok(Some(_)) => break,
             Err(_) => return Err("Terminal exit could not be observed; ownership retained".into()),
-            Ok(None) if Instant::now() >= deadline => return Err(if kill.is_err() { "Terminal termination failed; ownership retained" } else { "Terminal is still running; ownership retained" }.into()),
+            Ok(None) if Instant::now() >= deadline => {
+                return Err(if kill.is_err() {
+                    "Terminal termination failed; ownership retained"
+                } else {
+                    "Terminal is still running; ownership retained"
+                }
+                .into())
+            }
             Ok(None) => thread::sleep(Duration::from_millis(10)),
         }
     }
     // An already-exited kill error is success ONLY after a successful wait.
-    session.child.wait().map_err(|_| "Terminal wait failed; ownership retained")?;
+    session
+        .child
+        .wait()
+        .map_err(|_| "Terminal wait failed; ownership retained")?;
     session.writer.take();
     // ClosePseudoConsole and its last reader may block. This is the single
     // retained drain worker, never the Tauri/UI thread or runtime mutex.
     session.master.take();
     let deadline = Instant::now() + Duration::from_secs(2);
-    while session.reader.as_ref().is_some_and(|reader| !reader.is_finished()) {
-        if Instant::now() >= deadline { return Err("Terminal output reader still draining; ownership retained".into()); }
+    while session
+        .reader
+        .as_ref()
+        .is_some_and(|reader| !reader.is_finished())
+    {
+        if Instant::now() >= deadline {
+            return Err("Terminal output reader still draining; ownership retained".into());
+        }
         thread::sleep(Duration::from_millis(10));
     }
-    if let Some(reader) = session.reader.take() { reader.join().map_err(|_| "Terminal output reader failed")?; }
+    if let Some(reader) = session.reader.take() {
+        reader.join().map_err(|_| "Terminal output reader failed")?;
+    }
     Ok(())
 }
 
 /// Native-only, no renderer-selected label/process. Covers both owned targets.
-pub(crate) fn stop_all_owned_terminal_sessions(app: &AppHandle) -> Result<crate::graceful_exit::DrainReceipt, String> {
+pub(crate) fn stop_all_owned_terminal_sessions(
+    app: &AppHandle,
+) -> Result<crate::graceful_exit::DrainReceipt, String> {
     let state = app.state::<Mutex<StackPopupRuntimeState>>();
     let panel = stop_terminal_sessions_for_target(app, &state, shell_windows::TERMINAL_PANEL_LABEL);
     let stack = stop_terminal_sessions_for_target(app, &state, shell_windows::STACK_POPUP_LABEL);
@@ -893,24 +1173,37 @@ fn spawn_terminal_session(
     command.cwd(&cwd);
     // Obtain fallible PTY plumbing before creating a child: attachment failure
     // must not orphan a live process.
-    let writer = pty_pair.master.take_writer().map_err(|_| "Failed to attach terminal input")?;
-    let reader = pty_pair.master.try_clone_reader().map_err(|_| "Failed to attach terminal output")?;
+    let writer = pty_pair
+        .master
+        .take_writer()
+        .map_err(|_| "Failed to attach terminal input")?;
+    let reader = pty_pair
+        .master
+        .try_clone_reader()
+        .map_err(|_| "Failed to attach terminal output")?;
+    // The flusher exists before the child: a failure to start it must not orphan a live process.
+    let stream = TerminalStream::new(REPLAY_RING_BYTES);
+    stream.set_cwd(&stack_terminal_cwd_string(&cwd));
+    stream
+        .spawn_flusher()
+        .map_err(|error| format!("Failed to start terminal output delivery: {error}"))?;
     let child = pty_pair.slave.spawn_command(command).map_err(|error| {
+        stream.shutdown();
         format!(
             "Failed to start Stack Browser terminal profile {:?}: {error}",
             profile
         )
     })?;
-    let (output_tx, output_rx) = mpsc::sync_channel(1024);
     let session_id = new_stack_terminal_session_id();
-    let reader = spawn_terminal_reader(
-        reader,
-        output_tx,
-        StackTerminalOutputStream::Stdout,
-        app_handle,
-        session_id.clone(),
-        target_label.clone(),
-    );
+    let reader = spawn_terminal_reader(reader, Arc::clone(&stream));
+    #[cfg(windows)]
+    if let Some(app_handle) = app_handle {
+        if let Some(watch) = ExitWatch::duplicate_from(child.as_ref()) {
+            spawn_exit_watcher(app_handle, session_id.clone(), Arc::clone(&stream), watch);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app_handle;
     Ok(StackTerminalSession {
         id: session_id,
         profile,
@@ -920,9 +1213,8 @@ fn spawn_terminal_session(
         master: Some(Arc::new(Mutex::new(pty_pair.master))),
         writer: Some(Arc::new(Mutex::new(writer))),
         input_buffer: String::new(),
-        output_rx,
+        stream,
         target_label,
-        next_sequence: 1,
         running: true,
         title: default_terminal_title(profile),
         created_at: stack_terminal_epoch_ms(),
@@ -937,6 +1229,144 @@ fn spawn_terminal_session(
         #[cfg(test)]
         test_size: None,
     })
+}
+
+/// PTY reads are large (the old 4 KiB reads multiplied the message count); the stream coalesces them.
+const TERMINAL_READ_BUFFER_BYTES: usize = 64 * 1024;
+/// After the shell exits, wait for the output pipe to go quiet this long (ConPTY may not report EOF).
+const TERMINAL_EXIT_QUIET: Duration = Duration::from_millis(250);
+const TERMINAL_EXIT_QUIET_MAX: Duration = Duration::from_secs(2);
+
+/// Pumps PTY bytes into the stream. No decoding, no allocation per read, never blocks on the renderer.
+fn spawn_terminal_reader<R>(mut reader: R, stream: Arc<TerminalStream>) -> thread::JoinHandle<()>
+where
+    R: Read + Send + 'static,
+{
+    thread::spawn(move || {
+        let mut buffer = vec![0_u8; TERMINAL_READ_BUFFER_BYTES];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => stream.push(&buffer[..count]),
+            }
+        }
+        stream.reader_done();
+    })
+}
+
+/// An owned duplicate of the child process handle, so a watcher thread can block on process exit
+/// without touching the session registry and without outliving the handle's validity.
+#[cfg(windows)]
+struct ExitWatch(windows::Win32::Foundation::HANDLE);
+
+// SAFETY: a process handle is a plain kernel object reference usable from any thread.
+#[cfg(windows)]
+unsafe impl Send for ExitWatch {}
+
+#[cfg(windows)]
+impl ExitWatch {
+    fn duplicate_from(child: &dyn PtyChild) -> Option<Self> {
+        use windows::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE};
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        let raw = child.as_raw_handle()?;
+        let mut duplicate = HANDLE::default();
+        // SAFETY: `raw` is the live child handle owned by `child`; the duplicate is independently owned.
+        unsafe {
+            let current = GetCurrentProcess();
+            DuplicateHandle(
+                current,
+                HANDLE(raw),
+                current,
+                &mut duplicate,
+                0,
+                false,
+                DUPLICATE_SAME_ACCESS,
+            )
+            .ok()?;
+        }
+        Some(Self(duplicate))
+    }
+
+    /// `Some(exit code)` once the process ended; `None` on timeout or wait failure.
+    fn wait(&self, timeout_ms: u32) -> Option<Option<u32>> {
+        use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+        // SAFETY: the handle is owned by `self` and valid until drop.
+        let status = unsafe { WaitForSingleObject(self.0, timeout_ms) };
+        if status == WAIT_TIMEOUT {
+            return None;
+        }
+        if status != WAIT_OBJECT_0 {
+            return Some(None);
+        }
+        let mut code = 0_u32;
+        // SAFETY: as above.
+        let read = unsafe { GetExitCodeProcess(self.0, &mut code) };
+        Some(read.ok().map(|()| code))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ExitWatch {
+    fn drop(&mut self) {
+        // SAFETY: the duplicate is owned here and closed exactly once.
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+/// Blocks (no polling of the registry, no UI-thread work) until the shell exits, then finishes the
+/// stream: trailing "exited" text, one CLOSED frame after the last output, the registry flag, and the
+/// drain that reaps the PTY. An explicit stop is handled by the drain worker instead.
+#[cfg(windows)]
+fn spawn_exit_watcher(
+    app_handle: AppHandle,
+    session_id: String,
+    stream: Arc<TerminalStream>,
+    watch: ExitWatch,
+) {
+    let _ = thread::Builder::new()
+        .name("terminal-exit-watch".into())
+        .spawn(move || {
+            let code = loop {
+                if stream.is_shutdown() {
+                    return;
+                }
+                if let Some(code) = watch.wait(1000) {
+                    break code;
+                }
+            };
+            if stream.is_stopping() {
+                return;
+            }
+            let deadline = Instant::now() + TERMINAL_EXIT_QUIET_MAX;
+            while !stream.is_quiet(TERMINAL_EXIT_QUIET) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            if stream.is_stopping() {
+                return;
+            }
+            let status = code.map_or_else(|| "unknown".to_string(), |code| code.to_string());
+            stream.finish(
+                Some(&format!("\r\nTerminal exited with status {status}\r\n")),
+                "exited",
+            );
+            let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+            // The session stays listed (running: false) and attachable; only the PTY and process are reaped.
+            if let Ok(mut runtime) = state.lock() {
+                runtime.terminal_sessions.mark_exited(&session_id);
+            }
+            // Natural root exit does not establish PTY/reader completion: retain a drain slot and reap
+            // it from this thread (nothing else polls) once the worker finished.
+            if let Ok(Some(slot)) = stage_terminal_drain(&app_handle, &state, &session_id, false) {
+                if wait_terminal_drain(&app_handle, &slot).is_ok() {
+                    if let Ok(mut runtime) = state.lock() {
+                        runtime.terminal_sessions.draining.remove(&session_id);
+                    }
+                }
+            }
+        });
 }
 
 fn apply_terminal_capability_environment(command: &mut CommandBuilder) {
@@ -958,162 +1388,6 @@ fn apply_git_bash_shell_integration(command: &mut CommandBuilder) {
     );
 }
 
-fn spawn_terminal_reader<R>(
-    mut reader: R,
-    tx: SyncSender<TerminalReaderMessage>,
-    stream: StackTerminalOutputStream,
-    app_handle: Option<AppHandle>,
-    session_id: String,
-    target_label: String,
-) -> thread::JoinHandle<()> where
-    R: Read + Send + 'static,
-{
-    thread::spawn(move || {
-        let mut buffer = [0_u8; 4096];
-        let mut pending_utf8 = Vec::new();
-        let mut sequence = 1_u64;
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    let text = decode_terminal_output_chunk(&mut pending_utf8, &buffer[..count]);
-                    if text.is_empty() {
-                        continue;
-                    }
-                    let chunk = StackTerminalOutputChunk {
-                        session_id: session_id.clone(),
-                        stream,
-                        text,
-                        sequence,
-                    };
-                    if let Some(app_handle) = &app_handle {
-                        let _ = app_handle.emit_to(
-                            target_label.as_str(),
-                            crate::contracts::events::STACK_TERMINAL_OUTPUT,
-                            &chunk,
-                        );
-                    }
-                    sequence = sequence.saturating_add(1);
-                    match tx.try_send(TerminalReaderMessage {
-                        stream,
-                        text: chunk.text,
-                        sequence: chunk.sequence,
-                    }) {
-                        Ok(()) => {}
-                        Err(mpsc::TrySendError::Full(_)) => {}
-                        Err(mpsc::TrySendError::Disconnected(_)) => break,
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let text = flush_terminal_output_decoder(&mut pending_utf8);
-        if !text.is_empty() {
-            let chunk = StackTerminalOutputChunk {
-                session_id: session_id.clone(),
-                stream,
-                text,
-                sequence,
-            };
-            if let Some(app_handle) = &app_handle {
-                let _ = app_handle.emit_to(
-                    target_label.as_str(),
-                    crate::contracts::events::STACK_TERMINAL_OUTPUT,
-                    &chunk,
-                );
-            }
-            let _ = tx.try_send(TerminalReaderMessage {
-                stream,
-                text: chunk.text,
-                sequence: chunk.sequence,
-            });
-        }
-    })
-}
-
-fn decode_terminal_output_chunk(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
-    pending.extend_from_slice(bytes);
-    match std::str::from_utf8(pending) {
-        Ok(valid) => {
-            let text = valid.to_string();
-            pending.clear();
-            text
-        }
-        Err(error) => {
-            let valid_up_to = error.valid_up_to();
-            if valid_up_to == 0 {
-                if error.error_len().is_none() {
-                    return String::new();
-                }
-                let text = String::from_utf8_lossy(pending).to_string();
-                pending.clear();
-                return text;
-            }
-            let text = String::from_utf8_lossy(&pending[..valid_up_to]).to_string();
-            let remainder = pending[valid_up_to..].to_vec();
-            *pending = remainder;
-            if error.error_len().is_some() && !pending.is_empty() {
-                let replacement = String::from_utf8_lossy(pending).to_string();
-                pending.clear();
-                return format!("{text}{replacement}");
-            }
-            text
-        }
-    }
-}
-
-fn flush_terminal_output_decoder(pending: &mut Vec<u8>) -> String {
-    if pending.is_empty() {
-        return String::new();
-    }
-    let text = String::from_utf8_lossy(pending).to_string();
-    pending.clear();
-    text
-}
-
-fn drain_terminal_output(session: &mut StackTerminalSession) -> Vec<StackTerminalOutputChunk> {
-    let mut chunks = Vec::new();
-    while let Ok(message) = session.output_rx.try_recv() {
-        session.last_output_at = Some(stack_terminal_epoch_ms());
-        chunks.push(StackTerminalOutputChunk {
-            session_id: session.id.clone(),
-            stream: message.stream,
-            text: message.text,
-            sequence: message.sequence,
-        });
-    }
-    chunks
-}
-
-fn refresh_session_running(
-    session: &mut StackTerminalSession,
-    chunks: &mut Vec<StackTerminalOutputChunk>,
-) -> bool {
-    let running = match session.child.try_wait() {
-        Ok(Some(status)) => {
-            if session.running {
-                chunks.push(session.next_chunk(
-                    StackTerminalOutputStream::System,
-                    format!("Terminal exited with status {status}\n"),
-                ));
-            }
-            false
-        }
-        Ok(None) => true,
-        Err(error) => {
-            if session.running {
-                chunks.push(session.next_chunk(
-                    StackTerminalOutputStream::System,
-                    format!("Failed to inspect terminal status: {error}\n"),
-                ));
-            }
-            false
-        }
-    };
-    session.running = running;
-    running
-}
-
 impl StackTerminalSession {
     fn snapshot(&self) -> StackTerminalSessionSnapshot {
         StackTerminalSessionSnapshot {
@@ -1123,27 +1397,12 @@ impl StackTerminalSession {
             running: self.running,
             title: self.title.clone(),
             created_at: self.created_at,
-            last_output_at: self.last_output_at,
+            last_output_at: self.stream.last_output_epoch_ms().or(self.last_output_at),
             command_count: self.command_count,
             cols: self.size.cols,
             rows: self.size.rows,
             pixel_width: self.size.pixel_width,
             pixel_height: self.size.pixel_height,
-        }
-    }
-
-    fn next_chunk(
-        &mut self,
-        stream: StackTerminalOutputStream,
-        text: String,
-    ) -> StackTerminalOutputChunk {
-        let sequence = self.next_sequence;
-        self.next_sequence = self.next_sequence.saturating_add(1);
-        StackTerminalOutputChunk {
-            session_id: self.id.clone(),
-            stream,
-            text,
-            sequence,
         }
     }
 
@@ -1519,22 +1778,6 @@ fn terminal_event_target_label(target_label: Option<&str>) -> Result<String, Str
     }
 }
 
-fn emit_cwd_update(
-    app_handle: &AppHandle,
-    target_label: &str,
-    snapshot: &StackTerminalSessionSnapshot,
-) {
-    let payload = StackTerminalCwdUpdate {
-        session_id: snapshot.session_id.clone(),
-        cwd: snapshot.cwd.clone(),
-    };
-    let _ = app_handle.emit_to(
-        target_label,
-        crate::contracts::events::STACK_TERMINAL_CWD,
-        payload,
-    );
-}
-
 fn emit_terminal_closed(
     app_handle: &AppHandle,
     target_label: &str,
@@ -1699,16 +1942,16 @@ mod tests {
         )
         .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let mut chunks = drain_terminal_output(&mut session);
+        let sink = super::super::terminal_stream::test_support::VecSink::new();
+        session.stream.attach(0, sink.clone()).expect("attach");
+        let output = String::from_utf8_lossy(
+            &super::super::terminal_stream::test_support::collect_output(&sink),
+        )
+        .into_owned();
         assert!(
-            refresh_session_running(&mut session, &mut chunks),
-            "PowerShell ConPTY session exited early with output: {:?}",
-            chunks
+            matches!(session.child.try_wait(), Ok(None)),
+            "PowerShell ConPTY session exited early with output: {output:?}"
         );
-        let output = chunks
-            .iter()
-            .map(|chunk| chunk.text.as_str())
-            .collect::<String>();
         assert!(
             !output.contains("is not recognized as an internal or external command"),
             "PowerShell launch command was quoted incorrectly: {output:?}"
@@ -1767,25 +2010,70 @@ mod tests {
     }
 
     #[test]
-    fn terminal_output_decoder_preserves_split_utf8_sequences() {
-        let mut pending = Vec::new();
+    fn terminal_reader_forwards_raw_bytes_untouched_even_when_utf8_is_split_across_reads() {
+        struct Chunks(std::collections::VecDeque<Vec<u8>>);
+        impl Read for Chunks {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                let Some(chunk) = self.0.pop_front() else {
+                    return Ok(0);
+                };
+                buffer[..chunk.len()].copy_from_slice(&chunk);
+                Ok(chunk.len())
+            }
+        }
+        let reads = vec![
+            vec![0xE2, 0x94],
+            vec![0x80, b' ', b'O', b'K'],
+            b"bad".to_vec(),
+            vec![0xF0, 0x9F],
+        ];
+        let expected: Vec<u8> = reads.iter().flatten().copied().collect();
+        let stream = TerminalStream::new(REPLAY_RING_BYTES);
+        let reader = spawn_terminal_reader(Chunks(reads.into()), Arc::clone(&stream));
+        reader.join().expect("reader thread");
+        let sink = super::super::terminal_stream::test_support::VecSink::new();
+        stream.attach(0, sink.clone()).expect("attach");
+        // No Rust-side decoding: an incomplete trailing sequence is delivered as-is; the renderer's
+        // streaming decoder completes or replaces it.
         assert_eq!(
-            decode_terminal_output_chunk(&mut pending, &[0xE2, 0x94]),
-            ""
+            super::super::terminal_stream::test_support::collect_output(&sink),
+            expected
         );
-        assert_eq!(
-            decode_terminal_output_chunk(&mut pending, &[0x80, b' ', b'O', b'K']),
-            "─ OK"
+        assert!(
+            stream.is_quiet(Duration::from_secs(60)),
+            "reader reported completion"
         );
-        assert!(pending.is_empty());
+    }
 
-        assert_eq!(decode_terminal_output_chunk(&mut pending, b"bad"), "bad");
-        assert_eq!(
-            decode_terminal_output_chunk(&mut pending, &[0xF0, 0x9F]),
-            ""
+    #[test]
+    fn terminal_frames_are_raw_response_bodies_not_json() {
+        let body = TerminalFrame(vec![1, 0, 1, 2, 3]).body().expect("body");
+        assert!(matches!(body, InvokeResponseBody::Raw(bytes) if bytes == vec![1, 0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn terminal_attach_authorizes_the_caller_against_the_session_target() {
+        let mut registry = StackTerminalRegistry::default();
+        registry.insert_test_session_for_target(
+            "stack-term-attach".into(),
+            PathBuf::from("C:/"),
+            shell_windows::TERMINAL_PANEL_LABEL.to_string(),
         );
-        assert_eq!(flush_terminal_output_decoder(&mut pending), "�");
-        assert!(pending.is_empty());
+        let session = registry.session_mut("stack-term-attach").expect("session");
+        let command = crate::contracts::commands::ATTACH_STACK_TERMINAL_SESSION;
+        assert!(authorize_stack_terminal_session_target(
+            shell_windows::TERMINAL_PANEL_LABEL,
+            &session.target_label,
+            command
+        )
+        .is_ok());
+        assert!(authorize_stack_terminal_session_target(
+            shell_windows::STACK_POPUP_LABEL,
+            &session.target_label,
+            command
+        )
+        .is_err());
+        assert!(validate_stack_terminal_session_id("../escape").is_err());
     }
 
     #[test]
@@ -2068,13 +2356,13 @@ mod tests {
         assert!(authorize_stack_terminal_session_target(
             shell_windows::STACK_POPUP_LABEL,
             shell_windows::STACK_POPUP_LABEL,
-            crate::contracts::commands::READ_STACK_TERMINAL,
+            crate::contracts::commands::WRITE_STACK_TERMINAL,
         )
         .is_ok());
         assert!(authorize_stack_terminal_session_target(
             shell_windows::STACK_POPUP_LABEL,
             shell_windows::TERMINAL_PANEL_LABEL,
-            crate::contracts::commands::READ_STACK_TERMINAL,
+            crate::contracts::commands::WRITE_STACK_TERMINAL,
         )
         .is_err());
     }
@@ -2090,6 +2378,131 @@ mod tests {
             Some(shell_windows::TERMINAL_PANEL_LABEL)
         )
         .is_err());
+    }
+
+    fn exited_registry(id: &str) -> (StackTerminalRegistry, Arc<TerminalStream>) {
+        let mut registry = StackTerminalRegistry::default();
+        registry.insert_test_session_for_target(
+            id.to_string(),
+            PathBuf::from("C:/"),
+            shell_windows::TERMINAL_PANEL_LABEL.to_string(),
+        );
+        let stream = Arc::clone(&registry.sessions.get(id).expect("session").stream);
+        (registry, stream)
+    }
+
+    #[test]
+    fn a_naturally_exited_session_stays_listed_and_attachable_after_its_pty_is_reaped() {
+        use super::super::terminal_stream::test_support::{
+            collect_output, decode, Decoded, VecSink,
+        };
+        let id = "stack-term-exited";
+        let (mut registry, stream) = exited_registry(id);
+        stream.push(b"hello");
+        stream.finish(Some("[exited]"), "exited");
+        registry.mark_exited(id);
+        // The drain moves the live session (child, PTY, reader) out of the registry.
+        drop(registry.request_stop(id).expect("stop"));
+        let panel = shell_windows::TERMINAL_PANEL_LABEL;
+        let listed = registry.list_by_target(Some(panel));
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].running, "exited session is not running");
+        assert!(
+            registry.sessions.is_empty(),
+            "no live session is held for it"
+        );
+        let attached = registry
+            .authorized_stream(
+                panel,
+                id,
+                crate::contracts::commands::ATTACH_STACK_TERMINAL_SESSION,
+            )
+            .expect("still attachable");
+        let sink = VecSink::new();
+        attached.attach(0, sink.clone()).expect("attach");
+        let decoded: Vec<_> = sink.frames().iter().map(|frame| decode(frame)).collect();
+        assert_eq!(collect_output(&sink), b"hello[exited]");
+        assert_eq!(decoded.last(), Some(&Decoded::Closed("exited".into())));
+        assert!(registry
+            .authorized_stream(
+                shell_windows::STACK_POPUP_LABEL,
+                id,
+                crate::contracts::commands::ATTACH_STACK_TERMINAL_SESSION
+            )
+            .is_err());
+        assert!(registry
+            .list_by_target(Some(shell_windows::STACK_POPUP_LABEL))
+            .is_empty());
+    }
+
+    #[test]
+    fn attaching_while_the_drain_is_in_flight_uses_the_exited_entry() {
+        let id = "stack-term-draining";
+        let (mut registry, stream) = exited_registry(id);
+        stream.finish(None, "exited");
+        registry.mark_exited(id);
+        // Live session and exited entry coexist until the drain takes the session: listed once.
+        assert_eq!(registry.list_by_target(None).len(), 1);
+        assert!(registry
+            .authorized_stream(
+                shell_windows::TERMINAL_PANEL_LABEL,
+                id,
+                crate::contracts::commands::ACK_STACK_TERMINAL_OUTPUT
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn explicit_stop_removes_the_session_and_forgets_exited_entries_on_request() {
+        let id = "stack-term-stop";
+        let (mut registry, _stream) = exited_registry(id);
+        drop(registry.request_stop(id).expect("stop"));
+        assert!(
+            registry.list_by_target(None).is_empty(),
+            "an explicit stop leaves nothing listed"
+        );
+        assert!(registry
+            .authorized_stream(
+                shell_windows::TERMINAL_PANEL_LABEL,
+                id,
+                crate::contracts::commands::ATTACH_STACK_TERMINAL_SESSION
+            )
+            .is_err());
+
+        let exited_id = "stack-term-closed-by-renderer";
+        let (mut registry, stream) = exited_registry(exited_id);
+        stream.finish(None, "exited");
+        registry.mark_exited(exited_id);
+        drop(registry.request_stop(exited_id).expect("drain"));
+        let stop = crate::contracts::commands::STOP_STACK_TERMINAL;
+        assert!(registry
+            .remove_exited(shell_windows::STACK_POPUP_LABEL, exited_id, stop)
+            .is_err());
+        let removed = registry
+            .remove_exited(shell_windows::TERMINAL_PANEL_LABEL, exited_id, stop)
+            .expect("authorized")
+            .expect("entry");
+        assert!(!removed.running);
+        assert!(registry.list_by_target(None).is_empty());
+        assert!(registry
+            .remove_exited(shell_windows::TERMINAL_PANEL_LABEL, exited_id, stop)
+            .expect("second stop")
+            .is_none());
+    }
+
+    #[test]
+    fn exited_sessions_are_bounded_to_the_newest() {
+        let mut registry = StackTerminalRegistry::default();
+        for index in 0..(MAX_EXITED_SESSIONS + 8) {
+            let id = format!("stack-term-bulk-{index}");
+            registry.insert_test_session(id.clone(), PathBuf::from("C:/"));
+            registry.mark_exited(&id);
+        }
+        assert_eq!(registry.exited.len(), MAX_EXITED_SESSIONS);
+        assert!(!registry.exited.contains_key("stack-term-bulk-0"));
+        assert!(registry
+            .exited
+            .contains_key(&format!("stack-term-bulk-{}", MAX_EXITED_SESSIONS + 7)));
     }
 
     fn test_dir(name: &str) -> PathBuf {

@@ -1,5 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type Event, type UnlistenFn } from '@tauri-apps/api/event';
+import { invoke } from '../ipc/invoke.js';
+import { serialInvoke } from './ipcLane.js';
+import type { Event, UnlistenFn } from '@tauri-apps/api/event';
+import { listenHere } from '../ipc/subscriptions.js';
 import {
   IPC_COMMANDS,
   type CopySpeechHistoryTranscriptRequest,
@@ -50,15 +52,21 @@ export interface ShowSpeechHistoryPanelRequest {
 
 export function startSpeechCapture(reservation: StartSpeechCaptureRequest): Promise<StartSpeechCaptureResponse> {
   const request = reservation;
-  return invoke<StartSpeechCaptureResponse>(IPC_COMMANDS.startSpeechCapture, { request });
+  return serialInvoke('speech', () =>
+    invoke<StartSpeechCaptureResponse>(IPC_COMMANDS.startSpeechCapture, { request })
+  );
 }
 
 export function captureSpeechPasteTarget(capture = true): Promise<number> {
-  return invoke<number>(IPC_COMMANDS.captureSpeechPasteTarget, { capture });
+  return serialInvoke('speech', () =>
+    invoke<number>(IPC_COMMANDS.captureSpeechPasteTarget, { capture })
+  );
 }
 
 export function stopSpeechCapture(request: StopSpeechCaptureRequest): Promise<SpeechStatusResponse> {
-  return invoke<SpeechStatusResponse>(IPC_COMMANDS.stopSpeechCapture, { request });
+  return serialInvoke('speech', () =>
+    invoke<SpeechStatusResponse>(IPC_COMMANDS.stopSpeechCapture, { request })
+  );
 }
 
 export function getSpeechHistory(): Promise<SpeechHistoryEntry[]> {
@@ -83,7 +91,7 @@ export function hideSpeechHistoryPanel(): Promise<void> {
 export function listenSpeechStatus(
   handler: (event: SpeechStatusEvent) => void
 ): Promise<UnlistenFn> {
-  return listen<SpeechStatusEvent>(SPEECH_STATUS_CHANGED_EVENT, (event: Event<SpeechStatusEvent>) => {
+  return listenHere<SpeechStatusEvent>(SPEECH_STATUS_CHANGED_EVENT, (event: Event<SpeechStatusEvent>) => {
     handler(event.payload);
   });
 }
@@ -95,7 +103,7 @@ export function getSpeechStatus(): Promise<SpeechStatusResponse> {
 export function listenSpeechVoiceLevel(
   handler: (event: SpeechVoiceLevelEvent) => void
 ): Promise<UnlistenFn> {
-  return listen<SpeechVoiceLevelEvent>(SPEECH_VOICE_LEVEL_EVENT, (event: Event<SpeechVoiceLevelEvent>) => {
+  return listenHere<SpeechVoiceLevelEvent>(SPEECH_VOICE_LEVEL_EVENT, (event: Event<SpeechVoiceLevelEvent>) => {
     handler(event.payload);
   });
 }

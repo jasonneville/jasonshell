@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export type PinnedTaskbarLauncher = {
@@ -6,13 +6,10 @@ export type PinnedTaskbarLauncher = {
   name: string;
   shortcutPath: string;
   targetPath: string | null;
-  iconDataUrl: string;
+  iconUrl: string;
 };
 
 export function listPinnedTaskbarLaunchers(): Promise<PinnedTaskbarLauncher[]> {
   return invoke(IPC_COMMANDS.listPinnedTaskbarApps);
 }
 
-export function launchPinnedTaskbarLauncher(shortcutPath: string): Promise<void> {
-  return invoke(IPC_COMMANDS.launchPinnedTaskbarApp, { shortcutPath });
-}

@@ -7,7 +7,10 @@ const bridge = vi.hoisted(() => ({
   handlers: new Map<string, (event: { payload: unknown }) => unknown>(),
   invoke: vi.fn(), emit: vi.fn()
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
+vi.mock('@tauri-apps/api/core', async () => {
+  const { relayAwareInvoke } = await import('../support/relayBridge');
+  return { invoke: relayAwareInvoke(bridge.invoke, (_target, event, payload) => (payload === undefined ? bridge.emit(event) : bridge.emit(event, payload))) };
+});
 vi.mock('@tauri-apps/api/event', () => ({
   listen: async (name: string, handler: (event: { payload: unknown }) => unknown) => {
     bridge.handlers.set(name, handler);
@@ -22,8 +25,8 @@ import { TASK_PREVIEW_HIDE_REQUEST_EVENT, TASK_PREVIEW_HOVER_ENTER_EVENT, TASKBA
 
 const base: TaskPreviewPayload = {
   hwnd: '1234', title: 'JasonShell — Editor', processName: 'editor.exe',
-  iconDataUrl: '', isMinimized: false,
-  previewSource: 'captured-image', imageDataUrl: 'data:image/png;base64,capture'
+  iconUrl: '', isMinimized: false,
+  previewSource: 'captured-image', imageUrl: 'data:image/png;base64,capture'
 };
 async function publish(overrides: Partial<TaskPreviewPayload> = {}) {
   await bridge.handlers.get('task-preview:update')?.({ payload: { ...base, ...overrides } });
@@ -72,14 +75,14 @@ it.each([
   expect(container.querySelector('.preview-empty')).toBeNull();
   await publish();
   expect(activation().classList.contains('preview-surface-native')).toBe(false);
-  expect(screen.getByRole('img', { name: `Preview of ${base.title}` }).getAttribute('src')).toBe(base.imageDataUrl);
+  expect(screen.getByRole('img', { name: `Preview of ${base.title}` }).getAttribute('src')).toBe(base.imageUrl);
 });
 
 it('unavailable payload keeps actions and error/fallback text; native hide clears and disables them', async () => {
-  const { container } = await open({ previewSource: 'unavailable', imageDataUrl: null, error: 'Capture denied' });
+  const { container } = await open({ previewSource: 'unavailable', imageUrl: null, error: 'Capture denied' });
   expect(container.querySelector('.preview-empty')?.textContent).toContain('Capture denied');
   expect(activation().getAttribute('aria-disabled')).toBe('false');
-  await publish({ previewSource: 'unavailable', imageDataUrl: null });
+  await publish({ previewSource: 'unavailable', imageUrl: null });
   expect(container.querySelector('.preview-empty')?.textContent).toContain('Preview unavailable');
   await bridge.handlers.get('task-preview:hide')?.({ payload: null });
   await tick();
@@ -148,20 +151,20 @@ it.each(['activate', 'close'] as const)('%s rejection keeps preview actionable w
 });
 
 it('renders decorative application icon, omits blank/broken icons, and resets on replacement payload', async () => {
-  const iconDataUrl = 'data:image/png;base64,app-icon';
-  const { container } = await open({ iconDataUrl });
+  const iconUrl = 'http://icon.localhost/44444444444444444444444444444444';
+  const { container } = await open({ iconUrl });
   const icon = container.querySelector<HTMLImageElement>('.preview-header img');
   expect(icon).not.toBeNull();
-  expect(icon?.getAttribute('src')).toBe(iconDataUrl);
+  expect(icon?.getAttribute('src')).toBe(iconUrl);
   expect(icon?.getAttribute('alt')).toBe('');
   expect(screen.queryByRole('img', { name: /app-icon/i })).toBeNull();
   await fireEvent.error(icon!);
   expect(container.querySelector('.preview-header img')).toBeNull();
-  await publish({ iconDataUrl: 'data:image/png;base64,replacement' });
-  expect(container.querySelector('.preview-header img')?.getAttribute('src')).toBe('data:image/png;base64,replacement');
-  await publish({ iconDataUrl: '   ' });
+  await publish({ iconUrl: 'http://icon.localhost/55555555555555555555555555555555' });
+  expect(container.querySelector('.preview-header img')?.getAttribute('src')).toBe('http://icon.localhost/55555555555555555555555555555555');
+  await publish({ iconUrl: '   ' });
   expect(container.querySelector('.preview-header img')).toBeNull();
-  await publish({ iconDataUrl: '' });
+  await publish({ iconUrl: '' });
   expect(container.querySelector('.preview-header img')).toBeNull();
 });
 

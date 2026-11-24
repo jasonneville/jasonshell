@@ -53,7 +53,7 @@ export type StackSortHeaderState = {
 
 export type StackEntryIconUpdate = {
   path: string;
-  iconDataUrl: string | null;
+  iconUrl: string | null;
 };
 
 export function openStackFolder(
@@ -237,15 +237,15 @@ export function applyStackEntries(
   const mergedEntries = previousEntriesByPath
     ? sortedEntries.map((entry) => {
         const previousEntry = previousEntriesByPath.get(entry.path);
-        if (entry.iconDataUrl != null) {
+        if (entry.iconUrl != null) {
           return entry;
         }
-        if (previousEntry?.iconDataUrl == null) {
+        if (previousEntry?.iconUrl == null) {
           return entry;
         }
         return {
           ...entry,
-          iconDataUrl: previousEntry.iconDataUrl
+          iconUrl: previousEntry.iconUrl
         };
       })
     : sortedEntries;
@@ -404,7 +404,7 @@ export function applyStackEntryIconUpdates(
   const updatesByPath = new Map(
     updates
       .filter((update) => Boolean(update.path))
-      .map((update) => [update.path, update.iconDataUrl])
+      .map((update) => [update.path, update.iconUrl])
   );
   if (!updatesByPath.size) {
     return current;
@@ -415,14 +415,14 @@ export function applyStackEntryIconUpdates(
     if (!updatesByPath.has(entry.path)) {
       return entry;
     }
-    const iconDataUrl = updatesByPath.get(entry.path) ?? null;
-    if (entry.iconDataUrl === iconDataUrl) {
+    const iconUrl = updatesByPath.get(entry.path) ?? null;
+    if (entry.iconUrl === iconUrl) {
       return entry;
     }
     changed = true;
     return {
       ...entry,
-      iconDataUrl
+      iconUrl
     };
   });
 

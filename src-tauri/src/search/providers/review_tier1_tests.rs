@@ -45,7 +45,13 @@ fn direct(id: &str, label: &str) -> QuickCommandEntry {
     }
 }
 
-fn row(id: &str, provider_id: SearchProviderId, kind: SearchResultKind, title: &str, action: SearchResultAction) -> SearchResult {
+fn row(
+    id: &str,
+    provider_id: SearchProviderId,
+    kind: SearchResultKind,
+    title: &str,
+    action: SearchResultAction,
+) -> SearchResult {
     SearchResult {
         id: id.to_string(),
         provider_id,
@@ -62,7 +68,7 @@ fn row(id: &str, provider_id: SearchProviderId, kind: SearchResultKind, title: &
         record_key: id.to_string(),
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: None,
+        icon_url: None,
     }
 }
 
@@ -72,7 +78,9 @@ fn app(title: &str) -> SearchResult {
         SearchProviderId::Apps,
         SearchResultKind::App,
         title,
-        SearchResultAction::OpenApp { path: format!(r"C:\Apps\{title}.lnk") },
+        SearchResultAction::OpenApp {
+            path: format!(r"C:\Apps\{title}.lnk"),
+        },
     )
 }
 
@@ -82,7 +90,9 @@ fn file(title: &str) -> SearchResult {
         SearchProviderId::Everything,
         SearchResultKind::File,
         title,
-        SearchResultAction::OpenFile { path: format!(r"C:\data\{title}") },
+        SearchResultAction::OpenFile {
+            path: format!(r"C:\data\{title}"),
+        },
     );
     file.path = Some(format!(r"C:\data\{title}"));
     file
@@ -116,7 +126,14 @@ fn no_everything(_: &str, _: usize) -> crate::search::providers::everything::Eve
     )
 }
 
-fn engine(query: &str, sequence: u64, inputs: &SearchProviderInputs) -> (Vec<SearchProgressPayload>, crate::search::contracts::SearchEngineResponse) {
+fn engine(
+    query: &str,
+    sequence: u64,
+    inputs: &SearchProviderInputs,
+) -> (
+    Vec<SearchProgressPayload>,
+    crate::search::contracts::SearchEngineResponse,
+) {
     let mut phases = Vec::new();
     let response = crate::search::run_search_engine_with_inputs(
         SearchQueryRequest::new(query, sequence),
@@ -128,17 +145,30 @@ fn engine(query: &str, sequence: u64, inputs: &SearchProviderInputs) -> (Vec<Sea
 }
 
 fn local_phase(phases: &[SearchProgressPayload]) -> &SearchProgressPayload {
-    phases.iter().find(|p| p.phase == SearchProgressPhase::Local).expect("local phase")
+    phases
+        .iter()
+        .find(|p| p.phase == SearchProgressPhase::Local)
+        .expect("local phase")
 }
 
 // ---------------------------------------------------------------- H2 ranking
 
 #[test]
 fn match_reasons_of_quick_command_and_web_rows_survive_ranking() {
-    let mut rows = search_quick_commands("report", 10, &[direct("r", "Report"), direct("w", "Weekly report")]).results;
+    let mut rows = search_quick_commands(
+        "report",
+        10,
+        &[direct("r", "Report"), direct("w", "Weekly report")],
+    )
+    .results;
     rows.extend(search_web("report", 10, WebSearchEngine::Google).results);
     let ranked = rank_visible_results("report", rows, 10);
-    let reason = |id: &str| ranked.iter().find(|r| r.id == id).map(|r| r.match_reason.clone());
+    let reason = |id: &str| {
+        ranked
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.match_reason.clone())
+    };
     assert_eq!(reason("quick:r").as_deref(), Some("exact"));
     assert_eq!(reason("quick:w").as_deref(), Some("wordPrefix"));
 }
@@ -147,7 +177,12 @@ fn match_reasons_of_quick_command_and_web_rows_survive_ranking() {
 fn exact_and_prefix_quick_commands_rank_normally_above_prefix_files() {
     let mut rows = vec![file("report.docx")];
     rows.extend(search_quick_commands("report", 10, &[direct("r", "Report")]).results);
-    assert_eq!(ids(&rank_visible_results("report", rows, 10)).first().copied(), Some("quick:r"));
+    assert_eq!(
+        ids(&rank_visible_results("report", rows, 10))
+            .first()
+            .copied(),
+        Some("quick:r")
+    );
 }
 
 #[test]
@@ -156,20 +191,41 @@ fn word_prefix_quick_command_ranks_below_a_prefix_file() {
     rows.push(file("report.docx"));
     rows.extend(search_web("report", 10, WebSearchEngine::Google).results);
     let ranked = rank_visible_results("report", rows, 10);
-    assert_eq!(ids(&ranked), vec!["everything:report.docx", "quick:w", "web:search"]);
+    assert_eq!(
+        ids(&ranked),
+        vec!["everything:report.docx", "quick:w", "web:search"]
+    );
 }
 
 #[test]
 fn weak_quick_commands_rank_below_every_visible_non_web_row_from_other_providers() {
-    let mut rows = search_quick_commands("report", 10, &[direct("s", "Xreportx"), direct("w", "Weekly report")]).results;
+    let mut rows = search_quick_commands(
+        "report",
+        10,
+        &[direct("s", "Xreportx"), direct("w", "Weekly report")],
+    )
+    .results;
     rows.push(file("my-report-notes-2024.txt"));
     rows.push(app("Reporting Tool"));
     rows.extend(search_web("report", 10, WebSearchEngine::Google).results);
     let ranked = rank_visible_results("report", rows, 10);
-    let pos = |id: &str| ranked.iter().position(|r| r.id == id).unwrap_or_else(|| panic!("{id} in {:?}", ids(&ranked)));
+    let pos = |id: &str| {
+        ranked
+            .iter()
+            .position(|r| r.id == id)
+            .unwrap_or_else(|| panic!("{id} in {:?}", ids(&ranked)))
+    };
     for weak in ["quick:s", "quick:w"] {
-        assert!(pos(weak) > pos("everything:my-report-notes-2024.txt"), "{weak}: {:?}", ids(&ranked));
-        assert!(pos(weak) > pos("app:Reporting Tool"), "{weak}: {:?}", ids(&ranked));
+        assert!(
+            pos(weak) > pos("everything:my-report-notes-2024.txt"),
+            "{weak}: {:?}",
+            ids(&ranked)
+        );
+        assert!(
+            pos(weak) > pos("app:Reporting Tool"),
+            "{weak}: {:?}",
+            ids(&ranked)
+        );
         assert!(pos(weak) < pos("web:search"), "{weak}: {:?}", ids(&ranked));
     }
 }
@@ -180,10 +236,25 @@ fn bare_url_rows_rank_below_exact_and_prefix_file_and_app_matches() {
     rows.push(file("logo.ai"));
     rows.push(app("Logo.ai Studio"));
     let ranked = rank_visible_results("logo.ai", rows, 10);
-    let open = ranked.iter().position(|r| r.id == "web:open-url").expect("open-url row kept");
+    let open = ranked
+        .iter()
+        .position(|r| r.id == "web:open-url")
+        .expect("open-url row kept");
     assert_eq!(ranked[open].match_reason, "bareDomain");
-    assert!(ranked.iter().position(|r| r.id == "everything:logo.ai").unwrap() < open);
-    assert!(ranked.iter().position(|r| r.id == "app:Logo.ai Studio").unwrap() < open);
+    assert!(
+        ranked
+            .iter()
+            .position(|r| r.id == "everything:logo.ai")
+            .unwrap()
+            < open
+    );
+    assert!(
+        ranked
+            .iter()
+            .position(|r| r.id == "app:Logo.ai Studio")
+            .unwrap()
+            < open
+    );
     assert_eq!(ranked.last().map(|r| r.id.as_str()), Some("web:search"));
 }
 
@@ -198,7 +269,11 @@ fn explicit_scheme_url_rows_keep_their_normal_rank_and_reason() {
 #[test]
 fn a_lone_bare_url_row_is_still_returned_in_the_final_response() {
     let (_, response) = engine("github.com", 7_401, &SearchProviderInputs::default());
-    assert!(response.results.iter().any(|r| r.id == "web:open-url"), "{:#?}", ids(&response.results));
+    assert!(
+        response.results.iter().any(|r| r.id == "web:open-url"),
+        "{:#?}",
+        ids(&response.results)
+    );
 }
 
 // ---------------------------------------------------------------- H2 / M1 Local phase
@@ -206,32 +281,60 @@ fn a_lone_bare_url_row_is_still_returned_in_the_final_response() {
 #[test]
 fn weak_quick_commands_are_withheld_from_the_local_phase_but_kept_in_the_final_response() {
     let inputs = SearchProviderInputs {
-        quick_commands: vec![direct("w", "Weekly report"), direct("x", "Xreportx"), direct("p", "Report builder")],
+        quick_commands: vec![
+            direct("w", "Weekly report"),
+            direct("x", "Xreportx"),
+            direct("p", "Report builder"),
+        ],
         ..Default::default()
     };
     let (phases, response) = engine("report", 7_402, &inputs);
-    let local_ids = ids(&local_phase(&phases).results).into_iter().map(str::to_string).collect::<Vec<_>>();
-    assert!(local_ids.contains(&"quick:p".to_string()), "prefix match stays in Local: {local_ids:?}");
-    assert!(!local_ids.contains(&"quick:w".to_string()) && !local_ids.contains(&"quick:x".to_string()), "{local_ids:?}");
+    let local_ids = ids(&local_phase(&phases).results)
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    assert!(
+        local_ids.contains(&"quick:p".to_string()),
+        "prefix match stays in Local: {local_ids:?}"
+    );
+    assert!(
+        !local_ids.contains(&"quick:w".to_string()) && !local_ids.contains(&"quick:x".to_string()),
+        "{local_ids:?}"
+    );
     let final_ids = ids(&response.results);
-    assert!(final_ids.contains(&"quick:w") && final_ids.contains(&"quick:x"), "{final_ids:?}");
+    assert!(
+        final_ids.contains(&"quick:w") && final_ids.contains(&"quick:x"),
+        "{final_ids:?}"
+    );
 }
 
 #[test]
 fn bare_url_rows_are_withheld_from_the_local_phase_but_explicit_urls_are_not() {
     let (phases, response) = engine("logo.ai", 7_403, &SearchProviderInputs::default());
-    assert!(local_phase(&phases).results.iter().all(|r| r.id != "web:open-url"));
+    assert!(local_phase(&phases)
+        .results
+        .iter()
+        .all(|r| r.id != "web:open-url"));
     assert!(response.results.iter().any(|r| r.id == "web:open-url"));
 
     let (phases, _) = engine("https://logo.ai", 7_404, &SearchProviderInputs::default());
-    assert!(local_phase(&phases).results.iter().any(|r| r.id == "web:open-url"));
+    assert!(local_phase(&phases)
+        .results
+        .iter()
+        .any(|r| r.id == "web:open-url"));
 }
 
 #[test]
 fn web_search_fallback_is_never_in_the_local_phase() {
-    let inputs = SearchProviderInputs { quick_commands: vec![direct("p", "Report builder")], ..Default::default() };
+    let inputs = SearchProviderInputs {
+        quick_commands: vec![direct("p", "Report builder")],
+        ..Default::default()
+    };
     let (phases, _) = engine("report", 7_405, &inputs);
-    assert!(local_phase(&phases).results.iter().all(|r| r.id != "web:search"));
+    assert!(local_phase(&phases)
+        .results
+        .iter()
+        .all(|r| r.id != "web:search"));
 }
 
 // ---------------------------------------------------------------- M2 bookmark cache
@@ -249,13 +352,22 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 impl Temp {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("jasonshell-review-bm-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let path = std::env::temp_dir().join(format!(
+            "jasonshell-review-bm-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
     fn profile(&self, profile: &str, url: &str) -> PathBuf {
-        let dir = self.0.join("Google").join("Chrome").join("User Data").join(profile);
+        let dir = self
+            .0
+            .join("Google")
+            .join("Chrome")
+            .join("User Data")
+            .join(profile);
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Bookmarks");
         let doc: Value = json!({"roots":{"bookmark_bar":{"type":"folder","children":[{"type":"url","name":"Rust site","url":url}]}}});
@@ -292,7 +404,11 @@ impl BookmarkFileReader for CountingReader {
 }
 
 fn counting(fail: bool, fixed: Option<&'static str>) -> Arc<CountingReader> {
-    Arc::new(CountingReader { reads: AtomicUsize::new(0), fail, fixed })
+    Arc::new(CountingReader {
+        reads: AtomicUsize::new(0),
+        fail,
+        fixed,
+    })
 }
 
 #[test]
@@ -312,11 +428,28 @@ fn unreadable_files_are_not_retried_inside_the_failure_ttl_and_are_retried_after
     let cache = BookmarkCache::with_reader(reader.clone());
     let t0 = Instant::now();
     assert!(cache.snapshot_at(&root.0, t0).entries.is_empty());
-    assert!(cache.snapshot_at(&root.0, t0 + Duration::from_secs(1)).entries.is_empty());
-    assert!(cache.snapshot_at(&root.0, t0 + BOOKMARK_FAILURE_TTL - Duration::from_millis(1)).entries.is_empty());
-    assert_eq!(reader.reads.load(Ordering::SeqCst), 1, "failure must be cached inside the TTL");
+    assert!(cache
+        .snapshot_at(&root.0, t0 + Duration::from_secs(1))
+        .entries
+        .is_empty());
+    assert!(cache
+        .snapshot_at(
+            &root.0,
+            t0 + BOOKMARK_FAILURE_TTL - Duration::from_millis(1)
+        )
+        .entries
+        .is_empty());
+    assert_eq!(
+        reader.reads.load(Ordering::SeqCst),
+        1,
+        "failure must be cached inside the TTL"
+    );
     let _ = cache.snapshot_at(&root.0, t0 + BOOKMARK_FAILURE_TTL + Duration::from_secs(1));
-    assert_eq!(reader.reads.load(Ordering::SeqCst), 2, "retry after TTL expiry");
+    assert_eq!(
+        reader.reads.load(Ordering::SeqCst),
+        2,
+        "retry after TTL expiry"
+    );
 }
 
 #[test]
@@ -328,9 +461,20 @@ fn directory_discovery_is_throttled_by_the_interval() {
     assert_eq!(cache.snapshot_at(&root.0, t0).entries.len(), 1);
     root.profile("Profile 1", "https://b.example/");
     let early = cache.snapshot_at(&root.0, t0 + Duration::from_secs(1));
-    assert_eq!(cache.discovery_scans(), 1, "discovery reused inside the interval");
-    assert_eq!(early.entries.len(), 1, "new profile not seen before the interval elapses");
-    let later = cache.snapshot_at(&root.0, t0 + BOOKMARK_DISCOVERY_INTERVAL + Duration::from_secs(1));
+    assert_eq!(
+        cache.discovery_scans(),
+        1,
+        "discovery reused inside the interval"
+    );
+    assert_eq!(
+        early.entries.len(),
+        1,
+        "new profile not seen before the interval elapses"
+    );
+    let later = cache.snapshot_at(
+        &root.0,
+        t0 + BOOKMARK_DISCOVERY_INTERVAL + Duration::from_secs(1),
+    );
     assert_eq!(cache.discovery_scans(), 2);
     assert_eq!(later.entries.len(), 2);
 }
@@ -355,9 +499,17 @@ fn total_byte_cap_skips_files_beyond_the_cumulative_budget() {
     let root = Temp::new();
     // Four 11 MiB files (zero-filled; the injected reader returns valid JSON): two fit in 32 MiB.
     let size = 11 * 1024 * 1024;
-    for (i, name) in ["Default", "Profile 1", "Profile 2", "Profile 3"].iter().enumerate() {
+    for (i, name) in ["Default", "Profile 1", "Profile 2", "Profile 3"]
+        .iter()
+        .enumerate()
+    {
         let file = root.profile(name, &format!("https://p{i}.example/"));
-        fs::OpenOptions::new().write(true).open(file).unwrap().set_len(size).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
     }
     let reader = counting(false, Some(VALID));
     let cache = BookmarkCache::with_reader(reader.clone());
@@ -383,28 +535,50 @@ fn a_blocked_reader_never_stalls_last_known_or_refresh_if_due_and_results_arrive
     let root = Temp::new();
     root.profile("Default", "https://rust-lang.example/");
     let (release, gate) = mpsc::channel();
-    let reader = Arc::new(GatedReader { gate: Mutex::new(gate), entered: AtomicUsize::new(0) });
+    let reader = Arc::new(GatedReader {
+        gate: Mutex::new(gate),
+        entered: AtomicUsize::new(0),
+    });
     let cache = Arc::new(BookmarkCache::with_reader(reader.clone()));
 
     let started = Instant::now();
-    assert!(cache.last_known(&root.0).is_none(), "no data and no I/O before the first refresh");
+    assert!(
+        cache.last_known(&root.0).is_none(),
+        "no data and no I/O before the first refresh"
+    );
     for _ in 0..5 {
         cache.refresh_if_due(&root.0);
     }
-    assert!(started.elapsed() < Duration::from_secs(2), "blocked reader stalled the caller for {:?}", started.elapsed());
-    assert!(cache.last_known(&root.0).map_or(true, |s| s.entries.is_empty()));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "blocked reader stalled the caller for {:?}",
+        started.elapsed()
+    );
+    assert!(cache
+        .last_known(&root.0)
+        .map_or(true, |s| s.entries.is_empty()));
 
     release.send(()).unwrap();
     drop(release);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if cache.last_known(&root.0).map_or(false, |s| s.entries.len() == 1) {
+        if cache
+            .last_known(&root.0)
+            .map_or(false, |s| s.entries.len() == 1)
+        {
             break;
         }
-        assert!(Instant::now() < deadline, "background refresh never completed");
+        assert!(
+            Instant::now() < deadline,
+            "background refresh never completed"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(reader.entered.load(Ordering::SeqCst), 1, "single-flight refresh: exactly one read");
+    assert_eq!(
+        reader.entered.load(Ordering::SeqCst),
+        1,
+        "single-flight refresh: exactly one read"
+    );
 }
 
 // ---------------------------------------------------------------- L4 / L5
@@ -412,9 +586,19 @@ fn a_blocked_reader_never_stalls_last_known_or_refresh_if_due_and_results_arrive
 #[test]
 fn search_quick_command_outcome_serializes_with_a_typed_discriminant() {
     use crate::quick_commands::SearchQuickCommandRunResult as R;
-    let started = serde_json::to_value(R::Started { run_id: "run-1".into(), process_id: 7 }).unwrap();
-    assert_eq!(started, json!({"outcome": "started", "runId": "run-1", "processId": 7}));
-    let panel = serde_json::to_value(R::OpenPanel { command_id: "build".into() }).unwrap();
+    let started = serde_json::to_value(R::Started {
+        run_id: "run-1".into(),
+        process_id: 7,
+    })
+    .unwrap();
+    assert_eq!(
+        started,
+        json!({"outcome": "started", "runId": "run-1", "processId": 7})
+    );
+    let panel = serde_json::to_value(R::OpenPanel {
+        command_id: "build".into(),
+    })
+    .unwrap();
     assert_eq!(panel, json!({"outcome": "openPanel", "commandId": "build"}));
 }
 
@@ -423,7 +607,16 @@ fn settings_load_failure_keeps_the_last_good_web_engine() {
     use crate::search::web_engine_after_settings_load as resolve;
     let mut settings = ShellSettings::default();
     settings.search.web_engine = WebSearchEngine::Brave;
-    assert_eq!(resolve(WebSearchEngine::Google, Ok(settings)), WebSearchEngine::Brave);
-    assert_eq!(resolve(WebSearchEngine::Bing, Err("settings locked".into())), WebSearchEngine::Bing);
-    assert_eq!(resolve(WebSearchEngine::DuckDuckGo, Err(String::new())), WebSearchEngine::DuckDuckGo);
+    assert_eq!(
+        resolve(WebSearchEngine::Google, Ok(settings)),
+        WebSearchEngine::Brave
+    );
+    assert_eq!(
+        resolve(WebSearchEngine::Bing, Err("settings locked".into())),
+        WebSearchEngine::Bing
+    );
+    assert_eq!(
+        resolve(WebSearchEngine::DuckDuckGo, Err(String::new())),
+        WebSearchEngine::DuckDuckGo
+    );
 }

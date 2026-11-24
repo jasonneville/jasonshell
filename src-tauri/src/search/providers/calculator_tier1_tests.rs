@@ -64,7 +64,11 @@ fn assert_calc(query: &str, expected: &str) {
 }
 
 fn assert_no_calc(query: &str) {
-    assert_eq!(calc(query), None, "query {query:?} must not produce a result");
+    assert_eq!(
+        calc(query),
+        None,
+        "query {query:?} must not produce a result"
+    );
 }
 
 #[test]
@@ -196,8 +200,23 @@ fn division_by_zero_overflow_and_nan_yield_no_result() {
 #[test]
 fn queries_without_an_operator_are_not_calculations() {
     for query in [
-        "42", "2024", "-5", "- 5", "(5)", "0xFF", "1e3", "hello world", "readme.md",
-        "1.2.3", "10.0.0.1", "c++", "node-v20", "a-b", "pi", "x*2", "a+b",
+        "42",
+        "2024",
+        "-5",
+        "- 5",
+        "(5)",
+        "0xFF",
+        "1e3",
+        "hello world",
+        "readme.md",
+        "1.2.3",
+        "10.0.0.1",
+        "c++",
+        "node-v20",
+        "a-b",
+        "pi",
+        "x*2",
+        "a+b",
     ] {
         assert_no_calc(query);
     }
@@ -237,8 +256,8 @@ fn ambiguous_date_phone_and_version_patterns_are_rejected() {
 #[test]
 fn malformed_syntax_yields_no_result() {
     for query in [
-        "2+", "+2", "*2", "2**3", "2 +* 3", "()", "(2", "2)", "(2+3", "2(3)", "1,000+2",
-        "2 3 +", "2 + + 3x",
+        "2+", "+2", "*2", "2**3", "2 +* 3", "()", "(2", "2)", "(2+3", "2(3)", "1,000+2", "2 3 +",
+        "2 + + 3x",
     ] {
         assert_no_calc(query);
     }
@@ -252,7 +271,9 @@ fn leading_equals_forces_evaluation_of_plain_values() {
     assert_calc("= 2024", "2024");
     assert_calc("=0xFF", "255");
     assert_eq!(
-        evaluate_calculator_query("=0xFF").and_then(|value| value.hex).as_deref(),
+        evaluate_calculator_query("=0xFF")
+            .and_then(|value| value.hex)
+            .as_deref(),
         Some("0xFF")
     );
     for query in ["=", "= ", "==1+1", "=abc", "=2+", "=1/0"] {
@@ -336,14 +357,26 @@ fn provider_row_copies_the_plain_result_through_copy_text() {
     assert_eq!(run.results.len(), 1);
     let row = &run.results[0];
     assert_eq!(row.id, "calculator:result");
-    assert!(row.record_key.starts_with("calculator:result"), "{}", row.record_key);
+    assert!(
+        row.record_key.starts_with("calculator:result"),
+        "{}",
+        row.record_key
+    );
     assert_eq!(row.provider_id, SearchProviderId::Calculator);
     assert_eq!(row.kind, SearchResultKind::Calculator);
     assert_eq!(row.title, "42");
-    assert_eq!(row.action, SearchResultAction::CopyText { text: "42".to_string() });
+    assert_eq!(
+        row.action,
+        SearchResultAction::CopyText {
+            text: "42".to_string()
+        }
+    );
     assert!(row.action.is_safe());
     let subtitle = row.subtitle.as_deref().unwrap_or_default();
-    assert!(subtitle.contains("0x2A") && subtitle.contains("0b101010"), "{subtitle:?}");
+    assert!(
+        subtitle.contains("0x2A") && subtitle.contains("0b101010"),
+        "{subtitle:?}"
+    );
     assert_eq!(run.timing.provider_id, SearchProviderId::Calculator);
     assert_eq!(run.timing.result_count, 1);
     assert_eq!(run.health.provider_id, SearchProviderId::Calculator);
@@ -354,8 +387,16 @@ fn provider_row_copies_the_plain_result_through_copy_text() {
 fn provider_row_for_fractions_has_no_radix_text_and_non_calculations_have_no_rows() {
     let run = search_calculator("0.5+1", 10);
     let subtitle = run.results[0].subtitle.clone().unwrap_or_default();
-    assert!(!subtitle.contains("0x") && !subtitle.contains("0b"), "{subtitle:?}");
-    assert_eq!(run.results[0].action, SearchResultAction::CopyText { text: "1.5".to_string() });
+    assert!(
+        !subtitle.contains("0x") && !subtitle.contains("0b"),
+        "{subtitle:?}"
+    );
+    assert_eq!(
+        run.results[0].action,
+        SearchResultAction::CopyText {
+            text: "1.5".to_string()
+        }
+    );
     for query in ["42", "c++", "", "   ", "2026-11-23", "1/0"] {
         let run = search_calculator(query, 10);
         assert!(run.results.is_empty(), "query {query:?}");
@@ -386,7 +427,7 @@ fn row(
         record_key: id.to_string(),
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: None,
+        icon_url: None,
     }
 }
 
@@ -399,12 +440,18 @@ fn valid_calculation_is_ranked_first_and_is_not_dropped_by_the_text_matcher() {
         SearchProviderId::Apps,
         SearchResultKind::App,
         "6*7",
-        SearchResultAction::OpenApp { path: r"C:\Apps\Six.lnk".to_string() },
+        SearchResultAction::OpenApp {
+            path: r"C:\Apps\Six.lnk".to_string(),
+        },
     );
     let mut rows = vec![app];
     rows.extend(calculator);
     let ranked = rank_visible_results("6*7", rows, 10);
-    assert_eq!(ranked.first().map(|r| r.id.as_str()), Some("calculator:result"), "{ranked:#?}");
+    assert_eq!(
+        ranked.first().map(|r| r.id.as_str()),
+        Some("calculator:result"),
+        "{ranked:#?}"
+    );
 }
 
 #[test]
@@ -418,7 +465,12 @@ fn engine_returns_calculation_first_and_reports_calculator_timing_and_health() {
     let response = run_engine("6*7");
     let first = response.results.first().expect("calculator result");
     assert_eq!(first.id, "calculator:result");
-    assert_eq!(first.action, SearchResultAction::CopyText { text: "42".to_string() });
+    assert_eq!(
+        first.action,
+        SearchResultAction::CopyText {
+            text: "42".to_string()
+        }
+    );
     assert!(response
         .provider_timings
         .iter()
@@ -431,10 +483,21 @@ fn engine_returns_calculation_first_and_reports_calculator_timing_and_health() {
 
 #[test]
 fn engine_does_not_pollute_ordinary_queries_with_calculator_rows() {
-    for query in ["42", "2024", "c++", "node-v20", "readme.md", "2026-11-23", "display settings"] {
+    for query in [
+        "42",
+        "2024",
+        "c++",
+        "node-v20",
+        "readme.md",
+        "2026-11-23",
+        "display settings",
+    ] {
         let response = run_engine(query);
         assert!(
-            response.results.iter().all(|r| r.kind != SearchResultKind::Calculator),
+            response
+                .results
+                .iter()
+                .all(|r| r.kind != SearchResultKind::Calculator),
             "query {query:?}: {:#?}",
             response.results
         );
@@ -474,9 +537,16 @@ fn integers_beyond_two_to_the_fifty_third_are_exact_or_no_result() {
 #[test]
 fn bitwise_and_on_large_literals_uses_exact_integer_arithmetic_or_gives_no_result() {
     let value = calc("0x20000000000001 & 1");
-    assert!(value.as_deref() == Some("1") || value.is_none(), "{value:?}");
+    assert!(
+        value.as_deref() == Some("1") || value.is_none(),
+        "{value:?}"
+    );
     let shifted = calc("0x20000000000001 >> 1");
-    assert!(shifted.as_deref() == Some("4503599627370496") || shifted.is_none(), "{shifted:?}");
+    assert!(
+        shifted.as_deref() == Some("4503599627370496") || shifted.is_none(),
+        "{shifted:?}"
+    );
     // Hex/bin secondary text is only produced for exactly representable integers.
-    assert!(evaluate_calculator_query("2^53 + 1").map_or(true, |v| v.hex.is_none() || v.text == "9007199254740993"));
+    assert!(evaluate_calculator_query("2^53 + 1")
+        .map_or(true, |v| v.hex.is_none() || v.text == "9007199254740993"));
 }

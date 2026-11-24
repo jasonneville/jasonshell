@@ -10,11 +10,11 @@ pub const MAX_SPEECH_HISTORY_ENTRIES: usize = 5;
 /// Maximum retained transcript bytes per process-session history entry.
 pub const MAX_SPEECH_HISTORY_TRANSCRIPT_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(transparent)]
-pub struct SpeechSessionNonce(pub u64);
+pub struct SpeechSessionNonce(#[specta(type = specta_typescript::Number)] pub u64);
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum SpeechStatusKind {
     Idle,
@@ -50,22 +50,23 @@ pub struct SpeechVoiceLevelEvent {
     pub level: f32,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechStatusResponse {
     pub status: SpeechStatusKind,
     pub nonce: Option<SpeechSessionNonce>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StopSpeechCaptureRequest {
     pub nonce: SpeechSessionNonce,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartSpeechCaptureRequest {
+    #[specta(type = specta_typescript::Number)]
     pub reservation_id: u64,
 }
 
@@ -81,20 +82,20 @@ pub enum SpeechHotkeyActivation {
     },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CopySpeechHistoryTranscriptRequest {
     pub nonce: SpeechSessionNonce,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartSpeechCaptureResponse {
     pub nonce: SpeechSessionNonce,
     pub status: SpeechStatusKind,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechHistoryEntry {
     pub nonce: SpeechSessionNonce,

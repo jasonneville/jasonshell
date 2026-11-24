@@ -1,13 +1,13 @@
 <script lang="ts">
   import { Progress } from 'melt/builders';
 
-  let className = '';
-
-  export let value = 0;
-  export let max = 100;
-  export let label = '';
-  export let tone: 'cpu' | 'memory' | 'gpu' = 'cpu';
-  export { className as class };
+  let {
+    value = 0,
+    max = 100,
+    label = '',
+    tone = 'cpu',
+    class: className = ''
+  }: { value?: number; max?: number; label?: string; tone?: 'cpu' | 'memory' | 'gpu'; class?: string } = $props();
 
   const progress = new Progress({
     value: () => value,
@@ -26,7 +26,7 @@
 <style>
   .melt-progress {
     background: var(--js-color-surface-overlay);
-    border-radius: 999px;
+    border-radius: var(--js-radius-full);
     display: block;
     height: 0.28rem;
     overflow: hidden;

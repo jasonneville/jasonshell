@@ -5,12 +5,19 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import picomatch from 'picomatch';
+import { createServer as createNetServer } from 'node:net';
 import { createServer, resolveConfig } from 'vite';
 import WebSocket from 'ws';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const configFile = fileURLToPath(new URL('../vite.config.ts', import.meta.url));
 const remoteHost = '192.0.2.1';
+// Ask the OS for a port that is free right now (another dev server may own the default ones).
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = createNetServer();
+  probe.once('error', reject);
+  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
 let localConfig;
 let remoteConfig;
 
@@ -160,7 +167,7 @@ test('actual Vite watcher excludes Rust outputs while delivering source changes 
     }],
     server: {
       host: '127.0.0.1',
-      port: 0,
+      port: await freePort(),
       strictPort: true,
       watch: localConfig.server.watch,
       hmr: { host: '127.0.0.1' }

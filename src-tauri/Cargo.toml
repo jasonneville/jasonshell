@@ -11,6 +11,15 @@ text-document-feasibility = []
 
 [build-dependencies]
 tauri-build = { version = "2.0.0", features = [] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+# AST-level guard test for the IPC command inventory (src/ipc/inventory_guard_tests.rs).
+proc-macro2 = "=1.0.106"
+# Mock runtime for the instrument_handler behavioural test.
+tauri = { version = "2.0.0", features = ["test"] }
+syn = { version = "=2.0.117", features = ["full", "visit"] }
 
 [dependencies]
 aes-gcm = "0.10.3"
@@ -27,8 +36,14 @@ raw-window-handle = "0.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10.9"
-tauri = { version = "2.0.0", features = [] }
+tauri = { version = "2.0.0", features = ["specta"] }
+specta = { version = "=2.0.0-rc.28", features = ["derive", "function", "serde_json"] }
+specta-typescript = "=0.0.15"
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+tracing = "=0.1.44"
+tracing-appender = "=0.2.5"
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["std", "env-filter", "registry", "fmt"] }
 
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.54.4", default-features = false, features = ["drag-drop"] }
@@ -46,6 +61,10 @@ windows = { version = "0.61.3", features = [
   "Win32_Storage_Xps",
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Console",
+  "Win32_System_RemoteDesktop",
+  "Win32_UI_HiDpi",
   "Win32_Devices_FunctionDiscovery",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Dwm",
@@ -89,3 +108,12 @@ wry = { path = "vendor/wry" }
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Optimized, but cheaper to build than release (no LTO). Used only by
+# `npm run perf:baseline`, always with CARGO_TARGET_DIR=src-tauri/target/perf, so
+# it never writes src-tauri/target/release.
+[profile.perf]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = "none"

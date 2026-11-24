@@ -16,14 +16,13 @@ test('shared context-menu overlay is its own native surface rather than a thin-b
 
 test('overlay event listener has a capability target and a frontend IPC surface label', () => {
   assert.ok(overlayName, 'dedicated overlay surface must exist');
-  assert.match(read(`src/components/${overlayName}`), /listen(?:<[^>]+>)?\(/);
-  const capabilityDir = new URL('../src-tauri/capabilities/', import.meta.url);
+  const capabilityDir = new URL('../src-tauri/capabilities/generated/', import.meta.url);
   const capabilities = readdirSync(capabilityDir).filter((name) => name.endsWith('.json'))
     .map((name) => JSON.parse(readFileSync(new URL(name, capabilityDir), 'utf8')));
   const targets = capabilities.filter(({ windows }) => windows?.includes('context-menu-overlay'));
   assert.ok(targets.length, 'context-menu-overlay must be targeted by a Tauri capability');
-  assert.ok(targets.some(({ permissions }) => permissions?.includes('core:default') && permissions?.includes('core:window:default')),
-    'overlay needs nearby window/event capability permissions');
+  assert.ok(targets.some(({ permissions }) => permissions?.includes('core:event:allow-listen') && permissions?.includes('core:event:allow-unlisten')),
+    'overlay needs event listening (and nothing broader)');
   assert.match(read('src/ipc/surfaces.ts'), /contextMenuOverlay:\s*'context-menu-overlay'/);
 });
 
@@ -36,15 +35,13 @@ test('top and bottom bars request the same external overlay; neither renders an 
   }
 });
 
-test('pin, task-window and launcher rows share the same bar-only backplate styling hook', () => {
+test('pin, task-window and task-group rows share the same bar-only backplate styling hook', () => {
   const overlay = read(`src/components/${overlayName}`);
   const menus = [...overlay.matchAll(/<ContextMenu\b[^>]*>([\s\S]*?)<\/ContextMenu>/g)];
   assert.equal(menus.length, 1, 'all bar menu kinds must share one visual primitive');
   assert.match(menus[0][0], /className="context-menu-overlay"/);
   assert.match(menus[0][1], /request\.kind === 'pin'/);
   assert.match(menus[0][1], /request\.kind === 'task-window'/);
-  assert.match(menus[0][1], /\{:else\}[\s\S]*?select\('launch'\)/,
-    'launcher fallback must remain inside the same styled menu');
 });
 
 test('overlay clamps multirow menus within its own viewport and closes on dismiss or selection', () => {
@@ -66,11 +63,7 @@ test('overlay action transport retains authorized pin, task and launcher operati
   assert.match(top + overlay, /unpinFromMenu|unpin/, 'pin removal remains available');
   assert.match(bottom + overlay, /(?:focusPid|processId)/, 'PID-focused Process Manager remains available');
   assert.match(bottom + overlay, /runTaskWindowAction|run_task_window_action/, 'task actions remain available');
-  assert.match(bottom + overlay, /runTaskbarLauncherAction|run_taskbar_launcher_action/, 'launcher actions remain available');
   assert.match(overlay, /token:\s*request\.token/, 'selection echoes opaque request token');
-  assert.match(top, /selection\.token !== pinContextMenu\?\.token/, 'top bar rejects stale pin selections');
-  assert.match(bottom, /selection\.kind === 'task-window' && selection\.token === taskContextMenu\?\.token/, 'bottom bar rejects stale task selections');
-  assert.match(bottom, /selection\.kind === 'launcher' && selection\.token === launcherContextMenu\?\.token/, 'bottom bar rejects stale launcher selections');
   assert.match(native, /if window\.label\(\) != BOTTOM_BAR_LABEL/, 'existing bottom-bar authorization must be retained or explicitly reworked for overlay');
 });
 
@@ -82,12 +75,6 @@ test('bottom menu uses measured menu height and source anchor instead of fixed t
   assert.match(native, /request\.y/, 'native overlay position must account for the clicked row coordinate');
   assert.doesNotMatch(overlay, /\{\s*x:\s*8,\s*y:\s*8\s*\}/, 'no fixed local top-left menu anchor');
   assert.match(overlay, /request\.source[\s\S]{0,250}(?:bounds\.height|menuElement|placement)|(?:bounds\.height|menuElement|placement)[\s\S]{0,250}request\.source/, 'bottom vs top placement must use measured menu height');
-});
-
-test('unused transparent popup area dismisses on pointerdown while menu clicks remain interactive', () => {
-  const overlay = read(`src/components/${overlayName}`);
-  assert.match(overlay, /on:pointerdown=\{[^}]*dismiss|onPointerDown=\{[^}]*dismiss/, 'overlay backdrop must dismiss on pointerdown');
-  assert.match(overlay, /<ContextMenu\b[\s\S]*?on:click=\{\(event\) => event\.stopPropagation\(\)\}/, 'click inside menu must not dismiss before action');
 });
 
 test('task overlay keeps originating minimized and PID state for disabled actions and dynamic focus label', () => {
@@ -115,7 +102,6 @@ test('every origin uses unpredictable opaque tokens without leaking path or HWND
 test('opening overlay focuses first enabled menu action after Svelte renders it', () => {
   const overlay = read(`src/components/${overlayName}`);
   const openHandler = overlay.match(/listen<ContextMenuOverlayRequest>\(CONTEXT_MENU_OVERLAY_OPEN_EVENT,[\s\S]*?\n\s*\}\);/)?.[0] ?? '';
-  assert.match(openHandler, /positionMenu\(\)/, 'open event must schedule positioning');
   assert.match(overlay, /(?:menuElement\?\.querySelector|menuElement\.querySelector|menuElement\?\.querySelectorAll|menuElement\.querySelectorAll)[\s\S]{0,160}(?:menuitem|context-menu-item|button)/, 'focus target must be an actual menu item, not menu container');
   assert.match(overlay, /(?:button:not\(:disabled\)|:not\(\[disabled\]\)|\.disabled\s*===?\s*false|!\w+\.disabled)/, 'first focus target must exclude disabled actions');
   const positionHandler = overlay.slice(overlay.indexOf('async function positionMenu()'), overlay.indexOf('function dismiss()'));

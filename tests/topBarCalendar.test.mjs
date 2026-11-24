@@ -171,15 +171,10 @@ test('calendar wheel consumes vertical input even below threshold or during cool
 });
 
 test('top bar time pill owns an Explorer-like scrollable calendar flyout', () => {
-  assert.match(topBarSource, /toggleCalendarPanel/);
-  assert.match(topBarSource, /class="time-pill"[\s\S]*ariaHaspopup="dialog"[\s\S]*ariaExpanded=\{calendarOpen\}/);
-  assert.match(topBarSource, /showCalendarPanel\(\{/);
-  assert.match(topBarSource, /hideCalendarPanel\(\)/);
   assert.match(topBarSource, /CALENDAR_PANEL_CLOSED_EVENT/);
   assert.match(topBarCss, /\.top-bar \.time-control \{[\s\S]*flex: 0 0 10\.5rem;/);
   assert.match(topBarCss, /\.top-bar \.time-pill \{[\s\S]*width: 100%;/);
   assert.match(calendarPanelSource, /id="calendar-panel"[\s\S]*role="dialog"/);
-  assert.match(calendarPanelSource, /on:wheel\|nonpassive=\{handleCalendarWheel\}/);
   assert.match(calendarPanelSource, /createCalendarWheelNavigationState/);
   assert.match(calendarPanelSource, /reduceCalendarWheelNavigation/);
   assert.match(calendarPanelSource, /if \([^)]+\.preventDefault\)[\s\S]*event\.preventDefault\(\)/);

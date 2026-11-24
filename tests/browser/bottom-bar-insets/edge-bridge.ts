@@ -7,10 +7,10 @@ const params = new URLSearchParams(location.search);
 export const settings = defaultShellSettings();
 settings.ui.bottomBarHeightLogical = Number(params.get('height') ?? 32.4);
 settings.ui.lockBottomBarHeight = params.get('unlocked') !== '1';
-const iconDataUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#82b5ef"/></svg>');
+const iconUrl = 'http://icon.localhost/00000000000000000000000000000000';
 export const rows = Array.from({ length: 6 }, (_, i) => ({ hwnd: String(501 + i), processId: i ? 502 : 501,
   processName: i ? 'Grouped editor' : 'Direct editor', title: i ? `Grouped document ${i}` : 'Direct — a very long document title for edge hover ticker continuity regression',
-  iconDataUrl, isActive: i === 0, isMinimized: i === 1, activityState: i === 2 ? 'busy' : 'idle',
+  iconUrl, isActive: i === 0, isMinimized: i === 1, activityState: i === 2 ? 'busy' : 'idle',
   attentionState: i === 0 ? 'requested' : 'idle', toastCount: i === 0 ? 1 : 0 }));
 let sequence = 0;
 let releaseActivation: (() => void) | null = null;

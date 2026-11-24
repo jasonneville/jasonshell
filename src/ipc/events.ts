@@ -1,58 +1,14 @@
+// Event names come from the generated inventory (src/ipc/bindings.ts <- src-tauri/src/contracts.rs `events`).
+// `IPC_EVENTS` keeps its historical keys for wrappers and mocks; `standardHotkeyCapture` is the one old
+// key that differs from the generated one (`standardHotkeysCapture`).
+import { EVENTS } from './bindings.js';
+
+export { EVENTS };
+export type { EventName, EventPayloads } from './bindings.js';
+
 export const IPC_EVENTS = {
-  standardHotkeyCapture: 'standard-hotkeys:capture',
-  processManagerOpenRequested: 'process-manager:open-requested',
-  settingsOpenRequested: 'settings:open-requested',
-  quickCommandsToggle: 'quick-commands:toggle',
-  snipContext: 'snip:context',
-  snipPrepareBar: 'snip:prepare_bar',
-  snipReleaseBar: 'snip:release_bar',
-  snipHotkeyFeedback: 'snip:hotkey_feedback',
-  snipArmed: 'snip:armed',
-  // Convenience subset for shared cross-window frontend wrappers. Rust event
-  // authority lives in src-tauri/src/contracts.rs; feature-local constants may
-  // exist for events not consumed across generic wrappers.
-  audioPanelOpen: 'audio-panel:open',
-  audioPanelClosed: 'audio-panel:closed',
-  speechHistoryPanelOpen: 'speech-history-panel:open',
-  speechHistoryPanelClosed: 'speech-history-panel:closed',
-  processManagerOpen: 'process-manager:open',
-  processManagerClosed: 'process-manager:closed',
-  trayPanelOpen: 'tray-panel:open',
-  trayPanelClosed: 'tray-panel:closed',
-  terminalPanelOpen: 'terminal-panel:open',
-  terminalPanelClosed: 'terminal-panel:closed',
-  commandPanelClosed: 'command-panel:closed',
-  commandPanelNotificationTarget: 'command-panel:notification-target',
-  quickCommandNotificationOpenPanel: 'quick-command-notification:open-panel',
-  calendarPanelOpen: 'calendar-panel:open',
-  calendarPanelClosed: 'calendar-panel:closed',
-  searchPanelUpdate: 'search-panel:update',
-  searchPanelActivate: 'search-panel:activate',
-  searchPanelSelect: 'search-panel:select',
-  searchPanelPinFolder: 'search-panel:pin-folder',
-  searchPanelInteraction: 'search-panel:interaction',
-  searchPanelClosed: 'search-panel:closed',
-  searchIndexRefreshed: 'search-index:refreshed',
-  quickCommandRunUpdated: 'quick-command:run-updated',
-  quickLaunchPanelOpen: 'quick-launch-panel:open',
-  quickLaunchPanelClosed: 'quick-launch-panel:closed',
-  stackPopupOpen: 'stack-popup:open',
-  stackFileOperationProgress: 'stack-operation:progress',
-  stackTerminalClosed: 'stack-terminal:closed',
-  stackTerminalCwd: 'stack-terminal:cwd',
-  stackTerminalOutput: 'stack-terminal:output',
-  stackPinsUpdated: 'stack-pins:updated',
-  taskStarted: 'task:started',
-  taskOutput: 'task:output',
-  taskCompleted: 'task:completed',
-  taskbarRefreshLaunchers: 'taskbar:refresh-launchers',
-  taskbarRefreshWindows: 'taskbar:refresh-windows',
-  taskPreviewHoverEnter: 'task-preview:hover-enter',
-  taskPreviewUpdate: 'task-preview:update',
-  taskPreviewHide: 'task-preview:hide',
-  speechStatusChanged: 'speech:status-changed',
-  speechVoiceLevel: 'speech:voice-level',
-  topBarPinMenuAction: 'top-bar:pin-menu-action'
+  ...EVENTS,
+  standardHotkeyCapture: EVENTS.standardHotkeysCapture
 } as const;
 
 export type IpcEventName = (typeof IPC_EVENTS)[keyof typeof IPC_EVENTS];
@@ -76,8 +32,8 @@ export interface StackFileOperationProgress {
   error?: string;
 }
 
-export type SpeechSessionNonce = number;
-export type SpeechStatusKind = 'idle' | 'recording' | 'transcribing' | 'copied' | 'error';
+export type { SpeechSessionNonce, SpeechStatusKind } from './bindings.js';
+import type { SpeechSessionNonce, SpeechStatusKind } from './bindings.js';
 
 export interface SpeechStatusEvent {
   status: SpeechStatusKind;
@@ -91,10 +47,7 @@ export interface SpeechVoiceLevelEvent {
   level: number;
 }
 
-export interface SpeechStatusResponse {
-  status: SpeechStatusKind;
-  nonce: SpeechSessionNonce | null;
-}
+export type { SpeechStatusResponse } from './bindings.js';
 
 export type SpeechHistoryOutcome =
   | 'copied'

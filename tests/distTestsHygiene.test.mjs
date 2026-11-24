@@ -4,22 +4,19 @@ import test from 'node:test';
 
 const packageJson = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
 const cleanScript = readFileSync(new URL('../scripts/clean-dist-tests.mjs', import.meta.url), 'utf8');
-const gitignore = readFileSync(new URL('../.gitignore', import.meta.url), 'utf8');
-const masterSpec = readFileSync(new URL('../master_spec.md', import.meta.url), 'utf8');
+const gitignoreLines = new Set(readFileSync(new URL('../.gitignore', import.meta.url), 'utf8').split(/\r?\n/).map((line) => line.trim()));
 
 test('test:node cleans repo-local dist-tests before compiling helpers', () => {
   const scripts = JSON.parse(packageJson).scripts;
-  assert.match(scripts['test:node'], /^node scripts\/clean-dist-tests\.mjs && tsc -p tsconfig\.test\.json && node --test tests\/\*\.test\.mjs$/);
+  assert.match(scripts['test:node'], /^node scripts\/clean-dist-tests\.mjs && tsc -p tsconfig\.test\.json && node --import \.\/tests\/helpers\/expandMainRs\.mjs --import \.\/tests\/helpers\/expandSurfaces\.mjs --test tests\/\*\.test\.mjs$/);
   assert.match(cleanScript, /const repoRoot = path\.resolve/);
   assert.match(cleanScript, /const distTests = path\.resolve\(repoRoot, 'dist-tests'\)/);
   assert.match(cleanScript, /relative !== 'dist-tests'/);
   assert.match(cleanScript, /rmSync\(distTests, \{ recursive: true, force: true \}\)/);
 });
 
-test('generated dist-tests output stays ignored and documented as cleaned before compile', () => {
-  assert.match(gitignore, /^dist-tests\/$/m);
-  assert.match(masterSpec, /Use `package\.json` as source of truth/);
-  assert.match(masterSpec, /`npm run test:node`/);
+test('generated dist-tests output stays git-ignored', () => {
+  assert.ok(gitignoreLines.has('dist-tests/'));
 });
 
 test('tests do not import root-level stale dist-tests outputs', () => {

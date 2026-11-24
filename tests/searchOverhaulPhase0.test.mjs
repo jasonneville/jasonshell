@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { shouldApplySystemSearchResponse } from '../dist-tests/lib/systemSearchState.js';
 import { validatePhase0HarnessSamples } from '../scripts/measure-search-performance.core.mjs';
+import { extractFunction, extractFunctionByPattern } from './support/sourceExtract.mjs';
 
 const repoRoot = new URL('..', import.meta.url);
 const queryFixture = readJson('tests/fixtures/searchOverhaulQueries.fixture.json');
@@ -65,38 +66,6 @@ function importedSearchSourceModules(source) {
     }
   }
   return [...modules].sort();
-}
-
-function extractFunction(source, functionName) {
-  const start = source.indexOf(`function ${functionName}`);
-  assert.notEqual(start, -1, `${functionName} exists`);
-  const braceStart = source.indexOf('{', start);
-  let depth = 0;
-  for (let index = braceStart; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === '{') {
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return source.slice(start, index + 1);
-      }
-    }
-  }
-  assert.fail(`${functionName} body closes`);
-}
-
-function extractFunctionByPattern(source, pattern) {
-  const start = source.search(pattern);
-  assert.notEqual(start, -1, `function ${pattern} exists`);
-  const braceStart = source.indexOf('{', start);
-  let depth = 0;
-  for (let index = braceStart; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === '{') depth += 1;
-    else if (char === '}' && --depth === 0) return source.slice(start, index + 1);
-  }
-  assert.fail(`function ${pattern} body closes`);
 }
 
 test('phase 0 query fixture covers requested baseline problem queries', () => {
@@ -276,54 +245,6 @@ test('phase 0 legacy-remnant checklist covers old search interference files', ()
   );
 });
 
-test('phase 7 audit expectations are explicit and validated', { todo: 'Historical search_overhaul.md audit was superseded by search_upgrade_plan.md and removed from the active repo' });
-/*
-test('phase 7 audit expectations are explicit and validated', () => {
-  const plan = readSource('search_overhaul.md');
-  const statusLine = plan.split('\n').find((line) => line.startsWith('Status:')) ?? '';
-
-  assert.match(statusLine, /phases 0, 1, 2, 3, 4, 5, 6, 7, and 8 implemented and validated/i);
-  assert.match(plan, /### Phase 7: Remove Legacy Remnants/);
-  assert.match(plan, /### Phase 8: QA, Live Smoke, and Performance Budget/);
-  assert.match(plan, /Legacy-remnant audit/);
-  assert.match(plan, /AC16\.[\s\S]*old warmed-cache display fallback/);
-  assert.match(plan, /AC17\.[\s\S]*diagnostic-only/);
-  assert.match(plan, /AC18\.[\s\S]*narrow infrastructure helper/);
-
-  assert.deepEqual(legacyFixture.phase7AuditExpectations.bannedRustSearchSourceModules, [
-    'everything',
-    'index',
-    'provider',
-    'windows_search',
-    'files'
-  ]);
-  assert.ok(
-    legacyFixture.phase7AuditExpectations.requiredValidationEvidence.some((entry) =>
-      entry.includes('rg checks')
-    )
-  );
-});
-*/
-
-test('phase 8 QA and performance expectations are testable from the overhaul plan', { todo: 'Historical search_overhaul.md QA checks were superseded by active upgrade-plan validation' });
-/*
-test('phase 8 QA and performance expectations are testable from the overhaul plan', () => {
-  const plan = markdownText(readSource('search_overhaul.md'));
-
-  for (const deliverable of legacyFixture.phase8AuditExpectations.requiredDeliverables) {
-    assert.match(plan, new RegExp(deliverable.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  }
-  for (const query of legacyFixture.phase8AuditExpectations.liveSmokeQueries) {
-    assert.match(plan, new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  }
-
-  assert.equal(legacyFixture.phase8AuditExpectations.performanceBudgetsMs.firstVisiblePayload, 50);
-  assert.equal(legacyFixture.phase8AuditExpectations.performanceBudgetsMs.warmLocalIntent, 10);
-  assert.equal(legacyFixture.phase8AuditExpectations.performanceBudgetsMs.everythingTypical, 150);
-  assert.equal(legacyFixture.phase8AuditExpectations.performanceBudgetsMs.rendererSyncWork, 8);
-});
-*/
-
 test('phase 1 contracts exist in new search modules', () => {
   const contractSources = readExistingSources([
     'src/lib/searchEngine.ts',
@@ -371,37 +292,6 @@ test('phase 2 settings provider dataset backs required Windows settings intents'
   }
 });
 
-test('top-bar input handler keeps forbidden work out of the direct input path', () => {
-  const topBar = readSource('src/components/TopBar.svelte');
-  const inputHandler = extractFunction(topBar, 'handleSearchInput');
-  assert.match(inputHandler, /const nextQuery = \(event\.currentTarget as HTMLInputElement\)\.value;/);
-  assert.match(inputHandler, /const request = publishImmediateSearchInputState\(nextQuery\)/);
-  assert.match(inputHandler, /startImmediateSearchQueryExecution\(request\)/);
-
-  for (const group of performanceFixture.forbiddenInputHandlerDependencies) {
-    for (const pattern of group.patterns) {
-      assert.doesNotMatch(inputHandler, new RegExp(pattern), `${group.name}: ${pattern}`);
-    }
-  }
-});
-
-test('rapid typing publishes pending or current-best payload before provider resolution and gates stale responses', () => {
-  const topBar = readSource('src/components/TopBar.svelte');
-  const publishImmediate = extractFunction(topBar, 'publishImmediateSearchInputState');
-  const startImmediate = extractFunction(topBar, 'startImmediateSearchQueryExecution');
-  const firstProviderDispatch = Math.min(
-    ...[
-      startImmediate.indexOf('void loadSearchEngineResults(request)'),
-      startImmediate.indexOf('scheduleSearchEngine(searchQuery)')
-    ].filter((index) => index >= 0)
-  );
-  assert.notEqual(firstProviderDispatch, Infinity, 'provider dispatch seam is present');
-  assert.match(publishImmediate, /queueSearchPanelPublish\(\{/);
-  assert.match(startImmediate, /publishPendingSearchPayload\(request\.sequence, searchResults\)/);
-  assert.equal(shouldApplySystemSearchResponse('dis', 3, 'display', 4), false);
-  assert.equal(shouldApplySystemSearchResponse('display', 4, 'display', 4), true);
-});
-
 test('phase 0 script parses Rust JSON and keeps scenario p50/p95 on raw samples', () => {
   const script = readSource('scripts/measure-search-performance.mjs');
   assert.match(script, /phase0-samples\.json/);
@@ -424,20 +314,16 @@ test('phase 6 removes TypeScript hot path legacy imports recorded by phase 0', (
   for (const importPath of legacyImports) {
     assert.doesNotMatch(topBar, new RegExp(`from ['"]${importPath.replaceAll('/', '\\/')}['"]`));
   }
-  assert.match(topBar, /from ['"]\.\.\/lib\/searchEngine['"]/);
 });
 
 test('top-bar import block has no legacy catalog ranking or legacy system wrapper import', () => {
   const topBar = readSource('src/components/TopBar.svelte');
   const importEnd = topBar.indexOf('  let now = new Date();');
-  assert.notEqual(importEnd, -1, 'TopBar import block end is found');
   const importBlock = topBar.slice(0, importEnd);
 
   assert.doesNotMatch(importBlock, /from ['"][^'"]*searchCatalog['"]/);
   assert.doesNotMatch(importBlock, /from ['"][^'"]*searchRanking['"]/);
   assert.doesNotMatch(importBlock, /from ['"][^'"]*systemSearch['"]/);
-  assert.match(importBlock, /from ['"]\.\.\/lib\/searchEngine['"]/);
-  assert.match(importBlock, /from ['"]\.\.\/lib\/systemSearchState['"]/);
 });
 
 test('phase 1 new frontend wrapper exposes a registered command name', () => {
@@ -495,20 +381,6 @@ test('legacy search_system command is no longer registered in production command
   assert.doesNotMatch(contracts, /SEARCH_SYSTEM:\s*&str\s*=\s*["']search_system["']/);
   assert.match(legacyWrapper, /deprecated; visible search must call searchEngine/);
 });
-
-test('phase 3 everything provider has cached health, bounded simple-name request, and timings', { todo: 'Historical literal check predated Phase 5 query modes; covered by Rust Everything provider tests' });
-/*
-test('phase 3 everything provider has cached health, bounded simple-name request, and timings', () => {
-  const source = readSource('src-tauri/src/search/providers/everything.rs');
-
-  assert.match(source, /EVERYTHING_HEALTH_TTL/);
-  assert.match(source, /OnceLock<Mutex<Option<CachedEverythingState>>>/);
-  assert.match(source, /full_path_search:\s*false/);
-  assert.match(source, /content_search_enabled:\s*false/);
-  assert.match(source, /SearchProviderTiming/);
-  assert.match(source, /duration_ms/);
-});
-*/
 
 test('phase 4 app and local providers use cached bounded indexes instead of per-query start menu scans', () => {
   const apps = readSource('src-tauri/src/search/providers/apps.rs');

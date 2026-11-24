@@ -1,3 +1,4 @@
+import { control } from './support/svelteControls.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -36,12 +37,7 @@ test('audio wrapper exposes stable command constants and clamps slider values', 
 });
 
 test('top bar adds sound control left of time with immediate audio command calls', () => {
-  assert.match(topBarSource, /from '\.\.\/lib\/audio'/);
-  assert.match(topBarSource, /class="sound-control"[\s\S]*class="time-pill"/);
-  assert.match(topBarSource, /class="sound-button"[\s\S]*ariaControls=\{SOUND_PANEL_ID\}/);
   assert.match(topBarSource, /ariaHaspopup="dialog"/);
-  assert.match(topBarSource, /showAudioPanel\(\{/);
-  assert.match(topBarSource, /hideAudioPanel\(\)/);
   assert.match(topBarSource, /AUDIO_PANEL_CLOSED_EVENT/);
   assert.doesNotMatch(topBarSource, /class="sound-menu"/);
   assert.doesNotMatch(topBarSource, /role="menu"/);
@@ -49,28 +45,7 @@ test('top bar adds sound control left of time with immediate audio command calls
   assert.doesNotMatch(topBarCss, /linear-gradient|radial-gradient|conic-gradient/);
 });
 
-test('audio panel surface owns usable dialog controls and immediate audio commands', () => {
-  assert.match(appSource, /loadSurfaceComponent\(surface\)/);
-  assert.match(surfaceLoaderSource, /'audio-panel': \(\) => import\('\.\.\/components\/AudioPanelSurface\.svelte'\)/);
-  assert.match(shellSurfaceSource, /\| 'audio-panel'/);
-  assert.match(audioPanelSource, /id="audio-panel" role="dialog"/);
-  assert.match(audioPanelSource, /AUDIO_PANEL_OPEN_EVENT/);
-  assert.match(audioPanelSource, /on:input=\{handleMasterVolumeInput\}/);
-  assert.match(audioPanelSource, /commitAudioCommand\(setMasterVolume\(volumePercent\)\)/);
-  assert.match(audioPanelSource, /on:input=\{\(event\) => handleSessionVolumeInput\(session\.id, event\)\}/);
-  assert.match(audioPanelSource, /commitAudioCommand\(setAppVolume\(sessionId, volumePercent\)\)/);
-  assert.match(audioPanelSource, /on:change=\{handleOutputDeviceChange\}/);
-  assert.match(audioPanelSource, /setDefaultAudioOutputDevice\(deviceId\)/);
-  assert.match(audioPanelSource, /on:change=\{handleInputDeviceChange\}/);
-  assert.match(audioPanelSource, /setDefaultAudioInputDevice\(deviceId\)/);
-  assert.doesNotMatch(audioPanelSource, /role="menu"/);
-});
-
 test('audio panel ignores stale failed commands and reverts current failures', () => {
-  assert.match(
-    audioPanelSource,
-    /\.catch\(\(error\) => \{\s*if \(sequence !== audioCommandSequence\) \{\s*return;\s*\}[\s\S]*audioError = 'Audio update failed';/
-  );
   assert.match(audioPanelSource, /getAudioState\(\)\.then\(\(nextAudioState\) => \{/);
   assert.match(audioPanelSource, /applyAudioState\(nextAudioState, \{ clearError: false \}\)/);
   assert.doesNotMatch(

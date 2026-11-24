@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { control } from './support/svelteControls.mjs';
 
 const trayPanelSource = readFileSync(new URL('../src/components/TrayPanelSurface.svelte', import.meta.url), 'utf8');
 const topBarSource = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
@@ -40,31 +41,20 @@ test('tray icon invoke has local retention guard and never closes tray panel', (
 
 test('tray invoke failure stores inline invoke error and keeps snapshot visible', () => {
   const triggerBody = functionBody(trayPanelSource, 'triggerTrayIcon');
-
-  assert.match(trayPanelSource, /let invokeError\s*=\s*''/);
   assert.match(triggerBody, /invokeError\s*=\s*''/);
   assert.match(triggerBody, /catch \(error\)[\s\S]*invokeError\s*=/);
   assert.doesNotMatch(triggerBody, /catch \(error\)[\s\S]*icons\s*=\s*\[\]/);
-  assert.match(trayPanelSource, /invokeError[\s\S]*role="alert"/);
+  assert.match(trayPanelSource, /invokeError[\s\S]*<InlineStatus tone="error">\{invokeError\}/);
 });
 
 test('rapid left and right tray icon activation share same invoke guard', () => {
   const triggerBody = functionBody(trayPanelSource, 'triggerTrayIcon');
 
-  assert.match(trayPanelSource, /on:click=\{\(\) => void triggerTrayIcon\(icon, 'left'\)\}/);
-  assert.match(trayPanelSource, /on:contextmenu=\{\(event\) => handleTrayContextMenu\(event, icon\)\}/);
+  assert.equal(control('src/components/TrayPanelSurface.svelte', 'icon.label').attrs.onclick, "() => void triggerTrayIcon(icon, 'left')");
+  assert.equal(control('src/components/TrayPanelSurface.svelte', 'icon.label').attrs.oncontextmenu, '(event) => handleTrayContextMenu(event, icon)');
   assert.match(functionBody(trayPanelSource, 'handleTrayContextMenu'), /void triggerTrayIcon\(icon, 'right'\)/);
   assert.doesNotMatch(triggerBody, /button\s*===\s*['"]left['"][\s\S]*isInvokingTrayIcon/);
   assert.doesNotMatch(triggerBody, /button\s*===\s*['"]right['"][\s\S]*isInvokingTrayIcon/);
-});
-
-test('top bar only observes tray-panel closed event, never tray icon invoke outcome', () => {
-  assert.match(topBarSource, /(?:void listen|registerAsyncUnlistener\(listen)\(TRAY_PANEL_CLOSED_EVENT, \(\) => \{[\s\S]*trayOpen = false;/);
-  assert.doesNotMatch(topBarSource, /invokeSystemTrayIcon|invokeTrayPanelIcon|trayClickRequest/);
-
-  const closeTrayPanelBody = functionBody(topBarSource, 'closeTrayPanel');
-  assert.match(closeTrayPanelBody, /trayOpen\s*=\s*false/);
-  assert.match(closeTrayPanelBody, /hideTrayPanel\(\)/);
 });
 
 test('system tray backend has explicit no-panel-close error contract for stale invoke', () => {

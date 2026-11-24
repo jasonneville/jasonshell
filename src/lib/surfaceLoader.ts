@@ -1,6 +1,8 @@
+import type { Component } from 'svelte';
 import type { ShellSurface } from './shellSurface';
 
-export type SurfaceComponent = any;
+/** Every surface is mounted without props; each reads its own state. */
+export type SurfaceComponent = Component;
 
 type SurfaceComponentModule = {
   default: SurfaceComponent;
@@ -21,7 +23,6 @@ export const surfaceComponentLoaders: Record<LoadableShellSurface, SurfaceCompon
   'stack-popup': () => import('../components/StackPopupSurface.svelte'),
   'process-manager': () => import('../components/ProcessManagerSurface.svelte'),
   'quick-launch-panel': () => import('../components/QuickLaunchPanelSurface.svelte'),
-  'control-plane': () => import('../components/ControlPlaneSurface.svelte'),
   'settings-panel': () => import('../components/SettingsPanelSurface.svelte'),
   'tray-panel': () => import('../components/TrayPanelSurface.svelte'),
   'terminal-panel': () => import('../components/TerminalPanelSurface.svelte'),

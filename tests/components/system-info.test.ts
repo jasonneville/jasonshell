@@ -1,3 +1,4 @@
+import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { readFileSync } from 'node:fs';
 import { tick } from 'svelte';
@@ -10,14 +11,14 @@ import { context, deferred, processRow, snapshot, quotaLimitedSnapshot, metricSt
 
 type Context = ReturnType<typeof context>;
 type Handler = (event: { payload: unknown }) => void;
-const mounted: Array<ReturnType<typeof render>> = [];
+const mounted: Array<RenderResult<any>> = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
 function actualNativeClosePayload(retired: Context) {
   // Keep mocked lifecycle delivery faithful to the producer under test. A
   // versioned test-only close previously hid the native unit-payload defect.
   // The separate Node contract requires every native producer to be versioned.
   const native=readFileSync('src-tauri/src/process_manager.rs','utf8');
-  const argument=native.match(/\.emit\(\s*PROCESS_MANAGER_CLOSED_EVENT,\s*([\s\S]*?)\)\s*;/)?.[1]?.trim();
+  const argument=native.match(/to_label\(\s*&popup,\s*popup\.label\(\),\s*PROCESS_MANAGER_CLOSED_EVENT,\s*([\s\S]*?)\)\s*;/)?.[1]?.trim();
   if (argument==='()') return null; // Rust unit's actual JSON encoding.
   if (argument && /\bcontext\b/.test(argument)) return {context:{...retired}};
   throw new Error('Native closed-event encoding changed: inspect producer and update the faithful test bridge');
@@ -265,7 +266,7 @@ it('unversioned or non-retired close notices cannot cancel pending current openi
 
 it.each(['manager-mounted','direct-view'])('%s labels quota-limited capacity without claiming physical disk capacity', async (mode) => {
   const quota=quotaLimitedSnapshot();
-  let view:ReturnType<typeof render>;
+  let view:RenderResult<any>;
   if(mode==='manager-mounted') {
     const h=await harness();h.read.mockResolvedValue(quota.wire);await h.open();await h.tab('System Info');view=h.view;
   } else {

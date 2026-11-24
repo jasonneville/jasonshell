@@ -21,15 +21,15 @@ Current shell surfaces:
 
 Core shell rule: the top and bottom bars reserve primary-monitor AppBar work area.
 
-Current truth boundary: workspace restoration is reserved and not implemented; startup commands are not executed automatically; automation forwarding is planned and not wired; multi-monitor support is planning-only, with live shell ownership remaining a single-monitor runtime.
+Current truth boundary: workspace restoration is reserved and not implemented; startup commands are not executed automatically; automation forwarding is wired for read-only and UI-navigation verbs only, with mutating verbs rejected; multi-monitor support is planning-only, with live shell ownership remaining a single-monitor runtime.
 
 Screen snipping is implemented as a scoped native flow, but its native Windows journey is not yet certified. The crop control is appended after Sound in the existing top-bar order; its configurable fifth hotkey defaults to `Alt+S`. A legacy `Alt+S` assigned to Search is preserved and reported as an actionable conflict rather than silently remapped (for example: “Legacy Alt+S on Search preserved; snipping inactive until shortcut conflict repaired”). The original five hotkeys and control order remain unchanged; Process Manager adds `Alt+P`, Settings adds `Alt+O`, and Quick Commands adds `Alt+Q` as the sixth, seventh, and eighth global shortcuts.
 
-Global shortcuts are editable in Settings. The eight-key editor is draft-based: capture changes stage locally, **Reset** stages all eight defaults, **Save** applies them together, and **Cancel** restores the committed bindings. Unrelated Settings controls cannot commit the shortcut draft. `Alt+P` toggles Process Manager (reopening on **Processes**) and `Alt+O` toggles Settings, matching their launcher buttons; Settings remains mounted so its theme draft is retained. Explicit Process Manager task/context-menu requests still show/focus the requested PID. Quick Commands uses `Alt+Q` and its existing launcher to toggle the same panel. During shortcut capture, all eight registered chords are redirected only to the acknowledged Settings capture lease; no shortcut action executes. Native leases expire after 2 seconds and wake every 100 ms; the frontend renews at 500 ms. Capture requires the exact registered, visible, focused Settings instance. Scoped historical evidence remains in `tests/seven-hotkeys-evidence.md` and `tests/quick-command-hotkey-evidence.md`; it is not current aggregate status. Live Windows delivery remains uncertified and consent-gated.
+Global shortcuts are editable in Settings. The eight-key editor is draft-based: capture changes stage locally, **Reset** stages all eight defaults, **Save** applies them together, and **Cancel** restores the committed bindings. Unrelated Settings controls cannot commit the shortcut draft. `Alt+P` toggles Process Manager (reopening on **Processes**) and `Alt+O` toggles Settings, matching their launcher buttons; Settings remains mounted so its theme draft is retained. Explicit Process Manager task/context-menu requests still show/focus the requested PID. Quick Commands uses `Alt+Q` and its existing launcher to toggle the same panel. During shortcut capture, all eight registered chords are redirected only to the acknowledged Settings capture lease; no shortcut action executes. Native leases expire after 2 seconds and wake every 100 ms; the frontend renews at 500 ms. Capture requires the exact registered, visible, focused Settings instance. Scoped historical evidence remains in `docs/evidence/seven-hotkeys-evidence.md` and `docs/evidence/quick-command-hotkey-evidence.md`; it is not current aggregate status. Live Windows delivery remains uncertified and consent-gated.
 
 Renderer entry remains limited to the exact live top-bar instance; the trusted native dispatcher is the separate hotkey entry. The resulting capture/focus origin may be a supported concrete registered ordinary JasonShell surface or an external app, with live monotonic HWND/PID/thread identity; it does not use external foreground history. Retired snipping generations cannot create new native helpers. Preparation holds are passive (they do not show or refocus a helper), queued close cleanup does not wait on observer validation, and hotkey feedback is monotonic and sanitized for retry UI. These are covered by automated contracts, but persistent native freeze and the real cross-window hotkey journey remain unverified. Live Windows E2E is required for acceptance and was not executed.
 
-The repository backports the official Wry PR 1795 teardown ordering fix (commit [`3fbf592feab29ffb269778a6f5573746a2f25a4a`](https://github.com/tauri-apps/wry/commit/3fbf592feab29ffb269778a6f5573746a2f25a4a)) into vendored Wry 0.54.4 at `src-tauri/vendor/wry/`, selected through `[patch.crates-io]` in `src-tauri/Cargo.toml`. Native subclass removal now precedes controller COM release; this is a minimal backport, not a broad framework upgrade. Original Wry licenses and notices remain. The callback facade's pre-patch RED ordering evidence is recorded in `tests/snipping-postmerge-crash-evidence.md`; validation is not a claim that the native app crash is solved.
+The repository backports the official Wry PR 1795 teardown ordering fix (commit [`3fbf592feab29ffb269778a6f5573746a2f25a4a`](https://github.com/tauri-apps/wry/commit/3fbf592feab29ffb269778a6f5573746a2f25a4a)) into vendored Wry 0.54.4 at `src-tauri/vendor/wry/`, selected through `[patch.crates-io]` in `src-tauri/Cargo.toml`. Native subclass removal now precedes controller COM release; this is a minimal backport, not a broad framework upgrade. Original Wry licenses and notices remain. The callback facade's pre-patch RED ordering evidence is recorded in `docs/evidence/snipping-postmerge-crash-evidence.md`; validation is not a claim that the native app crash is solved.
 
 ## What this repo is for
 
@@ -151,9 +151,9 @@ Settings → Appearance includes the custom-theme editor. Select a built-in or s
 
 While editing, core colors and **Advanced colors & tints** preview across the shell. Color fields support hexadecimal color values and alpha; linked aliases can be overridden, while composite shadow/focus geometry remains preset-owned. Contrast guidance is a non-blocking estimate, not a native translucency guarantee. Hiding Settings keeps the draft; **Cancel** discards it and restores the saved theme. **Reset colors** restores the source-copy baseline, while **Save & apply** writes the collection and selection before closing the preview. Name-only edits still require Save.
 
-Saved themes use the canonical `jasonshell.themes.v1` collection. Legacy `jasonshell.theme` IDs remain a compatibility mirror/read path. The collection supports up to 100 custom themes and 512 KiB of serialized storage; names are limited to 1–80 characters. Unsupported future schema data is preserved read-only, and concurrent collection/theme revisions are rejected rather than silently overwritten. There is no terminal palette editor or theme import/export surface.
+Saved themes, UI preferences, the taskbar launcher order and the top-bar control order are stored by the app itself (`jasonshell-ui-state-v1.json` beside the shell settings; debug builds use a `.dev.json` twin), not by the browser engine, and every window follows one change event. The collection supports up to 100 custom themes and 512 KiB; names are limited to 1–80 characters. A save made from stale data is rejected instead of silently overwriting another window's change, a file from a newer version is preserved read-only, and a damaged file is set aside as `.corrupt-*.bak`. The first run after this change copies your existing theme, preferences and order from the old browser storage once and leaves the originals in place. There is no terminal palette editor or theme import/export surface.
 
-When a mounted Control Plane requests a canonical theme selection change, the bounded request/reply path is owned by the already-registered Settings/theme participant. That owner is the only authority that persists the canonical selection; unavailable or replaced Settings authority fails closed, and a foreign document never writes a fallback selection.
+The Control Plane window is gone: it had no working actions. The search row that used to open it ("control plane", "dashboard") now opens Settings. Quick Commands is the one task runner; saved workspaces and task history in settings are still read and preserved.
 
 ### Settings-only graceful exit
 
@@ -194,6 +194,7 @@ Quick Command launch requires Windows job assignment at process creation, availa
 
 - browse folders
 - file operations
+- Git status refresh runs one `git status --porcelain=v2 --branch` plus the two `diff --numstat` reads concurrently (three `git.exe` processes when warm, down from seven); repository identity and the remote URL are cached per repository and re-validated against file stamps and a short TTL.
 - Git status uses a current-repository identity snapshot: ordinary navigation within the same repository verifies canonical context, reuses the lightweight summary, and avoids new summary/enrichment scans; destination badges are shown only after that context validation
 - the lightweight summary covers branch, porcelain counts, and badge paths. Remote URL and ahead/behind data are deferred metadata; the full Git workbench keeps its existing enrichment behavior
 - **Refresh** and successful local Git mutations, including editor saves, invalidate the repository snapshot. A locally successful commit still invalidates it when a follow-up push fails. Stale refresh generations are ignored; failed summary or metadata refreshes retain the last good snapshot
@@ -214,7 +215,7 @@ Quick Command launch requires Windows job assignment at process creation, availa
 ### Persistent terminal panel
 
 - ConPTY-backed terminal sessions
-- xterm rendering
+- xterm rendering fed by a per-session raw-byte Channel (coalesced frames, bounded replay buffer for panel reloads, no polling)
 - tabs and splits
 - profiles: Windows Terminal, Git Bash, PowerShell
 - command/output history and shell integration support
@@ -234,7 +235,7 @@ Quick Command launch requires Windows job assignment at process creation, availa
 - apps, windows, settings, folders, commands
 - Everything results when available
 - The configured Search shortcut (default `Ctrl+Space`) now uses native trigger-cycle ownership: one immediate queued toggle, with its trigger repeats/release consumed even after Search hides or the modifier is released. Other shortcuts retain OS registration dispatch; ordinary Space and unrelated chords pass through. Hook/dispatcher startup failure is explicit; busy dispatch fails open for the whole gesture. Injected events pass unchanged and cannot end physical ownership.
-- Cross-process Windows acceptance remains unverified: closing Search over playing YouTube must still be checked with consent, along with ordinary Space behavior. The original leak event/root cause is not proven. Orderly shutdown drains owned releases for at most 250ms; abrupt exit, hook timeout/removal, and desktop transitions cannot guarantee suppression. See `tests/search-shortcut-native-acceptance.md`.
+- Cross-process Windows acceptance remains unverified: closing Search over playing YouTube must still be checked with consent, along with ordinary Space behavior. The original leak event/root cause is not proven. Orderly shutdown drains owned releases for at most 250ms; abrupt exit, hook timeout/removal, and desktop transitions cannot guarantee suppression. See `docs/evidence/search-shortcut-native-acceptance.md`.
 
 ### Screen snipping
 
@@ -282,7 +283,29 @@ Snipping has no annotations, spanning mode, autosave, capture history, upload, o
 - workspace activation returns a plan; it does not restore windows or run startup commands
 - startup commands are not executed automatically
 - automation parsing and validation exist for safe first-party intents
-- automation forwarding is planned but not wired; forwarded payloads are not executed
+- automation forwarding is wired for read-only and UI-navigation verbs only, with mutating verbs rejected; forwarded payloads are never executed, only validated argv is dispatched through the existing hotkey/event paths
+
+### Single instance, CLI forwarding, and shell lifecycle
+
+JasonShell runs one shell per Windows session and user. A second launch never starts a second shell: it forwards its arguments to the running one and exits.
+
+```powershell
+jason-shell.exe --allow-local-automation search            # toggle centered Search
+jason-shell.exe --allow-local-automation terminal          # toggle the terminal panel
+jason-shell.exe --allow-local-automation stack             # toggle the Stack Browser
+jason-shell.exe --allow-local-automation quick-commands    # toggle Quick Commands
+jason-shell.exe --allow-local-automation settings          # open Settings
+jason-shell.exe --allow-local-automation process-manager   # open the Process Manager
+jason-shell.exe --allow-local-automation snip              # start a screen snip
+jason-shell.exe --allow-local-automation providers list    # list built-in search providers
+jason-shell.exe --help                                     # print help (no shell started)
+```
+
+- Transport: `\\.\pipe\JasonShell-<session>-<SID-hash>`, current-user DACL only, remote clients rejected, 16 KiB frames, 2 s I/O deadlines. The local opt-in flag is required; workspace activation/deletion and other mutating verbs are rejected over forwarding.
+- Exit codes: `0` accepted (a bare second launch is a benign no-op), `2` rejected or unsupported, `3` error or timeout from the running shell, `4` a shell holds the instance mutex but its pipe is unreachable (no second shell is started).
+- Output goes to the attached console even though the executable is GUI-subsystem; debug builds may set `JASONSHELL_ALLOW_MULTIPLE_INSTANCES=1` to disable enforcement.
+- Explorer restart (`TaskbarCreated`), display/DPI/work-area changes, session lock/disconnect and sleep/resume, AppBar `ABN_*` notifications and `WM_ENDSESSION` are handled by one hidden lifecycle window feeding a debounced, idempotent worker. Fullscreen detection keeps its foreground check but is woken by `ABN_FULLSCREENAPP` and polls at 1 s (250 ms if callback registration failed).
+- A same-executable watchdog (`--internal-shell-watchdog`, internal use only) waits for the shell process. If the shell dies while still owning a hidden Explorer taskbar, it shows the taskbar again, restores the recorded baseline work area, and clears the crash marker only after both are verified. It never relaunches the shell.
 
 ### Other surfaces
 
@@ -307,6 +330,7 @@ Verified paths in this repo:
 - `JASONSHELL_TERMINAL_SHELL_INTEGRATION=0` disables terminal shell integration
 - `JASONSHELL_TERMINAL_SHELL_INTEGRATION=false` also disables it
 - `JASONSHELL_TASKBAR_NATIVE_HOOKS=0` disables native taskbar hooks
+- Observability: the shell writes a daily-rolling log to `%LOCALAPPDATA%\JasonShell\logs\jasonshell.<date>.log` (7 files kept; non-blocking and lossy, so logging never stalls the UI). `JASONSHELL_LOG` sets the filter in `tracing` env-filter syntax (default `warn,jason_shell=info`; e.g. `JASONSHELL_LOG=debug` or `jason_shell=debug`; an invalid value falls back to the default). At `debug` every IPC command logs its main-thread dispatch time, and slow dispatches (over 50 ms) and UI-thread stalls (probe latency over 100 ms, then 1 s) log at `warn`/`error` at any level. Command arguments, command text, clipboard, transcripts, terminal output, file contents, and environment values are never logged. The existing diagnostics export (`export_diagnostics`) gains an additive `performance` section: per-command dispatch counts/totals/max/p95, UI stall histogram, sampled event payload sizes, and process memory. `npm run perf:baseline` runs the ignored release-mode timing baselines in a separate target directory (`src-tauri/target/perf`) and never touches `src-tauri/target/release`
 
 ## Validation
 
@@ -317,16 +341,32 @@ npm run dev
 npm run build
 npm run preview
 npm run check
+npm run bindings:generate
+npm run bindings:check
 npm run themes:generate
 npm run themes:check
 npm run test:node
 npm run test:component
+npm run test
+npm run test:text-ratchet
+npm run test:browser
+npm run test:ram
+npm run test:coverage
+npm run test:native
+npm run test:e2e:live
+npm run docs:check
+npm run docs:ledger
+npm run cargo:fmt
+npm run cargo:clippy
+npm run validate:fast
+npm run hooks:install
 npm run test:search
 npm run p03:experiment
 npm run precargo:check
 npm run cargo:check
 npm run precargo:test
 npm run cargo:test
+npm run perf:baseline
 npm run smoke:runtime
 npm run smoke:fullscreen
 npm run validate
@@ -338,10 +378,10 @@ Validation note:
 
 - `npm run test:component` uses `scripts/run-component-tests.mjs` to canonicalize the Windows Vitest CLI drive letter, preventing Node/Vite path-case differences from creating duplicate test collectors. Public commands and forwarded test arguments are unchanged
 - Windows native behavior still needs manual smoke
-- `npm run validate` runs all six independent gates in order: check, build, component tests, Node tests, Rust tests, Rust check. Failure, signal, or spawn error is reported without skipping later gates; any failed stage makes the final exit nonzero. No live smoke is included
+- `npm run validate` runs the CI gates in order (check, docs:check, cargo:fmt, build, component tests, Node tests, browser fixtures, RAM suite, clippy, Rust tests); each stage is reported with its duration, a failure, signal, or spawn error never skips later gates, and any failed non-advisory stage makes the exit nonzero. `npm run validate:fast` runs the quick subset (check, docs:check, cargo:fmt, component and Node tests). `npm run hooks:install` optionally installs a pre-push hook for it. No live smoke is included. Test lanes, the text-test ratchet and the live/native opt-in lanes are documented in `docs/testing/README.md`.
 - Reproduce the System Info visible journey with `pwsh -NoProfile -File tests/browser/system-info/run-visible.ps1 -WmuxProcessId <current wmux PID>`. This verifies mocked IPC, fixture navigation/modality events, and trusted CDP observation only; it does not verify native HWND, hardware, process termination, or live shell behavior. Dated snapshots and native acceptance gates live in `docs/weekly-health-remediation-2026-11-16.md`
 - `npm run smoke:fullscreen` is part of the expected Windows smoke path
-- snipping product/coordinator/save/hotkey/native-registry/runtime tests provide bounded automated evidence; the callback facade's pre-patch RED and current validation status are documented in `tests/snipping-postmerge-crash-evidence.md`, while the standalone native synthetic-region journey, real mouse/AppBar/mixed-DPI hardware, consumer paste, and crash resolution remain unverified
+- snipping product/coordinator/save/hotkey/native-registry/runtime tests provide bounded automated evidence; the callback facade's pre-patch RED and current validation status are documented in `docs/evidence/snipping-postmerge-crash-evidence.md`, while the standalone native synthetic-region journey, real mouse/AppBar/mixed-DPI hardware, consumer paste, and crash resolution remain unverified
 
 ## Caveats
 
@@ -350,7 +390,8 @@ Validation note:
 - multi-monitor support is planning-only; live shell ownership remains a single-monitor runtime until implemented and live-tested
 - workspace restoration is reserved and not implemented
 - workspace startup commands are not executed automatically
-- automation forwarding is planned and not wired
+- automation forwarding is wired for read-only and UI-navigation verbs only, with mutating verbs rejected
+- lifecycle handling (Explorer restart, display/DPI, session/power, end-session, watchdog) is covered by unit and hidden-window tests only; live behavior needs consent-gated smoke
 - tray behavior needs caution
 - native Windows behaviors require manual smoke
 - snipping's native journey remains pending; automated fixtures do not prove live HWND discovery, GDI capture, compositor timing, clipboard paste, or AppBar coexistence

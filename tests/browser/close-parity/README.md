@@ -7,7 +7,7 @@ node node_modules/vite/bin/vite.js --config tests/browser/close-parity/vite.conf
 # Separate terminal; use an isolated browser profile, not your normal Edge session.
 $edge = "${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe"
 Start-Process $edge -ArgumentList '--headless=new','--remote-debugging-port=9295',"--user-data-dir=$env:TEMP/opencode/close-parity-edge",'about:blank'
-node tests/browser/close-parity/run.mjs
+npm run test:browser -- close-parity
 node tests/browser/close-parity/terminal.mjs
 node --test tests/browser/close-parity/focus-paint.test.mjs
 ```

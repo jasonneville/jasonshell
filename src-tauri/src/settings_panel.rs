@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, PhysicalPosition};
 
@@ -6,7 +7,7 @@ use crate::shell_windows::{SETTINGS_PANEL_LABEL, SETTINGS_PANEL_WIDTH_LOGICAL, T
 const SETTINGS_PANEL_MARGIN_PHYSICAL: i32 = 0;
 const SETTINGS_PANEL_EDGE_PADDING_PHYSICAL: i32 = 8;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowSettingsPanelRequest {
     pub anchor_left: f64,
@@ -16,14 +17,19 @@ pub struct ShowSettingsPanelRequest {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_settings_panel(
     app_handle: AppHandle,
     request: ShowSettingsPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SETTINGS_PANEL_LABEL)
         .ok_or_else(|| "Settings panel window is unavailable".to_string())?;
-    if request.toggle && panel.is_visible().map_err(|error| format!("Failed to inspect settings panel visibility: {error}"))? {
+    if request.toggle
+        && panel
+            .is_visible()
+            .map_err(|error| format!("Failed to inspect settings panel visibility: {error}"))?
+    {
         return hide_settings_panel(app_handle);
     }
     let top_bar = app_handle
@@ -56,26 +62,36 @@ pub fn show_settings_panel(
     panel
         .show()
         .map_err(|error| format!("Failed to show the settings panel: {error}"))?;
-    panel
+    (panel
         .set_focus()
-        .map_err(|error| format!("Failed to focus the settings panel: {error}"))
+        .map_err(|error| format!("Failed to focus the settings panel: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn hide_settings_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_settings_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     crate::windows_key_hook::retire_settings_capture();
     let panel = app_handle
         .get_webview_window(SETTINGS_PANEL_LABEL)
         .ok_or_else(|| "Settings panel window is unavailable".to_string())?;
-    panel
+    (panel
         .hide()
-        .map_err(|error| format!("Failed to hide the settings panel: {error}"))
+        .map_err(|error| format!("Failed to hide the settings panel: {error}")))
+    .map_err(IpcError::from)
 }
 
 pub(crate) fn install_capture_lifecycle(app: &AppHandle) -> Result<(), String> {
-    let panel = app.get_webview_window(SETTINGS_PANEL_LABEL).ok_or("Settings panel window is unavailable")?;
+    let panel = app
+        .get_webview_window(SETTINGS_PANEL_LABEL)
+        .ok_or("Settings panel window is unavailable")?;
     panel.on_window_event(|event| {
-        if matches!(event, tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed | tauri::WindowEvent::CloseRequested { .. }) {
+        if matches!(
+            event,
+            tauri::WindowEvent::Focused(false)
+                | tauri::WindowEvent::Destroyed
+                | tauri::WindowEvent::CloseRequested { .. }
+        ) {
             crate::windows_key_hook::retire_settings_capture();
         }
     });

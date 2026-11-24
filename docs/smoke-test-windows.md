@@ -168,6 +168,36 @@ Run only after explicit live-shell and process-launch consent. Use an approved l
 
 Automated evidence for this implementation includes operational child cleanup 7/7, cache/schema 20/20, ACL 6/6, 484 component tests, 1,180 Rust tests, full `check`, `build`, and `cargo:check` passing. The Node suite is 1,270 passing and 10 proven baseline failures at HEAD `43af99a6009bd2dee5b7f27d7b425832e307841b`; `npm run validate` exits 1 and is not GREEN. A visible-browser production-mounted mocked-IPC journey plus 13 extended checks passed with verified portable wmux 2.60.0. Reproduce with `pwsh -NoProfile -File tests/browser/system-info/run-visible.ps1 -WmuxProcessId <current wmux PID>` (observed PID 35164, exit 0); six screenshots, accessibility/results artifacts, and a 62-entry IPC trace were captured under the approved `system-info-visible-e2e` temp directory. This does not verify native hardware/HWND runtime, process termination, or live shell behavior; those remain unverified and unauthorized.
 
+## Shell Lifecycle And Single Instance (Consent-Gated, Pending / Not Run)
+
+Status: unit and hidden-window tests cover the planner, classification, marker/watchdog decisions, pipe protocol and automation gate. Nothing below has been run live. Every step alters the Windows shell (AppBars, Explorer, work area, sessions); get explicit human consent first, run with the production-like binary, and record logs. Keep a way to restore Explorer (`explorer.exe` from Task Manager > Run new task) ready.
+
+Rollout note: builds before this one have no instance mutex, no marker owner and no watchdog. Exit the running old build (Settings > Exit JasonShell) before starting the new one; otherwise both run side by side because the old process holds no mutex for the new one to find. A same-path pre-mutex instance is not detected automatically. A relaunch while the previous instance is exiting waits up to about 4 s for its mutex and then becomes the primary.
+
+### Single instance and forwarding
+
+- [ ] Start JasonShell. Start it again with no arguments: exit code 0, console says it is already running, no second set of bars, no second `jason-shell.exe` shell (only the one watchdog child besides the shell).
+- [ ] `jason-shell.exe --allow-local-automation search|terminal|stack|quick-commands|settings|process-manager|snip` from PowerShell: each prints a result line, exits 0, and drives the same panel as its hotkey.
+- [ ] Without `--allow-local-automation`, and with `workspace activate main`/`workspace delete main`: exit 2 with an explicit rejection, no UI change.
+- [ ] `jason-shell.exe --help` prints help and starts nothing. Redirecting stdout (`> out.txt`) captures the same text.
+- [ ] While the shell is running, `Get-ChildItem \\.\pipe\ | ? Name -like 'JasonShell-*'` shows exactly one pipe; a second user session or another user cannot connect.
+
+### Explorer restart and display changes
+
+- [ ] Kill `explorer.exe` (Task Manager > Restart). Expected within a few seconds: bars keep their reserved space (maximized windows stop at the bars), the new Explorer taskbar is hidden again, tray panel works, no duplicate work-area drift. Repeat three times.
+- [ ] Change display scaling (100% to 125% to 150%) and resolution: bars resize to logical height x DPI/96, work area follows, anchored popups close. Dock/undock or toggle the primary display if hardware allows.
+- [ ] Idle for 60 s after a display change: the log shows no repeating relayout (idempotent; at most one verification after the change).
+- [ ] Lock (Win+L) and unlock: pollers pause while locked (CPU stays near zero) and the shell resyncs on unlock. Sleep/resume and RDP disconnect/reconnect behave the same.
+- [ ] Start a fullscreen video or game: bars release/park; leave fullscreen: bars return within about 1 s. Exiting fullscreen must not leave the bars parked.
+- [ ] Sign out / restart with JasonShell running: after sign-in the taskbar is visible and the work area is normal (end-session restore).
+
+### Watchdog
+
+- [ ] With the shell running, `Get-Process jason-shell` shows the shell plus one small watchdog; the watchdog shows no window and no CPU.
+- [ ] Kill the shell from Task Manager (End task): within about 1 s of exit the Explorer taskbar is visible again, the work area is back to normal, and `%LOCALAPPDATA%\JasonShell\state\taskbar-hidden-by-jasonshell.marker` is gone; the watchdog process has ended and the shell is not relaunched.
+- [ ] Settings > Exit JasonShell: the process ends within 3 s, the taskbar returns, the marker is gone, and the watchdog exits without acting.
+- [ ] Kill the shell, immediately start JasonShell again: the new shell hides the taskbar and the old watchdog does not show it (marker owner differs).
+
 ## Notes
 
 - Stack Browser Phase 1 manual Windows smoke status: pending/not run in this docs pass.

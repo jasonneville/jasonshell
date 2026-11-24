@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { control, markupNodes } from './support/svelteControls.mjs';
 
 test('process manager surface and commands are routed through app and Rust command table', () => {
   const app = readFileSync('src/App.svelte', 'utf8');
@@ -32,17 +33,17 @@ test('process manager surface and commands are routed through app and Rust comma
   assert.match(processSurface, /preserveVolatileOrder/);
   // Deferred IPC component tests own bounded admission; the old isLoading early
   // return discarded newer opening intent and is not an acceptance requirement.
-  assert.doesNotMatch(processSurface, /<MeltActionButton onClick=\{\(\) => void refreshProcesses\(\{ preserveVolatileOrder: false \}\)\} disabled=\{isLoading\}>\r?\n\s+Refresh/);
   assert.match(processSurface, /processGroups/);
   assert.match(processSurface, /metricAggregates = \$derived\(aggregateProcessMetrics\(visibleProcesses\)\)/);
   assert.match(processSurface, /formatProcessThreadCount\(metricAggregates\.threadCount\)/);
   assert.match(processSurface, /Threads\{sortIndicator\('threadCount'\)\}/);
   assert.match(processSurface, /class="process-header-metric"/);
   assert.match(processSurface, /class="process-icon"/);
-  assert.match(processSurface, /process\.iconDataUrl/);
+  assert.match(processSurface, /process\.iconUrl/);
   assert.match(processSurface, /processGroupExpansionState/);
-  assert.match(processSurface, /ariaExpanded=\{groupExpanded\}/);
-  assert.match(processSurface, /ariaControls=\{processGroupBodyId\(group\.id\)\}/);
+  const groupToggle = markupNodes('src/components/ProcessManagerSurface.svelte').find(({ attrs }) => attrs.class === 'process-group-toggle');
+  assert.equal(groupToggle.attrs['aria-expanded'], 'groupExpanded');
+  assert.equal(groupToggle.attrs['aria-controls'], 'processGroupBodyId(group.id)');
   assert.match(processSurface, /hidden=\{!groupExpanded\}/);
   assert.match(processSurface, /taskbarActivePids/);
   assert.match(processSurface, /buildProcessKillPlan\(processes, process, false\)/);
@@ -55,7 +56,7 @@ test('process manager surface and commands are routed through app and Rust comma
   assert.match(processState, /startTimeMs/);
   assert.match(processState, /formatProcessPorts/);
   assert.match(processWrapper, /type ProcessKillConfirmation/);
-  assert.match(processWrapper, /iconDataUrl\?: string \| null/);
+  assert.match(processWrapper, /iconUrl\?: string \| null/);
   assert.match(processWrapper, /taskbarActive/);
   assert.match(processWrapper, /invoke\(IPC_COMMANDS\.killProcess, \{ pid, confirmation \}\)/);
   assert.match(processWrapper, /creationTime100ns\?: string \| null/);
@@ -71,8 +72,8 @@ test('process manager surface and commands are routed through app and Rust comma
   assert.match(processManager, /command_line,/);
   assert.match(processManager, /listening_ports: listening_ports\.get\(&pid\)/);
   assert.match(processManager, /workspace_hint_from_metadata/);
-  assert.match(processManager, /pub icon_data_url: Option<String>/);
-  assert.match(processManager, /process_icon_data_url\(executable_path\.as_deref\(\)\)/);
+  assert.match(processManager, /pub icon_url: Option<String>/);
+  assert.match(processManager, /process_icon_url\(executable_path\.as_deref\(\)\)/);
   assert.match(processManager, /build_kill_guardrail_plan/);
   assert.match(processManager, /validate_kill_guardrail_execution/);
 });

@@ -1,11 +1,13 @@
-import { invoke } from '@tauri-apps/api/core';
+import { EVENTS } from '../ipc/events.js';
+import { isIconUrl } from '../ipc/iconUrl.js';
+import { invoke } from '../ipc/invoke.js';
 import type { SearchActivationKind, SearchPanelPayload, SearchPanelResult } from './searchPanel';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import { implicitSearchSelectionIndex } from './searchSelection.js';
 
 export const SEARCH_ENGINE_COMMAND = IPC_COMMANDS.searchEngine;
-export const SEARCH_ENGINE_PROGRESS_EVENT = 'search-engine:progress';
-export const SEARCH_INDEX_REFRESHED_EVENT = 'search-index:refreshed';
+export const SEARCH_ENGINE_PROGRESS_EVENT = EVENTS.searchEngineProgress;
+export const SEARCH_INDEX_REFRESHED_EVENT = EVENTS.searchIndexRefreshed;
 
 export const SEARCH_ENGINE_PRESENTATIONS = ['anchored', 'centered'] as const;
 export type SearchEnginePresentation = (typeof SEARCH_ENGINE_PRESENTATIONS)[number];
@@ -48,7 +50,7 @@ export type SearchOpenWindowContext = {
   title: string;
   appName?: string;
   executablePath?: string;
-  iconDataUrl?: string;
+  iconUrl?: string;
 };
 
 export type SearchQueryContext = {
@@ -91,7 +93,7 @@ export type SearchResult = {
   recordKey: string;
   titleHighlightData?: number[];
   subtitleHighlightData?: number[];
-  iconDataUrl?: string;
+  iconUrl?: string;
 };
 
 export type SearchProviderTiming = {
@@ -170,7 +172,7 @@ export function searchEngineResultToPanelResult(result: SearchResult): SearchPan
       .join(' '),
     priority: Math.round(result.score),
     score: result.score,
-    iconDataUrl: result.iconDataUrl,
+    iconUrl: result.iconUrl,
     path: panelResultPath(result),
     url: panelResultUrl(result),
     actionId: panelActionId(result.action),
@@ -355,7 +357,7 @@ export function isSearchProgressPayload(value: unknown): value is SearchProgress
 
 export function isSearchResult(value: unknown): value is SearchResult {
   const record = asRecord(value);
-  const iconDataUrl = record?.iconDataUrl;
+  const iconUrl = record?.iconUrl;
   return Boolean(
     record &&
       typeof record.id === 'string' &&
@@ -375,7 +377,7 @@ export function isSearchResult(value: unknown): value is SearchResult {
       typeof record.recordKey === 'string' &&
       isOptionalHighlightData(record.titleHighlightData) &&
       isOptionalHighlightData(record.subtitleHighlightData) &&
-      (iconDataUrl === undefined || (typeof iconDataUrl === 'string' && isSafeDataUrl(iconDataUrl)))
+      (iconUrl === undefined || (typeof iconUrl === 'string' && isIconUrl(iconUrl)))
   );
 }
 
@@ -486,14 +488,14 @@ function isSearchQueryContext(value: unknown): value is SearchQueryContext {
 
 function isSearchOpenWindowContext(value: unknown): value is SearchOpenWindowContext {
   const record = asRecord(value);
-  const iconDataUrl = record?.iconDataUrl;
+  const iconUrl = record?.iconUrl;
   return Boolean(
     record &&
       typeof record.id === 'string' &&
       typeof record.title === 'string' &&
       (record.appName === undefined || typeof record.appName === 'string') &&
       (record.executablePath === undefined || typeof record.executablePath === 'string') &&
-      (iconDataUrl === undefined || (typeof iconDataUrl === 'string' && isSafeDataUrl(iconDataUrl)))
+      (iconUrl === undefined || (typeof iconUrl === 'string' && isIconUrl(iconUrl)))
   );
 }
 
@@ -535,10 +537,6 @@ function isSearchDiagnostics(value: unknown): value is SearchDiagnostics {
 
 function isIsoDate(value: string): boolean {
   return !Number.isNaN(Date.parse(value));
-}
-
-function isSafeDataUrl(value: string): boolean {
-  return /^data:image\/(?:png|webp|jpeg|svg\+xml);base64,[a-z0-9+/=]+$/iu.test(value);
 }
 
 const MAX_OPEN_URL_CHARS = 2048;

@@ -174,3 +174,38 @@ it('opens the targeted command without a run when the notification target has an
   await waitFor(() => expect((view.getByLabelText('Label') as HTMLInputElement).value).toBe('Build'));
   expect(view.queryByRole('alert')).toBeNull();
 });
+
+it('opens the row menu from the keyboard, focuses its first action and returns focus on Escape without hiding', async () => {
+  vi.stubGlobal('CSS', { escape: (value: string) => value }); // jsdom has no CSS.escape
+  const view = notificationTargetFixture();
+  const row = await view.findByRole('button', { name: 'Edit Build' });
+  row.focus();
+  await fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
+  await waitFor(() => expect(document.activeElement).toBe(view.getByRole('menuitem', { name: 'View output history' })));
+  await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => expect(view.queryByRole('menu')).toBeNull());
+  expect(document.activeElement).toBe(view.getByRole('button', { name: 'Edit Build' }));
+  expect(tauriMocks().invoke.mock.calls.map(([command]) => command)).not.toContain('hide_command_panel');
+});
+
+it('transcript zoom: Ctrl+wheel and Ctrl+plus/minus change only the transcript font, clamped, and plain keys do nothing', async () => {
+  const view = notificationTargetFixture('older');
+  await view.findByText('older output sentinel');
+  const panel = view.getByRole('dialog', { name: 'Quick Commands' });
+  const size = () => /--quick-command-transcript-font-size: (\d+)px/.exec(panel.getAttribute('style') ?? '')![1];
+  const shell = view.getAllByRole('region', { name: 'Merged transcript' })[0];
+  const start = Number(size());
+  await fireEvent.wheel(shell, { ctrlKey: true, deltaY: -1 });
+  expect(Number(size())).toBe(start + 1);
+  await fireEvent.wheel(shell, { deltaY: -1 });
+  expect(Number(size())).toBe(start + 1);
+  await fireEvent.keyDown(shell, { key: '-', ctrlKey: true });
+  expect(Number(size())).toBe(start);
+  await fireEvent.keyDown(shell, { key: '-' });
+  expect(Number(size())).toBe(start);
+  for (let index = 0; index < 40; index += 1) await fireEvent.keyDown(shell, { key: '-', ctrlKey: true });
+  const smallest = Number(size());
+  await fireEvent.keyDown(shell, { key: '-', ctrlKey: true });
+  expect(Number(size())).toBe(smallest);
+  expect(smallest).toBeLessThan(start);
+});

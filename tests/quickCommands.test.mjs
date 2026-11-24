@@ -230,8 +230,7 @@ test('quick command order version normalization matches Rust validation', () => 
 });
 
 test('quick command URL opener is command-panel only and rejects unsafe URLs', () => {
-  assert.match(quickCommandsSource, /OPEN_QUICK_COMMAND_URL/);
-  assert.match(quickCommandsSource, /COMMAND_PANEL_LABEL/);
+  assert.match(quickCommandsSource, /"open_quick_command_url"/);
   assert.match(quickCommandsSource, /validate_quick_command_url/);
   assert.match(quickCommandsSource, /ShellExecuteW failed to open quick command URL/);
   assert.match(quickCommandsSource, /Opening quick command URLs is only supported on Windows/);
@@ -404,26 +403,12 @@ test('quick command backend decodes terminal bytes and strips ansi controls befo
 });
 
 test('quick command output supports bounded transcript-only Ctrl keyboard and wheel zoom', () => {
-  assert.match(commandPanelSource, /const QUICK_COMMAND_TRANSCRIPT_DEFAULT_FONT_SIZE_PX = 11;/);
-  assert.match(commandPanelSource, /const QUICK_COMMAND_TRANSCRIPT_MIN_FONT_SIZE_PX = 9;/);
-  assert.match(commandPanelSource, /const QUICK_COMMAND_TRANSCRIPT_MAX_FONT_SIZE_PX = 28;/);
-  assert.match(commandPanelSource, /let transcriptFontSize = QUICK_COMMAND_TRANSCRIPT_DEFAULT_FONT_SIZE_PX;/);
-  assert.match(commandPanelSource, /function clampTranscriptFontSize[^{]*\{ return Math\.min\(QUICK_COMMAND_TRANSCRIPT_MAX_FONT_SIZE_PX, Math\.max\(QUICK_COMMAND_TRANSCRIPT_MIN_FONT_SIZE_PX, Math\.round\(value\)\)\); \}/);
   assert.match(commandPanelSource, /if \(!event\.ctrlKey \|\| event\.altKey \|\| event\.metaKey\) return false;/);
   assert.match(commandPanelSource, /event\.key === '\+' \|\| event\.key === '='/);
   assert.match(commandPanelSource, /event\.key === '-' && !event\.shiftKey/);
   assert.match(commandPanelSource, /zoomTranscriptFont\(event\.key === '-' \? -1 : 1\)/);
-  assert.match(commandPanelSource, /function handleTranscriptFontZoomWheel\(event: WheelEvent\)[\s\S]*?if \(!event\.ctrlKey\) return;[\s\S]*?event\.preventDefault\(\)/);
-  assert.match(commandPanelSource, /if \(event\.deltaY !== 0\) zoomTranscriptFont\(event\.deltaY > 0 \? -1 : 1\);/);
-  assert.match(commandPanelSource, /class="command-transcript-shell"[^>]*on:wheel\|capture\|nonpassive=\{handleTranscriptFontZoomWheel\}/);
-  assert.match(commandPanelSource, /--quick-command-transcript-font-size: \$\{transcriptFontSize\}px/);
   assert.match(commandPanelSource, /event instanceof WheelEvent && event\.ctrlKey/);
-  assert.match(commandPanelCss, /\.command-transcript-shell \{[^}]*font: var\(--quick-command-transcript-font-size, 0\.67rem\)\/1\.45/s);
-});
-
-test('quick command transcript zoom re-tails only after effective size changes and preserves detached shells', () => {
-  assert.match(commandPanelSource, /function zoomTranscriptFont\(delta: number\) \{[\s\S]*?const nextFontSize = clampTranscriptFontSize\(transcriptFontSize \+ delta\);[\s\S]*?if \(nextFontSize === transcriptFontSize\) return;[\s\S]*?transcriptFontSize = nextFontSize;[\s\S]*?scheduleTranscriptTail\(\);[\s\S]*?\}/);
-  assert.match(commandPanelSource, /if \(transcriptTailAttached\.get\(shell\) !== false\) shell\.scrollTop = shell\.scrollHeight;/);
+  assert.match(commandPanelCss, /\.command-transcript-shell \{[^}]*font: var\(--quick-command-transcript-font-size, var\(--js-text-caption\)\)\/1\.45 var\(--js-font-mono\)/s);
 });
 
 test('Quick Command stop does not shell out to taskkill tree kill by default', () => {

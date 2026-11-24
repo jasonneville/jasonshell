@@ -1,0 +1,95 @@
+import { tick } from 'svelte';
+import {
+  taskGroupDisplayMode,
+  taskbarStripPressureState,
+  type TaskWindowGroup
+} from '../../lib/taskbarGroups';
+import { nextTaskbarFocusIndex, taskbarOverflowState } from './taskbarUxState';
+import type { TaskbarModel } from './taskbarModel.svelte';
+
+/** Width of one directly shown task tile; a capsule collapses a group of 2+ windows to this. */
+const DIRECT_TILE_WIDTH = 160;
+const CAPSULE_WIDTH = 96;
+const PRESSURE_ENTER_PX = 24;
+const PRESSURE_EXIT_PX = 48;
+
+const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+
+/** The scrolling task strip: width, overflow summary, direct/capsule display pressure and roving focus. */
+export class TaskStripController {
+  el: HTMLElement | null = null;
+  launcherStrip: HTMLElement | null = null;
+  width = $state(0);
+  overflow = $state.raw(taskbarOverflowState(0, 0, 0));
+  #pressure = false;
+  pressure = $derived.by(() => {
+    const next = taskbarStripPressureState({
+      previousPressure: this.#pressure,
+      availableWidth: this.width,
+      requiredDirectWidth: this.#model.groups.reduce((total, group) => {
+        const base = group.windows.length === 1 ? DIRECT_TILE_WIDTH : DIRECT_TILE_WIDTH * group.windows.length;
+        return total + (group.windows.length >= 2 ? CAPSULE_WIDTH : base);
+      }, 0),
+      enterThreshold: PRESSURE_ENTER_PX,
+      exitThreshold: PRESSURE_EXIT_PX
+    });
+    this.#pressure = next;
+    return next;
+  });
+  readonly #model: TaskbarModel;
+
+  constructor(model: TaskbarModel) {
+    this.#model = model;
+  }
+
+  display(group: TaskWindowGroup) {
+    return taskGroupDisplayMode(group, { policy: 'auto', pressure: this.pressure });
+  }
+
+  displayClass(group: TaskWindowGroup) {
+    return this.display(group) === 'capsule' ? 'task-group-capsule' : 'task-group-direct';
+  }
+
+  /** The group's capsule button, found through the strip rather than the whole document. */
+  capsuleElement(groupKey: string): HTMLElement | null {
+    return this.el?.querySelector<HTMLElement>(`[data-task-group-key="${CSS.escape(groupKey)}"] .task-capsule`) ?? null;
+  }
+
+  groupRects() {
+    return Array.from(this.el?.querySelectorAll<HTMLElement>('[data-task-group-key]') ?? [])
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { key: element.dataset.taskGroupKey ?? '', left: rect.left, width: rect.width };
+      })
+      .filter((rect) => rect.key);
+  }
+
+  update = () => {
+    const groupCount = this.#model.groups.length;
+    if (!this.el) {
+      this.overflow = taskbarOverflowState(0, 0, groupCount);
+      return;
+    }
+    this.width = this.el.clientWidth;
+    this.overflow = taskbarOverflowState(this.el.clientWidth, this.el.scrollWidth, groupCount);
+  };
+
+  /** Re-measure; with `afterRender` wait for the DOM to reflect new windows first. */
+  scheduleUpdate(afterRender: boolean) {
+    if (afterRender) void tick().then(this.update);
+    else this.update();
+  }
+
+  handleKeydown = (event: KeyboardEvent) => {
+    if (!NAV_KEYS.includes(event.key)) return;
+    const buttons = Array.from(this.el?.querySelectorAll<HTMLButtonElement>('.task-button') ?? []);
+    if (!buttons.length) return;
+    const currentIndex = Math.max(0, buttons.indexOf(document.activeElement as HTMLButtonElement));
+    const nextIndex = nextTaskbarFocusIndex(currentIndex, buttons.length, event.key);
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    buttons[nextIndex]?.focus();
+    buttons[nextIndex]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    this.update();
+  };
+}

@@ -59,6 +59,10 @@ fn real_send_failure_with_surviving_window_falls_back_to_post() {
 #[test]
 fn real_send_failure_with_gone_window_is_done() {
     for err in [5u32, 1400, 0] {
-        assert_eq!(close_followup(false, err, false), CloseFollowup::Done, "err {err}");
+        assert_eq!(
+            close_followup(false, err, false),
+            CloseFollowup::Done,
+            "err {err}"
+        );
     }
 }

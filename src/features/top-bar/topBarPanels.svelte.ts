@@ -1,0 +1,329 @@
+import { EVENTS } from '../../ipc/events.js';
+import { AUDIO_PANEL_CLOSED_EVENT, hideAudioPanel, showAudioPanel } from '../../lib/audio';
+import { CALENDAR_PANEL_CLOSED_EVENT, hideCalendarPanel, showCalendarPanel } from '../../lib/calendarPanel';
+import { COMMAND_PANEL_CLOSED_EVENT, hideCommandPanel, showCommandPanel } from '../../lib/commandPanel';
+import { showSettingsPanel } from '../../lib/settingsPanel';
+import { showStackPopup, requestStackPopupClose, toggleStackPopup } from '../../lib/stackPopup';
+import { TERMINAL_PANEL_CLOSED_EVENT, hideTerminalPanel, showTerminalPanel } from '../../lib/terminalPanel';
+import { TRAY_PANEL_CLOSED_EVENT, hideTrayPanel, showTrayPanel } from '../../lib/trayPanel';
+import type { TopBarRefs } from './topBarRefs';
+
+export type AnchoredPanelKind = 'audio' | 'tray' | 'terminal' | 'command' | 'calendar';
+
+type AnchorArgs = { anchorLeft: number; anchorWidth: number };
+
+type PanelDescriptor = {
+  label: string;
+  closedEvent: string;
+  show(anchor: AnchorArgs): Promise<unknown>;
+  hide(): Promise<unknown>;
+};
+
+const PANELS: Record<AnchoredPanelKind, PanelDescriptor> = {
+  audio: { label: 'audio', closedEvent: AUDIO_PANEL_CLOSED_EVENT, show: showAudioPanel, hide: hideAudioPanel },
+  tray: { label: 'tray', closedEvent: TRAY_PANEL_CLOSED_EVENT, show: showTrayPanel, hide: hideTrayPanel },
+  terminal: { label: 'terminal', closedEvent: TERMINAL_PANEL_CLOSED_EVENT, show: showTerminalPanel, hide: hideTerminalPanel },
+  command: { label: 'command', closedEvent: COMMAND_PANEL_CLOSED_EVENT, show: showCommandPanel, hide: hideCommandPanel },
+  calendar: { label: 'calendar', closedEvent: CALENDAR_PANEL_CLOSED_EVENT, show: showCalendarPanel, hide: hideCalendarPanel }
+};
+
+/** What a toggle closes before it opens its own panel, and in which order. */
+type TogglePlan = {
+  /** Close the search panel before (true) or after (false) the other closes. */
+  searchFirst: boolean;
+  closes: AnchoredPanelKind[];
+  /** Only hide panels that are marked open, instead of always asking native to hide them. */
+  onlyIfOpen: boolean;
+};
+
+const TOGGLE_PLANS: Record<Exclude<AnchoredPanelKind, 'command'>, TogglePlan> = {
+  audio: { searchFirst: false, closes: ['tray', 'command', 'calendar'], onlyIfOpen: true },
+  tray: { searchFirst: true, closes: ['audio', 'command', 'terminal', 'calendar'], onlyIfOpen: false },
+  terminal: { searchFirst: true, closes: ['audio', 'tray', 'command', 'calendar'], onlyIfOpen: false },
+  calendar: { searchFirst: true, closes: ['audio', 'tray', 'command', 'terminal'], onlyIfOpen: false }
+};
+
+export type PanelsDeps = {
+  refs: TopBarRefs;
+  /** Hide the search panel and reset its state. */
+  closeSearch(): Promise<void>;
+  isSearchOpen(): boolean;
+  reportSearchActionFailure(message: string): void;
+  searchActionErrorMessage(prefix: string, error: unknown): string;
+  firstPinPath(): string | undefined;
+  isPinTarget(target: Node | null): boolean;
+};
+
+/** Open/close/toggle of every panel the top bar anchors, with their mutual exclusion. */
+export class PanelsController {
+  audioOpen = $state(false);
+  trayOpen = $state(false);
+  terminalOpen = $state(false);
+  commandOpen = $state(false);
+  calendarOpen = $state(false);
+  stackBrowserOpen = $state(false);
+  terminalCompletionPending = $state(false);
+  disposed = false;
+  #commandRevision = 0;
+  #transitions: Promise<void> = Promise.resolve();
+  readonly #deps: PanelsDeps;
+
+  constructor(deps: PanelsDeps) {
+    this.#deps = deps;
+  }
+
+  isOpen(kind: AnchoredPanelKind): boolean {
+    return this[`${kind}Open`];
+  }
+
+  #setOpen(kind: AnchoredPanelKind, open: boolean) {
+    this[`${kind}Open`] = open;
+  }
+
+  /** Native close notification: the panel closed itself. */
+  markClosed(kind: AnchoredPanelKind) {
+    if (kind === 'command') ++this.#commandRevision;
+    this.#setOpen(kind, false);
+  }
+
+  closedEvent(kind: AnchoredPanelKind): string {
+    return PANELS[kind].closedEvent;
+  }
+
+  async close(kind: AnchoredPanelKind) {
+    if (kind === 'command') ++this.#commandRevision;
+    this.#setOpen(kind, false);
+    await PANELS[kind].hide().catch((error) => {
+      console.error(`Failed to hide ${PANELS[kind].label} panel`, error);
+    });
+  }
+
+  /** Serialises Sound and Quick Commands transitions, which race each other on outside presses. */
+  queueTransition(transition: () => Promise<void>): Promise<void> {
+    this.#transitions = this.#transitions.then(async () => {
+      if (!this.disposed) await transition();
+    }).catch((error) => console.error('Could not change Sound or Quick Commands panel', error));
+    return this.#transitions;
+  }
+
+  static #anchorRect(target: EventTarget | null) {
+    return (target instanceof HTMLElement ? target : null)?.getBoundingClientRect();
+  }
+
+  async toggle(kind: AnchoredPanelKind, target: EventTarget | null) {
+    if (kind === 'command') return this.toggleCommand(target);
+    if (kind === 'audio') return this.queueTransition(() => this.#togglePlanned(kind, target));
+    if (kind === 'terminal') this.clearTerminalCompletion();
+    return this.#togglePlanned(kind, target);
+  }
+
+  async #togglePlanned(kind: Exclude<AnchoredPanelKind, 'command'>, target: EventTarget | null) {
+    if (this.isOpen(kind)) {
+      await this.close(kind);
+      return;
+    }
+    const rect = PanelsController.#anchorRect(target);
+    if (!rect) return;
+    const plan = TOGGLE_PLANS[kind];
+    if (plan.searchFirst) await this.#deps.closeSearch();
+    for (const other of plan.closes) {
+      if (!plan.onlyIfOpen || this.isOpen(other)) await this.close(other);
+    }
+    if (!plan.searchFirst) await this.#deps.closeSearch();
+    this.#setOpen(kind, true);
+    await PANELS[kind].show({ anchorLeft: rect.left, anchorWidth: rect.width }).catch((error) => {
+      this.#setOpen(kind, false);
+      console.error(`Failed to show ${PANELS[kind].label} panel`, error);
+    });
+  }
+
+  toggleCommand(target: EventTarget | null): Promise<void> {
+    return this.queueTransition(async () => {
+      if (this.commandOpen) {
+        await this.close('command');
+        return;
+      }
+      await this.openCommand(target);
+    });
+  }
+
+  async openCommand(target: EventTarget | null, notificationId?: string, commandId?: string) {
+    const rect = PanelsController.#anchorRect(target);
+    if (!rect) return;
+    const revision = ++this.#commandRevision;
+    // Search asked for this command: keep it open until the panel shows, to report a refusal.
+    if (commandId === undefined) await this.#deps.closeSearch();
+    await this.close('audio');
+    await this.close('tray');
+    await this.close('terminal');
+    await this.close('calendar');
+    if (this.disposed || revision !== this.#commandRevision) return;
+    const wasOpen = this.commandOpen;
+    this.commandOpen = true;
+    let shown = true;
+    await showCommandPanel({
+      anchorLeft: rect.left,
+      anchorWidth: rect.width,
+      ...(notificationId === undefined ? {} : { notificationId }),
+      ...(commandId === undefined ? {} : { commandId })
+    }).catch((error) => {
+      shown = false;
+      if (!this.disposed && revision === this.#commandRevision) this.commandOpen = wasOpen;
+      console.error('Failed to show command panel', error);
+      if (commandId !== undefined && !this.disposed) {
+        this.#deps.reportSearchActionFailure(this.#deps.searchActionErrorMessage('Could not open Quick Commands', error));
+      }
+    });
+    if (commandId !== undefined && shown && !this.disposed) await this.#deps.closeSearch();
+  }
+
+  /** Search asked to show a Quick Command: serialised with the other command transitions. */
+  revealQuickCommand(commandId: string) {
+    return this.queueTransition(() => this.openCommand(
+      document.querySelector('.command-button') ?? this.#deps.refs.search,
+      undefined,
+      commandId
+    ));
+  }
+
+  async openSettings(target: EventTarget | null) {
+    const rect = PanelsController.#anchorRect(target);
+    if (!rect) return;
+    await this.#deps.closeSearch();
+    await showSettingsPanel({ anchorLeft: rect.left, anchorWidth: rect.width, toggle: true }).catch((error) => {
+      console.error('Failed to show settings panel', error);
+    });
+  }
+
+  handleSettingsPointerDown = (event: PointerEvent) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void this.openSettings(event.currentTarget);
+  };
+
+  handleSettingsClick = (event: MouseEvent) => {
+    // Pointer activation already happened on press, even after a long hold or cancel.
+    // Keyboard and assistive/programmatic clicks have detail 0; no sticky suppression.
+    if (event.detail === 0) void this.openSettings(event.currentTarget);
+  };
+
+  async toggleStackBrowser(target: EventTarget | null) {
+    if (this.stackBrowserOpen) {
+      // Native toggle sends a close request to the mounted popup. Only its
+      // guarded close emits stack-popup:closed and clears stackBrowserOpen.
+      await toggleStackPopup().catch((error) => {
+        console.error('Failed to request stack popup close', error);
+      });
+      return;
+    }
+    const button = target instanceof HTMLElement ? target : null;
+    try {
+      const isOpen = await toggleStackPopup();
+      if (isOpen === null) {
+        const firstPin = this.#deps.firstPinPath();
+        if (firstPin && button) await this.openStackPath(firstPin, button);
+        return;
+      }
+      this.stackBrowserOpen = isOpen;
+      if (isOpen) {
+        await this.#deps.closeSearch();
+        await this.close('audio');
+        await this.close('tray');
+        await this.close('command');
+        await this.close('terminal');
+        await this.close('calendar');
+      }
+    } catch (error) {
+      this.stackBrowserOpen = false;
+      console.error('Failed to toggle stack popup', error);
+    }
+  }
+
+  toggleStackBrowserFromHotkey() {
+    return this.toggleStackBrowser(document.querySelector('.stack-browser-button'));
+  }
+
+  async openStackPath(path: string, target: EventTarget | null) {
+    const button = target as HTMLElement | null;
+    const rect = button?.getBoundingClientRect() ?? this.#deps.refs.search?.getBoundingClientRect();
+    if (!rect) return;
+    await this.#deps.closeSearch();
+    await showStackPopup({ anchorLeft: rect.left, anchorWidth: rect.width, folderPath: path }).then(() => {
+      this.stackBrowserOpen = true;
+    }).catch((error) => {
+      this.stackBrowserOpen = false;
+      console.error('Failed to show stack popup', error);
+    });
+  }
+
+  clearTerminalCompletion() {
+    this.terminalCompletionPending = false;
+  }
+
+  /** EVENTS.terminalPanelActivity from the terminal webview. */
+  receiveTerminalActivity(payload: { active?: boolean; completed?: boolean } | undefined) {
+    if (payload?.active === false) {
+      if (payload.completed) {
+        this.terminalCompletionPending = true;
+        playTerminalCompletionSound();
+      }
+      return;
+    }
+    this.terminalCompletionPending = false;
+  }
+
+  /** Any press outside a panel's own control dismisses that panel (and the search panel). */
+  handleWindowPointerDown = (event: MouseEvent) => {
+    const refs = this.#deps.refs;
+    const target = event.target instanceof Node ? event.target : null;
+    // Snipping captures deliberately open shell surfaces; it must not dismiss them.
+    if (target instanceof Element && target.closest('.snip-button')) return;
+    const stackBrowserTarget = target instanceof Element && target.closest('.stack-browser-button');
+    if (!this.#deps.isPinTarget(target) && !stackBrowserTarget && this.stackBrowserOpen) {
+      void requestStackPopupClose().catch((error) => {
+        console.error('Failed to request Stack popup close after top bar pointer press', error);
+      });
+    }
+    const dismissCommand = !target || !refs.command?.contains(target);
+    const dismissSound = !target || !refs.sound?.contains(target);
+    void this.queueTransition(async () => {
+      if (dismissCommand && this.commandOpen) await this.close('command');
+      if (dismissSound && this.audioOpen) await this.close('audio');
+    });
+    if (this.terminalOpen && (!target || !refs.terminal?.contains(target))) void this.close('terminal');
+    if (this.trayOpen && (!target || !refs.tray?.contains(target))) void this.close('tray');
+    if (!this.#deps.isSearchOpen() || !refs.search) return;
+    if (target && refs.search.contains(target)) return;
+    void this.#deps.closeSearch();
+  };
+
+  /** Teardown: ask native to hide every panel this bar may have opened (calendar closes itself). */
+  hideAllNative() {
+    for (const kind of ['audio', 'tray', 'terminal', 'command'] as const) {
+      void PANELS[kind].hide().catch(() => undefined);
+    }
+  }
+}
+
+function playTerminalCompletionSound() {
+  try {
+    const AudioContextCtor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextCtor) return;
+    const context = new AudioContextCtor();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.value = 880;
+    gain.gain.setValueAtTime(0.0001, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.08, context.currentTime + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.18);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.2);
+    window.setTimeout(() => void context.close().catch(() => undefined), 260);
+  } catch (error) {
+    console.warn('Failed to play terminal completion sound', error);
+  }
+}

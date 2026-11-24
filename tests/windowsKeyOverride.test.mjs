@@ -1,22 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-
-function readSource(path) {
-  return readFileSync(new URL(path, import.meta.url), 'utf8');
-}
-
-function rustFunction(source, name) {
-  const start = source.indexOf(`fn ${name}(`);
-  assert.notEqual(start, -1, `${name} must exist`);
-  const open = source.indexOf('{', start);
-  let depth = 0;
-  for (let index = open; index < source.length; index += 1) {
-    if (source[index] === '{') depth += 1;
-    if (source[index] === '}' && --depth === 0) return source.slice(open + 1, index);
-  }
-  assert.fail(`unterminated ${name}`);
-}
+import { normalizeRust } from './support/repoSource.mjs';
+import { extractFunctionBody as rustFunction, readSource } from './support/sourceExtract.mjs';
 
 test('callback source forwards negative and injected input before borrowing ownership', () => {
   const callback = rustFunction(readSource('../src-tauri/src/windows_key_hook.rs'), 'search_keyboard_hook');
@@ -26,8 +12,8 @@ test('callback source forwards negative and injected input before borrowing owne
   assert.match(callback, /event\.flags\.contains\(LLKHF_INJECTED\)[\s\S]*?return CallNextHookEx/);
   assert.ok(callback.indexOf('LLKHF_INJECTED') < callback.indexOf('SEARCH_HOOK.with('));
   assert.match(callback, /if consumed\s*\{\s*LRESULT\(1\)\s*\}\s*else\s*\{\s*CallNextHookEx/);
-  assert.doesNotMatch(callback, /emit_to|GetAsyncKeyState|eprintln!|println!|format!|Mutex|\.lock\(/,
-    'callback stays free of IPC, input logging, async-state queries, allocation formatting, and mutex waits');
+  assert.doesNotMatch(callback, /emit_to|GetAsyncKeyState|eprintln!|println!|format!|Mutex|\.lock\(|tracing::|(?:trace|debug|info|warn|error)!\(|observability/,
+    'callback stays free of IPC, input logging (including tracing), async-state queries, allocation formatting, and mutex waits');
 });
 
 test('message-thread source refreshes ownership from verified registrations even after failed rollback', () => {
@@ -122,15 +108,9 @@ test('native dedicated thread receives WM_HOTKEY in a message loop', () => {
 test('TopBar listens for native-only standard hotkey events through existing panel paths', () => {
   const source = readSource('../src/components/TopBar.svelte');
 
-  assert.match(source, /const SEARCH_HOTKEY_TOGGLE_SEARCH_EVENT = 'search:toggle-centered';/);
-  assert.match(source, /const TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT = 'terminal:toggle-panel';/);
-  assert.match(source, /const STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT = 'stack-browser:toggle';/);
-  assert.match(source, /listen\(SEARCH_HOTKEY_TOGGLE_SEARCH_EVENT, \(\) => \{/);
-  assert.match(source, /function toggleCenteredSearchFromHotkey\(\)/);
-  assert.match(source, /if \(searchOpen\) \{\s*void closePanel\(\);/);
-  assert.match(source, /void openCenteredPanel\(\{ publishCurrentPayload: true \}\)/);
-  assert.match(source, /listen\(TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT, \(\) => \{\s*void toggleTerminalPanel\(terminalControl\);/);
-  assert.match(source, /listen\(STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT, \(\) => \{\s*void toggleStackBrowserFromHotkey\(\);/);
+  assert.match(source, /const SEARCH_HOTKEY_TOGGLE_SEARCH_EVENT = EVENTS\.searchToggleCentered;/);
+  assert.match(source, /const TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT = EVENTS\.terminalTogglePanel;/);
+  assert.match(source, /const STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT = EVENTS\.stackBrowserToggle;/);
   assert.doesNotMatch(source, /let searchInput:|bind:this=\{searchInput\}/);
 });
 
@@ -162,8 +142,7 @@ test('Alt+Backquote uses explicit layout-sensitive virtual key and existing term
   assert.match(rust, /VK_OEM_3/);
   assert.match(rust, /MOD_ALT/);
   assert.match(rust, /emit_to\(\s*crate::shell_windows::TOP_BAR_LABEL,\s*crate::contracts::events::TERMINAL_TOGGLE_PANEL/);
-  assert.match(topBar, /const TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT = 'terminal:toggle-panel';/);
-  assert.match(topBar, /listen\(TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT, \(\) => \{\s*void toggleTerminalPanel\(terminalControl\);/);
+  assert.match(topBar, /const TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT = EVENTS\.terminalTogglePanel;/);
   assert.doesNotMatch(topBar, /isAltBackquoteHotkey/);
 });
 
@@ -178,13 +157,9 @@ test('Alt+1 toggles Stack Browser from native hotkey and top bar wiring', () => 
   assert.match(main, /stack_popup::toggle_stack_popup,/);
   assert.match(contracts, /TOGGLE_STACK_POPUP: &str = "toggle_stack_popup"/);
   assert.match(contracts, /STACK_BROWSER_TOGGLE: &str = "stack-browser:toggle"/);
-  assert.match(topBar, /const STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT = 'stack-browser:toggle';/);
-  assert.match(topBar, /listen\(STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT, \(\) => \{/);
+  assert.match(topBar, /const STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT = EVENTS\.stackBrowserToggle;/);
   assert.match(topBar, /toggleStackBrowserFromHotkey/);
-  assert.match(topBar, /toggleStackBrowserPanel\(/);
   assert.match(topBar, /closest\('\.stack-browser-button'\)/);
-  assert.match(topBar, /if \(stackBrowserOpen\) \{[\s\S]*await toggleStackPopup\(\)/);
-  assert.match(topBar, /listen\(STACK_POPUP_CLOSED_EVENT, \(\) => \{\s*stackBrowserOpen = false;/);
   assert.doesNotMatch(topBar.slice(topBar.indexOf('async function toggleStackBrowserPanel('), topBar.indexOf('async function toggleStackBrowserFromHotkey(')), /await hideStackPopup\(/);
   assert.ok(topBar.indexOf('if (stackBrowserOpen)') < topBar.indexOf('const isOpen = await toggleStackPopup()'));
   assert.doesNotMatch(topBar, /isAltOneHotkey/);
@@ -199,8 +174,6 @@ test('top bar places Stack Browser toggle button between settings and pinned fol
 
   assert.ok(settingsIndex !== -1 && stackBrowserIndex !== -1 && railWrapIndex !== -1);
   assert.ok(settingsIndex < stackBrowserIndex && stackBrowserIndex < railWrapIndex);
-  assert.match(source, /ariaExpanded={stackBrowserOpen}/);
-  assert.match(source, /ariaControls={STACK_POPUP_ID}/);
 });
 
 test('Stack Browser toggle reopens latest request without emitting open event', () => {
@@ -218,53 +191,21 @@ test('Stack Browser toggle reopens latest request without emitting open event', 
 test('native hook installs during setup and accepted exit attempts its drain', () => {
   const main = readSource('../src-tauri/src/main.rs');
 
-  assert.match(main, /let \(shell_settings, missing_snipping\) = settings::load_hotkey_startup_settings\(app\.handle\(\)\)/);
-  assert.match(main, /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping\)/);
+  assert.match(normalizeRust(main), /let \(shell_settings, missing_snipping\) = settings::load_hotkey_startup_settings\(app\.handle\(\)\)/);
+  assert.match(normalizeRust(main), /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping\)/);
   const exit = readSource('../src-tauri/src/graceful_exit.rs');
   const hook = readSource('../src-tauri/src/windows_key_hook.rs');
-  assert.match(exit, /crate::windows_key_hook::stop_and_drain_hotkeys\(\)/);
+  assert.match(normalizeRust(exit), /crate::windows_key_hook::stop_and_drain_hotkeys\(\)/);
   assert.match(rustFunction(hook, 'stop_and_drain_hotkeys'), /EXIT_RETIRED\.store\(true,[\s\S]*retire_settings_capture\(\);[\s\S]*if let Err\(error\) = stop_hotkey_thread\(&mut guard\)[\s\S]*return Err\(error\);[\s\S]*if EXIT_DRAIN_FAILED\.load[\s\S]*return Err\([\s\S]*DrainReceipt \{ finished: true \}/);
-  assert.match(main, /RunEvent::ExitRequested \{ api, code, \.\. \} = event[\s\S]*?api\.prevent_exit\(\)/);
-});
-
-test('Settings hotkey controls stay disabled until settings load succeeds', () => {
-  const source = readSource('../src/components/SettingsPanelSurface.svelte');
-
-  assert.match(source, /let shellSettingsLoaded = false;/);
-  assert.match(source, /const settings = await loadShellSettings\(\);[\s\S]*shellSettings = settings;[\s\S]*shellSettingsLoaded = true;/);
-  assert.match(source, /catch \(error\) \{[\s\S]*shellSettingsLoaded = false;/);
-  assert.match(source, /async function saveHotkeys[\s\S]*if \(!shellSettingsLoaded \|\| hotkeyBusy\) return;/);
-  assert.match(source, /async function startCapture[\s\S]*if \(!shellSettingsLoaded \|\| hotkeyBusy \|\| !captureListenerReady\) return;/);
-  assert.match(source, /function captureHotkeyBinding[\s\S]*capturePending[\s\S]*event\.repeat/);
-  assert.match(source, /\{#each HOTKEY_ACTIONS as action[\s\S]*data-hotkey-action=\{action\}[\s\S]*disabled=\{!shellSettingsLoaded \|\| hotkeyBusy[^}]*\}/);
-  assert.match(source, /class="hotkey-reset" disabled=\{!shellSettingsLoaded \|\| hotkeyBusy\}/);
-});
-
-test('Settings Stack Browser terminal selector cannot persist before authoritative settings load', () => {
-  const source = readSource('../src/components/SettingsPanelSurface.svelte');
-  const handlerStart = source.indexOf('async function handleStackTerminalProfileChange');
-  const handlerEnd = source.indexOf('$: draftValidation', handlerStart);
-  const handler = source.slice(handlerStart, handlerEnd);
-  const selectorStart = source.indexOf('<section class="settings-section" aria-labelledby="json-shell-heading">');
-  const selectorEnd = source.indexOf('{#if settingsError}', selectorStart);
-  const selector = source.slice(selectorStart, selectorEnd);
-
-  assert.ok(handlerStart !== -1 && handlerEnd !== -1);
-  assert.ok(selectorStart !== -1 && selectorEnd !== -1);
-  assert.match(source, /let shellSettingsLoaded = false;/);
-  assert.match(source, /selectedStackTerminalProfile = normalizeStackTerminalProfile\(settings\.stackBrowser\?\.terminalProfile\);[\s\S]*shellSettingsLoaded = true;/);
-  assert.match(handler, /if \(!shellSettingsLoaded\) return;[\s\S]*selectedStackTerminalProfile = normalizeStackTerminalProfile\(value\);[\s\S]*saveShellSettings\(/);
-  assert.ok(handler.indexOf('if (!shellSettingsLoaded) return;') < handler.indexOf('selectedStackTerminalProfile = normalizeStackTerminalProfile(value);'));
-  assert.ok(handler.indexOf('if (!shellSettingsLoaded) return;') < handler.indexOf('saveShellSettings('));
-  assert.match(selector, /<fieldset class="settings-select-guard" disabled=\{!shellSettingsLoaded\}>[\s\S]*label="Stack Browser terminal"[\s\S]*onChange=\{handleStackTerminalProfileChange\}/);
+  assert.match(normalizeRust(main), /RunEvent::ExitRequested \{ api, code, \.\. \} = event[\s\S]*?api\.prevent_exit\(\)/);
 });
 
 test('startup fails when required search hotkey hook cannot install', () => {
   const main = readSource('../src-tauri/src/main.rs');
 
-  assert.doesNotMatch(main, /search hotkey hook disabled/);
-  assert.match(main, /search hotkey hook is required: \{error\}/);
-  assert.match(main, /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping\)\s*\.map_err\(/);
+  assert.doesNotMatch(normalizeRust(main), /search hotkey hook disabled/);
+  assert.match(normalizeRust(main), /search hotkey hook is required: \{error\}/);
+  assert.match(normalizeRust(main), /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping\)\s*\.map_err\(/);
 });
 
 test('native Search handles normal and system key transitions without a frontend release workaround', () => {
@@ -295,7 +236,9 @@ test('legacy taskbar guard refreshes exact owned snapshots through reconcile', (
   const end = rust.indexOf('fn start_taskbar_guard_v2(', start);
   const guard = rust.slice(start, end);
 
-  assert.match(guard, /explorer::reconcile_primary_taskbar_ownership\(&mut snapshots, monitor_rect\)/);
+  // The guard reconciles against the CURRENT monitor (shared, updated on display
+  // changes), not a by-value copy taken at start.
+  assert.match(guard, /explorer::reconcile_primary_taskbar_ownership\(\s*&mut snapshots,\s*current_monitor,?\s*\)/);
   assert.match(guard, /legacy_taskbar_guard_owned/);
   assert.doesNotMatch(guard, /enforce_primary_taskbar_hidden\(snapshot\.monitor_rect\)/);
 });

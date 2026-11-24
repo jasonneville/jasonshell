@@ -1,11 +1,15 @@
 // Tier 1 (PRD-01/02/03) component evidence for the centered search panel with mocked IPC:
 // scope membership of the new provider rows and the Shift+Enter "reveal in Quick Commands" intent.
 // Live native behaviour is out of scope (needs human consent).
+import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SearchPanelSurface from '../../src/components/SearchPanelSurface.svelte';
 import { tauriMocks } from './setup';
 import type { SearchPanelPayload, SearchPanelResult } from '../../src/lib/searchPanel';
+
+// Search-panel relays leave through one ordered lane (serialInvoke): queued relays fire a few microtasks later.
+const flushRelay = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const popoverDescriptors = ['showPopover', 'hidePopover'].map(name => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const);
 beforeEach(() => {
@@ -27,7 +31,7 @@ afterEach(() => {
 const providerResults: SearchPanelResult[] = [
   { id: 'calculator:result', kind: 'calculator', title: '42', providerId: 'calculator', actionId: 'copyCalculatorResult', copyText: '42', recordKey: 'calculator:result' },
   { id: 'quick:build', kind: 'command', title: 'Build project', providerId: 'commands', actionId: 'runCommand', recordKey: 'quick:build' },
-  { id: 'command:open-control-plane', kind: 'command', title: 'Open Control Plane', providerId: 'commands', actionId: 'runCommand', recordKey: 'command:open-control-plane' },
+  { id: 'command:open-settings', kind: 'command', title: 'Open Control Plane', providerId: 'commands', actionId: 'runCommand', recordKey: 'command:open-settings' },
   { id: 'bookmark:https://svelte.dev/', kind: 'bookmark', title: 'Svelte docs', providerId: 'bookmarks', actionId: 'openBookmark', url: 'https://svelte.dev/', recordKey: 'bookmark:https://svelte.dev/' },
   { id: 'web:open-url', kind: 'web', title: 'Open https://svelte.dev', providerId: 'web', actionId: 'openWebUrl', url: 'https://svelte.dev/', recordKey: 'web:open-url' },
   { id: 'web:search', kind: 'web', title: 'Search the web for svelte', providerId: 'web', actionId: 'openWebUrl', url: 'https://www.google.com/search?q=svelte', recordKey: 'web:search' }
@@ -44,16 +48,16 @@ async function mount(results: SearchPanelResult[], selectedIndex: number, presen
   return { view, tauri };
 }
 
-async function chooseScope(view: ReturnType<typeof render>, label: string) {
+async function chooseScope(view: RenderResult<any>, label: string) {
   const trigger = view.getByRole('combobox', { name: 'Search scope' });
   await fireEvent.click(trigger);
   await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('true'));
   const popup = document.getElementById(trigger.getAttribute('aria-controls')!)!;
-  await fireEvent.click(within(popup).getByRole('option', { name: label, exact: true }));
+  await fireEvent.click(within(popup).getByRole('option', { name: label, }));
   await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
 }
 
-function optionTitles(view: ReturnType<typeof render>) {
+function optionTitles(view: RenderResult<any>) {
   return within(view.getByRole('listbox', { name: 'Search results' })).getAllByRole('option').map((row) => row.textContent ?? '');
 }
 
@@ -86,6 +90,7 @@ it('Enter on the preselected first row activates it, never the trailing web fall
   const { view, tauri } = await mount(providerResults, 0);
   const input = view.getByRole('combobox', { name: 'Search Everything' });
   await fireEvent.keyDown(input, { key: 'Enter' });
+  await flushRelay();
   const activation = tauri.emitTo.mock.calls.find((args) => args[1] === 'search-panel:activate')?.[2];
   expect(activation).toMatchObject({ id: 'calculator:result', recordKey: 'calculator:result' });
 });
@@ -93,6 +98,7 @@ it('Enter on the preselected first row activates it, never the trailing web fall
 it('plain Enter on a quick command emits a run activation with no reveal intent', async () => {
   const { view, tauri } = await mount(providerResults, 1);
   await fireEvent.keyDown(view.getByRole('combobox', { name: 'Search Everything' }), { key: 'Enter' });
+  await flushRelay();
   const activation = tauri.emitTo.mock.calls.find((args) => args[1] === 'search-panel:activate')?.[2];
   expect(activation).toMatchObject({ id: 'quick:build', resultIndex: 1 });
   expect((activation as { intent?: string }).intent).toBeUndefined();
@@ -101,15 +107,18 @@ it('plain Enter on a quick command emits a run activation with no reveal intent'
 it('Shift+Enter on a quick command emits a reveal activation (opens Quick Commands, never runs)', async () => {
   const { view, tauri } = await mount(providerResults, 1);
   await fireEvent.keyDown(view.getByRole('combobox', { name: 'Search Everything' }), { key: 'Enter', shiftKey: true });
+  await flushRelay();
   const activations = tauri.emitTo.mock.calls.filter((args) => args[1] === 'search-panel:activate');
   expect(activations).toHaveLength(1);
   expect(activations[0][2]).toMatchObject({ id: 'quick:build', resultIndex: 1, recordKey: 'quick:build', intent: 'reveal' });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:key' && args[2] === 'Enter')).toBe(false);
 });
 
 it('Shift+Enter on a non-quick-command row does not emit a reveal intent', async () => {
   const { view, tauri } = await mount(providerResults, 0);
   await fireEvent.keyDown(view.getByRole('combobox', { name: 'Search Everything' }), { key: 'Enter', shiftKey: true });
+  await flushRelay();
   const activation = tauri.emitTo.mock.calls.find((args) => args[1] === 'search-panel:activate')?.[2] as { intent?: string } | undefined;
   expect(activation?.intent).not.toBe('reveal');
 });
@@ -118,6 +127,7 @@ it('Shift+Enter on a quick command is inert when the scope hides that row', asyn
   const { view, tauri } = await mount(providerResults, 1);
   await chooseScope(view, 'Apps');
   await fireEvent.keyDown(view.getByRole('combobox', { name: 'Search Everything' }), { key: 'Enter', shiftKey: true });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:activate')).toBe(false);
 });
 
@@ -134,6 +144,7 @@ it('selectedIndex -1 means nothing is selected: Enter activates nothing, even wi
   const strong = { id: 'everything:a', kind: 'file', title: 'report.docx', providerId: 'everything', recordKey: 'everything:a', matchReason: 'prefix', subtitle: '', terms: '', priority: 0 } as SearchPanelResult;
   const mounted = await mount([weak, strong], -1, 'centered', 'local');
   await fireEvent.keyDown(mounted.view.getByRole('combobox', { name: 'Search Everything' }), { key: 'Enter' });
+  await flushRelay();
   expect(mounted.tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:activate')).toBe(false);
 });
 
@@ -144,5 +155,6 @@ it('a scope that hides the selected row falls back to the implicit choice, never
   const { view, tauri } = await mount(rows, 0);
   await chooseScope(view, 'Commands');
   await fireEvent.keyDown(view.getByRole('combobox', { name: 'Search Everything' }), { key: 'Enter' });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.find((args) => args[1] === 'search-panel:activate')?.[2]).toMatchObject({ id: 'quick:p' });
 });

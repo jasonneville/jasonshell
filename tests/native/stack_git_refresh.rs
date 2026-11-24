@@ -1,13 +1,18 @@
 // Included inside git_status's cfg(test)-only refresh acceptance module.
 use super::*;
 
+/// Shared command log: worker threads of one refresh adopt their caller's log.
+pub(super) type Sink = std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>;
+pub(super) fn share() -> Sink { COMMANDS.with(|commands| commands.borrow().clone()) }
+pub(super) fn adopt(sink: &Sink) { COMMANDS.with(|commands| *commands.borrow_mut() = sink.clone()); }
+
 thread_local! {
-    static COMMANDS: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static COMMANDS: std::cell::RefCell<Sink> = std::cell::RefCell::new(Sink::default());
     static UNTRACKED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PROBE_FAILURE: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) };
 }
 pub(super) fn record_command(args: &[&str]) -> Result<(), GitCommandError> {
-    COMMANDS.with(|commands| commands.borrow_mut().push(args.iter().map(|arg| (*arg).to_owned()).collect()));
+    COMMANDS.with(|commands| commands.borrow().lock().unwrap().push(args.iter().map(|arg| (*arg).to_owned()).collect()));
     PROBE_FAILURE.with(|failure| {
         let mut failure = failure.borrow_mut();
         if failure.as_ref().is_some_and(|(command, _)| args.first().copied() == Some(command.as_str())) {
@@ -19,8 +24,8 @@ pub(super) fn record_command(args: &[&str]) -> Result<(), GitCommandError> {
     })
 }
 pub(super) fn record_untracked_read() { UNTRACKED_READS.with(|reads| reads.set(reads.get() + 1)); }
-fn reset_work() { COMMANDS.with(|commands| commands.borrow_mut().clear()); UNTRACKED_READS.with(|reads| reads.set(0)); PROBE_FAILURE.with(|failure| *failure.borrow_mut() = None); }
-fn commands() -> Vec<Vec<String>> { COMMANDS.with(|commands| commands.borrow().clone()) }
+pub(super) fn reset_work() { COMMANDS.with(|commands| commands.borrow().lock().unwrap().clear()); UNTRACKED_READS.with(|reads| reads.set(0)); PROBE_FAILURE.with(|failure| *failure.borrow_mut() = None); }
+pub(super) fn commands() -> Vec<Vec<String>> { COMMANDS.with(|commands| commands.borrow().lock().unwrap().clone()) }
 
 struct Fixture(std::path::PathBuf);
 impl Fixture {

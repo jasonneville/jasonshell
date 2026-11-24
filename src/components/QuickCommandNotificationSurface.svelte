@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { Channel } from '@tauri-apps/api/core';
+  import { Channel } from '../ipc/channel';
   import {
     actOnQuickCommandNotification,
     getQuickCommandNotification,
     type QuickCommandBanner
   } from '../lib/quickCommandNotification';
-  import MeltActionButton from './melt/MeltActionButton.svelte';
+  import { Button, IconButton } from '../ui';
 
   let banner = $state.raw<QuickCommandBanner | null>(null);
   let actingId = $state<string | null>(null);
@@ -187,23 +187,23 @@
     onfocusout={(event) => trackFocus(event, false)}
   >
     <div class="notification-body">
-      <MeltActionButton class="notification-open" ariaLabel={`Open ${label} output — ${verdict}`} disabled={actingId === id} onClick={() => void act(id, 'open')}>
+      <Button variant="ghost" class="notification-open" aria-label={`Open ${label} output — ${verdict}`} disabled={actingId === id} onclick={() => void act(id, 'open')}>
         <strong title={label}>{label}</strong>
         <span class="verdict">{verdict}</span>
         <svg class={['status-icon', { failed: status === 'failure' }]} viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           {#if status === 'success'}<path d="m4.5 10 3.5 3.5 7.5-7.5" />{:else}<path d="M10 4.5v7m0 3.5h.01" />{/if}
         </svg>
-      </MeltActionButton>
+      </Button>
       {#if actionFailed}<span class="notification-error" role="alert">Action unavailable. Try again.</span>{/if}
     </div>
     {#key id}
-      <MeltActionButton class="notification-dismiss" ariaLabel="Dismiss notification" disabled={actingId === id} onClick={() => void act(id, 'dismiss')}>
+      <IconButton tooltip="" label="Dismiss notification" class="notification-dismiss" disabled={actingId === id} onclick={() => void act(id, 'dismiss')}>
         <svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" aria-hidden="true">
           <circle class="countdown-track" cx="14" cy="14" r="12" />
           <circle class={['countdown-ring', { draining: acknowledgedId === id, paused: ringPaused && pausedId === id }]} cx="14" cy="14" r="12" pathLength="100" transform="rotate(-90 14 14)" />
           <path d="m10 10 8 8m0-8-8 8" stroke-width="2" stroke-linecap="round" />
         </svg>
-      </MeltActionButton>
+      </IconButton>
     {/key}
   </section>
   </div>
@@ -220,7 +220,7 @@
   .notification {
     display: flex;
     align-items: center;
-    gap: var(--js-space-2);
+    gap: var(--js-space-1-5);
     box-sizing: border-box;
     width: 100%;
     height: 100%;
@@ -228,21 +228,17 @@
     border: 1px solid var(--js-color-border-soft);
     border-radius: var(--js-radius-sm);
     background: var(--js-bg-surface);
-    box-shadow: var(--js-shadow-raised), var(--js-inset-highlight);
+    box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
     color: var(--js-color-text);
   }
   .notification :global(.notification-open), .notification :global(.notification-dismiss) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--js-radius-xs);
     color: inherit;
   }
   .notification-body { display: flex; flex-direction: column; flex: 1; align-self: stretch; min-width: 0; }
   .notification-error {
-    font-size: .72rem;
+    font-size: var(--js-text-caption);
     line-height: 14px;
-    padding-inline: var(--js-space-2);
+    padding-inline: var(--js-space-1-5);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -252,8 +248,8 @@
     flex: 1;
     align-self: stretch;
     min-width: 0;
-    gap: var(--js-space-2);
-    padding-inline: var(--js-space-2);
+    gap: var(--js-space-1-5);
+    padding-inline: var(--js-space-1-5);
     text-align: left;
   }
   .notification :global(.notification-dismiss) {
@@ -262,7 +258,6 @@
     height: 32px;
     min-width: 0;
     min-height: 0;
-    padding: 0;
     color: var(--js-color-text-muted);
   }
   .notification :global(.notification-dismiss:hover) { color: var(--js-color-text-strong); }
@@ -275,9 +270,8 @@
   @media (prefers-reduced-motion: reduce) {
     .countdown-ring.draining { animation: none; }
   }
-  .notification :global(button:not(:disabled):hover) { background: var(--js-color-accent-soft); }
-  .verdict { flex: 0 0 auto; font-size: .72rem; color: var(--js-color-text-muted); }
-  strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .86rem; color: var(--js-color-text); }
+  .verdict { flex: 0 0 auto; font-size: var(--js-text-caption); color: var(--js-color-text-muted); }
+  strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--js-text-body-strong); color: var(--js-color-text); }
   .status-icon { flex: 0 0 auto; color: var(--js-status-success); }
   .status-icon.failed { color: var(--js-status-error); }
   .notification-error { color: var(--js-color-error-text); }

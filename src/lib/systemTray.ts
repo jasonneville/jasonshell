@@ -1,5 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
+import { sanitizeIconUrl } from '../ipc/iconUrl.js';
 
 export type SystemTrayMouseButton = 'left' | 'right';
 
@@ -8,7 +9,7 @@ export interface SystemTrayIconSnapshot {
   commandId: number;
   index: number;
   label: string;
-  iconDataUrl: string;
+  iconUrl: string;
   hasNativeIcon?: boolean;
 }
 
@@ -16,8 +17,6 @@ export interface InvokeSystemTrayIconRequest {
   id: string;
   button: SystemTrayMouseButton;
 }
-
-export const EMPTY_TRAY_ICON_DATA_URL = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
 
 export function normalizeTrayIcons(icons: SystemTrayIconSnapshot[]) {
   const seen = new Set<string>();
@@ -30,8 +29,8 @@ export function normalizeTrayIcons(icons: SystemTrayIconSnapshot[]) {
     normalized.push({
       ...icon,
       label: icon.label?.trim() || `Notification area icon ${icon.index + 1}`,
-      iconDataUrl: icon.iconDataUrl || EMPTY_TRAY_ICON_DATA_URL,
-      hasNativeIcon: Boolean(icon.hasNativeIcon && icon.iconDataUrl)
+      iconUrl: sanitizeIconUrl(icon.iconUrl),
+      hasNativeIcon: Boolean(icon.hasNativeIcon && sanitizeIconUrl(icon.iconUrl))
     });
   }
   return normalized;

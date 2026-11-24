@@ -1,10 +1,11 @@
+use crate::ipc::IpcError;
 use crate::shell_windows::{BOTTOM_BAR_LABEL, CONTEXT_MENU_OVERLAY_LABEL, TOP_BAR_LABEL};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 const CONTEXT_MENU_OVERLAY_WIDTH_LOGICAL: f64 = 360.0;
 const CONTEXT_MENU_OVERLAY_HEIGHT_LOGICAL: f64 = 360.0;
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextMenuOverlayShowRequest {
     pub source: String,
@@ -13,7 +14,7 @@ pub struct ContextMenuOverlayShowRequest {
     pub y: f64,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextMenuOverlayHideRequest {
     #[serde(default)]
@@ -23,15 +24,18 @@ pub struct ContextMenuOverlayHideRequest {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_context_menu_overlay(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: ContextMenuOverlayShowRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if request.source != window.label()
         || !matches!(window.label(), TOP_BAR_LABEL | BOTTOM_BAR_LABEL)
     {
-        return Err("Unauthorized caller for command show_context_menu_overlay".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command show_context_menu_overlay",
+        ));
     }
 
     let overlay = app_handle
@@ -82,13 +86,16 @@ pub fn show_context_menu_overlay(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn hide_context_menu_overlay(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: ContextMenuOverlayHideRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != CONTEXT_MENU_OVERLAY_LABEL {
-        return Err("Unauthorized caller for command hide_context_menu_overlay".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command hide_context_menu_overlay",
+        ));
     }
     let overlay = app_handle
         .get_webview_window(CONTEXT_MENU_OVERLAY_LABEL)

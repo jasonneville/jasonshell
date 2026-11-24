@@ -24,7 +24,8 @@ window.checkBottomBarInsets = async () => {
       near(`${prefix} direct tile gutter`, rect(source.nextElementSibling).left - rect(source).right, 3);
       near(`${prefix} outer left inset`, rect(document.querySelector('.quick-launch-button')).left - b.left, 4);
       near(`${prefix} outer right inset`, b.right - rect(document.querySelector('.process-manager-button')).right, 4);
-      near(`${prefix} tile corners`, parseFloat(css(source).borderTopLeftRadius), 2);
+      // Tiles use the design-system small radius token (was a literal 2px before the UI kit); assert the token, not a pixel literal.
+      near(`${prefix} tile corners`, parseFloat(css(source).borderTopLeftRadius), parseFloat(getComputedStyle(source).getPropertyValue('--js-radius-sm') || '2'));
       const accent = css(groups[0], '::before');
       const accentNotPainted = ['none', 'normal'].includes(accent.content) || accent.display === 'none' || accent.visibility === 'hidden' || parseFloat(accent.opacity) === 0 || parseFloat(accent.width) === 0;
       check(`${prefix} no painted active left stripe`, accentNotPainted, { content: accent.content, display: accent.display, width: accent.width });

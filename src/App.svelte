@@ -9,25 +9,38 @@
     type ShellSurface
   } from './lib/shellSurface';
   import { installShellThemeSync } from './lib/themes';
+  import { uiState } from './lib/uiState';
+  import { collectLocalMigration } from './lib/uiStateMigration';
 
-  let label = 'bottom-bar';
+  /** Surfaces allowed to seed the Rust-owned UI state from their localStorage. */
+  const UI_STATE_WRITERS: readonly string[] = ['top-bar', 'bottom-bar', 'settings-panel'];
 
-  try {
-    label = getCurrentWindow().label;
-  } catch (_error) {
-    label = 'bottom-bar';
+  // An unreadable window label must never boot a second taskbar: route to 'unknown' and render nothing.
+  function readWindowLabel(): string | null {
+    try {
+      return getCurrentWindow().label;
+    } catch (error) {
+      console.error('JasonShell could not read its window label; no surface will be rendered', error);
+      return null;
+    }
   }
 
-  const surface: ShellSurface = resolveSurfaceFromLabel(label);
+  const label = readWindowLabel();
+  const labelUnavailable = label === null;
+
+  const surface: ShellSurface = resolveSurfaceFromLabel(label ?? undefined);
   const metadata = shellSurfaceMetadata[surface];
-  let SurfaceComponent: LoadedSurfaceComponent | null = null;
-  let surfaceLoadFailed = false;
+  let SurfaceComponent = $state.raw<LoadedSurfaceComponent | null>(null);
+  let surfaceLoadFailed = $state(false);
 
   function suppressNativeContextMenu(event: MouseEvent) {
     event.preventDefault();
   }
 
   onMount(() => {
+    // First paint already came from the localStorage cache (main.ts). Follow Rust from here:
+    // one native event feeds themes, preferences and the orders; a writer seeds an empty store once.
+    const stopUiState = uiState().start(UI_STATE_WRITERS.includes(surface) ? collectLocalMigration : undefined);
     const uninstallThemeSync = installShellThemeSync();
     const uninstallPreferencesSync = installShellPreferencesSync();
 
@@ -45,6 +58,7 @@
     return () => {
       uninstallThemeSync();
       uninstallPreferencesSync();
+      stopUiState();
     };
   });
 </script>
@@ -53,10 +67,12 @@
   <title>{metadata.title}</title>
 </svelte:head>
 
-<svelte:window on:contextmenu={suppressNativeContextMenu} />
+<svelte:window oncontextmenu={suppressNativeContextMenu} />
 
 {#if SurfaceComponent}
   <SurfaceComponent />
+{:else if labelUnavailable}
+  <!-- Diagnostic already logged; render nothing rather than guess a surface. -->
 {:else if surface === 'unknown' || surfaceLoadFailed}
   <main class="unsupported-surface">
     <div class="panel">
@@ -69,8 +85,8 @@
 <style>
   .unsupported-surface {
     align-items: center;
-    background: #0d1118;
-    color: #f3f5ff;
+    background: var(--js-surface);
+    color: var(--js-fg);
     display: grid;
     height: 100%;
     justify-items: center;
@@ -79,20 +95,20 @@
   }
 
   .panel {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 1rem;
-    padding: 1.25rem 1.5rem;
+    background: var(--js-fill-control);
+    border: 1px solid var(--js-stroke);
+    border-radius: var(--js-radius-lg);
+    padding: var(--js-space-5) var(--js-space-6);
   }
 
   .panel strong {
     display: block;
-    font-size: 1rem;
-    margin-bottom: 0.35rem;
+    font: var(--js-type-subtitle);
+    margin-bottom: var(--js-space-1);
   }
 
   .panel p {
-    color: rgba(229, 234, 250, 0.72);
+    color: var(--js-fg-muted);
     margin: 0;
   }
 </style>

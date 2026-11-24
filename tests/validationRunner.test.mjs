@@ -5,13 +5,17 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 const runnerUrl = new URL('../scripts/run-validation.mjs', import.meta.url);
-const stageNames = ['check', 'build', 'test:component', 'test:node', 'cargo:test', 'cargo:check'];
+const stageNames = ['check', 'docs:check', 'cargo:fmt', 'build', 'test:component', 'test:node', 'test:browser', 'test:ram', 'cargo:clippy', 'cargo:test'];
+const fastNames = ['check', 'docs:check', 'cargo:fmt', 'test:component', 'test:node'];
 
-test('validate delegates to the all-stage runner with exactly the six existing gates', async () => {
+test('validate delegates to the all-stage runner with the CI gates; validate:fast selects the fast subset', async () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.validate, 'node scripts/run-validation.mjs');
-  const { VALIDATION_STAGES } = await import(runnerUrl.href);
+  assert.equal(pkg.scripts['validate:fast'], 'node scripts/run-validation.mjs --fast');
+  const { VALIDATION_STAGES, selectStages } = await import(runnerUrl.href);
   assert.deepEqual(VALIDATION_STAGES.map((stage) => stage.name), stageNames);
+  assert.deepEqual(selectStages(VALIDATION_STAGES, { fast: true }).map((stage) => stage.name), fastNames);
+  assert.deepEqual(selectStages(VALIDATION_STAGES).map((stage) => stage.name), stageNames);
   for (const stage of VALIDATION_STAGES) {
     assert.ok(stage.command);
     assert.equal(stage.args.at(-1), process.platform === 'win32' ? `npm run ${stage.name}` : stage.name);
@@ -38,7 +42,7 @@ test('runner continues after nonzero, signal, and spawn error and summarizes eve
     return child;
   };
   const result = await runValidation({ spawn, log: (line) => output.push(String(line)) });
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, stageNames.length);
   assert.equal(result.exitCode, 1);
   assert.deepEqual(result.results.map((stage) => stage.name), stageNames);
   assert.equal(result.results.length, VALIDATION_STAGES.length);
@@ -50,7 +54,7 @@ test('runner continues after nonzero, signal, and spawn error and summarizes eve
   assert.deepEqual(output.slice(summaryStart + 1), stageNames.map((name, index) => `${name}: ${index < 3 ? 'FAIL' : 'PASS'}`));
   assert.match(output.join('\n'), /fixture spawn failed/);
   assert.match(output.join('\n'), /SIGTERM/);
-  assert.equal(result.results.filter((stage) => stage.exitCode === 0).length, 3);
+  assert.equal(result.results.filter((stage) => stage.exitCode === 0).length, stageNames.length - 3);
 });
 
 test('runner succeeds only when every stage succeeds and survives synchronous spawn throws', async () => {
@@ -67,7 +71,7 @@ test('runner succeeds only when every stage succeeds and survives synchronous sp
       },
       log() {}
     });
-    assert.equal(calls, 6);
+    assert.equal(calls, stageNames.length);
     assert.equal(result.exitCode, throws ? 1 : 0);
   }
 });
@@ -91,4 +95,24 @@ for (const firstExit of [0, 9]) test(`subprocess acceptance: child exit ${firstE
   assert.match(child.stdout, /later/);
   assert.ok(child.stdout.indexOf('FIRST_EXECUTED') < child.stdout.indexOf('LATER_EXECUTED'));
   assert.match(child.stdout, new RegExp(`Validation summary[\\s\\S]*first: ${firstExit === 0 ? 'PASS' : 'FAIL'}[\\s\\S]*later: PASS`));
+});
+
+test('advisory stages are reported but never fail the aggregate; a failing non-advisory stage still does', async () => {
+  const { runValidation } = await import(runnerUrl.href);
+  const stages = [
+    { name: 'hard', command: 'x', args: [] },
+    { name: 'soft', command: 'x', args: [], advisory: true },
+  ];
+  const run = async (failing) => {
+    const output = [];
+    const result = await runValidation({
+      stages, log: (line) => output.push(String(line)),
+      spawn: () => { const child = new EventEmitter(); const index = output.filter((l) => l.includes('=== ')).length - 1; queueMicrotask(() => child.emit('close', stages[index].name === failing ? 1 : 0, null)); return child; },
+    });
+    return { result, output };
+  };
+  const softFails = await run('soft');
+  assert.equal(softFails.result.exitCode, 0);
+  assert.ok(softFails.output.includes('soft: FAIL (advisory)'));
+  assert.equal((await run('hard')).result.exitCode, 1);
 });

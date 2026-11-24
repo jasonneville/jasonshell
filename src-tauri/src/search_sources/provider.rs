@@ -12,8 +12,9 @@ const INSTALLED_APP_RESULT_LIMIT: usize = 16;
 const WINDOWS_APP_RESULT_LIMIT: usize = 24;
 
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+#[serde(rename = "SearchSourceProviderId")]
 pub(crate) enum SearchProviderId {
     Apps,
     OpenWindows,
@@ -27,7 +28,7 @@ pub(crate) enum SearchProviderId {
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ProviderHealthState {
     Ready,
@@ -39,7 +40,7 @@ pub(crate) enum ProviderHealthState {
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ProviderReasonCode {
     SdkMissing,
@@ -53,7 +54,7 @@ pub(crate) enum ProviderReasonCode {
     FallbackActive,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProviderHealthContract {
     pub provider_id: SearchProviderId,

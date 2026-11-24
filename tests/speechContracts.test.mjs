@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { normalizeRust } from './support/repoSource.mjs';
 
 const rustContracts = readFileSync(new URL('../src-tauri/src/contracts.rs', import.meta.url), 'utf8');
 const tsCommands = readFileSync(new URL('../src/ipc/commands.ts', import.meta.url), 'utf8');
@@ -46,17 +47,17 @@ test('speech history panel native and frontend contracts align', () => {
 });
 
 test('speech commands and managed runtime are registered in Tauri main', () => {
-  assert.match(mainSource, /\.manage\(speech_runtime::SpeechRuntimeState::default\(\)\)/);
-  assert.match(mainSource, /speech_runtime::start_speech_capture/);
-  assert.match(mainSource, /speech_runtime::get_speech_history/);
-  assert.match(mainSource, /speech_runtime::copy_speech_history_transcript/);
-  assert.match(mainSource, /speech_runtime::stop_speech_capture/);
+  assert.match(normalizeRust(mainSource), /\.manage\(speech_runtime::SpeechRuntimeState::default\(\)\)/);
+  assert.match(normalizeRust(mainSource), /speech_runtime::start_speech_capture/);
+  assert.match(normalizeRust(mainSource), /speech_runtime::get_speech_history/);
+  assert.match(normalizeRust(mainSource), /speech_runtime::copy_speech_history_transcript/);
+  assert.match(normalizeRust(mainSource), /speech_runtime::stop_speech_capture/);
   const exit = readFileSync(new URL('../src-tauri/src/graceful_exit.rs', import.meta.url), 'utf8');
   const runtime = readFileSync(new URL('../src-tauri/src/speech_runtime.rs', import.meta.url), 'utf8');
-  assert.match(exit, /crate::speech_runtime::stop_and_drain_speech\(app\)/);
+  assert.match(normalizeRust(exit), /crate::speech_runtime::stop_and_drain_speech\(app\)/);
   const drain = runtime.slice(runtime.indexOf('pub(crate) fn stop_and_drain_speech('), runtime.indexOf('\n#[cfg(test)]', runtime.indexOf('pub(crate) fn stop_and_drain_speech(')));
-  assert.match(drain, /shutting_down\.store\(true, Ordering::Release\)[\s\S]*focus\.closed = true;[\s\S]*if focus\.in_flight != 0 \{ return Err\(/);
-  assert.match(drain, /capture\.intake\.first_close\(InputCloseReason::Shutdown\)[\s\S]*state\.workers\.spawn\(move \|\| drop\(capture\)\)\?;[\s\S]*state\.workers\.drain\(\)\?;[\s\S]*DrainReceipt \{ finished: true \}/);
+  assert.match(normalizeRust(drain), /shutting_down\.store\(true, Ordering::Release\)[\s\S]*focus\.closed = true;[\s\S]*if focus\.in_flight != 0 \{ return Err\(/);
+  assert.match(normalizeRust(drain), /capture\.intake\.first_close\(InputCloseReason::Shutdown\)[\s\S]*state\.workers\.spawn\(move \|\| drop\(capture\)\)\?;[\s\S]*state\.workers\.drain\(\)\?;[\s\S]*DrainReceipt \{ finished: true \}/);
 });
 
 test('model-free fresh builds do not require ignored speech binaries as bundle resources', () => {
@@ -64,12 +65,7 @@ test('model-free fresh builds do not require ignored speech binaries as bundle r
   assert.doesNotMatch(JSON.stringify(resources), /speech-models|parakeet/);
 });
 
-test('planned speech cap finalization reason remains optional and cap-only', (t) => {
-  if (!tsEvents.includes('finalizationReason') && !rustSpeech.includes('finalization_reason')) {
-    t.skip('RED-ready acceptance: enable when local TDT fallback IPC field is implemented');
-    return;
-  }
-
+test('speech cap finalization reason remains optional and cap-only', () => {
   assert.match(tsEvents, /finalizationReason\?: 'recording_cap'/);
   assert.match(rustSpeech, /FinalizationReason/);
   assert.match(rustSpeech, /RecordingCap/);

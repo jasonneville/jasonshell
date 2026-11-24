@@ -2,14 +2,14 @@
   align-items: center;
   background: var(--js-bg-bar);
   border-bottom: 1px solid var(--js-color-border-soft);
-  box-shadow: var(--js-shadow-raised), var(--js-inset-highlight);
+  box-shadow: var(--js-inset-highlight);
   color: var(--js-color-text);
   display: flex;
-  gap: var(--js-space-2);
+  gap: var(--js-space-1-5);
   height: 100%;
   justify-content: flex-end;
   min-height: var(--top-bar-height-logical, 23.4px);
-  padding: 0 var(--js-space-4);
+  padding: 0 var(--js-space-3);
   position: relative;
   width: 100%;
 }
@@ -43,7 +43,7 @@
 }
 
 .top-bar .stack-browser-button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
@@ -63,7 +63,7 @@
 }
 
 .top-bar .shell-home-button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
@@ -78,15 +78,14 @@
 .top-bar .top-bar-identity span {
   background: var(--js-color-surface-overlay);
   border: 1px solid var(--js-color-border-soft);
-  border-radius: 999px;
+  border-radius: var(--js-radius-full);
   color: var(--js-color-text-muted);
-  font-size: 0.54rem;
-  font-weight: 800;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   max-width: 5.6rem;
   overflow: hidden;
-  padding: 0.08rem 0.34rem;
+  padding: var(--js-space-0-5) var(--js-space-1-5);
   text-overflow: ellipsis;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -112,7 +111,7 @@
 .top-bar .stack-pins {
   align-items: center;
   display: inline-flex;
-  gap: var(--js-space-2);
+  gap: var(--js-space-1-5);
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -133,18 +132,19 @@
   border: 0;
   color: var(--js-color-text);
   cursor: pointer;
-  font-size: 1.05rem;
+  font-size: var(--js-text-subtitle);
+  line-height: var(--js-leading-subtitle);
   height: 1.4rem;
-  width: 1.35rem;
-  padding: 0 0.15rem;
+  width: 1.5rem;
+  padding: 0 var(--js-space-0-5);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .top-bar .rail-scroll:hover {
-  background: var(--js-color-accent-soft);
-  border-radius: var(--js-radius-xs);
+  background: var(--js-fill-hover);
+  border-radius: var(--js-radius-sm);
 }
 
 .top-bar .pin-drop-overlay {
@@ -156,8 +156,8 @@
   color: var(--js-color-text-strong);
   background: var(--js-color-accent-soft);
   pointer-events: none;
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   border-radius: var(--js-radius-sm);
 }
 
@@ -168,13 +168,13 @@
   transform: translateY(-50%);
   background: var(--js-color-surface-raised);
   border: 1px solid var(--js-color-accent-border);
-  border-radius: var(--js-radius-xs);
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
-  font-size: 0.62rem;
-  font-weight: 750;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   max-width: 18rem;
   overflow: hidden;
-  padding: 0.18rem 0.42rem;
+  padding: var(--js-space-0-5) var(--js-space-1-5);
   pointer-events: none;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -194,19 +194,19 @@
   border: transparent;
   border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
-  font-size: 0.64rem;
-  font-weight: 750;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   height: 1.4rem;
   max-width: 9.5rem;
   min-width: 3.5rem;
   overflow: hidden;
-  padding: 0 0.52rem;
+  padding: 0 var(--js-space-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .top-bar .stack-pins button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
@@ -229,29 +229,29 @@
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 0.08rem;
+  gap: var(--js-space-0-5);
   width: 100%;
   min-width: 5.6rem;
-  padding: 0.12rem 0.46rem;
+  padding: var(--js-space-0-5) var(--js-space-2);
   text-align: right;
 }
 
 .top-bar .time-pill:hover,
 .top-bar .time-pill[aria-expanded="true"] {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
 .top-bar .time-pill strong {
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--js-text-body);
+  font-weight: var(--js-weight-semibold);
   letter-spacing: 0;
 }
 
 .top-bar .time-pill span {
   color: var(--js-color-text-muted);
-  font-size: 0.56rem;
-  font-weight: 600;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
 }
 
 .top-bar .search-control {
@@ -262,7 +262,7 @@
   align-items: center;
   display: inline-flex;
   flex: 0 0 auto;
-  gap: var(--js-space-2);
+  gap: var(--js-space-1-5);
 }
 
 .top-bar .top-bar-control-item {
@@ -272,7 +272,7 @@
   flex: 0 0 auto;
   position: relative;
   touch-action: none;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform var(--js-duration-fast) var(--js-ease-standard), opacity var(--js-duration-fast) var(--js-ease-standard);
 }
 
 .top-bar .top-bar-control-item.dragging {
@@ -304,7 +304,7 @@
   align-items: center;
   display: inline-flex;
   flex: 0 0 auto;
-  gap: 0.22rem;
+  gap: var(--js-space-1);
   position: relative;
 }
 
@@ -327,7 +327,7 @@
   color: var(--js-color-text);
   cursor: pointer;
   display: inline-flex;
-  font-size: 0.72rem;
+  font-size: var(--js-text-caption);
   height: 1.7rem;
   justify-content: center;
   width: 1.9rem;
@@ -340,7 +340,7 @@
   color: var(--js-color-text);
   cursor: pointer;
   display: inline-flex;
-  font-size: 0.72rem;
+  font-size: var(--js-text-caption);
   height: 1.7rem;
   justify-content: center;
   width: 1.9rem;
@@ -348,7 +348,7 @@
 
 .top-bar .terminal-button:hover,
 .top-bar .command-button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
@@ -365,14 +365,14 @@
   color: var(--js-color-text);
   cursor: pointer;
   display: inline-flex;
-  font-size: 0.8rem;
+  font-size: var(--js-text-body);
   height: 1.7rem;
   justify-content: center;
-  width: 1.45rem;
+  width: 1.5rem;
 }
 
 .top-bar .tray-button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
@@ -403,12 +403,12 @@
   height: 1.7rem;
   justify-content: center;
   position: relative;
-  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+  transition: background-color var(--js-duration-fast) var(--js-ease-standard), border-color var(--js-duration-fast) var(--js-ease-standard), box-shadow var(--js-duration-fast) var(--js-ease-standard), color var(--js-duration-fast) var(--js-ease-standard);
   width: 1.8rem;
 }
 
 .top-bar .mic-button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: transparent;
 }
 
@@ -427,7 +427,7 @@
 }
 
 .top-bar .mic-button--recording::after {
-  animation: mic-recording-pulse 1.15s ease-in-out infinite;
+  animation: mic-recording-pulse var(--js-duration-pulse) var(--js-ease-standard) infinite;
   background: currentColor;
   border: 1px solid var(--js-bg-bar);
   border-radius: 50%;
@@ -447,7 +447,7 @@
 }
 
 .top-bar .mic-progress-spinner {
-  animation: mic-progress-spin 760ms linear infinite;
+  animation: mic-progress-spin var(--js-duration-spin) linear infinite;
   border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
   border-radius: 50%;
   border-top-color: currentColor;
@@ -481,7 +481,7 @@
   color: #22c55e;
   bottom: 0.26rem;
   font-size: 0.52rem;
-  font-weight: 900;
+  font-weight: var(--js-weight-bold);
   line-height: 1;
   pointer-events: none;
   position: absolute;
@@ -498,7 +498,7 @@
   bottom: 0.05rem;
   content: '!';
   font-size: 0.58rem;
-  font-weight: 900;
+  font-weight: var(--js-weight-bold);
   position: absolute;
   right: 0.12rem;
 }
@@ -577,7 +577,7 @@
 }
 
 .top-bar .sound-button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
@@ -594,14 +594,14 @@
 }
 
 .top-bar .search-button:hover {
-  background: var(--js-color-accent-soft);
+  background: var(--js-fill-hover);
   border-color: var(--js-color-accent-border);
 }
 
 @media (max-width: 520px) {
   .top-bar.surface {
     gap: var(--js-space-1);
-    padding: 0 var(--js-space-2);
+    padding: 0 var(--js-space-1-5);
   }
 
   .top-bar .time-control {
@@ -611,7 +611,7 @@
 
   .top-bar .time-pill {
     min-width: 4.8rem;
-    padding-inline: var(--js-space-2);
+    padding-inline: var(--js-space-1-5);
   }
 
   .top-bar .top-bar-identity {

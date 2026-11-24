@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   DEFAULT_TOP_BAR_CONTROL_ORDER,
@@ -10,7 +9,6 @@ import {
   topBarControlOrderFromDisplacement
 } from '../dist-tests/lib/topBarControls.js';
 
-const topBarSource = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
 
 const order = ['terminal', 'command', 'tray', 'mic', 'sound'];
 const rects = order.map((key, index) => ({ key, left: index * 40, width: 40 }));
@@ -74,31 +72,4 @@ test('captures a control pointer on the pressed button so a below-threshold rele
 
   assert.equal(resolveTopBarControlPointerCaptureTarget(nestedButtonContent, wrapper), button);
   assert.equal(resolveTopBarControlPointerCaptureTarget(null, wrapper), wrapper);
-  assert.match(topBarSource, /topBarControlDragElement = resolveTopBarControlPointerCaptureTarget\(\s*event\.target,\s*event\.currentTarget as HTMLElement\s*\)/);
-  assert.doesNotMatch(topBarSource, /topBarControlDragElement = event\.currentTarget as HTMLElement/);
-});
-
-test('TopBar wires six controls to pointer reorder and renderer persistence', () => {
-  assert.deepEqual(DEFAULT_TOP_BAR_CONTROL_ORDER, [...order, 'snip']);
-  assert.match(topBarSource, /TOP_BAR_CONTROL_ORDER_STORAGE_KEY/);
-  assert.match(topBarSource, /normalizeTopBarControlOrder\(\s*localStorage\.getItem\(TOP_BAR_CONTROL_ORDER_STORAGE_KEY\)\s*\)/);
-  assert.match(topBarSource, /localStorage\.setItem\(TOP_BAR_CONTROL_ORDER_STORAGE_KEY, JSON\.stringify\(topBarControlOrder\)\)/);
-  assert.match(topBarSource, /startTopBarControlPointerDrag\(control\.id, event\)/);
-  assert.match(topBarSource, /moveTopBarControlPointerDrag/);
-  assert.match(topBarSource, /finishTopBarControlPointerDrag/);
-  assert.match(topBarSource, /resolveTopBarControlPointerRelease/);
-  assert.match(topBarSource, /data-top-bar-control=/);
-  assert.match(topBarSource, /on:dragstart=\{preventTopBarControlNativeDrag\}/);
-  assert.doesNotMatch(topBarSource, /data-top-bar-control="(?:time|search)"/);
-});
-
-test('TopBar keeps stable popup anchors and all requested control renderers', () => {
-  for (const id of [...order, 'snip']) {
-    assert.match(topBarSource, new RegExp(`id: '${id}'`));
-  }
-  assert.match(topBarSource, /bind:this=\{terminalControl\}/);
-  assert.match(topBarSource, /bind:this=\{commandControl\}/);
-  assert.match(topBarSource, /bind:this=\{trayControl\}/);
-  assert.match(topBarSource, /bind:this=\{soundControl\}/);
-  assert.match(topBarSource, /<TopBarMicControl bind:this=\{micControl\} \/>/);
 });

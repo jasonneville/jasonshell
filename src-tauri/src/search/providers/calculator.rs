@@ -83,7 +83,7 @@ fn calculator_result(value: CalculatorValue) -> SearchResult {
         match_reason: "calculator".to_string(),
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: None,
+        icon_url: None,
     }
 }
 
@@ -142,11 +142,13 @@ impl Number {
         if !value.is_finite() {
             return None;
         }
-        Some(if value.fract() == 0.0 && value.abs() < MAX_FLOAT_AS_INTEGER {
-            Self::Int(value as i128)
-        } else {
-            Self::Float(value)
-        })
+        Some(
+            if value.fract() == 0.0 && value.abs() < MAX_FLOAT_AS_INTEGER {
+                Self::Int(value as i128)
+            } else {
+                Self::Float(value)
+            },
+        )
     }
 
     fn as_f64(self) -> f64 {
@@ -184,7 +186,9 @@ impl Number {
 
     fn shift(self, token: Token, right: Self) -> Option<Self> {
         let value = self.integer()?;
-        let count = u32::try_from(right.integer()?).ok().filter(|count| *count <= 63)?;
+        let count = u32::try_from(right.integer()?)
+            .ok()
+            .filter(|count| *count <= 63)?;
         Some(Self::Int(if token == Token::ShiftLeft {
             value.checked_mul(1_i128 << count)?
         } else {
@@ -313,7 +317,10 @@ fn lex_number(text: &str, start: usize) -> Option<(Number, usize)> {
             .iter()
             .position(|byte| !byte.is_ascii_alphanumeric())
             .map_or(bytes.len(), |offset| from + offset);
-        (Number::Int(i128::from_str_radix(&text[from..end], radix).ok()?), end)
+        (
+            Number::Int(i128::from_str_radix(&text[from..end], radix).ok()?),
+            end,
+        )
     } else {
         let mut end = digits_end(start);
         if bytes.get(end) == Some(&b'.') {
@@ -444,7 +451,9 @@ impl Parser<'_> {
                 Token::Star => {
                     left.arithmetic(right, i128::checked_mul, |left, right| left * right)?
                 }
-                Token::Slash => left.arithmetic(right, divide_exactly, |left, right| left / right)?,
+                Token::Slash => {
+                    left.arithmetic(right, divide_exactly, |left, right| left / right)?
+                }
                 _ => left.arithmetic(right, i128::checked_rem, |left, right| left % right)?,
             };
         }
@@ -485,9 +494,7 @@ impl Parser<'_> {
 
 fn format_value(value: Number) -> CalculatorValue {
     // Beyond 64 bits the scientific text is visibly approximate rather than silently rounded.
-    let exact = value
-        .integer()
-        .and_then(|value| i64::try_from(value).ok());
+    let exact = value.integer().and_then(|value| i64::try_from(value).ok());
     let radix = exact.filter(|value| (0..=MAX_EXACT_INTEGER).contains(&i128::from(*value)));
     CalculatorValue {
         text: exact.map_or_else(|| format_decimal(value.as_f64()), |value| value.to_string()),

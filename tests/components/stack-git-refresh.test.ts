@@ -34,8 +34,8 @@ it('same-repo child, Back, Forward retain branch DOM and badges without another 
   const original = branch(); const counts = ['get_stack_git_summary', 'get_stack_git_status', 'get_stack_git_metadata'].map((name) => calls(name).length);
   await fireEvent.dblClick(screen.getByText('src')); await screen.findByText('draft.txt');
   expect(branch()).toBe(original); await waitFor(() => expect(screen.getByText('draft.txt').closest('[data-stack-entry-path]')?.getAttribute('data-git-status')).toBe('modified'));
-  await fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true })); await screen.findByText('src');
-  await fireEvent.click(screen.getByRole('button', { name: 'Forward', exact: true })); await screen.findByText('draft.txt');
+  await fireEvent.click(screen.getByRole('button', { name: 'Back', })); await screen.findByText('src');
+  await fireEvent.click(screen.getByRole('button', { name: 'Forward', })); await screen.findByText('draft.txt');
   expect(['get_stack_git_summary', 'get_stack_git_status', 'get_stack_git_metadata'].map((name) => calls(name).length)).toEqual(counts);
 });
 it.each([nested, submodule, linked, sibling, junction])('verified boundary %s never reuses enclosing repository status', async (path) => {
@@ -56,10 +56,10 @@ it('slow same-repo context preserves snapshot across committed folder listing wi
 });
 it('explicit Refresh rereads summary, retains successful snapshot on failure, then can retry', async () => {
   await open(); overrides.set('get_stack_git_summary', () => Promise.reject(new Error('summary refresh failed')));
-  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', }));
   await waitFor(() => expect(calls('get_stack_git_summary')).toHaveLength(2)); expect(branch()?.textContent).toBe('main');
   overrides.set('get_stack_git_summary', () => summary(child, 'refreshed'));
-  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', }));
   await waitFor(() => expect(branch()?.textContent).toBe('refreshed'));
 });
 it('late old summary cannot overwrite newly entered nested repository', async () => {
@@ -90,12 +90,12 @@ it('successful editor save invalidates summary without needing folder navigation
 it.each(['folder', 'text', 'rename', 'paste', 'delete', 'extract'])('successful local %s mutation refreshes current snapshot once', async (operation) => {
   await open();
   if (operation === 'folder') {
-    await fireEvent.click(screen.getByRole('button', { name: 'New folder', exact: true }));
+    await fireEvent.click(screen.getByRole('button', { name: 'New folder', }));
     const input = screen.getByRole('textbox', { name: 'New folder name' });
     await fireEvent.input(input, { target: { value: 'created' } }); await fireEvent.submit(input.closest('form')!);
   } else if (operation === 'text') {
     await fireEvent.contextMenu(screen.getByRole('region', { name: 'Stack browser' }));
-    await fireEvent.click(await screen.findByRole('menuitem', { name: 'New Text File', exact: true }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'New Text File', }));
   } else if (operation === 'rename') {
     await fireEvent.click(screen.getByText('draft.txt')); await fireEvent.click(screen.getByRole('button', { name: 'Rename selected item' }));
     const input = screen.getByRole('textbox', { name: 'Rename item' });
@@ -107,12 +107,12 @@ it.each(['folder', 'text', 'rename', 'paste', 'delete', 'extract'])('successful 
     overrides.set('delete_stack_items', () => ({ deleted: 1, failures: [] }));
     try {
       await fireEvent.click(screen.getByText('draft.txt')); await fireEvent.click(screen.getByRole('button', { name: 'Delete selected item' }));
-      await fireEvent.click(await screen.findByRole('button', { name: 'Delete', exact: true }));
+      await fireEvent.click(await screen.findByRole('button', { name: 'Delete', }));
       await waitFor(() => expect(calls('delete_stack_items')).toHaveLength(1));
     } finally { visibility.mockRestore(); }
   } else {
     const archive = screen.getByText('archive.zip'); await fireEvent.click(archive); await fireEvent.contextMenu(archive);
-    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Extract here', exact: true }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Extract here', }));
   }
   const command = { folder: 'new_stack_folder', text: 'new_stack_text_file', rename: 'rename_stack_item', paste: 'paste_stack_items', delete: 'delete_stack_items', extract: 'extract_stack_archive' }[operation]!;
   await waitFor(() => expect(calls(command)).toHaveLength(1));
@@ -121,7 +121,7 @@ it.each(['folder', 'text', 'rename', 'paste', 'delete', 'extract'])('successful 
 
 it('failed local mutation and failed editor save do not invalidate a valid summary', async () => {
   await open(); overrides.set('new_stack_folder', () => Promise.reject(new Error('mutation failed')));
-  await fireEvent.click(screen.getByRole('button', { name: 'New folder', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'New folder', }));
   const input = screen.getByRole('textbox', { name: 'New folder name' }); await fireEvent.submit(input.closest('form')!);
   await screen.findByText('mutation failed'); expect(calls('get_stack_git_summary')).toHaveLength(1);
   await fireEvent.keyDown(input, { key: 'Escape' });
@@ -148,9 +148,9 @@ it('same-repo navigation joins pending initial summary instead of discarding or 
 it('two explicit refreshes reject older same-repo summary completion', async () => {
   await open(); const old = deferred<ReturnType<typeof summary>>(); let refreshes = 0;
   overrides.set('get_stack_git_summary', () => ++refreshes === 1 ? old.promise : summary(child, 'newest'));
-  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', }));
   await waitFor(() => expect(calls('get_stack_git_summary')).toHaveLength(2));
-  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', }));
   await waitFor(() => expect(branch()?.textContent).toBe('newest'));
   old.resolve(summary(child, 'stale')); await tick(); expect(branch()?.textContent).toBe('newest');
 });
@@ -200,7 +200,7 @@ it('unverified destination rows never inherit old badges even when their lexical
 it('failed same-folder Refresh summary does not auto-retry when its delayed context completes', async () => {
   await open(); const pending = deferred<unknown>(); overrides.set('get_stack_git_context', () => pending.promise);
   overrides.set('get_stack_git_summary', () => Promise.reject(new Error('single refresh failure')));
-  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', }));
   await screen.findByText(/single refresh failure/);
   expect(calls('get_stack_git_summary')).toHaveLength(2);
   pending.resolve(context(child)); await tick(); await tick();
@@ -215,7 +215,7 @@ it('successful commit invalidates summary even when its follow-up push fails', a
   overrides.set('stack_git_push', () => Promise.reject(new Error('follow-up push failed')));
   await fireEvent.click(branch()!); await screen.findByRole('region', { name: 'Git panel' });
   await fireEvent.input(screen.getByRole('textbox', { name: 'Commit message' }), { target: { value: 'fixture commit' } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Commit & Push', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Commit & Push', }));
   await waitFor(() => expect(calls('stack_git_commit')).toHaveLength(1));
   await waitFor(() => expect(calls('stack_git_push')).toHaveLength(1));
   await screen.findAllByText(/follow-up push failed/);
@@ -256,7 +256,7 @@ it('failed metadata probe on Refresh preserves the last known remote link and ex
   await open(); await screen.findByRole('button', { name: 'Open remote repository in browser' });
   const knownTitle = screen.getByRole('button', { name: 'Open remote repository in browser' }).getAttribute('title');
   overrides.set('get_stack_git_metadata', () => Promise.reject(new Error('fixture metadata probe timeout')));
-  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', }));
   await screen.findAllByText(/fixture metadata probe timeout/);
   expect(calls('get_stack_git_metadata')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Open remote repository in browser' })?.getAttribute('title')).toBe(knownTitle);

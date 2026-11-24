@@ -17,7 +17,11 @@ fn stack_item_from_path_with_icon_mode(
 ) -> Result<StackItem, String> {
     let link_metadata = fs::symlink_metadata(&path)
         .map_err(|error| format!("Failed to inspect stack item: {error}"))?;
-    Ok(stack_item_from_link_metadata(path, &link_metadata, include_icon_data))
+    Ok(stack_item_from_link_metadata(
+        path,
+        &link_metadata,
+        include_icon_data,
+    ))
 }
 
 /// Same item as `stack_item_metadata_from_path` when `link_metadata` is fresh
@@ -54,8 +58,8 @@ fn stack_item_from_link_metadata(
     StackItem {
         path: path.to_string_lossy().into_owned(),
         type_label: type_label(&path, is_dir, is_symlink, is_reparse_point),
-        icon_data_url: include_icon_data
-            .then(|| stack_item_icon_data_url(&path))
+        icon_url: include_icon_data
+            .then(|| super::icons::stack_icon_url_for_path(&path))
             .flatten(),
         size_bytes: (!is_dir).then_some(metadata.len()),
         modified_at,
@@ -67,16 +71,6 @@ fn stack_item_from_link_metadata(
         kind: if is_dir { "folder" } else { "file" }.to_string(),
         name,
     }
-}
-
-#[cfg(target_os = "windows")]
-fn stack_item_icon_data_url(path: &Path) -> Option<String> {
-    crate::task_windows::shell_file_icon_data_url(path).ok()
-}
-
-#[cfg(not(target_os = "windows"))]
-fn stack_item_icon_data_url(_path: &Path) -> Option<String> {
-    None
 }
 
 fn type_label(path: &Path, is_dir: bool, is_symlink: bool, is_reparse_point: bool) -> String {

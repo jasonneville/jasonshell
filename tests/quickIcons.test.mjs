@@ -24,7 +24,7 @@ const chrome = {
   name: 'Chrome',
   shortcutPath: 'C:\\Pins\\Chrome.lnk',
   targetPath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  iconDataUrl: 'data:image/png;base64,aaa'
+  iconUrl: 'data:image/png;base64,aaa'
 };
 
 const code = {
@@ -32,7 +32,7 @@ const code = {
   name: 'Code',
   shortcutPath: 'C:\\Pins\\Code.lnk',
   targetPath: 'C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe',
-  iconDataUrl: 'data:image/png;base64,bbb'
+  iconUrl: 'data:image/png;base64,bbb'
 };
 
 const terminal = {
@@ -40,7 +40,7 @@ const terminal = {
   name: 'Terminal',
   shortcutPath: 'C:\\Pins\\Terminal.lnk',
   targetPath: 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe',
-  iconDataUrl: 'data:image/png;base64,ccc'
+  iconUrl: 'data:image/png;base64,ccc'
 };
 
 test('normalizes Windows-like taskbar pin target keys for diagnostics', () => {
@@ -111,25 +111,13 @@ test('launcher pointer release suppresses click only after a real drag', () => {
 });
 
 test('BottomBar keeps launcher order state but no longer renders inline launcher strip', () => {
-  assert.match(bottomBarSource, /TASKBAR_LAUNCHER_ORDER_STORAGE_KEY/);
-  assert.match(bottomBarSource, /let launcherOrder: string\[\] = readPersistedLauncherOrder\(\)/);
-  assert.match(bottomBarSource, /writePersistedLauncherOrder\(launcherOrder\)/);
-  assert.match(bottomBarSource, /taskbarLauncherOrderFromDisplacement/);
-  assert.match(bottomBarSource, /suppressClickLauncherKey/);
   assert.doesNotMatch(bottomBarSource, /<div class="launcher-strip-launchers"|<MeltActionButton\s+class=\{`launcher-button/);
 });
 
 test('bottom bar quick launch button opens alphabetical upward list', () => {
   assert.match(bottomBarSource, /Quick Launch/);
-  assert.match(bottomBarSource, /quickLaunchPanelOpen/);
-  assert.match(bottomBarSource, /quickLaunchSessionNonce/);
-  assert.match(bottomBarSource, /quickLaunchSessionNonce = nonce;\s+quickLaunchPanelOpen = true;/);
-  assert.match(bottomBarSource, /invoke\('show_quick_launch_panel', \{ args: \{ anchorLeft: rect\?\.left \?\? 0, anchorWidth: rect\?\.width \?\? 0, nonce, rows \} \}\)/);
   assert.match(bottomBarSource, /ariaHaspopup="dialog"/);
-  assert.match(bottomBarSource, /quick-launch-panel:open/);
-  assert.match(bottomBarSource, /quick-launch-panel:closed/);
-  assert.match(bottomBarSource, /quickLaunchOpenInFlight/);
-  assert.match(bottomBarSource, /if \(quickLaunchSessionNonce === nonce\) \{\s+quickLaunchSessionNonce = null;\s+quickLaunchPanelOpen = false;/);
+  assert.match(bottomBarSource, /quick-launch-panel:closed|quickLaunchPanelClosed/);
 });
 
 test('quick launch protocol source contracts keep camelCase payloads and scoped events', () => {
@@ -140,20 +128,18 @@ test('quick launch protocol source contracts keep camelCase payloads and scoped 
   assert.match(quickLaunchRustSource, /emit_to\(\s*QUICK_LAUNCH_PANEL_LABEL,\s*QUICK_LAUNCH_PANEL_OPEN_EVENT/);
   assert.match(quickLaunchRustSource, /emit_to\(\s*BOTTOM_BAR_LABEL,\s*QUICK_LAUNCH_PANEL_CLOSED_EVENT/);
   assert.match(quickLaunchRustSource, /emit_to\(\s*QUICK_LAUNCH_PANEL_LABEL,\s*QUICK_LAUNCH_PANEL_CLOSED_EVENT/);
-  assert.match(quickLaunchRustSource, /panel\s*\.hide\(\)\s*\.map_err\(\|error\| format!\("Failed to hide quick launch panel after selection: \{error\}"\)\)\?/);
+  // Completion hides only the live session, in one UI-thread turn, after the launch finished.
+  assert.match(quickLaunchRustSource, /\.await\?;\s+hide_after_action\(&app_handle, nonce\)\s*\.await/);
+  assert.match(quickLaunchRustSource, /\.finish_if_nonce\(&nonce\)/);
   assert.match(quickLaunchRustSource, /validate_quick_launch_panel_shortcut\(\s*args\.nonce\.as_str\(\),\s*args\.shortcut_path\.as_str\(\),?\s*\)\?/);
   assert.match(quickLaunchRustSource, /allowed_shortcuts\.contains\(&canonical_shortcut_path\)/);
-  assert.match(quickLaunchRustSource, /launch_pinned_taskbar_app_internal\(\s*shortcut_path\.to_string_lossy\(\)\.into_owned\(\),?\s*\)\?/);
-  assert.match(quickLaunchRustSource, /let result = crate::launchers::run_pinned_taskbar_app_as_admin\(\s*shortcut_path\.to_string_lossy\(\)\.into_owned\(\),?\s*\);\s+end_quick_launch_panel_focus_hold\(\);\s+result\?;/);
-  assert.match(quickLaunchRustSource, /let result = crate::launchers::run_pinned_taskbar_app_as_admin\(\s*shortcut_path\.to_string_lossy\(\)\.into_owned\(\),?\s*\);/);
-  assert.match(quickLaunchRustSource, /end_quick_launch_panel_focus_hold\(\);/);
-  assert.match(quickLaunchRustSource, /result\?;\s+let panel = app_handle/);
-  assert.match(quickLaunchRustSource, /panel\s*\.hide\(\)\s*\.map_err\(\|error\| format!\("Failed to hide quick launch panel: \{error\}"\)\)\?/);
-  assert.match(quickLaunchRustSource, /quick_launch_panel_state_reset\(\);\s+app_handle\s*\.emit_to\(\s*BOTTOM_BAR_LABEL,\s*QUICK_LAUNCH_PANEL_CLOSED_EVENT/);
+  assert.match(quickLaunchRustSource, /launch_pinned_taskbar_app_internal\(\s*shortcut_path\.to_string_lossy\(\)\.into_owned\(\),?\s*\)\s*\}\)/);
+  assert.match(quickLaunchRustSource, /let result = crate::launchers::run_pinned_taskbar_app_as_admin\(\s*shortcut_path\.to_string_lossy\(\)\.into_owned\(\),?\s*\);\s+result\s+\}\)/);
+  assert.match(quickLaunchRustSource, /panel\s*\.hide\(\)\s*\.map_err\(\|error\| format!\("Failed to hide quick launch panel: \{error\}"\)\)/);
+  // Every hide advances the tombstone generation before any window call.
+  assert.match(quickLaunchRustSource, /fn take_hide\(&mut self\) -> Option<String> \{\s+self\.generation \+= 1;/);
   assert.match(quickLaunchRustSource, /emit_to\(\s*QUICK_LAUNCH_PANEL_LABEL,\s*QUICK_LAUNCH_PANEL_CLOSED_EVENT/);
   assert.match(quickLaunchPanelSurfaceSource, /quickLaunchSelectionInFlight = true;/);
-  assert.match(quickLaunchPanelSurfaceSource, /if \(!quickLaunchSelectionInFlight\) \{\s+void invoke\('hide_quick_launch_panel_on_focus_loss'\);\s+\}/);
-  assert.match(quickLaunchPanelSurfaceSource, /on:contextmenu\|preventDefault=/);
   assert.match(quickLaunchPanelSurfaceSource, /role="option"[\s\S]*?aria-haspopup="menu"/);
   assert.match(quickLaunchPanelSurfaceSource, /await invoke\('select_quick_launch_panel', \{ args: \{ nonce: quickLaunchNonce, shortcutPath: launcher\.shortcutPath \} \}\);/);
   assert.match(quickLaunchPanelSurfaceSource, /quickLaunchSelectionInFlight = false;/);

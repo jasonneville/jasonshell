@@ -1,29 +1,25 @@
+use crate::ipc::IpcError;
 use serde::Serialize;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedTaskbarLauncher {
     pub id: String,
     pub name: String,
     pub shortcut_path: String,
     pub target_path: Option<String>,
-    pub icon_data_url: String,
+    pub icon_url: String,
 }
 
 #[tauri::command]
-pub fn list_pinned_taskbar_apps() -> Result<Vec<PinnedTaskbarLauncher>, String> {
-    imp::list_pinned_taskbar_apps()
-}
-
-#[tauri::command]
-pub fn launch_pinned_taskbar_app(
+#[specta::specta]
+pub async fn list_pinned_taskbar_apps(
     window: tauri::WebviewWindow,
-    shortcut_path: String,
-) -> Result<(), String> {
-    if window.label() != crate::contracts::surfaces::BOTTOM_BAR {
-        return Err("Unauthorized caller for command launch_pinned_taskbar_app".to_string());
-    }
-    launch_pinned_taskbar_app_internal(shortcut_path)
+) -> Result<Vec<PinnedTaskbarLauncher>, IpcError> {
+    crate::ipc::policy::authorize(&window, "list_pinned_taskbar_apps")?;
+    (crate::ipc::blocking::run_blocking("list_pinned_taskbar_apps", imp::list_pinned_taskbar_apps)
+        .await)
+        .map_err(IpcError::from)
 }
 
 pub fn launch_pinned_taskbar_app_internal(shortcut_path: String) -> Result<(), String> {
@@ -34,32 +30,8 @@ pub fn run_pinned_taskbar_app_as_admin(shortcut_path: String) -> Result<(), Stri
     imp::run_pinned_taskbar_app_as_admin(shortcut_path)
 }
 
-pub fn open_pinned_shortcut_properties(shortcut_path: String) -> Result<(), String> {
-    imp::open_pinned_shortcut_properties(shortcut_path)
-}
-
-pub fn reveal_pinned_shortcut(shortcut_path: String) -> Result<(), String> {
-    imp::reveal_pinned_shortcut(shortcut_path)
-}
-
-pub fn reveal_pinned_shortcut_target(shortcut_path: String) -> Result<(), String> {
-    imp::reveal_pinned_shortcut_target(shortcut_path)
-}
-
 pub fn handle_launch_pinned_taskbar_helper_args() -> Result<bool, String> {
     imp::handle_launch_pinned_taskbar_helper_args()
-}
-
-pub fn copy_pinned_shortcut_path(shortcut_path: String) -> Result<(), String> {
-    imp::copy_pinned_shortcut_path(shortcut_path)
-}
-
-pub fn unpin_pinned_taskbar_app(shortcut_path: String) -> Result<(), String> {
-    imp::unpin_pinned_taskbar_app(shortcut_path)
-}
-
-pub fn can_pin_task_window_to_taskbar(hwnd: &str) -> Result<bool, String> {
-    imp::can_pin_task_window_to_taskbar(hwnd)
 }
 
 pub fn pin_task_window_to_taskbar(hwnd: String) -> Result<(), String> {
@@ -75,34 +47,22 @@ pub(crate) fn canonicalize_pinned_taskbar_shortcut_path(
 #[cfg(target_os = "windows")]
 mod imp {
     use super::PinnedTaskbarLauncher;
-    use base64::engine::general_purpose::STANDARD as BASE64;
-    use base64::Engine;
-    use png::{BitDepth, ColorType, Encoder};
     use std::ffi::OsStr;
     use std::fs;
-    use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
-    use std::thread;
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
-    };
-    use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, WIN32_FIND_DATAW};
+    use windows::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
+    use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED, STGM_READ,
+        CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
     };
     use windows::Win32::UI::Shell::{
         ExtractIconExW, IShellItem, IShellItemImageFactory, IShellLinkW,
-        SHCreateItemFromParsingName, SHGetFileInfoW, ShellExecuteW, SHFILEINFOW, SHGFI_ICON,
-        SHGFI_SMALLICON,
+        SHCreateItemFromParsingName, ShellExecuteW,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        DestroyIcon, GetIconInfo, HICON, ICONINFO, SW_SHOWNORMAL,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, SW_SHOWNORMAL};
 
     const SE_ERR_FNF_NOASSOC: isize = 31;
     const SE_ERR_ACCESSDENIED: isize = 5;
@@ -126,15 +86,14 @@ mod imp {
             let mut launchers = Vec::new();
 
             for shortcut_path in entries {
-                let icon_data_url = extract_icon_data_url(&shortcut_path)
-                    .unwrap_or_else(|_| fallback_launcher_icon_data_url());
+                let icon_url = launcher_icon_url(&shortcut_path);
 
                 launchers.push(PinnedTaskbarLauncher {
                     id: shortcut_path.to_string_lossy().into_owned(),
                     name: launcher_name(&shortcut_path),
                     shortcut_path: shortcut_path.to_string_lossy().into_owned(),
                     target_path: resolved_shortcut_target_path(&shortcut_path),
-                    icon_data_url,
+                    icon_url,
                 });
             }
 
@@ -221,73 +180,6 @@ mod imp {
         }
     }
 
-    pub fn open_pinned_shortcut_properties(shortcut_path: String) -> Result<(), String> {
-        let shortcut_path = validate_shortcut_path(&shortcut_path)?;
-        shell_execute_shortcut(
-            shortcut_path,
-            Some("properties"),
-            &[],
-            "open pinned shortcut properties",
-        )
-        .and_then(|code| {
-            if code <= 32 {
-                Err(format!(
-                    "ShellExecuteW failed to open pinned shortcut properties with code {code}"
-                ))
-            } else {
-                Ok(())
-            }
-        })
-    }
-
-    pub fn reveal_pinned_shortcut(shortcut_path: String) -> Result<(), String> {
-        let shortcut_path = validate_shortcut_path(&shortcut_path)?;
-        reveal_path_in_explorer(&shortcut_path, "pinned shortcut")
-    }
-
-    pub fn reveal_pinned_shortcut_target(shortcut_path: String) -> Result<(), String> {
-        let shortcut_path = validate_shortcut_path(&shortcut_path)?;
-        run_in_sta({
-            let shortcut_path = shortcut_path.clone();
-            move || {
-                let shell_link = load_shell_link(&shortcut_path)?;
-                let target_path = resolved_shortcut_target(&shell_link)?.ok_or_else(|| {
-                    format!(
-                        "Pinned shortcut target is unavailable: {}",
-                        shortcut_path.display()
-                    )
-                })?;
-                if !target_path.exists() {
-                    return Err(format!(
-                        "Pinned shortcut target no longer exists: {}",
-                        target_path.display()
-                    ));
-                }
-                reveal_path_in_explorer(&target_path, "pinned shortcut target")
-            }
-        })
-    }
-
-    pub fn copy_pinned_shortcut_path(shortcut_path: String) -> Result<(), String> {
-        let shortcut_path = validate_shortcut_path(&shortcut_path)?;
-        copy_text_to_clipboard(&shortcut_path.to_string_lossy())
-    }
-
-    pub fn unpin_pinned_taskbar_app(shortcut_path: String) -> Result<(), String> {
-        let shortcut_path = validate_shortcut_path(&shortcut_path)?;
-        fs::remove_file(&shortcut_path).map_err(|error| {
-            format!(
-                "Failed to unpin taskbar shortcut {}: {error}",
-                shortcut_path.display()
-            )
-        })
-    }
-
-    pub fn can_pin_task_window_to_taskbar(hwnd: &str) -> Result<bool, String> {
-        let target_path = crate::task_windows::task_window_process_path(hwnd)?;
-        Ok(!taskbar_target_already_pinned(&target_path)?)
-    }
-
     pub fn pin_task_window_to_taskbar(hwnd: String) -> Result<(), String> {
         let target_path = crate::task_windows::task_window_process_path(&hwnd)?;
         if taskbar_target_already_pinned(&target_path)? {
@@ -297,6 +189,12 @@ mod imp {
     }
 
     fn taskbar_target_already_pinned(target_path: &Path) -> Result<bool, String> {
+        // One hop for the whole scan; the per-shortcut calls below then run inline.
+        let target_path = target_path.to_path_buf();
+        run_in_sta(move || taskbar_target_already_pinned_on_sta(&target_path))
+    }
+
+    fn taskbar_target_already_pinned_on_sta(target_path: &Path) -> Result<bool, String> {
         let target_identity = normalized_path_identity(target_path);
         for entry in fs::read_dir(pinned_taskbar_dir()?)
             .map_err(|error| format!("Failed to read pinned taskbar shortcuts: {error}"))?
@@ -407,7 +305,9 @@ mod imp {
         context: &str,
     ) -> Result<isize, String> {
         let preserved_codes = preserved_codes.to_vec();
-        run_in_sta({
+        // UAC / SmartScreen can wait on the user: never on the shared STA worker.
+        let elevated = verb == Some("runas");
+        run_interactive(elevated, {
             let shortcut_path = shortcut_path.clone();
             let verb = verb.map(str::to_string);
             let context = context.to_string();
@@ -448,7 +348,8 @@ mod imp {
         verb: Option<&str>,
         context: &str,
     ) -> Result<isize, String> {
-        run_in_sta({
+        let elevated = verb == Some("runas");
+        run_interactive(elevated, {
             let target_path = target_path.clone();
             let verb = verb.map(str::to_string);
             let context = context.to_string();
@@ -490,53 +391,26 @@ mod imp {
         Ok(PathBuf::from(windir).join("explorer.exe"))
     }
 
-    fn reveal_path_in_explorer(path: &Path, context: &str) -> Result<(), String> {
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
-            .spawn()
-            .map_err(|error| format!("Failed to reveal {context}: {error}"))?;
-
-        Ok(())
-    }
-
-    fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
-        let mut command = std::process::Command::new("powershell.exe");
-        command
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Set-Clipboard -Value $env:JASONSHELL_CLIPBOARD_TEXT",
-            ])
-            .env("JASONSHELL_CLIPBOARD_TEXT", text);
-        crate::process_flags::no_console_window(&mut command)
-            .spawn()
-            .map_err(|error| format!("Failed to copy launcher path: {error}"))?;
-
-        Ok(())
-    }
-
+    /// Short, non-interactive COM work (links, icons) on the persistent STA worker.
     fn run_in_sta<T, F>(operation: F) -> Result<T, String>
     where
         T: Send + 'static,
         F: FnOnce() -> Result<T, String> + Send + 'static,
     {
-        thread::spawn(move || {
-            unsafe {
-                CoInitializeEx(None, COINIT_APARTMENTTHREADED)
-                    .ok()
-                    .map_err(|error| format!("Failed to initialize COM apartment: {error}"))?;
-            }
+        crate::ipc::workers::sta().run(operation)
+    }
 
-            let result = operation();
-
-            unsafe {
-                CoUninitialize();
-            }
-
-            result
-        })
-        .join()
-        .map_err(|_| "Pinned taskbar operation panicked".to_string())?
+    /// `ShellExecute` that may block on a prompt: its own bounded STA thread.
+    fn run_interactive<T, F>(elevated: bool, operation: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, String> + Send + 'static,
+    {
+        if elevated {
+            crate::ipc::workers::run_elevated_blocking("launcher_shell_execute", operation)
+        } else {
+            crate::ipc::workers::run_interactive_blocking("launcher_shell_execute", operation)
+        }
     }
 
     fn pinned_taskbar_dir() -> Result<PathBuf, String> {
@@ -639,26 +513,37 @@ mod imp {
         Ok(shell_link)
     }
 
-    fn extract_icon_data_url(shortcut_path: &Path) -> Result<String, String> {
+    /// Launcher icon URL: the shortcut's icon stored in the shared icon store, or the stored
+    /// fallback glyph when extraction fails. Identical icons share one stored PNG.
+    fn launcher_icon_url(shortcut_path: &Path) -> String {
+        let store = crate::icon_store::global();
+        let icon = extract_icon_png(shortcut_path)
+            .ok()
+            .and_then(|png| store.intern_png(png))
+            .or_else(|| store.intern_png(fallback_launcher_icon_png()));
+        crate::icon_store::url_or_empty(icon.as_ref())
+    }
+
+    fn extract_icon_png(shortcut_path: &Path) -> Result<Vec<u8>, String> {
         let shell_link = load_shell_link(shortcut_path)?;
 
         if let Some((icon_path, icon_index)) = explicit_icon_location(&shell_link)? {
-            if let Ok(icon_data_url) = extract_icon_at_location(&icon_path, icon_index) {
-                return Ok(icon_data_url);
+            if let Ok(icon_png) = extract_icon_at_location(&icon_path, icon_index) {
+                return Ok(icon_png);
             }
         }
 
-        if let Some(icon_data_url) =
-            continue_after_apps_folder_stage(apps_folder_shell_item_icon_data_url(&shell_link))
+        if let Some(icon_png) =
+            continue_after_apps_folder_stage(apps_folder_shell_item_icon_png(&shell_link))
         {
-            return Ok(icon_data_url);
+            return Ok(icon_png);
         }
 
         let target_path = resolved_shortcut_target(&shell_link)?;
         if let Some(target_path) = target_path {
             if should_extract_target_icon(arguments(&shell_link), target_path.as_path()) {
-                if let Ok(icon_data_url) = extract_target_icon_data_url(&target_path) {
-                    return Ok(icon_data_url);
+                if let Ok(icon_png) = extract_file_icon_png(&target_path) {
+                    return Ok(icon_png);
                 }
             }
         }
@@ -669,10 +554,18 @@ mod imp {
         ))
     }
 
+    /// Self-apartmented: callable from any thread, including an uninitialised
+    /// blocking-pool thread. Inside the STA worker it runs inline.
     fn resolved_shortcut_target_path(shortcut_path: &Path) -> Option<String> {
-        let shell_link = load_shell_link(shortcut_path).ok()?;
-        let target = resolved_shortcut_target(&shell_link).ok()??;
-        Some(target.to_string_lossy().into_owned())
+        let shortcut_path = shortcut_path.to_path_buf();
+        run_in_sta(move || {
+            Ok(load_shell_link(&shortcut_path)
+                .ok()
+                .and_then(|shell_link| resolved_shortcut_target(&shell_link).ok().flatten())
+                .map(|target| target.to_string_lossy().into_owned()))
+        })
+        .ok()
+        .flatten()
     }
 
     fn should_extract_target_icon(
@@ -685,7 +578,7 @@ mod imp {
         }
     }
 
-    fn continue_after_apps_folder_stage(stage: Result<Option<String>, String>) -> Option<String> {
+    fn continue_after_apps_folder_stage<T>(stage: Result<Option<T>, String>) -> Option<T> {
         stage.ok().flatten()
     }
 
@@ -699,9 +592,9 @@ mod imp {
         matches!(target_path.file_name().and_then(|name| name.to_str()), Some(name) if name.eq_ignore_ascii_case("explorer.exe"))
     }
 
-    fn apps_folder_shell_item_icon_data_url(
+    fn apps_folder_shell_item_icon_png(
         shell_link: &IShellLinkW,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<Vec<u8>>, String> {
         let arguments = arguments(shell_link)?;
         let Some(apps_folder_path) = safe_apps_folder_parsing_name(&arguments) else {
             return Ok(None);
@@ -721,14 +614,11 @@ mod imp {
         if bitmap.0.is_null() {
             return Ok(None);
         }
-        let png_result = hbitmap_to_png_bytes(bitmap);
+        let png_result = crate::icon_store::hicon::hbitmap_to_png(bitmap);
         unsafe {
             delete_bitmap(bitmap);
         }
-        Ok(Some(format!(
-            "data:image/png;base64,{}",
-            BASE64.encode(png_result?)
-        )))
+        Ok(Some(png_result?))
     }
 
     fn arguments(shell_link: &IShellLinkW) -> Result<String, String> {
@@ -781,118 +671,16 @@ mod imp {
         Ok(Some(PathBuf::from(path)))
     }
 
-    fn extract_target_icon_data_url(path: &Path) -> Result<String, String> {
-        extract_file_icon_data_url(path)
+    fn extract_file_icon_png(path: &Path) -> Result<Vec<u8>, String> {
+        crate::icon_store::hicon::file_icon_png(path)
     }
 
-    fn hbitmap_to_png_bytes(bitmap: HBITMAP) -> Result<Vec<u8>, String> {
-        let (width, height, pixels) = hbitmap_to_rgba(bitmap)?;
-        let mut png_bytes = Vec::new();
-        let mut encoder = Encoder::new(&mut png_bytes, width, height);
-        encoder.set_color(ColorType::Rgba);
-        encoder.set_depth(BitDepth::Eight);
-        let mut writer = encoder
-            .write_header()
-            .map_err(|error| format!("Failed to start PNG encoding: {error}"))?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|error| format!("Failed to encode launcher icon: {error}"))?;
-        drop(writer);
-        Ok(png_bytes)
+    /// 1x1 PNG used when a shortcut's icon cannot be resolved.
+    fn fallback_launcher_icon_png() -> Vec<u8> {
+        crate::icon_store::TRANSPARENT_PIXEL_PNG.to_vec()
     }
 
-    fn hbitmap_to_rgba(bitmap_handle: HBITMAP) -> Result<(u32, u32, Vec<u8>), String> {
-        let mut bitmap = BITMAP::default();
-        let object_size = unsafe {
-            GetObjectW(
-                bitmap_handle.into(),
-                size_of::<BITMAP>() as i32,
-                Some((&mut bitmap as *mut BITMAP).cast()),
-            )
-        };
-        if object_size == 0 {
-            return Err("Failed to inspect launcher icon bitmap".to_string());
-        }
-        let width = bitmap.bmWidth as i32;
-        let height = bitmap.bmHeight as i32;
-        if width <= 0 || height <= 0 {
-            return Err("Launcher icon bitmap dimensions are invalid".to_string());
-        }
-        let mut pixels = vec![0_u8; (width * height * 4) as usize];
-        let mut bitmap_info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let dc = unsafe { CreateCompatibleDC(Some(HDC::default())) };
-        if dc.0.is_null() {
-            return Err("Failed to create icon bitmap device context".to_string());
-        }
-        let scanlines = unsafe {
-            GetDIBits(
-                dc,
-                bitmap_handle,
-                0,
-                height as u32,
-                Some(pixels.as_mut_ptr().cast()),
-                &mut bitmap_info,
-                DIB_RGB_COLORS,
-            )
-        };
-        unsafe {
-            let _ = DeleteDC(dc);
-        }
-        if scanlines == 0 {
-            return Err("Failed to read launcher icon pixels".to_string());
-        }
-        for pixel in pixels.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-        }
-        Ok((width as u32, height as u32, pixels))
-    }
-
-    fn extract_file_icon_data_url(path: &Path) -> Result<String, String> {
-        let path_wide = to_wide(path);
-        let mut icon_info = SHFILEINFOW::default();
-        let icon_result = unsafe {
-            SHGetFileInfoW(
-                PCWSTR(path_wide.as_ptr()),
-                FILE_FLAGS_AND_ATTRIBUTES(0),
-                Some(&mut icon_info),
-                size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON | SHGFI_SMALLICON,
-            )
-        };
-
-        if icon_result == 0 || icon_info.hIcon.0.is_null() {
-            return Err(format!("Failed to extract icon for {}", path.display()));
-        }
-
-        let png_result = icon_to_png_bytes(icon_info.hIcon);
-
-        unsafe {
-            let _ = DestroyIcon(icon_info.hIcon);
-        }
-
-        Ok(format!(
-            "data:image/png;base64,{}",
-            BASE64.encode(png_result?)
-        ))
-    }
-
-    fn fallback_launcher_icon_data_url() -> String {
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lTMmZQAAAABJRU5ErkJggg=="
-            .to_string()
-    }
-
-    fn extract_icon_at_location(path: &Path, icon_index: i32) -> Result<String, String> {
+    fn extract_icon_at_location(path: &Path, icon_index: i32) -> Result<Vec<u8>, String> {
         let path_wide = to_wide(path);
         let mut small_icon = HICON::default();
         let count = unsafe {
@@ -912,122 +700,13 @@ mod imp {
             ));
         }
 
-        let png_result = icon_to_png_bytes(small_icon);
+        let png_result = crate::icon_store::hicon::hicon_to_png(small_icon);
 
         unsafe {
             let _ = DestroyIcon(small_icon);
         }
 
-        Ok(format!(
-            "data:image/png;base64,{}",
-            BASE64.encode(png_result?)
-        ))
-    }
-
-    fn icon_to_png_bytes(icon_handle: HICON) -> Result<Vec<u8>, String> {
-        let (width, height, pixels) = icon_to_rgba(icon_handle)?;
-        let mut png_bytes = Vec::new();
-        let mut encoder = Encoder::new(&mut png_bytes, width, height);
-        encoder.set_color(ColorType::Rgba);
-        encoder.set_depth(BitDepth::Eight);
-
-        let mut writer = encoder
-            .write_header()
-            .map_err(|error| format!("Failed to start PNG encoding: {error}"))?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|error| format!("Failed to encode launcher icon: {error}"))?;
-
-        drop(writer);
-
-        Ok(png_bytes)
-    }
-
-    fn icon_to_rgba(icon_handle: HICON) -> Result<(u32, u32, Vec<u8>), String> {
-        let mut icon = ICONINFO::default();
-
-        unsafe {
-            GetIconInfo(icon_handle, &mut icon)
-                .map_err(|error| format!("Failed to read icon metadata: {error}"))?;
-        }
-
-        let conversion_result = (|| {
-            if icon.hbmColor.0.is_null() {
-                return Err("Launcher icon does not expose a color bitmap".to_string());
-            }
-
-            let mut bitmap = BITMAP::default();
-            let object_size = unsafe {
-                GetObjectW(
-                    icon.hbmColor.into(),
-                    size_of::<BITMAP>() as i32,
-                    Some((&mut bitmap as *mut BITMAP).cast()),
-                )
-            };
-
-            if object_size == 0 {
-                return Err("Failed to inspect launcher icon bitmap".to_string());
-            }
-
-            let width = bitmap.bmWidth as i32;
-            let height = bitmap.bmHeight as i32;
-
-            if width <= 0 || height <= 0 {
-                return Err("Launcher icon bitmap dimensions are invalid".to_string());
-            }
-
-            let mut pixels = vec![0_u8; (width * height * 4) as usize];
-            let mut bitmap_info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width,
-                    biHeight: -height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let dc = unsafe { CreateCompatibleDC(Some(HDC::default())) };
-
-            if dc.0.is_null() {
-                return Err("Failed to create icon bitmap device context".to_string());
-            }
-
-            let scanlines = unsafe {
-                GetDIBits(
-                    dc,
-                    icon.hbmColor,
-                    0,
-                    height as u32,
-                    Some(pixels.as_mut_ptr().cast()),
-                    &mut bitmap_info,
-                    DIB_RGB_COLORS,
-                )
-            };
-
-            unsafe {
-                let _ = DeleteDC(dc);
-            }
-
-            if scanlines == 0 {
-                return Err("Failed to read launcher icon pixels".to_string());
-            }
-
-            for pixel in pixels.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-
-            Ok((width as u32, height as u32, pixels))
-        })();
-
-        unsafe {
-            delete_bitmap(icon.hbmColor);
-            delete_bitmap(icon.hbmMask);
-        }
-
-        conversion_result
+        png_result
     }
 
     unsafe fn delete_bitmap(bitmap: HBITMAP) {
@@ -1055,11 +734,71 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::{
-            continue_after_apps_folder_stage, fallback_launcher_icon_data_url, has_lnk_extension,
+            continue_after_apps_folder_stage, fallback_launcher_icon_png, has_lnk_extension,
             is_apps_folder_proxy, launcher_name, safe_apps_folder_parsing_name,
             sanitize_shortcut_name, should_extract_target_icon, trim_wide_buffer,
         };
         use std::path::Path;
+
+        #[test]
+        fn resolved_shortcut_target_path_works_from_a_raw_uninitialised_thread() {
+            use super::{run_in_sta, to_wide, CoCreateInstance, IPersistFile, IShellLinkW};
+            use windows::core::{Interface, PCWSTR};
+            use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
+
+            let target = std::env::current_exe().expect("current exe");
+            let dir = std::env::temp_dir().join(format!(
+                "jasonshell-lnk-test-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            let shortcut = dir.join("fixture.lnk");
+            run_in_sta({
+                let target = target.clone();
+                let shortcut = shortcut.clone();
+                move || {
+                    let link: IShellLinkW = unsafe {
+                        CoCreateInstance(
+                            &windows::Win32::UI::Shell::ShellLink,
+                            None,
+                            CLSCTX_INPROC_SERVER,
+                        )
+                    }
+                    .map_err(|error| error.to_string())?;
+                    let target_wide = to_wide(&target);
+                    unsafe { link.SetPath(PCWSTR(target_wide.as_ptr())) }
+                        .map_err(|error| error.to_string())?;
+                    let persist: IPersistFile = link.cast().map_err(|error| error.to_string())?;
+                    let shortcut_wide = to_wide(&shortcut);
+                    unsafe { persist.Save(PCWSTR(shortcut_wide.as_ptr()), true) }
+                        .map_err(|error| error.to_string())
+                }
+            })
+            .expect("fixture shortcut");
+
+            // A brand-new OS thread has no COM apartment at all.
+            let resolved = {
+                let shortcut = shortcut.clone();
+                std::thread::spawn(move || {
+                    (
+                        super::resolved_shortcut_target_path(&shortcut),
+                        super::resolved_shortcut_target_path(&shortcut.with_file_name("none.lnk")),
+                    )
+                })
+                .join()
+                .expect("raw thread")
+            };
+            let _ = std::fs::remove_dir_all(&dir);
+            let resolved_target = resolved.0.expect("target resolved without caller COM");
+            assert_eq!(
+                std::path::PathBuf::from(resolved_target)
+                    .to_string_lossy()
+                    .to_lowercase(),
+                target.to_string_lossy().to_lowercase()
+            );
+            assert!(resolved.1.is_none(), "missing shortcut resolves to None");
+        }
 
         #[test]
         fn detects_only_lnk_shortcuts() {
@@ -1094,8 +833,27 @@ mod imp {
         }
 
         #[test]
-        fn fallback_launcher_icon_is_image_data_url() {
-            assert!(fallback_launcher_icon_data_url().starts_with("data:image/png;base64,"));
+        fn fallback_launcher_icon_is_a_decodable_png_served_from_the_icon_store() {
+            let png = fallback_launcher_icon_png();
+            let decoder = png::Decoder::new(std::io::Cursor::new(png.clone()));
+            let mut reader = decoder.read_info().expect("fallback must be a valid PNG");
+            let mut out = vec![0; reader.output_buffer_size()];
+            reader.next_frame(&mut out).expect("fallback frame");
+            let store = crate::icon_store::IconStore::new(1024 * 1024);
+            let icon = store.intern_png(png).expect("fallback interns");
+            assert!(icon.url().starts_with(crate::icon_store::ICON_ORIGIN));
+        }
+
+        #[test]
+        fn launcher_icons_for_a_real_executable_shortcut_dedupe_in_the_store() {
+            // The same HICON bytes always intern to the same URL (no per-launcher copies).
+            let png =
+                crate::icon_store::hicon::file_icon_png(Path::new(r"C:\Windows\explorer.exe"))
+                    .expect("explorer icon");
+            let store = crate::icon_store::IconStore::new(1024 * 1024);
+            let a = store.intern_png(png.clone()).expect("a");
+            let b = store.intern_png(png).expect("b");
+            assert_eq!(a.url(), b.url());
         }
 
         #[test]
@@ -1106,7 +864,7 @@ mod imp {
         #[test]
         fn shell_item_icon_stage_replaces_relaunch_property_path() {
             let icon_body = std::fs::read_to_string(file!()).unwrap();
-            assert!(icon_body.contains("apps_folder_shell_item_icon_data_url"));
+            assert!(icon_body.contains("apps_folder_shell_item_icon_png"));
             assert!(icon_body.contains("GetArguments"));
             assert!(icon_body.contains("SHCreateItemFromParsingName"));
         }
@@ -1187,13 +945,13 @@ mod imp {
         #[test]
         fn apps_folder_stage_errors_do_not_produce_icons() {
             assert_eq!(
-                continue_after_apps_folder_stage(Err("stage failed".to_string())),
+                continue_after_apps_folder_stage::<Vec<u8>>(Err("stage failed".to_string())),
                 None
             );
-            assert_eq!(continue_after_apps_folder_stage(Ok(None)), None);
+            assert_eq!(continue_after_apps_folder_stage::<Vec<u8>>(Ok(None)), None);
             assert_eq!(
-                continue_after_apps_folder_stage(Ok(Some("icon".to_string()))),
-                Some("icon".to_string())
+                continue_after_apps_folder_stage(Ok(Some(vec![1u8, 2]))),
+                Some(vec![1u8, 2])
             );
         }
     }
@@ -1213,30 +971,6 @@ mod imp {
 
     pub fn run_pinned_taskbar_app_as_admin(_shortcut_path: String) -> Result<(), String> {
         Err("Pinned taskbar launchers are only supported on Windows".to_string())
-    }
-
-    pub fn open_pinned_shortcut_properties(_shortcut_path: String) -> Result<(), String> {
-        Err("Pinned taskbar launcher properties are only supported on Windows".to_string())
-    }
-
-    pub fn reveal_pinned_shortcut(_shortcut_path: String) -> Result<(), String> {
-        Err("Pinned taskbar launcher reveal is only supported on Windows".to_string())
-    }
-
-    pub fn reveal_pinned_shortcut_target(_shortcut_path: String) -> Result<(), String> {
-        Err("Pinned taskbar launcher target reveal is only supported on Windows".to_string())
-    }
-
-    pub fn copy_pinned_shortcut_path(_shortcut_path: String) -> Result<(), String> {
-        Err("Pinned taskbar launcher path copy is only supported on Windows".to_string())
-    }
-
-    pub fn unpin_pinned_taskbar_app(_shortcut_path: String) -> Result<(), String> {
-        Err("Pinned taskbar launcher unpin is only supported on Windows".to_string())
-    }
-
-    pub fn can_pin_task_window_to_taskbar(_hwnd: &str) -> Result<bool, String> {
-        Err("Taskbar pinning is only supported on Windows".to_string())
     }
 
     pub fn pin_task_window_to_taskbar(_hwnd: String) -> Result<(), String> {

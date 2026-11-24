@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
+import { latestInvoke } from './ipcLane.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
 type TaskbarWindowPayload = {
@@ -6,7 +7,7 @@ type TaskbarWindowPayload = {
   title: string;
   processId?: number | null;
   processName: string;
-  iconDataUrl: string;
+  iconUrl: string;
   isActive: boolean;
   isMinimized: boolean;
   activityState?: TaskbarWindowActivityState;
@@ -22,7 +23,7 @@ export type TaskbarWindow = {
   title: string;
   processId: number | null;
   processName: string;
-  iconDataUrl: string;
+  iconUrl: string;
   isActive: boolean;
   isMinimized: boolean;
   activityState: TaskbarWindowActivityState;
@@ -70,7 +71,11 @@ export async function listTaskbarProcessWindows(): Promise<TaskbarProcessWindow[
 }
 
 export function activateTaskWindow(hwnd: string, minimizeIfActive = false): Promise<void> {
-  return invoke(IPC_COMMANDS.activateTaskWindow, { hwnd, minimizeIfActive });
+  // Latest wins: a click superseded by a newer one is dropped, never replayed
+  // (the native lane drops superseded activations the same way).
+  return latestInvoke('task-activate', () =>
+    invoke<void>(IPC_COMMANDS.activateTaskWindow, { hwnd, minimizeIfActive })
+  );
 }
 
 export function maximizeTaskWindow(hwnd: string): Promise<void> {

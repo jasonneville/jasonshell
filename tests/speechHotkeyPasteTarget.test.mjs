@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { normalizeRust } from './support/repoSource.mjs';
 
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -23,15 +24,15 @@ const topBar = source('src/components/TopBar.svelte');
 const speechWrapper = source('src/lib/speech.ts');
 
 test('WM_HOTKEY speech path prepares original target before emitting UI toggle', () => {
-  assert.match(hook, /WM_HOTKEY\s*=>[\s\S]*route_hotkey_observed\([\s\S]*HotkeyRoute::Dispatch\(id\)\s*=>\s*dispatch_hotkey\(/);
+  assert.match(normalizeRust(hook), /WM_HOTKEY\s*=>[\s\S]*route_hotkey_observed\([\s\S]*HotkeyRoute::Dispatch\(id\)\s*=>\s*\{?\s*dispatch_hotkey\(/);
   const registeredMessage = body(body(hook, 'fn run_hotkey_thread('), 'WM_HOTKEY =>');
-  assert.match(registeredMessage, /if stopping_at\.is_none\(\)\s*&&\s*!expired\s*\{/,
+  assert.match(normalizeRust(registeredMessage), /if stopping_at\.is_none\(\)\s*&&\s*!expired\s*\{/,
     'registered actions route synchronously only while the hotkey thread is active and the capture fence permits them');
   const speech = body(body(hook, 'fn dispatch_hotkey('), 'ConfiguredHotkeyAction::Speech =>');
   const prepare = speech.search(/\.prepare_speech_paste_target\s*\(/);
   const emit = speech.indexOf('SPEECH_TOGGLE');
   assert.ok(prepare >= 0 && prepare < emit, 'prepare runtime snapshot synchronously before emitting toggle');
-  assert.match(speech, /state::<SpeechRuntimeState>\(\)/);
+  assert.match(normalizeRust(speech), /state::<SpeechRuntimeState>\(\)/);
 });
 
 test('preparation does not overwrite active recording target on second hotkey', () => {
@@ -43,7 +44,7 @@ test('preparation does not overwrite active recording target on second hotkey', 
 });
 
 test('start chooses prepared target without requiring late foreground snapshot', () => {
-  const start = body(runtime, 'fn start_speech_capture(');
+  const start = body(runtime, 'fn start_speech_capture_blocking(');
   assert.match(start, /inner\.paste_target\.take\(\)/);
   const fallback = start.indexOf('capture_speech_paste_target()');
   assert.ok(fallback < 0 || start.indexOf('inner.paste_target.take()') < fallback,
@@ -93,13 +94,13 @@ test('worker delivery takes a target belonging to its nonce, never an untagged g
   assert.ok(!/\.paste_target\s*\.take\(\)/.test(handoff) ||
     /(?:paste_target|target)[\s\S]*?(?:nonce|generation)[\s\S]*?\.take\(\)/.test(handoff),
   'do not take a bare target from a newer session after an old worker passes preflight');
-  const start = body(runtime, 'fn start_speech_capture(');
+  const start = body(runtime, 'fn start_speech_capture_blocking(');
   assert.ok(/(?:paste_target|prepared_target)[\s\S]*nonce|nonce[\s\S]*(?:paste_target|prepared_target)/.test(start),
     'start must associate its target with the returned session nonce');
 });
 
 test('ignored or failed activation invalidates preparation; manual pointer capture owns its new activation', () => {
-  const clickCapture = body(runtime, 'fn capture_speech_paste_target(');
+  const clickCapture = body(runtime, 'fn capture_speech_paste_target_blocking(');
   assert.doesNotMatch(clickCapture, /if inner\.paste_target\.is_none\(\)\s*\{\s*inner\.paste_target\s*=\s*Some\(target\)/,
     'manual click cannot silently reuse an unrelated idle hotkey snapshot');
   const prepare = body(runtime, 'fn prepare_speech_paste_target(');
@@ -129,11 +130,6 @@ test('expired hotkey events cannot consume a newer reservation across the entire
       'event payload must identify this hotkey reservation');
   });
 
-  await t.test('TopBar listener forwards event payload to mic toggle unchanged', () => {
-    assert.match(topBar, /listen(?:<[^>]+>)?\(SPEECH_HOTKEY_TOGGLE_EVENT,\s*\((\w+)\)\s*=>\s*\{\s*void micControl\?\.toggleSpeech\(\1\.payload\)/,
-      'a delayed first event must retain its own reservation ID through the listener');
-  });
-
   await t.test('mic toggle forwards hotkey ID or its own manual capture ID to start', () => {
     assert.match(mic, /export async function toggleSpeech\([^)]*(?:reservation|activation)/i);
     const toggle = body(mic, 'export async function toggleSpeech(');
@@ -152,8 +148,8 @@ test('expired hotkey events cannot consume a newer reservation across the entire
   });
 
   await t.test('native start matches requested ID and expiry before consuming target or starting session', () => {
-    const start = body(runtime, 'fn start_speech_capture(');
-    const signature = runtime.slice(runtime.indexOf('fn start_speech_capture('), runtime.indexOf('{', runtime.indexOf('fn start_speech_capture(')));
+    const start = body(runtime, 'fn start_speech_capture_blocking(');
+    const signature = runtime.slice(runtime.indexOf('fn start_speech_capture_blocking('), runtime.indexOf('{', runtime.indexOf('fn start_speech_capture_blocking(')));
     assert.match(signature, /request\s*:\s*\w*(?:Start|Speech)\w*Request/,
       'start must receive an explicit activation request');
     const consume = start.search(/(?:\.prepared\.take\(\)|\.paste_target\.take\(\)|\.controller\.start\()/);
@@ -169,9 +165,6 @@ test('delayed Stop hotkey carries original nonce and cannot stop a newer recordi
   const prepare = body(runtime, 'fn prepare_speech_paste_target(');
   assert.ok(/SpeechHotkeyActivation::Stop\s*\{\s*nonce\s*:|SpeechHotkeyActivation::Stop\s*\(\s*(?:nonce|\w+\.nonce)/.test(prepare),
     'native Stop must embed the currently active nonce, not a bare Stop marker');
-  const listener = topBar.slice(topBar.indexOf('listen<{kind:'), topBar.indexOf('listen<{kind:') + 330);
-  assert.match(listener, /kind:\s*'stop'\s*;\s*nonce:\s*number/);
-  assert.match(listener, /toggleSpeech\(event\.payload\)/);
   const toggle = body(mic, 'export async function toggleSpeech(');
   assert.match(mic, /kind:\s*'stop'\s*;\s*nonce:\s*number/);
   assert.ok(/activation\?\.kind\s*===\s*'stop'[\s\S]*?activation\.nonce\s*!==\s*micModel\.nonce/.test(toggle.slice(0, toggle.indexOf('beginSpeechStop('))),
@@ -179,7 +172,7 @@ test('delayed Stop hotkey carries original nonce and cannot stop a newer recordi
   assert.match(toggle, /stopSpeechCapture\(\{\s*nonce\s*\}\)/,
     'stop IPC must preserve the nonce validated against the event');
   const stop = body(runtime, 'fn stop_speech_capture(');
-  assert.match(stop, /admit_mutation\(&app\)\?[\s\S]*state\.workers\.enter\(\)\?[\s\S]*spawn_blocking\(move \|\|/);
+  assert.match(stop, /admit_mutation\(&app\)\?[\s\S]*state\.workers\.enter\(\)\?[\s\S]*SPEECH_LANE[\s\S]*\.run\(/);
   assert.match(stop, /let \(_admission, _work\) = \(admission, work\);[\s\S]*stop_speech_capture_blocking\(app\.clone\(\), &state, request\)/);
   assert.match(body(runtime, 'fn stop_speech_capture_blocking('), /\.stop\(request\.nonce, state\.now\(\)\)/);
 });

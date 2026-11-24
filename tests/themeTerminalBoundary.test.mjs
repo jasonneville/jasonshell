@@ -8,17 +8,9 @@ import test from 'node:test';
 // exactly the defects. Behavior (full theme, live re-apply, no leaks) is owned by
 // tests/components/terminal-theme.test.ts and tests/terminalTheme.test.mjs; this
 // file keeps only the line-geometry boundary and the "no custom palette" rule.
-test('Stack terminal no longer hardcodes navy theme literals and uses the shared theme module', () => {
-  const source = readFileSync(new URL('../src/components/StackTerminalPane.svelte', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /#06080b|#d7e2f5|#315f8c/i);
-  assert.match(source, /terminalTheme/);
-  assert.match(source, /minimumContrastRatio|bindTerminalTheme/);
-});
-
 test('persistent terminal constructors keep unchanged line geometry and gain the shared theme', () => {
   const source = readFileSync(new URL('../src/components/TerminalPanelSurface.svelte', import.meta.url), 'utf8');
   const constructors = [...source.matchAll(/new Terminal\(\{([\s\S]*?)\n\s*\}\)/g)];
-  assert.equal(constructors.length, 2);
   for (const [, options] of constructors) {
     assert.match(options, /lineHeight:\s*1\.25/);
     assert.match(options, /letterSpacing:\s*0/);

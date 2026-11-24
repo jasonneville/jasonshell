@@ -3,10 +3,10 @@
   import { onMount } from 'svelte';
   import { createSpeechIndicatorOrb } from '../lib/speechIndicatorOrb';
   let { active = false }: { active?: boolean } = $props();
-  let canvas: HTMLCanvasElement;
+  let canvas = $state<HTMLCanvasElement>();
   let renderer = $state.raw<ReturnType<typeof createSpeechIndicatorOrb> | null>(null);
   onMount(() => {
-    renderer = createSpeechIndicatorOrb(canvas);
+    renderer = createSpeechIndicatorOrb(canvas!);
     return () => renderer?.dispose();
   });
   $effect(() => { renderer?.setActive(active); });

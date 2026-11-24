@@ -34,6 +34,8 @@ export async function emit(name: string, payload?: unknown) {
 }
 export async function emitTo(_target: unknown, name: string, payload?: unknown) { await emit(name, payload); }
 export function getCurrentWindow() { return { label: 'task-gallery', listen }; }
+// Window-scoped listeners (listenHere) resolve through the webview window; one document hosts every surface here.
+export function getCurrentWebviewWindow() { return { label: 'task-gallery', listen }; }
 export async function openNative(args: any) {
   const layout = taskGalleryLayout(args.windows.length, state.availableWidth, state.availableHeight);
   const reusable = state.open?.nonce === args.nonce && JSON.stringify(state.open?.layout) === JSON.stringify(layout);
@@ -54,9 +56,9 @@ export function capturedTestImage(color = '#789abc') {
 export function syncResult(args: SyncArgs) {
   return { nonce: args.nonce, revision: args.revision, requestId: args.requestId,
     thumbnails: args.frames.map(({ hwnd }, index) => index % 3 === 0
-      ? { hwnd, source: 'live', imageDataUrl: capturedTestImage('#527ca8'), error: null }
-      : index % 3 === 1 ? { hwnd, source: 'captured', imageDataUrl: capturedTestImage(), error: null }
-      : { hwnd, source: 'unavailable', imageDataUrl: null, error: 'Mock capture unavailable' }) };
+      ? { hwnd, source: 'live', imageUrl: capturedTestImage('#527ca8'), error: null }
+      : index % 3 === 1 ? { hwnd, source: 'captured', imageUrl: capturedTestImage(), error: null }
+      : { hwnd, source: 'unavailable', imageUrl: null, error: 'Mock capture unavailable' }) };
 }
 export async function invoke<T>(name: string, args: Record<string, any> = {}): Promise<T> {
   record('command', name, args);

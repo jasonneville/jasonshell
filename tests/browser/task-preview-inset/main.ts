@@ -3,7 +3,7 @@ import { mount, tick } from 'svelte';
 import TaskPreviewSurface from '../../../src/components/TaskPreviewSurface.svelte';
 import { handlers, publish, ledger } from './bridge';
 const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#507396"/><text x="40" y="80" fill="white">Captured application</text></svg>');
-const icon = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><rect width="18" height="18" fill="#8abaeb"/></svg>');
+const icon = 'http://icon.localhost/00000000000000000000000000000000';
 mount(TaskPreviewSurface, { target: document.getElementById('surface')! });
 const failures: string[] = [];
 const evidence: unknown[] = [];
@@ -11,7 +11,7 @@ function check(ok: boolean, message: string) { if (!ok) failures.push(message); 
 function rect(el: Element) { const r = el.getBoundingClientRect(); return { left:r.left, top:r.top, right:r.right, bottom:r.bottom, width:r.width, height:r.height }; }
 async function scenario(theme = 'base-dark', source = 'captured-image', long = false, hasIcon = true) {
   document.documentElement.dataset.theme = theme;
-  await publish({ hwnd:'1234', title:long ? 'Exceptionally long document title '.repeat(30) : 'Editor document', processName:long ? 'Long process '.repeat(30) : 'editor.exe', iconDataUrl:hasIcon ? icon : '', isMinimized:false, previewSource:source, imageDataUrl:source === 'captured-image' ? image : null });
+  await publish({ hwnd:'1234', title:long ? 'Exceptionally long document title '.repeat(30) : 'Editor document', processName:long ? 'Long process '.repeat(30) : 'editor.exe', iconUrl:hasIcon ? icon : '', isMinimized:false, previewSource:source, imageUrl:source === 'captured-image' ? image : null });
   await tick();
   const activate = document.querySelector<HTMLElement>('[aria-label^="Activate "]')!;
   const close = document.querySelector<HTMLElement>('[aria-label="Close previewed window"]')!;
@@ -44,11 +44,11 @@ async function run() {
   const broken = document.querySelector('.preview-header img');
   broken?.dispatchEvent(new Event('error')); await tick();
   check(!document.querySelector('.preview-header img'), 'broken icon omitted');
-  const replacementIcon = icon + '%20';
-  await publish({ hwnd:'1234', title:'Replacement icon', processName:'editor.exe', iconDataUrl:replacementIcon, isMinimized:false, previewSource:'captured-image', imageDataUrl:image });
+  const replacementIcon = 'http://icon.localhost/11111111111111111111111111111111';
+  await publish({ hwnd:'1234', title:'Replacement icon', processName:'editor.exe', iconUrl:replacementIcon, isMinimized:false, previewSource:'captured-image', imageUrl:image });
   await tick();
   check(document.querySelector('.preview-header img')?.getAttribute('src') === replacementIcon, 'new icon URL recovers after broken icon');
-  await publish({ hwnd:'1234', title:'Blank icon', processName:'editor.exe', iconDataUrl:'   ', isMinimized:false, previewSource:'unavailable', imageDataUrl:null });
+  await publish({ hwnd:'1234', title:'Blank icon', processName:'editor.exe', iconUrl:'   ', isMinimized:false, previewSource:'unavailable', imageUrl:null });
   await tick();
   check(!document.querySelector('.preview-header img'), 'whitespace icon omitted');
   const result = { failures, evidence, scales:[1,1.25,1.5,2].map(scale => ({ scale, expectedPhysical:{ left:12*scale, top:48*scale, right:320*scale, bottom:216*scale } })), nativeCompositing:'NOT TESTED; mocked IPC only' };

@@ -4,7 +4,7 @@ Production StackPopupSurface + production CSS, mocked Tauri IPC only. No native 
 
 Start fixture: `node node_modules/vite/bin/vite.js --config tests/browser/stack-open-with/vite.config.ts`
 
-Run: `node tests/browser/stack-open-with/run-acceptance.mjs`
+Run: `npm run test:browser -- stack-open-with`
 
 Artifacts: approved temp `opencode/stack-open-with-e2e/results.json`, screenshots. Actual browser mouse movement crosses right/left/diagonal gaps; DOM geometry and trusted pointer ledger prove the path. Controlled IPC covers loading/empty/rejection, same-file out-of-order responses, stable chooser under pointer/focus, captured path, duplicate launch and errors. Browser/native Windows association behavior remains outside this evidence boundary.
 

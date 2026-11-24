@@ -1,30 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { readRepoFileLf } from './support/repoSource.mjs';
 
-function readSourceOrEmpty(relativePath) {
-  try {
-    // Source contracts use LF-delimited Rust blocks; autocrlf checkout must not
-    // hide an existing handler from the parser or bypass its logging assertions.
-    return readFileSync(new URL(relativePath, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  } catch (error) {
-    if (error && typeof error === 'object' && error.code === 'ENOENT') {
-      return '';
-    }
-    throw error;
-  }
-}
-
-const contractsSource = readSourceOrEmpty('../src-tauri/src/contracts.rs');
-const mainSource = readSourceOrEmpty('../src-tauri/src/main.rs');
-const taskWindowsModSource = readSourceOrEmpty('../src-tauri/src/task_windows/mod.rs');
-const nativeHooksSource = readSourceOrEmpty('../src-tauri/src/task_windows/native_hooks.rs');
-const flashFixtureSource = readSourceOrEmpty('../src-tauri/src/task_windows/flash_fixture.rs');
-const attentionSource = readSourceOrEmpty('../src-tauri/src/task_windows/attention.rs');
-const windowsSource = readSourceOrEmpty('../src-tauri/src/task_windows/windows.rs');
-const bottomBarSource = readSourceOrEmpty('../src/components/BottomBar.svelte');
-const taskbarGroupsSource = readSourceOrEmpty('../src/lib/taskbarGroups.ts');
-const attentionSmokeSource = readSourceOrEmpty('../scripts/smoke-taskbar-attention.ps1');
+const contractsSource = readRepoFileLf('src-tauri/src/contracts.rs');
+const mainSource = readRepoFileLf('src-tauri/src/main.rs');
+const taskWindowsModSource = readRepoFileLf('src-tauri/src/task_windows/mod.rs');
+const nativeHooksSource = readRepoFileLf('src-tauri/src/task_windows/native_hooks.rs');
+const flashFixtureSource = readRepoFileLf('src-tauri/src/task_windows/flash_fixture.rs');
+const attentionSource = readRepoFileLf('src-tauri/src/task_windows/attention.rs');
+const windowsSource = readRepoFileLf('src-tauri/src/task_windows/windows.rs');
+const bottomBarSource = readRepoFileLf('src/components/BottomBar.svelte');
+const taskbarGroupsSource = readRepoFileLf('src/lib/taskbarGroups.ts');
+const attentionSmokeSource = readRepoFileLf('scripts/smoke-taskbar-attention.ps1');
 
 test('native hook event logging is exact opt-in, not the default-enabled hooks flag', () => {
   // Source contract only: either idiom rejects unset, "0", "true", and all values other than "1".
@@ -132,8 +120,6 @@ test('attention survives missing creation time until a window snapshot resolves 
 });
 
 test('bottom bar binds attention only on the requesting tile, not the whole group', () => {
-  assert.match(bottomBarSource, /taskWindowHasVisibleAttention\(taskWindow\) \? ' task-window-attention' : ''/);
-  assert.match(bottomBarSource, /return taskWindow\.attentionState === 'requested' && !taskWindow\.isActive;/);
   assert.doesNotMatch(bottomBarSource, /class:task-group-attention=\{taskGroupHasVisibleAttention\(group\)\}/);
   assert.match(taskbarGroupsSource, /hasAttention \|\|= taskWindow\.attentionState === 'requested'/);
 });

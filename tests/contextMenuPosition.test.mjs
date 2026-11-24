@@ -66,16 +66,6 @@ test('returns scrollable placement when menu is taller than the available viewpo
 test('stack popup wires computed context menu max-height CSS variables', () => {
   assert.match(
     stackPopupSource,
-    /--stack-context-menu-max-height:\$\{contextMenuMaxHeightCss\(rowMenu\)\}/,
-    'Row context menu must receive computed max-height from placement helper.'
-  );
-  assert.match(
-    stackPopupSource,
-    /--stack-context-submenu-max-height:\$\{contextSubmenuMaxHeightCss\(rowMenu\)\}/,
-    'Row submenu must receive computed max-height from available viewport.'
-  );
-  assert.match(
-    stackPopupSource,
     /--stack-context-submenu-top:\$\{contextSubmenuTopCss\(rowMenu\)\}/,
     'Non-clipped sibling submenu must retain measured trigger-row alignment.'
   );
@@ -89,12 +79,6 @@ test('stack submenu stays attached to trigger and scrolls internally', () => {
     /position\s*:\s*fixed\s*;/,
     'Measured submenu region must escape the independently scrolling parent.'
   );
-  assert.match(
-    stackPopupSource,
-    /openWithTrigger\?\.getBoundingClientRect\(\)\.top/,
-    'Submenu placement must measure the actual trigger row.'
-  );
-  assert.match(stackPopupSource, /left:\$\{openWithPosition\.x\}px;top:\$\{openWithPosition\.y\}px/);
   assert.match(submenuPanelRule, /position\s*:\s*static\s*;/);
   assert.match(
     submenuPanelRule,

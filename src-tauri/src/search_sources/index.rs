@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 const CACHE_VERSION: u32 = 1;
 const REFRESH_TTL: Duration = Duration::from_secs(300);
@@ -92,7 +92,9 @@ fn ensure_refresh(app_handle: &AppHandle, force: bool) {
     let app_handle = app_handle.clone();
     thread::spawn(move || {
         if let Some(entry_count) = load_cache_for_refresh(&app_handle) {
-            let _ = app_handle.emit(
+            let _ = crate::ipc::emit::to_label(
+                &app_handle,
+                crate::shell_windows::TOP_BAR_LABEL,
                 SEARCH_INDEX_REFRESHED_EVENT,
                 search_index_refreshed_payload(entry_count, current_epoch_secs()),
             );
@@ -113,7 +115,9 @@ fn ensure_refresh(app_handle: &AppHandle, force: bool) {
             guard.refreshed_at = Some(SystemTime::now());
         };
 
-        let _ = app_handle.emit(
+        let _ = crate::ipc::emit::to_label(
+            &app_handle,
+            crate::shell_windows::TOP_BAR_LABEL,
             SEARCH_INDEX_REFRESHED_EVENT,
             search_index_refreshed_payload(entry_count, generated_at_epoch_secs),
         );

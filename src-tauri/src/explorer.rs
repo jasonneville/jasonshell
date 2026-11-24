@@ -118,7 +118,12 @@ pub(crate) fn effective_originally_visible(observed_visible: bool, marker_presen
 
 pub(crate) fn write_hidden_marker(dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(HIDDEN_MARKER_FILE_NAME), b"hidden\n")
+    // First line stays `hidden` (legacy readers only test presence); the v2
+    // lines tell the out-of-process watchdog who owns it and what to restore.
+    std::fs::write(
+        dir.join(HIDDEN_MARKER_FILE_NAME),
+        crate::shell_lifecycle::marker::render_current(),
+    )
 }
 
 pub(crate) fn hidden_marker_present(dir: &Path) -> bool {
@@ -135,10 +140,17 @@ pub(crate) fn clear_hidden_marker(dir: &Path) -> io::Result<()> {
 
 /// Stable per-user state dir that does not need a Tauri `AppHandle`
 /// (`%LOCALAPPDATA%\JasonShell\state`).
-fn hidden_marker_dir() -> Option<PathBuf> {
+#[cfg(not(test))]
+pub(crate) fn hidden_marker_dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
     base.is_absolute()
         .then(|| base.join("JasonShell").join("state"))
+}
+
+/// Tests never touch the user's real marker.
+#[cfg(test)]
+pub(crate) fn hidden_marker_dir() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("jasonshell-test-state-{}", std::process::id())))
 }
 
 fn startup_marker_present() -> bool {
@@ -147,10 +159,90 @@ fn startup_marker_present() -> bool {
 
 fn persist_hidden_marker() {
     if let Some(dir) = hidden_marker_dir() {
+        // Serialized with the watchdog's check-and-delete so a restore decided
+        // for a dead shell can never delete the marker a new shell just wrote.
+        let _lock = crate::shell_lifecycle::win::marker_lock(Duration::from_millis(500));
         if let Err(error) = write_hidden_marker(&dir) {
-            eprintln!("Failed to persist taskbar hidden marker: {error}");
+            tracing::error!(
+                "Failed to persist taskbar hidden marker: {}",
+                crate::observability::one_line(&error)
+            );
         }
     }
+}
+
+/// Writes the crash marker, then hides the taskbar window.
+pub(crate) fn hide_taskbar_with_marker(
+    snapshot: ExplorerTaskbarSnapshot,
+) -> Result<bool, WindowsError> {
+    persist_hidden_marker();
+    set_taskbar_visibility(HWND(snapshot.identity.hwnd as *mut _), false)
+}
+
+/// Monitor rectangle the legacy taskbar guard filters live taskbars by. A
+/// resolution or primary-monitor change updates it; a by-value copy taken at
+/// guard start would go stale and the guard would never re-hide a recreated
+/// taskbar.
+static GUARD_MONITOR: Mutex<Option<RECT>> = Mutex::new(None);
+
+pub(crate) fn set_guard_monitor_rect(rect: RECT) {
+    if let Ok(mut current) = GUARD_MONITOR.lock() {
+        *current = Some(rect);
+    }
+}
+
+pub(crate) fn guard_monitor_rect() -> Option<RECT> {
+    GUARD_MONITOR.lock().ok().and_then(|current| *current)
+}
+
+/// Moves owned snapshots onto the current monitor geometry. An owned taskbar
+/// that is still alive (same hwnd/pid/class) takes its live rectangle and edge;
+/// one that was recreated on a changed monitor keeps its identity but is
+/// re-homed from the old monitor rectangle to the new one so reconcile can
+/// still recognize its replacement. Returns whether anything changed.
+pub(crate) fn rebase_owned_snapshots(
+    owned: &mut [ExplorerTaskbarSnapshot],
+    old_monitor: RECT,
+    new_monitor: RECT,
+    live: &[ExplorerTaskbarSnapshot],
+) -> bool {
+    let mut changed = false;
+    for entry in owned.iter_mut() {
+        let alive = live
+            .iter()
+            .find(|candidate| candidate.identity == entry.identity);
+        let rebased = match alive {
+            Some(candidate) => ExplorerTaskbarSnapshot {
+                monitor_rect: candidate.monitor_rect,
+                taskbar_rect: candidate.taskbar_rect,
+                edge: candidate.edge,
+                ..*entry
+            },
+            None if entry.monitor_rect == old_monitor => ExplorerTaskbarSnapshot {
+                monitor_rect: new_monitor,
+                ..*entry
+            },
+            None => *entry,
+        };
+        if rebased != *entry {
+            *entry = rebased;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Rewrites the marker with the latest baseline/owner data, but only while a
+/// marker exists (this shell currently owns a hidden taskbar).
+pub(crate) fn refresh_hidden_marker() {
+    if startup_marker_present() {
+        persist_hidden_marker();
+    }
+}
+
+/// Read-only visibility of a snapshotted taskbar window.
+pub(crate) fn snapshot_is_visible(snapshot: &ExplorerTaskbarSnapshot) -> bool {
+    unsafe { IsWindowVisible(HWND(snapshot.identity.hwnd as *mut _)) }.as_bool()
 }
 
 unsafe extern "system" fn show_tray_window(hwnd: HWND, _lparam: LPARAM) -> BOOL {
@@ -279,14 +371,11 @@ pub fn hide_primary_taskbar_if_needed(
         return Ok(Some(snapshot));
     }
     let taskbar = HWND(snapshot.identity.hwnd as *mut _);
-    if let Some(dir) = hidden_marker_dir() {
-        if let Err(error) = write_hidden_marker(&dir) {
-            eprintln!("Failed to persist taskbar hidden marker: {error}");
-        }
-    }
+    // Same locked writer as every other hide path (serialized with the watchdog).
+    persist_hidden_marker();
     let hidden_by_jasonshell = set_taskbar_visibility(taskbar, false)?;
     if !hidden_by_jasonshell {
-        eprintln!("Explorer taskbar remained visible after hide retries; startup will continue with guard enforcement");
+        tracing::warn!("Explorer taskbar remained visible after hide retries; startup will continue with guard enforcement");
     }
     Ok(Some(ExplorerTaskbarSnapshot {
         hidden_by_jasonshell,
@@ -366,7 +455,7 @@ pub fn reconcile_primary_taskbar_ownership(
     Ok(())
 }
 
-fn reconcile_primary_taskbar_ownership_core(
+pub(crate) fn reconcile_primary_taskbar_ownership_core(
     mut owned: Vec<ExplorerTaskbarSnapshot>,
     current: Vec<ExplorerTaskbarSnapshot>,
     primary_monitor_rect: RECT,
@@ -460,7 +549,7 @@ fn reconcile_primary_taskbar_ownership_core(
     Ok((owned, recreations, hide_failures))
 }
 
-fn reconcile_owned_taskbars_core(
+pub(crate) fn reconcile_owned_taskbars_core(
     mut owned: Vec<ExplorerTaskbarSnapshot>,
     current: Vec<ExplorerTaskbarSnapshot>,
     hide_taskbar: &mut impl FnMut(ExplorerTaskbarSnapshot) -> Result<bool, WindowsError>,
@@ -587,7 +676,10 @@ pub(crate) fn finish_taskbar_restore(restore_results: &[bool]) {
     }
     if let Some(dir) = hidden_marker_dir() {
         if let Err(error) = clear_hidden_marker(&dir) {
-            eprintln!("Failed to clear taskbar hidden marker: {error}");
+            tracing::error!(
+                "Failed to clear taskbar hidden marker: {}",
+                crate::observability::one_line(&error)
+            );
         }
     }
 }

@@ -263,7 +263,7 @@ test('phase 1 query-gate ordering keeps first visible row equal to backend rank 
       query: 'control panel',
       results: [
         { id: 'setting:control-panel', kind: 'setting', title: 'Control Panel', subtitle: 'Windows setting', terms: 'control panel settings', priority: 1000 },
-        { id: 'command:open-control-plane', kind: 'command', title: 'Control Plane', subtitle: 'JasonShell command', terms: 'control plane', priority: 999 },
+        { id: 'command:open-settings', kind: 'command', title: 'Control Plane', subtitle: 'JasonShell command', terms: 'control plane', priority: 999 },
         { id: 'folder:control-panel', kind: 'folder', title: 'Control Panel', subtitle: 'Folder', terms: 'control panel folder', priority: 998, path: 'C:\\Docs\\Control Panel' }
       ],
       expectedTop: 'Control Panel'
@@ -291,7 +291,7 @@ test('phase 1 query-gate ordering keeps first visible row equal to backend rank 
       results: [
         { id: 'folder:c-dev', kind: 'folder', title: 'C:\\dev', subtitle: 'Folder', terms: 'c dev folder', priority: 1000, path: 'C:\\dev' },
         { id: 'app:devhome', kind: 'app', title: 'Dev Home', subtitle: 'App', terms: 'dev home', priority: 999 },
-        { id: 'command:open-control-plane', kind: 'command', title: 'Open developer dashboard', subtitle: 'Command', terms: 'developer dashboard', priority: 998 },
+        { id: 'command:open-settings', kind: 'command', title: 'Open developer dashboard', subtitle: 'Command', terms: 'developer dashboard', priority: 998 },
         { id: 'file:devlog', kind: 'file', title: 'dev.log', subtitle: 'File', terms: 'dev log', priority: 997 }
       ],
       expectedTop: 'C:\\dev'

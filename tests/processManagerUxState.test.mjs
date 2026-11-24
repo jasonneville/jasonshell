@@ -94,7 +94,7 @@ test('enriches processes with taskbar-active window metadata', () => {
       processId: 20,
       title: 'JasonShell - Code',
       processName: 'Code Helper',
-      iconDataUrl: '',
+      iconUrl: '',
       isActive: true,
       isMinimized: false,
       activityState: 'idle'
@@ -104,7 +104,7 @@ test('enriches processes with taskbar-active window metadata', () => {
       processId: 20,
       title: 'Preview',
       processName: 'Code Helper',
-      iconDataUrl: '',
+      iconUrl: '',
       isActive: false,
       isMinimized: true,
       activityState: 'busy'
@@ -120,9 +120,9 @@ test('enriches processes with taskbar-active window metadata', () => {
 
 test('extracts unique taskbar-active process ids', () => {
   assert.deepEqual(taskbarActiveProcessIds([
-    { hwnd: '100', processId: 20, title: 'A', processName: 'a', iconDataUrl: '', isActive: false, isMinimized: false, activityState: 'idle' },
-    { hwnd: '200', processId: 20, title: 'B', processName: 'a', iconDataUrl: '', isActive: true, isMinimized: false, activityState: 'idle' },
-    { hwnd: '300', processId: null, title: 'C', processName: 'c', iconDataUrl: '', isActive: false, isMinimized: false, activityState: 'idle' }
+    { hwnd: '100', processId: 20, title: 'A', processName: 'a', iconUrl: '', isActive: false, isMinimized: false, activityState: 'idle' },
+    { hwnd: '200', processId: 20, title: 'B', processName: 'a', iconUrl: '', isActive: true, isMinimized: false, activityState: 'idle' },
+    { hwnd: '300', processId: null, title: 'C', processName: 'c', iconUrl: '', isActive: false, isMinimized: false, activityState: 'idle' }
   ]), [20]);
 });
 

@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "vitest/globals"]
+  },
+  "include": [
+    "src/**/*.d.ts",
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "tests/components/**/*.ts",
+    "tests/components/**/*.svelte",
+    "tests/browser/**/*.ts",
+    "tests/runtime-ram/**/*.ts",
+    "tests/support/**/*.ts",
+    "tests/fixtures/**/*.ts"
+  ],
+  "exclude": ["tests/browser/**/node_modules"]
+}

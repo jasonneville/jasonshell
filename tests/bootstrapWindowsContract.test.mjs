@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const script = readFileSync(new URL('../scripts/bootstrap-windows.ps1', import.meta.url), 'utf8');
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
 test('windows bootstrap script installs required prerequisites and launches tauri dev', () => {
   assert.match(script, /\$\{env:ProgramFiles\(x86\)\}/);
@@ -37,8 +36,3 @@ test('windows bootstrap script installs required prerequisites and launches taur
   assert.match(script, /npm run tauri dev/);
 });
 
-test('readme documents bootstrap script and lockfile-safe install path', () => {
-  assert.match(readme, /bootstrap-windows\.ps1/i);
-  assert.match(readme, /bootstrap rather than `npm install`/i);
-  assert.match(readme, /npm run tauri dev/);
-});

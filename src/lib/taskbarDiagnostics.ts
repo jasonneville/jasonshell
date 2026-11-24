@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
 
 export type ToastListenerStatus = 'starting' | 'allowed' | 'denied' | 'unavailable' | 'error';
 

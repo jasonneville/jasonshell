@@ -1,6 +1,6 @@
 import { createCustomTheme, validateCustomTheme, type CustomTheme } from './themePalette.js';
 import { persistCustomTheme, persistDeleteCustomTheme, type SavedThemeState } from './themePersistence.js';
-import { applyShellTheme, applyThemeToElement, commitShellThemeSelection, getSavedThemeState, publishSavedThemeState } from './themes.js';
+import { applyShellTheme, applyThemeToElement, commitShellThemeSelection, getSavedThemeState } from './themes.js';
 
 export const THEME_PREVIEW_CHANNEL = 'jasonshell.themes.preview.v1';
 export const THEME_PREVIEW_PROTOCOL_VERSION = 1;
@@ -19,7 +19,8 @@ export interface ThemeEditor {
   update(draft: CustomTheme): void;
   reset(): void;
   isDirty(): boolean;
-  save(): CustomTheme;
+  /** Compare-and-swap save through Rust; rejects (draft kept) on a conflict or an unreachable store. */
+  save(): Promise<CustomTheme>;
   cancel(): void;
   dispose(): void;
 }
@@ -65,7 +66,7 @@ function sessionPacket(type: 'preview' | 'end' | 'presence', session: Session, r
   return { type, owner: session.owner, session: session.session, startedAt: session.startedAt, revision: session.revision,
     ...(type === 'preview' ? { theme: copy(session.theme) } : {}), ...(requestId ? { requestId } : {}) };
 }
-function restoreSaved(): void { applyShellTheme(getSavedThemeState().selectedId, { storage: null }); }
+function restoreSaved(): void { applyShellTheme(getSavedThemeState().selectedId); }
 function retire(session: Session): void {
   retired.add(session.session);
   // The order watermark rejects earlier sessions after bounded tombstone eviction.
@@ -174,14 +175,14 @@ async function handleSelection(id: string, expiresAt?: number): Promise<boolean>
     // Confirmation may be asynchronous. Recheck ownership before committing.
     if (localEditor !== owner || active?.session !== owner.session.session) throw new Error('Theme editor changed; retry');
     if (expiresAt !== undefined && Date.now() >= expiresAt) throw new Error('Theme selection request expired; retry');
-    commitShellThemeSelection(id);
+    await commitShellThemeSelection(id);
     owner.editor.cancel();
     return true;
   } finally { selectionPending = false; }
 }
 
 export function requestPreviewSelection(id: string, expiresAt = Date.now() + 30_000): Promise<boolean> {
-  if (!active) { commitShellThemeSelection(id); return Promise.resolve(true); }
+  if (!active) return commitShellThemeSelection(id).then(() => true);
   if (active.owner === identity()) return handleSelection(id, expiresAt);
   if (!channel) return Promise.reject(new Error('Theme preview owner is unavailable; reopen the editor and retry'));
   const requestId = crypto.randomUUID();
@@ -279,6 +280,7 @@ export function createThemeEditor(source: string | CustomTheme, options: ThemeEd
     if (localEditor?.session.session === session.session) localEditor = null;
     finish(session);
   };
+  let saveInFlight: Promise<CustomTheme> | null = null;
   const editor: ThemeEditor = {
     getDraft: () => copy(draft),
     update: (value) => {
@@ -292,15 +294,16 @@ export function createThemeEditor(source: string | CustomTheme, options: ThemeEd
     },
     reset: () => { editor.update({ ...draft, palette: { ...initial.startingPalette } }); },
     isDirty: () => JSON.stringify(draft) !== JSON.stringify(initial),
-    save: () => {
+    // A second Save while one is in flight joins it instead of writing again.
+    save: () => (saveInFlight ??= (async () => {
       assertOpen();
-      const state: SavedThemeState = persistCustomTheme(draft, expectedRevision);
-      // Collection + selection must be committed before ending the preview.
-      publishSavedThemeState();
+      // Collection + selection are committed (and applied everywhere by the
+      // accepted change) before the preview ends; on a rejection the draft stays.
+      const state: SavedThemeState = await persistCustomTheme(draft, expectedRevision);
       const result = state.customThemes.find((theme) => theme.id === draft.id)!;
       close();
       return copy(result);
-    },
+    })().finally(() => { saveInFlight = null; })),
     cancel: close,
     dispose: close
   };
@@ -310,7 +313,7 @@ export function createThemeEditor(source: string | CustomTheme, options: ThemeEd
   return editor;
 }
 
-export function deleteCustomTheme(id: string, expectedRevision: number): void {
+export async function deleteCustomTheme(id: string, expectedRevision: number): Promise<void> {
   if (active) throw new Error('Close the theme editor before deleting a theme');
-  persistDeleteCustomTheme(id, expectedRevision); publishSavedThemeState();
+  await persistDeleteCustomTheme(id, expectedRevision);
 }

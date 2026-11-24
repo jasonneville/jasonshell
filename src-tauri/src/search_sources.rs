@@ -78,10 +78,6 @@ fn record_key(kind: &str, path: &str) -> String {
     format!("{}:{}", kind, path.trim().replace('/', r"\").to_lowercase())
 }
 
-pub type ProviderHealthContract = provider::ProviderHealthContract;
-pub type EverythingSetupConsentRequest = everything_install::EverythingSetupConsentRequest;
-pub type EverythingSetupResult = everything_install::EverythingSetupResult;
-
 #[cfg(test)]
 pub type SearchIndexRuntimeState = index::SearchIndexRuntimeState;
 
@@ -91,7 +87,6 @@ pub fn warm_search_index(app_handle: tauri::AppHandle) {
 }
 
 #[cfg(test)]
-#[tauri::command]
 pub async fn search_system(
     app_handle: tauri::AppHandle,
     query: String,
@@ -111,23 +106,6 @@ pub async fn search_system(
     .await
     .map_err(|error| format!("Search worker failed: {error}"))?
 }
-
-#[tauri::command]
-pub fn get_search_provider_health(
-    app_handle: tauri::AppHandle,
-) -> Result<Vec<ProviderHealthContract>, String> {
-    let settings = crate::settings::load_shell_settings_for_app(&app_handle)
-        .unwrap_or_else(|_| crate::settings::ShellSettings::default());
-    Ok(provider::current_provider_health(&settings))
-}
-
-#[tauri::command]
-pub fn request_everything_setup(
-    request: EverythingSetupConsentRequest,
-) -> Result<EverythingSetupResult, String> {
-    Ok(everything_install::request_everything_setup(request))
-}
-
 #[cfg(test)]
 pub fn search_index_state() -> std::sync::Mutex<SearchIndexRuntimeState> {
     std::sync::Mutex::new(SearchIndexRuntimeState::default())

@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use tauri::{Emitter, EventTarget, Manager, WebviewWindow};
+use tauri::{Manager, WebviewWindow};
 
 #[cfg(windows)]
 mod native;
@@ -42,7 +42,7 @@ impl WatchGeneration {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StackFolderWatch {
     watch_id: String,
@@ -294,11 +294,10 @@ impl FolderWatchRuntime {
             if !registry.generation.is_current(token) {
                 return;
             }
-            let _ = destination.emit_to(
-                EventTarget::WebviewWindow {
-                    label: destination.label().into(),
-                },
-                "stack-popup:folder-changed",
+            let _ = crate::ipc::emit::to_label(
+                &destination,
+                destination.label(),
+                crate::contracts::events::STACK_FOLDER_CHANGED,
                 FolderChanged {
                     watch_id: event_id.clone(),
                 },
@@ -316,11 +315,10 @@ impl FolderWatchRuntime {
                 return;
             };
             if registry.generation.retire(token) && visible {
-                let _ = destination.emit_to(
-                    EventTarget::WebviewWindow {
-                        label: destination.label().into(),
-                    },
-                    "stack-popup:folder-watch-error",
+                let _ = crate::ipc::emit::to_label(
+                    &destination,
+                    destination.label(),
+                    crate::contracts::events::STACK_FOLDER_WATCH_ERROR,
                     FolderWatchError {
                         watch_id: event_id.clone(),
                         message:
@@ -410,11 +408,24 @@ pub(crate) async fn stop(window: WebviewWindow, watch_id: String) -> Result<(), 
             tauri::async_runtime::spawn_blocking(move || {
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
                 loop {
-                    if !runtime.registry.lock().map_err(|_| "Folder watch registry unavailable")?.retiring { return Ok(()); }
-                    if std::time::Instant::now() >= deadline { return Err("Folder watch retirement incomplete; ownership retained".to_string()); }
+                    if !runtime
+                        .registry
+                        .lock()
+                        .map_err(|_| "Folder watch registry unavailable")?
+                        .retiring
+                    {
+                        return Ok(());
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err(
+                            "Folder watch retirement incomplete; ownership retained".to_string()
+                        );
+                    }
                     std::thread::sleep(Duration::from_millis(10));
                 }
-            }).await.map_err(|_| "Folder watch stop receipt unavailable".to_string())??;
+            })
+            .await
+            .map_err(|_| "Folder watch stop receipt unavailable".to_string())??;
         }
         Ok(())
     }
@@ -449,34 +460,65 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
 }
 
 #[cfg(windows)]
-fn queue_retirement(runtime: Arc<FolderWatchRuntime>, watch: ProductionWatch) -> Result<(), String> {
+fn queue_retirement(
+    runtime: Arc<FolderWatchRuntime>,
+    watch: ProductionWatch,
+) -> Result<(), String> {
     let slot = Arc::new(Mutex::new(watch));
-    runtime.retired_watches.lock().unwrap_or_else(|poison| poison.into_inner()).push(slot.clone());
+    runtime
+        .retired_watches
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .push(slot.clone());
     let workers = &runtime.retirement_workers;
     let retiring = runtime.clone();
     workers.spawn(move || {
-        let complete = slot.lock().map(|mut watch| watch.stop_and_drain().is_ok()).unwrap_or(false);
+        let complete = slot
+            .lock()
+            .map(|mut watch| watch.stop_and_drain().is_ok())
+            .unwrap_or(false);
         if complete {
-            if let Ok(mut watches) = retiring.retired_watches.lock() { watches.retain(|watch| !Arc::ptr_eq(watch, &slot)); }
+            if let Ok(mut watches) = retiring.retired_watches.lock() {
+                watches.retain(|watch| !Arc::ptr_eq(watch, &slot));
+            }
             retiring.finish_retirement();
         }
     })
 }
 
 #[cfg(windows)]
-pub(crate) fn stop_and_drain(app: &tauri::AppHandle) -> Result<crate::graceful_exit::DrainReceipt, String> {
+pub(crate) fn stop_and_drain(
+    app: &tauri::AppHandle,
+) -> Result<crate::graceful_exit::DrainReceipt, String> {
     let runtime = app.state::<Arc<FolderWatchRuntime>>().inner().clone();
-    if let Some(watch) = runtime.take_retired(None, true) { queue_retirement(runtime.clone(), watch)?; }
+    if let Some(watch) = runtime.take_retired(None, true) {
+        queue_retirement(runtime.clone(), watch)?;
+    }
     let workers = runtime.retirement_workers.drain();
-    let watches = runtime.retired_watches.lock().map_err(|_| "Folder watch retirement ledger unavailable")?.clone();
+    let watches = runtime
+        .retired_watches
+        .lock()
+        .map_err(|_| "Folder watch retirement ledger unavailable")?
+        .clone();
     for slot in watches {
-        slot.try_lock().map_err(|_| "Folder watch still retiring")?.stop_and_drain()?;
-        runtime.retired_watches.lock().map_err(|_| "Folder watch retirement ledger unavailable")?.retain(|watch| !Arc::ptr_eq(watch, &slot));
+        slot.try_lock()
+            .map_err(|_| "Folder watch still retiring")?
+            .stop_and_drain()?;
+        runtime
+            .retired_watches
+            .lock()
+            .map_err(|_| "Folder watch retirement ledger unavailable")?
+            .retain(|watch| !Arc::ptr_eq(watch, &slot));
         runtime.finish_retirement();
     }
     workers?;
-    let registry = runtime.registry.lock().map_err(|_| "Folder watch registry unavailable")?;
-    if registry.starting || registry.retiring || registry.active.is_some() { return Err("Folder watch admission or retirement remains outstanding".into()); }
+    let registry = runtime
+        .registry
+        .lock()
+        .map_err(|_| "Folder watch registry unavailable")?;
+    if registry.starting || registry.retiring || registry.active.is_some() {
+        return Err("Folder watch admission or retirement remains outstanding".into());
+    }
     Ok(crate::graceful_exit::DrainReceipt { finished: true })
 }
 

@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition};
 
@@ -8,7 +9,7 @@ pub const CALENDAR_PANEL_CLOSED_EVENT: &str = "calendar-panel:closed";
 const CALENDAR_PANEL_MARGIN_PHYSICAL: i32 = 0;
 const CALENDAR_PANEL_EDGE_PADDING_PHYSICAL: i32 = 8;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowCalendarPanelRequest {
     pub anchor_left: f64,
@@ -16,10 +17,11 @@ pub struct ShowCalendarPanelRequest {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_calendar_panel(
     app_handle: AppHandle,
     request: ShowCalendarPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(CALENDAR_PANEL_LABEL)
         .ok_or_else(|| "Calendar panel window is unavailable".to_string())?;
@@ -56,20 +58,20 @@ pub fn show_calendar_panel(
     panel
         .set_focus()
         .map_err(|error| format!("Failed to focus the calendar panel: {error}"))?;
-    panel
-        .emit(CALENDAR_PANEL_OPEN_EVENT, ())
-        .map_err(|error| format!("Failed to publish calendar panel open event: {error}"))
+    // The calendar surface has no open listener: showing the window is the whole contract.
+    Ok(())
 }
 
 #[tauri::command]
-pub fn hide_calendar_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_calendar_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(CALENDAR_PANEL_LABEL)
         .ok_or_else(|| "Calendar panel window is unavailable".to_string())?;
     panel
         .hide()
         .map_err(|error| format!("Failed to hide the calendar panel: {error}"))?;
-    emit_calendar_panel_closed(&app_handle)
+    (emit_calendar_panel_closed(&app_handle)).map_err(IpcError::from)
 }
 
 pub fn emit_calendar_panel_closed(app_handle: &AppHandle) -> Result<(), String> {

@@ -84,7 +84,7 @@ test('import/capture admission is serialized and late warmup epoch cannot publis
   assert.match(importer, /operation\.epoch = operation\.epoch\.wrapping_add\(1\)/);
   // Admission lexical block ends before picker and extraction side effects.
   assert.match(importer, /operation\.epoch = [^;]+;\s*\}\s*let reservation/);
-  const capture = body(runtime, 'start_speech_capture');
+  const capture = body(runtime, 'start_speech_capture_blocking');
   assert.match(capture, /state\.commit\.lock\(\)/);
   assert.ok(capture.indexOf('.importing') < capture.indexOf('create_capture_stream'));
   const warmup = body(runtime, 'spawn_warm_model_async');

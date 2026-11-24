@@ -1,18 +1,18 @@
-use crate::shell_windows::{
-    BOTTOM_BAR_LABEL, TASK_GALLERY_LABEL, TASK_GALLERY_WIDTH_LOGICAL,
-};
-use crate::{task_preview, task_windows, taskbar_menu};
+use crate::ipc::blocking::run_blocking;
+use crate::ipc::IpcError;
+use crate::shell_windows::{BOTTOM_BAR_LABEL, TASK_GALLERY_LABEL, TASK_GALLERY_WIDTH_LOGICAL};
+use crate::{task_preview, task_windows};
 pub mod layout;
-pub mod thumbnails;
 pub mod resources;
-use resources::{ResourceOwner, ResourceSet};
+pub mod thumbnails;
 use layout::{task_gallery_layout, TaskGalleryLayout};
-use thumbnails::{Resource, SyncArgs, SyncResponse, Thumbnail, LiveThumbnail};
+use resources::{ResourceOwner, ResourceSet};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window};
+use thumbnails::{LiveThumbnail, Resource, SyncArgs, SyncResponse, Thumbnail};
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
 
@@ -23,7 +23,7 @@ const MAX_CANCELLED_GALLERY_NONCES: usize = 256;
 pub const TASK_GALLERY_CLOSED_EVENT: &str = "task-gallery:closed";
 pub const TASK_GALLERY_OPEN_EVENT: &str = "task-gallery:open";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGalleryShowArgs {
     pub anchor_left: f64,
@@ -38,7 +38,7 @@ pub struct TaskGalleryShowArgs {
     pub refresh_existing: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGalleryActivateArgs {
     pub nonce: String,
@@ -46,39 +46,31 @@ pub struct TaskGalleryActivateArgs {
     pub minimize_if_active: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGalleryClosePreviewedWindowArgs {
     pub nonce: String,
     pub hwnd: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGalleryCloseWindowArgs {
     pub nonce: String,
     pub hwnd: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskGalleryContextMenuArgs {
-    pub nonce: String,
-    pub hwnd: String,
-    pub x: f64,
-    pub y: f64,
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGalleryPreviewArgs {
     pub nonce: String,
     #[serde(rename = "requestId")]
+    #[specta(type = specta_typescript::Number)]
     pub request_id: u64,
     pub hwnd: String,
     pub title: String,
     pub process_name: String,
-    pub icon_data_url: String,
+    pub icon_url: String,
     pub is_minimized: bool,
     pub anchor_left: f64,
     pub anchor_width: f64,
@@ -96,14 +88,14 @@ pub struct TaskGalleryOpenPayload {
     pub layout: TaskGalleryLayout,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGalleryWindowRow {
     pub hwnd: String,
     pub title: String,
     pub process_id: Option<u32>,
     pub process_name: String,
-    pub icon_data_url: String,
+    pub icon_url: String,
     pub is_active: bool,
     pub is_minimized: bool,
 }
@@ -113,7 +105,6 @@ struct TaskGalleryRuntimeState {
     nonce: Option<String>,
     cancelled_nonces: VecDeque<String>,
     windows_by_hwnd: BTreeMap<String, TaskGalleryAuthorizedWindow>,
-    focus_loss_hold_count: u32,
     revision: u64,
     latest_thumbnail_request_id: u64,
     layout: Option<TaskGalleryLayout>,
@@ -130,7 +121,11 @@ struct ThumbnailGeneration {
 }
 
 fn thumbnail_generation(args: &SyncArgs) -> ThumbnailGeneration {
-    ThumbnailGeneration { nonce: args.nonce.clone(), revision: args.revision, request_id: args.request_id }
+    ThumbnailGeneration {
+        nonce: args.nonce.clone(),
+        revision: args.revision,
+        request_id: args.request_id,
+    }
 }
 
 #[derive(Clone)]
@@ -138,6 +133,16 @@ struct TaskGalleryAuthorizedWindow {
     row: TaskGalleryWindowRow,
     #[cfg(target_os = "windows")]
     identity: task_windows::TaskWindowIdentity,
+}
+
+/// True while a gallery session (nonce) is active. Never blocks: a contended lock reports
+/// "open" so the caller leaves shared thumbnails alone.
+pub(crate) fn is_open() -> bool {
+    match state().try_lock() {
+        Ok(state) => state.nonce.is_some(),
+        Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner().nonce.is_some(),
+        Err(std::sync::TryLockError::WouldBlock) => true,
+    }
 }
 
 fn state() -> &'static Mutex<TaskGalleryRuntimeState> {
@@ -158,7 +163,6 @@ fn reset_state() {
         let mut runtime = state().lock().unwrap();
         runtime.nonce = None;
         runtime.windows_by_hwnd.clear();
-        runtime.focus_loss_hold_count = 0;
         runtime.layout = None;
         runtime.thumbnail_scale = None;
         runtime.thumbnail_order.clear();
@@ -197,24 +201,15 @@ fn emit_closed_event(app_handle: &AppHandle, nonce: Option<String>) {
     let _ = app_handle.emit_to(TASK_GALLERY_LABEL, TASK_GALLERY_CLOSED_EVENT, payload);
 }
 
-fn begin_focus_hold() {
-    state().lock().unwrap().focus_loss_hold_count += 1;
-}
-fn end_focus_hold() {
-    let mut state = state().lock().unwrap();
-    state.focus_loss_hold_count = state.focus_loss_hold_count.saturating_sub(1);
-}
-fn focus_hold_active() -> bool {
-    state().lock().unwrap().focus_loss_hold_count > 0
-}
-
 fn validate(args_nonce: &str, hwnd: &str) -> Result<(), String> {
     snapshot_window(args_nonce, hwnd).map(|_| ())
 }
 
 fn validate_nonce(args_nonce: &str) -> Result<(), String> {
     let runtime = state().lock().unwrap();
-    if runtime.nonce.as_deref() != Some(args_nonce) || runtime.cancelled_nonces.iter().any(|n| n == args_nonce) {
+    if runtime.nonce.as_deref() != Some(args_nonce)
+        || runtime.cancelled_nonces.iter().any(|n| n == args_nonce)
+    {
         return Err("Stale task gallery nonce".to_string());
     }
     Ok(())
@@ -240,10 +235,15 @@ fn snapshot_window_from_runtime(
     nonce: &str,
     hwnd: &str,
 ) -> Result<TaskGalleryAuthorizedWindow, String> {
-    if runtime.nonce.as_deref() != Some(nonce) || runtime.cancelled_nonces.iter().any(|n| n == nonce) {
+    if runtime.nonce.as_deref() != Some(nonce)
+        || runtime.cancelled_nonces.iter().any(|n| n == nonce)
+    {
         return Err("Stale task gallery nonce".to_string());
     }
-    runtime.windows_by_hwnd.get(hwnd).cloned()
+    runtime
+        .windows_by_hwnd
+        .get(hwnd)
+        .cloned()
         .ok_or_else(|| "Task gallery hwnd not allowed".to_string())
 }
 
@@ -282,13 +282,15 @@ fn hide_gallery_and_reset(app_handle: &AppHandle) {
         nonce
     };
     reset_state();
+    // The gallery's thumbnails show other apps' window contents: release them with the gallery.
+    crate::icon_store::preview::global().clear();
     if nonce.is_some() {
         let preview_state = app_handle.state::<Mutex<task_preview::TaskPreviewRuntimeState>>();
         if let Ok(request_id) = task_preview::next_task_preview_request_id(&preview_state) {
             let _ = task_preview::hide_task_window_preview(
                 app_handle.clone(),
                 preview_state,
-                request_id,
+                crate::ipc::wire::SafeU64(request_id),
             );
         }
         emit_closed_event(app_handle, nonce);
@@ -326,83 +328,143 @@ fn show_task_gallery_window(gallery: &WebviewWindow, activate: bool) -> Result<(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn show_task_gallery(
     window: WebviewWindow,
     app_handle: AppHandle,
     args: TaskGalleryShowArgs,
-) -> Result<Option<TaskGalleryLayout>, String> {
+) -> Result<Option<TaskGalleryLayout>, IpcError> {
     if window.label() != BOTTOM_BAR_LABEL {
         return Err("Unauthorized caller for command show_task_gallery".into());
     }
     // Pin the generation at receipt, not after waiting for native work.
     let expected_revision = state().lock().unwrap().revision;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lane = native_lane().lock().map_err(|_| "Gallery native lane poisoned")?;
+    (tauri::async_runtime::spawn_blocking(move || {
+        let _lane = native_lane()
+            .lock()
+            .map_err(|_| "Gallery native lane poisoned")?;
         let nonce = args.nonce.clone();
         let result = show_gallery(&app_handle, args, expected_revision);
         if result.is_err() && state().lock().unwrap().nonce.as_deref() == Some(nonce.as_str()) {
             hide_gallery_and_reset(&app_handle);
         }
         result
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?)
+    .map_err(IpcError::from)
 }
 
-fn show_gallery(app_handle: &AppHandle, args: TaskGalleryShowArgs, expected_revision: u64) -> Result<Option<TaskGalleryLayout>, String> {
+fn show_gallery(
+    app_handle: &AppHandle,
+    args: TaskGalleryShowArgs,
+    expected_revision: u64,
+) -> Result<Option<TaskGalleryLayout>, String> {
     let same_session = {
         let mut runtime = state().lock().unwrap();
         if take_cancelled_nonce(&mut runtime, &args.nonce)
-            || (args.refresh_existing && (runtime.nonce.as_deref() != Some(args.nonce.as_str()) || runtime.revision != expected_revision)) {
+            || (args.refresh_existing
+                && (runtime.nonce.as_deref() != Some(args.nonce.as_str())
+                    || runtime.revision != expected_revision))
+        {
             return Ok(None);
         }
         let same = runtime.nonce.as_deref() == Some(args.nonce.as_str());
-        if !same && runtime.nonce.is_some() { return Err("Another task gallery session is active".into()); }
+        if !same && runtime.nonce.is_some() {
+            return Err("Another task gallery session is active".into());
+        }
         same
     };
-    if args.nonce.is_empty() || !args.anchor_left.is_finite() || !args.anchor_width.is_finite() || args.anchor_width < 0.0 {
+    if args.nonce.is_empty()
+        || !args.anchor_left.is_finite()
+        || !args.anchor_width.is_finite()
+        || args.anchor_width < 0.0
+    {
         return Err("Invalid task gallery show arguments".into());
     }
-    let gallery = app_handle.get_webview_window(TASK_GALLERY_LABEL).ok_or("Task gallery window is unavailable")?;
-    let bottom_bar = app_handle.get_webview_window(BOTTOM_BAR_LABEL).ok_or("Bottom bar window is unavailable")?;
+    let gallery = app_handle
+        .get_webview_window(TASK_GALLERY_LABEL)
+        .ok_or("Task gallery window is unavailable")?;
+    let bottom_bar = app_handle
+        .get_webview_window(BOTTOM_BAR_LABEL)
+        .ok_or("Bottom bar window is unavailable")?;
     let scale_factor = bottom_bar.scale_factor().map_err(|e| e.to_string())?;
-    if !scale_factor.is_finite() || scale_factor <= 0.0 { return Err("Invalid gallery scale".into()); }
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return Err("Invalid gallery scale".into());
+    }
     let bottom_position = bottom_bar.outer_position().map_err(|e| e.to_string())?;
-    let monitor = bottom_bar.current_monitor().map_err(|e| e.to_string())?.ok_or("Gallery monitor unavailable")?;
+    let monitor = bottom_bar
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("Gallery monitor unavailable")?;
     let padding = (8.0 * scale_factor).round() as i32;
     let min_x = monitor.position().x + padding;
     let min_y = monitor.position().y + padding;
     let available_width = (monitor.size().width as f64 / scale_factor - 16.0).max(0.0);
     let available_height = ((bottom_position.y - padding - min_y) as f64 / scale_factor).max(0.0);
-    if available_width < 60.0 || available_height < 80.0 { return Err("Insufficient safe space for task gallery".into()); }
+    if available_width < 60.0 || available_height < 80.0 {
+        return Err("Insufficient safe space for task gallery".into());
+    }
     let layout = task_gallery_layout(args.windows.len(), available_width, available_height);
     let mut allowed_hwnds = BTreeMap::new();
     for row in &args.windows {
         #[cfg(target_os = "windows")]
         let identity = task_windows::task_window_identity(&row.hwnd)?;
-        if allowed_hwnds.insert(row.hwnd.clone(), TaskGalleryAuthorizedWindow {
-            row: row.clone(),
-            #[cfg(target_os = "windows")]
-            identity,
-        }).is_some() { return Err("Duplicate gallery HWND".into()); }
+        if allowed_hwnds
+            .insert(
+                row.hwnd.clone(),
+                TaskGalleryAuthorizedWindow {
+                    row: row.clone(),
+                    #[cfg(target_os = "windows")]
+                    identity,
+                },
+            )
+            .is_some()
+        {
+            return Err("Duplicate gallery HWND".into());
+        }
     }
     // Revoke stale work without dropping unchanged same-session destinations.
     // Changed layout/order/identity must retire overlays before host mutation.
     let (revision, old) = {
         let mut runtime = state().lock().unwrap();
-        if take_cancelled_nonce(&mut runtime, &args.nonce) { return Ok(None); }
-        let next_revision = runtime.revision.checked_add(1).filter(|n| *n <= thumbnails::MAX_SAFE_INTEGER).ok_or("Gallery revision exhausted")?;
-        let reusable: Vec<String> = if same_session && runtime.layout.as_ref() == Some(&layout)
-            && runtime.thumbnail_scale == Some(scale_factor) {
-            args.windows.iter().enumerate().filter_map(|(index, row)| {
-                if runtime.thumbnail_order.get(index) != Some(&row.hwnd) { return None; }
-                let previous = runtime.windows_by_hwnd.get(&row.hwnd)?;
-                let current = allowed_hwnds.get(&row.hwnd)?;
-                #[cfg(target_os = "windows")]
-                if previous.identity != current.identity { return None; }
-                if previous.row.is_minimized != current.row.is_minimized { return None; }
-                Some(row.hwnd.clone())
-            }).collect()
-        } else { Vec::new() };
-        let old = runtime.thumbnails.retain_visible(reusable.iter().map(String::as_str));
+        if take_cancelled_nonce(&mut runtime, &args.nonce) {
+            return Ok(None);
+        }
+        let next_revision = runtime
+            .revision
+            .checked_add(1)
+            .filter(|n| *n <= thumbnails::MAX_SAFE_INTEGER)
+            .ok_or("Gallery revision exhausted")?;
+        let reusable: Vec<String> = if same_session
+            && runtime.layout.as_ref() == Some(&layout)
+            && runtime.thumbnail_scale == Some(scale_factor)
+        {
+            args.windows
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| {
+                    if runtime.thumbnail_order.get(index) != Some(&row.hwnd) {
+                        return None;
+                    }
+                    let previous = runtime.windows_by_hwnd.get(&row.hwnd)?;
+                    let current = allowed_hwnds.get(&row.hwnd)?;
+                    #[cfg(target_os = "windows")]
+                    if previous.identity != current.identity {
+                        return None;
+                    }
+                    if previous.row.is_minimized != current.row.is_minimized {
+                        return None;
+                    }
+                    Some(row.hwnd.clone())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let old = runtime
+            .thumbnails
+            .retain_visible(reusable.iter().map(String::as_str));
         runtime.thumbnails.cancel();
         runtime.revision = next_revision;
         runtime.nonce = Some(args.nonce.clone());
@@ -410,33 +472,59 @@ fn show_gallery(app_handle: &AppHandle, args: TaskGalleryShowArgs, expected_revi
         runtime.layout = Some(layout.clone());
         runtime.thumbnail_scale = Some(scale_factor);
         runtime.thumbnail_order = args.windows.iter().map(|row| row.hwnd.clone()).collect();
-        if !same_session { runtime.latest_thumbnail_request_id = 0; }
+        if !same_session {
+            runtime.latest_thumbnail_request_id = 0;
+        }
         (runtime.revision, old)
     };
     drop(old);
     let width = (layout.panel_width * scale_factor).round() as u32;
     let height = (layout.panel_height * scale_factor).round() as u32;
     let max_x = monitor.position().x + monitor.size().width as i32 - padding - width as i32;
-    let anchor = bottom_position.x + ((args.anchor_left + args.anchor_width / 2.0) * scale_factor).round() as i32;
+    let anchor = bottom_position.x
+        + ((args.anchor_left + args.anchor_width / 2.0) * scale_factor).round() as i32;
     let x = (anchor - width as i32 / 2).clamp(min_x, max_x.max(min_x));
     let y = (bottom_position.y - padding - height as i32).max(min_y);
     let result = (|| {
         validate_nonce(&args.nonce)?;
-        gallery.set_size(PhysicalSize::new(width, height)).map_err(|e| e.to_string())?;
+        gallery
+            .set_size(PhysicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
         validate_nonce(&args.nonce)?;
-        gallery.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+        gallery
+            .set_position(PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())?;
         validate_nonce(&args.nonce)?;
-        if !same_session { show_task_gallery_window(&gallery, args.focus_gallery)?; }
+        if !same_session {
+            show_task_gallery_window(&gallery, args.focus_gallery)?;
+        }
         validate_nonce(&args.nonce)?;
-        if args.focus_gallery && !same_session { gallery.set_focus().map_err(|e| e.to_string())?; }
+        if args.focus_gallery && !same_session {
+            gallery.set_focus().map_err(|e| e.to_string())?;
+        }
         validate_nonce(&args.nonce)?;
-        app_handle.emit_to(TASK_GALLERY_LABEL, TASK_GALLERY_OPEN_EVENT, TaskGalleryOpenPayload {
-            nonce: args.nonce.clone(), group_key: args.group_key, label: args.label,
-            focus_gallery: args.focus_gallery, windows: args.windows, revision, layout: layout.clone(),
-        }).map_err(|e| e.to_string())
+        app_handle
+            .emit_to(
+                TASK_GALLERY_LABEL,
+                TASK_GALLERY_OPEN_EVENT,
+                TaskGalleryOpenPayload {
+                    nonce: args.nonce.clone(),
+                    group_key: args.group_key,
+                    label: args.label,
+                    focus_gallery: args.focus_gallery,
+                    windows: args.windows,
+                    revision,
+                    layout: layout.clone(),
+                },
+            )
+            .map_err(|e| e.to_string())
     })();
     if let Err(error) = result {
-        let cancelled = state().lock().unwrap().cancelled_nonces.contains(&args.nonce);
+        let cancelled = state()
+            .lock()
+            .unwrap()
+            .cancelled_nonces
+            .contains(&args.nonce);
         record_cancelled_nonce(&mut state().lock().unwrap(), args.nonce.clone());
         hide_task_gallery_window(&gallery);
         reset_state();
@@ -447,62 +535,102 @@ fn show_gallery(app_handle: &AppHandle, args: TaskGalleryShowArgs, expected_revi
 }
 
 #[tauri::command]
-pub async fn sync_task_gallery_thumbnails(window: WebviewWindow, args: SyncArgs) -> Result<SyncResponse, String> {
+#[specta::specta]
+pub async fn sync_task_gallery_thumbnails(
+    window: WebviewWindow,
+    args: SyncArgs,
+) -> Result<SyncResponse, IpcError> {
     if window.label() != TASK_GALLERY_LABEL {
         return Err("Unauthorized caller for command sync_task_gallery_thumbnails".into());
     }
     {
         let mut runtime = state().lock().unwrap();
-        thumbnails::admit_request(runtime.nonce.as_deref(), runtime.revision, runtime.latest_thumbnail_request_id, &args)?;
-        if runtime.cancelled_nonces.contains(&args.nonce) { return Err("Cancelled gallery session".into()); }
-        let layout = runtime.layout.as_ref().ok_or("Gallery layout unavailable")?;
+        thumbnails::admit_request(
+            runtime.nonce.as_deref(),
+            runtime.revision,
+            runtime.latest_thumbnail_request_id,
+            &args,
+        )?;
+        if runtime.cancelled_nonces.contains(&args.nonce) {
+            return Err("Cancelled gallery session".into());
+        }
+        let layout = runtime
+            .layout
+            .as_ref()
+            .ok_or("Gallery layout unavailable")?;
         thumbnails::validate_frames(&args, layout, layout.panel_width, layout.panel_height)?;
-        for frame in &args.frames { snapshot_window_from_runtime(&runtime, &args.nonce, &frame.hwnd)?; }
+        for frame in &args.frames {
+            snapshot_window_from_runtime(&runtime, &args.nonce, &frame.hwnd)?;
+        }
         runtime.latest_thumbnail_request_id = args.request_id;
         runtime.thumbnails.advance(thumbnail_generation(&args));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let result = sync_thumbnails(&window, &args);
         if result.is_err() {
-            let _lane = native_lane().lock().map_err(|_| "Gallery native lane poisoned")?;
+            let _lane = native_lane()
+                .lock()
+                .map_err(|_| "Gallery native lane poisoned")?;
             let old = {
                 let mut runtime = state().lock().unwrap();
-                runtime.thumbnails.take_if_current(&thumbnail_generation(&args)).unwrap_or_default()
+                runtime
+                    .thumbnails
+                    .take_if_current(&thumbnail_generation(&args))
+                    .unwrap_or_default()
             };
             drop(old);
         }
         result
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?)
+    .map_err(IpcError::from)
 }
 
 fn thumbnail_work_is_current(args: &SyncArgs) -> Result<(), String> {
     let runtime = state().lock().unwrap();
-    if runtime.nonce.as_deref() != Some(args.nonce.as_str()) || runtime.revision != args.revision
-        || runtime.latest_thumbnail_request_id != args.request_id || runtime.cancelled_nonces.contains(&args.nonce)
-        || !runtime.thumbnails.is_current(&thumbnail_generation(args)) {
+    if runtime.nonce.as_deref() != Some(args.nonce.as_str())
+        || runtime.revision != args.revision
+        || runtime.latest_thumbnail_request_id != args.request_id
+        || runtime.cancelled_nonces.contains(&args.nonce)
+        || !runtime.thumbnails.is_current(&thumbnail_generation(args))
+    {
         return Err("Stale task gallery thumbnail work".into());
     }
     Ok(())
 }
 
 fn sync_thumbnails(window: &WebviewWindow, args: &SyncArgs) -> Result<SyncResponse, String> {
-    let _lane = native_lane().lock().map_err(|_| "Gallery native lane poisoned")?;
+    let _lane = native_lane()
+        .lock()
+        .map_err(|_| "Gallery native lane poisoned")?;
     thumbnail_work_is_current(&args)?;
     let layout = {
         let runtime = state().lock().unwrap();
-        for frame in &args.frames { snapshot_window_from_runtime(&runtime, &args.nonce, &frame.hwnd)?; }
+        for frame in &args.frames {
+            snapshot_window_from_runtime(&runtime, &args.nonce, &frame.hwnd)?;
+        }
         runtime.layout.clone().ok_or("Gallery layout unavailable")?
     };
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    if !scale.is_finite() || scale <= 0.0 { return Err("Invalid gallery scale".into()); }
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("Invalid gallery scale".into());
+    }
     let client = window.inner_size().map_err(|e| e.to_string())?;
-    thumbnails::validate_frames(&args, &layout, client.width as f64 / scale, client.height as f64 / scale)?;
+    thumbnails::validate_frames(
+        &args,
+        &layout,
+        client.width as f64 / scale,
+        client.height as f64 / scale,
+    )?;
     if !args.frames.is_empty() && !window.is_visible().map_err(|e| e.to_string())? {
         return Err("Gallery is hidden".into());
     }
     let mut old = {
         let mut runtime = state().lock().unwrap();
-        runtime.thumbnails.take_if_current(&thumbnail_generation(args))
+        runtime
+            .thumbnails
+            .take_if_current(&thumbnail_generation(args))
             .ok_or("Stale task gallery thumbnail work")?
     };
     // Drop omitted overlays before processing replacements. Native lane prevents
@@ -529,226 +657,283 @@ fn sync_thumbnails(window: &WebviewWindow, args: &SyncArgs) -> Result<SyncRespon
                     return Ok(existing);
                 }
             }
-            let live = LiveThumbnail::register(window, &frame.hwnd)
-                .and_then(|live| {
-                    thumbnail_work_is_current(&args)?;
-                    snapshot_window(&args.nonce, &frame.hwnd)?;
-                    live.update(frame.bounds, scale)?;
-                    snapshot_window(&args.nonce, &frame.hwnd)?;
-                    Ok(live)
-                });
+            let live = LiveThumbnail::register(window, &frame.hwnd).and_then(|live| {
+                thumbnail_work_is_current(&args)?;
+                snapshot_window(&args.nonce, &frame.hwnd)?;
+                live.update(frame.bounds, scale)?;
+                snapshot_window(&args.nonce, &frame.hwnd)?;
+                Ok(live)
+            });
             snapshot_window(&args.nonce, &frame.hwnd)?;
             thumbnail_work_is_current(&args)?;
             let captured = task_windows::capture_task_window_preview(frame.hwnd.clone());
             thumbnail_work_is_current(&args)?;
             snapshot_window(&args.nonce, &frame.hwnd)?;
             match live {
-                Ok(live) => Ok(Resource { live: Some(live), result: Thumbnail {
-                    hwnd: frame.hwnd.clone(), source: "live",
-                    image_data_url: captured.ok().map(|image| image.image_data_url), error: None,
-                }}),
-                Err(_) => captured.map(|image| Resource { live: None, result: Thumbnail {
-                    hwnd: frame.hwnd.clone(), source: "captured", image_data_url: Some(image.image_data_url), error: None,
-                }}),
+                Ok(live) => Ok(Resource {
+                    live: Some(live),
+                    result: Thumbnail {
+                        hwnd: frame.hwnd.clone(),
+                        source: "live",
+                        image_url: captured.ok().map(|image| image.image_url),
+                        error: None,
+                    },
+                }),
+                Err(_) => captured.map(|image| Resource {
+                    live: None,
+                    result: Thumbnail {
+                        hwnd: frame.hwnd.clone(),
+                        source: "captured",
+                        image_url: Some(image.image_url),
+                        error: None,
+                    },
+                }),
             }
         })();
         match work {
-            Ok(resource) => { results.push(resource.result.clone()); drop(staged.replace(frame.hwnd.clone(), resource)); }
+            Ok(resource) => {
+                results.push(resource.result.clone());
+                drop(staged.replace(frame.hwnd.clone(), resource));
+            }
             Err(error) => {
                 drop(resource);
                 // Do not cache identity failures or transient unavailable sources.
-                results.push(Thumbnail { hwnd: frame.hwnd.clone(), source: "unavailable", image_data_url: None, error: Some(error) });
+                results.push(Thumbnail {
+                    hwnd: frame.hwnd.clone(),
+                    source: "unavailable",
+                    image_url: None,
+                    error: Some(error),
+                });
             }
         }
     }
     let completion = {
         let mut runtime = state().lock().unwrap();
-        runtime.thumbnails.finish(&thumbnail_generation(args), staged)
+        runtime
+            .thumbnails
+            .finish(&thumbnail_generation(args), staged)
     };
     let accepted = completion.accepted;
     drop(completion.retired);
-    if !accepted { return Err("Stale task gallery thumbnail work".into()); }
-    Ok(SyncResponse { nonce: args.nonce.clone(), revision: args.revision, request_id: args.request_id, thumbnails: results })
+    if !accepted {
+        return Err("Stale task gallery thumbnail work".into());
+    }
+    Ok(SyncResponse {
+        nonce: args.nonce.clone(),
+        revision: args.revision,
+        request_id: args.request_id,
+        thumbnails: results,
+    })
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn hide_task_gallery(
     window: Window,
     app_handle: AppHandle,
     nonce: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != BOTTOM_BAR_LABEL && window.label() != TASK_GALLERY_LABEL {
-        return Err("Unauthorized caller for command hide_task_gallery".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command hide_task_gallery",
+        ));
     }
+    (hide_gallery_for_nonce(app_handle, nonce).await).map_err(IpcError::from)
+}
+
+/// Async hide path shared by the command, focus loss and the context-menu
+/// dismissal. The native lane and the window calls under it block, so this
+/// never runs on the UI thread.
+async fn hide_gallery_for_nonce(
+    app_handle: AppHandle,
+    nonce: Option<String>,
+) -> Result<(), String> {
     let target_nonce = {
         let mut runtime = state().lock().unwrap();
         let target = nonce.or_else(|| runtime.nonce.clone());
         if let Some(ref nonce) = target {
             record_cancelled_nonce(&mut runtime, nonce.clone());
-            if runtime.nonce.as_deref() == Some(nonce.as_str()) { runtime.thumbnails.cancel(); }
+            if runtime.nonce.as_deref() == Some(nonce.as_str()) {
+                runtime.thumbnails.cancel();
+            }
         }
         target
     };
-    let _lane = native_lane().lock().map_err(|_| "Gallery native lane poisoned")?;
-    let current_nonce = state().lock().unwrap().nonce.clone();
-    if current_nonce.is_some() && current_nonce != target_nonce { return Ok(()); }
-    hide_gallery_and_reset(&app_handle);
-    Ok(())
+    run_blocking("hide_task_gallery", move || {
+        let _lane = native_lane()
+            .lock()
+            .map_err(|_| "Gallery native lane poisoned".to_string())?;
+        let current_nonce = state().lock().unwrap().nonce.clone();
+        if current_nonce.is_some() && current_nonce != target_nonce {
+            return Ok(());
+        }
+        hide_gallery_and_reset(&app_handle);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn hide_task_gallery_on_focus_loss(
     window: Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != TASK_GALLERY_LABEL {
-        return Err("Unauthorized caller for command hide_task_gallery_on_focus_loss".to_string());
-    }
-    if focus_hold_active() {
-        return Ok(());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command hide_task_gallery_on_focus_loss",
+        ));
     }
     // Native event callback executes on UI thread; never wait for the native
     // worker lane there. Pin this session so delayed focus loss cannot hide next.
     let nonce = state().lock().unwrap().nonce.clone();
     if nonce.is_some() {
         tauri::async_runtime::spawn(async move {
-            let _ = hide_task_gallery(window, app_handle, nonce).await;
+            let _ = hide_gallery_for_nonce(app_handle, nonce).await;
         });
     }
     Ok(())
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn activate_task_gallery_window(
     window: WebviewWindow,
     app_handle: AppHandle,
     args: TaskGalleryActivateArgs,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != TASK_GALLERY_LABEL {
-        return Err("Unauthorized caller for command activate_task_gallery_window".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command activate_task_gallery_window",
+        ));
     }
     validate(&args.nonce, &args.hwnd)?;
-    let result = task_windows::activate_task_window(args.hwnd, args.minimize_if_active);
-    let _lane = native_lane().lock().map_err(|_| "Gallery native lane poisoned")?;
-    if validate_nonce(&args.nonce).is_ok() { hide_gallery_and_reset(&app_handle); }
-    result
+    // Same latest-wins activation lane as the bottom bar's activate command.
+    let result =
+        task_windows::activate_task_window_latest(args.hwnd, args.minimize_if_active).await;
+    run_blocking("activate_task_gallery_window", move || {
+        let _lane = native_lane()
+            .lock()
+            .map_err(|_| "Gallery native lane poisoned".to_string())?;
+        if validate_nonce(&args.nonce).is_ok() {
+            hide_gallery_and_reset(&app_handle);
+        }
+        Ok(())
+    })
+    .await?;
+    (result).map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub async fn show_task_gallery_window_context_menu(
+#[specta::specta]
+pub async fn show_task_gallery_window_preview(
     window: WebviewWindow,
     app_handle: AppHandle,
-    args: TaskGalleryContextMenuArgs,
-) -> Result<(), String> {
-    if window.label() != TASK_GALLERY_LABEL {
-        return Err(
-            "Unauthorized caller for command show_task_gallery_window_context_menu".to_string(),
-        );
-    }
-    let authorized = snapshot_window(&args.nonce, &args.hwnd)?;
-    begin_focus_hold();
-    let result = taskbar_menu::show_task_window_context_menu_for_owner(
-        &app_handle,
-        TASK_GALLERY_LABEL,
-        taskbar_menu::ShowTaskWindowContextMenuRequest {
-            hwnd: authorized.row.hwnd,
-            process_id: Some(authorized.identity.process_id),
-            is_minimized: authorized.row.is_minimized,
-            x: args.x,
-            y: args.y,
-        },
-    );
-    end_focus_hold();
-    let gallery_focused = app_handle
-        .get_webview_window(TASK_GALLERY_LABEL)
-        .and_then(|gallery| gallery.is_focused().ok())
-        .unwrap_or(false);
-    if !gallery_focused {
-        let _lane = native_lane().lock().map_err(|_| "Gallery native lane poisoned")?;
-        if validate_nonce(&args.nonce).is_ok() { hide_gallery_and_reset(&app_handle); }
-    }
-    result
-}
-
-#[tauri::command]
-pub fn show_task_gallery_window_preview(
-    window: WebviewWindow,
-    app_handle: AppHandle,
-    state: tauri::State<'_, Mutex<task_preview::TaskPreviewRuntimeState>>,
     args: TaskGalleryPreviewArgs,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != TASK_GALLERY_LABEL {
-        return Err("Unauthorized caller for command show_task_gallery_window_preview".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command show_task_gallery_window_preview",
+        ));
     }
-    validate(&args.nonce, &args.hwnd)?;
+    let (check_nonce, check_hwnd) = (args.nonce.clone(), args.hwnd.clone());
+    run_blocking("show_task_gallery_window_preview", move || {
+        validate(&check_nonce, &check_hwnd)
+    })
+    .await?;
     let gallery = app_handle
         .get_webview_window(TASK_GALLERY_LABEL)
         .ok_or_else(|| "Task gallery window is unavailable".to_string())?;
-    task_preview::show_task_window_preview_with_host(
-        &app_handle,
-        &gallery,
-        state,
+    // The capture fallback runs on the blocking pool and every window mutation on
+    // the UI thread (see task_preview); requestId ordering drops stale shows.
+    (task_preview::show_task_window_preview_with_host(
+        app_handle,
+        gallery,
         task_preview::ShowTaskPreviewRequest {
             request_id: args.request_id,
             hwnd: args.hwnd,
             title: args.title,
             process_name: args.process_name,
-            icon_data_url: args.icon_data_url,
+            icon_url: args.icon_url,
             is_minimized: args.is_minimized,
             anchor_left: args.anchor_left,
             anchor_width: args.anchor_width,
             gallery_nonce: Some(args.nonce),
         },
     )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn close_task_gallery_window(
+#[specta::specta]
+pub async fn close_task_gallery_window(
     window: WebviewWindow,
     args: TaskGalleryCloseWindowArgs,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != TASK_GALLERY_LABEL {
-        return Err("Unauthorized caller for command close_task_gallery_window".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command close_task_gallery_window",
+        ));
     }
-    request_gallery_close_with(
-        window.label(),
-        || snapshot_window(&args.nonce, &args.hwnd),
-        |authorized| task_windows::request_close_task_window_with_identity(authorized.row.hwnd, authorized.identity),
-    )
+    let label = window.label().to_owned();
+    (run_blocking("close_task_gallery_window", move || {
+        request_gallery_close_with(
+            &label,
+            || snapshot_window(&args.nonce, &args.hwnd),
+            |authorized| {
+                task_windows::request_close_task_window_with_identity(
+                    authorized.row.hwnd,
+                    authorized.identity,
+                )
+            },
+        )
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn close_task_gallery_previewed_window(
     window: WebviewWindow,
     args: TaskGalleryClosePreviewedWindowArgs,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != crate::shell_windows::TASK_PREVIEW_LABEL {
-        return Err(
-            "Unauthorized caller for command close_task_gallery_previewed_window".to_string(),
-        );
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command close_task_gallery_previewed_window",
+        ));
     }
     let authorized = snapshot_window(&args.nonce, &args.hwnd)?;
     // Close is request-only: the window may survive (for example a save prompt), so
     // the row and thumbnail stay registered. The next gallery refresh drops rows and
     // thumbnails of windows that actually closed (`retain_visible`).
-    task_windows::close_task_window_with_identity(authorized.row.hwnd, authorized.identity)
+    (run_blocking("close_task_gallery_previewed_window", move || {
+        task_windows::close_task_window_with_identity(authorized.row.hwnd, authorized.identity)
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn hide_task_gallery_window_preview(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: tauri::State<'_, Mutex<task_preview::TaskPreviewRuntimeState>>,
     nonce: String,
     hwnd: String,
-    request_id: u64,
-) -> Result<(), String> {
+    request_id: crate::ipc::wire::SafeU64,
+) -> Result<(), IpcError> {
+    let request_id = request_id.0;
     if window.label() != TASK_GALLERY_LABEL {
-        return Err("Unauthorized caller for command hide_task_gallery_window_preview".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command hide_task_gallery_window_preview",
+        ));
     }
     let _ = hwnd;
     validate_nonce(&nonce)?;
-    task_preview::hide_task_window_preview(app_handle, state, request_id)
+    task_preview::hide_task_window_preview(app_handle, state, crate::ipc::wire::SafeU64(request_id))
 }
 
 #[cfg(test)]
@@ -758,15 +943,20 @@ mod tests {
 
     fn close_fixture() -> TaskGalleryRuntimeState {
         let row = TaskGalleryWindowRow {
-            hwnd: "101".into(), title: "Fixture".into(), process_id: Some(42),
-            process_name: "Fixture".into(), icon_data_url: String::new(),
-            is_active: false, is_minimized: false,
+            hwnd: "101".into(),
+            title: "Fixture".into(),
+            process_id: Some(42),
+            process_name: "Fixture".into(),
+            icon_url: String::new(),
+            is_active: false,
+            is_minimized: false,
         };
         let authorized = TaskGalleryAuthorizedWindow {
             row,
             #[cfg(target_os = "windows")]
             identity: task_windows::TaskWindowIdentity {
-                process_id: 42, creation_time: 99,
+                process_id: 42,
+                creation_time: 99,
                 canonical_image_path: std::path::PathBuf::from(r"C:\fixture.exe"),
             },
         };
@@ -779,10 +969,16 @@ mod tests {
 
     #[test]
     fn gallery_close_wrong_caller_never_snapshots_or_dispatches() {
-        for caller in ["", BOTTOM_BAR_LABEL, crate::shell_windows::TASK_PREVIEW_LABEL] {
-            let result = request_gallery_close_with(caller,
+        for caller in [
+            "",
+            BOTTOM_BAR_LABEL,
+            crate::shell_windows::TASK_PREVIEW_LABEL,
+        ] {
+            let result = request_gallery_close_with(
+                caller,
                 || panic!("unauthorized caller inspected target"),
-                |_| panic!("unauthorized caller dispatched close"));
+                |_| panic!("unauthorized caller dispatched close"),
+            );
             assert!(result.unwrap_err().contains("Unauthorized caller"));
         }
     }
@@ -790,16 +986,25 @@ mod tests {
     #[test]
     fn gallery_close_stale_missing_nonce_or_membership_never_dispatches() {
         let mut runtime = close_fixture();
-        for (nonce, hwnd) in [("old-session", "101"), ("", "101"), ("fixture-session", "999")] {
-            let result = request_gallery_close_with(TASK_GALLERY_LABEL,
+        for (nonce, hwnd) in [
+            ("old-session", "101"),
+            ("", "101"),
+            ("fixture-session", "999"),
+        ] {
+            let result = request_gallery_close_with(
+                TASK_GALLERY_LABEL,
                 || snapshot_window_from_runtime(&runtime, nonce, hwnd),
-                |_| panic!("invalid session target dispatched"));
+                |_| panic!("invalid session target dispatched"),
+            );
             assert!(result.is_err());
         }
         runtime.nonce = None;
-        assert!(request_gallery_close_with(TASK_GALLERY_LABEL,
+        assert!(request_gallery_close_with(
+            TASK_GALLERY_LABEL,
             || snapshot_window_from_runtime(&runtime, "fixture-session", "101"),
-            |_| panic!("hidden session dispatched")).is_err());
+            |_| panic!("hidden session dispatched")
+        )
+        .is_err());
     }
 
     #[test]
@@ -808,7 +1013,8 @@ mod tests {
         let calls = Cell::new(0);
         for outcome in [Ok(()), Err("dispatch access denied".to_string()), Ok(())] {
             let expected = outcome.clone();
-            let result = request_gallery_close_with(TASK_GALLERY_LABEL,
+            let result = request_gallery_close_with(
+                TASK_GALLERY_LABEL,
                 || snapshot_window_from_runtime(&runtime, "fixture-session", "101"),
                 |authorized| {
                     assert_eq!(authorized.row.hwnd, "101");
@@ -816,7 +1022,8 @@ mod tests {
                     assert_eq!(authorized.identity.process_id, 42);
                     calls.set(calls.get() + 1);
                     outcome
-                });
+                },
+            );
             assert_eq!(result, expected);
             assert_eq!(runtime.nonce.as_deref(), Some("fixture-session"));
             assert_eq!(runtime.windows_by_hwnd.len(), 1);

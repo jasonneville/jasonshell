@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { EVENTS } from '../ipc/events.js';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export interface ShowCommandPanelRequest {
@@ -9,7 +10,7 @@ export interface ShowCommandPanelRequest {
   commandId?: string;
 }
 
-export const COMMAND_PANEL_CLOSED_EVENT = 'command-panel:closed';
+export const COMMAND_PANEL_CLOSED_EVENT = EVENTS.commandPanelClosed;
 
 export function showCommandPanel(request: ShowCommandPanelRequest): Promise<void> {
   return invoke(IPC_COMMANDS.showCommandPanel, { request });

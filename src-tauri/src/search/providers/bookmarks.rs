@@ -164,10 +164,11 @@ impl BookmarkCache {
 
     /// The last completed index, without any I/O.
     pub(crate) fn last_known(&self, local_app_data: &Path) -> Option<BookmarkSnapshot> {
-        self.published_index(local_app_data).map(|merged| BookmarkSnapshot {
-            entries: merged.iter().map(|item| item.entry.clone()).collect(),
-            cache: SearchProviderCacheState::Hit,
-        })
+        self.published_index(local_app_data)
+            .map(|merged| BookmarkSnapshot {
+                entries: merged.iter().map(|item| item.entry.clone()).collect(),
+                cache: SearchProviderCacheState::Hit,
+            })
     }
 
     fn published_index(&self, local_app_data: &Path) -> Option<SharedIndex> {
@@ -233,9 +234,11 @@ impl BookmarkCache {
     ) -> (SharedIndex, SearchProviderCacheState) {
         let mut roots = lock(&self.roots);
         let state = roots.entry(local_app_data.to_path_buf()).or_default();
-        let candidates = match state.discovered.take().filter(|(at, _)| {
-            now.saturating_duration_since(*at) < BOOKMARK_DISCOVERY_INTERVAL
-        }) {
+        let candidates = match state
+            .discovered
+            .take()
+            .filter(|(at, _)| now.saturating_duration_since(*at) < BOOKMARK_DISCOVERY_INTERVAL)
+        {
             Some(discovered) => discovered,
             None => {
                 self.discovery_scans.fetch_add(1, Ordering::SeqCst);
@@ -345,8 +348,8 @@ pub(crate) fn bookmark_file_candidates(local_app_data: &Path) -> Vec<PathBuf> {
         files
     });
     // Neither browser may use up the other's half of the cap.
-    let chrome_share = (MAX_BOOKMARK_PROFILES - edge.len().min(MAX_BOOKMARK_PROFILES / 2))
-        .min(chrome.len());
+    let chrome_share =
+        (MAX_BOOKMARK_PROFILES - edge.len().min(MAX_BOOKMARK_PROFILES / 2)).min(chrome.len());
     let mut files = chrome
         .into_iter()
         .take(chrome_share)
@@ -573,6 +576,6 @@ fn bookmark_result(tier: BookmarkMatch, entry: &BookmarkEntry) -> SearchResult {
         record_key: key,
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: None,
+        icon_url: None,
     }
 }

@@ -9,3 +9,24 @@ export function readRepoFile(relativeFromRepoRoot) {
     throw new Error(`Required source file is missing or unreadable: ${relativeFromRepoRoot} (${error.code ?? error.message})`, { cause: error });
   }
 }
+
+/**
+ * Whitespace/format-insensitive view of Rust source for text-contract tests, so rustfmt line wrapping
+ * and trailing commas do not change what a pattern matches. Collapses whitespace, drops padding inside
+ * parentheses/brackets, drops trailing commas before a closing delimiter, and joins `.method` chains.
+ */
+export function normalizeRust(source) {
+  return source
+    .replace(/\s+/g, ' ')
+    .replace(/,\s?([)\]])/g, '$1')
+    .replace(/,(\s?\})/g, '$1')
+    .replace(/([(\[])\s/g, '$1')
+    .replace(/\s([)\]])/g, '$1')
+    .replace(/\s\.(?=[A-Za-z_])/g, '.')
+    .trim();
+}
+
+/** Like readRepoFile but with LF line endings (autocrlf-safe for brace/regex block parsers). */
+export function readRepoFileLf(relativeFromRepoRoot) {
+  return readRepoFile(relativeFromRepoRoot).replace(/\r\n/g, '\n');
+}

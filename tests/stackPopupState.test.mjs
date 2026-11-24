@@ -635,28 +635,28 @@ test('updates row icons in place without changing progressive row ordering', () 
   state = applyStackEntries(state, documents, [
     {
       ...stackEntry('alpha.txt'),
-      iconDataUrl: null
+      iconUrl: null
     },
     {
       ...stackEntry('bravo.txt'),
-      iconDataUrl: null
+      iconUrl: null
     }
   ]);
 
   const updated = applyStackEntryIconUpdates(state, documents, [
     {
       path: 'C:\\Users\\me\\Documents\\bravo.txt',
-      iconDataUrl: 'data:image/png;base64,icon-bravo'
+      iconUrl: 'data:image/png;base64,icon-bravo'
     },
     {
       path: 'C:\\Users\\me\\Documents\\alpha.txt',
-      iconDataUrl: 'data:image/png;base64,icon-alpha'
+      iconUrl: 'data:image/png;base64,icon-alpha'
     }
   ]);
 
   assert.deepEqual(updated.entries.map((entry) => entry.name), ['alpha.txt', 'bravo.txt']);
-  assert.equal(updated.entries[0].iconDataUrl, 'data:image/png;base64,icon-alpha');
-  assert.equal(updated.entries[1].iconDataUrl, 'data:image/png;base64,icon-bravo');
+  assert.equal(updated.entries[0].iconUrl, 'data:image/png;base64,icon-alpha');
+  assert.equal(updated.entries[1].iconUrl, 'data:image/png;base64,icon-bravo');
 });
 
 test('preserves hydrated row icons when same-folder listing refresh omits icon data', () => {
@@ -664,11 +664,11 @@ test('preserves hydrated row icons when same-folder listing refresh omits icon d
   state = applyStackEntries(state, documents, [
     {
       ...stackEntry('alpha.txt'),
-      iconDataUrl: 'data:image/png;base64,icon-alpha'
+      iconUrl: 'data:image/png;base64,icon-alpha'
     },
     {
       ...stackEntry('bravo.txt'),
-      iconDataUrl: 'data:image/png;base64,icon-bravo'
+      iconUrl: 'data:image/png;base64,icon-bravo'
     }
   ]);
 
@@ -677,21 +677,21 @@ test('preserves hydrated row icons when same-folder listing refresh omits icon d
     entries: [
       {
         ...stackEntry('alpha.txt'),
-        iconDataUrl: null
+        iconUrl: null
       },
       {
         ...stackEntry('charlie.txt'),
-        iconDataUrl: null
+        iconUrl: null
       }
     ],
     total: 2,
     warnings: []
   });
 
-  assert.equal(state.entries[0].iconDataUrl, 'data:image/png;base64,icon-alpha');
+  assert.equal(state.entries[0].iconUrl, 'data:image/png;base64,icon-alpha');
   assert.equal(state.entries[0].path, 'C:\\Users\\me\\Documents\\alpha.txt');
   assert.equal(state.entries[1].name, 'charlie.txt');
-  assert.equal(state.entries[1].iconDataUrl, null);
+  assert.equal(state.entries[1].iconUrl, null);
 });
 
 test('same-folder refresh keeps previous icon only when incoming icon is nullish and explicit icon wins', () => {
@@ -699,7 +699,7 @@ test('same-folder refresh keeps previous icon only when incoming icon is nullish
   state = applyStackEntries(state, documents, [
     {
       ...stackEntry('alpha.txt'),
-      iconDataUrl: 'data:image/png;base64,icon-alpha'
+      iconUrl: 'data:image/png;base64,icon-alpha'
     }
   ]);
 
@@ -708,19 +708,19 @@ test('same-folder refresh keeps previous icon only when incoming icon is nullish
     entries: [
       {
         ...stackEntry('alpha.txt'),
-        iconDataUrl: undefined
+        iconUrl: undefined
       },
       {
         ...stackEntry('bravo.txt'),
-        iconDataUrl: 'data:image/png;base64,icon-bravo'
+        iconUrl: 'data:image/png;base64,icon-bravo'
       }
     ],
     total: 2,
     warnings: []
   });
 
-  assert.equal(state.entries[0].iconDataUrl, 'data:image/png;base64,icon-alpha');
-  assert.equal(state.entries[1].iconDataUrl, 'data:image/png;base64,icon-bravo');
+  assert.equal(state.entries[0].iconUrl, 'data:image/png;base64,icon-alpha');
+  assert.equal(state.entries[1].iconUrl, 'data:image/png;base64,icon-bravo');
 });
 
 test('reports icon hydration progress distinctly from metadata listing completion', () => {

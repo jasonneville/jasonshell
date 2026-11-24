@@ -2,7 +2,6 @@
 //! Oplock refusal is observable evidence, never replaced with metadata polling.
 use super::contract::ProtocolErrorCode;
 use super::{failure, io_failure, Result};
-use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
 use std::{
     ffi::c_void,
     fs::File,
@@ -14,6 +13,7 @@ use std::{
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
 
 type Handle = *mut c_void;
 pub(crate) const READ: u32 = 0x8000_0000;

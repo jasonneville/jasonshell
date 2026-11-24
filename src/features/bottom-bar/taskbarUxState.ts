@@ -10,7 +10,7 @@ export type TaskGalleryItem = {
   title: string;
   processName: string;
   processId?: number | null;
-  iconDataUrl: string;
+  iconUrl: string;
   isActive: boolean;
   isMinimized: boolean;
   activityState?: 'idle' | 'busy';

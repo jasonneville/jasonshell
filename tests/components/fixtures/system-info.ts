@@ -43,7 +43,7 @@ export function metricStripSnapshot() {
     totalFreeBytes: sample(16 * 1024 ** 3, 'bytes', 'Fixture mapped free'),
     callerAvailableBytes: sample(null, 'bytes', 'Fixture mapped quota unavailable'),
   });
-  wire.live.network.push({
+  (wire.live.network as unknown[]).push({
     id: 'interface-1', name: 'Fixture Ethernet with a deliberately long adapter name', kind: 'physical',
     ipv4: ['198.51.100.24', '198.51.100.25'], ipv6: ['2001:db8:1234:5678:90ab:cdef:1234:5678'],
     gateways: ['198.51.100.1'], dnsServers: ['198.51.100.53', '2001:db8::53'],

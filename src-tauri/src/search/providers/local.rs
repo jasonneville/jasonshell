@@ -2,7 +2,7 @@ use crate::search::contracts::{
     SearchProviderCacheState, SearchProviderHealth, SearchProviderHealthState, SearchProviderId,
     SearchProviderTiming, SearchQueryContext, SearchResult, SearchResultAction, SearchResultKind,
 };
-use crate::search::icons::icon_data_url_for_path;
+use crate::search::icons::icon_url_for_path;
 use crate::search::matcher::{best_match, query_tokens as match_query_tokens};
 #[cfg(test)]
 use crate::search::test_observer::{record, SearchOperation};
@@ -142,19 +142,22 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
     }
 
     rows.push(LocalRow {
-        id: "command:open-control-plane".to_string(),
-        title: "Control Plane".to_string(),
-        subtitle: "Open JasonShell Control Plane".to_string(),
+        id: "command:open-settings".to_string(),
+        title: "JasonShell Settings".to_string(),
+        subtitle: "Open JasonShell settings".to_string(),
         path: None,
         kind: SearchResultKind::Command,
         provider_id: SearchProviderId::Commands,
         action: SearchResultAction::RunCommand {
-            command_id: "command:open-control-plane".to_string(),
+            command_id: "command:open-settings".to_string(),
         },
         aliases: vec![
             "control plane".to_string(),
             "jasonshell control".to_string(),
             "dashboard".to_string(),
+            "settings".to_string(),
+            "jasonshell settings".to_string(),
+            "preferences".to_string(),
         ],
         priority: 1_250,
     });
@@ -219,7 +222,7 @@ fn rank_local_rows(rows: &[LocalRow], query: &str, limit: usize) -> Vec<SearchRe
 
 fn local_result(row: &LocalRow, score: i32, reason: &'static str) -> SearchResult {
     let path_text = row.path.as_ref().map(|path| path.display().to_string());
-    let icon_data_url = row.path.as_deref().and_then(icon_data_url_for_path);
+    let icon_url = row.path.as_deref().and_then(icon_url_for_path);
     SearchResult {
         id: row.id.clone(),
         provider_id: row.provider_id,
@@ -250,7 +253,7 @@ fn local_result(row: &LocalRow, score: i32, reason: &'static str) -> SearchResul
             .unwrap_or_else(|| row.id.clone()),
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url,
+        icon_url,
     }
 }
 
@@ -356,14 +359,14 @@ mod tests {
     #[test]
     fn bounded_command_rows_match_without_filesystem_scan() {
         let rows = vec![LocalRow {
-            id: "command:open-control-plane".to_string(),
-            title: "Control Plane".to_string(),
-            subtitle: "Open JasonShell Control Plane".to_string(),
+            id: "command:open-settings".to_string(),
+            title: "JasonShell Settings".to_string(),
+            subtitle: "Open JasonShell settings".to_string(),
             path: None,
             kind: SearchResultKind::Command,
             provider_id: SearchProviderId::Commands,
             action: SearchResultAction::RunCommand {
-                command_id: "command:open-control-plane".to_string(),
+                command_id: "command:open-settings".to_string(),
             },
             aliases: vec!["control plane".to_string()],
             priority: 1_250,

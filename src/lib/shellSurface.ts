@@ -7,7 +7,6 @@ export type ShellSurface =
   | 'stack-popup'
   | 'process-manager'
   | 'quick-launch-panel'
-  | 'control-plane'
   | 'settings-panel'
   | 'tray-panel'
   | 'terminal-panel'
@@ -61,10 +60,6 @@ export const shellSurfaceMetadata: Record<ShellSurface, SurfaceMeta> = {
   'quick-launch-panel': {
     subtitle: 'Explorer pin launcher list',
     title: 'JasonShell Quick Launch'
-  },
-  'control-plane': {
-    subtitle: 'Settings and developer dashboard',
-    title: 'JasonShell Control Plane'
   },
   'settings-panel': {
     subtitle: 'Quick shell preferences',
@@ -126,7 +121,6 @@ export function resolveSurfaceFromLabel(label: string | undefined): ShellSurface
     || label === 'stack-popup'
     || label === 'process-manager'
     || label === 'quick-launch-panel'
-    || label === 'control-plane'
     || label === 'settings-panel'
     || label === 'tray-panel'
     || label === 'terminal-panel'

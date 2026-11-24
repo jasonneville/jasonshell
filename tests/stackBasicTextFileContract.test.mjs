@@ -20,10 +20,10 @@ test('basic text read and save commands are wired across frontend and backend co
   assert.match(contracts, /SAVE_STACK_BASIC_TEXT_FILE: &str = "save_stack_basic_text_file"/);
   assert.match(main, /stack_popup::read_stack_basic_text_file,/);
   assert.match(main, /stack_popup::save_stack_basic_text_file,/);
-  assert.match(backend, /pub async fn read_stack_basic_text_file[\s\S]*READ_STACK_BASIC_TEXT_FILE[\s\S]*callers:\s*&\[crate::shell_windows::STACK_POPUP_LABEL\]/);
-  assert.match(backend, /pub async fn save_stack_basic_text_file[\s\S]*SAVE_STACK_BASIC_TEXT_FILE[\s\S]*callers:\s*&\[crate::shell_windows::STACK_POPUP_LABEL\]/);
+  assert.match(backend, /pub async fn read_stack_basic_text_file[\s\S]*policy::authorize\(&window, "read_stack_basic_text_file"\)/);
+  assert.match(backend, /pub async fn save_stack_basic_text_file[\s\S]*policy::authorize\(&window, "save_stack_basic_text_file"\)/);
   const auth = read('src-tauri/src/stack_popup/auth.rs');
-  assert.match(auth, /SAVE_STACK_BASIC_TEXT_FILE,[\s\S]*callers: &\[contracts::surfaces::STACK_POPUP\]/);
+  assert.match(backend, /policy::authorize\(&window, "save_stack_basic_text_file"\)/);
 });
 
 test('basic text backend stays bounded, safe for regular UTF-8 files, and off the UI thread', () => {

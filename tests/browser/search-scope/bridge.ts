@@ -12,3 +12,4 @@ export async function invoke(name: string) {
   if (name === 'hide_search_panel' || name === 'resize_search_panel') { ledger.push({ name }); return null; }
   throw new Error(`Search fixture refuses native command ${name}`);
 }
+export const getCurrentWebviewWindow = getCurrentWindow;

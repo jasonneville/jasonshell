@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // FE-34 build-output contract: the Stack surface chunk must not statically pull CodeMirror
-// (stack-editor-core) or xterm; the editor, Git panel and terminal panes are dynamic imports only.
+// (stack-editor-core) or xterm; the editor and Git panes are dynamic imports only (the embedded terminal pane was removed).
 // Real vite build into a private temp outDir (~10 s). Never touches dist/ or dist-tests/.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outDir = mkdtempSync(path.join(tmpdir(), 'jasonshell-stack-bundle-'));
@@ -18,7 +18,7 @@ assert.equal(build.status, 0, `vite build failed:\n${build.stdout}\n${build.stde
 const manifest = JSON.parse(readFileSync(path.join(outDir, '.vite', 'manifest.json'), 'utf8'));
 const byFile = new Map(Object.entries(manifest).map(([key, chunk]) => [chunk.file, { key, ...chunk }]));
 const surface = manifest['src/components/StackPopupSurface.svelte'];
-const PANES = ['StackTextEditor', 'StackGitPanel', 'StackTerminalPane'];
+const PANES = ['StackTextEditor', 'StackGitPanel'];
 // Markers that only exist in the vendor runtimes (class names are emitted as string literals).
 const XTERM = /xterm-(?:screen|helper-textarea|rows|viewport)/;
 const CODEMIRROR = /cm-(?:editor|scroller|content|gutters)/;
@@ -44,14 +44,12 @@ test('the Stack surface static import closure contains no xterm and no CodeMirro
   assert.deepEqual(offenders, [], `first Stack render must not statically load: ${offenders.join(', ')}`);
 });
 
-test('editor, Git panel and terminal panes are reachable only through dynamic imports from the Stack surface', () => {
+test('editor and Git panes are reachable only through dynamic imports from the Stack surface', () => {
   const dynamicTargets = new Set((surface.dynamicImports ?? []).map((key) => manifest[key]?.src ?? key));
   for (const pane of PANES) {
-    if (pane === 'StackTerminalPane') continue; // currently dead code in the surface; may be deleted instead of lazified
     assert.ok(dynamicTargets.has(`src/components/${pane}.svelte`), `${pane} must be a dynamicImport of the surface`);
     assert.ok(!staticClosure(surface).some((chunk) => chunk.src === `src/components/${pane}.svelte`), `${pane} must not be in the static closure`);
   }
-  assert.ok(!staticClosure(surface).some((chunk) => chunk.src === 'src/components/StackTerminalPane.svelte'));
 });
 
 test('editor core chunk is only reached through the lazy editor pane', () => {

@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyShellTheme, storedShellThemeId, SHELL_THEME_STORAGE_KEY } from '../dist-tests/lib/themes.js';
+import { setUiStateClientForTests } from '../dist-tests/lib/uiState.js';
+import { createFakeRust, memoryStorage, started } from './support/fakeRustUiState.mjs';
 
 const CANONICAL_KEY = 'jasonshell.themes.v1';
 function envelope(selectedId = 'nord', customThemes = []) {
   return { version: 1, revision: 'fixture:1', selectedId, customThemes };
-}
-function memoryStorage(entries = []) {
-  const values = new Map(entries);
-  const writes = [];
-  return {
-    values, writes,
-    getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => { writes.push([key, value]); values.set(key, value); }
-  };
 }
 
 test('fresh renderer hydrates canonical selection before consulting a stale legacy mirror', () => {
@@ -69,96 +62,138 @@ test('unavailable storage reads recover without throwing', () => {
   assert.equal(storedShellThemeId({ getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } }), 'base-dark');
 });
 
-test('selection storage failure never applies a falsely successful new selection', () => {
+async function rustWindow(options) {
+  const rust = createFakeRust(options);
+  const win = rust.window();
+  setUiStateClientForTests(win.client);
+  await started(win);
+  return { rust, win };
+}
+
+test('applying a theme never persists; only a confirmed save does', async () => {
+  const { rust, win } = await rustWindow();
   const documentElement = { dataset: { theme: 'nord' }, style: { colorScheme: 'dark' } };
-  const storage = memoryStorage([[CANONICAL_KEY, JSON.stringify(envelope('nord'))]]);
-  storage.setItem = () => { throw new Error('quota'); };
-  assert.throws(() => applyShellTheme('base-light', { storage, documentElement }), /save|storage|full/i);
-  assert.equal(documentElement.dataset.theme, 'nord');
-  assert.equal(documentElement.style.colorScheme, 'dark');
-  assert.equal(storedShellThemeId(storage), 'nord');
+  applyShellTheme('base-light', { documentElement });
+  assert.equal(documentElement.dataset.theme, 'base-light');
+  assert.equal(rust.state.saves, 0);
+  assert.deepEqual(win.storage.writes, []);
 });
 
-test('future schema refuses mutations without touching canonical bytes or legacy mirror', async () => {
-  const { writeSavedThemeState, emptyThemeState } = await import('../dist-tests/lib/themePersistence.js');
-  const raw = JSON.stringify({ ...envelope(), version: 2 });
-  const storage = memoryStorage([[CANONICAL_KEY, raw], [SHELL_THEME_STORAGE_KEY, 'dracula']]);
-  assert.throws(() => writeSavedThemeState(emptyThemeState(), 'initial', storage), /newer|protected|schema/i);
-  assert.equal(storage.values.get(CANONICAL_KEY), raw);
-  assert.equal(storage.values.get(SHELL_THEME_STORAGE_KEY), 'dracula');
-  assert.deepEqual(storage.writes, []);
+test('a failed selection save rejects and leaves the confirmed selection untouched', async () => {
+  const { persistThemeSelection, loadSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+  const { rust, win } = await rustWindow();
+  await persistThemeSelection('nord');
+  rust.state.failNextSave = Object.assign(new Error('disk full'), { code: 'io' });
+  await assert.rejects(persistThemeSelection('dracula'), /disk full/);
+  assert.equal(loadSavedThemeState().state.selectedId, 'nord');
+  assert.equal(JSON.parse(win.storage.values.get(CANONICAL_KEY)).selectedId, 'nord', 'the first-paint cache only follows confirmed state');
 });
 
-test('canonical write atomically publishes collection and selection, then compatibility mirror', async () => {
-  const { writeSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+test('a newer schema is read-only: saves are refused and nothing is mirrored', async () => {
+  const { saveThemeState, emptyThemeState, loadSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+  const { win } = await rustWindow({ readOnly: 'UI state was saved by a newer version; existing data is protected' });
+  assert.equal(loadSavedThemeState().readOnly, true);
+  await assert.rejects(saveThemeState(emptyThemeState(), 'initial'), /newer|protected/i);
+  assert.deepEqual(win.storage.writes, []);
+});
+
+test('one confirmed save publishes collection and selection together, then mirrors the first-paint cache', async () => {
+  const { persistCustomTheme } = await import('../dist-tests/lib/themePersistence.js');
   const { createCustomTheme } = await import('../dist-tests/lib/themePalette.js');
+  const { rust, win } = await rustWindow();
   const custom = createCustomTheme('nord', 'Custom', 'custom:fixture');
-  const storage = memoryStorage();
-  const saved = writeSavedThemeState(envelope(custom.id, [custom]), 'initial', storage);
-  assert.equal(storage.writes.length, 2);
-  assert.equal(storage.writes[0][0], CANONICAL_KEY);
-  const canonical = JSON.parse(storage.writes[0][1]);
-  assert.equal(canonical.selectedId, custom.id);
-  assert.equal(canonical.customThemes[0].id, custom.id);
-  assert.notEqual(canonical.revision, 'fixture:1');
-  assert.deepEqual(saved, canonical);
-  assert.deepEqual(storage.writes[1], [SHELL_THEME_STORAGE_KEY, custom.id]);
-  custom.palette['--js-color-accent'] = '#654321';
-  assert.notEqual(saved.customThemes[0].palette['--js-color-accent'], '#654321');
+  const saved = await persistCustomTheme(custom, null);
+  assert.equal(rust.state.saves, 1);
+  assert.equal(rust.doc.sections.themes.value.selectedId, custom.id);
+  assert.equal(rust.doc.sections.themes.value.customThemes[0].id, custom.id);
+  assert.equal(saved.revision, '1');
+  assert.deepEqual(JSON.parse(win.storage.values.get(CANONICAL_KEY)).customThemes.map((theme) => theme.id), [custom.id]);
+  assert.equal(win.storage.values.get(SHELL_THEME_STORAGE_KEY), custom.id);
 });
 
-test('compatibility mirror failure does not negate successful canonical save', async () => {
-  const { writeSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+test('a first-paint cache failure does not negate a confirmed save', async () => {
+  const { persistThemeSelection, loadSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+  const rust = createFakeRust();
   const storage = memoryStorage();
-  const write = storage.setItem;
-  storage.setItem = (key, value) => { if (key === SHELL_THEME_STORAGE_KEY) throw new Error('legacy quota'); write(key, value); };
-  const saved = writeSavedThemeState(envelope('nord'), 'initial', storage);
-  assert.equal(storedShellThemeId(storage), 'nord');
-  assert.equal(saved.selectedId, 'nord');
+  storage.setItem = () => { throw new Error('legacy quota'); };
+  const win = rust.window(storage);
+  setUiStateClientForTests(win.client);
+  await started(win);
+  await persistThemeSelection('nord');
+  assert.equal(loadSavedThemeState().state.selectedId, 'nord');
+  assert.equal(rust.doc.sections.themes.value.selectedId, 'nord');
 });
 
-test('stale envelope revision and record edit/delete revisions reject without writes', async () => {
-  const { writeSavedThemeState, persistCustomTheme, persistDeleteCustomTheme } = await import('../dist-tests/lib/themePersistence.js');
+test('offline: nothing is saved, the first-paint cache keeps serving, and the failure is reported', async () => {
+  const { persistThemeSelection, loadSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+  const rust = createFakeRust();
+  rust.state.failLoads = true;
+  const win = rust.window(memoryStorage([[CANONICAL_KEY, JSON.stringify(envelope('dracula'))]]));
+  setUiStateClientForTests(win.client);
+  await started(win);
+  assert.equal(win.client.snapshot, null);
+  assert.equal(loadSavedThemeState().state.selectedId, 'dracula');
+  await assert.rejects(persistThemeSelection('nord'), /offline|not loaded|retry/i);
+  assert.equal(rust.state.saves, 0);
+});
+
+test('stale envelope and record edit/delete revisions reject without writes', async () => {
+  const { saveThemeState, persistCustomTheme, persistDeleteCustomTheme } = await import('../dist-tests/lib/themePersistence.js');
   const { createCustomTheme } = await import('../dist-tests/lib/themePalette.js');
-  const storage = memoryStorage();
+  const { rust } = await rustWindow();
   const custom = createCustomTheme('nord', 'Custom', 'custom:fixture');
-  const saved = persistCustomTheme(custom, null, storage);
-  const before = storage.values.get(CANONICAL_KEY);
-  storage.writes.length = 0;
-  assert.throws(() => writeSavedThemeState(envelope('dracula'), 'outdated', storage), /changed|another window/i);
-  assert.throws(() => persistCustomTheme(custom, null, storage), /changed|deleted/i);
-  assert.throws(() => persistDeleteCustomTheme(custom.id, 0, storage), /changed|deleted/i);
-  assert.equal(storage.values.get(CANONICAL_KEY), before);
-  assert.deepEqual(storage.writes, []);
+  const saved = await persistCustomTheme(custom, null);
+  const savesBefore = rust.state.saves;
+  await assert.rejects(saveThemeState(envelope('dracula'), 'outdated'), /changed|another window/i);
+  await assert.rejects(persistCustomTheme(custom, null), /changed|deleted/i);
+  await assert.rejects(persistDeleteCustomTheme(custom.id, 0), /changed|deleted/i);
+  assert.equal(rust.state.saves, savesBefore);
   assert.equal(saved.customThemes[0].revision, 1);
+});
+
+test('two windows: the loser of a save race gets a stale error and already sees the winner', async () => {
+  const { persistThemeSelection, loadSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+  const rust = createFakeRust();
+  const first = rust.window();
+  const second = rust.window();
+  await started(first);
+  await started(second);
+  setUiStateClientForTests(second.client);
+  // `first` wins while `second` still holds revision 0.
+  await first.client.save('themes', envelope('nord'), 0);
+  assert.equal(second.client.section('themes').revision, 1, 'the pushed snapshot already updated the loser');
+  await persistThemeSelection('dracula');
+  assert.equal(loadSavedThemeState().state.selectedId, 'dracula');
+  assert.equal(rust.doc.sections.themes.revision, 2);
+  await assert.rejects(first.client.save('themes', envelope('monokai'), 1), (error) => error.code === 'stale');
+  assert.equal(rust.doc.sections.themes.value.selectedId, 'dracula');
 });
 
 test('editing retains baseline, increments record revision; active deletion selects Base Dark atomically', async () => {
   const { persistCustomTheme, persistDeleteCustomTheme } = await import('../dist-tests/lib/themePersistence.js');
   const { createCustomTheme } = await import('../dist-tests/lib/themePalette.js');
-  const storage = memoryStorage();
-  const first = persistCustomTheme(createCustomTheme('nord', 'Custom', 'custom:fixture'), null, storage).customThemes[0];
+  const { rust } = await rustWindow();
+  const first = (await persistCustomTheme(createCustomTheme('nord', 'Custom', 'custom:fixture'), null)).customThemes[0];
   const originalBaseline = structuredClone(first.startingPalette);
   const edited = { ...first, label: 'Edited', palette: { ...first.palette, '--js-color-accent': '#123456' } };
-  const second = persistCustomTheme(edited, first.revision, storage);
+  const second = await persistCustomTheme(edited, first.revision);
   assert.equal(second.customThemes[0].revision, 2);
   assert.deepEqual(second.customThemes[0].startingPalette, originalBaseline);
-  storage.writes.length = 0;
-  const deleted = persistDeleteCustomTheme(first.id, 2, storage);
+  const savesBefore = rust.state.saves;
+  const deleted = await persistDeleteCustomTheme(first.id, 2);
   assert.equal(deleted.selectedId, 'base-dark');
   assert.deepEqual(deleted.customThemes, []);
-  const atomic = JSON.parse(storage.writes[0][1]);
-  assert.equal(atomic.selectedId, 'base-dark');
-  assert.deepEqual(atomic.customThemes, []);
+  assert.equal(rust.state.saves, savesBefore + 1, 'one write carries the deletion and the new selection');
+  assert.equal(rust.doc.sections.themes.value.selectedId, 'base-dark');
 });
 
 test('inactive deletion preserves selection and unrelated custom records', async () => {
   const { persistCustomTheme, persistDeleteCustomTheme } = await import('../dist-tests/lib/themePersistence.js');
   const { createCustomTheme } = await import('../dist-tests/lib/themePalette.js');
-  const storage = memoryStorage();
-  persistCustomTheme(createCustomTheme('nord', 'First', 'custom:first'), null, storage);
-  const second = persistCustomTheme(createCustomTheme('dracula', 'Second', 'custom:second'), null, storage);
-  const result = persistDeleteCustomTheme('custom:first', 1, storage);
+  await rustWindow();
+  await persistCustomTheme(createCustomTheme('nord', 'First', 'custom:first'), null);
+  const second = await persistCustomTheme(createCustomTheme('dracula', 'Second', 'custom:second'), null);
+  const result = await persistDeleteCustomTheme('custom:first', 1);
   assert.equal(result.selectedId, 'custom:second');
   assert.deepEqual(result.customThemes, second.customThemes.filter(theme => theme.id === 'custom:second'));
 });

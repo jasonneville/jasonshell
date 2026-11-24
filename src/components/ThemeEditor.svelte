@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import MeltActionButton from './melt/MeltActionButton.svelte';
-  import MeltSelect from './melt/MeltSelect.svelte';
+  import { Button, Select } from '../ui';
   import StackConfirmDialog from './StackConfirmDialog.svelte';
   import ThemeColorField from './ThemeColorField.svelte';
   import {
-    getSavedThemeState, requestShellThemeSelection, shellThemeOptions, subscribeShellThemes, installShellThemeSelectionAuthority
+    getSavedThemeState, requestShellThemeSelection, shellThemeOptions, subscribeShellThemes
   } from '../lib/themes';
   import {
     createCustomTheme, getThemePaletteColorLayers, resetThemePaletteColorLayer,
@@ -13,6 +12,7 @@
     type CustomTheme
   } from '../lib/themePalette';
   import { createThemeEditor, deleteCustomTheme, subscribeThemePreview } from '../lib/themePreview';
+  import { getUiStateNotice, setUiStateNotice, subscribeUiStateNotice } from '../lib/uiState';
 
   let saved = $state.raw(getSavedThemeState());
   let options = $state(shellThemeOptions().map((theme) => ({ value: theme.id, label: theme.label })));
@@ -21,6 +21,10 @@
   let original = '';
   let error = $state('');
   let status = $state('');
+  /** Note from the one-time migration (for example themes that could not be carried over). */
+  let migrationNotice = $state(getUiStateNotice());
+  /** A save is in flight: the draft is frozen and a second Save is ignored. */
+  let saving = $state(false);
   let invalidFields = $state<string[]>([]);
   let fieldGeneration = $state(0);
   let nameInput = $state<HTMLInputElement>();
@@ -46,7 +50,7 @@
   const contrast = $derived(draft ? contrastWarnings(draft) : []);
 
   onMount(() => {
-    const retireSelectionAuthority = installShellThemeSelectionAuthority();
+    const stopNotice = subscribeUiStateNotice((message) => { migrationNotice = message; });
     const unsubscribe = subscribeShellThemes((state) => {
       saved = state;
       options = shellThemeOptions().map((theme) => ({ value: theme.id, label: theme.label }));
@@ -61,7 +65,7 @@
       }
     });
     return () => {
-      retireSelectionAuthority();
+      stopNotice();
       unsubscribe();
       unsubscribePreview();
       settleDeferredSelection?.(false);
@@ -193,18 +197,20 @@
     });
   }
 
-  function saveDraft() {
-    if (!editor || !draft || !nameValid || invalidFields.length) return;
+  async function saveDraft() {
+    if (saving || !editor || !draft || !nameValid || invalidFields.length) return;
+    saving = true;
     try {
       const currentEditor = editor;
       currentEditor.update({ ...draft, label: draft.label.trim() });
-      const result = currentEditor.save();
+      const result = await currentEditor.save();
       currentEditor.dispose();
       editor = null;
       draft = null;
       status = `Saved and applied ${result.label}.`;
       error = '';
     } catch (reason) { showError(reason, 'Theme was not saved. Draft and preview retained. Free storage space or delete an unused theme, then retry.'); }
+    finally { saving = false; }
   }
 
   function requestDelete(id = selectedCustom?.id) {
@@ -221,11 +227,10 @@
       selectionAnswer?.(accepted);
       selectionAnswer = null;
     } else if (accepted) {
-      try {
-        deleteCustomTheme(pending.id, pending.expectedRevision);
+      deleteCustomTheme(pending.id, pending.expectedRevision).then(() => {
         status = `Deleted ${pending.label}.`;
         error = '';
-      } catch (reason) { showError(reason, 'Theme could not be deleted. Retry after saving or cancelling any draft.'); }
+      }).catch((reason) => showError(reason, 'Theme could not be deleted. Retry after saving or cancelling any draft.'));
     }
     void tick().then(() => {
       if (!pending.origin?.isConnected) editorRoot?.querySelector<HTMLButtonElement>('.melt-select-trigger')?.focus();
@@ -323,15 +328,15 @@
 
 <svelte:document onfocusin={containConfirmationFocus} />
 
-<section class="theme-editor" aria-label="Custom theme editor" bind:this={editorRoot}>
-  <MeltSelect label="Theme" value={saved.selectedId} {options} onChange={selectTheme} />
+<section class="theme-editor" data-js-theme-scope aria-label="Custom theme editor" bind:this={editorRoot}>
+  <Select label="Theme" value={saved.selectedId} {options} onchange={selectTheme} />
   {#if !draft}
     <div class="theme-editor-actions">
-      <MeltActionButton onClick={(event) => startDraft(true, selectedCustom, event.currentTarget as HTMLElement)}>Create copy</MeltActionButton>
+      <Button onclick={(event) => startDraft(true, selectedCustom, event.currentTarget as HTMLElement)}>Create copy</Button>
       {#if selectedCustom}
-        <MeltActionButton onClick={(event) => startDraft(false, selectedCustom, event.currentTarget as HTMLElement)}>Edit theme</MeltActionButton>
-        <MeltActionButton onClick={(event) => startDraft(true, selectedCustom, event.currentTarget as HTMLElement)}>Duplicate theme</MeltActionButton>
-        <MeltActionButton onClick={() => requestDelete()}>Delete theme</MeltActionButton>
+        <Button onclick={(event) => startDraft(false, selectedCustom, event.currentTarget as HTMLElement)}>Edit theme</Button>
+        <Button onclick={(event) => startDraft(true, selectedCustom, event.currentTarget as HTMLElement)}>Duplicate theme</Button>
+        <Button variant="danger" onclick={() => requestDelete()}>Delete theme</Button>
       {/if}
     </div>
     <p class="theme-editor-help">Built-in themes stay unchanged. Create a named copy to customize shared shell colors.</p>
@@ -340,9 +345,9 @@
         <ul>{#each saved.customThemes as custom (custom.id)}<li>
           <strong>{custom.label}{custom.id === saved.selectedId ? ' · active' : ''}</strong>
           <div class="theme-editor-actions">
-            <MeltActionButton ariaLabel={`Edit ${custom.label}`} onClick={(event) => startDraft(false, custom, event.currentTarget as HTMLElement)}>Edit</MeltActionButton>
-            <MeltActionButton ariaLabel={`Duplicate ${custom.label}`} onClick={(event) => startDraft(true, custom, event.currentTarget as HTMLElement)}>Duplicate</MeltActionButton>
-            <MeltActionButton ariaLabel={`Delete ${custom.label}`} onClick={() => requestDelete(custom.id)}>Delete</MeltActionButton>
+            <Button aria-label={`Edit ${custom.label}`} onclick={(event) => startDraft(false, custom, event.currentTarget as HTMLElement)}>Edit</Button>
+            <Button aria-label={`Duplicate ${custom.label}`} onclick={(event) => startDraft(true, custom, event.currentTarget as HTMLElement)}>Duplicate</Button>
+            <Button variant="danger" aria-label={`Delete ${custom.label}`} onclick={() => requestDelete(custom.id)}>Delete</Button>
           </div>
         </li>{/each}</ul>
       </details>
@@ -350,16 +355,16 @@
   {:else}
     <div class="theme-editor-heading"><h3>Theme colors</h3><span>{dirty ? 'Unsaved changes' : 'Draft · not saved'}</span></div>
     <p class="theme-editor-help">Base: {options.find((option) => option.value === draft?.baseBuiltinId)?.label ?? draft.baseBuiltinId} · {draft.mode}. Changes preview immediately. Hiding Settings keeps this draft; restart loads only saved themes.</p>
-    <label class="theme-name"><span>Theme name</span><input bind:this={nameInput} type="text" value={draft.label} maxlength="80" aria-invalid={!nameValid} oninput={(event) => draft && updateDraft({ ...draft, label: event.currentTarget.value })} /></label>
+    <label class="theme-name" inert={saving}><span>Theme name</span><input bind:this={nameInput} type="text" value={draft.label} maxlength="80" aria-invalid={!nameValid} oninput={(event) => draft && updateDraft({ ...draft, label: event.currentTarget.value })} /></label>
     {#if !nameValid}<p class="theme-editor-error">Enter a name of 1–80 characters.</p>{/if}
     {#key fieldGeneration}
-      <div class="theme-color-list">
+      <div class="theme-color-list" inert={saving}>
         {#each core as [token, label] (token)}
           <ThemeColorField {label} value={draft.palette[token]} resolved={fieldColor(draft, token)} onChange={(value) => changeColor(token, value)} onReset={() => resetColor(token)} onValidityChange={(valid) => fieldValidity(token, valid)} />
         {/each}
       </div>
       <details class="theme-advanced"><summary>Advanced colors & tints</summary><p class="theme-editor-help">Aliases stay linked until overridden. Composite fields change tint only; shadow and focus geometry stay unchanged.</p>
-        <div class="theme-color-list">
+        <div class="theme-color-list" inert={saving}>
           {#each advanced as token (token)}
             {@const layers = getThemePaletteColorLayers(draft.palette, token)}
             {#each layers as layer, layerIndex (layerIndex)}
@@ -380,13 +385,14 @@
       {#if contrast.length}<ul>{#each contrast as warning (warning)}<li>{warning}</li>{/each}</ul>{/if}
     </details>
     <div class="theme-editor-actions theme-save-actions">
-      <MeltActionButton disabled={!nameValid || invalidFields.length > 0} onClick={saveDraft}>Save & apply</MeltActionButton>
-      <MeltActionButton onClick={cancelDraft}>Cancel</MeltActionButton>
-      <MeltActionButton onClick={resetColors}>Reset colors</MeltActionButton>
+      <Button variant="primary" disabled={saving || !nameValid || invalidFields.length > 0} onclick={saveDraft}>Save & apply</Button>
+      <Button onclick={cancelDraft} disabled={saving}>Cancel</Button>
+      <Button onclick={resetColors} disabled={saving}>Reset colors</Button>
     </div>
     <p class="theme-editor-help">Reset colors restores the source-copy baseline, not presentation defaults. Save is required even for name-only edits.</p>
   {/if}
   {#if error}<p class="theme-editor-error" role="alert">{error}</p>{/if}
+  {#if migrationNotice}<p class="theme-editor-status" role="status">{migrationNotice} <Button onclick={() => setUiStateNotice(null)}>Dismiss</Button></p>{/if}
   {#if status}<p class="theme-editor-status" role="status">{status}</p>{/if}
   {#if confirmation}
     <StackConfirmDialog
@@ -407,36 +413,33 @@
     --js-color-text: #f1f5ff; --js-color-text-strong: #ffffff; --js-color-text-muted: #b9c7dc;
     --js-color-surface-raised: #202c3d; --js-color-surface-sunken: #101722;
     --js-color-border: #58677e; --js-color-accent: #b5d0ff; --js-color-accent-border: #9dbdf2;
-    --js-color-control-hover: #33455d; --js-color-selected: #344966; --js-bg-control: #27364b;
+    --js-color-control: #27364b; --js-color-control-active: #3d5371; --js-color-text-subtle: #abb9ce; --js-color-border-soft: #3c4a5f;
+    --js-color-error-text: #ffffff; --js-color-control-hover: #33455d; --js-color-selected: #344966; --js-bg-control: #27364b;
     --js-color-error: #702d3b; --js-color-error-border: #ffb5bf;
     --js-focus-ring: 0 0 0 2px #b5d0ff;
     --js-focus-color: #b5d0ff;
     --js-scrollbar-thumb: #8294b0; --js-scrollbar-track: #182231;
     background: #182231; border: 1px solid #58677e; border-radius: var(--js-radius-md);
-    color: #f1f5ff; display: grid; gap: .65rem; padding: .65rem; min-width: 0;
+    color: #f1f5ff; display: grid; gap: var(--js-space-3); padding: var(--js-space-3); min-width: 0;
   }
-  .theme-editor-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem; align-items: center; }
-  h3 { font-size: .78rem; margin: 0; }
-  .theme-editor-heading span { font-size: .6rem; color: #ffdd9b; }
-  .theme-editor-help { color: #b9c7dc; font-size: .63rem; line-height: 1.5; margin: 0; }
-  .theme-editor-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
-  .theme-editor :global(button:not(.stack-confirm-hitbox)) { min-height: 1.9rem; }
-  .theme-editor :global(.theme-editor-actions button), .theme-editor :global(.theme-color-controls button) { background: #27364b; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; font: inherit; font-size: .65rem; padding: .25rem .55rem; }
+  .theme-editor-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--js-space-1); align-items: center; }
+  h3 { font: var(--js-type-body-strong); margin: 0; }
+  .theme-editor-heading span { font-size: var(--js-text-caption); color: #ffdd9b; }
+  .theme-editor-help { color: #b9c7dc; font-size: var(--js-text-caption); line-height: 1.5; margin: 0; }
+  .theme-editor-actions { display: flex; flex-wrap: wrap; gap: var(--js-space-1-5); }
   .theme-editor :global(button:focus-visible), summary:focus-visible { outline: 2px solid #b5d0ff; outline-offset: 2px; }
-  .theme-editor :global(button:disabled) { opacity: .55; cursor: not-allowed; }
-  .theme-editor :global(.theme-save-actions button:first-child) { background: #b5d0ff; color: #142137; font-weight: 800; }
-  .theme-color-list { display: grid; gap: .65rem; }
-  .theme-name { display: grid; gap: .25rem; }
-  .theme-name span { color: #b9c7dc; font-size: .65rem; }
-  .theme-name input { background: #101722; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; min-height: 1.9rem; min-width: 0; width: 100%; font: inherit; font-size: .7rem; padding: .2rem .4rem; }
+  .theme-color-list { display: grid; gap: var(--js-space-3); }
+  .theme-name { display: grid; gap: var(--js-space-1); }
+  .theme-name span { color: #b9c7dc; font-size: var(--js-text-caption); }
+  .theme-name input { background: #101722; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; min-height: max(var(--js-target-min), var(--js-control-md)); min-width: 0; width: 100%; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-1-5); }
   .theme-name input:focus-visible { outline: 2px solid #b5d0ff; outline-offset: 2px; }
-  summary { cursor: pointer; font-size: .68rem; padding: .25rem 0; }
-  details[open] > .theme-editor-help { margin: .3rem 0 .6rem; }
-  .theme-contrast { background: #222f42; border-radius: var(--js-radius-sm); padding: .35rem .5rem; }
-  ul { margin: .35rem 0; padding-left: 1rem; color: #ffdd9b; font-size: .62rem; }
-  li + li { margin-top: .25rem; }
-  .theme-saved-list ul { list-style: none; padding: 0; color: #f1f5ff; display: grid; gap: .5rem; }
-  .theme-saved-list li { display: grid; gap: .25rem; }
-  .theme-editor-error { color: #ffc8cf; font-size: .66rem; margin: 0; }
-  .theme-editor-status { color: #bce7cd; font-size: .66rem; margin: 0; }
+  summary { cursor: pointer; font-size: var(--js-text-caption); padding: var(--js-space-1) 0; }
+  details[open] > .theme-editor-help { margin: var(--js-space-1) 0 var(--js-space-2); }
+  .theme-contrast { background: #222f42; border-radius: var(--js-radius-sm); padding: var(--js-space-1-5) var(--js-space-2); }
+  ul { margin: var(--js-space-1-5) 0; padding-left: var(--js-space-4); color: #ffdd9b; font-size: var(--js-text-caption); }
+  li + li { margin-top: var(--js-space-1); }
+  .theme-saved-list ul { list-style: none; padding: 0; color: #f1f5ff; display: grid; gap: var(--js-space-2); }
+  .theme-saved-list li { display: grid; gap: var(--js-space-1); }
+  .theme-editor-error { color: #ffc8cf; font-size: var(--js-text-caption); margin: 0; }
+  .theme-editor-status { color: #bce7cd; font-size: var(--js-text-caption); margin: 0; }
 </style>

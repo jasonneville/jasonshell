@@ -191,7 +191,7 @@ async function runTypography() {
   try {
     for (const fontId of ['open-sans', 'google-sans']) {
       // Real preference application, with persistence and broadcasts disabled.
-      applyShellPreferences({ fontId }, { storage: null, dispatch: false });
+      applyShellPreferences({ fontId });
       await tick();
       await scope('Everything');
       const select = scopeTrigger();

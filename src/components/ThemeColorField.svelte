@@ -1,5 +1,5 @@
 <script lang="ts">
-  import MeltActionButton from './melt/MeltActionButton.svelte';
+  import { Button } from '../ui';
 
   let { label, value, resolved, onChange, onReset, onValidityChange = () => {} }: {
     label: string;
@@ -79,22 +79,22 @@
         onChange(parts.hex + Math.round(alpha / 100 * 255).toString(16).padStart(2, '0'));
       }
     }} /><span>%</span></label>
-    <MeltActionButton ariaLabel={`Reset ${label}`} onClick={reset}>Reset</MeltActionButton>
+    <Button aria-label={`Reset ${label}`} onclick={reset}>Reset</Button>
   </div>
   {#if invalid}<small id={`${fieldId}-hex-error`} class="theme-field-error">Use #RGB, #RRGGBB, or #RRGGBBAA. Preview keeps the last valid color.</small>{/if}
   {#if alphaInvalid}<small id={`${fieldId}-alpha-error`} class="theme-field-error">Alpha must be between 0 and 100. Preview keeps the last valid color.</small>{/if}
 </div>
 
 <style>
-  .theme-color-field { display: grid; gap: .28rem; min-width: 0; }
-  .theme-color-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem; }
-  strong { font-size: .7rem; font-weight: 700; }
-  small { color: #abb9ce; font-size: .6rem; }
-  .theme-color-controls { display: grid; grid-template-columns: 2rem minmax(4.5rem, 1fr) minmax(6.3rem, .7fr) auto; gap: .35rem; align-items: center; }
-  input { background: #101722; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; min-width: 0; min-height: 1.9rem; width: 100%; font: inherit; font-size: .7rem; padding: .2rem .35rem; }
-  input[type='color'] { padding: .15rem; cursor: pointer; }
-  .theme-hex { font-family: var(--js-font-mono, monospace); }
-  .theme-alpha { display: flex; align-items: center; gap: .18rem; font-size: .6rem; }
+  .theme-color-field { display: grid; gap: var(--js-space-1); min-width: 0; }
+  .theme-color-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--js-space-1-5); }
+  strong { font-size: var(--js-text-caption); font-weight: var(--js-weight-semibold); }
+  small { color: #abb9ce; font-size: var(--js-text-caption); }
+  .theme-color-controls { display: grid; grid-template-columns: 2rem minmax(4.5rem, 1fr) minmax(6.3rem, .7fr) auto; gap: var(--js-space-1-5); align-items: center; }
+  input { background: #101722; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; min-width: 0; min-height: max(var(--js-target-min), var(--js-control-md)); width: 100%; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-1-5); }
+  input[type='color'] { padding: var(--js-space-0-5); cursor: pointer; }
+  .theme-hex { font-family: var(--js-font-mono); }
+  .theme-alpha { display: flex; align-items: center; gap: var(--js-space-0-5); font-size: var(--js-text-caption); }
   .theme-alpha input { flex-shrink: 0; width: 3.5rem; }
   .theme-field-error { color: #ffc8cf; }
   input:focus-visible { outline: 2px solid #b5d0ff; outline-offset: 2px; }

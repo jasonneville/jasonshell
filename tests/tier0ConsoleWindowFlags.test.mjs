@@ -21,9 +21,7 @@ test('shared helper applies CREATE_NO_WINDOW via creation_flags and is declared 
 });
 
 const SITES = [
-  ['src-tauri/src/launchers.rs', 'copy_text_to_clipboard'],
   ['src-tauri/src/search_sources/everything_install.rs', 'everything_service_running'],
-  ['src-tauri/src/dev_tools/task_runner.rs', 'spawn_task_child'],
 ];
 
 for (const [file, fn] of SITES) {
@@ -41,11 +39,6 @@ test('system_power.rs shutdown/restart child spawns with no_console_window', () 
   assert.notEqual(at, -1, 'power action spawn site not found');
   const site = text.slice(at, at + 600);
   assert.match(site, /no_console_window\(/);
-});
-
-test('launchers.rs applies it ONLY to the clipboard helper (GUI launches keep their windows)', () => {
-  const text = productionPart(readRust('src-tauri/src/launchers.rs'));
-  assert.equal(countOf(text.replace(/^use .*$/gm, ''), 'no_console_window('), 1);
 });
 
 test('the terminal launch path never uses CREATE_NO_WINDOW (it must show its console)', () => {

@@ -42,7 +42,7 @@ it('600 sequenced live rows converge to native recent256 without stale rows or d
 it('40 completed runs cap globally at recent20 while preserving genuinely active old runs', () => {
   const active = { ...run(1, true, 'interactive'), transcript: [{ ...line(1, 'text'), requestId: 'pending',
     prompt: 'Continue?', maxLength: 24, pending: true }] };
-  let history = [active];
+  let history: ReturnType<typeof mergeQuickCommandRunHistoryEntries> = [active];
   for (let index = 2; index <= 41; index++) {
     let item = run(index, true);
     for (let sequence = 1; sequence <= 600; sequence++) {
@@ -87,7 +87,7 @@ it('same-sequence control update replaces request marker without duplicating or 
 
 it('retired chronology survives successive merges without rejecting known old active controls', () => {
   const active = run(1, true, 'interactive');
-  let history = [active];
+  let history: ReturnType<typeof mergeQuickCommandRunHistoryEntries> = [active];
   for (let index = 2; index <= 100; index++) history = mergeQuickCommandRunHistoryEntries(history, [run(index)]);
   for (let index = 2; index <= 80; index++) {
     history = mergeQuickCommandRunHistoryEntries(history, [run(index), run(index, true)]);

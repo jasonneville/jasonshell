@@ -111,7 +111,11 @@ fn hide_current_throughout_sets_monitor_then_parks() {
 fn hide_stale_before_any_effect_only_restores_baseline() {
     let (ok, calls) = run_hide(0, Some(baseline()));
     assert!(!ok);
-    assert_eq!(calls, [Call::Set(baseline())], "never full-monitor, never park");
+    assert_eq!(
+        calls,
+        [Call::Set(baseline())],
+        "never full-monitor, never park"
+    );
 }
 
 #[test]
@@ -120,14 +124,21 @@ fn hide_cleanup_between_spi_and_park_ends_on_baseline_without_parking() {
     let (ok, calls) = run_hide(1, Some(baseline()));
     assert!(!ok);
     assert_eq!(calls, [Call::Set(monitor()), Call::Set(baseline())]);
-    assert_eq!(calls.last(), Some(&Call::Set(baseline())), "final SPI target is baseline");
+    assert_eq!(
+        calls.last(),
+        Some(&Call::Set(baseline())),
+        "final SPI target is baseline"
+    );
 }
 
 #[test]
 fn hide_cleanup_after_park_still_ends_on_baseline() {
     let (ok, calls) = run_hide(2, Some(baseline()));
     assert!(!ok);
-    assert_eq!(calls, [Call::Set(monitor()), Call::Park, Call::Set(baseline())]);
+    assert_eq!(
+        calls,
+        [Call::Set(monitor()), Call::Park, Call::Set(baseline())]
+    );
 }
 
 #[test]
@@ -187,13 +198,22 @@ fn reserve_stale_without_baseline_applies_nothing() {
 
 #[test]
 fn stale_action_truth_table() {
-    assert_eq!(stale_transition_work_area_action(true, Some(baseline())), StaleWorkAreaAction::Keep);
-    assert_eq!(stale_transition_work_area_action(true, None), StaleWorkAreaAction::Keep);
+    assert_eq!(
+        stale_transition_work_area_action(true, Some(baseline())),
+        StaleWorkAreaAction::Keep
+    );
+    assert_eq!(
+        stale_transition_work_area_action(true, None),
+        StaleWorkAreaAction::Keep
+    );
     assert_eq!(
         stale_transition_work_area_action(false, Some(baseline())),
         StaleWorkAreaAction::RestoreBaseline(baseline())
     );
-    assert_eq!(stale_transition_work_area_action(false, None), StaleWorkAreaAction::Nothing);
+    assert_eq!(
+        stale_transition_work_area_action(false, None),
+        StaleWorkAreaAction::Nothing
+    );
 }
 
 #[test]
@@ -216,7 +236,10 @@ fn bounded_wait_observes_release_from_another_thread() {
     };
     let started = Instant::now();
     assert!(wait_for_flag_clear(&flag, Duration::from_secs(2)));
-    assert!(started.elapsed() >= Duration::from_millis(50), "must actually wait for release");
+    assert!(
+        started.elapsed() >= Duration::from_millis(50),
+        "must actually wait for release"
+    );
     assert!(started.elapsed() < Duration::from_millis(1500));
     releaser.join().unwrap();
 }

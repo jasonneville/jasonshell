@@ -1,6 +1,7 @@
+use crate::ipc::IpcError;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioState {
     pub master_volume_percent: f32,
@@ -18,7 +19,7 @@ pub struct AudioMasterState {
     pub muted: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioDeviceInfo {
     pub id: String,
@@ -28,7 +29,7 @@ pub struct AudioDeviceInfo {
     pub state: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSessionInfo {
     pub id: String,
@@ -39,20 +40,20 @@ pub struct AudioSessionInfo {
     pub state: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SetAudioVolumeRequest {
     pub volume_percent: f32,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SetAppVolumeRequest {
     pub session_id: String,
     pub volume_percent: f32,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SetAudioDeviceRequest {
     pub device_id: String,
@@ -65,85 +66,118 @@ pub struct SetDefaultAudioDeviceRequest {
     pub flow: String,
 }
 
+/// Audio endpoint calls share the long-lived MTA worker (ipc::workers). Ordering
+/// sensitive streams (slider volume, default-device switches) also go through one
+/// FIFO lane; superseded volume sets are coalesced so a fast slider drag applies the
+/// latest value instead of queueing every intermediate one.
+static AUDIO_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
+static AUDIO_VOLUME_LATEST: std::sync::LazyLock<crate::ipc::lane::Coalescer> =
+    std::sync::LazyLock::new(crate::ipc::lane::Coalescer::new);
+const AUDIO_LANE_KEY: &str = "audio";
+const MASTER_VOLUME_KEY: &str = "master";
+
 #[tauri::command]
-pub fn get_audio_state() -> Result<AudioState, String> {
-    imp::get_audio_state()
+#[specta::specta]
+pub async fn get_audio_state(window: tauri::WebviewWindow) -> Result<AudioState, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_audio_state")?;
+    (crate::ipc::blocking::run_blocking("get_audio_state", imp::get_audio_state).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
-    imp::list_audio_devices()
-}
-
-#[tauri::command]
-pub fn list_audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
-    imp::list_audio_sessions()
-}
-
-#[tauri::command]
-pub fn set_master_volume(request: SetAudioVolumeRequest) -> Result<AudioState, String> {
+#[specta::specta]
+pub async fn set_master_volume(
+    window: tauri::WebviewWindow,
+    request: SetAudioVolumeRequest,
+) -> Result<AudioState, IpcError> {
+    crate::ipc::policy::authorize(&window, "set_master_volume")?;
     let scalar = percent_to_scalar(request.volume_percent)?;
-    imp::set_master_volume_scalar(scalar)?;
-    imp::get_audio_state()
+    let claim = AUDIO_VOLUME_LATEST.claim(MASTER_VOLUME_KEY);
+    (AUDIO_LANE
+        .run(AUDIO_LANE_KEY, "set_master_volume", move || {
+            let applied = if AUDIO_VOLUME_LATEST.is_latest(MASTER_VOLUME_KEY, claim) {
+                imp::set_master_volume_scalar(scalar)
+            } else {
+                Ok(())
+            };
+            AUDIO_VOLUME_LATEST.finish(MASTER_VOLUME_KEY, claim);
+            applied?;
+            imp::get_audio_state()
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn set_master_volume_percent(volume_percent: f32) -> Result<(), String> {
-    let scalar = percent_to_scalar(volume_percent)?;
-    imp::set_master_volume_scalar(scalar)
-}
-
-#[tauri::command]
-pub fn set_master_mute(muted: bool) -> Result<(), String> {
-    imp::set_master_mute(muted)
-}
-
-#[tauri::command]
-pub fn set_app_session_volume_percent(
-    session_id: String,
-    volume_percent: f32,
-) -> Result<(), String> {
-    let scalar = percent_to_scalar(volume_percent)?;
-    imp::set_app_session_volume_scalar(session_id, scalar)
-}
-
-#[tauri::command]
-pub fn set_app_volume(request: SetAppVolumeRequest) -> Result<AudioState, String> {
+#[specta::specta]
+pub async fn set_app_volume(
+    window: tauri::WebviewWindow,
+    request: SetAppVolumeRequest,
+) -> Result<AudioState, IpcError> {
+    crate::ipc::policy::authorize(&window, "set_app_volume")?;
     let scalar = percent_to_scalar(request.volume_percent)?;
-    imp::set_app_session_volume_scalar(request.session_id, scalar)?;
-    imp::get_audio_state()
+    let key = format!("session:{}", request.session_id);
+    let claim = AUDIO_VOLUME_LATEST.claim(&key);
+    (AUDIO_LANE
+        .run(AUDIO_LANE_KEY, "set_app_volume", move || {
+            let applied = if AUDIO_VOLUME_LATEST.is_latest(&key, claim) {
+                imp::set_app_session_volume_scalar(request.session_id, scalar)
+            } else {
+                Ok(())
+            };
+            AUDIO_VOLUME_LATEST.finish(&key, claim);
+            applied?;
+            imp::get_audio_state()
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn set_app_session_mute(session_id: String, muted: bool) -> Result<(), String> {
-    imp::set_app_session_mute(session_id, muted)
-}
-
-#[tauri::command]
-pub fn set_default_audio_device(request: SetDefaultAudioDeviceRequest) -> Result<(), String> {
-    imp::set_default_audio_device(request)
-}
-
-#[tauri::command]
-pub fn set_default_audio_input_device(
+#[specta::specta]
+pub async fn set_default_audio_input_device(
+    window: tauri::WebviewWindow,
     request: SetAudioDeviceRequest,
-) -> Result<AudioState, String> {
-    imp::set_default_audio_device(SetDefaultAudioDeviceRequest {
-        device_id: request.device_id,
-        flow: "input".to_string(),
-    })?;
-    imp::get_audio_state()
+) -> Result<AudioState, IpcError> {
+    crate::ipc::policy::authorize(&window, "set_default_audio_input_device")?;
+    (AUDIO_LANE
+        .run(
+            AUDIO_LANE_KEY,
+            "set_default_audio_input_device",
+            move || {
+                imp::set_default_audio_device(SetDefaultAudioDeviceRequest {
+                    device_id: request.device_id,
+                    flow: "input".to_string(),
+                })?;
+                imp::get_audio_state()
+            },
+        )
+        .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn set_default_audio_output_device(
+#[specta::specta]
+pub async fn set_default_audio_output_device(
+    window: tauri::WebviewWindow,
     request: SetAudioDeviceRequest,
-) -> Result<AudioState, String> {
-    imp::set_default_audio_device(SetDefaultAudioDeviceRequest {
-        device_id: request.device_id,
-        flow: "output".to_string(),
-    })?;
-    imp::get_audio_state()
+) -> Result<AudioState, IpcError> {
+    crate::ipc::policy::authorize(&window, "set_default_audio_output_device")?;
+    (AUDIO_LANE
+        .run(
+            AUDIO_LANE_KEY,
+            "set_default_audio_output_device",
+            move || {
+                imp::set_default_audio_device(SetDefaultAudioDeviceRequest {
+                    device_id: request.device_id,
+                    flow: "output".to_string(),
+                })?;
+                imp::get_audio_state()
+            },
+        )
+        .await)
+        .map_err(IpcError::from)
 }
 
 fn percent_to_scalar(volume_percent: f32) -> Result<f32, String> {
@@ -176,7 +210,6 @@ mod imp {
     };
     use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
-    use std::thread;
     use windows::core::{Interface, PCWSTR, PWSTR};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
@@ -189,10 +222,7 @@ mod imp {
     use windows::Win32::System::Com::StructuredStorage::{
         PropVariantClear, PropVariantToStringAlloc,
     };
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
-        COINIT_MULTITHREADED, STGM_READ,
-    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
 
     const CLSID_POLICY_CONFIG_CLIENT: windows_core::GUID =
         windows_core::GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
@@ -306,14 +336,6 @@ mod imp {
         })
     }
 
-    pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
-        run_in_mta(|| devices(&device_enumerator()?))
-    }
-
-    pub fn list_audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
-        run_in_mta(|| render_sessions(&device_enumerator()?))
-    }
-
     pub fn set_master_volume_scalar(scalar: f32) -> Result<(), String> {
         run_in_mta(move || {
             let enumerator = device_enumerator()?;
@@ -326,18 +348,6 @@ mod imp {
         })
     }
 
-    pub fn set_master_mute(muted: bool) -> Result<(), String> {
-        run_in_mta(move || {
-            let enumerator = device_enumerator()?;
-            let endpoint = default_endpoint_volume(&enumerator, eRender)?;
-            unsafe {
-                endpoint
-                    .SetMute(muted, std::ptr::null())
-                    .map_err(|error| format!("Failed to set master mute: {error}"))
-            }
-        })
-    }
-
     pub fn set_app_session_volume_scalar(session_id: String, scalar: f32) -> Result<(), String> {
         run_in_mta(move || {
             let volume = find_render_session_volume(&device_enumerator()?, &session_id)?;
@@ -345,17 +355,6 @@ mod imp {
                 volume
                     .SetMasterVolume(scalar, std::ptr::null())
                     .map_err(|error| format!("Failed to set audio session volume: {error}"))
-            }
-        })
-    }
-
-    pub fn set_app_session_mute(session_id: String, muted: bool) -> Result<(), String> {
-        run_in_mta(move || {
-            let volume = find_render_session_volume(&device_enumerator()?, &session_id)?;
-            unsafe {
-                volume
-                    .SetMute(muted, std::ptr::null())
-                    .map_err(|error| format!("Failed to set audio session mute: {error}"))
             }
         })
     }
@@ -381,22 +380,8 @@ mod imp {
         T: Send + 'static,
         F: FnOnce() -> Result<T, String> + Send + 'static,
     {
-        thread::spawn(move || {
-            unsafe {
-                CoInitializeEx(None, COINIT_MULTITHREADED)
-                    .ok()
-                    .map_err(|error| {
-                        format!("Failed to initialize audio COM apartment: {error}")
-                    })?;
-            }
-            let result = operation();
-            unsafe {
-                CoUninitialize();
-            }
-            result
-        })
-        .join()
-        .map_err(|_| "Audio operation panicked".to_string())?
+        // One long-lived MTA worker owns the audio COM apartment (RS-08).
+        crate::ipc::workers::mta().run(operation)
     }
 
     fn device_enumerator() -> Result<IMMDeviceEnumerator, String> {
@@ -691,33 +676,17 @@ mod imp {
 
 #[cfg(not(target_os = "windows"))]
 mod imp {
-    use super::{AudioDeviceInfo, AudioSessionInfo, AudioState, SetDefaultAudioDeviceRequest};
+    use super::{AudioState, SetDefaultAudioDeviceRequest};
 
     pub fn get_audio_state() -> Result<AudioState, String> {
         Err("Audio controls are only supported on Windows".to_string())
-    }
-
-    pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
-        Ok(Vec::new())
-    }
-
-    pub fn list_audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
-        Ok(Vec::new())
     }
 
     pub fn set_master_volume_scalar(_scalar: f32) -> Result<(), String> {
         Err("Audio controls are only supported on Windows".to_string())
     }
 
-    pub fn set_master_mute(_muted: bool) -> Result<(), String> {
-        Err("Audio controls are only supported on Windows".to_string())
-    }
-
     pub fn set_app_session_volume_scalar(_session_id: String, _scalar: f32) -> Result<(), String> {
-        Err("Audio controls are only supported on Windows".to_string())
-    }
-
-    pub fn set_app_session_mute(_session_id: String, _muted: bool) -> Result<(), String> {
         Err("Audio controls are only supported on Windows".to_string())
     }
 

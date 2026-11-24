@@ -7,7 +7,7 @@ const bridge = fileURLToPath(new URL('./bridge.ts', import.meta.url));
 export default defineConfig({
   root: directory,
   plugins: [svelte()],
-  resolve: { alias: Object.fromEntries(['core', 'event', 'window'].map((name) => [`@tauri-apps/api/${name}`, bridge])) },
+  resolve: { alias: Object.fromEntries(['core', 'event', 'window', 'webviewWindow'].map((name) => [`@tauri-apps/api/${name}`, bridge])) },
   server: { host: '127.0.0.1', port: 4178, strictPort: true, fs: { allow: [fileURLToPath(new URL('../../../', import.meta.url))] } },
   build: { outDir: fileURLToPath(new URL('../../../node_modules/.cache/stack-mouse-browser', import.meta.url)), emptyOutDir: true }
 });

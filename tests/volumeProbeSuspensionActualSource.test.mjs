@@ -24,7 +24,7 @@ test('actual volume collector rejects suspended work and cancels retired running
     .replace('/* ACTUAL_COLLECT */', block(source, 'pub fn collect('))
     .replace('/* HELPER_SOURCE */', JSON.stringify(resolve('src-tauri/tests/fixtures/system_info_probe_child.rs')));
   writeFileSync(join(directory, 'src/lib.rs'), fixture);
-  writeFileSync(join(directory, 'Cargo.toml'), '[package]\nname="volume-probe-suspension"\nversion="0.0.0"\nedition="2021"\n[dependencies]\nserde={version="1",features=["derive"]}\nserde_json="1"\nwindows={version="0.61.3",features=["Win32_Foundation","Win32_System_JobObjects","Win32_System_Pipes","Win32_System_Threading","Win32_Security"]}\n');
+  writeFileSync(join(directory, 'Cargo.toml'), '[package]\nname="volume-probe-suspension"\nversion="0.0.0"\nedition="2021"\n[dependencies]\nserde={version="1",features=["derive"]}\nserde_json="1"\nspecta={version="=2.0.0-rc.28",features=["derive"]}\nspecta-typescript="=0.0.15"\nwindows={version="0.61.3",features=["Win32_Foundation","Win32_System_JobObjects","Win32_System_Pipes","Win32_System_Threading","Win32_Security"]}\n');
   const result = spawnSync('cargo', ['test', '--offline', '--manifest-path', join(directory, 'Cargo.toml'), '--target-dir', join(base, 'target'), '--', '--nocapture'], { encoding: 'utf8', timeout: 120000, env: { ...process.env, RUSTC_WRAPPER: '', RUSTC_WORKSPACE_WRAPPER: '' } });
   const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`; writeFileSync(join(base, 'latest.log'), output); writeFileSync(join(base, 'latest-artifact.txt'), directory);
   assert.equal(result.status, 0, `Actual volume collector/executor failed (${directory}):\n${output}`);

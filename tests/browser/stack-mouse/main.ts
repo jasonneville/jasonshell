@@ -97,7 +97,7 @@ async function editorJourney() {
   await sidePress(3, element('[role="alertdialog"]')!);
   assert(!exists('[role="alertdialog"]') && element('.cm-content')?.textContent === 'unsaved browser draft', 'Cancel lost draft');
   await sidePress(3, element('.cm-content')!);
-  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent === 'Discard')!.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent?.trim() === 'Discard')!.click();
   await until(() => exists('[aria-label="Folder details"]'), 'Discard failed to close editor');
   unchanged(reads);
 }
@@ -173,11 +173,11 @@ async function viewportJourney() {
   await until(() => element('.stack-text-editor-draft-state')?.textContent?.includes('Draft changed'), 'Viewport draft did not become dirty');
   await sidePress(3, content);
   await until(() => exists('[role="alertdialog"]'), 'Dirty viewport Back failed to prompt');
-  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent === 'Cancel')!.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent?.trim() === 'Cancel')!.click();
   await layoutSettled();
   assert(!exists('[aria-label="Folder details"]') && element('.cm-content')?.textContent === 'unsaved viewport draft', 'Cancel lost editor/draft');
   await sidePress(3, element('.cm-content')!);
-  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent === 'Discard')!.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((button) => button.textContent?.trim() === 'Discard')!.click();
   await checkRestored(bottom, reads);
 
   const latest = await scrollLargeFolder(100);

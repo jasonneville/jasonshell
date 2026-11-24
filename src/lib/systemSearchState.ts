@@ -59,7 +59,7 @@ export function searchPanelPayloadSignature(payload: SearchPanelPayload): string
       subtitle: result.subtitle,
       terms: result.terms,
       priority: result.priority,
-      iconDataUrl: result.iconDataUrl ?? null,
+      iconUrl: result.iconUrl ?? null,
       path: result.path ?? null,
       url: result.url ?? null,
       actionId: result.actionId ?? null,

@@ -1,3 +1,4 @@
+import type { RenderResult } from '@testing-library/svelte';
 import { render, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,7 +6,7 @@ import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svel
 import { defaultShellSettings } from '../../src/lib/settings';
 import { tauriMocks } from './setup';
 
-vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'settings-panel' }) }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'settings-panel', listen: (name: string, handler: unknown) => tauriMocks().listen(name, handler, { target: { kind: 'WebviewWindow', label: 'settings-panel' } }) }) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'settings-panel', listen: tauriMocks().listen }) }));
 
 // Production Settings with only the native boundary mocked.
@@ -43,8 +44,8 @@ beforeEach(() => {
   });
 });
 
-const trigger = (view: ReturnType<typeof render>, label: string) => view.container.querySelector<HTMLButtonElement>(`button.melt-select-trigger[aria-label="${label}"]`)!;
-async function choose(view: ReturnType<typeof render>, label: string, option: string) {
+const trigger = (view: RenderResult<any>, label: string) => view.container.querySelector<HTMLButtonElement>(`button.melt-select-trigger[aria-label="${label}"]`)!;
+async function choose(view: RenderResult<any>, label: string, option: string) {
   const user = userEvent.setup();
   await user.click(trigger(view, label));
   await user.click(await view.findByRole('option', { name: option, hidden: true }));

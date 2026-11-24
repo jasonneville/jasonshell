@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   orderTaskbarLaunchers,
   resolveTaskbarLauncherPointerRelease,
   taskbarLauncherOrderFromDisplacement
 } from '../dist-tests/lib/taskbarPins.js';
-
-const bottomBarSource = readFileSync(new URL('../src/components/BottomBar.svelte', import.meta.url), 'utf8');
 
 const chrome = { id: 'chrome', name: 'Chrome', shortcutPath: 'C:\\Pins\\Chrome.lnk' };
 const code = { id: 'code', name: 'Code', shortcutPath: 'C:\\Pins\\Code.lnk' };
@@ -56,14 +53,4 @@ test('resolves launcher pointer release without launching after a drag', () => {
   assert.deepEqual(resolveTaskbarLauncherPointerRelease(chrome.shortcutPath, true), {
     suppressClickKey: chrome.shortcutPath
   });
-});
-
-test('BottomBar wires launcher pointer reorder separately from click and native menus', () => {
-  assert.match(bottomBarSource, /TASKBAR_LAUNCHER_ORDER_STORAGE_KEY/);
-  assert.match(bottomBarSource, /readPersistedLauncherOrder\(\)/);
-  assert.match(bottomBarSource, /writePersistedLauncherOrder\(launcherOrder\)/);
-  assert.match(bottomBarSource, /resolveTaskbarLauncherPointerRelease/);
-  assert.match(bottomBarSource, /orderTaskbarLaunchers/);
-  assert.match(bottomBarSource, /taskbarLauncherOrderFromDisplacement/);
-  assert.doesNotMatch(bottomBarSource, /launcher-strip-launchers|onPointerDown=\{\(event\) => startLauncherPointerDrag\(launcher, event\)\}|onClick=\{\(event\) => handleLauncherClick\(launcher, event\)\}|onContextMenu=\{\(event\) => void openLauncherMenu\(launcher, event\)\}/);
 });

@@ -1,5 +1,9 @@
 //! Bounded ACTUAL binary-module acceptance runner; never executes shell main.
-use std::{process::Command, thread, time::{Duration, Instant}};
+use std::{
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
 const CASES: &[&str] = &[
     "snip_runtime_escape_events_concurrent_cancel_arm_boundary_never_loses_escape",
     "snip_runtime_escape_mailbox_arming_busy_cannot_lose_selection_cancellation",
@@ -42,35 +46,77 @@ const CASES: &[&str] = &[
     "snip_runtime_registered_panel_hold_tracks_helper_generation_phase_and_user_switch",
 ];
 fn cargo(args: &[&str]) -> std::process::Output {
-    let path=std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-        .join("Temp/opencode").join(format!("snip-runtime-child-{}.log",std::process::id()));
-    let file=std::fs::File::create(&path).unwrap();
-    let mut child=Command::new(env!("CARGO")).current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(args).stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
-    let deadline=Instant::now()+Duration::from_secs(90);
-    let status=loop {
-        if let Some(status)=child.try_wait().unwrap() { break status; }
-        if Instant::now()>=deadline {
-            let _=child.kill(); let _=child.wait(); let _=std::fs::remove_file(&path);
+    let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+        .join("Temp/opencode")
+        .join(format!("snip-runtime-child-{}.log", std::process::id()));
+    let file = std::fs::File::create(&path).unwrap();
+    let mut child = Command::new(env!("CARGO"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(args)
+        .stdout(file.try_clone().unwrap())
+        .stderr(file)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&path);
             panic!("bounded runtime acceptance compilation/run timeout");
         }
         thread::sleep(Duration::from_millis(25));
     };
-    let bytes=std::fs::read(&path).unwrap(); std::fs::remove_file(path).unwrap();
-    std::process::Output { status,stdout:bytes,stderr:Vec::new() }
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::process::Output {
+        status,
+        stdout: bytes,
+        stderr: Vec::new(),
+    }
 }
 #[test]
 fn actual_binary_runtime_acceptance_requires_every_body() {
-    let listed=cargo(&["test","--bin","jason-shell","snip_runtime_","--","--list"]);
-    assert!(listed.status.success(),"actual module compile failed: {}",String::from_utf8_lossy(&listed.stdout));
-    let listing=String::from_utf8_lossy(&listed.stdout);
+    let listed = cargo(&[
+        "test",
+        "--bin",
+        "jason-shell",
+        "snip_runtime_",
+        "--",
+        "--list",
+    ]);
+    assert!(
+        listed.status.success(),
+        "actual module compile failed: {}",
+        String::from_utf8_lossy(&listed.stdout)
+    );
+    let listing = String::from_utf8_lossy(&listed.stdout);
     for case in CASES {
         assert!(listing.lines().any(|line|line.ends_with(&format!("{case}: test"))),
             "missing actual Runtime acceptance include bridge/case {case}; zero-test GREEN forbidden");
     }
-    let run=cargo(&["test","--bin","jason-shell","snip_runtime_","--","--test-threads=1"]);
-    assert!(run.status.success(),"actual Runtime acceptance failed: {}",String::from_utf8_lossy(&run.stdout));
-    let output=String::from_utf8_lossy(&run.stdout);
-    assert!(output.contains(&format!("test result: ok. {} passed; 0 failed; 0 ignored;",CASES.len())),
-        "every listed body must execute, none ignored: {output}");
+    let run = cargo(&[
+        "test",
+        "--bin",
+        "jason-shell",
+        "snip_runtime_",
+        "--",
+        "--test-threads=1",
+    ]);
+    assert!(
+        run.status.success(),
+        "actual Runtime acceptance failed: {}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    let output = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        output.contains(&format!(
+            "test result: ok. {} passed; 0 failed; 0 ignored;",
+            CASES.len()
+        )),
+        "every listed body must execute, none ignored: {output}"
+    );
 }

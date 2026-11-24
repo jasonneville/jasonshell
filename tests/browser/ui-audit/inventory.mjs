@@ -6,7 +6,7 @@ const output = process.argv[3] ?? 'test-results/ui-audit-inventory';
 const bounds = {
   'top-bar': [1280, 24], 'bottom-bar': [1280, 33], 'snip-overlay': [1280, 720], 'snip-preview': [320, 264],
   'task-gallery': [384, 208], 'task-preview': [332, 228], 'search-panel': [420, 320], 'stack-popup': [980, 430],
-  'process-manager': [720, 520], 'quick-launch-panel': [360, 360], 'control-plane': [860, 620], 'settings-panel': [440, 520],
+  'process-manager': [720, 520], 'quick-launch-panel': [360, 360], 'settings-panel': [440, 520],
   'tray-panel': [252, 220], 'terminal-panel': [860, 520], 'command-panel': [460, 420], 'audio-panel': [320, 430],
   'speech-history-panel': [360, 430], 'calendar-panel': [360, 430], 'speech-indicator': [280, 44], 'context-menu-overlay': [360, 360]
 };

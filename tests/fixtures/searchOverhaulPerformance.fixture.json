@@ -18,7 +18,7 @@
     },
     {
       "name": "sync storage/filesystem/icon work",
-      "patterns": ["localStorage", "readFileSync\\(", "readdirSync\\(", "statSync\\(", "iconDataUrl"]
+      "patterns": ["localStorage", "readFileSync\\(", "readdirSync\\(", "statSync\\(", "iconUrl"]
     },
     {
       "name": "Everything or Windows Search setup",

@@ -101,7 +101,7 @@ fn web_result(
         match_reason: match_reason.to_string(),
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: None,
+        icon_url: None,
     }
 }
 

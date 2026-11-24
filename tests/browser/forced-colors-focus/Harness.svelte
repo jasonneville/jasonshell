@@ -1,4 +1,4 @@
-<script lang="ts">
+<script>
   import ContextMenu from '../../../src/components/ContextMenu.svelte';
   import StackConfirmDialog from '../../../src/components/StackConfirmDialog.svelte';
   import '../../../src/components/ProcessManagerSurface.css';

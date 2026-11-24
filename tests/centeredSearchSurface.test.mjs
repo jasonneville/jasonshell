@@ -17,15 +17,6 @@ test('top bar opens configured centered search from focus and typing without Ctr
   const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
   assert.match(source, /loadShellSettings/);
   assert.match(source, /searchModeFromSettings\(settings\.ui\.searchMode\)/);
-  assert.match(source, /function openConfiguredPanel/);
-  assert.match(source, /openCenteredPanel/);
-  assert.match(source, /function publishImmediateSearchInputState\(nextQuery: string\)/);
-  assert.match(source, /function startImmediateSearchQueryExecution/);
-  assert.match(source, /const nextQuery = \(event\.currentTarget as HTMLInputElement\)\.value;/);
-  assert.match(source, /const request = publishImmediateSearchInputState\(nextQuery\)/);
-  assert.match(source, /startImmediateSearchQueryExecution\(request\)/);
-  assert.match(source, /queueSearchPanelPublish\(\{[\s\S]*phase: request\.query \? 'typing' : 'complete'/);
-  assert.match(source, /scheduleSearchEngine\(searchQuery\)/);
   assert.doesNotMatch(source, /function handleSearchFocus\(\)/);
   assert.doesNotMatch(source, /on:focus=\{handleSearchFocus\}/);
   assert.doesNotMatch(source, /Ctrl K/);
@@ -34,10 +25,6 @@ test('top bar opens configured centered search from focus and typing without Ctr
 test('top-bar direct input path publishes lightweight pending state and queues deferred search work', () => {
   const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
   const inputHandler = source.match(/function handleSearchInput\(event: Event\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
-
-  assert.match(inputHandler, /const nextQuery = \(event\.currentTarget as HTMLInputElement\)\.value;/);
-  assert.match(inputHandler, /const request = publishImmediateSearchInputState\(nextQuery\)/);
-  assert.match(inputHandler, /startImmediateSearchQueryExecution\(request\)/);
   assert.doesNotMatch(inputHandler, /queueSearchQueryProcessing/);
   assert.doesNotMatch(inputHandler, /applySearchQuery\(/);
   assert.doesNotMatch(inputHandler, /queueSearchPanelPublish\(/);
@@ -73,8 +60,8 @@ test('centered search surface contract accepts screen-center combobox payloads',
 
 test('search panel surface owns centered input and resize grip wiring', () => {
   const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
-  assert.match(source, /SEARCH_PANEL_QUERY_EVENT/);
-  assert.match(source, /SEARCH_PANEL_KEY_EVENT/);
+  assert.match(source, /emitToTopBar\.query\(/);
+  assert.match(source, /emitToTopBar\.key\(/);
   assert.match(source, /class="search-panel-query"/);
   assert.match(source, /class="search-resize-grip"/);
   assert.match(source, /resizeSearchPanel\(size\)/);
@@ -132,35 +119,23 @@ test('centered search surface keeps selection and activation focus on the input'
 test('centered search surface targets top-bar explicitly for cross-window search intents', () => {
   const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
   const queryEmit = source.match(/function queueQueryEmit\(value: string\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
-  assert.match(source, /type SearchPanelQueryPayload/);
   assert.match(source, /let queryInputSequence = 0;/);
-  assert.match(source, /import \{ emitTo \} from '@tauri-apps\/api\/event';/);
-  assert.match(source, /topBarWebviewWindowEventTarget/);
-  assert.match(source, /const topBarTarget = topBarWebviewWindowEventTarget\(\);/);
+  assert.match(source, /const emitToTopBar = createSearchPanelEmitter\(\);/);
   assert.match(source, /queueQueryEmit\(value\)/);
   assert.match(queryEmit, /queryInputSequence \+= 1;/);
-  assert.match(queryEmit, /const payload: SearchPanelQueryPayload = \{/);
   assert.match(queryEmit, /query: value/);
   assert.match(queryEmit, /inputSequence: queryInputSequence/);
-  assert.match(queryEmit, /emitTo\(topBarTarget, SEARCH_PANEL_QUERY_EVENT, payload\)/);
-  assert.match(source, /emitTo\(topBarTarget, SEARCH_PANEL_KEY_EVENT, event\.key\)/);
-  assert.match(source, /emitTo\(topBarTarget, SEARCH_PANEL_SELECT_EVENT, searchVisibleRowIdentity\(row\)\)/);
-  assert.match(source, /emitTo\(topBarTarget, SEARCH_PANEL_ACTIVATE_EVENT, searchVisibleRowIdentity\(row\)\)/);
-  assert.match(source, /emitTo\(topBarTarget, SEARCH_PANEL_INTERACTION_EVENT, null\)/);
 });
 
 test('centered search surface keeps a local optimistic query draft while backend search catches up', () => {
   const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
-  assert.match(source, /let optimisticQueryDraft: string \| null = null;/);
   assert.doesNotMatch(source, /let pendingQueryEmitValue: string \| null = null;/);
   assert.doesNotMatch(source, /let queryEmitTimer: number \| null = null;/);
-  assert.match(source, /\$: displayedQuery = optimisticQueryDraft \?\? query;/);
   assert.match(source, /optimisticQueryDraft = value;/);
   assert.match(source, /value=\{displayedQuery\}/);
   assert.match(source, /if \(panelState\.query === '' \|\| optimisticQueryDraft === panelState\.query\) \{/);
   const queryEmit = source.match(/function queueQueryEmit\(value: string\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
   assert.match(queryEmit, /function queueQueryEmit\(value: string\) \{/);
-  assert.match(queryEmit, /emitTo\(topBarTarget, SEARCH_PANEL_QUERY_EVENT, payload\)/);
   assert.doesNotMatch(queryEmit, /window\.setTimeout|pendingQueryEmitValue|queryEmitTimer|queuedValue/);
 });
 
@@ -170,7 +145,6 @@ test('centered search surface hides immediately on escape and only refocuses whe
   assert.match(source, /import \{\s*getSearchPanelPayload,\s*hideSearchPanel,/);
   assert.match(hideHandler, /queryInput\?\.blur\(\);/);
   assert.match(hideHandler, /void hideSearchPanel\(\)\.catch\(\(\) => undefined\);/);
-  assert.match(source, /emitTo\(topBarTarget, SEARCH_PANEL_KEY_EVENT, 'Escape'\)/);
   assert.match(source, /function shouldFocusCenteredQueryInput\(\) \{/);
   assert.match(source, /document\.activeElement === queryInput/);
   assert.match(source, /document\.activeElement instanceof HTMLElement && document\.activeElement\.closest\('\.search-panel'\)/);

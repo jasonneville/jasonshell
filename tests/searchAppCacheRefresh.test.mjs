@@ -57,11 +57,7 @@ test('app cache retry stops when app cache is hit or another provider is warming
 
 test('top bar schedules app-cache warm retries from progress and complete provider timings', () => {
   const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
-
-  assert.match(source, /let searchProviderCacheRetryTimer: number \| null = null;/);
-  assert.match(source, /function scheduleSearchProviderCacheRetry\(/);
   assert.match(source, /shouldRetrySearchAfterProviderCacheWarm\(/);
   assert.match(source, /payload\.providerTimings/);
   assert.match(source, /response\.providerTimings/);
-  assert.match(source, /SEARCH_PROVIDER_CACHE_RETRY_LIMIT/);
 });

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { setUiStateClientForTests } from '../dist-tests/lib/uiState.js';
+import { createFakeRust, memoryStorage, started } from './support/fakeRustUiState.mjs';
 import {
   SHELL_THEME_STORAGE_KEY,
-  SHELL_THEME_CHANNEL,
   SHELL_THEMES,
   applyShellTheme,
   defaultShellThemeId,
@@ -200,19 +201,13 @@ test('theme normalization and DOM application are storage-safe', () => {
       colorScheme: ''
     }
   };
-  const storage = new Map();
-  const stored = applyShellTheme('github-light', {
-    documentElement,
-    storage: {
-      getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value)
-    }
-  });
+  const storage = memoryStorage();
+  const stored = applyShellTheme('github-light', { documentElement, storage });
 
   assert.equal(stored.id, 'github-light');
   assert.equal(documentElement.dataset.theme, 'github-light');
   assert.equal(documentElement.style.colorScheme, 'light');
-  assert.equal(storage.get(SHELL_THEME_STORAGE_KEY), 'github-light');
+  assert.deepEqual(storage.writes, [], 'applying paints only; persistence is a confirmed Rust save');
 });
 
 test('theme is applied before Svelte mounts to reduce shell paint mismatch', () => {
@@ -220,90 +215,63 @@ test('theme is applied before Svelte mounts to reduce shell paint mismatch', () 
   assert.ok(mainSource.indexOf('applyShellTheme(storedShellThemeId(), { storage: null })') < mainSource.indexOf('mount(App'));
 });
 
-test('theme sync listens for cross-webview updates and releases listeners', () => {
-  const originalWindow = globalThis.window;
-  const originalDocument = globalThis.document;
-  const originalBroadcastChannel = globalThis.BroadcastChannel;
-  const storage = new Map([[SHELL_THEME_STORAGE_KEY, 'base-light']]);
-  const documentElement = {
-    dataset: {},
-    style: {
-      colorScheme: ''
-    }
-  };
-  const listeners = new Map();
-  const removedListeners = [];
-  const channels = [];
+function stubDocument() {
+  const documentElement = { dataset: {}, style: { colorScheme: '', setProperty() {}, removeProperty() {} } };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement } });
+  return { documentElement, restore: () => (original ? Object.defineProperty(globalThis, 'document', original) : delete globalThis.document) };
+}
 
-  class MockBroadcastChannel {
-    constructor(name) {
-      this.name = name;
-      this.onmessage = null;
-      this.closed = false;
-      channels.push(this);
-    }
-
-    postMessage(data) {
-      for (const channel of channels) {
-        if (channel !== this && !channel.closed) {
-          channel.onmessage?.({ data });
-        }
-      }
-    }
-
-    close() {
-      this.closed = true;
-    }
-  }
-
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      localStorage: {
-        getItem: (key) => storage.get(key) ?? null,
-        setItem: (key, value) => storage.set(key, value)
-      },
-      addEventListener: (type, listener) => listeners.set(type, listener),
-      removeEventListener: (type, listener) => removedListeners.push([type, listener])
-    }
-  });
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: { documentElement }
-  });
-  Object.defineProperty(globalThis, 'BroadcastChannel', {
-    configurable: true,
-    value: MockBroadcastChannel
-  });
-
+test('theme sync follows the Rust-owned selection, exactly once per change, including this window\'s own saves', async () => {
+  const { persistThemeSelection } = await import('../dist-tests/lib/themePersistence.js');
+  const { subscribeShellThemes } = await import('../dist-tests/lib/themes.js');
+  const rust = createFakeRust();
+  const mine = rust.window();
+  const other = rust.window();
+  setUiStateClientForTests(mine.client);
+  const page = stubDocument();
   try {
+    await started(mine);
+    await started(other);
     const cleanup = installShellThemeSync();
-    assert.equal(channels[0].name, SHELL_THEME_CHANNEL);
-    assert.equal(documentElement.dataset.theme, 'base-light');
-    assert.equal(documentElement.style.colorScheme, 'light');
+    const seen = [];
+    const unsubscribe = subscribeShellThemes((state) => seen.push(state.selectedId));
+    assert.deepEqual(seen, ['base-dark'], 'subscribe replays the current state once');
 
-    listeners.get('storage')?.({ key: SHELL_THEME_STORAGE_KEY, newValue: 'nord' });
-    assert.equal(documentElement.dataset.theme, 'nord');
-    assert.equal(documentElement.style.colorScheme, 'dark');
+    await other.client.save('themes', { version: 1, revision: 'x', selectedId: 'nord', customThemes: [] }, 0);
+    assert.equal(page.documentElement.dataset.theme, 'nord');
+    assert.equal(page.documentElement.style.colorScheme, 'dark');
+    assert.deepEqual(seen, ['base-dark', 'nord'], 'a change made in another window fires once');
 
-    channels[0].onmessage?.({ data: 'dracula' });
-    assert.equal(documentElement.dataset.theme, 'dracula');
+    await persistThemeSelection('github-light');
+    assert.equal(page.documentElement.dataset.theme, 'github-light');
+    assert.deepEqual(seen, ['base-dark', 'nord', 'github-light'], 'the saving window also fires once, not for both the result and the event');
 
     cleanup();
-    assert.equal(channels[0].closed, true);
-    assert.deepEqual(removedListeners, [['storage', listeners.get('storage')]]);
+    await other.client.save('themes', { version: 1, revision: 'x', selectedId: 'dracula', customThemes: [] }, 2);
+    assert.equal(page.documentElement.dataset.theme, 'github-light', 'a disposed sync no longer follows');
+    unsubscribe();
   } finally {
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: originalWindow
-    });
-    Object.defineProperty(globalThis, 'document', {
-      configurable: true,
-      value: originalDocument
-    });
-    Object.defineProperty(globalThis, 'BroadcastChannel', {
-      configurable: true,
-      value: originalBroadcastChannel
-    });
+    page.restore();
+    setUiStateClientForTests(null);
+  }
+});
+
+test('a pushed snapshot older than the cache is dropped (stale revisions never roll the theme back)', async () => {
+  const rust = createFakeRust();
+  const win = rust.window();
+  setUiStateClientForTests(win.client);
+  const page = stubDocument();
+  try {
+    await started(win);
+    const cleanup = installShellThemeSync();
+    await rust.window().client.save('themes', { version: 1, revision: 'x', selectedId: 'nord', customThemes: [] }, 0);
+    const old = { ...rust.snapshot(), revision: 0, themes: { revision: 0, value: null } };
+    assert.equal(win.client.accept(old), false);
+    assert.equal(page.documentElement.dataset.theme, 'nord');
+    cleanup();
+  } finally {
+    page.restore();
+    setUiStateClientForTests(null);
   }
 });

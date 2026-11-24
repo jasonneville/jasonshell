@@ -1,8 +1,8 @@
+use crate::ipc::IpcError;
 use crate::shell_windows::{
     SEARCH_PANEL_HEIGHT_LOGICAL, SEARCH_PANEL_LABEL, SEARCH_PANEL_WIDTH_LOGICAL, TOP_BAR_LABEL,
 };
-use crate::stack_popup::{authorize_stack_command, CallerAuthError, StackCommandAuth};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
@@ -19,18 +19,108 @@ const CENTERED_SEARCH_MIN_HEIGHT_LOGICAL: f64 = 320.0;
 const CENTERED_SEARCH_MAX_WIDTH_LOGICAL: f64 = 1_200.0;
 const CENTERED_SEARCH_MAX_HEIGHT_LOGICAL: f64 = 900.0;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowSearchPanelRequest {
     pub anchor_left: f64,
     pub anchor_width: f64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CenteredSearchPanelRequest {
     pub width: f64,
     pub height: f64,
+}
+
+/// Maximum results in one published payload (the renderer shows at most 100).
+const MAX_PANEL_RESULTS: usize = 200;
+/// Hard cap for one serialized payload (result icons are data URLs).
+const MAX_PANEL_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PANEL_TEXT_CHARS: usize = 4096;
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchPanelResult {
+    pub id: String,
+    pub provider_id: Option<String>,
+    pub kind: String,
+    pub title: String,
+    pub subtitle: String,
+    pub terms: String,
+    pub priority: f64,
+    pub score: Option<f64>,
+    pub icon_url: Option<String>,
+    pub path: Option<String>,
+    pub url: Option<String>,
+    pub action_id: Option<String>,
+    pub action_args: Option<Vec<String>>,
+    pub copy_text: Option<String>,
+    pub auto_complete_text: Option<String>,
+    pub title_highlight_data: Option<Vec<u32>>,
+    pub subtitle_highlight_data: Option<Vec<u32>>,
+    pub record_key: Option<String>,
+    pub match_reason: Option<String>,
+    pub run_count: Option<f64>,
+    pub top_most: Option<bool>,
+    pub provider_health: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchPanelPresentation {
+    Anchored,
+    Centered,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchPanelPhase {
+    Typing,
+    Local,
+    Provider,
+    Complete,
+    Error,
+}
+
+/// Search results published by the top bar for the search panel to render.
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchPanelPayload {
+    pub query: String,
+    pub results: Vec<SearchPanelResult>,
+    /// Index into `results`; `-1` means no row is selected.
+    pub selected_index: i32,
+    pub status_message: String,
+    pub presentation: Option<SearchPanelPresentation>,
+    pub phase: Option<SearchPanelPhase>,
+    /// Monotonic publish counter; a safe integer, so it travels as a JS number.
+    #[specta(type = Option<f64>)]
+    pub sequence: Option<u64>,
+}
+
+impl SearchPanelPayload {
+    /// Size and shape bounds; the renderer is untrusted input for this command.
+    pub fn validate(&self) -> Result<(), IpcError> {
+        if self.results.len() > MAX_PANEL_RESULTS {
+            return Err(IpcError::invalid("Too many search results"));
+        }
+        if self.query.chars().count() > MAX_PANEL_TEXT_CHARS
+            || self.status_message.chars().count() > MAX_PANEL_TEXT_CHARS
+        {
+            return Err(IpcError::invalid("Search text is too long"));
+        }
+        if self.selected_index < -1 {
+            return Err(IpcError::invalid("Search selection is out of range"));
+        }
+        let size = serde_json::to_vec(self)
+            .map_err(|_| IpcError::invalid("Search payload is not serializable"))?
+            .len();
+        if size > MAX_PANEL_PAYLOAD_BYTES {
+            return Err(IpcError::invalid("Search payload is too large"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -42,10 +132,11 @@ pub struct SearchPanelRuntimeState {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_search_panel(
     app_handle: AppHandle,
     request: ShowSearchPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
@@ -80,16 +171,18 @@ pub fn show_search_panel(
     panel
         .set_position(PhysicalPosition::new(panel_x, panel_y))
         .map_err(|error| format!("Failed to position the search panel: {error}"))?;
-    panel
+    (panel
         .show()
-        .map_err(|error| format!("Failed to show the search panel: {error}"))
+        .map_err(|error| format!("Failed to show the search panel: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_centered_search_panel(
     app_handle: AppHandle,
     request: CenteredSearchPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
@@ -126,16 +219,18 @@ pub fn show_centered_search_panel(
     panel
         .show()
         .map_err(|error| format!("Failed to show centered search panel: {error}"))?;
-    panel
+    (panel
         .set_focus()
-        .map_err(|error| format!("Failed to focus centered search panel: {error}"))
+        .map_err(|error| format!("Failed to focus centered search panel: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn resize_search_panel(
     app_handle: AppHandle,
     request: CenteredSearchPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
@@ -143,23 +238,25 @@ pub fn resize_search_panel(
         .scale_factor()
         .map_err(|error| format!("Failed to read the search panel scale factor: {error}"))?;
     let logical_size = bounded_centered_search_size(request);
-    panel
+    (panel
         .set_size(PhysicalSize::new(
             (logical_size.width * scale_factor).round() as u32,
             (logical_size.height * scale_factor).round() as u32,
         ))
-        .map_err(|error| format!("Failed to resize search panel: {error}"))
+        .map_err(|error| format!("Failed to resize search panel: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn hide_search_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_search_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
     panel
         .hide()
         .map_err(|error| format!("Failed to hide the search panel: {error}"))?;
-    emit_search_panel_closed_to_top_bar(&app_handle)
+    (emit_search_panel_closed_to_top_bar(&app_handle)).map_err(IpcError::from)
 }
 
 pub fn emit_search_panel_closed_to_top_bar(app_handle: &AppHandle) -> Result<(), String> {
@@ -169,27 +266,42 @@ pub fn emit_search_panel_closed_to_top_bar(app_handle: &AppHandle) -> Result<(),
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn publish_search_panel(
+    window: WebviewWindow,
     app_handle: AppHandle,
     state: tauri::State<'_, Mutex<SearchPanelRuntimeState>>,
-    payload: Value,
-) -> Result<(), String> {
+    payload: SearchPanelPayload,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "publish_search_panel")?;
+    payload.validate()?;
+    let payload = serde_json::to_value(&payload)
+        .map_err(|_| IpcError::invalid("Search payload is not serializable"))?;
     if !store_search_panel_payload(&state, payload.clone()) {
         return Ok(());
     }
     let _panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
-    app_handle
+    (app_handle
         .emit_to(SEARCH_PANEL_LABEL, SEARCH_PANEL_UPDATE_EVENT, payload)
-        .map_err(|error| format!("Failed to publish search panel results: {error}"))
+        .map_err(|error| format!("Failed to publish search panel results: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_search_panel_payload(
+    window: WebviewWindow,
     state: tauri::State<'_, Mutex<SearchPanelRuntimeState>>,
-) -> Result<Option<Value>, String> {
-    Ok(latest_search_panel_payload(&state))
+) -> Result<Option<SearchPanelPayload>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_search_panel_payload")?;
+    latest_search_panel_payload(&state)
+        .map(|value| {
+            serde_json::from_value(value)
+                .map_err(|_| IpcError::internal("Stored search payload is malformed"))
+        })
+        .transpose()
 }
 
 const MAX_COPY_SEARCH_TEXT_CHARS: usize = 4096;
@@ -208,38 +320,32 @@ pub(crate) fn validate_copy_search_text(text: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn copy_search_text(window: WebviewWindow, text: String) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::COPY_SEARCH_TEXT,
-            callers: &[TOP_BAR_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn copy_search_text(window: WebviewWindow, text: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "copy_search_text")?;
     validate_copy_search_text(&text)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    (crate::ipc::blocking::run_blocking("copy_search_text", move || {
         crate::speech_clipboard::write_unicode_text(&text)
             .map_err(|error| format!("Could not copy to the clipboard ({})", error.code()))
     })
-    .await
-    .map_err(|error| format!("Could not copy to the clipboard: {error}"))?
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub async fn open_search_url(window: WebviewWindow, url: String) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_SEARCH_URL,
-            callers: &[TOP_BAR_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn open_search_url(window: WebviewWindow, url: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_search_url")?;
     let url = crate::search::providers::web::validate_search_open_url(&url)?;
-    tauri::async_runtime::spawn_blocking(move || open_url_native(&url))
-        .await
-        .map_err(|error| format!("Could not open the URL: {error}"))?
+    // ShellExecute may load COM protocol handlers or show a prompt: it gets its
+    // own bounded interactive STA thread, never the shared short-job worker.
+    (crate::ipc::blocking::run_blocking("open_search_url", move || {
+        crate::ipc::workers::run_interactive_blocking("open_search_url", move || {
+            open_url_native(&url)
+        })
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[cfg(target_os = "windows")]
@@ -289,7 +395,7 @@ fn open_url_native(_url: &str) -> Result<(), String> {
 fn store_search_panel_payload(state: &Mutex<SearchPanelRuntimeState>, payload: Value) -> bool {
     let mut guard = state
         .lock()
-        .expect("search panel runtime state is poisoned");
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(sequence) = search_panel_payload_sequence(&payload) {
         let query = search_panel_payload_query(&payload);
         let phase_rank = search_panel_payload_phase_rank(&payload);
@@ -315,7 +421,7 @@ fn store_search_panel_payload(state: &Mutex<SearchPanelRuntimeState>, payload: V
 fn latest_search_panel_payload(state: &Mutex<SearchPanelRuntimeState>) -> Option<Value> {
     state
         .lock()
-        .expect("search panel runtime state is poisoned")
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .latest_payload
         .clone()
 }
@@ -507,6 +613,7 @@ mod centered_placement_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::SearchPanelPayload;
     use super::{
         anchored_panel_x, bounded_centered_search_size, latest_search_panel_payload,
         store_search_panel_payload, CenteredSearchPanelRequest, SearchPanelRuntimeState,
@@ -515,6 +622,20 @@ mod tests {
     use crate::shell_windows::{SEARCH_PANEL_HEIGHT_LOGICAL, SEARCH_PANEL_WIDTH_LOGICAL};
     use serde_json::json;
     use std::sync::Mutex;
+
+    #[test]
+    fn panel_payload_accepts_no_selection_and_rejects_lower_indexes() {
+        let payload = |index: i64| {
+            serde_json::from_value::<SearchPanelPayload>(json!({
+                "query": "q", "results": [], "selectedIndex": index,
+                "statusMessage": "", "presentation": null, "phase": "complete", "sequence": 1
+            }))
+            .expect("renderer payload deserializes")
+        };
+        assert!(payload(-1).validate().is_ok());
+        assert!(payload(0).validate().is_ok());
+        assert!(payload(-2).validate().is_err());
+    }
 
     #[test]
     fn anchors_panel_to_search_control_right_edge() {

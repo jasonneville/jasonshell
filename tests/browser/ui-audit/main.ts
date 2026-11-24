@@ -19,7 +19,7 @@ const requests: { command: string; args: unknown }[] = [];
 const populated = query.has('populated');
 let audio: AudioState = { masterVolumePercent: 42, inputDevices: [], outputDevices: [], sessions: [] };
 if (populated) audio = { ...audio, outputDevices: [{ id: 'desk', name: 'Desk speakers' }, { id: 'headset', name: 'USB headset' }], inputDevices: [{ id: 'mic', name: 'Desk microphone' }], defaultOutputDeviceId: 'desk', defaultInputDeviceId: 'mic', sessions: [{ id: 'editor', name: 'Fixture editor', processId: 101, volumePercent: 35 }] };
-const icons: SystemTrayIconSnapshot[] = ['Fixture sync', 'Fixture battery'].map((name, index) => ({ id: `icon-${index}`, commandId: index + 1, index, label: name, iconDataUrl: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="dodgerblue"/></svg>')}` }));
+const icons: SystemTrayIconSnapshot[] = ['Fixture sync', 'Fixture battery'].map((name, index) => ({ id: `icon-${index}`, commandId: index + 1, index, label: name, iconUrl: 'http://icon.localhost/00000000000000000000000000000000' }));
 const history: SpeechHistoryEntry[] = [{ nonce: 1, transcript: 'Fixture transcript: the selected microphone picks up this sentence. A second sentence exercises wrapping at narrow widths.', outcome: 'copied' }];
 mockWindows(label);
 mockIPC((command, args) => {

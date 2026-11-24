@@ -2,18 +2,20 @@
 use serde::{Deserialize, Serialize};
 
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessManagerTab {
     Processes,
     SystemInfo,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessManagerContext {
     pub visible: bool,
     pub active_tab: ProcessManagerTab,
+    #[specta(type = specta_typescript::Number)]
     pub open_generation: u64,
+    #[specta(type = specta_typescript::Number)]
     pub tab_revision: u64,
     pub focus_pid: Option<u32>,
 }
@@ -311,7 +313,7 @@ impl ProbeBudget {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum SampleState {
     Ready,
@@ -320,7 +322,7 @@ pub enum SampleState {
     Truncated,
     Unavailable,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum SampleReason {
     NoBaseline,
@@ -333,14 +335,18 @@ pub enum SampleReason {
     Stale,
     NotConnected,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Sample<T> {
     pub state: SampleState,
+    #[serde(default)]
     pub value: Option<T>,
+    #[serde(default)]
     pub reason: Option<SampleReason>,
     pub source: String,
+    #[serde(default)]
     pub unit: Option<String>,
+    #[specta(type = Option<specta_typescript::Number>)]
     pub sampled_at_ms: Option<u64>,
 }
 pub trait WireValue {
@@ -502,21 +508,23 @@ impl<T> Sample<T> {
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Memory {
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub total_bytes: Sample<u64>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub available_bytes: Sample<u64>,
     pub used_percent: Sample<f64>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuMetric {
     pub id: String,
     pub name: Option<String>,
     pub utilization_percent: Sample<f64>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkAdapter {
     pub id: String,
@@ -526,75 +534,92 @@ pub struct NetworkAdapter {
     pub ipv6: Vec<String>,
     pub gateways: Vec<String>,
     pub dns_servers: Vec<String>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub link_receive_bits_per_second: Sample<u64>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub link_transmit_bits_per_second: Sample<u64>,
     pub receive_bytes_per_second: Sample<f64>,
     pub transmit_bytes_per_second: Sample<f64>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Sensors {
     pub cpu_temperature_c: Sample<f64>,
     pub gpu_temperature_c: Sample<f64>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Live {
     pub state: SampleState,
     #[serde(serialize_with = "serialize_option_safe")]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub sampled_at_ms: Option<u64>,
     pub cpu: Sample<f64>,
     pub memory: Memory,
     pub gpus: Vec<GpuMetric>,
     pub network: Vec<NetworkAdapter>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub uptime_ms: Sample<u64>,
     pub sensors: Sensors,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageRoot {
     pub root: String,
     pub kind: String,
     pub filesystem: Sample<String>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub total_bytes: Sample<u64>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub total_free_bytes: Sample<u64>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub caller_available_bytes: Sample<u64>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Storage {
     pub state: SampleState,
     #[serde(serialize_with = "serialize_option_safe")]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub sampled_at_ms: Option<u64>,
     pub roots: Vec<StorageRoot>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Inventory {
     pub state: SampleState,
     #[serde(serialize_with = "serialize_option_safe")]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub sampled_at_ms: Option<u64>,
     pub cpu_name: Sample<String>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub physical_cores: Sample<u64>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub logical_processors: Sample<u64>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub installed_ram_bytes: Sample<u64>,
     pub gpu_names: Sample<Vec<String>>,
+    #[specta(type = Sample<specta_typescript::Number>)]
     pub vram_bytes: Sample<u64>,
     pub board: Sample<String>,
     pub bios: Sample<String>,
     pub windows_version: Sample<String>,
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemInfoSnapshot {
     pub schema_version: u8,
     #[serde(serialize_with = "serialize_safe")]
+    #[specta(type = specta_typescript::Number)]
     pub open_generation: u64,
     #[serde(serialize_with = "serialize_safe")]
+    #[specta(type = specta_typescript::Number)]
     pub tab_revision: u64,
     #[serde(serialize_with = "serialize_safe")]
+    #[specta(type = specta_typescript::Number)]
     pub snapshot_revision: u64,
     #[serde(serialize_with = "serialize_safe")]
+    #[specta(type = specta_typescript::Number)]
     pub captured_at_ms: u64,
     pub live: Live,
     pub storage: Storage,

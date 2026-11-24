@@ -1,7 +1,7 @@
 import '../../../src/app.css';
 import { mount, unmount } from 'svelte';
 import Settings from '../../../src/components/SettingsPanelSurface.svelte';
-import ControlPlane from '../../../src/components/ControlPlaneSurface.svelte';
+// @ts-ignore plain-JS fixture component: a lang=ts file beside its own vite.config.ts breaks svelte-check
 import BaselineSurfaces from './BaselineSurfaces.svelte';
 import { applyShellTheme, applyThemeToElement, storedShellThemeId, installShellThemeSync, SHELL_THEMES } from '../../../src/lib/themes';
 import { createCustomTheme, THEME_PALETTE_TOKENS } from '../../../src/lib/themePalette';
@@ -9,19 +9,20 @@ import { queryThemePreviewPresence } from '../../../src/lib/themePreview';
 import { applyShellPreferences, storedShellPreferences, installShellPreferencesSync } from '../../../src/lib/shellPreferences';
 import { ledger, emit } from './bridge';
 import { SPEECH_VOICE_LEVEL_EVENT } from '../../../src/lib/speech';
+import { uiState } from '../../../src/lib/uiState';
 
 const root = document.documentElement;
 const target = document.getElementById('app')!;
 const kind = new URLSearchParams(location.search).get('surface') ?? 'settings';
 // Same production pre-mount path as src/main.ts; capture before mounting any UI.
 applyShellTheme(storedShellThemeId(), { storage: null });
-applyShellPreferences(storedShellPreferences(), { storage: null, dispatch: false });
+applyShellPreferences(storedShellPreferences());
 const bootstrap = { theme: root.dataset.theme, scheme: root.style.colorScheme,
   accent: getComputedStyle(root).getPropertyValue('--js-color-accent').trim() };
 document.getElementById('bootstrap')!.textContent = JSON.stringify(bootstrap);
-const cleanups = [installShellThemeSync(), installShellPreferencesSync()];
+// App.svelte starts the shared UI-state sync in every real window; the fixture does the same.
+const cleanups = [uiState().start(), installShellThemeSync(), installShellPreferencesSync()];
 const instance = kind === 'settings' ? mount(Settings, { target })
-  : kind === 'control' ? mount(ControlPlane, { target })
   : kind === 'baseline' ? mount(BaselineSurfaces, { target }) : null;
 document.getElementById('hide-fixture')!.onclick = () => { target.hidden = true; };
 document.getElementById('show-fixture')!.onclick = () => { target.hidden = false; };

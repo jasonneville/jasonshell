@@ -10,8 +10,6 @@ const taskbarMenuRs = readFileSync(new URL('../src-tauri/src/taskbar_menu.rs', i
 const settingsRs = readFileSync(new URL('../src-tauri/src/settings.rs', import.meta.url), 'utf8');
 
 test('frontend retires phase 3 app-managed quick-icon IPC and settings contracts', () => {
-  assert.doesNotMatch(commandsSource, /listQuickIcons|pinTaskWindowQuickIcon|unpinQuickIcon|launchQuickIcon/);
-  assert.doesNotMatch(commandsSource, /showQuickIconContextMenu/);
 
   assert.doesNotMatch(settingsSource, /quickIcons: QuickIconsSettings/);
   assert.doesNotMatch(settingsSource, /defaultQuickIconsSettings\(\)/);
@@ -22,9 +20,8 @@ test('frontend retires phase 3 app-managed quick-icon IPC and settings contracts
   assert.doesNotMatch(settingsRs, /validate_quick_icons_settings/);
 });
 
-test('frontend taskbar context menu wrapper exposes Explorer launcher and task-window menus only', () => {
-  assert.match(taskbarMenusSource, /showLauncherContextMenu/);
-  assert.match(taskbarMenusSource, /showTaskWindowContextMenu/);
+test('frontend taskbar menu wrapper no longer exposes the native launcher and task-window popup menus', () => {
+  assert.doesNotMatch(taskbarMenusSource, /showLauncherContextMenu|showTaskWindowContextMenu|runTaskbarLauncherAction/);
   assert.doesNotMatch(taskbarMenusSource, /showQuickIconContextMenu/);
   assert.doesNotMatch(taskbarMenusSource, /type ShowQuickIconContextMenuRequest/);
 
@@ -40,5 +37,4 @@ test('bottom bar renders Explorer taskbar pins with no separate quick-icon strip
   assert.doesNotMatch(bottomBarSource, /showQuickIconContextMenu/);
   assert.doesNotMatch(bottomBarSource, /quick-icon-button/);
   assert.doesNotMatch(bottomBarSource, /Pinned quick icons/);
-  assert.match(bottomBarSource, /Pinned Explorer taskbar apps/);
 });

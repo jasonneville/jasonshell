@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // FE-34 acceptance (mocked IPC, mocked pane modules; live native not covered).
-// StackGitPanel / StackTextEditor / StackTerminalPane (and therefore xterm) must be loaded by
+// StackGitPanel / StackTextEditor (and xterm, which the surface must never import) must be loaded by
 // dynamic import() only when first needed. Pane mocks are re-registered (vi.doMock) before every test so each dynamic import re-runs its gated factory
 // (vitest caches a factory result per registration);
 // a static import is observable as a factory evaluation during the surface import (loadedAtImport).
 const ctl = vi.hoisted(() => {
   const state = {
-    loads: { editor: 0, git: 0, terminal: 0, xterm: 0 },
+    loads: { editor: 0, git: 0, xterm: 0 },
     gate: { editor: null as Promise<void> | null, git: null as Promise<void> | null },
     fail: { editor: 0, git: 0 }
   };
@@ -21,8 +21,7 @@ const ctl = vi.hoisted(() => {
       state.loads.git += 1; await state.gate.git;
       if (state.fail.git > 0) { state.fail.git -= 1; throw new Error('Failed to fetch dynamically imported module: git'); }
       return { default: (await import('./fixtures/stack-lazy-git-panel.svelte')).default };
-    },
-    terminal: async () => { state.loads.terminal += 1; return { default: (await import('./fixtures/stack-lazy-git-panel.svelte')).default }; }
+    }
   };
   return Object.assign(state, { factories });
 });
@@ -31,7 +30,6 @@ vi.mock('@tauri-apps/api/event', async () => import('../browser/stack-external-r
 vi.mock('@tauri-apps/api/window', async () => import('../browser/stack-external-refresh/bridge'));
 vi.mock('../../src/components/StackTextEditor.svelte', () => ctl.factories.editor());
 vi.mock('../../src/components/StackGitPanel.svelte', () => ctl.factories.git());
-vi.mock('../../src/components/StackTerminalPane.svelte', () => ctl.factories.terminal());
 vi.mock('@xterm/xterm', () => { ctl.loads.xterm += 1; return { Terminal: class {} }; });
 
 import * as bridge from '../browser/stack-external-refresh/bridge';
@@ -57,7 +55,7 @@ function press(target: Element, button = 3, type = 'pointerdown') {
 const back = (tl: Boot['tl']) => press(tl.screen.getByRole('region', { name: 'Stack browser' }));
 async function openEditor(tl: Boot['tl']) { await tl.fireEvent.dblClick(tl.screen.getByText('draft.txt')); }
 async function openGit(tl: Boot['tl']) {
-  const branch = await tl.screen.findByRole('button', { name: 'main', exact: true });
+  const branch = await tl.screen.findByRole('button', { name: 'main', });
   await tl.waitFor(() => expect((branch as HTMLButtonElement).disabled).toBe(false));
   await tl.fireEvent.click(branch);
 }
@@ -67,8 +65,7 @@ const grid = (tl: Boot['tl']) => tl.screen.queryByRole('grid', { name: 'Folder d
 beforeEach(() => {
   vi.doMock('../../src/components/StackTextEditor.svelte', ctl.factories.editor);
   vi.doMock('../../src/components/StackGitPanel.svelte', ctl.factories.git);
-  vi.doMock('../../src/components/StackTerminalPane.svelte', ctl.factories.terminal);
-  ctl.loads = { editor: 0, git: 0, terminal: 0, xterm: 0 }; ctl.gate = { editor: null, git: null }; ctl.fail = { editor: 0, git: 0 }; });
+  ctl.loads = { editor: 0, git: 0, xterm: 0 }; ctl.gate = { editor: null, git: null }; ctl.fail = { editor: 0, git: 0 }; });
 afterEach(() => { tl.cleanup(); });
 
 it('harness: a rejected mocked pane import can be retried (validates the failure/retry tests below)', async () => {
@@ -79,8 +76,8 @@ it('harness: a rejected mocked pane import can be retried (validates the failure
 
 it('first popup render imports no pane module, no xterm', async () => {
   await boot(); await quiet();
-  expect(loadedAtImport, 'a static import evaluated a pane module with the Stack surface').toEqual({ editor: 0, git: 0, terminal: 0, xterm: 0 });
-  expect(ctl.loads).toEqual({ editor: 0, git: 0, terminal: 0, xterm: 0 });
+  expect(loadedAtImport, 'a static import evaluated a pane module with the Stack surface').toEqual({ editor: 0, git: 0, xterm: 0 });
+  expect(ctl.loads).toEqual({ editor: 0, git: 0, xterm: 0 });
 });
 
 it('opening a text file shows an accessible pending state, then the editor, and imports nothing else', async () => {
@@ -91,7 +88,7 @@ it('opening a text file shows an accessible pending state, then the editor, and 
   held.open();
   await tl.screen.findByRole('region', { name: 'Lazy editor fixture' });
   expect(tl.screen.queryByRole('status', { name: /loading.*editor/i })).toBeNull();
-  expect(ctl.loads).toEqual({ editor: 1, git: 0, terminal: 0, xterm: 0 });
+  expect(ctl.loads).toEqual({ editor: 1, git: 0, xterm: 0 });
 });
 
 it('opening the Git panel shows a pending state then the panel; mouse Back after load closes it', async () => {
@@ -104,7 +101,7 @@ it('opening the Git panel shows a pending state then the panel; mouse Back after
   expect(back(tl).defaultPrevented).toBe(true);
   await tl.waitFor(() => expect(tl.screen.queryByRole('region', { name: 'Lazy git panel fixture' })).toBeNull());
   expect(grid(tl)).toBeTruthy();
-  expect(ctl.loads).toMatchObject({ editor: 0, terminal: 0, xterm: 0 });
+  expect(ctl.loads).toMatchObject({ editor: 0, xterm: 0 });
 });
 
 it.each([['editor', openEditor, /loading.*editor/i, 'Lazy editor fixture'], ['git', openGit, /loading.*git/i, 'Lazy git panel fixture']] as const)(
@@ -196,12 +193,11 @@ it('a clean lazy editor closes via Back and returns focus to the folder grid', a
   await tl.waitFor(() => expect(document.activeElement).toBe(grid(tl)));
 });
 
-it('Terminal and xterm stay unloaded after exercising editor and Git panes', async () => {
+it('xterm stays unloaded after exercising editor and Git panes', async () => {
   const { tl } = await boot();
   await openEditor(tl); await tl.screen.findByRole('region', { name: 'Lazy editor fixture' });
   await tl.fireEvent.click(tl.screen.getByRole('button', { name: 'Editor back' }));
   await tl.waitFor(() => expect(grid(tl)).toBeTruthy());
   await openGit(tl); await tl.screen.findByRole('region', { name: 'Lazy git panel fixture' });
-  expect(ctl.loads.terminal).toBe(0);
   expect(ctl.loads.xterm).toBe(0);
 });

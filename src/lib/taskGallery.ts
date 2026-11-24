@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import {
   filterTaskGalleryItems,
@@ -25,7 +25,7 @@ export type TaskGalleryPayload = {
 export type TaskGalleryThumbnail = {
   hwnd: string;
   source: 'live' | 'captured' | 'unavailable';
-  imageDataUrl?: string | null;
+  imageUrl?: string | null;
   error?: string | null;
 };
 
@@ -59,14 +59,13 @@ export type TaskGalleryOpenPayload = {
   windows: TaskbarWindow[];
 };
 
-export type TaskGalleryContextMenuRequest = { nonce: string; hwnd: string; x: number; y: number };
 export type TaskGalleryPreviewRequest = {
   nonce: string;
   requestId: number;
   hwnd: string;
   title: string;
   processName: string;
-  iconDataUrl: string;
+  iconUrl: string;
   isMinimized: boolean;
   anchorLeft: number;
   anchorWidth: number;
@@ -96,10 +95,6 @@ export function activateTaskGalleryWindow(hwnd: string, nonce: string, minimizeI
 
 export function closeTaskGalleryWindow(hwnd: string, nonce: string): Promise<void> {
   return invoke(IPC_COMMANDS.closeTaskGalleryWindow, { args: { hwnd, nonce } });
-}
-
-export function showTaskGalleryWindowContextMenu(args: TaskGalleryContextMenuRequest): Promise<void> {
-  return invoke(IPC_COMMANDS.showTaskGalleryWindowContextMenu, { args });
 }
 
 export function showTaskGalleryWindowPreview(args: TaskGalleryPreviewRequest): Promise<void> {

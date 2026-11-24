@@ -4,7 +4,7 @@ From the repository root, run these in separate terminals:
 
 ```powershell
 npx vite --config tests/browser/graceful-exit/vite.config.ts
-node tests/browser/graceful-exit/run.mjs
+npm run test:browser -- graceful-exit
 ```
 
 Stop Vite with Ctrl+C afterward. Set `AGENT_BROWSER_BINARY` if needed.

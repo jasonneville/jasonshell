@@ -1,7 +1,16 @@
+use crate::ipc::IpcError;
 use std::path::Path;
 
 #[tauri::command]
-pub fn open_shell_path(path: String) -> Result<(), String> {
+#[specta::specta]
+pub async fn open_shell_path(window: tauri::WebviewWindow, path: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_shell_path")?;
+    (crate::ipc::blocking::run_blocking("open_shell_path", move || open_shell_path_blocking(path))
+        .await)
+        .map_err(IpcError::from)
+}
+
+pub(crate) fn open_shell_path_blocking(path: String) -> Result<(), String> {
     let path = path.trim();
     if path.is_empty() {
         return Err("Shell path is empty".to_string());
@@ -12,7 +21,15 @@ pub fn open_shell_path(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn launch_app_path(path: String) -> Result<(), String> {
+#[specta::specta]
+pub async fn launch_app_path(window: tauri::WebviewWindow, path: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "launch_app_path")?;
+    (crate::ipc::blocking::run_blocking("launch_app_path", move || launch_app_path_blocking(path))
+        .await)
+        .map_err(IpcError::from)
+}
+
+pub(crate) fn launch_app_path_blocking(path: String) -> Result<(), String> {
     let path = path.trim();
     if path.is_empty() {
         return Err("Application path is empty".to_string());
@@ -178,7 +195,20 @@ pub(crate) enum StackItemOpenRoute {
 }
 
 #[tauri::command]
-pub fn run_control_panel(args: Option<Vec<String>>) -> Result<(), String> {
+#[specta::specta]
+pub async fn run_control_panel(
+    window: tauri::WebviewWindow,
+    args: Option<Vec<String>>,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "run_control_panel")?;
+    (crate::ipc::blocking::run_blocking("run_control_panel", move || {
+        run_control_panel_blocking(args)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn run_control_panel_blocking(args: Option<Vec<String>>) -> Result<(), String> {
     let args = args.unwrap_or_default();
     if !args.iter().all(|arg| is_safe_control_panel_arg(arg)) {
         return Err("Control Panel argument is invalid".to_string());
@@ -272,8 +302,16 @@ fn expand_environment(candidate: &str) -> String {
     expanded
 }
 
+/// ShellExecute may load COM handlers or show a prompt: it runs on its own
+/// bounded interactive STA thread.
 #[cfg(target_os = "windows")]
 fn open_path(path: &str) -> Result<(), String> {
+    let path = path.to_owned();
+    crate::ipc::workers::run_interactive_blocking("open_path", move || open_path_on_sta(&path))
+}
+
+#[cfg(target_os = "windows")]
+fn open_path_on_sta(path: &str) -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -302,6 +340,14 @@ fn open_path(path: &str) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn run_control_panel_command(args: &[String]) -> Result<(), String> {
+    let args = args.to_vec();
+    crate::ipc::workers::run_interactive_blocking("run_control_panel_command", move || {
+        run_control_panel_command_on_sta(&args)
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn run_control_panel_command_on_sta(args: &[String]) -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -338,6 +384,14 @@ fn run_control_panel_command(args: &[String]) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn open_with_picker(path: &str) -> Result<(), String> {
+    let path = path.to_owned();
+    crate::ipc::workers::run_interactive_blocking("open_with_picker", move || {
+        open_with_picker_on_sta(&path)
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn open_with_picker_on_sta(path: &str) -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;

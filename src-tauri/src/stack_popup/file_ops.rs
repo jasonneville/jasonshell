@@ -42,6 +42,10 @@ pub(crate) fn rename_stack_item_path(path: String, new_name: String) -> Result<S
     stack_item_from_path(destination)
 }
 
+/// Async wrapper over `delete_path`, kept for the behavioural delete tests (the
+/// single-item `delete_stack_item` command was removed; `delete_stack_items` is
+/// the only delete entry point).
+#[cfg(test)]
 pub(crate) async fn delete_stack_item_path_async(path: String) -> Result<(), String> {
     let target = PathBuf::from(normalize_existing_path(&path)?);
     tauri::async_runtime::spawn_blocking(move || delete_path(&target))
@@ -192,7 +196,7 @@ pub(crate) fn reveal_stack_item_path(path: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        crate::shell_paths::open_shell_path(path)
+        crate::shell_paths::open_shell_path_blocking(path)
     }
 }
 
@@ -251,23 +255,26 @@ fn launch_windows_explorer_reveal(plan: &WindowsExplorerRevealLaunchPlan) -> Res
         value.encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    let executable_wide = to_wide(OsStr::new(plan.executable));
-    let parameters_wide = to_wide(OsStr::new(&plan.parameters));
-    let mut execute_info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        lpFile: PCWSTR(executable_wide.as_ptr()),
-        lpParameters: PCWSTR(parameters_wide.as_ptr()),
-        nShow: match plan.show_mode {
-            WindowsExplorerRevealShowMode::Restored => SW_RESTORE.0,
-            WindowsExplorerRevealShowMode::Maximized => SW_SHOWMAXIMIZED.0,
-        },
-        ..Default::default()
-    };
-
-    unsafe { ShellExecuteExW(&mut execute_info) }
-        .map_err(|error| format!("Failed to reveal stack item: {error}"))?;
-
-    Ok(())
+    let executable = plan.executable;
+    let parameters = plan.parameters.clone();
+    let show_mode = plan.show_mode;
+    // Interactive shell call: bounded per-call STA thread, not an unmanaged pool thread.
+    crate::ipc::workers::run_interactive_blocking("launch_windows_explorer_reveal", move || {
+        let executable_wide = to_wide(OsStr::new(executable));
+        let parameters_wide = to_wide(OsStr::new(&parameters));
+        let mut execute_info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            lpFile: PCWSTR(executable_wide.as_ptr()),
+            lpParameters: PCWSTR(parameters_wide.as_ptr()),
+            nShow: match show_mode {
+                WindowsExplorerRevealShowMode::Restored => SW_RESTORE.0,
+                WindowsExplorerRevealShowMode::Maximized => SW_SHOWMAXIMIZED.0,
+            },
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut execute_info) }
+            .map_err(|error| format!("Failed to reveal stack item: {error}"))
+    })
 }
 
 pub(crate) fn available_destination_path(
@@ -315,7 +322,9 @@ pub(crate) fn copy_path_with_journal(
 }
 
 pub(crate) fn copy_path_with_journal_progress(
-    source: &Path, destination: &Path, journal_dir: Option<&Path>,
+    source: &Path,
+    destination: &Path,
+    journal_dir: Option<&Path>,
     progress: &mut impl FnMut(&Path, u64),
 ) -> Result<(), String> {
     let operation_id = new_recovery_operation_id();
@@ -360,7 +369,15 @@ pub(crate) fn move_path_with_fallback_journal(
     destination: &Path,
     journal_dir: Option<&Path>,
 ) -> Result<(), String> {
-    move_path_with_fallback_journal_progress(source, destination, journal_dir, &mut |_, _| {}, &mut || Ok(()), &mut || {}, &mut |_| {})
+    move_path_with_fallback_journal_progress(
+        source,
+        destination,
+        journal_dir,
+        &mut |_, _| {},
+        &mut || Ok(()),
+        &mut || {},
+        &mut |_| {},
+    )
 }
 
 pub(super) enum MoveMethod {
@@ -375,7 +392,10 @@ fn wide_move_path(path: &Path) -> io::Result<Vec<u16>> {
 
     let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
     if units.contains(&0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Move path contains a NUL"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Move path contains a NUL",
+        ));
     }
     // Keep ordinary short path semantics and existing verbatim/device paths.
     // Normalize long DOS paths before adding a prefix: verbatim syntax would
@@ -390,7 +410,10 @@ fn wide_move_path(path: &Path) -> io::Result<Vec<u16>> {
                 units = r"\\?\".encode_utf16().chain(normalized).collect();
             }
             Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::UNC(_, _)) => {
-                units = r"\\?\UNC\".encode_utf16().chain(normalized.into_iter().skip(2)).collect();
+                units = r"\\?\UNC\"
+                    .encode_utf16()
+                    .chain(normalized.into_iter().skip(2))
+                    .collect();
             }
             _ => units = normalized,
         }
@@ -401,50 +424,77 @@ fn wide_move_path(path: &Path) -> io::Result<Vec<u16>> {
 
 #[cfg(windows)]
 fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
-    use windows::{core::PCWSTR, Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS}};
+    use windows::{
+        core::PCWSTR,
+        Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS},
+    };
 
     let source = wide_move_path(source)?;
     let destination = wide_move_path(destination)?;
     // SAFETY: Both paths are NUL-terminated and valid through the call. Zero
     // flags disallow both replacement and the API's implicit copy/delete.
-    unsafe { MoveFileExW(PCWSTR(source.as_ptr()), PCWSTR(destination.as_ptr()), MOVE_FILE_FLAGS(0)) }
-        .map_err(|error| {
-            let code = error.code().0 as u32;
-            // Only Win32 facility errors may trigger the cross-volume path.
-            if code >> 16 == 0x8007 { io::Error::from_raw_os_error((code & 0xffff) as i32) }
-            else { io::Error::other(error) }
-        })
+    unsafe {
+        MoveFileExW(
+            PCWSTR(source.as_ptr()),
+            PCWSTR(destination.as_ptr()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(|error| {
+        let code = error.code().0 as u32;
+        // Only Win32 facility errors may trigger the cross-volume path.
+        if code >> 16 == 0x8007 {
+            io::Error::from_raw_os_error((code & 0xffff) as i32)
+        } else {
+            io::Error::other(error)
+        }
+    })
 }
 
 #[cfg(not(windows))]
 fn rename_no_replace(_source: &Path, _destination: &Path) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "Non-replacing Stack move requires Windows"))
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Non-replacing Stack move requires Windows",
+    ))
 }
 
 fn is_cross_volume(error: &io::Error) -> bool {
     #[cfg(windows)]
-    { error.raw_os_error() == Some(windows::Win32::Foundation::ERROR_NOT_SAME_DEVICE.0 as i32) }
+    {
+        error.raw_os_error() == Some(windows::Win32::Foundation::ERROR_NOT_SAME_DEVICE.0 as i32)
+    }
     #[cfg(not(windows))]
-    { let _ = error; false }
+    {
+        let _ = error;
+        false
+    }
 }
 
 pub(crate) fn move_path_with_fallback_journal_progress(
-    source: &Path, destination: &Path, journal_dir: Option<&Path>,
+    source: &Path,
+    destination: &Path,
+    journal_dir: Option<&Path>,
     progress: &mut impl FnMut(&Path, u64),
-    fallback: &mut impl FnMut() -> Result<(), String>, deleting: &mut impl FnMut(),
+    fallback: &mut impl FnMut() -> Result<(), String>,
+    deleting: &mut impl FnMut(),
     moved: &mut impl FnMut(MoveMethod),
 ) -> Result<(), String> {
     let operation_id = new_recovery_operation_id();
     let Some(journal_dir) = journal_dir else {
         return match rename_no_replace(source, destination) {
-            Ok(()) => { moved(MoveMethod::Rename); Ok(()) }
+            Ok(()) => {
+                moved(MoveMethod::Rename);
+                Ok(())
+            }
             Err(rename_error) if is_cross_volume(&rename_error) => {
                 fallback()?;
                 copy_path_inner_progress(source, destination, &mut HashSet::new(), progress, true).map_err(|copy_error|
                     format!("Failed to move stack item: {rename_error}; fallback copy failed: {copy_error}"))?;
                 deleting();
-                remove_after_move_copy(source).map_err(|error|
-                    format!("Failed to move stack item after fallback copy: {error}"))?;
+                remove_after_move_copy(source).map_err(|error| {
+                    format!("Failed to move stack item after fallback copy: {error}")
+                })?;
                 moved(MoveMethod::CopyDelete);
                 Ok(())
             }
@@ -469,7 +519,8 @@ pub(crate) fn move_path_with_fallback_journal_progress(
         }
         Err(rename_error) if is_cross_volume(&rename_error) => {
             fallback()?;
-            let copy_res = copy_path_with_manifest_progress(source, destination, &mut journal, progress, true);
+            let copy_res =
+                copy_path_with_manifest_progress(source, destination, &mut journal, progress, true);
             if let Err(message) = copy_res {
                 journal.mark_failed(format!("Failed to move stack item: {rename_error}; fallback copy failed: {message}"), now_ms());
                 write_journal(Some(journal_dir), &operation_id, &journal).ok();
@@ -546,13 +597,21 @@ fn journal_entry_for(
 }
 
 fn copy_path_with_manifest_progress(
-    source: &Path, destination: &Path, journal: &mut RecoveryJournalEntry,
+    source: &Path,
+    destination: &Path,
+    journal: &mut RecoveryJournalEntry,
     progress: &mut impl FnMut(&Path, u64),
     exclusive: bool,
 ) -> Result<(), String> {
     let manifest = build_manifest(source)?;
     journal.source_manifest = Some(manifest.clone());
-    copy_path_inner_progress(source, destination, &mut HashSet::new(), progress, exclusive)?;
+    copy_path_inner_progress(
+        source,
+        destination,
+        &mut HashSet::new(),
+        progress,
+        exclusive,
+    )?;
     journal.copied_manifest = Some(build_manifest(destination)?);
     if journal.source_manifest != journal.copied_manifest {
         return Err("Failed to copy stack item: manifest mismatch".to_string());
@@ -663,13 +722,19 @@ fn copy_path_inner(
     copy_path_inner_progress(source, destination, visited, &mut |_, _| {}, false)
 }
 
-fn copy_path_progress(source: &Path, destination: &Path, progress: &mut impl FnMut(&Path, u64)) -> Result<(), String> {
+fn copy_path_progress(
+    source: &Path,
+    destination: &Path,
+    progress: &mut impl FnMut(&Path, u64),
+) -> Result<(), String> {
     let mut visited = HashSet::new();
     copy_path_inner_progress(source, destination, &mut visited, progress, false)
 }
 
 fn copy_path_inner_progress(
-    source: &Path, destination: &Path, visited: &mut HashSet<PathBuf>,
+    source: &Path,
+    destination: &Path,
+    visited: &mut HashSet<PathBuf>,
     progress: &mut impl FnMut(&Path, u64),
     exclusive: bool,
 ) -> Result<(), String> {
@@ -691,7 +756,7 @@ fn copy_path_inner_progress(
         } else {
             fs::copy(source, destination)
         }
-            .map_err(|error| format!("Failed to copy stack item: {error}"))?;
+        .map_err(|error| format!("Failed to copy stack item: {error}"))?;
         if copied != expected {
             return Err("Failed to copy stack item: byte count mismatch".to_string());
         }
@@ -707,14 +772,18 @@ fn copy_new_file(source: &Path, destination: &Path) -> io::Result<u64> {
     let to = wide_move_path(destination)?;
     // SAFETY: Both paths are NUL-terminated. bFailIfExists makes publication
     // exclusive while retaining CopyFile's Windows metadata and stream handling.
-    unsafe { CopyFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), true) }.map_err(io::Error::other)?;
+    unsafe { CopyFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), true) }
+        .map_err(io::Error::other)?;
     Ok(fs::metadata(destination)?.len())
 }
 
 #[cfg(not(windows))]
 fn copy_new_file(source: &Path, destination: &Path) -> io::Result<u64> {
     let mut source = fs::File::open(source)?;
-    let mut target = fs::OpenOptions::new().write(true).create_new(true).open(destination)?;
+    let mut target = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)?;
     let bytes = io::copy(&mut source, &mut target)?;
     target.set_permissions(source.metadata()?.permissions())?;
     Ok(bytes)
@@ -730,7 +799,9 @@ fn copy_dir_inner(
 }
 
 fn copy_dir_inner_progress(
-    source: &Path, destination: &Path, visited: &mut HashSet<PathBuf>,
+    source: &Path,
+    destination: &Path,
+    visited: &mut HashSet<PathBuf>,
     progress: &mut impl FnMut(&Path, u64),
     exclusive: bool,
 ) -> Result<(), String> {
@@ -740,11 +811,21 @@ fn copy_dir_inner_progress(
     if !visited.insert(canonical_source) {
         return Err("Cannot copy a folder cycle from Stack Browser".to_string());
     }
-    (if exclusive { fs::create_dir(destination) } else { fs::create_dir_all(destination) })
-        .map_err(|error| format!("Failed to create pasted folder: {error}"))?;
+    (if exclusive {
+        fs::create_dir(destination)
+    } else {
+        fs::create_dir_all(destination)
+    })
+    .map_err(|error| format!("Failed to create pasted folder: {error}"))?;
     for entry in fs::read_dir(source).map_err(|error| format!("Failed to copy folder: {error}"))? {
         let entry = entry.map_err(|error| format!("Failed to copy folder entry: {error}"))?;
-        copy_path_inner_progress(&entry.path(), &destination.join(entry.file_name()), visited, progress, exclusive)?;
+        copy_path_inner_progress(
+            &entry.path(),
+            &destination.join(entry.file_name()),
+            visited,
+            progress,
+            exclusive,
+        )?;
     }
     Ok(())
 }
@@ -755,14 +836,23 @@ pub(crate) fn scan_copy_totals(source: &Path) -> Result<(u64, u64), String> {
         let metadata = fs::symlink_metadata(source)
             .map_err(|error| format!("Failed to inspect stack item before copy: {error}"))?;
         if metadata.file_type().is_symlink() || metadata_is_reparse_point(&metadata) {
-            return Err("Copying symbolic links or reparse points is not supported by Stack Browser yet".to_string());
+            return Err(
+                "Copying symbolic links or reparse points is not supported by Stack Browser yet"
+                    .to_string(),
+            );
         }
-        if !metadata.is_dir() { return Ok((1, metadata.len())); }
+        if !metadata.is_dir() {
+            return Ok((1, metadata.len()));
+        }
         let canonical = fs::canonicalize(source)
             .map_err(|error| format!("Failed to resolve source folder before copy: {error}"))?;
-        if !visited.insert(canonical) { return Err("Cannot copy a folder cycle from Stack Browser".to_string()); }
+        if !visited.insert(canonical) {
+            return Err("Cannot copy a folder cycle from Stack Browser".to_string());
+        }
         let mut totals = (0u64, 0u64);
-        for entry in fs::read_dir(source).map_err(|error| format!("Failed to copy folder: {error}"))? {
+        for entry in
+            fs::read_dir(source).map_err(|error| format!("Failed to copy folder: {error}"))?
+        {
             let entry = entry.map_err(|error| format!("Failed to copy folder entry: {error}"))?;
             let (files, bytes) = walk(&entry.path(), visited)?;
             totals.0 = totals.0.saturating_add(files);

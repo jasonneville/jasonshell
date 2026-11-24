@@ -1,10 +1,9 @@
 <script lang="ts">
   import { MATERIAL_SYMBOL_ICON_PATHS, type MaterialSymbolIconName } from './materialSymbolIcons';
 
-  export let name: MaterialSymbolIconName;
-  export let decorative = true;
+  let { name, decorative = true }: { name: MaterialSymbolIconName; decorative?: boolean } = $props();
 
-  $: iconPath = String(MATERIAL_SYMBOL_ICON_PATHS[name]);
+  const iconPath = $derived(String(MATERIAL_SYMBOL_ICON_PATHS[name]));
 </script>
 
 <svg

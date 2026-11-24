@@ -2,10 +2,10 @@ import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalPanelSurface from '../../src/components/TerminalPanelSurface.svelte';
-import StackTerminalPane from '../../src/components/StackTerminalPane.svelte';
 import { activeTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO, TERMINAL_THEME_KEYS } from '../../src/lib/terminalTheme';
 import { createThemeEditor } from '../../src/lib/themePreview';
-import { installShellThemeSelectionAuthority, setShellTheme } from '../../src/lib/themes';
+import { applyShellTheme } from '../../src/lib/themes';
+import { createUiStateIpc, type UiStateIpc } from '../support/uiStateIpc';
 import { tauriMocks } from './setup';
 
 // VIS-14 wiring: both production terminals apply a theme built from the active
@@ -21,7 +21,7 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   unicode = { activeVersion: '' };
   options: Record<string, unknown>;
   themeWrites: unknown[] = [];
-  write = vi.fn((text: string) => { if (this.element) this.element.textContent += text; });
+  write = vi.fn((input: string | Uint8Array, done?: () => void) => { if (this.element) this.element.textContent += typeof input === 'string' ? input : new TextDecoder().decode(input); done?.(); });
   reset = vi.fn();
   dispose = vi.fn(() => this.element?.remove());
   constructor(options: Record<string, unknown>) {
@@ -45,17 +45,10 @@ let counter = 0;
 const session = (sessionId: string) => ({ sessionId, cwd: 'C:\\dev', profile: 'powershell' as const, title: 'PowerShell', running: true });
 async function settle() { for (let i = 0; i < 40; i += 1) { await Promise.resolve(); await tick(); } }
 
-async function mountSurface(surface: 'panel' | 'stack') {
-  if (surface === 'panel') {
-    const view = render(TerminalPanelSurface);
-    await settle();
-    listeners.get('terminal-panel:open')?.({ payload: {} });
-    await settle();
-    return view;
-  }
-  const view = render(StackTerminalPane, { currentPath: 'C:\\dev' });
+async function mountSurface(_surface: 'panel') {
+  const view = render(TerminalPanelSurface);
   await settle();
-  await (view.component as any).startTerminal();
+  listeners.get('terminal-panel:open')?.({ payload: {} });
   await settle();
   return view;
 }
@@ -64,9 +57,14 @@ const luminanceOf = (hex: string) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
-let releaseAuthority: () => void = () => {};
+let ui: UiStateIpc;
+/** Another window selects a theme: Rust stores it and pushes `ui-state:changed`; this window paints it. */
+async function setShellTheme(id: string) {
+  ui.seed('themes', { version: 1, revision: 'x', selectedId: id, customThemes: [] });
+  await settle();
+  applyShellTheme(id);
+}
 beforeEach(() => {
-  releaseAuthority = installShellThemeSelectionAuthority();
   vi.useFakeTimers(); terminals.length = 0; listeners.clear(); counter = 0;
   localStorage.clear();
   document.documentElement.removeAttribute('data-theme');
@@ -75,19 +73,21 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   tauriMocks().listen.mockImplementation(async (name, callback) => { listeners.set(name, callback); return () => listeners.delete(name); });
+  ui = createUiStateIpc({ emit: async (name: string, payload: unknown) => { listeners.get(name)?.({ payload }); } } as never);
   tauriMocks().invoke.mockImplementation(async (command: string, args?: any) => {
+    if (command in ui.handlers) return ui.handlers[command](args);
     if (command === 'list_stack_terminals') return [];
     if (command === 'start_persistent_terminal' || command === 'start_stack_terminal') return session(`session-${++counter}`);
-    if (command === 'poll_stack_terminal_session') return { sessionId: args.sessionId, cwd: 'C:\\dev', running: true, chunks: [] };
+    if (command === 'attach_stack_terminal_session' || command === 'ack_stack_terminal_output' || command === 'detach_stack_terminal_session') return;
     if (['resize_stack_terminal', 'write_stack_terminal', 'stop_stack_terminal'].includes(command)) return;
     throw new Error(`Unexpected terminal theme IPC: ${command}`);
   });
 });
-afterEach(() => { releaseAuthority(); cleanup(); vi.clearAllTimers(); });
+afterEach(() => { cleanup(); vi.clearAllTimers(); });
 
-describe.each(['panel', 'stack'] as const)('%s terminal theming', (surface) => {
+describe.each(['panel'] as const)('%s terminal theming', (surface) => {
   it('constructs xterm with a full theme from the active shell theme and minimumContrastRatio 4.5', async () => {
-    setShellTheme('dracula');
+    await setShellTheme('dracula');
     await mountSurface(surface);
     expect(terminals.length).toBeGreaterThan(0);
     for (const terminal of terminals) {
@@ -100,14 +100,14 @@ describe.each(['panel', 'stack'] as const)('%s terminal theming', (surface) => {
   });
 
   it('re-applies on live theme change to the same instances without recreating or resetting them', async () => {
-    setShellTheme('dracula');
+    await setShellTheme('dracula');
     await mountSurface(surface);
     const instances = [...terminals];
     for (const terminal of instances) terminal.write('scrollback sentinel');
     const before = instances.map((terminal) => terminal.element.textContent);
     // Startup legitimately resets/replays the stack view; only theme changes must not.
     for (const terminal of instances) { terminal.reset.mockClear(); terminal.dispose.mockClear(); }
-    setShellTheme('base-light');
+    await setShellTheme('base-light');
     await settle();
     expect(terminals).toEqual(instances); // no new Terminal constructed
     for (const terminal of instances) {
@@ -119,13 +119,13 @@ describe.each(['panel', 'stack'] as const)('%s terminal theming', (surface) => {
       expect(terminal.reset).not.toHaveBeenCalled();
     }
     expect(instances.map((terminal) => terminal.element.textContent)).toEqual(before);
-    setShellTheme('nord');
+    await setShellTheme('nord');
     await settle();
     expect((instances[0].options.theme as Record<string, string>).background.toLowerCase()).toBe('#2e3440');
   });
 
   it('follows a live custom-theme preview and reverts when the editor is cancelled', async () => {
-    setShellTheme('dracula');
+    await setShellTheme('dracula');
     await mountSurface(surface);
     const instances = [...terminals];
     const editor = createThemeEditor('dracula');
@@ -145,25 +145,25 @@ describe.each(['panel', 'stack'] as const)('%s terminal theming', (surface) => {
 
   it('paints the terminal host background from the theme immediately on mount and after a theme change', async () => {
     const normalize = (color: string) => { const probe = document.createElement('div'); probe.style.backgroundColor = color; return probe.style.backgroundColor; };
-    setShellTheme('dracula');
+    await setShellTheme('dracula');
     await mountSurface(surface);
     const hosts = () => terminals.map((terminal) => terminal.element.parentElement as HTMLElement);
     expect(hosts().length).toBeGreaterThan(0);
     for (const host of hosts()) expect(host.style.backgroundColor).toBe(normalize(activeTerminalTheme().background));
-    setShellTheme('base-light');
+    await setShellTheme('base-light');
     await settle();
     for (const host of hosts()) expect(host.style.backgroundColor).toBe(normalize(activeTerminalTheme().background));
     expect(normalize(activeTerminalTheme().background)).not.toBe(normalize('#282a36'));
   });
 
   it('removes its theme subscriptions on teardown (no writes or leaks after unmount)', async () => {
-    setShellTheme('dracula');
+    await setShellTheme('dracula');
     const view = await mountSurface(surface);
     const instances = [...terminals];
     view.unmount();
     await settle();
     const writes = instances.map((terminal) => terminal.themeWrites.length);
-    setShellTheme('nord');
+    await setShellTheme('nord');
     const editor = createThemeEditor('nord');
     editor.update({ ...editor.getDraft(), label: 'x' });
     editor.cancel();

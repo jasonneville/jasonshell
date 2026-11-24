@@ -19,8 +19,6 @@ function remDeclaration(rule, property) {
 }
 
 test('preview header separates primary title from secondary process text', () => {
-  assert.match(previewSource, /previewPrimaryTitle = preview \? \(preview\.title \|\| preview\.processName\) : ''/);
-  assert.match(previewSource, /previewSecondaryText = preview && preview\.processName !== previewPrimaryTitle \? preview\.processName : ''/);
   assert.match(previewSource, /class="preview-title"[\s\S]*\{previewPrimaryTitle\}/);
   assert.match(previewSource, /\{#if previewSecondaryText\}[\s\S]*class="preview-process"[\s\S]*\{previewSecondaryText\}/);
   assert.doesNotMatch(previewSource, /<span><div class="preview-title"/);
@@ -53,7 +51,7 @@ test('preview text truncates long title and process labels without stealing fram
 test('native and captured preview frames keep unobstructed dominant layout', () => {
   assert.match(
     previewSource,
-    /\{#if isNativeLivePreview\}[\s\S]*class="preview-frame preview-frame-native"[\s\S]*\{:else if preview\.imageDataUrl\}/
+    /\{#if isNativeLivePreview\}[\s\S]*class="preview-frame preview-frame-native"[\s\S]*\{:else if preview\.imageUrl\}/
   );
   // Inset lens preserves transparent DWM interior and a visible themed perimeter.
   assert.match(cssRule(previewCss, '.preview-surface-native'), /background:\s*var\(--js-bg-surface\)/);

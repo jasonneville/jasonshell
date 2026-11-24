@@ -6,9 +6,9 @@
     var(--js-bg-surface)
   );
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--js-radius-md);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--js-bg-surface) 65%, var(--js-color-text-muted)),
-    var(--js-shadow-raised), var(--js-inset-highlight);
+    var(--js-elevation-2), var(--js-inset-highlight);
   box-sizing: border-box;
   color: var(--js-color-text);
   height: 100%;
@@ -19,20 +19,20 @@
 .task-gallery-header {
   align-items: center;
   display: flex;
-  font-size: 11px;
+  font-size: var(--js-text-caption);
   gap: 12px;
   height: 24px;
   margin-bottom: 8px;
   position: relative;
 }
-.task-gallery-app-label { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-gallery-count { color: var(--js-color-text-muted); flex: 0 0 auto; font-size: 10px; margin-left: auto; }
+.task-gallery-app-label { font-weight: var(--js-weight-semibold); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-gallery-count { color: var(--js-color-text-muted); flex: 0 0 auto; font-size: var(--js-text-caption); margin-left: auto; }
 .task-gallery-status {
   align-items: center;
   background: var(--js-bg-bar);
   color: var(--js-color-error-text);
   display: block;
-  font-size: 10px;
+  font-size: var(--js-text-caption);
   inset: 0;
   line-height: 24px;
   overflow: hidden;
@@ -62,7 +62,7 @@
 .task-gallery-matrix .task-gallery-viewport::-webkit-scrollbar-thumb {
   background: var(--js-color-text-muted);
   border: 3px solid var(--js-bg-bar);
-  border-radius: 6px;
+  border-radius: var(--js-radius-md);
 }
 .task-gallery-strip {
   display: grid;
@@ -74,7 +74,7 @@
   background: var(--js-color-control);
   background-color: color-mix(in srgb, var(--js-bg-bar) 93%, var(--js-color-text) 7%);
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--js-radius-sm);
   box-shadow: inset 0 0 0 1px var(--js-color-border), var(--js-inset-highlight);
   box-sizing: border-box;
   height: var(--gallery-card-height);
@@ -123,7 +123,7 @@
   align-items: center;
   color: var(--js-color-text-muted);
   display: flex;
-  font-size: 10px;
+  font-size: var(--js-text-caption);
   height: 100%;
   justify-content: center;
   padding: 4px;
@@ -140,13 +140,13 @@
 }
 .task-gallery-app-icon { display: block; flex: 0 0 12px; height: 12px; width: 12px; }
 .task-gallery-copy { display: block; min-width: 0; }
-.task-gallery-tab-title { display: block; font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-gallery-window-state { color: var(--js-color-text-muted); display: block; font-size: 9px; line-height: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-gallery-tab-title { display: block; font-size: var(--js-text-caption); font-weight: var(--js-weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-gallery-window-state { color: var(--js-color-text-muted); display: block; font-size: var(--js-text-caption); line-height: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-gallery-close {
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
   cursor: pointer;
   display: flex;

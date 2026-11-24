@@ -1,152 +1,404 @@
-//! Actual Tauri ACL resolver + generated production manifests/capabilities.
+//! Actual Tauri ACL resolver + the generated production manifests/capabilities.
 //! No Builder, WebviewWindow, custom handler, window activation or shell startup.
-use std::{collections::{BTreeMap,BTreeSet},fs,path::PathBuf};
-use tauri::{ipc::{Origin,RuntimeAuthority},utils::{acl::{manifest::Manifest,capability::Capability,resolved::Resolved},platform::Target}};
-const LEGACY_SURFACES:&[&str]=&["top-bar","bottom-bar","quick-launch-panel","task-gallery","task-preview",
-    "search-panel","stack-popup","process-manager","control-plane","settings-panel","tray-panel",
-    "terminal-panel","command-panel","audio-panel","calendar-panel","speech-history-panel","speech-indicator","context-menu-overlay"];
-const SNIP:&[&str]=&["start_snip","get_snip_context","get_snip_image","snip_ready","snip_begin_selection",
-    "complete_snip","cancel_snip","copy_snip","save_snip","dismiss_snip","snip_bar_ready"];
-const NOTIFICATION_SURFACE: &str = "quick-command-notification";
-const NOTIFICATION_ROUTES: &[(&str, &str)] = &[
-    ("get_quick_command_notification", NOTIFICATION_SURFACE),
-    ("act_on_quick_command_notification", NOTIFICATION_SURFACE),
-    ("take_quick_command_notification_target", "command-panel"),
+//!
+//! The matrix is derived from `ipc/commands.json` (the single inventory) and
+//! `ipc/windows.json` (core permissions) and resolved by the same `RuntimeAuthority` that
+//! gates webview IPC. A command is callable from a window iff the inventory lists it.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::PathBuf,
+};
+use tauri::{
+    ipc::{Origin, RuntimeAuthority},
+    utils::{
+        acl::{capability::Capability, manifest::Manifest, resolved::Resolved},
+        platform::Target,
+    },
+};
+
+/// Concrete window labels: static labels plus instances of the two dynamic snip globs.
+const KNOWN_LABELS: &[&str] = &[
+    "audio-panel",
+    "bottom-bar",
+    "calendar-panel",
+    "command-panel",
+    "context-menu-overlay",
+    "process-manager",
+    "quick-command-notification",
+    "quick-launch-panel",
+    "search-panel",
+    "settings-panel",
+    "snip-overlay-7-m0",
+    "snip-overlay-12-m3",
+    "snip-preview-7",
+    "snip-preview-12",
+    "speech-history-panel",
+    "speech-indicator",
+    "stack-popup",
+    "task-gallery",
+    "task-preview",
+    "terminal-panel",
+    "top-bar",
+    "tray-panel",
 ];
-fn read(relative:&str)->String {fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative)).unwrap()}
-fn authority()->(RuntimeAuthority,bool) {
-    // SAME generated inputs and SAME Resolved/RuntimeAuthority used by Tauri's
-    // webview IPC gate. Do not substitute a hand-authored permission validator.
-    let manifests:BTreeMap<String,Manifest>=serde_json::from_str(&read("gen/schemas/acl-manifests.json")).unwrap();
-    let capabilities:BTreeMap<String,Capability>=serde_json::from_str(&read("gen/schemas/capabilities.json")).unwrap();
-    let resolved=Resolved::resolve(&manifests,capabilities,Target::Windows).unwrap();
-    let enabled=resolved.has_app_acl;
-    (RuntimeAuthority::new(manifests,resolved),enabled)
+
+/// Labels no capability may ever match.
+const UNKNOWN_LABELS: &[&str] = &[
+    "unknown",
+    "future-panel",
+    "not-a-shell-window",
+    "snip-overlay",
+    "snip-preview",
+    "top-bar2",
+    "main",
+];
+
+#[derive(serde::Deserialize)]
+struct Entry {
+    name: String,
+    windows: Vec<String>,
 }
-fn allowed(authority:&RuntimeAuthority,command:&str,surface:&str)->bool {
-    authority.resolve_access(command,surface,surface,&Origin::Local).is_some()
+
+fn read(relative: &str) -> String {
+    fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative)).unwrap()
 }
-#[test]
-fn system_info_commands_resolve_for_manager_and_deny_unknown_remote_snip() {
-    let (authority, enabled) = authority(); assert!(enabled);
-    for command in ["get_process_manager_context", "set_process_manager_tab", "get_system_info_snapshot"] {
-        assert!(registered_commands().contains(command),"missing actual handler {command}");
-        assert!(allowed(&authority,command,"process-manager"),"missing manager grant {command}");
-        // Legacy app-command grants may still cover other shell labels. Exact
-        // instance enforcement is a handler responsibility, tested separately.
-        for label in ["unknown","future-panel","snip-overlay-7-m0","snip-preview-7"] {
-            assert!(!allowed(&authority,command,label),"{label} gained {command}");
-        }
-        let remote=Origin::Remote{url:"https://not-authorized.invalid/".parse().unwrap()};
-        assert!(authority.resolve_access(command,"process-manager","process-manager",&remote).is_none());
+
+fn commands() -> Vec<Entry> {
+    serde_json::from_str(&read("ipc/commands.json")).expect("commands.json parses")
+}
+
+fn core_permissions() -> BTreeMap<String, Vec<String>> {
+    #[derive(serde::Deserialize)]
+    struct Window {
+        core: Vec<String>,
+    }
+    let windows: BTreeMap<String, Window> =
+        serde_json::from_str(&read("ipc/windows.json")).expect("windows.json parses");
+    windows
+        .into_iter()
+        .map(|(label, window)| (label, window.core))
+        .collect()
+}
+
+fn label_matches(pattern: &str, label: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => label.starts_with(prefix),
+        None => pattern == label,
     }
 }
-fn registered_commands()->BTreeSet<String> {
-    // This is inventory ONLY, not an authorization oracle: resolution above uses
-    // actual generated ACL. Tauri's registered handler list is the coverage floor.
-    let source=read("src/main.rs");
-    let list=source.split(".invoke_handler(tauri::generate_handler![").nth(1).expect("actual invoke handler inventory")
-        .split("])").next().unwrap();
-    list.split(',').map(str::trim).filter(|s|!s.is_empty()).map(|s|{
-        let command=s.rsplit("::").next().unwrap();
-        assert!(command.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_'),"unparsed handler: {s}");
-        command.to_owned()
-    }).collect()
+
+fn manifests_and_capabilities() -> (BTreeMap<String, Manifest>, BTreeMap<String, Capability>) {
+    (
+        serde_json::from_str(&read("gen/schemas/acl-manifests.json")).unwrap(),
+        serde_json::from_str(&read("gen/schemas/capabilities.json")).unwrap(),
+    )
 }
-#[test]
-fn folder_import_registered_and_settings_authorized_with_remote_unknown_snip_denial() {
-    let command="import_speech_model_folder";
-    let (authority,enabled)=authority();assert!(enabled);
-    // Actual resolver positive FIRST: catches missing generated application grant.
-    assert!(allowed(&authority,command,"settings-panel"),"new folder import missing Settings application ACL grant");
-    assert!(registered_commands().contains(command),"new folder import must be an actual registered handler");
-    for label in ["unknown","snip-overlay-7-m0","snip-preview-7"] {assert!(!allowed(&authority,command,label));}
-    let remote=Origin::Remote{url:"https://not-authorized.invalid/".parse().unwrap()};
-    assert!(authority.resolve_access(command,"settings-panel","settings-panel",&remote).is_none());
-    for command in SNIP {assert!(!allowed(&authority,command,"settings-panel"));}
+
+fn authority() -> (RuntimeAuthority, bool) {
+    // SAME generated inputs and SAME Resolved/RuntimeAuthority used by Tauri's webview IPC
+    // gate. Do not substitute a hand-authored permission validator.
+    let (manifests, capabilities) = manifests_and_capabilities();
+    let resolved = Resolved::resolve(&manifests, capabilities, Target::Windows).unwrap();
+    let enabled = resolved.has_app_acl;
+    (RuntimeAuthority::new(manifests, resolved), enabled)
 }
-#[test]
-fn existing_surface_ipc_resolves_before_handlers_without_broadening_snipping() {
-    let (authority,enabled)=authority();assert!(enabled,"snipping command capability enforcement must stay enabled");
-    let required:&[(&str,&[&str])]=&[
-        ("bottom-bar",&["list_open_task_windows","activate_task_window","list_pinned_taskbar_apps","launch_pinned_taskbar_app",
-            "show_task_window_preview","hide_task_window_preview","show_task_window_context_menu"]),
-        ("top-bar",&["list_pinned_taskbar_apps","launch_pinned_taskbar_app","show_top_bar_pin_context_menu",
-            "show_terminal_panel","show_command_panel","show_tray_panel","show_audio_panel","show_calendar_panel",
-            "show_centered_search_panel","load_shell_settings"]),
-        ("settings-panel",&["load_shell_settings","save_shell_settings"]),
-        ("process-manager",&["list_processes"]),
-        ("audio-panel",&["get_audio_state","list_audio_devices","list_audio_sessions"]),
-        ("stack-popup",&["read_stack_folder"]),
-    ];
-    let registered=registered_commands();let mut denied=Vec::new();
-    for (surface,commands) in required {for command in *commands {
-        assert!(registered.contains(*command),"test must use actual registered command {command}");
-        if !allowed(&authority,command,surface) {denied.push(format!("{surface} -> {command}: DENIED by Tauri RuntimeAuthority before handler"));}
-    }}
-    assert!(denied.is_empty(),"existing shell IPC regression:\n{}",denied.join("\n"));
+
+fn allowed(authority: &RuntimeAuthority, command: &str, label: &str) -> bool {
+    authority
+        .resolve_access(command, label, label, &Origin::Local)
+        .is_some()
 }
-#[test]
-fn every_registered_legacy_command_has_explicit_existing_surface_acl_coverage() {
-    let (authority,enabled)=authority();assert!(enabled);
-    let registered=registered_commands();assert!(registered.len()>100,"coverage inventory unexpectedly shrank");
-    for command in SNIP {assert!(registered.contains(*command));}
-    let missing:Vec<_>=registered.iter().filter(|cmd|!SNIP.contains(&cmd.as_str()) && !NOTIFICATION_ROUTES.iter().any(|(route, _)| *route == cmd.as_str()))
-        .filter(|cmd|!LEGACY_SURFACES.iter().any(|surface|allowed(&authority,cmd,surface))).cloned().collect();
-    assert!(missing.is_empty(),"registered legacy commands have NO resolved existing-surface grant (handler inventory {}, missing {}):\n{}",
-        registered.len(),missing.len(),missing.join(", "));
+
+fn remote() -> Origin {
+    Origin::Remote {
+        url: "https://not-authorized.invalid/".parse().unwrap(),
+    }
 }
+
 #[test]
-fn quick_command_notification_acl_resolves_only_for_intended_local_surfaces() {
+fn acl_matrix_allows_a_command_exactly_where_commands_json_lists_the_window() {
     let (authority, enabled) = authority();
-    assert!(enabled);
-    for command in ["plugin:event|listen", "plugin:event|unlisten"] {
-        assert!(allowed(&authority, command, "top-bar"), "positive resolver control: {command}");
-        assert!(!allowed(&authority, command, NOTIFICATION_SURFACE), "overlay must use its private channel, not {command}");
-    }
-    let registered = registered_commands();
-    let remote = Origin::Remote { url: "https://not-authorized.invalid/".parse().unwrap() };
-    for &(command, owner) in NOTIFICATION_ROUTES {
-        assert!(allowed(&authority, command, owner), "missing ACL grant: {owner} -> {command}");
-        assert!(registered.contains(command), "unregistered notification handler: {command}");
-        for surface in LEGACY_SURFACES.iter().copied().chain([NOTIFICATION_SURFACE, "unknown", "snip-overlay-7-m0", "snip-preview-7"]) {
-            assert_eq!(allowed(&authority, command, surface), surface == owner, "{surface} -> {command}");
-            assert!(authority.resolve_access(command, surface, surface, &remote).is_none());
+    assert!(enabled, "app ACL enforcement must stay enabled");
+    let commands = commands();
+    assert!(commands.len() > 100, "inventory unexpectedly shrank");
+    let mut wrong = Vec::new();
+    for command in &commands {
+        for label in KNOWN_LABELS {
+            let expected = command
+                .windows
+                .iter()
+                .any(|pattern| label_matches(pattern, label));
+            if allowed(&authority, &command.name, label) != expected {
+                wrong.push(format!("{label} -> {} expected {expected}", command.name));
+            }
         }
     }
-    for command in registered {
-        let permit = NOTIFICATION_ROUTES.iter().any(|&(route, owner)| route == command && owner == NOTIFICATION_SURFACE);
-        assert_eq!(allowed(&authority, &command, NOTIFICATION_SURFACE), permit, "unexpected overlay ACL: {command}");
-    }
+    assert!(wrong.is_empty(), "ACL matrix drift:\n{}", wrong.join("\n"));
 }
+
 #[test]
-fn actual_resolver_preserves_snip_surface_partition_and_remote_denial() {
-    let (authority,enabled)=authority();assert!(enabled);
-    let overlay="snip-overlay-7-m0";let preview="snip-preview-7";
-    let expected=[("top-bar",vec!["start_snip","snip_bar_ready"]),
-        (overlay,vec!["get_snip_context","get_snip_image","snip_ready","snip_begin_selection","complete_snip","cancel_snip"]),
-        (preview,vec!["get_snip_context","get_snip_image","copy_snip","save_snip","dismiss_snip"])];
-    for (surface,permitted) in expected {for command in SNIP {
-        assert_eq!(allowed(&authority,command,surface),permitted.contains(command),"{surface} -> {command}: exact partition");
-    }}
-    for surface in LEGACY_SURFACES.iter().copied().filter(|s|*s!="top-bar").chain(["unknown","future-panel","snip-overlay","snip-preview"]) {
-        for command in SNIP {assert!(!allowed(&authority,command,surface),"unrelated surface {surface} gained {command}");}
+fn unknown_and_future_labels_never_resolve_any_command() {
+    let (authority, _) = authority();
+    for command in commands() {
+        for label in UNKNOWN_LABELS {
+            assert!(
+                !allowed(&authority, &command.name, label),
+                "{label} gained {}",
+                command.name
+            );
+        }
     }
-    let remote=Origin::Remote {url:"https://not-authorized.invalid/".parse().unwrap()};
-    for surface in LEGACY_SURFACES.iter().copied().chain([overlay,preview]) {for command in registered_commands() {
-        assert!(authority.resolve_access(&command,surface,surface,&remote).is_none(),"remote origin gained {surface} -> {command}");
-    }}
 }
+
+#[test]
+fn remote_origins_are_denied_for_every_command_and_label() {
+    let (authority, _) = authority();
+    let remote = remote();
+    for command in commands() {
+        for label in KNOWN_LABELS {
+            assert!(
+                authority
+                    .resolve_access(&command.name, label, label, &remote)
+                    .is_none(),
+                "remote origin gained {label} -> {}",
+                command.name
+            );
+        }
+    }
+}
+
+#[test]
+fn commands_without_a_window_grant_resolve_for_nobody() {
+    let (authority, _) = authority();
+    let ungranted: Vec<_> = commands()
+        .into_iter()
+        .filter(|command| command.windows.is_empty())
+        .collect();
+    assert!(!ungranted.is_empty());
+    for command in ungranted {
+        for label in KNOWN_LABELS {
+            assert!(
+                !allowed(&authority, &command.name, label),
+                "{label} gained ungranted {}",
+                command.name
+            );
+        }
+    }
+}
+
+#[test]
+fn event_plugin_listen_only_where_windows_json_grants_it_and_emit_is_denied_everywhere() {
+    let (authority, _) = authority();
+    let core = core_permissions();
+    for label in KNOWN_LABELS {
+        let listens = core.iter().any(|(pattern, permissions)| {
+            label_matches(pattern, label)
+                && permissions
+                    .iter()
+                    .any(|permission| permission == "core:event:allow-listen")
+        });
+        for command in ["plugin:event|listen", "plugin:event|unlisten"] {
+            assert_eq!(
+                allowed(&authority, command, label),
+                listens,
+                "{label} -> {command}"
+            );
+        }
+        for command in ["plugin:event|emit", "plugin:event|emit_to"] {
+            assert!(
+                !allowed(&authority, command, label),
+                "{label} may emit through {command}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_the_stack_popup_may_read_window_visibility_and_no_other_core_plugin_resolves() {
+    let (authority, _) = authority();
+    for label in KNOWN_LABELS {
+        assert_eq!(
+            allowed(&authority, "plugin:window|is_visible", label),
+            *label == "stack-popup",
+            "{label} -> plugin:window|is_visible"
+        );
+        for command in [
+            "plugin:window|close",
+            "plugin:window|destroy",
+            "plugin:window|set_position",
+            "plugin:window|set_size",
+            "plugin:window|show",
+            "plugin:window|hide",
+            "plugin:webview|create_webview_window",
+            "plugin:webview|webview_close",
+            "plugin:webview|set_webview_size",
+            "plugin:webview|internal_toggle_devtools",
+            "plugin:app|app_hide",
+            "plugin:app|version",
+            "plugin:path|resolve_directory",
+            "plugin:resources|close",
+            "plugin:menu|new",
+            "plugin:tray|new",
+            "plugin:image|new",
+        ] {
+            assert!(
+                !allowed(&authority, command, label),
+                "{label} gained default-set permission {command}"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_capability_uses_core_default_or_an_emit_permission() {
+    let (_, capabilities) = manifests_and_capabilities();
+    assert!(
+        capabilities.len() >= 15,
+        "capability inventory unexpectedly shrank"
+    );
+    for (identifier, capability) in &capabilities {
+        let value = serde_json::to_value(capability).unwrap();
+        for permission in value["permissions"].as_array().into_iter().flatten() {
+            let permission = permission
+                .as_str()
+                .or_else(|| permission["identifier"].as_str())
+                .unwrap_or_default();
+            assert!(
+                !permission.ends_with(":default") && permission != "core:default",
+                "{identifier}: {permission}"
+            );
+            assert!(!permission.contains("emit"), "{identifier}: {permission}");
+            assert!(
+                !(permission.contains(':') && permission.contains("deny-")),
+                "{identifier}: {permission}"
+            );
+        }
+    }
+}
+
 #[test]
 fn resolved_app_command_grants_never_use_global_window_or_webview_wildcard() {
-    let manifests:BTreeMap<String,Manifest>=serde_json::from_str(&read("gen/schemas/acl-manifests.json")).unwrap();
-    let capabilities:BTreeMap<String,Capability>=serde_json::from_str(&read("gen/schemas/capabilities.json")).unwrap();
-    let resolved=Resolved::resolve(&manifests,capabilities,Target::Windows).unwrap();
-    for (command,grants) in resolved.allowed_commands {if !command.starts_with("plugin:") {for grant in grants {
-        assert!(!grant.windows.iter().chain(&grant.webviews).any(|pattern|pattern.as_str()=="*"),"global app grant: {command}");
-    }}}
-    let (authority,_)=authority();
-    for command in registered_commands() {for surface in ["unknown","future-panel","not-a-shell-window"] {
-        assert!(!allowed(&authority,&command,surface),"unknown/future surface gained {command}");
-    }}
+    let (manifests, capabilities) = manifests_and_capabilities();
+    let resolved = Resolved::resolve(&manifests, capabilities, Target::Windows).unwrap();
+    for (command, grants) in resolved.allowed_commands {
+        for grant in grants {
+            assert!(
+                !grant
+                    .windows
+                    .iter()
+                    .chain(&grant.webviews)
+                    .any(|pattern| pattern.as_str() == "*"),
+                "global grant: {command}"
+            );
+        }
+    }
+}
+
+#[test]
+fn capabilities_never_use_deny_permissions_for_app_commands() {
+    // Tauri deny entries are global across capabilities; a deny- app permission in one
+    // capability would revoke the grant everywhere.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("capabilities/generated");
+    let mut offenders = Vec::new();
+    for entry in fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        for permission in value["permissions"].as_array().into_iter().flatten() {
+            let identifier = permission.as_str().unwrap_or_default();
+            if identifier.starts_with("deny-") {
+                offenders.push(format!(
+                    "{}: {identifier}",
+                    path.file_name().unwrap().to_string_lossy()
+                ));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "deny- app permissions are global:\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn capability_files_match_the_inventory_exactly() {
+    // Drift check: build.rs writes these from commands.json + windows.json; a stale or
+    // hand-edited file fails here.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("capabilities/generated");
+    let core = core_permissions();
+    let mut expected: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for command in commands() {
+        for label in &command.windows {
+            expected
+                .entry(label.clone())
+                .or_default()
+                .insert(format!("allow-{}", command.name.replace('_', "-")));
+        }
+    }
+    for (label, permissions) in &core {
+        if !permissions.is_empty() {
+            expected
+                .entry(label.clone())
+                .or_default()
+                .extend(permissions.iter().cloned());
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for entry in fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let windows: Vec<String> = value["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|window| window.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(windows.len(), 1, "{path:?}: one window per capability");
+        let label = &windows[0];
+        let permissions: BTreeSet<String> = value["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|permission| permission.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            Some(&permissions),
+            expected.get(label),
+            "{label}: capability drifted from the inventory"
+        );
+        seen.insert(label.clone());
+    }
+    assert_eq!(seen, expected.keys().cloned().collect::<BTreeSet<_>>());
+}
+
+#[test]
+fn snip_commands_resolve_only_for_their_own_dynamic_windows() {
+    let (authority, _) = authority();
+    let snip: Vec<_> = commands()
+        .into_iter()
+        .filter(|command| {
+            command
+                .windows
+                .iter()
+                .any(|window| window.starts_with("snip-"))
+        })
+        .collect();
+    assert!(!snip.is_empty());
+    for command in snip {
+        for label in KNOWN_LABELS
+            .iter()
+            .filter(|label| !label.starts_with("snip-"))
+        {
+            let expected = command.windows.iter().any(|window| window == label);
+            assert_eq!(
+                allowed(&authority, &command.name, label),
+                expected,
+                "{label} -> {}",
+                command.name
+            );
+        }
+    }
 }

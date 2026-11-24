@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
+import { latestInvoke, serialInvoke } from './ipcLane.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import { IPC_EVENTS } from '../ipc/events.js';
 
@@ -80,28 +81,36 @@ export function hideAudioPanel(): Promise<void> {
 }
 
 export function setMasterVolume(volumePercent: number): Promise<AudioState> {
-  return invoke<AudioState>(AUDIO_COMMANDS.setMasterVolume, {
-    request: { volumePercent: normalizeVolumePercent(volumePercent) } satisfies SetVolumeRequest
-  });
+  return latestInvoke('audio:master', () =>
+    invoke<AudioState>(AUDIO_COMMANDS.setMasterVolume, {
+      request: { volumePercent: normalizeVolumePercent(volumePercent) } satisfies SetVolumeRequest
+    })
+  );
 }
 
 export function setAppVolume(sessionId: string, volumePercent: number): Promise<AudioState> {
-  return invoke<AudioState>(AUDIO_COMMANDS.setAppVolume, {
-    request: {
-      sessionId,
-      volumePercent: normalizeVolumePercent(volumePercent)
-    } satisfies SetAppVolumeRequest
-  });
+  return latestInvoke(`audio:session:${sessionId}`, () =>
+    invoke<AudioState>(AUDIO_COMMANDS.setAppVolume, {
+      request: {
+        sessionId,
+        volumePercent: normalizeVolumePercent(volumePercent)
+      } satisfies SetAppVolumeRequest
+    })
+  );
 }
 
 export function setDefaultAudioInputDevice(deviceId: string): Promise<AudioState> {
-  return invoke<AudioState>(AUDIO_COMMANDS.setDefaultInputDevice, {
-    request: { deviceId } satisfies SetDefaultAudioDeviceRequest
-  });
+  return serialInvoke('audio:device', () =>
+    invoke<AudioState>(AUDIO_COMMANDS.setDefaultInputDevice, {
+      request: { deviceId } satisfies SetDefaultAudioDeviceRequest
+    })
+  );
 }
 
 export function setDefaultAudioOutputDevice(deviceId: string): Promise<AudioState> {
-  return invoke<AudioState>(AUDIO_COMMANDS.setDefaultOutputDevice, {
-    request: { deviceId } satisfies SetDefaultAudioDeviceRequest
-  });
+  return serialInvoke('audio:device', () =>
+    invoke<AudioState>(AUDIO_COMMANDS.setDefaultOutputDevice, {
+      request: { deviceId } satisfies SetDefaultAudioDeviceRequest
+    })
+  );
 }

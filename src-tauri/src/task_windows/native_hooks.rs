@@ -154,7 +154,9 @@ pub fn native_hooks_diagnostics_snapshot() -> super::diagnostics::NativeHooksDia
 }
 
 pub fn start_native_hooks() -> Result<(), String> {
-    if RETIRED.load(Ordering::Acquire) { return Err("Native hooks are retired".into()); }
+    if RETIRED.load(Ordering::Acquire) {
+        return Err("Native hooks are retired".into());
+    }
     if !explorer_suppression_v2_enabled_from_env() && !taskbar_native_hooks_enabled_from_env() {
         return Ok(());
     }
@@ -162,7 +164,9 @@ pub fn start_native_hooks() -> Result<(), String> {
     let mut guard = state
         .lock()
         .map_err(|_| "native hooks state poisoned".to_string())?;
-    if RETIRED.load(Ordering::Acquire) { return Err("Native hooks are retired".into()); }
+    if RETIRED.load(Ordering::Acquire) {
+        return Err("Native hooks are retired".into());
+    }
     if guard.running {
         return Ok(());
     }
@@ -557,10 +561,14 @@ fn cleanup_worker(hwnd: HWND, hooks: Vec<HWINEVENTHOOK>, hinstance: HINSTANCE) {
     // on the SAME worker; the external bounded drain retains its JoinHandle.
     while !hooks.is_empty() {
         hooks.retain(|hook| !unsafe { UnhookWinEvent(*hook) }.as_bool());
-        if !hooks.is_empty() { thread::sleep(std::time::Duration::from_millis(25)); }
+        if !hooks.is_empty() {
+            thread::sleep(std::time::Duration::from_millis(25));
+        }
     }
     while unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
-        if unsafe { DestroyWindow(hwnd) }.is_ok() { break; }
+        if unsafe { DestroyWindow(hwnd) }.is_ok() {
+            break;
+        }
         thread::sleep(std::time::Duration::from_millis(25));
     }
     while unsafe { UnregisterClassW(class_name(), Some(hinstance)) }.is_err() {
@@ -572,27 +580,48 @@ fn cleanup_worker(hwnd: HWND, hooks: Vec<HWINEVENTHOOK>, hinstance: HINSTANCE) {
 
 pub fn stop_and_drain_native_hooks() -> Result<(), String> {
     RETIRED.store(true, Ordering::Release);
-    let Some(state) = STATE.get() else { return Ok(()); };
+    let Some(state) = STATE.get() else {
+        return Ok(());
+    };
     let thread_id = {
-        let guard = state.lock().map_err(|_| "Native hook ownership unavailable")?;
+        let guard = state
+            .lock()
+            .map_err(|_| "Native hook ownership unavailable")?;
         guard.stop.store(true, Ordering::Release);
         guard.worker_thread_id.load(Ordering::Acquire)
     };
-    if thread_id != 0 { let _ = unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) }; }
+    if thread_id != 0 {
+        let _ = unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+    }
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     loop {
         {
-            let mut guard = state.lock().map_err(|_| "Native hook ownership unavailable")?;
-            if guard.drain_failed { return Err("Native hook worker completion failed".into()); }
-            if guard.worker.as_ref().is_none_or(|worker| worker.is_finished()) {
+            let mut guard = state
+                .lock()
+                .map_err(|_| "Native hook ownership unavailable")?;
+            if guard.drain_failed {
+                return Err("Native hook worker completion failed".into());
+            }
+            if guard
+                .worker
+                .as_ref()
+                .is_none_or(|worker| worker.is_finished())
+            {
                 if let Some(worker) = guard.worker.take() {
-                    if worker.join().is_err() { guard.drain_failed = true; return Err("Native hook worker completion failed".into()); }
+                    if worker.join().is_err() {
+                        guard.drain_failed = true;
+                        return Err("Native hook worker completion failed".into());
+                    }
                 }
-                guard.running = false; guard.hwnd = None; guard.sender = None;
+                guard.running = false;
+                guard.hwnd = None;
+                guard.sender = None;
                 return Ok(());
             }
         }
-        if Instant::now() >= deadline { return Err("Native hooks still draining; retry retained worker".into()); }
+        if Instant::now() >= deadline {
+            return Err("Native hooks still draining; retry retained worker".into());
+        }
         thread::sleep(std::time::Duration::from_millis(10));
     }
 }

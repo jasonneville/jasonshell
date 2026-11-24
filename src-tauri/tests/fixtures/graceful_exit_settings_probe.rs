@@ -4,5 +4,6 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 pub(crate) struct FixtureSettingsPath(pub PathBuf);
 pub(crate) fn override_path(app: &AppHandle) -> Option<PathBuf> {
-    app.try_state::<FixtureSettingsPath>().map(|path|path.0.clone())
+    app.try_state::<FixtureSettingsPath>()
+        .map(|path| path.0.clone())
 }

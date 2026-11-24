@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { normalizeRust } from './support/repoSource.mjs';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const native = read('src-tauri/src/task_gallery.rs');
 const thumbnails = read('src-tauri/src/task_gallery/thumbnails.rs');
@@ -20,13 +21,13 @@ test('sync command uses frontend/native inventories and actual registration', ()
 test('inline native admission checks caller, session/revision/request and captured membership before OS work', () => {
   const command = native.match(/pub async fn sync_task_gallery_thumbnails[\s\S]*?\n\}/)?.[0] ?? '';
   assert.ok(command);
-  assert.match(command, /window\.label\(\) != TASK_GALLERY_LABEL/);
-  assert.match(command, /admit_request\(runtime\.nonce\.as_deref\(\), runtime\.revision, runtime\.latest_thumbnail_request_id, &args\)/);
-  assert.match(command, /validate_frames\(&args/);
-  assert.match(command, /snapshot_window_from_runtime\(&runtime, &args\.nonce, &frame\.hwnd\)/);
-  assert.match(command, /runtime\.latest_thumbnail_request_id = args\.request_id/);
-  assert.match(native, /current != authorized\.identity/);
-  assert.match(native, /fn thumbnail_work_is_current[\s\S]*?runtime\.nonce\.as_deref\(\) != Some\(args\.nonce\.as_str\(\)\)[\s\S]*?runtime\.revision != args\.revision[\s\S]*?runtime\.latest_thumbnail_request_id != args\.request_id/);
+  assert.match(normalizeRust(command), /window\.label\(\) != TASK_GALLERY_LABEL/);
+  assert.match(normalizeRust(command), /admit_request\(runtime\.nonce\.as_deref\(\), runtime\.revision, runtime\.latest_thumbnail_request_id, &args\)/);
+  assert.match(normalizeRust(command), /validate_frames\(&args/);
+  assert.match(normalizeRust(command), /snapshot_window_from_runtime\(&runtime, &args\.nonce, &frame\.hwnd\)/);
+  assert.match(normalizeRust(command), /runtime\.latest_thumbnail_request_id = args\.request_id/);
+  assert.match(normalizeRust(native), /current != authorized\.identity/);
+  assert.match(normalizeRust(native), /fn thumbnail_work_is_current[\s\S]*?runtime\.nonce\.as_deref\(\) != Some\(args\.nonce\.as_str\(\)\)[\s\S]*?runtime\.revision != args\.revision[\s\S]*?runtime\.latest_thumbnail_request_id != args\.request_id/);
 });
 test('DWM registration is destination-owned and each owned handle unregisters on Drop', () => {
   assert.match(thumbnails, /let destination = window\.hwnd\(\)/);
@@ -38,16 +39,16 @@ test('DWM registration is destination-owned and each owned handle unregisters on
   assert.match(thumbnails, /bounds\.top \* scale/);
 });
 test('snapshot and sync replace/drop prior live sets and do not publish stale staged resources', () => {
-  assert.match(native, /thumbnails: ResourceOwner<ThumbnailGeneration, Resource>/);
-  assert.match(native, /runtime\.thumbnails\.clear\(\)/);
-  assert.match(native, /runtime\.thumbnails\.take_if_current\(&thumbnail_generation\(args\)\)/);
-  assert.match(native, /drop\(old\);[\s\S]*?gallery\.set_size/);
-  assert.match(native, /drop\(old\.retain_visible\(args\.frames\.iter\(\)\.map/);
-  assert.match(native, /runtime\.thumbnails\.finish\(&thumbnail_generation\(args\), staged\)/);
-  assert.match(native, /drop\(completion\.retired\);\s*if !accepted \{ return Err\("Stale task gallery thumbnail work/);
-  assert.match(native, /runtime\.thumbnails\.cancel\(\)/);
-  assert.match(native, /capture_task_window_preview\(frame\.hwnd\.clone\(\)\)/);
-  assert.match(native, /source: "unavailable", image_data_url: None, error: Some\(error\)/);
+  assert.match(normalizeRust(native), /thumbnails: ResourceOwner<ThumbnailGeneration, Resource>/);
+  assert.match(normalizeRust(native), /runtime\.thumbnails\.clear\(\)/);
+  assert.match(normalizeRust(native), /runtime\.thumbnails\.take_if_current\(&thumbnail_generation\(args\)\)/);
+  assert.match(normalizeRust(native), /drop\(old\);[\s\S]*?gallery\.set_size/);
+  assert.match(normalizeRust(native), /drop\(old\.retain_visible\(args\.frames\.iter\(\)\.map/);
+  assert.match(normalizeRust(native), /runtime\.thumbnails\.finish\(&thumbnail_generation\(args\), staged\)/);
+  assert.match(normalizeRust(native), /drop\(completion\.retired\);\s*if !accepted \{ return Err\("Stale task gallery thumbnail work/);
+  assert.match(normalizeRust(native), /runtime\.thumbnails\.cancel\(\)/);
+  assert.match(normalizeRust(native), /capture_task_window_preview\(frame\.hwnd\.clone\(\)\)/);
+  assert.match(normalizeRust(native), /source: "unavailable", image_url: None, error: Some\(error\)/);
 });
 test('native monitor placement converts layout once, clamps above live bottom bar, and preserves nonactivating hover', () => {
   assert.match(native, /bottom_bar\.scale_factor\(\)/);

@@ -1,15 +1,15 @@
-import { invoke } from '@tauri-apps/api/core';
-import { emit, emitTo } from '@tauri-apps/api/event';
+import { EVENTS } from '../ipc/events.js';
+import { invoke } from '../ipc/invoke.js';
+import { serialInvoke } from './ipcLane.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import type { StackFileOperationProgress } from '../ipc/events.js';
-import { topBarWebviewWindowEventTarget } from './topBarPins';
 
 export const STACK_POPUP_LABEL = 'stack-popup';
 export const TOP_BAR_LABEL = 'top-bar';
-export const STACK_POPUP_OPEN_EVENT = 'stack-popup:open';
-export const STACK_POPUP_CLOSE_REQUESTED_EVENT = 'stack-popup:close-requested';
-export const STACK_FOLDER_CHANGED_EVENT = 'stack-popup:folder-changed';
-export const STACK_FOLDER_WATCH_ERROR_EVENT = 'stack-popup:folder-watch-error';
+export const STACK_POPUP_OPEN_EVENT = EVENTS.stackPopupOpen;
+export const STACK_POPUP_CLOSE_REQUESTED_EVENT = EVENTS.stackPopupCloseRequested;
+export const STACK_FOLDER_CHANGED_EVENT = EVENTS.stackFolderChanged;
+export const STACK_FOLDER_WATCH_ERROR_EVENT = EVENTS.stackFolderWatchError;
 export type StackFolderWatch = { watchId: string; canonicalPath: string };
 export type StackFolderWatchChange = { watchId: string };
 export type StackFolderWatchError = { watchId: string; message: string };
@@ -21,7 +21,7 @@ export function startStackFolderWatch(path: string): Promise<StackFolderWatch> {
 export function stopStackFolderWatch(watchId: string): Promise<void> {
   return invoke(IPC_COMMANDS.stopStackFolderWatch, { watchId });
 }
-export const STACK_PINS_UPDATED_EVENT = 'stack-pins:updated';
+export const STACK_PINS_UPDATED_EVENT = EVENTS.stackPinsUpdated;
 export type { StackFileOperationProgress };
 
 export type StackPin = {
@@ -35,7 +35,7 @@ type StackItem = {
   name: string;
   kind: 'folder' | 'file';
   typeLabel: string;
-  iconDataUrl?: string | null;
+  iconUrl?: string | null;
   sizeBytes: number | null;
   modifiedAt: number | null;
   isHidden: boolean;
@@ -194,30 +194,6 @@ export type StackTerminalSession = {
   pixelHeight?: number | null;
 };
 
-export type StackTerminalReadResult = {
-  sessionId: string;
-  cwd: string;
-  output: string;
-  chunks?: StackTerminalOutputChunk[];
-  exited: boolean;
-  exitCode?: number | null;
-};
-
-export type StackTerminalOutputChunk = {
-  sessionId: string;
-  stream?: 'stdout' | 'stderr' | 'system';
-  text: string;
-  sequence: number;
-};
-
-export type StackTerminalPollResult = {
-  sessionId: string;
-  cwd: string;
-  chunks: StackTerminalOutputChunk[];
-  exited: boolean;
-  exitCode: null;
-};
-
 export function normalizeStackTerminalProfile(value: unknown): StackTerminalProfile {
   return STACK_TERMINAL_PROFILE_OPTIONS.some((option) => option.value === value)
     ? value as StackTerminalProfile
@@ -280,7 +256,7 @@ export type StackNativeDragOutcome = {
 
 export type StackItemIconResolution = {
   path: string;
-  iconDataUrl: string | null;
+  iconUrl: string | null;
   cacheHit: boolean;
   resolutionDurationMs: number;
 };
@@ -330,7 +306,7 @@ export type StackEntry = {
   path: string;
   entryType: 'Folder' | 'File';
   typeLabel: string;
-  iconDataUrl?: string | null;
+  iconUrl?: string | null;
   size?: number | null;
   modifiedMs?: number | null;
   isHidden: boolean;
@@ -396,11 +372,6 @@ export type ShowStackPopupRequest = {
 
 let stackPopupRequestSequence = 0;
 
-async function emitStackPinsUpdated(pins: StackPin[]) {
-  await emit(STACK_PINS_UPDATED_EVENT, pins).catch(() => undefined);
-  await emitTo(topBarWebviewWindowEventTarget(TOP_BAR_LABEL), STACK_PINS_UPDATED_EVENT, pins).catch(() => undefined);
-}
-
 export async function showStackPopup(request: ShowStackPopupRequest): Promise<void> {
   const payload = {
     anchorLeft: request.anchorLeft,
@@ -408,8 +379,8 @@ export async function showStackPopup(request: ShowStackPopupRequest): Promise<vo
     path: request.folderPath,
     requestId: nextStackPopupRequestId()
   };
+  // Rust publishes EVENTS.stackPopupOpen to the popup itself once the window is shown.
   await invoke(IPC_COMMANDS.showStackPopup, { request: payload });
-  await emitTo(STACK_POPUP_LABEL, STACK_POPUP_OPEN_EVENT, payload).catch(() => undefined);
 }
 
 export function toggleStackPopup(): Promise<boolean | null> {
@@ -563,30 +534,35 @@ export function listStackPins(): Promise<StackPin[]> {
 }
 
 export async function pinStackFolder(folderPath: string): Promise<StackPin[]> {
-  const pins = await invoke<StackPin[]>(IPC_COMMANDS.pinStackFolder, { path: folderPath });
-  await emitStackPinsUpdated(pins);
+  const pins = await serialInvoke('stack-pins', () =>
+    invoke<StackPin[]>(IPC_COMMANDS.pinStackFolder, { path: folderPath })
+  );
   return pins;
 }
 
 export async function unpinStackFolder(folderPath: string): Promise<StackPin[]> {
-  const pins = await invoke<StackPin[]>(IPC_COMMANDS.unpinStackFolder, { path: folderPath });
-  await emitStackPinsUpdated(pins);
+  const pins = await serialInvoke('stack-pins', () =>
+    invoke<StackPin[]>(IPC_COMMANDS.unpinStackFolder, { path: folderPath })
+  );
   return pins;
 }
 
 export async function reorderStackPins(paths: string[]): Promise<StackPin[]> {
-  const pins = await invoke<StackPin[]>(IPC_COMMANDS.reorderPinnedStackFolders, { orderedPaths: paths });
-  await emitStackPinsUpdated(pins);
+  const pins = await serialInvoke('stack-pins', () =>
+    invoke<StackPin[]>(IPC_COMMANDS.reorderPinnedStackFolders, { orderedPaths: paths })
+  );
   return pins;
 }
 
 export function copyStackItems(paths: string[], cut: boolean): Promise<void> {
-  return invoke(cut ? IPC_COMMANDS.cutStackItems : IPC_COMMANDS.copyStackItems, { paths });
+  return serialInvoke('stack-clipboard', () =>
+    invoke<void>(cut ? IPC_COMMANDS.cutStackItems : IPC_COMMANDS.copyStackItems, { paths })
+  );
 }
 
 export async function pasteStackItems(
   destinationPath: string,
-  operationId = crypto.randomUUID(),
+  operationId: string = crypto.randomUUID(),
   onPasted?: () => void,
   onUndoMoveId?: (undoMoveId: string | null | undefined) => void
 ): Promise<StackPasteListing> {
@@ -609,9 +585,6 @@ export function renameStackItem(path: string, newName: string): Promise<StackEnt
   return invoke<StackItem>(IPC_COMMANDS.renameStackItem, { path, newName }).then(stackEntryFromItem);
 }
 
-export function deleteStackItem(path: string, operationId = crypto.randomUUID()): Promise<void> {
-  return invoke(IPC_COMMANDS.deleteStackItem, { path, operationId });
-}
 
 export function deleteStackItems(paths: string[], operationId: string): Promise<{
   deleted: number;
@@ -640,7 +613,7 @@ export function extractStackArchive(
   archivePath: string,
   destinationMode: StackArchiveDestinationMode,
   extractor: StackArchiveExtractor = 'builtin',
-  operationId = crypto.randomUUID()
+  operationId: string = crypto.randomUUID()
 ): Promise<void> {
   return invoke(IPC_COMMANDS.extractStackArchive, { archivePath, destinationMode, extractor, operationId });
 }
@@ -785,19 +758,6 @@ export function startStackTerminal(folderPath: string, profile: StackTerminalPro
   });
 }
 
-export function readStackTerminal(sessionId: string): Promise<StackTerminalReadResult> {
-  return invoke<StackTerminalReadResult>(IPC_COMMANDS.readStackTerminal, { sessionId });
-}
-
-export async function pollStackTerminal(sessionId: string): Promise<StackTerminalPollResult> {
-  const result = await invoke<{
-    sessionId: string;
-    cwd: string;
-    chunks: StackTerminalOutputChunk[];
-    running: boolean;
-  }>(IPC_COMMANDS.pollStackTerminalSession, { sessionId });
-  return { sessionId: result.sessionId, cwd: result.cwd, chunks: result.chunks, exited: !result.running, exitCode: null };
-}
 
 export function writeStackTerminal(sessionId: string, input: string): Promise<void> {
   return invoke(IPC_COMMANDS.writeStackTerminal, { sessionId, input });
@@ -875,7 +835,7 @@ function stackEntryFromItem(item: StackItem): StackEntry {
     path: item.path,
     entryType: item.kind === 'folder' ? 'Folder' : 'File',
     typeLabel: item.typeLabel,
-    iconDataUrl: item.iconDataUrl ?? null,
+    iconUrl: item.iconUrl ?? null,
     size: item.sizeBytes,
     modifiedMs: item.modifiedAt,
     isHidden: item.isHidden,

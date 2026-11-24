@@ -117,7 +117,7 @@ window.checkGalleryTightSeams = async () => {
     const stale = fixture.pendingSync.splice(0);
     fixture.state.deferSync = false; await fixture.open(false, fixture.rows); await settle();
     const poison = fixture.capturedTestImage('#ff00ff');
-    stale.forEach(request => request.resolve({ ...fixture.syncResult(request.args), thumbnails: request.args.frames.map(frame => ({ hwnd: frame.hwnd, source: 'captured', imageDataUrl: poison })) }));
+    stale.forEach(request => request.resolve({ ...fixture.syncResult(request.args), thumbnails: request.args.frames.map(frame => ({ hwnd: frame.hwnd, source: 'captured', imageUrl: poison })) }));
     await settle();
     check('late prior-session thumbnail cannot repaint', ![...document.querySelectorAll('.task-gallery-captured-image')].some(image => image.src === poison));
     activation(0).focus(); await key(activation(0), 'ContextMenu'); await settle();

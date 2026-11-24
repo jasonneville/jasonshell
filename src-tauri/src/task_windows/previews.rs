@@ -1,6 +1,4 @@
 use super::{parse_hwnd, TaskWindowPreviewImage};
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
 use png::{BitDepth, ColorType, Encoder};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -22,6 +20,8 @@ const MAX_CAPTURE_DIMENSION: u32 = 8192;
 const MAX_CAPTURE_PIXELS: u64 = 33_554_432;
 
 pub(crate) fn capture_task_window_preview(hwnd: String) -> Result<TaskWindowPreviewImage, String> {
+    // Read before the (slow) capture: a hide that clears the store meanwhile discards this result.
+    let store_epoch = crate::icon_store::preview::global().epoch();
     let hwnd = validate_task_window_preview_source(&hwnd)?;
 
     if unsafe { IsIconic(hwnd).as_bool() } {
@@ -31,11 +31,15 @@ pub(crate) fn capture_task_window_preview(hwnd: String) -> Result<TaskWindowPrev
     let (width, height, pixels) = capture_window_rgba(hwnd)?;
     let (scaled_width, scaled_height, scaled_pixels) = scale_rgba(width, height, pixels);
 
+    let png = encode_png(scaled_width, scaled_height, &scaled_pixels)?;
+    let image_url = crate::icon_store::preview::global()
+        .insert_if_epoch(png, store_epoch)
+        .ok_or_else(|| {
+            "Preview discarded because it was hidden or could not be retained".to_string()
+        })?;
+
     Ok(TaskWindowPreviewImage {
-        image_data_url: format!(
-            "data:image/png;base64,{}",
-            BASE64.encode(encode_png(scaled_width, scaled_height, &scaled_pixels)?)
-        ),
+        image_url,
         width: scaled_width,
         height: scaled_height,
     })

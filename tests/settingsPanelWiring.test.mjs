@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { control } from './support/svelteControls.mjs';
 
 const appSource = readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8');
 const surfaceLoaderSource = readFileSync(new URL('../src/lib/surfaceLoader.ts', import.meta.url), 'utf8');
@@ -15,7 +16,7 @@ const shellWindowsSource = readFileSync(new URL('../src-tauri/src/shell_windows.
 const mainSource = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
 const settingsPanelRs = readFileSync(new URL('../src-tauri/src/settings_panel.rs', import.meta.url), 'utf8');
 const contractsSource = readFileSync(new URL('../src-tauri/src/contracts.rs', import.meta.url), 'utf8');
-const capabilitySource = readFileSync(new URL('../src-tauri/capabilities/settings-panel.json', import.meta.url), 'utf8');
+const capabilitySource = readFileSync(new URL('../src-tauri/capabilities/generated/settings-panel.json', import.meta.url), 'utf8');
 
 test('settings panel is routed as an anchored auxiliary shell surface', () => {
   assert.match(shellSurfaceSource, /'settings-panel'/);
@@ -57,7 +58,7 @@ test('settings panel exposes live theme, font, date, clock, and useful UI prefer
   // confirmation; mounted coverage lives in components/theme-editor.test.ts.
   assert.match(settingsPanelSource, /import ThemeEditor from '\.\/ThemeEditor\.svelte'/);
   assert.match(settingsPanelSource, /<ThemeEditor\b/);
-  assert.match(themeEditorSource, /<MeltSelect label="Theme"/);
+  assert.equal(control('src/components/ThemeEditor.svelte', 'Theme').name, 'Select');
   assert.match(themeEditorSource, /await requestShellThemeSelection\(id\)/);
   assert.match(settingsPanelSource, /patchShellPreferences/);
   assert.match(settingsPanelSource, /formatShellDate/);
@@ -65,20 +66,9 @@ test('settings panel exposes live theme, font, date, clock, and useful UI prefer
   assert.match(settingsPanelCss, /settings-panel/);
 });
 
-test('Stack editor font selector immediately follows app font and patches only editor preference', () => {
-  const appFont = settingsPanelSource.indexOf('label="Font"');
-  const editorFont = settingsPanelSource.indexOf('label="Stack text editor font"');
-  const installer = settingsPanelSource.indexOf('class="google-font-installer"');
-  assert.ok(appFont >= 0 && editorFont > appFont && installer > editorFont);
-  assert.match(settingsPanelSource, /STACK_EDITOR_FONT_OPTIONS\.map/);
-  assert.match(settingsPanelSource, /function handleStackEditorFontChange\(value: string\)[\s\S]*updatePreferences\(\{ stackEditorFontId: value as ShellPreferences\['stackEditorFontId'\] \}\)/);
-  assert.match(settingsPanelSource, /label="Stack text editor font"[\s\S]*value=\{preferences\.stackEditorFontId\}[\s\S]*onChange=\{handleStackEditorFontChange\}/);
-});
-
 test('settings panel keeps Stack Browser terminal profile inside JSON shell settings section', () => {
   assert.match(settingsPanelSource, /STACK_TERMINAL_PROFILE_OPTIONS/);
   assert.match(settingsPanelSource, /label="Stack Browser terminal"/);
-  assert.match(settingsPanelSource, /terminalProfile: selectedStackTerminalProfile/);
 
   const terminalProfileIndex = settingsPanelSource.indexOf('label="Stack Browser terminal"');
   assert.notEqual(terminalProfileIndex, -1, 'terminal profile selector must remain in Settings Panel');

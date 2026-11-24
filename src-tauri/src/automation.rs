@@ -4,15 +4,22 @@ pub const LOCAL_AUTOMATION_OPT_IN_FLAG: &str = "--allow-local-automation";
 pub const AUTHENTICATED_FLAG: &str = "--authenticated";
 pub const USER_PRESENT_FLAG: &str = "--user-present";
 pub const CONFIRM_FLAG: &str = "--confirm";
-const FORWARDING_STATUS: &str = "planned-not-wired";
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AutomationCliParseRequest {
-    pub args: Vec<String>,
+/// Forwarding is live only while the single-instance pipe server is accepting
+/// connections; everywhere else (tests, non-Windows, debug multi-instance, pipe
+/// creation failure) it is truthfully unavailable.
+fn forwarding_status() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        crate::shell_lifecycle::single_instance::forwarding_status()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "unavailable"
+    }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct AutomationRequest {
@@ -21,14 +28,14 @@ pub struct AutomationRequest {
     pub boundary: AutomationSecurityBoundary,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationSource {
     LocalCli,
     SingleInstanceForward,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct AutomationAction {
@@ -36,17 +43,23 @@ pub struct AutomationAction {
     pub target: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationActionKind {
     Help,
     ShowSearch,
     ListProviders,
+    ToggleTerminal,
+    ToggleStackBrowser,
+    ToggleQuickCommands,
+    ShowSettings,
+    ShowProcessManager,
+    StartSnip,
     ActivateWorkspace,
     DeleteWorkspace,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct AutomationSecurityBoundary {
@@ -56,7 +69,7 @@ pub struct AutomationSecurityBoundary {
     pub destructive_confirmation: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationValidation {
     pub accepted: bool,
@@ -65,43 +78,14 @@ pub struct AutomationValidation {
     pub forwarding_status: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationSecurityLevel {
     ReadOnly,
+    /// Opens or toggles an existing first-party surface; changes no persistent state.
+    UiNavigation,
     Mutating,
     Destructive,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SingleInstanceForwardingContract {
-    pub status: String,
-    pub transport: String,
-    pub accepts_argv_only: bool,
-    pub requires_local_opt_in: bool,
-    pub requires_authenticated_destructive_actions: bool,
-    pub executes_forwarded_payloads: bool,
-    pub arbitrary_plugin_execution_allowed: bool,
-}
-
-#[tauri::command]
-pub fn parse_automation_cli(
-    request: AutomationCliParseRequest,
-) -> Result<AutomationRequest, String> {
-    parse_cli_args(&request.args)
-}
-
-#[tauri::command]
-pub fn validate_automation_request(
-    request: AutomationRequest,
-) -> Result<AutomationValidation, String> {
-    validate_request(&request)
-}
-
-#[tauri::command]
-pub fn get_single_instance_forwarding_contract() -> SingleInstanceForwardingContract {
-    forwarding_contract()
 }
 
 pub fn parse_cli_args(args: &[String]) -> Result<AutomationRequest, String> {
@@ -172,7 +156,7 @@ pub fn validate_request(request: &AutomationRequest) -> Result<AutomationValidat
     validate_action_target(&request.action)?;
     let security_level = security_level(&request.action.kind);
     match security_level {
-        AutomationSecurityLevel::ReadOnly => {}
+        AutomationSecurityLevel::ReadOnly | AutomationSecurityLevel::UiNavigation => {}
         AutomationSecurityLevel::Mutating => {
             if !request.boundary.authenticated && !request.boundary.user_present {
                 return Err(
@@ -201,20 +185,22 @@ pub fn validate_request(request: &AutomationRequest) -> Result<AutomationValidat
         accepted: true,
         action: request.action.kind.clone(),
         security_level,
-        forwarding_status: FORWARDING_STATUS.to_string(),
+        forwarding_status: forwarding_status().to_string(),
     })
 }
 
-pub fn forwarding_contract() -> SingleInstanceForwardingContract {
-    SingleInstanceForwardingContract {
-        status: FORWARDING_STATUS.to_string(),
-        transport: "local-single-instance-forwarding-plan".to_string(),
-        accepts_argv_only: true,
-        requires_local_opt_in: true,
-        requires_authenticated_destructive_actions: true,
-        executes_forwarded_payloads: false,
-        arbitrary_plugin_execution_allowed: false,
-    }
+/// Only read-only and UI-navigation verbs may arrive through single-instance
+/// forwarding. Mutating and destructive verbs stay local to the interactive UI,
+/// where a human confirms them.
+pub fn is_forwardable(level: &AutomationSecurityLevel) -> bool {
+    matches!(
+        level,
+        AutomationSecurityLevel::ReadOnly | AutomationSecurityLevel::UiNavigation
+    )
+}
+
+pub fn security_level_of(kind: &AutomationActionKind) -> AutomationSecurityLevel {
+    security_level(kind)
 }
 
 fn parse_positional_action(positional: &[String]) -> Result<AutomationAction, String> {
@@ -226,6 +212,20 @@ fn parse_positional_action(positional: &[String]) -> Result<AutomationAction, St
         [command, subcommand] if command == "providers" && subcommand == "list" => {
             Ok(action(AutomationActionKind::ListProviders, None))
         }
+        [command] if command == "terminal" => {
+            Ok(action(AutomationActionKind::ToggleTerminal, None))
+        }
+        [command] if command == "stack" => {
+            Ok(action(AutomationActionKind::ToggleStackBrowser, None))
+        }
+        [command] if command == "quick-commands" => {
+            Ok(action(AutomationActionKind::ToggleQuickCommands, None))
+        }
+        [command] if command == "settings" => Ok(action(AutomationActionKind::ShowSettings, None)),
+        [command] if command == "process-manager" => {
+            Ok(action(AutomationActionKind::ShowProcessManager, None))
+        }
+        [command] if command == "snip" => Ok(action(AutomationActionKind::StartSnip, None)),
         [command, subcommand, id] if command == "workspace" && subcommand == "activate" => {
             Ok(action(AutomationActionKind::ActivateWorkspace, Some(id)))
         }
@@ -247,7 +247,13 @@ fn validate_action_target(action: &AutomationAction) -> Result<(), String> {
     match action.kind {
         AutomationActionKind::Help
         | AutomationActionKind::ShowSearch
-        | AutomationActionKind::ListProviders => {
+        | AutomationActionKind::ListProviders
+        | AutomationActionKind::ToggleTerminal
+        | AutomationActionKind::ToggleStackBrowser
+        | AutomationActionKind::ToggleQuickCommands
+        | AutomationActionKind::ShowSettings
+        | AutomationActionKind::ShowProcessManager
+        | AutomationActionKind::StartSnip => {
             if action.target.is_some() {
                 return Err("read-only automation action must not include a target".to_string());
             }
@@ -267,6 +273,12 @@ fn security_level(kind: &AutomationActionKind) -> AutomationSecurityLevel {
         AutomationActionKind::Help
         | AutomationActionKind::ShowSearch
         | AutomationActionKind::ListProviders => AutomationSecurityLevel::ReadOnly,
+        AutomationActionKind::ToggleTerminal
+        | AutomationActionKind::ToggleStackBrowser
+        | AutomationActionKind::ToggleQuickCommands
+        | AutomationActionKind::ShowSettings
+        | AutomationActionKind::ShowProcessManager
+        | AutomationActionKind::StartSnip => AutomationSecurityLevel::UiNavigation,
         AutomationActionKind::ActivateWorkspace => AutomationSecurityLevel::Mutating,
         AutomationActionKind::DeleteWorkspace => AutomationSecurityLevel::Destructive,
     }
@@ -375,6 +387,48 @@ mod tests {
     }
 
     #[test]
+    fn ui_navigation_verbs_parse_validate_and_are_forwardable() {
+        let cases = [
+            ("terminal", AutomationActionKind::ToggleTerminal),
+            ("stack", AutomationActionKind::ToggleStackBrowser),
+            ("quick-commands", AutomationActionKind::ToggleQuickCommands),
+            ("settings", AutomationActionKind::ShowSettings),
+            ("process-manager", AutomationActionKind::ShowProcessManager),
+            ("snip", AutomationActionKind::StartSnip),
+        ];
+        for (verb, expected) in cases {
+            let request = parse_cli_args(&args(&[verb, LOCAL_AUTOMATION_OPT_IN_FLAG])).unwrap();
+            assert_eq!(request.action.kind, expected, "{verb}");
+            let validation = validate_request(&request).unwrap();
+            assert_eq!(
+                validation.security_level,
+                AutomationSecurityLevel::UiNavigation
+            );
+            assert!(is_forwardable(&validation.security_level));
+            // No explicit opt-in, no action.
+            assert!(validate_request(&parse_cli_args(&args(&[verb])).unwrap()).is_err());
+            // These verbs take no target.
+            assert!(parse_cli_args(&args(&[verb, "extra", LOCAL_AUTOMATION_OPT_IN_FLAG])).is_err());
+        }
+    }
+
+    #[test]
+    fn only_read_only_and_ui_navigation_levels_are_forwardable() {
+        assert!(is_forwardable(&AutomationSecurityLevel::ReadOnly));
+        assert!(is_forwardable(&AutomationSecurityLevel::UiNavigation));
+        assert!(!is_forwardable(&AutomationSecurityLevel::Mutating));
+        assert!(!is_forwardable(&AutomationSecurityLevel::Destructive));
+        assert_eq!(
+            security_level_of(&AutomationActionKind::ActivateWorkspace),
+            AutomationSecurityLevel::Mutating
+        );
+        assert_eq!(
+            security_level_of(&AutomationActionKind::DeleteWorkspace),
+            AutomationSecurityLevel::Destructive
+        );
+    }
+
+    #[test]
     fn cli_payload_cannot_request_arbitrary_executable_execution() {
         let payload = serde_json::json!({
             "source": "localCli",
@@ -390,16 +444,5 @@ mod tests {
         let error = serde_json::from_value::<AutomationRequest>(payload).unwrap_err();
 
         assert!(error.to_string().contains("unknown field"));
-    }
-
-    #[test]
-    fn forwarding_contract_is_plan_only_and_never_executes_payloads() {
-        let contract = forwarding_contract();
-
-        assert_eq!(contract.status, FORWARDING_STATUS);
-        assert!(contract.accepts_argv_only);
-        assert!(contract.requires_local_opt_in);
-        assert!(!contract.executes_forwarded_payloads);
-        assert!(!contract.arbitrary_plugin_execution_allowed);
     }
 }

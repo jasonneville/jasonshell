@@ -3,7 +3,7 @@ use crate::search::contracts::{
     SearchProviderHealthState, SearchProviderId, SearchProviderTiming, SearchResult,
     SearchResultAction, SearchResultKind,
 };
-use crate::search::icons::icon_data_url_for_path;
+use crate::search::icons::icon_url_for_path;
 #[cfg(test)]
 use crate::search::test_observer::{record, SearchOperation};
 use std::path::Path;
@@ -88,12 +88,12 @@ fn window_result(
 ) -> SearchResult {
     let app_name = window.app_name.clone().unwrap_or_default();
     let executable_path = window.executable_path.clone().unwrap_or_default();
-    let icon_data_url = window.icon_data_url.clone().or_else(|| {
+    let icon_url = window.icon_url.clone().or_else(|| {
         window
             .executable_path
             .as_deref()
             .filter(|path| !path.trim().is_empty())
-            .and_then(|path| icon_data_url_for_path(Path::new(path)))
+            .and_then(|path| icon_url_for_path(Path::new(path)))
     });
     SearchResult {
         id: format!("window:{}", window.id),
@@ -125,7 +125,7 @@ fn window_result(
         record_key: format!("window:{}", window.id),
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url,
+        icon_url,
     }
 }
 
@@ -197,7 +197,7 @@ mod tests {
             title: "JasonShell - Visual Studio Code".to_string(),
             app_name: Some("Code".to_string()),
             executable_path: Some(r"C:\Users\me\AppData\Local\Programs\Code.exe".to_string()),
-            icon_data_url: None,
+            icon_url: None,
         }];
 
         let results = rank_open_windows("jasonshell", &windows, 10);

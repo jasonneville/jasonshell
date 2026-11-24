@@ -17,8 +17,8 @@ let audio: AudioState = {
   inputDevices: [{ id: 'mic', name: 'Desk microphone' }],
   sessions: [{ id: 'editor', name: 'Fixture editor', processId: 101, volumePercent: 35 }]
 };
-const iconDataUrl = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="dodgerblue"/></svg>')}`;
-const icons = Array.from({ length: 12 }, (_, index) => ({ id: `icon-${index}`, commandId: index + 1, index, label: `Fixture notification ${index + 1}`, iconDataUrl, hasNativeIcon: true }));
+const iconUrl = 'http://icon.localhost/00000000000000000000000000000000';
+const icons = Array.from({ length: 12 }, (_, index) => ({ id: `icon-${index}`, commandId: index + 1, index, label: `Fixture notification ${index + 1}`, iconUrl, hasNativeIcon: true }));
 let trayReads = 0;
 let delayTrayRead = false;
 let settleTrayRead: ((reject: boolean) => void) | undefined;

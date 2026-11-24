@@ -3,7 +3,7 @@ use crate::search::contracts::{
     SearchProviderReasonCode, SearchProviderTiming, SearchResult, SearchResultAction,
     SearchResultKind,
 };
-use crate::search::icons::icon_data_url_for_path;
+use crate::search::icons::icon_url_for_path;
 #[cfg(test)]
 use crate::search::test_observer::boundary_for;
 use crate::search_sources::everything_ffi::{
@@ -511,7 +511,7 @@ fn map_sdk_result_for_mode(
             .map(parse_everything_highlight_indexes)
             .unwrap_or_default(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: icon_data_url_for_path(&result.full_path),
+        icon_url: icon_url_for_path(&result.full_path),
     }
 }
 

@@ -1,0 +1,8 @@
+# Clippy configuration for the shell crate (BLD-07/TST-02). Gate: `npm run cargo:clippy`.
+# Tests may use unwrap/expect/print; production code must not rely on them for fallible runtime paths.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+too-many-arguments-threshold = 10
+type-complexity-threshold = 400

@@ -1,6 +1,6 @@
 use super::{
     actions, attention,
-    icons::{window_icon_data_url, EMPTY_ICON_DATA_URL},
+    icons::{window_icon_url, NO_ICON_URL},
     notifications, TaskbarProcessWindow, TaskbarWindow, TaskbarWindowActivityState,
     TaskbarWindowsSnapshot, TASKBAR_WINDOWS_SNAPSHOT_EVENT,
 };
@@ -10,11 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{
-    CloseHandle, FILETIME, HANDLE, HWND, LPARAM,
-};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -122,76 +120,84 @@ pub(super) fn list_open_task_windows() -> Result<Vec<TaskbarWindow>, String> {
 }
 
 pub(super) fn ensure_taskbar_snapshot_worker_started(app: AppHandle) {
-    if SNAPSHOTS_STOPPED.load(Ordering::Acquire) { return; }
+    if SNAPSHOTS_STOPPED.load(Ordering::Acquire) {
+        return;
+    }
     if TASKBAR_SNAPSHOT_WORKER_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
     // One pending request is enough: the next scan publishes complete state.
     let (tx, rx) = mpsc::sync_channel::<TaskbarRefreshRequest>(8);
     let _ = TASKBAR_REFRESH_TX.set(tx);
-    let _ = SNAPSHOT_WORKERS.get_or_init(Default::default).spawn(move || {
-        let mut last_refresh_at = Instant::now();
-        loop {
-            if SNAPSHOTS_STOPPED.load(Ordering::Acquire) { return; }
-            let next_refresh_at = last_refresh_at + TASKBAR_SNAPSHOT_REFRESH_CADENCE;
-            let mut request_driven = false;
-            match rx.recv_timeout(next_refresh_at.saturating_duration_since(Instant::now())) {
-                Ok(mut request) => {
-                    request_driven = true;
-                    let mut due = request_due_at(request);
-                    loop {
-                        if SNAPSHOTS_STOPPED.load(Ordering::Acquire) { return; }
-                        let now = Instant::now();
-                        if now >= due {
-                            break;
-                        }
-                        match rx.recv_timeout(due.saturating_duration_since(now)) {
-                            Ok(next) => {
-                                request = coalesce_request(request, next);
-                                due = request_due_at(request);
-                                if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
-                                    .get_or_init(
-                                        || Mutex::new(TaskbarRefreshDiagnostics::default()),
-                                    )
-                                    .lock()
-                                {
-                                    diag.coalesced_count += 1;
-                                }
+    let _ = SNAPSHOT_WORKERS
+        .get_or_init(Default::default)
+        .spawn(move || {
+            let mut last_refresh_at = Instant::now();
+            loop {
+                if SNAPSHOTS_STOPPED.load(Ordering::Acquire) {
+                    return;
+                }
+                let next_refresh_at = last_refresh_at + TASKBAR_SNAPSHOT_REFRESH_CADENCE;
+                let mut request_driven = false;
+                match rx.recv_timeout(next_refresh_at.saturating_duration_since(Instant::now())) {
+                    Ok(mut request) => {
+                        request_driven = true;
+                        let mut due = request_due_at(request);
+                        loop {
+                            if SNAPSHOTS_STOPPED.load(Ordering::Acquire) {
+                                return;
                             }
-                            Err(mpsc::RecvTimeoutError::Timeout) => break,
-                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                            let now = Instant::now();
+                            if now >= due {
+                                break;
+                            }
+                            match rx.recv_timeout(due.saturating_duration_since(now)) {
+                                Ok(next) => {
+                                    request = coalesce_request(request, next);
+                                    due = request_due_at(request);
+                                    if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
+                                        .get_or_init(|| {
+                                            Mutex::new(TaskbarRefreshDiagnostics::default())
+                                        })
+                                        .lock()
+                                    {
+                                        diag.coalesced_count += 1;
+                                    }
+                                }
+                                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                            }
+                        }
+                        if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
+                            .get_or_init(|| Mutex::new(TaskbarRefreshDiagnostics::default()))
+                            .lock()
+                        {
+                            diag.last_reason = Some(request.reason);
+                            diag.last_signal_at = Some(request.requested_at);
                         }
                     }
-                    if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
-                        .get_or_init(|| Mutex::new(TaskbarRefreshDiagnostics::default()))
-                        .lock()
-                    {
-                        diag.last_reason = Some(request.reason);
-                        diag.last_signal_at = Some(request.requested_at);
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+                // Watchdog ticks skip the broadcast when nothing changed; refreshes that
+                // were requested (native hook / renderer) always broadcast.
+                let _ = if request_driven {
+                    refresh_taskbar_snapshot_now(Some(&app))
+                } else {
+                    refresh_taskbar_snapshot_heartbeat(Some(&app))
+                };
+                if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
+                    .get_or_init(|| Mutex::new(TaskbarRefreshDiagnostics::default()))
+                    .lock()
+                {
+                    if let Some(signal_at) = diag.last_signal_at {
+                        diag.last_latency_ms = signal_at.elapsed().as_millis() as u64;
                     }
+                    diag.last_snapshot_at = Some(Instant::now());
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                last_refresh_at = Instant::now();
             }
-            // Watchdog ticks skip the broadcast when nothing changed; refreshes that
-            // were requested (native hook / renderer) always broadcast.
-            let _ = if request_driven {
-                refresh_taskbar_snapshot_now(Some(&app))
-            } else {
-                refresh_taskbar_snapshot_heartbeat(Some(&app))
-            };
-            if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
-                .get_or_init(|| Mutex::new(TaskbarRefreshDiagnostics::default()))
-                .lock()
-            {
-                if let Some(signal_at) = diag.last_signal_at {
-                    diag.last_latency_ms = signal_at.elapsed().as_millis() as u64;
-                }
-                diag.last_snapshot_at = Some(Instant::now());
-            }
-            last_refresh_at = Instant::now();
-        }
-    });
+        });
 }
 
 pub(super) fn request_taskbar_snapshot_refresh() {
@@ -311,7 +317,10 @@ struct PublishOutcome {
 
 impl SnapshotPublisher {
     fn new(start_sequence: u64) -> Self {
-        Self { sequence: start_sequence, last_emitted: None }
+        Self {
+            sequence: start_sequence,
+            last_emitted: None,
+        }
     }
 
     /// Changed (or first) => sequence advances and the snapshot is to be emitted.
@@ -322,20 +331,27 @@ impl SnapshotPublisher {
     }
 
     fn publish_with(&mut self, windows: Vec<TaskbarWindow>, force_emit: bool) -> PublishOutcome {
-        let emit = force_emit || should_emit_taskbar_snapshot(self.last_emitted.as_deref(), &windows);
+        let emit =
+            force_emit || should_emit_taskbar_snapshot(self.last_emitted.as_deref(), &windows);
         if emit {
             self.sequence += 1;
             self.last_emitted = Some(windows.clone());
         }
         PublishOutcome {
-            snapshot: TaskbarWindowsSnapshot { sequence: self.sequence, windows },
+            snapshot: TaskbarWindowsSnapshot {
+                sequence: self.sequence,
+                windows,
+            },
             emit,
         }
     }
 
     /// Pull-path snapshot (no renderer receives it): does not move the emitted baseline.
     fn observe(&self, windows: Vec<TaskbarWindow>) -> TaskbarWindowsSnapshot {
-        TaskbarWindowsSnapshot { sequence: self.sequence, windows }
+        TaskbarWindowsSnapshot {
+            sequence: self.sequence,
+            windows,
+        }
     }
 }
 
@@ -351,7 +367,9 @@ struct PublishState {
 const HEARTBEAT_FORCE_EMIT_AFTER: Duration = Duration::from_secs(5);
 
 fn heartbeat_must_emit(last_emit: Option<Instant>, now: Instant) -> bool {
-    last_emit.map_or(true, |at| now.saturating_duration_since(at) >= HEARTBEAT_FORCE_EMIT_AFTER)
+    last_emit.map_or(true, |at| {
+        now.saturating_duration_since(at) >= HEARTBEAT_FORCE_EMIT_AFTER
+    })
 }
 
 static PUBLISH_STATE: OnceLock<Mutex<PublishState>> = OnceLock::new();
@@ -367,7 +385,11 @@ struct ProcessInfoCache {
 
 impl ProcessInfoCache {
     fn new(capacity: usize) -> Self {
-        Self { capacity: capacity.max(1), entries: HashMap::new(), order: Default::default() }
+        Self {
+            capacity: capacity.max(1),
+            entries: HashMap::new(),
+            order: Default::default(),
+        }
     }
 
     fn get(&self, pid: u32, creation_time: u64) -> Option<(Option<PathBuf>, String)> {
@@ -398,6 +420,7 @@ impl ProcessInfoCache {
 const PROCESS_INFO_CACHE_CAPACITY: usize = 256;
 static PROCESS_INFO_CACHE: OnceLock<Mutex<ProcessInfoCache>> = OnceLock::new();
 
+#[tracing::instrument(level = "debug", name = "taskbar_scan", skip_all, fields(force_emit))]
 fn refresh_taskbar_snapshot_with(app: Option<&AppHandle>, force_emit: bool) -> Result<(), String> {
     let _work = SNAPSHOT_WORKERS.get_or_init(Default::default).enter()?;
     // Ordered at scan start: a scan that started earlier never overwrites a later one.
@@ -448,8 +471,8 @@ fn refresh_taskbar_snapshot_with(app: Option<&AppHandle>, force_emit: bool) -> R
         if is_active {
             attention::clear_taskbar_attention_if_matches(&attention_identity);
         }
-        let icon_data_url = window_icon_data_url(native_hwnd, process_id, process_path.as_deref())
-            .unwrap_or_else(|_| EMPTY_ICON_DATA_URL.to_string());
+        let icon_url = window_icon_url(native_hwnd, process_id, process_path.as_deref())
+            .unwrap_or_else(|_| NO_ICON_URL.to_string());
         let cpu_time_ticks = *cpu_time_by_process_id
             .entry(process_id)
             .or_insert_with(|| process_cpu_time_ticks(process_id));
@@ -461,7 +484,7 @@ fn refresh_taskbar_snapshot_with(app: Option<&AppHandle>, force_emit: bool) -> R
             title,
             process_id,
             process_name,
-            icon_data_url,
+            icon_url,
             is_active,
             is_minimized,
             activity_state,
@@ -486,7 +509,11 @@ fn publish_taskbar_snapshot(
     windows: Vec<TaskbarWindow>,
 ) -> Result<(), String> {
     let state = PUBLISH_STATE.get_or_init(|| {
-        Mutex::new(PublishState { publisher: SnapshotPublisher::new(0), last_ticket: 0, last_emit_at: None })
+        Mutex::new(PublishState {
+            publisher: SnapshotPublisher::new(0),
+            last_ticket: 0,
+            last_emit_at: None,
+        })
     });
     let mut state = state
         .lock()
@@ -522,7 +549,10 @@ fn publish_taskbar_snapshot(
     };
     TASKBAR_SNAPSHOT_SEQUENCE.store(snapshot.sequence, Ordering::SeqCst);
     let payload = emit.then(|| snapshot.clone());
-    if let Ok(mut last) = LAST_TASKBAR_SNAPSHOT.get_or_init(|| Mutex::new(None)).lock() {
+    if let Ok(mut last) = LAST_TASKBAR_SNAPSHOT
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    {
         *last = Some(snapshot);
     }
     if let Ok(mut snapshot_at) = LAST_TASKBAR_SNAPSHOT_AT
@@ -532,9 +562,21 @@ fn publish_taskbar_snapshot(
         *snapshot_at = Some(Instant::now());
     }
     if let (Some(app), Some(payload)) = (app, payload) {
-        // Broadcast kept: TopBar and BottomBar both consume it. Emitting while the
-        // publisher lock is held keeps emit order equal to sequence order.
-        let _ = app.emit(TASKBAR_WINDOWS_SNAPSHOT_EVENT, payload);
+        // Top bar and bottom bar consume it; each gets its own targeted delivery. Emitting
+        // while the publisher lock is held keeps emit order equal to sequence order.
+        crate::observability::record_payload(
+            crate::observability::stats::PayloadKind::TaskbarSnapshot,
+            &payload,
+        );
+        let _ = crate::ipc::emit::to_labels(
+            app,
+            &[
+                crate::shell_windows::TOP_BAR_LABEL,
+                crate::shell_windows::BOTTOM_BAR_LABEL,
+            ],
+            TASKBAR_WINDOWS_SNAPSHOT_EVENT,
+            payload,
+        );
     }
     Ok(())
 }
@@ -815,7 +857,11 @@ pub(super) fn is_taskbar_candidate(candidate: &WindowCandidate, current_process_
 
 #[cfg(test)]
 pub(super) fn is_internal_notification_window(candidate: &WindowCandidate) -> bool {
-    is_internal_notification(&candidate.title, &candidate.class_name, &candidate.process_name)
+    is_internal_notification(
+        &candidate.title,
+        &candidate.class_name,
+        &candidate.process_name,
+    )
 }
 
 fn is_internal_notification(title: &str, class_name: &str, process_name: &str) -> bool {
@@ -846,13 +892,20 @@ fn probe_process(process_id: u32) -> ProcessProbe {
     let Some(process_handle) =
         (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok() })
     else {
-        return ProcessProbe { process_path: None, process_name: String::new(), cpu_time_ticks: None };
+        return ProcessProbe {
+            process_path: None,
+            process_name: String::new(),
+            cpu_time_ticks: None,
+        };
     };
     let times = process_times(process_handle);
     let cache = PROCESS_INFO_CACHE
         .get_or_init(|| Mutex::new(ProcessInfoCache::new(PROCESS_INFO_CACHE_CAPACITY)));
     let cached = times.and_then(|(creation, _)| {
-        cache.lock().ok().and_then(|cache| cache.get(process_id, creation))
+        cache
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(process_id, creation))
     });
     let (process_path, process_name) = match cached {
         Some(hit) => hit,
@@ -870,7 +923,11 @@ fn probe_process(process_id: u32) -> ProcessProbe {
     unsafe {
         let _ = CloseHandle(process_handle);
     }
-    ProcessProbe { process_path, process_name, cpu_time_ticks: times.map(|(_, cpu)| cpu) }
+    ProcessProbe {
+        process_path,
+        process_name,
+        cpu_time_ticks: times.map(|(_, cpu)| cpu),
+    }
 }
 
 pub(super) fn sort_windows_stably(windows: &mut [TaskbarWindow]) {

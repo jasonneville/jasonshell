@@ -1,39 +1,21 @@
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
-use png::{BitDepth, ColorType, Encoder};
-use std::ffi::OsStr;
-use std::fmt::Write as _;
-use std::mem::size_of;
-use std::os::windows::ffi::OsStrExt;
+use crate::icon_store::{self, hicon, IconSource, IconStore};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
-};
-use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
-use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetClassLongPtrW, GetIconInfo, SendMessageTimeoutW, GCLP_HICON, GCLP_HICONSM,
-    HICON, ICONINFO, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT,
-    WM_GETICON,
+    GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, GCLP_HICONSM, HICON, ICON_BIG, ICON_SMALL,
+    ICON_SMALL2, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, WM_GETICON,
 };
 
-pub(super) const EMPTY_ICON_DATA_URL: &str = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+/// Wire value for "this window has no icon": the renderer shows its fallback glyph.
+pub(super) const NO_ICON_URL: &str = "";
 
 const WM_GETICON_TIMEOUT_MS: u32 = 25;
-const WINDOW_ICON_CACHE_CAPACITY: usize = 256;
-const WINDOW_ICON_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
-const WINDOW_ICON_CACHE_NEGATIVE_TTL: Duration = Duration::from_secs(20);
-
-static WINDOW_ICON_CACHE: OnceLock<
-    Mutex<crate::task_windows::bounded_string_cache::BoundedStringCache<String>>,
-> = OnceLock::new();
+const LAST_WINDOW_ICON_CAPACITY: usize = 256;
 
 const HUNG_ICON_BACKOFF_TTL: Duration = Duration::from_secs(5);
 const HUNG_ICON_BACKOFF_CAPACITY: usize = 256;
@@ -47,7 +29,10 @@ pub(super) struct HungIconBackoff {
 
 impl HungIconBackoff {
     pub(super) fn new(ttl: Duration) -> Self {
-        Self { ttl, entries: HashMap::new() }
+        Self {
+            ttl,
+            entries: HashMap::new(),
+        }
     }
 
     pub(super) fn should_skip(&self, hwnd: isize, pid: u32, now: Instant) -> bool {
@@ -58,7 +43,8 @@ impl HungIconBackoff {
 
     pub(super) fn record_unresponsive(&mut self, hwnd: isize, pid: u32, now: Instant) {
         let ttl = self.ttl;
-        self.entries.retain(|_, recorded_at| now < *recorded_at + ttl);
+        self.entries
+            .retain(|_, recorded_at| now < *recorded_at + ttl);
         if self.entries.len() >= HUNG_ICON_BACKOFF_CAPACITY {
             self.entries.clear();
         }
@@ -89,14 +75,15 @@ fn last_window_icons() -> &'static Mutex<HashMap<(isize, u32), String>> {
 
 fn remember_window_icon(key: (isize, u32), icon: &str) {
     if let Ok(mut icons) = last_window_icons().lock() {
-        if icons.len() >= WINDOW_ICON_CACHE_CAPACITY && !icons.contains_key(&key) {
+        if icons.len() >= LAST_WINDOW_ICON_CAPACITY && !icons.contains_key(&key) {
             icons.clear();
         }
         icons.insert(key, icon.to_string());
     }
 }
 
-pub(super) fn window_icon_data_url(
+/// Icon URL (`""` for no icon) for a taskbar window. The PNG lives in the shared icon store.
+pub(super) fn window_icon_url(
     hwnd: HWND,
     process_id: u32,
     process_path: Option<&Path>,
@@ -109,13 +96,16 @@ pub(super) fn window_icon_data_url(
     if skip {
         // No WM_GETICON (up to 3 x 25 ms) and no icon-cache write: the retry after the
         // backoff resolves the real icon.
-        let known = last_window_icons().lock().ok().and_then(|icons| icons.get(&key).cloned());
+        let known = last_window_icons()
+            .lock()
+            .ok()
+            .and_then(|icons| icons.get(&key).cloned());
         if let Some(known) = known {
             return Ok(known);
         }
         let fallback = match process_path {
-            Some(path) => file_icon_data_url(path).unwrap_or_else(|_| empty_icon_data_url().to_string()),
-            None => empty_icon_data_url().to_string(),
+            Some(path) => file_icon_url(path).unwrap_or_else(|_| NO_ICON_URL.to_string()),
+            None => NO_ICON_URL.to_string(),
         };
         remember_window_icon(key, &fallback);
         return Ok(fallback);
@@ -129,18 +119,18 @@ pub(super) fn window_icon_data_url(
             backoff.record_responsive(key.0, key.1);
         }
     }
-    let result = window_icon_data_url_with_resolver(
+    let result = window_icon_url_with_resolver(
+        icon_store::global(),
         hwnd,
         process_path,
         icon_identity,
         |_hwnd, process_path, icon| {
             if let Some(icon) = icon {
-                let png = icon_to_png_bytes(icon)?;
-                Ok(format!("data:image/png;base64,{}", BASE64.encode(png)))
+                hicon::hicon_to_png(icon).map(Some)
             } else if let Some(process_path) = process_path {
-                file_icon_data_url(process_path)
+                hicon::file_icon_png(process_path).map(Some)
             } else {
-                Ok(empty_icon_data_url().to_string())
+                Ok(None)
             }
         },
     );
@@ -150,39 +140,33 @@ pub(super) fn window_icon_data_url(
     result
 }
 
-fn window_icon_data_url_with_resolver<F>(
+/// Source-index lookup, then the resolver (no lock held), then store. `Ok(None)` from the
+/// resolver means "no icon"; an error is cached negatively and returned once.
+fn window_icon_url_with_resolver<F>(
+    store: &IconStore,
     hwnd: HWND,
     process_path: Option<&Path>,
     icon_identity: WindowIconIdentity,
     resolver: F,
 ) -> Result<String, String>
 where
-    F: FnOnce(HWND, Option<&Path>, Option<HICON>) -> Result<String, String>,
+    F: FnOnce(HWND, Option<&Path>, Option<HICON>) -> Result<Option<Vec<u8>>, String>,
 {
     let key = window_icon_cache_key(hwnd, process_path, &icon_identity);
-    let cache = WINDOW_ICON_CACHE.get_or_init(|| {
-        Mutex::new(
-            crate::task_windows::bounded_string_cache::BoundedStringCache::new(
-                WINDOW_ICON_CACHE_CAPACITY,
-                WINDOW_ICON_CACHE_TTL,
-                WINDOW_ICON_CACHE_NEGATIVE_TTL,
-            ),
-        )
-    });
+    if let icon_store::Lookup::Hit(cached) = store.lookup(IconSource::Window, &key) {
+        return Ok(icon_store::url_or_empty(cached.as_ref()));
+    }
 
-    if let Ok(mut cache) = cache.lock() {
-        if let Some(cached) = cache.get_cloned(&key) {
-            return Ok(cached.unwrap_or_else(|| empty_icon_data_url().to_string()));
+    match resolver(hwnd, process_path, icon_identity.hicon()) {
+        Ok(png) => {
+            let icon = store.store(IconSource::Window, key, png);
+            Ok(icon_store::url_or_empty(icon.as_ref()))
+        }
+        Err(error) => {
+            store.store(IconSource::Window, key, None);
+            Err(error)
         }
     }
-
-    let resolved = resolver(hwnd, process_path, icon_identity.hicon());
-
-    if let Ok(mut cache) = cache.lock() {
-        cache.insert(key, resolved.clone().ok());
-    }
-
-    resolved
 }
 
 fn window_icon_cache_key(
@@ -235,10 +219,6 @@ fn taskbar_icon_identity(hwnd: HWND) -> (WindowIconIdentity, bool) {
             .unwrap_or(WindowIconIdentity::Missing),
         unresponsive,
     )
-}
-
-fn empty_icon_data_url() -> &'static str {
-    EMPTY_ICON_DATA_URL
 }
 
 fn taskbar_icon_handle(hwnd: HWND) -> (Option<HICON>, bool) {
@@ -297,152 +277,17 @@ fn taskbar_icon_handle_with_timeout(hwnd: HWND, icon_kind: usize) -> IconLookup 
     }
 }
 
-pub(super) fn file_icon_data_url(path: &Path) -> Result<String, String> {
-    let path_wide = to_wide(path);
-    let mut icon_info = SHFILEINFOW::default();
-    let icon_result = unsafe {
-        SHGetFileInfoW(
-            PCWSTR(path_wide.as_ptr()),
-            FILE_FLAGS_AND_ATTRIBUTES(0),
-            Some(&mut icon_info),
-            size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON,
-        )
-    };
+/// PNG bytes of the small shell icon for `path` (no caching; callers go through the icon store).
+pub(super) fn file_icon_png(path: &Path) -> Result<Vec<u8>, String> {
+    hicon::file_icon_png(path)
+}
 
-    if icon_result == 0 || icon_info.hIcon.0.is_null() {
-        return Err(format!("Failed to extract icon for {}", path.display()));
-    }
-
-    let png_result = icon_to_png_bytes(icon_info.hIcon);
-
-    unsafe {
-        let _ = DestroyIcon(icon_info.hIcon);
-    }
-
-    Ok(format!(
-        "data:image/png;base64,{}",
-        BASE64.encode(png_result?)
+/// Icon URL for `path` through the shared store (window namespace, keyed by lowercase path).
+fn file_icon_url(path: &Path) -> Result<String, String> {
+    let png = hicon::file_icon_png(path)?;
+    Ok(icon_store::url_or_empty(
+        icon_store::global().intern_png(png).as_ref(),
     ))
-}
-
-fn icon_to_png_bytes(icon_handle: HICON) -> Result<Vec<u8>, String> {
-    let (width, height, pixels) = icon_to_rgba(icon_handle)?;
-    let mut png_bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut png_bytes, width, height);
-    encoder.set_color(ColorType::Rgba);
-    encoder.set_depth(BitDepth::Eight);
-
-    let mut writer = encoder
-        .write_header()
-        .map_err(|error| format!("Failed to start PNG encoding: {error}"))?;
-    writer
-        .write_image_data(&pixels)
-        .map_err(|error| format!("Failed to encode task window icon: {error}"))?;
-
-    drop(writer);
-
-    Ok(png_bytes)
-}
-
-fn icon_to_rgba(icon_handle: HICON) -> Result<(u32, u32, Vec<u8>), String> {
-    let mut icon = ICONINFO::default();
-
-    unsafe {
-        GetIconInfo(icon_handle, &mut icon)
-            .map_err(|error| format!("Failed to read icon metadata: {error}"))?;
-    }
-
-    let conversion_result = (|| {
-        if icon.hbmColor.0.is_null() {
-            return Err("Task window icon does not expose a color bitmap".to_string());
-        }
-
-        let mut bitmap = BITMAP::default();
-        let object_size = unsafe {
-            GetObjectW(
-                icon.hbmColor.into(),
-                size_of::<BITMAP>() as i32,
-                Some((&mut bitmap as *mut BITMAP).cast()),
-            )
-        };
-
-        if object_size == 0 {
-            return Err("Failed to inspect task window icon bitmap".to_string());
-        }
-
-        let width = bitmap.bmWidth as i32;
-        let height = bitmap.bmHeight as i32;
-        if width <= 0 || height <= 0 {
-            return Err("Task window icon bitmap dimensions are invalid".to_string());
-        }
-
-        let mut pixels = vec![0_u8; (width * height * 4) as usize];
-        let mut bitmap_info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let dc = unsafe { CreateCompatibleDC(Some(HDC::default())) };
-
-        if dc.0.is_null() {
-            return Err("Failed to create task window icon device context".to_string());
-        }
-
-        let scanlines = unsafe {
-            GetDIBits(
-                dc,
-                icon.hbmColor,
-                0,
-                height as u32,
-                Some(pixels.as_mut_ptr().cast()),
-                &mut bitmap_info,
-                DIB_RGB_COLORS,
-            )
-        };
-
-        unsafe {
-            let _ = DeleteDC(dc);
-        }
-
-        if scanlines == 0 {
-            return Err("Failed to read task window icon pixels".to_string());
-        }
-
-        for pixel in pixels.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-        }
-
-        Ok((width as u32, height as u32, pixels))
-    })();
-
-    unsafe {
-        delete_bitmap(icon.hbmColor);
-        delete_bitmap(icon.hbmMask);
-    }
-
-    conversion_result
-}
-
-unsafe fn delete_bitmap(bitmap: HBITMAP) {
-    if !bitmap.0.is_null() {
-        let _ = DeleteObject(bitmap.into());
-    }
-}
-
-fn to_wide(value: impl AsRef<OsStr>) -> Vec<u16> {
-    value
-        .as_ref()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
 }
 
 #[cfg(test)]
@@ -452,19 +297,63 @@ mod tests {
 
     #[test]
     fn source_helper_keeps_resolution_outside_lock() {
+        let store = IconStore::new(1024 * 1024);
         let calls = AtomicUsize::new(0);
-        let result = window_icon_data_url_with_resolver(
+        let result = window_icon_url_with_resolver(
+            &store,
             HWND(1 as *mut _),
             None,
             WindowIconIdentity::Missing,
             |_, _, _| {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Ok("data:image/png;base64,test".to_string())
+                Ok(Some(vec![0x89, b'P', b'N', b'G', 1]))
             },
         );
 
-        assert_eq!(result.as_deref(), Ok("data:image/png;base64,test"));
+        let url = result.expect("resolved");
+        assert!(url.starts_with(icon_store::ICON_ORIGIN), "{url}");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn resolver_without_an_icon_yields_the_empty_url_and_is_cached() {
+        let store = IconStore::new(1024 * 1024);
+        let calls = AtomicUsize::new(0);
+        for _ in 0..2 {
+            let url = window_icon_url_with_resolver(
+                &store,
+                HWND(3 as *mut _),
+                None,
+                WindowIconIdentity::Missing,
+                |_, _, _| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(None)
+                },
+            );
+            assert_eq!(url.as_deref(), Ok(NO_ICON_URL));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "negative result is cached");
+    }
+
+    #[test]
+    fn resolver_error_is_returned_once_then_served_from_the_negative_cache() {
+        let store = IconStore::new(1024 * 1024);
+        let first = window_icon_url_with_resolver(
+            &store,
+            HWND(5 as *mut _),
+            None,
+            WindowIconIdentity::Missing,
+            |_, _, _| Err("extraction failed".to_string()),
+        );
+        assert_eq!(first, Err("extraction failed".to_string()));
+        let second = window_icon_url_with_resolver(
+            &store,
+            HWND(5 as *mut _),
+            None,
+            WindowIconIdentity::Missing,
+            |_, _, _| panic!("negative cache must skip the resolver"),
+        );
+        assert_eq!(second.as_deref(), Ok(NO_ICON_URL));
     }
 
     #[test]
@@ -483,35 +372,26 @@ mod tests {
 
     #[test]
     fn cache_hit_skips_resolution_even_with_icon_identity() {
-        let cache = WINDOW_ICON_CACHE.get_or_init(|| {
-            Mutex::new(
-                crate::task_windows::bounded_string_cache::BoundedStringCache::new(
-                    WINDOW_ICON_CACHE_CAPACITY,
-                    WINDOW_ICON_CACHE_TTL,
-                    WINDOW_ICON_CACHE_NEGATIVE_TTL,
-                ),
-            )
-        });
-
+        let store = IconStore::new(1024 * 1024);
         let hwnd = HWND(11 as *mut _);
         let key = window_icon_cache_key(hwnd, None, &WindowIconIdentity::Missing);
-        cache
-            .lock()
-            .unwrap()
-            .insert(key, Some("data:image/png;base64,cached".to_string()));
+        let cached = store
+            .store(IconSource::Window, key, Some(vec![0x89, b'P', 1, 2]))
+            .expect("cached icon");
 
         let calls = AtomicUsize::new(0);
-        let result = window_icon_data_url_with_resolver(
+        let result = window_icon_url_with_resolver(
+            &store,
             hwnd,
             None,
             WindowIconIdentity::Missing,
             |_, _, _| {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Ok("data:image/png;base64,miss".to_string())
+                Ok(Some(vec![1, 2, 3]))
             },
         );
 
-        assert_eq!(result.as_deref(), Ok("data:image/png;base64,cached"));
+        assert_eq!(result.as_deref(), Ok(cached.url()));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }

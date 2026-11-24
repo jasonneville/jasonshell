@@ -80,7 +80,10 @@ fn load_pins(app_handle: &AppHandle) -> Result<Vec<PinnedStackFolder>, String> {
         Ok(pins) => Ok(pins),
         Err(error) => {
             backup_corrupt_pin_store(&path)?;
-            eprintln!("Backed up corrupt stack folder pins after parse failure: {error}");
+            tracing::warn!(
+                "Backed up corrupt stack folder pins after parse failure: {}",
+                crate::observability::one_line(&error)
+            );
             Ok(Vec::new())
         }
     }

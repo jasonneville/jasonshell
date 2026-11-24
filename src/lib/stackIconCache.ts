@@ -40,6 +40,9 @@ export class StackIconCache {
     return this;
   }
 
+  /** Forget one key (an icon whose native blob is gone must be resolved again). */
+  delete(key: string) { this.remove(key); }
+
   clear() {
     this.entries.clear();
     this.bytes = 0;

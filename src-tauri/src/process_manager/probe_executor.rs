@@ -55,9 +55,18 @@ fn kill_and_reap(child: &mut std::process::Child, observe: &mut impl FnMut(Probe
 fn drain_job(job: &Job) {
     loop {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-        let queried = unsafe { QueryInformationJobObject(Some(job.0), JobObjectBasicAccountingInformation,
-            (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(), std::mem::size_of_val(&info) as u32, None) };
-        if queried.is_ok() && info.ActiveProcesses == 0 { return; }
+        let queried = unsafe {
+            QueryInformationJobObject(
+                Some(job.0),
+                JobObjectBasicAccountingInformation,
+                (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                std::mem::size_of_val(&info) as u32,
+                None,
+            )
+        };
+        if queried.is_ok() && info.ActiveProcesses == 0 {
+            return;
+        }
         // A failed call retains ownership and retries, never targets a PID.
         let _termination = unsafe { TerminateJobObject(job.0, 1) };
         std::thread::sleep(Duration::from_millis(10));

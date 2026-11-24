@@ -135,7 +135,15 @@ fn cleanup_after_wait(
     wait_error: ProcessWaitError,
     kill_tree: bool,
 ) -> Result<ProcessRunOutput, ProcessRunError> {
-    handle_timeout(child, stdout_rx, stderr_rx, stdout_handle, stderr_handle, wait_error, kill_tree)
+    handle_timeout(
+        child,
+        stdout_rx,
+        stderr_rx,
+        stdout_handle,
+        stderr_handle,
+        wait_error,
+        kill_tree,
+    )
 }
 
 fn write_child_stdin(child: &mut Child, input: Vec<u8>) -> Result<(), String> {
@@ -181,7 +189,11 @@ fn cleanup_after_stdin_write_failure_with(
     child.stdin.take();
     let kill_error = terminate(&mut child).err();
     // A failed injected or native termination must not skip the real fallback.
-    let fallback_error = if kill_error.is_some() { child.kill().err() } else { None };
+    let fallback_error = if kill_error.is_some() {
+        child.kill().err()
+    } else {
+        None
+    };
     if fallback_error.is_some() {
         thread::spawn(move || {
             let _ = child.wait();
@@ -190,8 +202,14 @@ fn cleanup_after_stdin_write_failure_with(
         return ProcessRunError::CleanupIncomplete {
             reason: format!(
                 "{reason}; child.kill: {}; fallback kill: {}",
-                kill_error.as_ref().map(ToString::to_string).unwrap_or_default(),
-                fallback_error.as_ref().map(ToString::to_string).unwrap_or_default()
+                kill_error
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+                fallback_error
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
             ),
             stdout_total_bytes,
             stderr_total_bytes,
@@ -268,7 +286,13 @@ fn handle_timeout(
     kill_tree: bool,
 ) -> Result<ProcessRunOutput, ProcessRunError> {
     handle_timeout_with_cleanup(
-        child, stdout_rx, stderr_rx, stdout_handle, stderr_handle, wait_error, kill_tree,
+        child,
+        stdout_rx,
+        stderr_rx,
+        stdout_handle,
+        stderr_handle,
+        wait_error,
+        kill_tree,
         wait_for_cleanup,
     )
 }
@@ -287,7 +311,10 @@ fn handle_timeout_with_cleanup(
         mpsc::Receiver<StreamDone>,
         Option<thread::JoinHandle<()>>,
         Option<thread::JoinHandle<()>>,
-    ) -> Result<(CollectedStream, CollectedStream, Option<ExitStatus>), CleanupIncompleteError>,
+    ) -> Result<
+        (CollectedStream, CollectedStream, Option<ExitStatus>),
+        CleanupIncompleteError,
+    >,
 ) -> Result<ProcessRunOutput, ProcessRunError> {
     let tree_err = if kill_tree {
         kill_child_tree(&child).err()
@@ -490,9 +517,14 @@ fn wait_for_cleanup(
     stdout_handle: Option<thread::JoinHandle<()>>,
     stderr_handle: Option<thread::JoinHandle<()>>,
 ) -> Result<(CollectedStream, CollectedStream, Option<ExitStatus>), CleanupIncompleteError> {
-    wait_for_cleanup_with(child, stdout_rx, stderr_rx, stdout_handle, stderr_handle, |child| {
-        child.try_wait()
-    })
+    wait_for_cleanup_with(
+        child,
+        stdout_rx,
+        stderr_rx,
+        stdout_handle,
+        stderr_handle,
+        |child| child.try_wait(),
+    )
 }
 
 fn wait_for_cleanup_with(
@@ -569,9 +601,7 @@ fn kill_child_tree(child: &Child) -> Result<(), String> {
     let mut taskkill = Command::new(trusted_taskkill_path()?);
     taskkill.args(["/PID", &pid.to_string(), "/T", "/F"]);
     hide_console_window(&mut taskkill);
-    let status = taskkill
-        .status()
-        .map_err(|err| err.to_string())?;
+    let status = taskkill.status().map_err(|err| err.to_string())?;
     if status.success() {
         Ok(())
     } else {
@@ -627,15 +657,27 @@ mod tests {
         let reason = write_child_stdin_with(owned.child(), input.clone(), |child, data| {
             writer_called = true;
             assert_eq!(data, input);
-            assert!(child.try_wait().unwrap().is_none(), "test child must still be running at injected failure");
-            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "injected writer failed"))
-        }).unwrap_err();
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "test child must still be running at injected failure"
+            );
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "injected writer failed",
+            ))
+        })
+        .unwrap_err();
         assert!(writer_called);
         assert!(reason.contains("injected writer failed"));
         let start = Instant::now();
         let result = cleanup_after_stdin_write_failure(owned.take(), reason);
-        assert!(start.elapsed() < Duration::from_secs(5), "owned-child cleanup must be bounded");
-        assert!(matches!(result, ProcessRunError::StdinWrite(cause) if cause.contains("injected writer failed")));
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "owned-child cleanup must be bounded"
+        );
+        assert!(
+            matches!(result, ProcessRunError::StdinWrite(cause) if cause.contains("injected writer failed"))
+        );
     }
 
     #[test]
@@ -643,11 +685,18 @@ mod tests {
         for inject_termination_failure in [false, true] {
             let mut owned = OwnedTestChild::spawn();
             let reason = write_child_stdin_with(owned.child(), vec![1], |_, _| {
-                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "injected writer failed"))
-            }).unwrap_err();
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "injected writer failed",
+                ))
+            })
+            .unwrap_err();
             let mut completion = None;
             let result = cleanup_after_stdin_write_failure_with(
-                owned.take(), reason, 4, 7,
+                owned.take(),
+                reason,
+                4,
+                7,
                 |child| {
                     if inject_termination_failure {
                         Err(std::io::Error::other("injected termination failed"))
@@ -657,12 +706,20 @@ mod tests {
                 },
                 |observed| completion = Some(observed),
             );
-            assert_eq!(completion, Some(StdinCleanupCompletion::Reaped), "fallback must terminate and reap test-owned child");
+            assert_eq!(
+                completion,
+                Some(StdinCleanupCompletion::Reaped),
+                "fallback must terminate and reap test-owned child"
+            );
             if inject_termination_failure {
-                assert!(matches!(result, ProcessRunError::CleanupIncomplete { stdout_total_bytes: 4, stderr_total_bytes: 7, reason }
-                    if reason.contains("injected writer failed") && reason.contains("injected termination failed") && reason.len() < 1024));
+                assert!(
+                    matches!(result, ProcessRunError::CleanupIncomplete { stdout_total_bytes: 4, stderr_total_bytes: 7, reason }
+                    if reason.contains("injected writer failed") && reason.contains("injected termination failed") && reason.len() < 1024)
+                );
             } else {
-                assert!(matches!(result, ProcessRunError::StdinWrite(reason) if reason.contains("injected writer failed")));
+                assert!(
+                    matches!(result, ProcessRunError::StdinWrite(reason) if reason.contains("injected writer failed"))
+                );
             }
         }
     }
@@ -670,28 +727,60 @@ mod tests {
     #[test]
     fn process_runner_stdin_write_failure_must_transfer_or_reap_owned_child() {
         let source = include_str!("process_runner.rs");
-        let runner = source.split("pub fn run_process(").nth(1).unwrap().split("fn write_child_stdin(").next().unwrap();
-        assert!(!runner.contains("write_child_stdin(&mut child, stdin)?"),
-            "propagating stdin write failure with ? drops the owned Child without kill/reap");
-        let write = source.split("fn write_child_stdin(").nth(1).unwrap().split("fn finish_success(").next().unwrap();
-        assert!(write.contains("stdin write failed:"), "write error must retain its cause");
+        let runner = source
+            .split("pub fn run_process(")
+            .nth(1)
+            .unwrap()
+            .split("fn write_child_stdin(")
+            .next()
+            .unwrap();
+        assert!(
+            !runner.contains("write_child_stdin(&mut child, stdin)?"),
+            "propagating stdin write failure with ? drops the owned Child without kill/reap"
+        );
+        let write = source
+            .split("fn write_child_stdin(")
+            .nth(1)
+            .unwrap()
+            .split("fn finish_success(")
+            .next()
+            .unwrap();
+        assert!(
+            write.contains("stdin write failed:"),
+            "write error must retain its cause"
+        );
     }
 
     struct OwnedTestChild(Option<Child>);
     impl OwnedTestChild {
         fn spawn() -> Self {
             let child = Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"])
-                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-                .spawn().expect("spawn uniquely owned test child");
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Start-Sleep -Seconds 30",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn uniquely owned test child");
             Self(Some(child))
         }
-        fn child(&mut self) -> &mut Child { self.0.as_mut().unwrap() }
-        fn take(&mut self) -> Child { self.0.take().unwrap() }
+        fn child(&mut self) -> &mut Child {
+            self.0.as_mut().unwrap()
+        }
+        fn take(&mut self) -> Child {
+            self.0.take().unwrap()
+        }
     }
     impl Drop for OwnedTestChild {
         fn drop(&mut self) {
-            if let Some(child) = &mut self.0 { let _ = child.kill(); let _ = child.wait(); }
+            if let Some(child) = &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
 
@@ -700,25 +789,58 @@ mod tests {
         let mut owned = OwnedTestChild::spawn();
         let mut calls = 0;
         let now = Instant::now();
-        let result = wait_with_deadline_with(owned.child(), now + Duration::from_secs(5), Duration::from_secs(1), |_| {
-            calls += 1;
-            Err(std::io::Error::other("injected status query failure"))
-        });
+        let result = wait_with_deadline_with(
+            owned.child(),
+            now + Duration::from_secs(5),
+            Duration::from_secs(1),
+            |_| {
+                calls += 1;
+                Err(std::io::Error::other("injected status query failure"))
+            },
+        );
         assert_eq!(calls, 1);
         assert!(now.elapsed() < Duration::from_secs(2));
-        assert!(matches!(result, Err(ProcessWaitError::StatusQuery(reason)) if reason.contains("injected status query failure")));
+        assert!(
+            matches!(result, Err(ProcessWaitError::StatusQuery(reason)) if reason.contains("injected status query failure"))
+        );
     }
 
     #[test]
     fn process_runner_status_failure_kills_owned_child_and_preserves_collected_counts() {
         let mut owned = OwnedTestChild::spawn();
         let (stdout_tx, stdout_rx) = mpsc::channel();
-        stdout_tx.send(StreamDone { bytes: vec![b'a'], total_bytes: 11, truncated: true }).unwrap();
+        stdout_tx
+            .send(StreamDone {
+                bytes: vec![b'a'],
+                total_bytes: 11,
+                truncated: true,
+            })
+            .unwrap();
         let (stderr_tx, stderr_rx) = mpsc::channel();
-        stderr_tx.send(StreamDone { bytes: vec![b'b'], total_bytes: 17, truncated: true }).unwrap();
-        let result = handle_timeout(owned.take(), stdout_rx, stderr_rx, None, None,
-            ProcessWaitError::StatusQuery("injected status query failure".into()), false);
-        assert!(matches!(result, Err(ProcessRunError::StatusQuery { stdout_total_bytes: 11, stderr_total_bytes: 17, .. })));
+        stderr_tx
+            .send(StreamDone {
+                bytes: vec![b'b'],
+                total_bytes: 17,
+                truncated: true,
+            })
+            .unwrap();
+        let result = handle_timeout(
+            owned.take(),
+            stdout_rx,
+            stderr_rx,
+            None,
+            None,
+            ProcessWaitError::StatusQuery("injected status query failure".into()),
+            false,
+        );
+        assert!(matches!(
+            result,
+            Err(ProcessRunError::StatusQuery {
+                stdout_total_bytes: 11,
+                stderr_total_bytes: 17,
+                ..
+            })
+        ));
         // Child was moved into the cleanup path and its pipes/counts drained before return.
     }
 
@@ -726,12 +848,28 @@ mod tests {
     fn process_runner_cleanup_failure_retains_available_counts_and_wait_error_cause() {
         let mut owned = OwnedTestChild::spawn();
         let (stdout_tx, stdout_rx) = mpsc::channel();
-        stdout_tx.send(StreamDone { bytes: vec![b'a'], total_bytes: 11, truncated: true }).unwrap();
+        stdout_tx
+            .send(StreamDone {
+                bytes: vec![b'a'],
+                total_bytes: 11,
+                truncated: true,
+            })
+            .unwrap();
         let (stderr_tx, stderr_rx) = mpsc::channel::<StreamDone>();
         drop(stderr_tx);
-        let failure = wait_for_cleanup(owned.child(), stdout_rx, stderr_rx, None, None).err().unwrap();
-        assert_eq!((failure.stdout_total_bytes, failure.stderr_total_bytes), (11, 0));
-        let reason = cleanup_reason(ProcessWaitError::StatusQuery("injected status query failure".into()).reason(), failure.reason, None, None);
+        let failure = wait_for_cleanup(owned.child(), stdout_rx, stderr_rx, None, None)
+            .err()
+            .unwrap();
+        assert_eq!(
+            (failure.stdout_total_bytes, failure.stderr_total_bytes),
+            (11, 0)
+        );
+        let reason = cleanup_reason(
+            ProcessWaitError::StatusQuery("injected status query failure".into()).reason(),
+            failure.reason,
+            None,
+            None,
+        );
         assert!(reason.contains("injected status query failure") && reason.len() < 1024);
     }
 
@@ -739,13 +877,30 @@ mod tests {
     fn process_runner_final_cleanup_failure_preserves_counts_and_reaps_owned_child() {
         let mut owned = OwnedTestChild::spawn();
         let (stdout_tx, stdout_rx) = mpsc::channel();
-        stdout_tx.send(StreamDone { bytes: vec![b'a'], total_bytes: 4, truncated: false }).unwrap();
+        stdout_tx
+            .send(StreamDone {
+                bytes: vec![b'a'],
+                total_bytes: 4,
+                truncated: false,
+            })
+            .unwrap();
         let (stderr_tx, stderr_rx) = mpsc::channel();
-        stderr_tx.send(StreamDone { bytes: vec![b'b'], total_bytes: 7, truncated: false }).unwrap();
+        stderr_tx
+            .send(StreamDone {
+                bytes: vec![b'b'],
+                total_bytes: 7,
+                truncated: false,
+            })
+            .unwrap();
         let mut observed_terminated = false;
         let result = handle_timeout_with_cleanup(
-            owned.take(), stdout_rx, stderr_rx, None, None,
-            ProcessWaitError::StatusQuery("injected status query failure".into()), false,
+            owned.take(),
+            stdout_rx,
+            stderr_rx,
+            None,
+            None,
+            ProcessWaitError::StatusQuery("injected status query failure".into()),
+            false,
             |child, stdout_rx, stderr_rx, _, _| {
                 // Final cleanup is called only after direct termination. Its error must
                 // not lose either stream count or the original status-query cause.
@@ -759,9 +914,14 @@ mod tests {
                 })
             },
         );
-        assert!(observed_terminated, "owned child must be terminated before final cleanup");
-        assert!(matches!(result, Err(ProcessRunError::CleanupIncomplete { stdout_total_bytes: 4, stderr_total_bytes: 7, reason })
-            if reason.contains("injected cleanup failed") && reason.contains("injected status query failure") && reason.len() < 1024));
+        assert!(
+            observed_terminated,
+            "owned child must be terminated before final cleanup"
+        );
+        assert!(
+            matches!(result, Err(ProcessRunError::CleanupIncomplete { stdout_total_bytes: 4, stderr_total_bytes: 7, reason })
+            if reason.contains("injected cleanup failed") && reason.contains("injected status query failure") && reason.len() < 1024)
+        );
     }
 
     #[test]
@@ -772,7 +932,11 @@ mod tests {
                 let (rx, handle) = spawn_drain(Some(std::io::Cursor::new(input.clone())), cap);
                 let result = collect_stream(rx, handle, Duration::from_secs(1)).unwrap();
                 assert_eq!(result.total_bytes, length as u64, "{name} length {length}");
-                assert_eq!(result.bytes, input[..length.min(cap)], "{name} length {length}");
+                assert_eq!(
+                    result.bytes,
+                    input[..length.min(cap)],
+                    "{name} length {length}"
+                );
                 assert_eq!(result.truncated, length > cap, "{name} length {length}");
             }
         }
@@ -781,20 +945,56 @@ mod tests {
     #[test]
     fn process_runner_try_wait_failure_must_not_be_reclassified_as_deadline_timeout() {
         let source = include_str!("process_runner.rs");
-        let wait = source.split("fn wait_with_deadline(").nth(1).unwrap().split("struct StreamDone").next().unwrap();
-        assert!(!wait.contains("if let Ok(Some(status)) = child.try_wait()"), "try_wait Err must exit immediately instead of polling until timeout");
-        assert!(wait.contains("child.try_wait()"), "poll must query owned child status");
-        assert!(source.contains("StatusQuery") || source.contains("WaitFailed"), "status-query failure needs its own error classification, not Timeout");
-        let runner = source.split("pub fn run_process(").nth(1).unwrap().split("fn write_child_stdin(").next().unwrap();
-        assert!(runner.contains("handle_status") || runner.contains("cleanup_after_wait"), "status-query failure must initiate owned-child cleanup");
+        let wait = source
+            .split("fn wait_with_deadline(")
+            .nth(1)
+            .unwrap()
+            .split("struct StreamDone")
+            .next()
+            .unwrap();
+        assert!(
+            !wait.contains("if let Ok(Some(status)) = child.try_wait()"),
+            "try_wait Err must exit immediately instead of polling until timeout"
+        );
+        assert!(
+            wait.contains("child.try_wait()"),
+            "poll must query owned child status"
+        );
+        assert!(
+            source.contains("StatusQuery") || source.contains("WaitFailed"),
+            "status-query failure needs its own error classification, not Timeout"
+        );
+        let runner = source
+            .split("pub fn run_process(")
+            .nth(1)
+            .unwrap()
+            .split("fn write_child_stdin(")
+            .next()
+            .unwrap();
+        assert!(
+            runner.contains("handle_status") || runner.contains("cleanup_after_wait"),
+            "status-query failure must initiate owned-child cleanup"
+        );
     }
 
     #[test]
     fn process_runner_cleanup_error_retains_bounded_status_and_stream_diagnostics() {
         let source = include_str!("process_runner.rs");
-        let cleanup = source.split("fn handle_timeout(").nth(1).unwrap().split("fn cleanup_reason(").next().unwrap();
-        assert!(!cleanup.contains("stdout_total_bytes: 0,\n            stderr_total_bytes: 0,"), "failed cleanup must retain available stream byte counts");
-        assert!(source.contains("fn cleanup_reason("), "retain bounded failure reason and kill errors");
+        let cleanup = source
+            .split("fn handle_timeout(")
+            .nth(1)
+            .unwrap()
+            .split("fn cleanup_reason(")
+            .next()
+            .unwrap();
+        assert!(
+            !cleanup.contains("stdout_total_bytes: 0,\n            stderr_total_bytes: 0,"),
+            "failed cleanup must retain available stream byte counts"
+        );
+        assert!(
+            source.contains("fn cleanup_reason("),
+            "retain bounded failure reason and kill errors"
+        );
     }
 
     fn powershell_command(script: &str) -> ProcessRunSpec {

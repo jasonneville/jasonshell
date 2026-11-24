@@ -1,9 +1,10 @@
 <script lang="ts">
   import './ProcessManagerSurface.css';
   import { onMount } from 'svelte';
-  import { listen, type Event } from '@tauri-apps/api/event';
-  import MeltActionButton from './melt/MeltActionButton.svelte';
-  import MaterialSymbolIcon from './icons/MaterialSymbolIcon.svelte';
+  import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
+  import type { Event, UnlistenFn } from '@tauri-apps/api/event';
+  import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { Button, EmptyState, IconButton, InlineStatus, Skeleton, Tabs } from '../ui';
   import MeltProgress from './melt/MeltProgress.svelte';
   import SystemInfoView from './SystemInfoView.svelte';
   import { getSystemInfoSnapshot, type SystemInfoSnapshot } from '../lib/systemInfo';
@@ -385,45 +386,37 @@
     processGroupExpansionState = toggleProcessGroupExpansion(groupId, processGroupExpansionState);
   }
 
-  function tabKeydown(event: KeyboardEvent) {
-    let tab: ProcessManagerTab;
-    if (event.key === 'Home') tab = 'processes';
-    else if (event.key === 'End') tab = 'system_info';
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') tab = activeTab === 'processes' ? 'system_info' : 'processes';
-    else return;
-    event.preventDefault();
-    document.getElementById(`manager-tab-${tab}`)?.focus();
-    void selectTab(tab);
-  }
+  const managerTabs = [
+    { id: 'processes', label: 'Processes' },
+    { id: 'system_info', label: 'System Info' }
+  ] as const satisfies readonly { id: ProcessManagerTab; label: string }[];
 
   onMount(() => {
-    const unlisteners: Array<() => void> = [];
-    const registerAsyncUnlistener = (registration: Promise<() => void>) => {
-      return registration.then((unlisten) => {
-        if (disposed) {
-          unlisten();
-          return;
-        }
-        unlisteners.push(unlisten);
-      });
+    // Context recovery must wait until both listeners are live, so each registration is also tracked.
+    const registrations: Promise<UnlistenFn>[] = [];
+    const track = (registration: Promise<UnlistenFn>) => {
+      registrations.push(registration);
+      return registration;
     };
-
-    void Promise.all([
-      registerAsyncUnlistener(listen(PROCESS_MANAGER_OPEN_EVENT, openSurface)),
-      registerAsyncUnlistener(listen<{ context: ProcessManagerContext }>(PROCESS_MANAGER_CLOSED_EVENT, (event) => {
+    const unsubscribe = subscribeAll([
+      () => track(listenHere(PROCESS_MANAGER_OPEN_EVENT, openSurface)),
+      () => track(listenHere<{ context: ProcessManagerContext }>(PROCESS_MANAGER_CLOSED_EVENT, (event) => {
         // Native close carries its retired epoch; never retire newer work for a delayed event.
         if (event.payload?.context && !event.payload.context.visible) reconcile(event.payload.context);
       }))
-    ]).then(() => { if (!disposed) void recoverContext(); }).catch(() => {
-      if (!disposed) statusMessage = 'Process manager events unavailable';
-    });
+    ], () => undefined);
+    // Queued after subscribeAll's own registration microtasks, so both promises are collected by now.
+    void Promise.resolve()
+      .then(() => Promise.all(registrations))
+      .then(() => { if (!disposed) void recoverContext(); })
+      .catch(() => {
+        if (!disposed) statusMessage = 'Process manager events unavailable';
+      });
 
     return () => {
       disposed = true;
       closeSurface();
-      for (const unlisten of unlisteners) {
-        unlisten();
-      }
+      unsubscribe();
     };
   });
 </script>
@@ -455,62 +448,66 @@
           oninput={() => { armedKillPid = null; }}
         />
       </label>
-      <MeltActionButton
+      <IconButton
+        label="Refresh process manager"
+        icon="refresh"
         class="process-manager-refresh-button"
-        ariaLabel="Refresh process manager"
-        onClick={() => void refreshProcesses({ preserveVolatileOrder: false, announce: true })}
-      ><MaterialSymbolIcon name="refresh" /></MeltActionButton>
+        onclick={() => void refreshProcesses({ preserveVolatileOrder: false, announce: true })}
+      />
     </div>
     {/if}
-    <MeltActionButton
+    <IconButton
+      label="Close process manager"
+      icon="close"
       class="process-manager-close-button"
-      ariaLabel="Close process manager"
-      onClick={() => void requestClose()}
-    ><MaterialSymbolIcon name="close" /></MeltActionButton>
+      onclick={() => void requestClose()}
+    />
     {#if activeTab === 'processes'}
       <span class="process-manager-status" role="status" aria-live="polite">{statusMessage}</span>
     {/if}
   </header>
 
-  <div class="process-manager-tabs" role="tablist" aria-label="Process manager views">
-    {#each [{ id: 'processes', label: 'Processes' }, { id: 'system_info', label: 'System Info' }] as tab (tab.id)}
-      <button type="button" role="tab" id={`manager-tab-${tab.id}`} aria-controls={`manager-panel-${tab.id}`}
-        aria-selected={activeTab === tab.id} tabindex={activeTab === tab.id ? 0 : -1}
-        onclick={() => void selectTab(tab.id as ProcessManagerTab)} onkeydown={tabKeydown}>{tab.label}</button>
-    {/each}
-  </div>
+  <Tabs
+    class="process-manager-tabs"
+    label="Process manager views"
+    tabs={managerTabs}
+    value={activeTab}
+    tabId={(id) => `manager-tab-${id}`}
+    panelId={(id) => `manager-panel-${id}`}
+    onchange={(tab) => void selectTab(tab)}
+  />
   <div class="process-table" role="tabpanel" id="manager-panel-processes" aria-labelledby="manager-tab-processes" hidden={activeTab !== 'processes'} inert={activeTab !== 'processes'}>
     <p class="process-filtered-note">Filtered process sums · not whole-machine usage</p>
     <div class="process-table-scroll" role="grid" tabindex="0" aria-label="Running processes">
       <div class="process-table-content" role="presentation">
         <div class="process-row process-row-head" role="row">
-          <MeltActionButton role="columnheader" ariaSort={ariaSort('name')} onClick={() => sortBy('name')}>Name{sortIndicator('name')}</MeltActionButton>
-          <MeltActionButton role="columnheader" ariaSort={ariaSort('pid')} onClick={() => sortBy('pid')}>PID{sortIndicator('pid')}</MeltActionButton>
-          <MeltActionButton role="columnheader" ariaSort={ariaSort('cpuPercent')} onClick={() => sortBy('cpuPercent')}>
+          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('name')} onclick={() => sortBy('name')}>Name{sortIndicator('name')}</Button>
+          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('pid')} onclick={() => sortBy('pid')}>PID{sortIndicator('pid')}</Button>
+          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('cpuPercent')} onclick={() => sortBy('cpuPercent')}>
             <span class="process-header-metric">
               <strong>{formatProcessCpu(metricAggregates.cpuPercent)}</strong>
               <span>CPU{sortIndicator('cpuPercent')}</span>
             </span>
-          </MeltActionButton>
-          <MeltActionButton role="columnheader" ariaSort={ariaSort('memoryBytes')} onClick={() => sortBy('memoryBytes')}>
+          </Button>
+          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('memoryBytes')} onclick={() => sortBy('memoryBytes')}>
             <span class="process-header-metric">
               <strong>{formatProcessMemoryPercent(metricAggregates.memoryPercent)}</strong>
               <span>Memory{sortIndicator('memoryBytes')}</span>
             </span>
-          </MeltActionButton>
-          <MeltActionButton role="columnheader" ariaSort={ariaSort('gpuPercent')} onClick={() => sortBy('gpuPercent')}>
+          </Button>
+          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('gpuPercent')} onclick={() => sortBy('gpuPercent')}>
             <span class="process-header-metric">
               <strong>{formatProcessGpu(metricAggregates.gpuPercent)}</strong>
               <span>GPU{sortIndicator('gpuPercent')}</span>
             </span>
-          </MeltActionButton>
-          <MeltActionButton role="columnheader" ariaSort={ariaSort('startTimeMs')} onClick={() => sortBy('startTimeMs')}>Start Time{sortIndicator('startTimeMs')}</MeltActionButton>
-          <MeltActionButton role="columnheader" ariaSort={ariaSort('threadCount')} onClick={() => sortBy('threadCount')}>
+          </Button>
+          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('startTimeMs')} onclick={() => sortBy('startTimeMs')}>Start Time{sortIndicator('startTimeMs')}</Button>
+          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('threadCount')} onclick={() => sortBy('threadCount')}>
             <span class="process-header-metric">
               <strong>{formatProcessThreadCount(metricAggregates.threadCount)}</strong>
               <span>Threads{sortIndicator('threadCount')}</span>
             </span>
-          </MeltActionButton>
+          </Button>
           <span role="columnheader">Status</span>
           <span role="columnheader">Action</span>
         </div>
@@ -522,17 +519,19 @@
               <section class="process-group" role="rowgroup" aria-label={group.label}>
                 <div class="process-row process-group-row" role="row">
                   <span class="process-group-title" role="gridcell">
-                    <MeltActionButton
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       class="process-group-toggle"
-                      ariaExpanded={groupExpanded}
-                      ariaControls={processGroupBodyId(group.id)}
-                      title={`${groupExpanded ? 'Collapse' : 'Expand'} ${group.label}`}
-                      onClick={() => toggleGroup(group.id)}
+                      aria-expanded={groupExpanded}
+                      aria-controls={processGroupBodyId(group.id)}
+                      tooltip={`${groupExpanded ? 'Collapse' : 'Expand'} ${group.label}`}
+                      onclick={() => toggleGroup(group.id)}
                     >
                       <span class="process-group-caret" aria-hidden="true">{groupExpanded ? '▾' : '▸'}</span>
                       <strong>{group.label}</strong>
                       <span>{group.rows.length}</span>
-                    </MeltActionButton>
+                    </Button>
                   </span>
                 </div>
                 <div class="process-group-detail" id={processGroupBodyId(group.id)} hidden={!groupExpanded}>
@@ -553,8 +552,8 @@
                         <span class="process-name-cell" role="gridcell">
                           <span class="process-name">
                             <span class="process-icon-shell" aria-hidden="true">
-                              {#if process.iconDataUrl}
-                                <img class="process-icon" src={process.iconDataUrl} alt="" draggable="false" />
+                              {#if iconSrc(process.iconUrl)}
+                                <img class="process-icon" src={iconSrc(process.iconUrl)} alt="" draggable="false" onerror={() => markIconFailed(process.iconUrl ?? '')} />
                               {:else}
                                 <span class="process-icon process-icon-fallback"></span>
                               {/if}
@@ -603,14 +602,16 @@
                           <span class="process-number" role="gridcell">{process.threadCount ?? '—'}</span>
                           <span class="process-status" role="gridcell">{process.status}</span>
                           <span class="process-action" role="gridcell">
-                            <MeltActionButton
+                            <Button
+                              variant="danger"
+                              size="sm"
                               class="kill-button"
-                              ariaLabel={killState.ariaLabel}
+                              aria-label={killState.ariaLabel}
                               disabled={killState.disabled}
-                              onClick={() => void killRow(process)}
+                              onclick={() => void killRow(process)}
                             >
                               {killState.label}
-                            </MeltActionButton>
+                            </Button>
                           </span>
                         </div>
                       {/each}
@@ -623,8 +624,13 @@
               </section>
             {/each}
           {:else}
-            <div class="process-empty surface-state" class:loading={isLoading} class:info={!isLoading}>
-              {isLoading ? 'Loading processes…' : (processFilter ? 'No processes match this filter' : statusMessage)}
+            <div class="process-empty">
+              {#if isLoading}
+                <InlineStatus tone="loading" role="presentation">Loading processes…</InlineStatus>
+                <Skeleton lines={6} height="24px" />
+              {:else}
+                <EmptyState title={processFilter ? 'No processes match this filter' : statusMessage} />
+              {/if}
             </div>
           {/if}
         </div>

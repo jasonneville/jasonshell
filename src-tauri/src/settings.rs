@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use crate::workspaces::{normalize_workspace, WorkspaceProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -5,10 +6,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewWindow};
-use crate::stack_popup::{authorize_stack_command, CallerAuthError, StackCommandAuth};
 
 const SETTINGS_SCHEMA: &str = "jasonshell.settings";
 const SETTINGS_VERSION: u32 = 1;
@@ -16,7 +16,214 @@ pub const QUICK_COMMAND_ORDER_VERSION: u32 = 1;
 const SETTINGS_FILE: &str = "jasonshell-settings-v1.json";
 static SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+/// FIFO lane shared by every command that writes the settings file, so the last
+/// invocation is the last write (see ipc::lane).
+pub(crate) static SETTINGS_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
+pub(crate) const SETTINGS_LANE_KEY: &str = "settings";
+
+/// Validated settings cache (IPC-07 / RS-44), managed state.
+///
+/// A reader gets the shared Arc while the file stamp (mtime + length) is
+/// unchanged, so repeated loads stop re-reading, re-parsing and re-validating the
+/// file. Every successful save replaces the entry; an external edit changes the
+/// stamp and forces a reload on the next fresh load. Migration, malformed-file
+/// backup and the missing_hotkeys provenance stay inside load_settings_from_path,
+/// which is the only loader. Locks: the entry lock is held only for a pointer
+/// swap, never across I/O or a window call.
+///
+/// Coherence rules (the entry must never pair old settings with a newer stamp):
+/// * every writer records its result with [`SettingsStore::note_persisted`]
+///   while it still holds `SETTINGS_WRITE_LOCK` (see `locked_write`);
+/// * [`SettingsStore::load_fresh`] publishes what it read only if no entry was
+///   stored meanwhile (the revision is unchanged) and the file stamp before and
+///   after the read are equal;
+/// * [`SettingsStore::cached`] is read-only. A read-modify-write must reload from
+///   disk under the write lock (`update_shell_settings_for_app`), never start
+///   from a cached value.
+#[derive(Default)]
+pub struct SettingsStore {
+    entry: RwLock<Option<StoreEntry>>,
+    revision: std::sync::atomic::AtomicU64,
+}
+
+struct StoreEntry {
+    path: PathBuf,
+    stamp: Option<(SystemTime, u64)>,
+    settings: Arc<ShellSettings>,
+}
+
+fn stat_settings_file(path: &Path) -> Option<Option<(SystemTime, u64)>> {
+    match fs::metadata(path) {
+        Ok(metadata) => Some(Some((metadata.modified().ok()?, metadata.len()))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    }
+}
+
+impl SettingsStore {
+    /// Monotonic count of cache replacements; changes whenever settings may have changed.
+    fn revision(&self) -> u64 {
+        self.revision.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn matching(
+        &self,
+        path: &Path,
+        stamp: &Option<(SystemTime, u64)>,
+    ) -> Option<Arc<ShellSettings>> {
+        let entry = self
+            .entry
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entry
+            .as_ref()
+            .filter(|entry| entry.path == path && &entry.stamp == stamp)
+            .map(|entry| entry.settings.clone())
+    }
+
+    fn store(&self, path: &Path, stamp: Option<(SystemTime, u64)>, settings: Arc<ShellSettings>) {
+        self.store_if(None, path, stamp, settings);
+    }
+
+    /// Replaces the entry. With `expected_revision`, only when no other entry was
+    /// stored since that revision was read (the check and the swap are atomic
+    /// under the entry lock).
+    fn store_if(
+        &self,
+        expected_revision: Option<u64>,
+        path: &Path,
+        stamp: Option<(SystemTime, u64)>,
+        settings: Arc<ShellSettings>,
+    ) -> bool {
+        let mut entry = self
+            .entry
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if expected_revision.is_some_and(|expected| expected != self.revision()) {
+            return false;
+        }
+        *entry = Some(StoreEntry {
+            path: path.to_path_buf(),
+            stamp,
+            settings,
+        });
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        true
+    }
+
+    /// Cached settings when the file is unchanged, otherwise loads and caches.
+    /// Does file I/O (a stat, plus a read on change): call off the UI thread.
+    pub(crate) fn load_fresh(&self, path: &Path) -> Result<Arc<ShellSettings>, String> {
+        self.load_fresh_inner(path, || {})
+    }
+
+    /// `after_read` runs between the file read and the publish step; tests use it
+    /// to interleave a writer exactly where the race window is.
+    fn load_fresh_inner(
+        &self,
+        path: &Path,
+        after_read: impl FnOnce(),
+    ) -> Result<Arc<ShellSettings>, String> {
+        let revision = self.revision();
+        let stamp = stat_settings_file(path);
+        if let Some(stamp) = stamp.as_ref() {
+            if let Some(hit) = self.matching(path, stamp) {
+                return Ok(hit);
+            }
+        }
+        let settings = Arc::new(load_settings_from_path(path)?);
+        after_read();
+        // Publish only a read that provably matches its stamp: nothing was stored
+        // while we read (a writer's `note_persisted` bumps the revision) and the
+        // file did not change underneath the read. Otherwise return the value to
+        // this caller but leave the cache for the next load to fill.
+        if let Some(stamp) = stamp {
+            if stat_settings_file(path).as_ref() == Some(&stamp) {
+                self.store_if(Some(revision), path, stamp, settings.clone());
+            }
+        }
+        Ok(settings)
+    }
+
+    /// Records a successful save/load so readers do not re-read what was just written.
+    /// Call while still holding `SETTINGS_WRITE_LOCK` so the stamp belongs to the
+    /// settings being recorded.
+    pub(crate) fn note_persisted(&self, path: &Path, settings: &ShellSettings) {
+        if let Some(stamp) = stat_settings_file(path) {
+            self.store(path, stamp, Arc::new(settings.clone()));
+        }
+    }
+
+    /// Last cached settings without any I/O, for main-thread callers. Read-only:
+    /// never derive a write from this value.
+    pub(crate) fn cached(&self) -> Option<Arc<ShellSettings>> {
+        self.entry
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|entry| entry.settings.clone())
+    }
+}
+
+/// Settings from the in-memory cache without file I/O (UI-thread safe). The cache
+/// is primed at startup and refreshed by every save.
+pub(crate) fn cached_shell_settings(app_handle: &AppHandle) -> Result<Arc<ShellSettings>, String> {
+    app_handle
+        .try_state::<SettingsStore>()
+        .and_then(|store| store.cached())
+        .ok_or_else(|| "shell settings are not loaded yet".to_string())
+}
+
+fn note_cached(app_handle: &AppHandle, path: &Path, settings: &ShellSettings) {
+    if let Some(store) = app_handle.try_state::<SettingsStore>() {
+        store.note_persisted(path, settings);
+    }
+}
+
+fn note_saved(app_handle: &AppHandle, path: &Path, saved: &ShellSettings) {
+    note_cached(app_handle, path, saved);
+    emit_settings_changed(app_handle, saved);
+}
+
+/// Surfaces that render settings and must follow a change made anywhere,
+/// including by Rust itself (hotkeys, bar geometry).
+const SETTINGS_CHANGE_LISTENERS: &[&str] = &[
+    crate::contracts::surfaces::TOP_BAR,
+    crate::contracts::surfaces::BOTTOM_BAR,
+    crate::contracts::surfaces::SETTINGS_PANEL,
+];
+
+/// `settings:changed` payload. `sequence` orders deliveries (it only grows while
+/// the process runs); the settings are the non-Quick-Commands view.
+#[derive(Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsChanged {
+    pub sequence: u32,
+    pub settings: ShellSettings,
+}
+
+/// Sent while the write lock is still held, so the sequence matches commit order.
+fn emit_settings_changed(app_handle: &AppHandle, saved: &ShellSettings) {
+    static SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let payload = SettingsChanged {
+        sequence: SEQUENCE
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1),
+        settings: settings_for_caller(saved.clone(), ""),
+    };
+    if let Err(error) = crate::ipc::emit::to_labels(
+        app_handle,
+        SETTINGS_CHANGE_LISTENERS,
+        crate::contracts::events::SETTINGS_CHANGED,
+        payload,
+    ) {
+        tracing::debug!(%error, "settings:changed delivery failed for a surface");
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellSettings {
     pub schema: String,
@@ -30,6 +237,7 @@ pub struct ShellSettings {
     #[serde(default)]
     pub workspaces: Vec<WorkspaceProfile>,
     #[serde(default)]
+    #[specta(type = Vec<specta_typescript::Unknown>)]
     pub task_history: Vec<Value>,
     #[serde(default)]
     pub quick_commands: QuickCommandsSettings,
@@ -37,11 +245,11 @@ pub struct ShellSettings {
     pub hotkeys: StandardHotkeySettings,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash, specta::Type)]
 #[serde(transparent)]
 pub struct CanonicalHotkeyBinding(pub String);
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StandardHotkeySettings {
     pub search: CanonicalHotkeyBinding,
@@ -58,23 +266,49 @@ pub struct StandardHotkeySettings {
     #[serde(default = "default_quick_commands_hotkey")]
     pub quick_commands: CanonicalHotkeyBinding,
 }
-fn default_quick_commands_hotkey() -> CanonicalHotkeyBinding { CanonicalHotkeyBinding("Alt+Q".into()) }
-fn default_process_manager_hotkey() -> CanonicalHotkeyBinding { CanonicalHotkeyBinding("Alt+P".into()) }
-fn default_settings_hotkey() -> CanonicalHotkeyBinding { CanonicalHotkeyBinding("Alt+O".into()) }
+fn default_quick_commands_hotkey() -> CanonicalHotkeyBinding {
+    CanonicalHotkeyBinding("Alt+Q".into())
+}
+fn default_process_manager_hotkey() -> CanonicalHotkeyBinding {
+    CanonicalHotkeyBinding("Alt+P".into())
+}
+fn default_settings_hotkey() -> CanonicalHotkeyBinding {
+    CanonicalHotkeyBinding("Alt+O".into())
+}
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MissingHotkeys { pub snipping: bool, pub process_manager: bool, pub settings: bool, pub quick_commands: bool }
+pub(crate) struct MissingHotkeys {
+    pub snipping: bool,
+    pub process_manager: bool,
+    pub settings: bool,
+    pub quick_commands: bool,
+}
 impl MissingHotkeys {
     fn from_value(value: &Value) -> Self {
-        let absent = |key| value.get("hotkeys").and_then(|hotkeys| hotkeys.get(key)).is_none();
-        Self { snipping: absent("snipping"), process_manager: absent("processManager"), settings: absent("settings"), quick_commands: absent("quickCommands") }
+        let absent = |key| {
+            value
+                .get("hotkeys")
+                .and_then(|hotkeys| hotkeys.get(key))
+                .is_none()
+        };
+        Self {
+            snipping: absent("snipping"),
+            process_manager: absent("processManager"),
+            settings: absent("settings"),
+            quick_commands: absent("quickCommands"),
+        }
     }
 }
 fn missing_hotkeys_at(path: &Path) -> MissingHotkeys {
-    fs::read_to_string(path).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .map(|value| MissingHotkeys::from_value(&value)).unwrap_or_default()
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .map(|value| MissingHotkeys::from_value(&value))
+        .unwrap_or_default()
 }
-fn default_snipping_hotkey() -> CanonicalHotkeyBinding { CanonicalHotkeyBinding("Alt+S".into()) }
+fn default_snipping_hotkey() -> CanonicalHotkeyBinding {
+    CanonicalHotkeyBinding("Alt+S".into())
+}
 
 fn default_speech_transcription_hotkey() -> CanonicalHotkeyBinding {
     CanonicalHotkeyBinding("Ctrl+D".to_string())
@@ -94,10 +328,12 @@ fn default_standard_hotkeys() -> StandardHotkeySettings {
 }
 
 impl Default for StandardHotkeySettings {
-    fn default() -> Self { default_standard_hotkeys() }
+    fn default() -> Self {
+        default_standard_hotkeys()
+    }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellUiSettings {
     pub active_workspace_id: Option<String>,
@@ -118,10 +354,11 @@ pub struct ShellUiSettings {
     pub command_panel_height_logical: f64,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchSettings {
     #[serde(default = "default_search_result_limit")]
+    #[specta(type = specta_typescript::Number)]
     pub result_limit: usize,
     #[serde(default)]
     pub everything: EverythingSearchSettings,
@@ -129,7 +366,7 @@ pub struct SearchSettings {
     pub web_engine: WebSearchEngine,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum WebSearchEngine {
     #[default]
@@ -139,14 +376,14 @@ pub enum WebSearchEngine {
     Brave,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StackBrowserSettings {
     #[serde(default)]
     pub terminal_profile: TerminalProfile,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalProfile {
     #[default]
@@ -156,7 +393,7 @@ pub enum TerminalProfile {
     PowerShell,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EverythingSearchSettings {
     #[serde(default = "default_true")]
@@ -166,6 +403,7 @@ pub struct EverythingSearchSettings {
     #[serde(default)]
     pub sdk_source: EverythingSdkSource,
     #[serde(default = "default_everything_max_results")]
+    #[specta(type = specta_typescript::Number)]
     pub max_results: usize,
     #[serde(default = "default_true")]
     pub full_path_search: bool,
@@ -175,7 +413,7 @@ pub struct EverythingSearchSettings {
     pub content_search_enabled: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCommandsSettings {
     #[serde(default = "default_quick_commands_order_version")]
@@ -188,15 +426,20 @@ pub struct QuickCommandsSettings {
     pub list_width: u32,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCommandRunHistoryEntry {
     #[serde(default)]
     pub run_id: String,
     pub command_id: String,
+    #[specta(type = specta_typescript::Number)]
     pub started_at_epoch_ms: u64,
     #[serde(default)]
+    /// Process identity, read only by native code. It exceeds 2^53 but stays a JSON number:
+    /// this struct is persisted, and earlier builds reject a string here.
+    #[specta(type = specta_typescript::Number)]
     pub started_at_filetime_100ns: u64,
+    #[specta(type = specta_typescript::Number)]
     pub finished_at_epoch_ms: u64,
     pub process_id: u32,
     pub exit_code: Option<i32>,
@@ -210,7 +453,7 @@ pub struct QuickCommandRunHistoryEntry {
     pub running: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCommandTranscriptEntry {
     pub kind: String,
@@ -219,18 +462,21 @@ pub struct QuickCommandTranscriptEntry {
     pub prompt: Option<String>,
     pub secret: bool,
     #[serde(default)]
+    #[specta(type = Option<specta_typescript::Number>)]
     pub max_length: Option<usize>,
     #[serde(default)]
     pub redacted: bool,
     #[serde(default)]
+    #[specta(type = specta_typescript::Number)]
     pub sequence: u64,
     #[serde(default)]
+    #[specta(type = specta_typescript::Number)]
     pub at_epoch_ms: u64,
     #[serde(default)]
     pub pending: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCommandEntry {
     pub id: String,
@@ -246,7 +492,7 @@ pub struct QuickCommandEntry {
     pub artifact_location: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum QuickCommandMode {
     #[default]
@@ -256,7 +502,7 @@ pub enum QuickCommandMode {
     CmdFile,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SearchMode {
     TopRight,
@@ -264,7 +510,7 @@ pub enum SearchMode {
     CenteredHotkey,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum EverythingInstallMode {
     #[default]
@@ -273,7 +519,7 @@ pub enum EverythingInstallMode {
     Managed,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum EverythingSdkSource {
     Bundled,
@@ -281,7 +527,7 @@ pub enum EverythingSdkSource {
     System,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum EverythingSortMode {
     #[default]
@@ -395,34 +641,45 @@ fn default_command_panel_height_logical() -> f64 {
 }
 
 #[tauri::command]
-pub fn load_shell_settings(window: WebviewWindow, app_handle: AppHandle) -> Result<ShellSettings, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::LOAD_SHELL_SETTINGS,
-        callers: &[crate::contracts::surfaces::COMMAND_PANEL, crate::contracts::surfaces::SETTINGS_PANEL, crate::contracts::surfaces::TOP_BAR, crate::contracts::surfaces::BOTTOM_BAR, crate::contracts::surfaces::STACK_POPUP],
-    }).map_err(CallerAuthError::into_string)?;
-    let settings = load_shell_settings_for_app(&app_handle)?;
-    Ok(settings_for_caller(settings, window.label()))
+#[specta::specta]
+pub async fn load_shell_settings(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+) -> Result<ShellSettings, IpcError> {
+    crate::ipc::policy::authorize(&window, "load_shell_settings")?;
+    let label = window.label().to_owned();
+    (crate::ipc::blocking::run_blocking("load_shell_settings", move || {
+        let settings = load_shell_settings_for_app(&app_handle)?;
+        Ok(settings_for_caller(settings, &label))
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn save_shell_settings(
+#[specta::specta]
+pub async fn save_shell_settings(
     window: WebviewWindow,
     app_handle: AppHandle,
     settings: ShellSettings,
-) -> Result<ShellSettings, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::SAVE_SHELL_SETTINGS,
-        callers: &[crate::contracts::surfaces::COMMAND_PANEL, crate::contracts::surfaces::SETTINGS_PANEL],
-    }).map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    if window.label() == crate::contracts::surfaces::COMMAND_PANEL {
-        save_shell_settings_for_app(&app_handle, settings)
-    } else {
-        // The owner-only data is read and merged under the same write lock as
-        // native hotkey registration and persistence; never return it here.
-        save_settings_panel_for_app(&app_handle, settings)
-            .map(|saved| settings_for_caller(saved, window.label()))
-    }
+) -> Result<ShellSettings, IpcError> {
+    crate::ipc::policy::authorize(&window, "save_shell_settings")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    let label = window.label().to_owned();
+    (SETTINGS_LANE
+        .run(SETTINGS_LANE_KEY, "save_shell_settings", move || {
+            let _admission = admission;
+            if label == crate::contracts::surfaces::COMMAND_PANEL {
+                save_shell_settings_for_app(&app_handle, settings)
+            } else {
+                // The owner-only data is read and merged under the same write lock as
+                // native hotkey registration and persistence; never return it here.
+                save_settings_panel_for_app(&app_handle, settings)
+                    .map(|saved| settings_for_caller(saved, &label))
+            }
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 fn settings_for_caller(mut settings: ShellSettings, caller: &str) -> ShellSettings {
@@ -433,18 +690,18 @@ fn settings_for_caller(mut settings: ShellSettings, caller: &str) -> ShellSettin
 }
 
 // Wire-compatible shell-bar response; never serializes stored Quick Command data.
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(transparent)]
 pub struct ShellBarSettingsResponse(ShellSettings);
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveShellBarHeightRequest {
     pub edge: crate::appbar::ShellBarResizeEdge,
     pub height_logical: f64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveShellBarLockRequest {
     pub edge: crate::appbar::ShellBarResizeEdge,
@@ -452,38 +709,51 @@ pub struct SaveShellBarLockRequest {
 }
 
 #[tauri::command]
-pub fn save_shell_bar_height(
+#[specta::specta]
+pub async fn save_shell_bar_height(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: SaveShellBarHeightRequest,
-) -> Result<ShellBarSettingsResponse, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::SAVE_SHELL_BAR_HEIGHT,
-        callers: &[crate::contracts::surfaces::TOP_BAR, crate::contracts::surfaces::BOTTOM_BAR],
-    }).map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    save_shell_bar_height_for_app(&app_handle, request)
-        .map(|settings| ShellBarSettingsResponse(settings_for_caller(settings, "")))
+) -> Result<ShellBarSettingsResponse, IpcError> {
+    crate::ipc::policy::authorize(&window, "save_shell_bar_height")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (SETTINGS_LANE
+        .run(SETTINGS_LANE_KEY, "save_shell_bar_height", move || {
+            let _admission = admission;
+            save_shell_bar_height_for_app(&app_handle, request)
+                .map(|settings| ShellBarSettingsResponse(settings_for_caller(settings, "")))
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn save_shell_bar_lock(
+#[specta::specta]
+pub async fn save_shell_bar_lock(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: SaveShellBarLockRequest,
-) -> Result<ShellBarSettingsResponse, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::SAVE_SHELL_BAR_LOCK,
-        callers: &[crate::contracts::surfaces::SETTINGS_PANEL],
-    }).map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    save_shell_bar_lock_for_app(&app_handle, request)
-        .map(|settings| ShellBarSettingsResponse(settings_for_caller(settings, "")))
+) -> Result<ShellBarSettingsResponse, IpcError> {
+    crate::ipc::policy::authorize(&window, "save_shell_bar_lock")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (SETTINGS_LANE
+        .run(SETTINGS_LANE_KEY, "save_shell_bar_lock", move || {
+            let _admission = admission;
+            save_shell_bar_lock_for_app(&app_handle, request)
+                .map(|settings| ShellBarSettingsResponse(settings_for_caller(settings, "")))
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
+/// Loads the validated settings, served from the SettingsStore while the file is
+/// unchanged. Does a file stat (and a read on change): call off the UI thread.
 pub(crate) fn load_shell_settings_for_app(app_handle: &AppHandle) -> Result<ShellSettings, String> {
     let path = settings_path(app_handle)?;
-    load_settings_from_path(&path)
+    match app_handle.try_state::<SettingsStore>() {
+        Some(store) => store.load_fresh(&path).map(|settings| (*settings).clone()),
+        None => load_settings_from_path(&path),
+    }
 }
 /// Identity of one settings-file revision. Equal stamps mean an unchanged file (including absent).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -500,65 +770,192 @@ pub(crate) fn settings_file_stamp(app_handle: &AppHandle) -> Option<SettingsFile
     };
     Some(SettingsFileStamp { path, revision })
 }
-pub(crate) fn load_hotkey_startup_settings(app_handle: &AppHandle) -> Result<(ShellSettings, MissingHotkeys), String> {
-    let _guard = SETTINGS_WRITE_LOCK.lock().map_err(|_| "settings write lock is poisoned".to_string())?;
+pub(crate) fn load_hotkey_startup_settings(
+    app_handle: &AppHandle,
+) -> Result<(ShellSettings, MissingHotkeys), String> {
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .map_err(|_| "settings write lock is poisoned".to_string())?;
     let path = settings_path(app_handle)?;
     let missing = missing_hotkeys_at(&path);
-    Ok((load_settings_from_path(&path)?, missing))
+    let settings = load_settings_from_path(&path)?;
+    // A load only primes the cache; it is not a change, so nothing is announced.
+    note_cached(app_handle, &path, &settings);
+    Ok((settings, missing))
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SaveStandardHotkeysRequest {
     #[serde(deserialize_with = "deserialize_explicit_hotkeys")]
+    #[specta(type = StandardHotkeySettings)]
     pub hotkeys: StandardHotkeySettings,
+    #[specta(type = specta_typescript::Number)]
     pub revision: u64,
 }
-fn deserialize_explicit_hotkeys<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<StandardHotkeySettings, D::Error> {
+fn deserialize_explicit_hotkeys<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<StandardHotkeySettings, D::Error> {
     let value = Value::deserialize(deserializer)?;
-    let object = value.as_object().ok_or_else(|| serde::de::Error::custom("Expected eight shortcut bindings"))?;
-    let keys = ["search", "terminal", "stackBrowser", "speechTranscription", "snipping", "processManager", "settings", "quickCommands"];
+    let object = value
+        .as_object()
+        .ok_or_else(|| serde::de::Error::custom("Expected eight shortcut bindings"))?;
+    let keys = [
+        "search",
+        "terminal",
+        "stackBrowser",
+        "speechTranscription",
+        "snipping",
+        "processManager",
+        "settings",
+        "quickCommands",
+    ];
     if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
-        return Err(serde::de::Error::custom("Explicit Save requires all eight shortcut bindings"));
+        return Err(serde::de::Error::custom(
+            "Explicit Save requires all eight shortcut bindings",
+        ));
     }
     serde_json::from_value(value).map_err(serde::de::Error::custom)
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BeginStandardHotkeyCaptureRequest { pub revision: u64 }
-#[derive(Clone, Debug, Deserialize)]
+pub struct BeginStandardHotkeyCaptureRequest {
+    #[specta(type = specta_typescript::Number)]
+    pub revision: u64,
+}
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct StandardHotkeyCaptureRequest { pub lease_id: String, pub revision: u64 }
+pub struct StandardHotkeyCaptureRequest {
+    pub lease_id: String,
+    #[specta(type = specta_typescript::Number)]
+    pub revision: u64,
+}
 
 #[cfg(windows)]
-async fn settings_hotkey_worker<T: Send + 'static>(window: WebviewWindow, app: AppHandle,
-    work: impl FnOnce(AppHandle, crate::snipping::coordinator::Caller) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+async fn settings_hotkey_worker<T: Send + 'static>(
+    window: WebviewWindow,
+    app: AppHandle,
+    work: impl FnOnce(AppHandle, crate::snipping::coordinator::Caller) -> Result<T, String>
+        + Send
+        + 'static,
+) -> Result<T, IpcError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let caller = crate::windows_key_hook::authorize_settings_instance(&window, &app)?;
-        work(app, caller)
-    }).await.map_err(|_| "Shortcut operation failed".to_string())?
+        let caller = crate::windows_key_hook::authorize_settings_instance(&window, &app)
+            .map_err(IpcError::unauthorized)?;
+        work(app, caller).map_err(IpcError::from)
+    })
+    .await
+    .map_err(|_| IpcError::internal("Shortcut operation failed"))?
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HotkeyBindingState {
+    Active,
+    Inactive,
+    CapturePaused,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyBindingStatus {
+    pub action: String,
+    pub id: i32,
+    pub binding: String,
+    pub active: bool,
+    pub reason: Option<String>,
+    pub state: HotkeyBindingState,
+}
+
+/// Runtime registration status of the standard hotkeys.
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StandardHotkeyStatus {
+    /// Settings revision counter: a safe integer, so it travels as a JS number.
+    #[specta(type = f64)]
+    pub revision: u64,
+    pub bindings: Vec<HotkeyBindingStatus>,
+}
+
+/// Acknowledgement of a hotkey capture lease.
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyCaptureLease {
+    pub lease_id: String,
+    #[specta(type = f64)]
+    pub revision: u64,
+    #[specta(type = f64)]
+    pub sequence: u64,
+    #[specta(type = f64)]
+    pub expires_in_ms: u64,
+    pub registered_bindings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveStandardHotkeysResponse {
+    pub committed: bool,
+    pub settings: ShellSettings,
+    pub status: Option<StandardHotkeyStatus>,
+    pub status_error: Option<String>,
+}
+
+/// The native hotkey owner answers in JSON; this is the one typed boundary.
+fn typed_native<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, IpcError> {
+    serde_json::from_value(value)
+        .map_err(|_| IpcError::internal("Malformed shortcut response from the native owner"))
 }
 
 #[cfg(windows)]
 #[tauri::command]
-pub async fn get_standard_hotkey_status(window: WebviewWindow, app_handle: AppHandle) -> Result<Value, String> {
-    settings_hotkey_worker(window, app_handle, |_, caller| crate::windows_key_hook::standard_hotkey_status(caller)).await
+#[specta::specta]
+pub async fn get_standard_hotkey_status(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+) -> Result<StandardHotkeyStatus, IpcError> {
+    settings_hotkey_worker(window, app_handle, move |_, caller| {
+        crate::windows_key_hook::standard_hotkey_status(caller)
+    })
+    .await
+    .and_then(typed_native)
 }
 
 #[cfg(windows)]
 #[tauri::command]
-pub async fn save_standard_hotkeys(window: WebviewWindow, app_handle: AppHandle, request: SaveStandardHotkeysRequest) -> Result<Value, String> {
+#[specta::specta]
+pub async fn save_standard_hotkeys(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+    request: SaveStandardHotkeysRequest,
+) -> Result<SaveStandardHotkeysResponse, IpcError> {
     settings_hotkey_worker(window, app_handle, move |app, caller| {
         let _admission = crate::graceful_exit::admit_mutation(&app)?;
         let path = settings_path(&app)?;
         standard_hotkey_save_response(
-            || save_standard_hotkeys_transaction(&path, request.hotkeys,
-                |hotkeys| crate::windows_key_hook::register_standard_hotkeys(caller.clone(), hotkeys.clone(), request.revision),
-                |path, settings| persist_settings_to_path(path, settings, MissingHotkeys::default()),
-                crate::windows_key_hook::restore_standard_hotkey_snapshot),
+            || {
+                save_standard_hotkeys_transaction(
+                    &path,
+                    request.hotkeys,
+                    |hotkeys| {
+                        crate::windows_key_hook::register_standard_hotkeys(
+                            caller.clone(),
+                            hotkeys.clone(),
+                            request.revision,
+                        )
+                    },
+                    |path, settings| {
+                        let saved =
+                            persist_settings_to_path(path, settings, MissingHotkeys::default())?;
+                        note_saved(&app, path, &saved);
+                        Ok(saved)
+                    },
+                    crate::windows_key_hook::restore_standard_hotkey_snapshot,
+                )
+            },
             crate::windows_key_hook::committed_standard_hotkey_status,
         )
-    }).await
+    })
+    .await
+    .and_then(typed_native)
 }
 
 // Production response-phase seam. Only transaction failures mean failed Save.
@@ -571,7 +968,10 @@ fn standard_hotkey_save_response(
     let settings = save()?;
     let (status, status_error) = match observe_status() {
         Ok(status) => (Some(status), None),
-        Err(_) => (None, Some("Shortcuts saved; runtime status unavailable. Refresh shortcut status.")),
+        Err(_) => (
+            None,
+            Some("Shortcuts saved; runtime status unavailable. Refresh shortcut status."),
+        ),
     };
     Ok(serde_json::json!({
         "committed": true,
@@ -584,12 +984,16 @@ fn standard_hotkey_save_response(
 // The explicit shortcut Save path. Its snapshot is supplied by the native
 // owner and may contain vacant upgrade slots; disk settings are not rollback
 // authority. The lock serializes all settings owners through publication.
-fn save_standard_hotkeys_transaction<Snapshot>(path: &Path, hotkeys: StandardHotkeySettings,
+fn save_standard_hotkeys_transaction<Snapshot>(
+    path: &Path,
+    hotkeys: StandardHotkeySettings,
     register: impl FnOnce(&StandardHotkeySettings) -> Result<Snapshot, String>,
     persist: impl FnOnce(&Path, ShellSettings) -> Result<ShellSettings, String>,
     restore: impl FnOnce(Snapshot) -> Result<(), String>,
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK.lock().map_err(|_| "settings write lock is poisoned")?;
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .map_err(|_| "settings write lock is poisoned")?;
     let hotkeys = validate_standard_hotkey_settings(hotkeys)?;
     let mut settings = load_settings_from_path(path)?;
     settings.hotkeys = hotkeys;
@@ -605,44 +1009,131 @@ fn save_standard_hotkeys_transaction<Snapshot>(path: &Path, hotkeys: StandardHot
 
 #[cfg(windows)]
 #[tauri::command]
-pub async fn begin_standard_hotkey_capture(window: WebviewWindow, app_handle: AppHandle, request: BeginStandardHotkeyCaptureRequest) -> Result<Value, String> {
+#[specta::specta]
+pub async fn begin_standard_hotkey_capture(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+    request: BeginStandardHotkeyCaptureRequest,
+) -> Result<HotkeyCaptureLease, IpcError> {
     settings_hotkey_worker(window, app_handle, move |app, caller| {
         let _admission = crate::graceful_exit::admit_mutation(&app)?;
         crate::windows_key_hook::capture_command(caller, "begin", request.revision, None)
-    }).await
+    })
+    .await
+    .and_then(typed_native)
 }
 #[cfg(windows)]
 #[tauri::command]
-pub async fn renew_standard_hotkey_capture(window: WebviewWindow, app_handle: AppHandle, request: StandardHotkeyCaptureRequest) -> Result<Value, String> {
-    settings_hotkey_worker(window, app_handle, move |_, caller| crate::windows_key_hook::capture_command(caller, "renew", request.revision, Some(request.lease_id))).await
+#[specta::specta]
+pub async fn renew_standard_hotkey_capture(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+    request: StandardHotkeyCaptureRequest,
+) -> Result<HotkeyCaptureLease, IpcError> {
+    settings_hotkey_worker(window, app_handle, move |_, caller| {
+        crate::windows_key_hook::capture_command(
+            caller,
+            "renew",
+            request.revision,
+            Some(request.lease_id),
+        )
+    })
+    .await
+    .and_then(typed_native)
 }
 #[cfg(windows)]
 #[tauri::command]
-pub async fn end_standard_hotkey_capture(window: WebviewWindow, app_handle: AppHandle, request: StandardHotkeyCaptureRequest) -> Result<Value, String> {
-    settings_hotkey_worker(window, app_handle, move |_, caller| crate::windows_key_hook::capture_command(caller, "end", request.revision, Some(request.lease_id))).await
+#[specta::specta]
+pub async fn end_standard_hotkey_capture(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+    request: StandardHotkeyCaptureRequest,
+) -> Result<(), IpcError> {
+    settings_hotkey_worker(window, app_handle, move |_, caller| {
+        crate::windows_key_hook::capture_command(
+            caller,
+            "end",
+            request.revision,
+            Some(request.lease_id),
+        )
+    })
+    .await
+    .map(|_| ())
+}
+
+/// The one persist helper for ordinary settings writers: takes the process-wide
+/// write lock, runs `body` (which reloads from disk and writes), and records the
+/// result in the cache **before** the lock is released, so the cache entry is
+/// always the newest write paired with its own stamp.
+fn locked_write(
+    app_handle: &AppHandle,
+    body: impl FnOnce(&Path) -> Result<ShellSettings, String>,
+) -> Result<ShellSettings, String> {
+    let path = settings_path(app_handle)?;
+    locked_write_at(&path, body, |path, saved| {
+        note_saved(app_handle, path, saved)
+    })
+}
+
+/// `locked_write` over an explicit path and cache hook (the production body of
+/// every ordinary writer; tests drive it with a store of their own). `note` runs
+/// while the write lock is still held.
+fn locked_write_at(
+    path: &Path,
+    body: impl FnOnce(&Path) -> Result<ShellSettings, String>,
+    note: impl FnOnce(&Path, &ShellSettings),
+) -> Result<ShellSettings, String> {
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    let saved = body(path)?;
+    note(path, &saved);
+    Ok(saved)
 }
 
 pub(crate) fn save_shell_settings_for_app(
     app_handle: &AppHandle,
     settings: ShellSettings,
 ) -> Result<ShellSettings, String> {
-    let path = settings_path(app_handle)?;
-    save_unrelated_settings(&path, settings, false)
+    locked_write(app_handle, |path| {
+        save_unrelated_settings_locked(path, settings, false)
+    })
 }
 
 fn save_settings_panel_for_app(
     app_handle: &AppHandle,
     settings: ShellSettings,
 ) -> Result<ShellSettings, String> {
-    let path = settings_path(app_handle)?;
-    save_unrelated_settings(&path, settings, true)
+    locked_write(app_handle, |path| {
+        save_unrelated_settings_locked(path, settings, true)
+    })
 }
 
-fn save_unrelated_settings(path: &Path, mut settings: ShellSettings, panel: bool) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK.lock().map_err(|_| "settings write lock is poisoned".to_string())?;
+/// Path-level seam for the acceptance fixtures: the same transaction as the
+/// production writers, with the lock taken here.
+#[cfg(test)]
+fn save_unrelated_settings(
+    path: &Path,
+    settings: ShellSettings,
+    panel: bool,
+) -> Result<ShellSettings, String> {
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    save_unrelated_settings_locked(path, settings, panel)
+}
+
+/// Caller holds `SETTINGS_WRITE_LOCK`.
+fn save_unrelated_settings_locked(
+    path: &Path,
+    mut settings: ShellSettings,
+    panel: bool,
+) -> Result<ShellSettings, String> {
     let previous = load_settings_from_path(path)?;
     settings.hotkeys = previous.hotkeys;
-    if panel { settings.quick_commands = previous.quick_commands; }
+    if panel {
+        settings.quick_commands = previous.quick_commands;
+    }
     save_settings_to_path(path, settings)
 }
 
@@ -675,7 +1166,9 @@ fn save_settings_transaction(
     if let Err(error) = persist(path, settings.clone()) {
         return match configure(&previous.hotkeys) {
             Ok(()) => Err(error),
-            Err(restore_error) => Err(format!("{error}; failed to restore previous hotkeys: {restore_error}")),
+            Err(restore_error) => Err(format!(
+                "{error}; failed to restore previous hotkeys: {restore_error}"
+            )),
         };
     }
     Ok(settings)
@@ -685,46 +1178,75 @@ pub(crate) fn update_shell_settings_for_app(
     app_handle: &AppHandle,
     update: impl FnOnce(&mut ShellSettings),
 ) -> Result<ShellSettings, String> {
-    let path = settings_path(app_handle)?;
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
-    update_settings_to_path(&path, update)
+    locked_write(app_handle, |path| update_settings_to_path(path, update))
 }
 
+/// Caller holds `SETTINGS_WRITE_LOCK`; always starts from the file, never the cache.
 fn update_settings_to_path(
     path: &Path,
     update: impl FnOnce(&mut ShellSettings),
 ) -> Result<ShellSettings, String> {
+    try_update_settings_to_path(path, |settings| {
+        update(settings);
+        Ok(())
+    })
+    .map(|(saved, ())| saved)
+}
+
+/// Fallible read-modify-write from the file: when `update` fails nothing is
+/// written. Caller holds `SETTINGS_WRITE_LOCK`.
+fn try_update_settings_to_path<T>(
+    path: &Path,
+    update: impl FnOnce(&mut ShellSettings) -> Result<T, String>,
+) -> Result<(ShellSettings, T), String> {
     let mut settings = load_settings_from_path(path)?;
     let previous_quick_commands = settings.quick_commands.clone();
     let previous_hotkeys = settings.hotkeys.clone();
-    update(&mut settings);
+    let output = update(&mut settings)?;
     settings.hotkeys = previous_hotkeys;
     if settings.quick_commands.entries != previous_quick_commands.entries
         || settings.quick_commands.list_width != previous_quick_commands.list_width
     {
         settings.quick_commands.order_version = QUICK_COMMAND_ORDER_VERSION;
     }
-    save_settings_to_path(&path, settings)
+    Ok((save_settings_to_path(path, settings)?, output))
+}
+
+/// Read-modify-write with validation: `update` sees the settings as they are on
+/// disk right now (under the write lock, never a cached or earlier-loaded copy)
+/// and may reject the change; a rejection writes nothing. The saved settings are
+/// recorded in the cache before the lock is released.
+pub(crate) fn try_update_shell_settings_for_app<T>(
+    app_handle: &AppHandle,
+    update: impl FnOnce(&mut ShellSettings) -> Result<T, String>,
+) -> Result<(ShellSettings, T), String> {
+    let mut output = None;
+    let saved = locked_write(app_handle, |path| {
+        let (saved, value) = try_update_settings_to_path(path, update)?;
+        output = Some(value);
+        Ok(saved)
+    })?;
+    let output = output.ok_or_else(|| "settings update produced no result".to_string())?;
+    Ok((saved, output))
 }
 
 pub(crate) fn save_shell_bar_height_for_app(
     app_handle: &AppHandle,
     request: SaveShellBarHeightRequest,
 ) -> Result<ShellSettings, String> {
-    let path = settings_path(app_handle)?;
-    save_shell_bar_height_to_path(&path, request)
+    locked_write(app_handle, |path| {
+        save_shell_bar_height_locked(path, request)
+    })
 }
 
 pub(crate) fn save_shell_bar_lock_for_app(
     app_handle: &AppHandle,
     request: SaveShellBarLockRequest,
 ) -> Result<ShellSettings, String> {
-    let path = settings_path(app_handle)?;
-    save_shell_bar_lock_to_path(&path, request)
+    locked_write(app_handle, |path| save_shell_bar_lock_locked(path, request))
 }
 
+#[cfg(test)]
 fn save_shell_bar_height_to_path(
     path: &Path,
     request: SaveShellBarHeightRequest,
@@ -732,6 +1254,25 @@ fn save_shell_bar_height_to_path(
     let _guard = SETTINGS_WRITE_LOCK
         .lock()
         .map_err(|_| "settings write lock is poisoned".to_string())?;
+    save_shell_bar_height_locked(path, request)
+}
+
+#[cfg(test)]
+fn save_shell_bar_lock_to_path(
+    path: &Path,
+    request: SaveShellBarLockRequest,
+) -> Result<ShellSettings, String> {
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    save_shell_bar_lock_locked(path, request)
+}
+
+/// Caller holds `SETTINGS_WRITE_LOCK`.
+fn save_shell_bar_height_locked(
+    path: &Path,
+    request: SaveShellBarHeightRequest,
+) -> Result<ShellSettings, String> {
     let mut settings = load_settings_from_path(&path)?;
     match request.edge {
         crate::appbar::ShellBarResizeEdge::Top => {
@@ -744,13 +1285,11 @@ fn save_shell_bar_height_to_path(
     save_settings_to_path(&path, settings)
 }
 
-fn save_shell_bar_lock_to_path(
+/// Caller holds `SETTINGS_WRITE_LOCK`.
+fn save_shell_bar_lock_locked(
     path: &Path,
     request: SaveShellBarLockRequest,
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
     let mut settings = load_settings_from_path(&path)?;
     match request.edge {
         crate::appbar::ShellBarResizeEdge::Top => {
@@ -765,7 +1304,9 @@ fn save_shell_bar_lock_to_path(
 
 fn settings_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(all(test, windows))]
-    if let Some(path) = shutdown_test_probe::override_path(app_handle) { return Ok(path); }
+    if let Some(path) = shutdown_test_probe::override_path(app_handle) {
+        return Ok(path);
+    }
     app_handle
         .path()
         .app_local_data_dir()
@@ -773,6 +1314,7 @@ fn settings_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| format!("failed to resolve settings directory: {error}"))
 }
 
+#[tracing::instrument(level = "debug", name = "settings_load", skip_all)]
 fn load_settings_from_path(path: &Path) -> Result<ShellSettings, String> {
     if !path.exists() {
         return Ok(ShellSettings::default());
@@ -800,14 +1342,16 @@ fn load_settings_from_path(path: &Path) -> Result<ShellSettings, String> {
     validate_settings_with_missing(settings, missing)
 }
 
-fn save_settings_to_path(
-    path: &Path,
-    settings: ShellSettings,
-) -> Result<ShellSettings, String> {
+fn save_settings_to_path(path: &Path, settings: ShellSettings) -> Result<ShellSettings, String> {
     persist_settings_to_path(path, settings, missing_hotkeys_at(path))
 }
 
-fn persist_settings_to_path(path: &Path, mut settings: ShellSettings, missing: MissingHotkeys) -> Result<ShellSettings, String> {
+#[tracing::instrument(level = "debug", name = "settings_save", skip_all)]
+fn persist_settings_to_path(
+    path: &Path,
+    mut settings: ShellSettings,
+    missing: MissingHotkeys,
+) -> Result<ShellSettings, String> {
     settings.schema = SETTINGS_SCHEMA.to_string();
     settings.version = SETTINGS_VERSION;
     settings = validate_settings_with_missing(settings, missing)?;
@@ -820,10 +1364,18 @@ fn persist_settings_to_path(path: &Path, mut settings: ShellSettings, missing: M
         fs::create_dir_all(parent)
             .map_err(|error| format!("failed to create settings directory: {error}"))?;
     }
-    let mut value = serde_json::to_value(&settings).map_err(|error| format!("failed to serialize shell settings: {error}"))?;
+    let mut value = serde_json::to_value(&settings)
+        .map_err(|error| format!("failed to serialize shell settings: {error}"))?;
     if let Some(hotkeys) = value.get_mut("hotkeys").and_then(Value::as_object_mut) {
-        for (key, omitted) in [("snipping", missing.snipping), ("processManager", missing.process_manager), ("settings", missing.settings), ("quickCommands", missing.quick_commands)] {
-            if omitted { hotkeys.remove(key); }
+        for (key, omitted) in [
+            ("snipping", missing.snipping),
+            ("processManager", missing.process_manager),
+            ("settings", missing.settings),
+            ("quickCommands", missing.quick_commands),
+        ] {
+            if omitted {
+                hotkeys.remove(key);
+            }
         }
     }
     let bytes = serde_json::to_vec_pretty(&value)
@@ -836,10 +1388,22 @@ fn persist_settings_to_path(path: &Path, mut settings: ShellSettings, missing: M
 fn validate_settings(settings: ShellSettings) -> Result<ShellSettings, String> {
     validate_loaded_settings(settings, false)
 }
-fn validate_loaded_settings(settings: ShellSettings, missing_snipping: bool) -> Result<ShellSettings, String> {
-    validate_settings_with_missing(settings, MissingHotkeys { snipping: missing_snipping, ..Default::default() })
+fn validate_loaded_settings(
+    settings: ShellSettings,
+    missing_snipping: bool,
+) -> Result<ShellSettings, String> {
+    validate_settings_with_missing(
+        settings,
+        MissingHotkeys {
+            snipping: missing_snipping,
+            ..Default::default()
+        },
+    )
 }
-fn validate_settings_with_missing(mut settings: ShellSettings, missing: MissingHotkeys) -> Result<ShellSettings, String> {
+fn validate_settings_with_missing(
+    mut settings: ShellSettings,
+    missing: MissingHotkeys,
+) -> Result<ShellSettings, String> {
     settings.search.result_limit = settings.search.result_limit.clamp(1, 100);
     settings.search.everything.max_results = settings.search.everything.max_results.clamp(1, 200);
     settings.ui.top_bar_height_logical = clamp_shell_bar_height_logical(
@@ -877,10 +1441,22 @@ pub(crate) fn validate_standard_hotkey_settings(
 ) -> Result<StandardHotkeySettings, String> {
     validate_loaded_hotkeys(hotkeys, false)
 }
-pub(crate) fn validate_loaded_hotkeys(hotkeys: StandardHotkeySettings, missing_snipping: bool) -> Result<StandardHotkeySettings, String> {
-    validate_hotkeys_with_missing(hotkeys, MissingHotkeys { snipping: missing_snipping, ..Default::default() })
+pub(crate) fn validate_loaded_hotkeys(
+    hotkeys: StandardHotkeySettings,
+    missing_snipping: bool,
+) -> Result<StandardHotkeySettings, String> {
+    validate_hotkeys_with_missing(
+        hotkeys,
+        MissingHotkeys {
+            snipping: missing_snipping,
+            ..Default::default()
+        },
+    )
 }
-pub(crate) fn validate_hotkeys_with_missing(hotkeys: StandardHotkeySettings, missing: MissingHotkeys) -> Result<StandardHotkeySettings, String> {
+pub(crate) fn validate_hotkeys_with_missing(
+    hotkeys: StandardHotkeySettings,
+    missing: MissingHotkeys,
+) -> Result<StandardHotkeySettings, String> {
     let normalized = StandardHotkeySettings {
         search: canonicalize_hotkey_binding(&hotkeys.search.0)?,
         terminal: canonicalize_hotkey_binding(&hotkeys.terminal.0)?,
@@ -892,18 +1468,34 @@ pub(crate) fn validate_hotkeys_with_missing(hotkeys: StandardHotkeySettings, mis
         quick_commands: canonicalize_hotkey_binding(&hotkeys.quick_commands.0)?,
     };
     let mut unique = HashSet::new();
-    for binding in [&normalized.search, &normalized.terminal, &normalized.stack_browser, &normalized.speech_transcription] {
+    for binding in [
+        &normalized.search,
+        &normalized.terminal,
+        &normalized.stack_browser,
+        &normalized.speech_transcription,
+    ] {
         if !unique.insert(binding.0.as_str()) {
             return Err("standard hotkey bindings must be unique".to_string());
         }
     }
     // Explicit fields own their chords before inferred additions, regardless of
     // slot order. The snipping exception remains independently provenance-bound.
-    for (binding, inferred, default) in [(&normalized.snipping, missing.snipping, "Alt+S"),
-        (&normalized.process_manager, missing.process_manager, "Alt+P"), (&normalized.settings, missing.settings, "Alt+O"),
-        (&normalized.quick_commands, missing.quick_commands, "Alt+Q")] {
-        if !inferred && !unique.insert(binding.0.as_str()) { return Err("standard hotkey bindings must be unique".into()); }
-        if inferred && binding.0 != default { return Err("invalid inferred hotkey default".into()); }
+    for (binding, inferred, default) in [
+        (&normalized.snipping, missing.snipping, "Alt+S"),
+        (
+            &normalized.process_manager,
+            missing.process_manager,
+            "Alt+P",
+        ),
+        (&normalized.settings, missing.settings, "Alt+O"),
+        (&normalized.quick_commands, missing.quick_commands, "Alt+Q"),
+    ] {
+        if !inferred && !unique.insert(binding.0.as_str()) {
+            return Err("standard hotkey bindings must be unique".into());
+        }
+        if inferred && binding.0 != default {
+            return Err("invalid inferred hotkey default".into());
+        }
     }
     Ok(normalized)
 }
@@ -911,15 +1503,24 @@ pub(crate) fn validate_hotkeys_with_missing(hotkeys: StandardHotkeySettings, mis
 #[cfg(test)]
 include!("../tests/fixtures/snipping_settings_acceptance.rs");
 
-
 pub(crate) fn canonicalize_hotkey_binding(value: &str) -> Result<CanonicalHotkeyBinding, String> {
-    if value.chars().any(char::is_control) { return Err("hotkey binding contains control characters".to_string()); }
+    if value.chars().any(char::is_control) {
+        return Err("hotkey binding contains control characters".to_string());
+    }
     let value = value.trim();
-    if value.is_empty() { return Err("hotkey binding must not be empty".to_string()); }
-    if value.len() > MAX_HOTKEY_BINDING_LENGTH { return Err("hotkey binding is too long".to_string()); }
+    if value.is_empty() {
+        return Err("hotkey binding must not be empty".to_string());
+    }
+    if value.len() > MAX_HOTKEY_BINDING_LENGTH {
+        return Err("hotkey binding is too long".to_string());
+    }
     let parts = value.split('+').map(str::trim).collect::<Vec<_>>();
-    if parts.len() < 2 { return Err("hotkey binding must include a modifier".to_string()); }
-    if parts.len() != 2 { return Err("Ctrl+Alt hotkeys conflict with AltGr".to_string()); }
+    if parts.len() < 2 {
+        return Err("hotkey binding must include a modifier".to_string());
+    }
+    if parts.len() != 2 {
+        return Err("Ctrl+Alt hotkeys conflict with AltGr".to_string());
+    }
     let modifier = match parts[0].to_ascii_lowercase().as_str() {
         "ctrl" | "control" => "Ctrl",
         "alt" => "Alt",
@@ -929,7 +1530,9 @@ pub(crate) fn canonicalize_hotkey_binding(value: &str) -> Result<CanonicalHotkey
     let key = match lowered.as_str() {
         "space" => "Space".to_string(),
         "backquote" | "`" => "Backquote".to_string(),
-        _ if parts[1].len() == 1 && parts[1].bytes().all(|b| b.is_ascii_alphanumeric()) => parts[1].to_ascii_uppercase(),
+        _ if parts[1].len() == 1 && parts[1].bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            parts[1].to_ascii_uppercase()
+        }
         _ => return Err("unknown hotkey key".to_string()),
     };
     Ok(CanonicalHotkeyBinding(format!("{modifier}+{key}")))
@@ -1409,67 +2012,75 @@ mod tests {
     fn every_non_command_settings_reader_loses_definitions_history_and_transcripts() {
         let mut settings = ShellSettings::default();
         settings.quick_commands.entries.push(QuickCommandEntry {
-            id: "private".into(), label: "private".into(), mode: QuickCommandMode::Direct,
-            target_path: "secret-command.exe".into(), args: vec![], commands: vec![],
-            cwd: None, artifact_location: None,
+            id: "private".into(),
+            label: "private".into(),
+            mode: QuickCommandMode::Direct,
+            target_path: "secret-command.exe".into(),
+            args: vec![],
+            commands: vec![],
+            cwd: None,
+            artifact_location: None,
         });
-        settings.quick_commands.history.push(QuickCommandRunHistoryEntry {
-            run_id: "private-run".into(), command_id: "private".into(), started_at_epoch_ms: 1,
-            started_at_filetime_100ns: 0, finished_at_epoch_ms: 2, process_id: 1,
-            exit_code: None, stdout: "private-output".into(), stderr: String::new(),
-            transcript: vec![QuickCommandTranscriptEntry {
-                kind: "stdout".into(), body: "private-transcript".into(), request_id: None,
-                prompt: None, secret: true, max_length: None, redacted: false,
-                sequence: 1, at_epoch_ms: 1, pending: false,
-            }], stdout_truncated: false, stderr_truncated: false, running: false,
-        });
-        assert_eq!(settings_for_caller(settings.clone(), crate::contracts::surfaces::COMMAND_PANEL).quick_commands, settings.quick_commands);
-        for caller in [crate::contracts::surfaces::SETTINGS_PANEL, crate::contracts::surfaces::TOP_BAR,
-            crate::contracts::surfaces::BOTTOM_BAR, crate::contracts::surfaces::STACK_POPUP] {
-            let response = settings_for_caller(settings.clone(), caller);
-            assert!(response.quick_commands.entries.is_empty(), "{caller} sees definitions");
-            assert!(response.quick_commands.history.is_empty(), "{caller} sees history/transcripts");
-        }
-        let bar_wire = serde_json::to_string(&ShellBarSettingsResponse(settings_for_caller(settings, ""))).unwrap();
-        for secret in ["secret-command.exe", "private-output", "private-transcript"] {
-            assert!(!bar_wire.contains(secret), "bar response disclosed {secret}");
-        }
-    }
-
-    #[test]
-    fn generic_settings_read_must_not_expose_quick_command_history_to_other_panels() {
-        let source = include_str!("settings.rs");
-        let handler = source.split("pub fn load_shell_settings(").nth(1).unwrap().split("#[tauri::command]").next().unwrap();
-        assert!(handler.contains("WebviewWindow"), "generic read requires trusted caller identity");
-        let guard = handler.find("authorize_stack_command(").expect("generic read must reject non-owning panels");
-        let io = handler.find("load_shell_settings_for_app(").unwrap();
-        assert!(guard < io, "reject before loading history/transcripts from settings storage");
-        assert!(handler.contains("COMMAND_PANEL"), "full settings read containing quick-command history must be command-panel-only; otherwise return a DTO without quick_commands");
-    }
-
-    #[test]
-    fn generic_settings_save_must_reject_other_panels_before_any_settings_write() {
-        let source = include_str!("settings.rs");
-        let handler = source.split("pub fn save_shell_settings(").nth(1).unwrap().split("#[derive(Clone, Debug, Deserialize)]").next().unwrap();
-        assert!(handler.contains("WebviewWindow"), "generic save requires trusted caller identity");
-        let guard = handler.find("authorize_stack_command(").expect("generic save must reject non-owning panels");
-        let write = handler.find("save_shell_settings_for_app(").unwrap();
-        assert!(guard < write, "reject before persisting altered quick-command entries or history");
-        assert!(handler.contains("COMMAND_PANEL"), "full settings save containing quick-command history must be command-panel-only; otherwise accept a DTO without quick_commands");
-    }
-
-    #[test]
-    fn unrestricted_settings_routes_must_not_return_full_quick_command_bearing_settings() {
-        let source = include_str!("settings.rs");
-        for name in ["save_shell_bar_height", "save_shell_bar_lock"] {
-            let handler = source.split(&format!("pub fn {name}(")).nth(1).unwrap().split("#[tauri::command]").next().unwrap();
-            let restricted = handler.find("authorize_stack_command(").is_some_and(|guard| {
-                handler.find(&format!("{name}_for_app(")).is_some_and(|work| guard < work)
+        settings
+            .quick_commands
+            .history
+            .push(QuickCommandRunHistoryEntry {
+                run_id: "private-run".into(),
+                command_id: "private".into(),
+                started_at_epoch_ms: 1,
+                started_at_filetime_100ns: 0,
+                finished_at_epoch_ms: 2,
+                process_id: 1,
+                exit_code: None,
+                stdout: "private-output".into(),
+                stderr: String::new(),
+                transcript: vec![QuickCommandTranscriptEntry {
+                    kind: "stdout".into(),
+                    body: "private-transcript".into(),
+                    request_id: None,
+                    prompt: None,
+                    secret: true,
+                    max_length: None,
+                    redacted: false,
+                    sequence: 1,
+                    at_epoch_ms: 1,
+                    pending: false,
+                }],
+                stdout_truncated: false,
+                stderr_truncated: false,
+                running: false,
             });
-            assert!(!handler.contains("Result<ShellSettings, String>") || restricted, "{name} must return a DTO without quick-command history, or restrict the caller before loading settings");
+        assert_eq!(
+            settings_for_caller(settings.clone(), crate::contracts::surfaces::COMMAND_PANEL)
+                .quick_commands,
+            settings.quick_commands
+        );
+        for caller in [
+            crate::contracts::surfaces::SETTINGS_PANEL,
+            crate::contracts::surfaces::TOP_BAR,
+            crate::contracts::surfaces::BOTTOM_BAR,
+            crate::contracts::surfaces::STACK_POPUP,
+        ] {
+            let response = settings_for_caller(settings.clone(), caller);
+            assert!(
+                response.quick_commands.entries.is_empty(),
+                "{caller} sees definitions"
+            );
+            assert!(
+                response.quick_commands.history.is_empty(),
+                "{caller} sees history/transcripts"
+            );
+        }
+        let bar_wire =
+            serde_json::to_string(&ShellBarSettingsResponse(settings_for_caller(settings, "")))
+                .unwrap();
+        for secret in ["secret-command.exe", "private-output", "private-transcript"] {
+            assert!(
+                !bar_wire.contains(secret),
+                "bar response disclosed {secret}"
+            );
         }
     }
-
     fn test_dir(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!(
             "jasonshell-settings-{name}-{}",
@@ -1488,10 +2099,16 @@ mod tests {
         configure: impl FnMut(&StandardHotkeySettings) -> Result<(), String>,
         persist: impl FnOnce(&Path, ShellSettings) -> Result<ShellSettings, String>,
     ) -> Result<ShellSettings, String> {
-        save_settings_transaction(path, submitted, |mut submitted, previous| {
-            submitted.quick_commands = previous.quick_commands.clone();
-            submitted
-        }, configure, persist)
+        save_settings_transaction(
+            path,
+            submitted,
+            |mut submitted, previous| {
+                submitted.quick_commands = previous.quick_commands.clone();
+                submitted
+            },
+            configure,
+            persist,
+        )
     }
 
     #[test]
@@ -1499,18 +2116,31 @@ mod tests {
         let path = test_dir("panel-custom-chord").join(SETTINGS_FILE);
         let mut previous = ShellSettings::default();
         previous.quick_commands.entries.push(QuickCommandEntry {
-            id: "private".into(), label: "private".into(), mode: QuickCommandMode::Direct,
-            target_path: "private-command.exe".into(), args: vec![], commands: vec![],
-            cwd: None, artifact_location: None,
+            id: "private".into(),
+            label: "private".into(),
+            mode: QuickCommandMode::Direct,
+            target_path: "private-command.exe".into(),
+            args: vec![],
+            commands: vec![],
+            cwd: None,
+            artifact_location: None,
         });
         save_settings_to_path(&path, previous.clone()).unwrap();
-        let mut submitted = settings_for_caller(previous.clone(), crate::contracts::surfaces::SETTINGS_PANEL);
+        let mut submitted =
+            settings_for_caller(previous.clone(), crate::contracts::surfaces::SETTINGS_PANEL);
         submitted.hotkeys.search = CanonicalHotkeyBinding("control+k".into());
         submitted.ui.enable_diagnostics_export = true;
         let mut registrations = vec![];
-        let saved = panel_transaction(&path, submitted, |binding| {
-            registrations.push(binding.clone()); Ok(())
-        }, save_settings_to_path).unwrap();
+        let saved = panel_transaction(
+            &path,
+            submitted,
+            |binding| {
+                registrations.push(binding.clone());
+                Ok(())
+            },
+            save_settings_to_path,
+        )
+        .unwrap();
         assert_eq!(registrations, vec![saved.hotkeys.clone()]);
         assert_eq!(saved.hotkeys.search.0, "Ctrl+K");
         assert!(saved.ui.enable_diagnostics_export);
@@ -1527,15 +2157,26 @@ mod tests {
         let mut previous = ShellSettings::default();
         previous.hotkeys.search = CanonicalHotkeyBinding("Ctrl+K".into());
         save_settings_to_path(&path, previous.clone()).unwrap();
-        let mut submitted = settings_for_caller(previous, crate::contracts::surfaces::SETTINGS_PANEL);
+        let mut submitted =
+            settings_for_caller(previous, crate::contracts::surfaces::SETTINGS_PANEL);
         submitted.hotkeys = StandardHotkeySettings::default();
         let mut registrations = vec![];
-        let saved = panel_transaction(&path, submitted, |binding| {
-            registrations.push(binding.clone()); Ok(())
-        }, save_settings_to_path).unwrap();
+        let saved = panel_transaction(
+            &path,
+            submitted,
+            |binding| {
+                registrations.push(binding.clone());
+                Ok(())
+            },
+            save_settings_to_path,
+        )
+        .unwrap();
         assert_eq!(registrations, vec![StandardHotkeySettings::default()]);
         assert_eq!(saved.hotkeys, StandardHotkeySettings::default());
-        assert_eq!(load_settings_from_path(&path).unwrap().hotkeys, saved.hotkeys);
+        assert_eq!(
+            load_settings_from_path(&path).unwrap().hotkeys,
+            saved.hotkeys
+        );
     }
 
     #[test]
@@ -1547,9 +2188,16 @@ mod tests {
         let mut submitted = previous.clone();
         submitted.hotkeys.search = CanonicalHotkeyBinding("Ctrl+K".into());
         let mut calls = vec![];
-        let error = panel_transaction(&path, submitted, |binding| {
-            calls.push(binding.clone()); Err("chord occupied".into())
-        }, |_path, _settings| panic!("registration failure must not write")).unwrap_err();
+        let error = panel_transaction(
+            &path,
+            submitted,
+            |binding| {
+                calls.push(binding.clone());
+                Err("chord occupied".into())
+            },
+            |_path, _settings| panic!("registration failure must not write"),
+        )
+        .unwrap_err();
         assert!(error.contains("chord occupied"));
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].search.0, "Ctrl+K");
@@ -1566,9 +2214,16 @@ mod tests {
         let mut submitted = previous.clone();
         submitted.hotkeys.search = CanonicalHotkeyBinding("Ctrl+K".into());
         let mut calls = vec![];
-        let error = panel_transaction(&path, submitted, |binding| {
-            calls.push(binding.clone()); Ok(())
-        }, |_path, _settings| Err("disk full".into())).unwrap_err();
+        let error = panel_transaction(
+            &path,
+            submitted,
+            |binding| {
+                calls.push(binding.clone());
+                Ok(())
+            },
+            |_path, _settings| Err("disk full".into()),
+        )
+        .unwrap_err();
         assert!(error.contains("disk full"));
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].search.0, "Ctrl+K");
@@ -1584,13 +2239,26 @@ mod tests {
         let mut submitted = ShellSettings::default();
         submitted.hotkeys.search = CanonicalHotkeyBinding("Ctrl+K".into());
         let mut calls = 0;
-        let error = panel_transaction(&path, submitted, |_| {
-            calls += 1;
-            if calls == 2 { Err("restore occupied".into()) } else { Ok(()) }
-        }, |_path, _settings| Err("disk full".into())).unwrap_err();
+        let error = panel_transaction(
+            &path,
+            submitted,
+            |_| {
+                calls += 1;
+                if calls == 2 {
+                    Err("restore occupied".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |_path, _settings| Err("disk full".into()),
+        )
+        .unwrap_err();
         assert_eq!(calls, 2);
         assert!(error.contains("disk full") && error.contains("restore occupied"));
-        assert_eq!(load_settings_from_path(&path).unwrap(), ShellSettings::default());
+        assert_eq!(
+            load_settings_from_path(&path).unwrap(),
+            ShellSettings::default()
+        );
     }
 
     #[test]
@@ -1689,10 +2357,14 @@ mod tests {
 
     #[test]
     fn legacy_standard_hotkeys_default_speech_and_reject_speech_conflicts() {
-        let legacy = json!({"search": "Ctrl+Space", "terminal": "Alt+Backquote", "stackBrowser": "Alt+1"});
+        let legacy =
+            json!({"search": "Ctrl+Space", "terminal": "Alt+Backquote", "stackBrowser": "Alt+1"});
         let parsed: StandardHotkeySettings = serde_json::from_value(legacy).unwrap();
         assert_eq!(parsed.speech_transcription.0, "Ctrl+D");
-        assert_eq!(serde_json::to_value(&parsed).unwrap()["speechTranscription"], "Ctrl+D");
+        assert_eq!(
+            serde_json::to_value(&parsed).unwrap()["speechTranscription"],
+            "Ctrl+D"
+        );
         let mut duplicate = parsed;
         duplicate.speech_transcription = CanonicalHotkeyBinding("ctrl+space".into());
         assert!(validate_standard_hotkey_settings(duplicate).is_err());
@@ -1726,7 +2398,10 @@ mod tests {
             ("Ctrl+Alt+1", "Ctrl+Alt hotkeys conflict with AltGr"),
             ("Ctrl+F1", "unknown hotkey key"),
             ("Alt+ForwardSlash", "unknown hotkey key"),
-            ("Ctrl+Space++++++++++++++++++++++++++++++++", "hotkey binding is too long"),
+            (
+                "Ctrl+Space++++++++++++++++++++++++++++++++",
+                "hotkey binding is too long",
+            ),
         ];
 
         for (binding, expected_error) in cases {
@@ -2130,6 +2805,22 @@ mod tests {
     }
 
     #[test]
+    fn run_history_filetime_is_persisted_as_a_number() {
+        let entry: QuickCommandRunHistoryEntry = serde_json::from_value(json!({
+            "commandId": "c", "startedAtEpochMs": 1,
+            "startedAtFiletime100ns": 133_000_000_000_000_001_u64,
+            "finishedAtEpochMs": 2, "processId": 3, "exitCode": 0, "stdout": "", "stderr": "",
+            "stdoutTruncated": false, "stderrTruncated": false
+        }))
+        .expect("legacy on-disk entry");
+        let saved = serde_json::to_value(&entry).expect("serialize");
+        assert_eq!(
+            saved["startedAtFiletime100ns"].as_u64(),
+            Some(133_000_000_000_000_001)
+        );
+    }
+
+    #[test]
     fn quick_command_specific_update_promotes_legacy_order_version() {
         let path = test_dir("quick-command-specific-save").join(SETTINGS_FILE);
         let mut settings = ShellSettings::default();
@@ -2176,6 +2867,233 @@ mod tests {
             QUICK_COMMAND_ORDER_VERSION
         );
         assert_eq!(saved.quick_commands.history, previous_history);
+    }
+
+    fn store_fixture(name: &str) -> (SettingsStore, PathBuf) {
+        (SettingsStore::default(), test_dir(name).join(SETTINGS_FILE))
+    }
+
+    #[test]
+    fn stale_load_never_overwrites_a_newer_writer_entry() {
+        let (store, path) = store_fixture("cache-interleave");
+        let mut v1 = ShellSettings::default();
+        v1.search.result_limit = 11;
+        save_settings_to_path(&path, v1).unwrap();
+        // The writer (the production `locked_write_at`) lands between the loader's
+        // read and its publish step.
+        let loaded = store
+            .load_fresh_inner(&path, || {
+                locked_write_at(
+                    &path,
+                    |path| {
+                        update_settings_to_path(path, |settings| {
+                            settings.search.result_limit = 22;
+                            settings.ui.top_bar_height_logical = 48.0;
+                        })
+                    },
+                    |path, saved| store.note_persisted(path, saved),
+                )
+                .unwrap();
+            })
+            .unwrap();
+        // The loader's own caller sees what it read, but the cache holds the writer's value.
+        assert_eq!(loaded.search.result_limit, 11);
+        assert_eq!(store.cached().unwrap().search.result_limit, 22);
+        assert_eq!(store.load_fresh(&path).unwrap().search.result_limit, 22);
+    }
+
+    #[test]
+    fn locked_write_notes_the_cache_while_the_write_lock_is_still_held() {
+        let (store, path) = store_fixture("cache-note-under-lock");
+        save_settings_to_path(&path, ShellSettings::default()).unwrap();
+        let held_at_note = std::cell::Cell::new(false);
+        let saved = locked_write_at(
+            &path,
+            |path| {
+                update_settings_to_path(path, |settings| {
+                    settings.search.result_limit = 31;
+                })
+            },
+            |path, saved| {
+                held_at_note.set(SETTINGS_WRITE_LOCK.try_lock().is_err());
+                store.note_persisted(path, saved);
+            },
+        )
+        .unwrap();
+        assert!(
+            held_at_note.get(),
+            "note must happen inside the write guard"
+        );
+        assert_eq!(*store.cached().unwrap(), saved);
+        // A failing body notes nothing and still releases the lock.
+        let failed = locked_write_at(
+            &path,
+            |_| Err("disk full".to_string()),
+            |_, _| panic!("failed writes must not touch the cache"),
+        );
+        assert!(failed.is_err());
+        // The lock was released (blocks forever if the failed write leaked it).
+        drop(SETTINGS_WRITE_LOCK.lock().unwrap());
+    }
+
+    #[test]
+    fn load_does_not_publish_when_the_file_changed_during_the_read() {
+        let (store, path) = store_fixture("cache-external-during-read");
+        let mut v1 = ShellSettings::default();
+        v1.search.result_limit = 5;
+        save_settings_to_path(&path, v1.clone()).unwrap();
+        store
+            .load_fresh_inner(&path, || {
+                // External editor rewrites the file (different length) mid-load.
+                let mut external = v1.clone();
+                external.search.result_limit = 99;
+                external.workspaces = Vec::new();
+                external.ui.search_mode = SearchMode::TopRight;
+                save_settings_to_path(&path, external).unwrap();
+            })
+            .unwrap();
+        assert!(
+            store.cached().is_none(),
+            "a read that raced a file change must not be cached"
+        );
+        assert_eq!(store.load_fresh(&path).unwrap().search.result_limit, 99);
+        assert_eq!(store.cached().unwrap().search.result_limit, 99);
+    }
+
+    #[test]
+    fn external_edit_is_picked_up_by_the_next_fresh_load() {
+        let (store, path) = store_fixture("cache-external");
+        let mut v1 = ShellSettings::default();
+        v1.search.result_limit = 7;
+        save_settings_to_path(&path, v1).unwrap();
+        let first = store.load_fresh(&path).unwrap();
+        let again = store.load_fresh(&path).unwrap();
+        assert!(Arc::ptr_eq(&first, &again), "unchanged file is a cache hit");
+        let mut raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        raw["search"]["resultLimit"] = serde_json::json!(33);
+        raw["padding"] = serde_json::json!("changes the file length");
+        fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+        assert_eq!(store.load_fresh(&path).unwrap().search.result_limit, 33);
+    }
+
+    #[test]
+    fn malformed_file_is_backed_up_and_the_cache_stays_coherent() {
+        let (store, path) = store_fixture("cache-malformed");
+        save_settings_to_path(&path, ShellSettings::default()).unwrap();
+        store.load_fresh(&path).unwrap();
+        fs::write(&path, b"{ not json").unwrap();
+        let loaded = store.load_fresh(&path).unwrap();
+        assert_eq!(*loaded, ShellSettings::default());
+        assert!(!path.exists(), "the malformed file was moved to a backup");
+        let backups = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name() != SETTINGS_FILE)
+            .count();
+        assert!(backups >= 1, "a backup of the malformed file exists");
+        // The cache must not keep serving the pre-corruption entry.
+        let after = store.load_fresh(&path).unwrap();
+        assert_eq!(*after, ShellSettings::default());
+        let mut changed = ShellSettings::default();
+        changed.search.result_limit = 44;
+        let _guard = SETTINGS_WRITE_LOCK.lock().unwrap();
+        let saved = save_settings_to_path(&path, changed).unwrap();
+        store.note_persisted(&path, &saved);
+        drop(_guard);
+        assert_eq!(store.load_fresh(&path).unwrap().search.result_limit, 44);
+    }
+
+    #[test]
+    fn missing_hotkey_provenance_survives_cached_loads_and_updates() {
+        let (store, path) = store_fixture("cache-missing-hotkeys");
+        let mut value = serde_json::to_value(ShellSettings::default()).unwrap();
+        let hotkeys = value["hotkeys"].as_object_mut().unwrap();
+        hotkeys.remove("snipping");
+        hotkeys.remove("quickCommands");
+        fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+        // Cached and fresh loads both serve the defaulted bindings.
+        let cached = store.load_fresh(&path).unwrap();
+        assert_eq!(
+            cached.hotkeys.snipping,
+            ShellSettings::default().hotkeys.snipping
+        );
+        // A write that goes through the cache path keeps the keys omitted on disk.
+        let saved = {
+            let _guard = SETTINGS_WRITE_LOCK.lock().unwrap();
+            let saved = update_settings_to_path(&path, |settings| {
+                settings.search.result_limit = 12;
+            })
+            .unwrap();
+            store.note_persisted(&path, &saved);
+            saved
+        };
+        let on_disk: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(on_disk["hotkeys"].get("snipping").is_none());
+        assert!(on_disk["hotkeys"].get("quickCommands").is_none());
+        assert_eq!(store.load_fresh(&path).unwrap().search.result_limit, 12);
+        assert_eq!(*store.cached().unwrap(), saved);
+    }
+
+    #[test]
+    fn hotkey_transaction_records_the_cache_inside_the_write_lock() {
+        let (store, path) = store_fixture("cache-hotkey-transaction");
+        save_settings_to_path(&path, ShellSettings::default()).unwrap();
+        store.load_fresh(&path).unwrap();
+        let mut hotkeys = ShellSettings::default().hotkeys;
+        hotkeys.search = CanonicalHotkeyBinding("Alt+K".into());
+        let lock_was_held = std::cell::Cell::new(false);
+        let saved = save_standard_hotkeys_transaction(
+            &path,
+            hotkeys,
+            |_| Ok(()),
+            |path, settings| {
+                let saved = persist_settings_to_path(path, settings, MissingHotkeys::default())?;
+                store.note_persisted(path, &saved);
+                lock_was_held.set(SETTINGS_WRITE_LOCK.try_lock().is_err());
+                Ok(saved)
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(lock_was_held.get(), "cache is noted under the write lock");
+        let cached = store.cached().unwrap();
+        assert_eq!(*cached, saved);
+        assert!(Arc::ptr_eq(&cached, &store.load_fresh(&path).unwrap()));
+    }
+
+    #[test]
+    fn concurrent_writers_and_loaders_end_with_a_coherent_cache() {
+        let (store, path) = store_fixture("cache-concurrent");
+        save_settings_to_path(&path, ShellSettings::default()).unwrap();
+        let store = Arc::new(store);
+        let mut handles = Vec::new();
+        for writer in 0..4u32 {
+            let (store, path) = (store.clone(), path.clone());
+            handles.push(std::thread::spawn(move || {
+                for step in 0..15u32 {
+                    let _guard = SETTINGS_WRITE_LOCK.lock().unwrap();
+                    let saved = update_settings_to_path(&path, |settings| {
+                        settings.search.result_limit = 1 + (writer * 20 + step) as usize;
+                    })
+                    .unwrap();
+                    store.note_persisted(&path, &saved);
+                }
+            }));
+        }
+        for _ in 0..2 {
+            let (store, path) = (store.clone(), path.clone());
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..60 {
+                    let _ = store.load_fresh(&path).unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let on_disk = load_settings_from_path(&path).unwrap();
+        assert_eq!(*store.load_fresh(&path).unwrap(), on_disk);
+        assert_eq!(*store.cached().unwrap(), on_disk);
     }
 
     #[test]

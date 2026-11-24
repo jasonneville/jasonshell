@@ -9,7 +9,10 @@ const bridge = vi.hoisted(() => ({
   handlers: new Map<string, Set<(event: { payload: any }) => unknown>>(),
   invoke: vi.fn(), emitTo: vi.fn(), emit: vi.fn(), sequence: 0
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
+vi.mock('@tauri-apps/api/core', async () => {
+  const { relayAwareInvoke } = await import('../support/relayBridge');
+  return { invoke: relayAwareInvoke(bridge.invoke, (target, event, payload) => bridge.emitTo(target, event, payload)) };
+});
 vi.mock('@tauri-apps/api/event', () => ({
   listen: async (name: string, handler: (event: { payload: any }) => unknown) => {
     const handlers = bridge.handlers.get(name) ?? new Set();
@@ -26,7 +29,7 @@ const OPEN = 'context-menu-overlay:open';
 const SELECT = 'context-menu-overlay:select';
 const row = (hwnd: string, overrides: Partial<TaskbarWindow> = {}): TaskbarWindow => ({
   hwnd, title: `Editor ${hwnd}`, processName: 'Editor', processId: Number(hwnd) + 1000,
-  iconDataUrl: '', isActive: false, isMinimized: false,
+  iconUrl: '', isActive: false, isMinimized: false,
   activityState: 'idle', attentionState: 'idle', toastCount: 0, ...overrides
 });
 const initial = () => [row('101'), row('102', { isActive: true }), row('201', { processName: 'Other' })];

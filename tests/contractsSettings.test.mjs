@@ -25,7 +25,7 @@ const shellWindowsSource = readFileSync(new URL('../src-tauri/src/shell_windows.
 const shellSurfaceSource = readFileSync(new URL('../src/lib/shellSurface.ts', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8');
 const surfaceLoaderSource = readFileSync(new URL('../src/lib/surfaceLoader.ts', import.meta.url), 'utf8');
-const capabilityDir = new URL('../src-tauri/capabilities/', import.meta.url);
+const capabilityDir = new URL('../src-tauri/capabilities/generated/', import.meta.url);
 const capabilitySources = Object.fromEntries(
   readdirSync(capabilityDir)
     .filter((name) => name.endsWith('.json'))
@@ -40,10 +40,8 @@ const wrapperSources = [
   'commandPanel.ts',
   'quickCommands.ts',
   'trayPanel.ts',
-  'controlPlane.ts',
   'settingsPanel.ts',
   'shellBarResize.ts',
-  'devTools.ts',
   'searchPanel.ts',
   'processManager.ts',
   'stackPopup.ts',
@@ -106,7 +104,7 @@ function parseCapabilityWindows(sources) {
   for (const [name, source] of Object.entries(sources)) {
     const parsed = JSON.parse(source);
     for (const label of parsed.windows ?? []) {
-      labelsToFiles.set(label, [...(labelsToFiles.get(label) ?? []), `src-tauri/capabilities/${name}`]);
+      labelsToFiles.set(label, [...(labelsToFiles.get(label) ?? []), `src-tauri/capabilities/generated/${name}`]);
     }
   }
 
@@ -123,70 +121,6 @@ function formatMissingSurfaceLabels(entries) {
     .map((entry) => `${entry.file}: ${entry.missing.join(', ')}`)
     .join('\n');
 }
-
-test('frontend IPC contracts expose command, event, and surface constants for future wrappers', () => {
-  for (const command of [
-    'show_search_panel',
-    'search_engine',
-    'stack_popup',
-    'load_shell_settings',
-    'save_shell_settings',
-    'get_audio_state',
-    'set_master_volume',
-    'set_app_volume',
-    'set_default_audio_input_device',
-    'set_default_audio_output_device',
-    'list_workspaces',
-    'activate_workspace',
-    'build_terminal_launch_plan',
-    'spawn_workspace_task',
-    'get_workspace_git_status',
-    'record_diagnostic',
-    'export_diagnostics',
-    'run_quick_command',
-    'pick_quick_command_artifact_location',
-    'open_quick_command_artifact_location',
-    'resize_stack_terminal',
-    'show_control_plane',
-    'hide_control_plane',
-    'resize_shell_bar',
-    'save_shell_bar_height',
-    'save_shell_bar_lock'
-  ]) {
-    assert.match(commandsSource, new RegExp(command));
-  }
-
-  for (const event of ['search-index:refreshed', 'stack-pins:updated', 'process-manager:closed', 'task:output']) {
-    assert.match(eventsSource, new RegExp(event));
-  }
-
-  for (const surface of [
-    'top-bar',
-    'bottom-bar',
-    'search-panel',
-    'stack-popup',
-    'process-manager',
-    'quick-launch-panel',
-    'control-plane',
-    'tray-panel',
-    'command-panel',
-    'audio-panel'
-  ]) {
-    assert.match(surfacesSource, new RegExp(surface));
-  }
-
-  for (const source of wrapperSources) {
-    assert.doesNotMatch(source, /invoke\('[-_a-z]+/);
-    assert.match(source, /IPC_COMMANDS/);
-  }
-});
-
-test('event registry documents subset authority and excludes removed audio refresh event', () => {
-  assert.match(eventsSource, /Convenience subset/);
-  assert.match(eventsSource, /Rust event\s*\r?\n?\s*\/\/ authority lives in src-tauri\/src\/contracts\.rs/);
-  assert.doesNotMatch(eventsSource, /audioRefresh: 'audio:refresh'/);
-  assert.doesNotMatch(rustContractsSource, /AUDIO_REFRESH|audio:refresh/);
-});
 
 test('shipped shell window surfaces have matching frontend routes, IPC registry entries, and capability targets', () => {
   const shippedLabels = parseShellWindowLabels(shellWindowsSource);
@@ -245,104 +179,6 @@ test('surface parity failure output names future missing capability targets', ()
     ]),
     'src-tauri/capabilities/*.json: future-panel'
   );
-});
-
-test('Rust event contracts are authoritative and cover frontend event constants', () => {
-  const rustEvents = parseRustEventContractLabels(rustContractsSource);
-  const ipcEvents = parseIpcEventNames(eventsSource);
-
-  assert.match(
-    eventsSource,
-    /Convenience subset[\s\S]*Rust event\s*\r?\n?\s*\/\/ authority lives in src-tauri\/src\/contracts\.rs/,
-    'src/ipc/events.ts must document that it is a convenience subset, not the exhaustive event registry'
-  );
-
-  const missingIpcEvents = missingFrom(ipcEvents, rustEvents);
-  assert.deepEqual(
-    missingIpcEvents,
-    [],
-    `src/ipc/events.ts contains events missing from Rust authority: ${missingIpcEvents.join(', ')}`
-  );
-
-  const expectedRuntimeEvents = [
-    'audio-panel:open',
-    'audio-panel:closed',
-    'calendar-panel:open',
-    'calendar-panel:closed',
-    'command-panel:closed',
-    'command-panel:notification-target',
-    'process-manager:open',
-    'process-manager:closed',
-    'process-manager:open-requested',
-    'settings:open-requested',
-    'quick-commands:toggle',
-    'standard-hotkeys:capture',
-    'quick-command:run-updated',
-    'quick-command-notification:open-panel',
-    'quick-launch-panel:closed',
-    'quick-launch-panel:open',
-    'search:toggle-centered',
-    'search-engine:progress',
-    'search-index:refreshed',
-    'search-panel:activate',
-    'search-panel:closed',
-    'search-panel:expand-group',
-    'search-panel:interaction',
-    'search-panel:key',
-    'search-panel:pin-folder',
-    'search-panel:query',
-    'search-panel:select',
-    'search-panel:update',
-    'snip:context',
-    'snip:armed',
-    'snip:prepare_bar',
-    'snip:release_bar',
-    'snip:hotkey_feedback',
-    'speech:toggle',
-    'speech-history-panel:open',
-    'speech-history-panel:closed',
-    'speech:status-changed',
-    'speech:voice-level',
-    'stack-browser:toggle',
-    'stack-popup:closed',
-    'stack-popup:close-requested',
-    'stack-popup:folder-changed',
-    'stack-popup:folder-watch-error',
-    'stack-popup:open',
-    'stack-operation:progress',
-    'stack-terminal:closed',
-    'stack-terminal:cwd',
-    'stack-terminal:output',
-    'stack-pins:updated',
-    'task-gallery:closed',
-    'task-gallery:open',
-    'task-preview:hide',
-    'task-preview:hover-enter',
-    'task-preview:update',
-    'task:completed',
-    'task:output',
-    'task:started',
-    'taskbar:refresh-launchers',
-    'taskbar:refresh-windows',
-    'taskbar:windows-snapshot',
-    'terminal-panel:closed',
-    'terminal-panel:open',
-    'terminal:toggle-panel',
-    'top-bar:pin-menu-action',
-    'tray-panel:closed',
-    'tray-panel:open'
-  ].sort();
-
-  assert.deepEqual(
-    rustEvents,
-    expectedRuntimeEvents,
-    'contracts::events::ALL must remain the exhaustive Tauri shell runtime event registry'
-  );
-  const overlay = readFileSync(new URL('../src/lib/contextMenuOverlay.ts', import.meta.url), 'utf8');
-  assert.match(overlay, /CONTEXT_MENU_OVERLAY_OPEN_EVENT = 'context-menu-overlay:open'/);
-  assert.match(overlay, /CONTEXT_MENU_OVERLAY_SELECT_EVENT = 'context-menu-overlay:select'/);
-  assert.match(overlay, /emitTo\(CONTEXT_MENU_OVERLAY_LABEL, CONTEXT_MENU_OVERLAY_OPEN_EVENT, request\)/);
-  assert.match(overlay, /emitTo\(selection\.source, CONTEXT_MENU_OVERLAY_SELECT_EVENT, selection\)/);
 });
 
 test('dead audio refresh event contract is not exposed without a Rust emitter', () => {
@@ -464,10 +300,7 @@ test('backend settings and diagnostics commands are registered with hardened app
     'command_panel::pick_quick_command_artifact_location',
     'quick_commands::open_quick_command_artifact_location',
     'command_panel::show_command_panel',
-    'command_panel::hide_command_panel',
-    'build_terminal_launch_plan',
-    'spawn_workspace_task',
-    'get_workspace_git_status'
+    'command_panel::hide_command_panel'
   ]) {
     assert.match(mainSource, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
@@ -479,7 +312,6 @@ test('backend settings and diagnostics commands are registered with hardened app
     'search-panel',
     'stack-popup',
     'process-manager',
-    'control-plane',
     'command-panel',
     'settings-panel',
     'tray-panel',
@@ -489,37 +321,8 @@ test('backend settings and diagnostics commands are registered with hardened app
   ]) {
     assert.match(capabilitySource, new RegExp(surface));
   }
-  assert.deepEqual(
-    Object.values(capabilitySources).map((source) => JSON.parse(source).windows).sort((a, b) => a[0].localeCompare(b[0])),
-    [
-      ['audio-panel'],
-      ['bottom-bar'],
-      ['calendar-panel'],
-      ['command-panel'],
-      ['context-menu-overlay'],
-      ['control-plane'],
-      ['process-manager'],
-      ['quick-command-notification'],
-      ['search-panel'],
-      ['settings-panel'],
-      ['snip-overlay-*'],
-      ['snip-preview-*'],
-      ['speech-history-panel'],
-      ['speech-indicator'],
-      ['stack-popup'],
-      ['task-gallery'],
-      ['task-preview'],
-      ['terminal-panel'],
-      ['top-bar', 'quick-launch-panel'],
-      ['top-bar', 'bottom-bar', 'quick-launch-panel', 'task-gallery', 'task-preview',
-        'search-panel', 'stack-popup', 'process-manager', 'control-plane', 'settings-panel',
-        'tray-panel', 'terminal-panel', 'command-panel', 'audio-panel', 'calendar-panel',
-        'speech-history-panel', 'speech-indicator', 'context-menu-overlay'],
-      ['top-bar'],
-      ['top-bar'],
-      ['tray-panel']
-    ]
-  );
+  // One generated capability per window (tests/ipcContracts.test.mjs and shell_app_acl.rs own the exact matrix).
+  for (const source of Object.values(capabilitySources)) assert.equal(JSON.parse(source).windows.length, 1);
 
   assert.doesNotMatch(tauriConfigSource, /"csp": null/);
   assert.match(tauriConfigSource, /default-src 'self'/);

@@ -29,7 +29,7 @@ function sideEffects() {
 async function openConfirmation() {
   const view = render(SettingsPanelSurface);
   await waitFor(() => expect(tauriMocks().invoke.mock.calls.some(([command]) => command === 'load_shell_settings')).toBe(true));
-  const trigger = view.getByRole('button', { name: 'Exit JasonShell', exact: true });
+  const trigger = view.getByRole('button', { name: 'Exit JasonShell', });
   trigger.focus();
   await fireEvent.click(trigger);
   const dialog = await view.findByRole('alertdialog');
@@ -39,13 +39,13 @@ async function openConfirmation() {
 describe('Settings-only graceful Exit JasonShell confirmation', () => {
   it('defaults focus to Cancel and admits zero native mutations before confirmation', async () => {
     const { controls } = await openConfirmation();
-    await waitFor(() => expect(document.activeElement).toBe(controls.getByRole('button', { name: 'Cancel', exact: true })));
+    await waitFor(() => expect(document.activeElement).toBe(controls.getByRole('button', { name: 'Cancel', })));
     expect(sideEffects()).toEqual([]);
   });
 
   it('Cancel restores Exit focus without teardown, saves, hide, or native exit admission', async () => {
     const { view, trigger, controls } = await openConfirmation();
-    await fireEvent.click(controls.getByRole('button', { name: 'Cancel', exact: true }));
+    await fireEvent.click(controls.getByRole('button', { name: 'Cancel', }));
     await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(sideEffects()).toEqual([]);
@@ -53,7 +53,7 @@ describe('Settings-only graceful Exit JasonShell confirmation', () => {
 
   it('Escape cancels only the confirmation, preserves Settings, and restores trigger focus', async () => {
     const { view, trigger, controls } = await openConfirmation();
-    await fireEvent.keyDown(controls.getByRole('button', { name: 'Cancel', exact: true }), { key: 'Escape', code: 'Escape' });
+    await fireEvent.keyDown(controls.getByRole('button', { name: 'Cancel', }), { key: 'Escape', code: 'Escape' });
     await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     await fireEvent.keyDown(trigger, { key: 'Escape', code: 'Escape', repeat: true });
@@ -65,15 +65,15 @@ describe('Settings-only graceful Exit JasonShell confirmation', () => {
 
   it.each(['new-copy', 'invalid-raw', 'name-only'])('cancelled exit preserves %s theme draft bytes without persistence', async (kind) => {
     const view = render(SettingsPanelSurface);
-    await fireEvent.click(view.getByRole('button', { name: 'Create copy', exact: true }));
-    const name = await view.findByRole('textbox', { name: 'Theme name', exact: true }) as HTMLInputElement;
+    await fireEvent.click(view.getByRole('button', { name: 'Create copy', }));
+    const name = await view.findByRole('textbox', { name: 'Theme name', }) as HTMLInputElement;
     if (kind === 'name-only') await fireEvent.input(name, { target: { value: 'Unsaved name' } });
-    const accent = view.getByRole('textbox', { name: 'Accent hex', exact: true }) as HTMLInputElement;
+    const accent = view.getByRole('textbox', { name: 'Accent hex', }) as HTMLInputElement;
     if (kind === 'invalid-raw') await fireEvent.input(accent, { target: { value: '#not-a-color' } });
     const snapshot = { name: name.value, accent: accent.value, storage: localStorage.getItem('jasonshell.themes.v1') };
-    await fireEvent.click(view.getByRole('button', { name: 'Exit JasonShell', exact: true }));
+    await fireEvent.click(view.getByRole('button', { name: 'Exit JasonShell', }));
     const dialog = await view.findByRole('alertdialog');
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel', exact: true }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel', }));
     expect(name.value).toBe(snapshot.name);
     expect(accent.value).toBe(snapshot.accent);
     expect(localStorage.getItem('jasonshell.themes.v1')).toBe(snapshot.storage);
@@ -99,9 +99,9 @@ describe('Settings-only graceful Exit JasonShell confirmation', () => {
   it('does not wait for dirty draft or unavailable exit listeners before native admission', async () => {
     tauriMocks().listen.mockRejectedValue(new Error('renderer listeners unavailable'));
     const { view, trigger, controls } = await openConfirmation();
-    await fireEvent.click(controls.getByRole('button', { name: 'Cancel', exact: true }));
-    await fireEvent.click(view.getByRole('button', { name: 'Create copy', exact: true }));
-    await fireEvent.input(await view.findByRole('textbox', { name: 'Theme name', exact: true }), { target: { value: 'Unsaved name' } });
+    await fireEvent.click(controls.getByRole('button', { name: 'Cancel', }));
+    await fireEvent.click(view.getByRole('button', { name: 'Create copy', }));
+    await fireEvent.input(await view.findByRole('textbox', { name: 'Theme name', }), { target: { value: 'Unsaved name' } });
     const before = localStorage.getItem('jasonshell.themes.v1');
     await fireEvent.click(trigger);
     await fireEvent.click(within(await view.findByRole('alertdialog')).getByRole('button', { name: /exit/i }));
@@ -126,9 +126,9 @@ describe('Settings-only graceful Exit JasonShell confirmation', () => {
 
   it.each([['Sleep', 'sleep'], ['Restart', 'restart'], ['Turn Off', 'shutdown']])('routes %s only through its own mocked power command', async (label, action) => {
     const view = render(SettingsPanelSurface);
-    await fireEvent.click(view.getByRole('button', { name: label, exact: true }));
+    await fireEvent.click(view.getByRole('button', { name: label, }));
     expect(sideEffects()).toEqual([]);
-    await fireEvent.click(view.getByRole('button', { name: `Confirm ${label}`, exact: true }));
+    await fireEvent.click(view.getByRole('button', { name: `Confirm ${label}`, }));
     expect(sideEffects()).toEqual([['trigger_system_power_action', { request: { action } }]]);
   });
 

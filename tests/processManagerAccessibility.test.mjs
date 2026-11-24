@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { control } from './support/svelteControls.mjs';
+import { ruleDeclarations } from './support/designTokens.mjs';
 
 const processManagerSource = readFileSync(new URL('../src/components/ProcessManagerSurface.svelte', import.meta.url), 'utf8');
 const processManagerCss = readFileSync(new URL('../src/components/ProcessManagerSurface.css', import.meta.url), 'utf8');
@@ -45,7 +47,7 @@ test('process manager keeps auto-refresh grid silent and uses dedicated status l
 test('process manager auto refresh does not announce every successful timer tick', () => {
   const refreshBody = functionBody(processManagerSource, 'refreshProcesses');
   const timerBody = functionBody(processManagerSource, 'startRefreshTimer');
-  const manualRefresh = processManagerSource.match(/<MeltActionButton\s+class="process-manager-refresh-button"\s+ariaLabel="Refresh process manager"\s+onClick=\{\(\) => void refreshProcesses\(\{[^}]*\}\)\}/)?.[0] ?? '';
+  const manualRefresh = control('src/components/ProcessManagerSurface.svelte', 'Refresh process manager').attrs.onclick;
   const killBody = functionBody(processManagerSource, 'killRow');
 
   assert.match(processManagerSource, /refreshProcesses\(options:\s*\{\s*preserveVolatileOrder\?:\s*boolean;\s*announce\?:\s*boolean\s*\}/);
@@ -59,19 +61,12 @@ test('process manager auto refresh does not announce every successful timer tick
 test('process manager filter and grid expose visible focus styles', () => {
   const filterFocusRule = cssRuleContaining(processManagerCss, '.process-filter:focus-within');
   const gridFocusRule = cssRuleContaining(processManagerCss, '.process-table-scroll:focus-visible');
-  const buttonFocusRule = cssRuleContaining(processManagerCss, '.process-manager-close-button:focus-visible');
 
   assert.match(filterFocusRule, /box-shadow:\s*var\(--js-focus-ring\)/);
   assert.match(filterFocusRule, /border-color:\s*var\(--js-color-accent-border\)/);
   assert.match(gridFocusRule, /box-shadow:\s*var\(--js-focus-ring\)/);
   assert.match(gridFocusRule, /border-color:\s*var\(--js-color-accent-border\)/);
-  assert.match(buttonFocusRule, /box-shadow:\s*var\(--js-focus-ring\)/);
-  assert.match(buttonFocusRule, /\.process-manager-actions button:focus-visible/);
-  assert.match(buttonFocusRule, /\.process-row-head button:focus-visible/);
-  assert.match(buttonFocusRule, /\.process-group-toggle:focus-visible/);
-  assert.match(buttonFocusRule, /\.kill-button:focus-visible/);
-  // Tabs replace the UA outline with the established theme focus ring. Forbid
-  // outline suppression unless that same focus-visible rule supplies the ring.
+  // Buttons and tabs keep the app-wide :focus-visible outline: no local rule may suppress it.
   for (const [,selector,body] of processManagerCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (/outline:\s*none/.test(body)) {
       assert.match(selector,/:focus-visible/);

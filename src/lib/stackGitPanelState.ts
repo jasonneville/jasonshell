@@ -1,5 +1,100 @@
 import type { StackGitFileStatus, StackGitStatus } from './stackPopup';
 
+/** Rows rendered for one diff before the unified view truncates (the notice row is appended after these). */
+export const MAX_RENDERED_DIFF_LINES = 4_000;
+/** Fixed row height (px) of a windowed diff row; the virtual diff CSS pins the same value. */
+export const STACK_GIT_DIFF_ROW_HEIGHT = 20;
+/** Diffs up to this many rows render in full; longer ones window their rows. */
+export const STACK_GIT_DIFF_VIRTUAL_THRESHOLD = 400;
+
+export type PendingChangeRow<T extends { path: string }> = {
+  folderPath: string;
+  visitEpoch: number;
+  originalEntry: T;
+  optimisticEntry: T;
+  originalIndex: number;
+  requestId: number;
+};
+
+export type RowOperationDisplay = {
+  state: 'active' | 'success' | 'error';
+  label: string;
+  detail: string;
+};
+
+export function reconcilePendingChangeRows<T extends { path: string }>(entries: T[], pendingRows: PendingChangeRow<T>[]) {
+  const pendingByPath = new Map(pendingRows.map((pending) => [pending.optimisticEntry.path, pending]));
+  const reconciled = entries.map((entry) => pendingByPath.get(entry.path)?.optimisticEntry ?? entry);
+  const missing = pendingRows
+    .filter((pending) => !entries.some((entry) => entry.path === pending.optimisticEntry.path))
+    .sort((left, right) => left.originalIndex - right.originalIndex || left.requestId - right.requestId);
+  for (const pending of missing) {
+    reconciled.splice(Math.min(Math.max(pending.originalIndex, 0), reconciled.length), 0, pending.optimisticEntry);
+  }
+  return reconciled;
+}
+
+export function restorePendingChangeRow<T extends { path: string }>(entries: T[], pending: PendingChangeRow<T>) {
+  const existingIndex = entries.findIndex((entry) => entry.path === pending.originalEntry.path);
+  if (existingIndex >= 0) return entries.map((entry, index) => index === existingIndex ? pending.originalEntry : entry);
+  const restored = [...entries];
+  restored.splice(Math.min(Math.max(pending.originalIndex, 0), restored.length), 0, pending.originalEntry);
+  return restored;
+}
+
+export function settleRowOperationDisplay(
+  current: RowOperationDisplay,
+  outcome: 'success' | 'error',
+  detail: string,
+  label: string
+): RowOperationDisplay {
+  if (outcome === 'success' && current.state === 'error') return current;
+  return { state: outcome, label, detail: outcome === 'error' ? detail : '' };
+}
+
+export function mutationBelongsToFolder(mutation: { folderPath: string }, folderPath: string) {
+  return mutation.folderPath === folderPath;
+}
+
+export function mutationBelongsToVisit(
+  mutation: { folderPath: string; visitEpoch: number },
+  folderPath: string,
+  visitEpoch: number
+) {
+  return mutation.folderPath === folderPath && mutation.visitEpoch === visitEpoch;
+}
+
+export function mutationOwnsPendingState<T>(pending: { get(key: string): T | undefined }, key: string, mutation: T) {
+  return pending.get(key) === mutation;
+}
+
+export type StackGitIgnoreChoice = { relativePath: string; absolutePath: string; kind: 'folder' | 'file' };
+
+export function canStackGitIgnoreEntry(entry: { status: string; unstaged: boolean }) {
+  return entry.status === 'untracked' && entry.unstaged;
+}
+
+export function stackGitIgnoreChoices(repositoryRoot: string, relativePath: string): StackGitIgnoreChoice[] {
+  const segments = relativePath.replaceAll('\\', '/').split('/').filter(Boolean);
+  if (!repositoryRoot || !segments.length || segments.some((segment) => segment === '.' || segment === '..')) return [];
+  const separator = repositoryRoot.includes('\\') ? '\\' : '/';
+  const root = repositoryRoot.replace(/[\\/]+$/, '');
+  return segments.map((_, index) => ({
+    relativePath: segments.slice(0, index + 1).join('/'),
+    absolutePath: `${root}${separator}${segments.slice(0, index + 1).join(separator)}`,
+    kind: index === segments.length - 1 ? 'file' : 'folder'
+  }));
+}
+
+/** Gutter width in `ch`, at least 3. A reducing loop: spreading thousands of rows into Math.max overflows the argument limit. */
+export function stackGitDiffGutterWidth(rows: readonly { oldLineNumber: number | ''; newLineNumber: number | '' }[]) {
+  let width = 3;
+  for (const row of rows) {
+    width = Math.max(width, String(row.oldLineNumber).length, String(row.newLineNumber).length);
+  }
+  return `${width}ch`;
+}
+
 export type StackGitDiffRowKind = 'meta' | 'hunk' | 'addition' | 'deletion' | 'context' | 'empty';
 
 export type StackGitDiffRow = {

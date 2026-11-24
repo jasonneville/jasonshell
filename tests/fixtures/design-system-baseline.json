@@ -1,0 +1,55 @@
+{
+  "kinds": [
+    "fontSize",
+    "radius",
+    "duration",
+    "inlineStyle"
+  ],
+  "literals": {
+    "src/app.css": {
+      "duration": 2
+    },
+    "src/components/QuickCommandNotificationSurface.svelte": {
+      "duration": 1
+    },
+    "src/components/StackMarkdownPreview.svelte": {
+      "fontSize": 1
+    },
+    "src/components/TextEditorProjectionExperiment.svelte": {
+      "fontSize": 1
+    },
+    "src/components/TopBar.css": {
+      "fontSize": 2
+    }
+  },
+  "rawButtons": {
+    "src/components/QuickCommandNotificationSurface.svelte": 0,
+    "src/components/SettingsPanelSurface.svelte": 0,
+    "src/components/ThemeEditor.svelte": 0,
+    "src/components/ThemeColorField.svelte": 0,
+    "src/components/SearchPanelSurface.svelte": 1,
+    "src/components/AudioPanelSurface.svelte": 0,
+    "src/components/CalendarPanelSurface.svelte": 0,
+    "src/components/TrayPanelSurface.svelte": 0,
+    "src/components/SpeechHistoryPanelSurface.svelte": 0,
+    "src/components/QuickLaunchPanelSurface.svelte": 1,
+    "src/components/ContextMenu.svelte": 0,
+    "src/components/ContextMenuItem.svelte": 0,
+    "src/components/ContextMenuOverlaySurface.svelte": 0,
+    "src/components/StackConfirmDialog.svelte": 1,
+    "src/components/SnipPreviewSurface.svelte": 0,
+    "src/components/TaskPreviewSurface.svelte": 0,
+    "src/components/TaskGallerySurface.svelte": 2,
+    "src/components/ProcessManagerSurface.svelte": 0,
+    "src/components/SystemInfoView.svelte": 0,
+    "src/components/CommandPanelSurface.svelte": 1,
+    "src/components/AnchoredPanelCloseButton.svelte": 0,
+    "src/features/command-panel/CommandList.svelte": 2,
+    "src/features/settings/HotkeysSection.svelte": 1
+  },
+  "inlineProperties": [
+    "--js-custom-",
+    "--js-skeleton-",
+    "--js-asset-icon"
+  ]
+}

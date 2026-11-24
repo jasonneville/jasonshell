@@ -30,12 +30,12 @@
     import.meta.url
   ).href;
 
-  let micModel: MicControlModel = INITIAL_MIC_CONTROL_MODEL;
+  let micModel = $state.raw<MicControlModel>(INITIAL_MIC_CONTROL_MODEL);
   let disposed = false;
   let pasteTargetCapture: Promise<number> | null = null;
   let pendingStopNonce: number | null = null;
-  $: micPresentation = MIC_CONTROL_PRESENTATION[micModel.state];
-  $: micLabel = speechControlLabel(micModel);
+  const micPresentation = $derived(MIC_CONTROL_PRESENTATION[micModel.state]);
+  const micLabel = $derived(speechControlLabel(micModel));
 
   onMount(() => {
     disposed = false;

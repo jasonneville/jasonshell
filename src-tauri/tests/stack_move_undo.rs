@@ -168,17 +168,31 @@ fn staged_delete_preserves_payload_and_manifest_and_undo_never_replaces() {
     let (result, items) = stage_deleted_items(&paths, &staging).unwrap();
     assert_eq!(result.deleted, 2, "{:?}", result.failures);
     assert!(result.failures.is_empty());
-    let batch = fs::read_dir(&staging).unwrap().next().unwrap().unwrap().path();
-    let payloads: Vec<_> = paths.iter().enumerate().map(|(index, path)| {
-        assert!(!path.exists());
-        let slot = batch.join(index.to_string());
-        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(slot.join("manifest.json")).unwrap()).unwrap();
-        assert_eq!(manifest["originalPath"].as_str(), path.to_str());
-        slot.join("payload").join(path.file_name().unwrap())
-    }).collect();
+    let batch = fs::read_dir(&staging)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let payloads: Vec<_> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            assert!(!path.exists());
+            let slot = batch.join(index.to_string());
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(slot.join("manifest.json")).unwrap()).unwrap();
+            assert_eq!(manifest["originalPath"].as_str(), path.to_str());
+            slot.join("payload").join(path.file_name().unwrap())
+        })
+        .collect();
     assert_eq!(fs::read(&payloads[0]).unwrap(), b"restore bytes");
     assert_eq!(fs::read(&payloads[1]).unwrap(), b"staged bytes");
-    let (denied, denied_items) = stage_deleted_items(&[fixture.0.clone(), staging.clone(), payloads[1].clone()], &staging).unwrap();
+    let (denied, denied_items) = stage_deleted_items(
+        &[fixture.0.clone(), staging.clone(), payloads[1].clone()],
+        &staging,
+    )
+    .unwrap();
     assert_eq!(denied.deleted, 0);
     assert_eq!(denied.failures.len(), 3);
     assert!(denied_items.is_empty());
@@ -186,7 +200,9 @@ fn staged_delete_preserves_payload_and_manifest_and_undo_never_replaces() {
     fs::write(&collided, b"occupant bytes").unwrap();
     let mut state = UndoState::default();
     let permit = state.reserve().unwrap();
-    let id = state.replace(&permit, Some(7), Some(("delete-id".into(), items))).unwrap();
+    let id = state
+        .replace(&permit, Some(7), Some(("delete-id".into(), items)))
+        .unwrap();
     drop(permit);
     let _permit = state.reserve().unwrap();
     let result = undo_moves(state.take(&id, 7).unwrap());
@@ -211,7 +227,12 @@ fn staged_delete_undo_refuses_replaced_ancestor_even_when_immediate_parent_match
     fs::write(&original, b"retained payload").unwrap();
     let (result, items) = stage_deleted_items(std::slice::from_ref(&original), &staging).unwrap();
     assert_eq!(result.deleted, 1, "{:?}", result.failures);
-    let batch = fs::read_dir(&staging).unwrap().next().unwrap().unwrap().path();
+    let batch = fs::read_dir(&staging)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
 
     let parked = fixture.0.join("Parked");
     fs::rename(&ancestor, &parked).unwrap();
@@ -222,5 +243,8 @@ fn staged_delete_undo_refuses_replaced_ancestor_even_when_immediate_parent_match
     assert_eq!(result.moved, 0);
     assert_eq!(result.failures.len(), 1);
     assert!(!original.exists());
-    assert_eq!(fs::read(batch.join("0/payload/File.txt")).unwrap(), b"retained payload");
+    assert_eq!(
+        fs::read(batch.join("0/payload/File.txt")).unwrap(),
+        b"retained payload"
+    );
 }

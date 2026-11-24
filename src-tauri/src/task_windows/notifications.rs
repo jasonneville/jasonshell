@@ -34,7 +34,9 @@ fn state() -> &'static Mutex<NotificationState> {
 }
 
 pub(super) fn start_notification_tracking() {
-    if STOPPED.load(std::sync::atomic::Ordering::Acquire) { return; }
+    if STOPPED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
     super::diagnostics::initialize_package_identity_diagnostics();
     super::diagnostics::note_listener_start();
     let _ = WORKERS.get_or_init(Default::default).spawn(|| {
@@ -60,7 +62,14 @@ pub(super) fn start_notification_tracking() {
         super::diagnostics::note_listener_status(super::ToastListenerStatus::Allowed);
 
         loop {
-            if STOPPED.load(std::sync::atomic::Ordering::Acquire) { return; }
+            if STOPPED.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            // No toast polling while the session is locked, disconnected or suspended.
+            if crate::shell_lifecycle::pollers::paused() {
+                thread::sleep(NOTIFICATION_POLL_INTERVAL);
+                continue;
+            }
             let Ok(notifications) = listener
                 .GetNotificationsAsync(NotificationKinds::Toast)
                 .and_then(|operation| operation.get())

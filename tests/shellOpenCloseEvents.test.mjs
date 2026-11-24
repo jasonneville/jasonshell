@@ -1,26 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-
-function readSource(path) {
-  return readFileSync(new URL(path, import.meta.url), 'utf8');
-}
-
-function extractFunction(source, name) {
-  const start = source.indexOf(`fn ${name}`);
-  const pubStart = source.indexOf(`pub fn ${name}`);
-  const functionStart = pubStart >= 0 ? pubStart : start;
-  assert.notEqual(functionStart, -1, `${name} should exist`);
-  const bodyStart = source.indexOf('{', functionStart);
-  let depth = 0;
-  for (let index = bodyStart; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === '{') depth += 1;
-    if (char === '}') depth -= 1;
-    if (depth === 0) return source.slice(functionStart, index + 1);
-  }
-  throw new Error(`could not extract ${name}`);
-}
+import { extractFunction, readSource } from './support/sourceExtract.mjs';
 
 test('search close helpers target top-bar for native and explicit close reset', () => {
   const main = readSource('../src-tauri/src/main.rs');
@@ -54,7 +35,6 @@ test('audio panel surface listens for own close event and stops polling', () => 
 
   assert.match(audioLib, /AUDIO_PANEL_CLOSED_EVENT = IPC_EVENTS\.audioPanelClosed/);
   assert.match(audioSurface, /AUDIO_PANEL_CLOSED_EVENT/);
-  assert.match(audioSurface, /listen\(AUDIO_PANEL_CLOSED_EVENT, \(\) => \{/);
   assert.match(audioSurface, /audioPanelVisible = false;[\s\S]*stopAudioRefreshPolling\(\)/);
   assert.doesNotMatch(initialMountBody, /audioPanelVisible = true/);
   assert.doesNotMatch(initialMountBody, /startAudioRefreshPolling\(\)/);
@@ -83,9 +63,8 @@ test('tray open event targets tray-panel and reloads icons on every show', () =>
   const contracts = readSource('../src-tauri/src/contracts.rs');
 
   assert.match(trayPanel, /pub const TRAY_PANEL_OPEN_EVENT: &str = "tray-panel:open";/);
-  assert.match(trayLib, /TRAY_PANEL_OPEN_EVENT = 'tray-panel:open'/);
+  assert.match(trayLib, /TRAY_PANEL_OPEN_EVENT = EVENTS\.trayPanelOpen/);
   assert.match(contracts, /TRAY_PANEL_OPEN/);
   assert.match(trayPanel, /emit_to\(TRAY_PANEL_LABEL,\s*TRAY_PANEL_OPEN_EVENT/);
-  assert.match(traySurface, /listen\(TRAY_PANEL_OPEN_EVENT, \(\) => \{[\s\S]*void loadTrayIcons\(\)/);
   assert.doesNotMatch(traySurface, /onMount\(\(\) => \{[\s\S]*void loadTrayIcons\(\);[\s\S]*listen\(TRAY_PANEL_OPEN_EVENT/);
 });

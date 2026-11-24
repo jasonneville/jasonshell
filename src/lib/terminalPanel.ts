@@ -1,7 +1,8 @@
-import { invoke } from '@tauri-apps/api/core';
+import { EVENTS } from '../ipc/events.js';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
-export const TERMINAL_PANEL_CLOSED_EVENT = 'terminal-panel:closed';
+export const TERMINAL_PANEL_CLOSED_EVENT = EVENTS.terminalPanelClosed;
 
 export type ShowTerminalPanelRequest = {
   anchorLeft: number;

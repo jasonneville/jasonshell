@@ -15,6 +15,8 @@ export function getCurrentWindow() {
   };
 }
 
+export const getCurrentWebviewWindow = getCurrentWindow;
+
 const root = 'C:\\fixture';
 const dest = `${root}\\Dest`;
 const paths = ['alpha.txt', 'beta.txt'].map(name => `${root}\\${name}`);

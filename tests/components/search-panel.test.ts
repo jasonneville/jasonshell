@@ -1,8 +1,12 @@
+import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SearchPanelSurface from '../../src/components/SearchPanelSurface.svelte';
 import { tauriMocks } from './setup';
 import type { SearchPanelPayload, SearchPanelResult } from '../../src/lib/searchPanel';
+
+// Search-panel relays leave through one ordered lane (serialInvoke): queued relays fire a few microtasks later.
+const flushRelay = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const popoverDescriptors = ['showPopover', 'hidePopover'].map(name => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const);
 beforeEach(() => {
@@ -45,11 +49,14 @@ it('emits increasing query sequences for rapid input and Escape hides with inter
   const input = view.getByRole('combobox', { name: 'Search Everything' }) as HTMLInputElement;
   await fireEvent.input(input, { target: { value: 'g' } });
   await fireEvent.input(input, { target: { value: 'git' } });
+  expect(input.value).toBe('git');
+  await flushRelay();
   const queries = tauri.emitTo.mock.calls.filter((args) => args[1] === 'search-panel:query').map((args) => args[2]);
   expect(queries).toEqual([{ query: 'g', inputSequence: 1 }, { query: 'git', inputSequence: 2 }]);
-  expect(input.value).toBe('git');
   await fireEvent.keyDown(input, { key: 'Escape' });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:key' && args[2] === 'Escape')).toBe(true);
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:interaction')).toBe(true);
   expect(tauri.invoke.mock.calls.some((args) => args[0] === 'hide_search_panel')).toBe(true);
   view.unmount();
@@ -117,13 +124,13 @@ async function mountScopedSearch(presentation: 'centered' | 'anchored' = 'center
   return { view, tauri, refresh: (changes: Partial<SearchPanelPayload> = {}) => deliver({ payload: { ...payload, ...changes } }) };
 }
 
-async function chooseScope(view: ReturnType<typeof render>, label: string) {
+async function chooseScope(view: RenderResult<any>, label: string) {
   const trigger = view.getByRole('combobox', { name: 'Search scope' });
   expect(trigger.tagName, 'rounded popup uses existing project button combobox').toBe('BUTTON');
   await fireEvent.click(trigger);
   await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('true'));
   const popup = document.getElementById(trigger.getAttribute('aria-controls')!)!;
-  await fireEvent.click(within(popup).getByRole('option', { name: label, exact: true }));
+  await fireEvent.click(within(popup).getByRole('option', { name: label, }));
   await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
 }
 
@@ -140,6 +147,7 @@ it.each([
   const rows = within(view.getByRole('listbox', { name: 'Search results' })).getAllByRole('option');
   expect(rows).toHaveLength(titles.length);
   for (const title of titles) expect(rows.some((row) => row.textContent?.includes(title))).toBe(true);
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.filter((args) => args[1] === 'search-panel:query')).toHaveLength(0);
   await chooseScope(view, 'All');
   expect(within(view.getByRole('listbox', { name: 'Search results' })).getAllByRole('option')).toHaveLength(scopedResults.length);
@@ -150,13 +158,18 @@ it('activates first scoped row when backend selection is hidden, preserving orig
   await chooseScope(view, 'Apps');
   const input = view.getByRole('combobox', { name: 'Search Everything' });
   await fireEvent.keyDown(input, { key: 'Enter' });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.find((args) => args[1] === 'search-panel:activate')?.[2]).toMatchObject({ id: 'duplicate', resultIndex: 1, recordKey: 'app:first' });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:key' && args[2] === 'Enter')).toBe(false);
   await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:pin-folder')).toBe(false);
   await fireEvent.keyDown(input, { key: 'ArrowDown' });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.filter((args) => args[1] === 'search-panel:select').at(-1)?.[2]).toMatchObject({ resultIndex: 8, recordKey: 'app:second' });
   await fireEvent.click(within(view.getByRole('listbox', { name: 'Search results' })).getAllByRole('option')[1]);
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.filter((args) => args[1] === 'search-panel:select').at(-1)?.[2]).toMatchObject({ resultIndex: 8, recordKey: 'app:second' });
 });
 
@@ -168,7 +181,9 @@ it('does not activate or pin hidden backend selection when scoped results are em
   const input = view.getByRole('combobox', { name: 'Search Everything' });
   await fireEvent.keyDown(input, { key: 'Enter' });
   await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => ['search-panel:activate', 'search-panel:pin-folder'].includes(args[1]))).toBe(false);
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some((args) => args[1] === 'search-panel:key' && args[2] === 'Enter')).toBe(false);
 });
 
@@ -184,6 +199,7 @@ it('preserves scope trigger focus and scope across payload refresh; clear still 
   expect(within(view.getByRole('listbox', { name: 'Search results' })).getAllByRole('option')).toHaveLength(2);
   await fireEvent.click(view.getByRole('button', { name: 'Clear search' }));
   await waitFor(() => expect(document.activeElement).toBe(view.getByRole('combobox', { name: 'Search Everything' })));
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.filter((args) => args[1] === 'search-panel:query').at(-1)?.[2]).toMatchObject({ query: '' });
 });
 
@@ -210,5 +226,6 @@ it('keeps the open project scope popup focused across refresh and Escape dismiss
   await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
   await waitFor(() => expect(document.activeElement).toBe(trigger));
   expect(tauri.invoke.mock.calls.some(args => args[0] === 'hide_search_panel')).toBe(false);
+  await flushRelay();
   expect(tauri.emitTo.mock.calls.some(args => args[1] === 'search-panel:key' && args[2] === 'Escape')).toBe(false);
 });

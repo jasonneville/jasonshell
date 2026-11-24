@@ -128,19 +128,32 @@ impl ProductionWatch {
         self.signal_stop();
         if let Some(worker) = self.worker.take() {
             if worker.join().is_err() {
-                eprintln!("folder watch worker panicked during cleanup");
+                tracing::error!("folder watch worker panicked during cleanup");
             }
         }
     }
     pub(super) fn stop_and_drain(&mut self) -> Result<(), String> {
-        unsafe { SetEvent(self.stop_event.raw()) }.map_err(|_| "Folder watch cancellation failed")?;
+        unsafe { SetEvent(self.stop_event.raw()) }
+            .map_err(|_| "Folder watch cancellation failed")?;
         let deadline = Instant::now() + Duration::from_secs(3);
-        while self.worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
-            if Instant::now() >= deadline { return Err("Folder watch still draining; native worker retained".into()); }
+        while self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            if Instant::now() >= deadline {
+                return Err("Folder watch still draining; native worker retained".into());
+            }
             thread::sleep(Duration::from_millis(10));
         }
-        if let Some(worker) = self.worker.take() { if worker.join().is_err() { self.worker_failed = true; } }
-        if self.worker_failed { return Err("Folder watch worker completion failed".into()); }
+        if let Some(worker) = self.worker.take() {
+            if worker.join().is_err() {
+                self.worker_failed = true;
+            }
+        }
+        if self.worker_failed {
+            return Err("Folder watch worker completion failed".into());
+        }
         Ok(())
     }
     #[cfg(test)]

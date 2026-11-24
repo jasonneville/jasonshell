@@ -63,7 +63,10 @@ fn trimmed(url: Option<String>) -> Option<String> {
 #[test]
 fn explicit_http_and_https_urls_are_accepted() {
     assert_eq!(
-        trimmed(normalize_open_url_query("https://github.com/rust-lang/rust")).as_deref(),
+        trimmed(normalize_open_url_query(
+            "https://github.com/rust-lang/rust"
+        ))
+        .as_deref(),
         Some("https://github.com/rust-lang/rust")
     );
     assert_eq!(
@@ -78,7 +81,10 @@ fn explicit_http_and_https_urls_are_accepted() {
 
 #[test]
 fn bare_domains_with_known_tld_or_www_get_https() {
-    assert_eq!(trimmed(normalize_open_url_query("github.com")).as_deref(), Some("https://github.com"));
+    assert_eq!(
+        trimmed(normalize_open_url_query("github.com")).as_deref(),
+        Some("https://github.com")
+    );
     assert_eq!(
         trimmed(normalize_open_url_query("example.org/path?q=1")).as_deref(),
         Some("https://example.org/path?q=1")
@@ -87,16 +93,41 @@ fn bare_domains_with_known_tld_or_www_get_https() {
         trimmed(normalize_open_url_query("www.rust-lang.org")).as_deref(),
         Some("https://www.rust-lang.org")
     );
-    assert_eq!(trimmed(normalize_open_url_query("docs.rs.dev")).as_deref(), Some("https://docs.rs.dev"));
-    assert!(normalize_open_url_query("www.example.md").is_some(), "www. prefix allows any TLD");
+    assert_eq!(
+        trimmed(normalize_open_url_query("docs.rs.dev")).as_deref(),
+        Some("https://docs.rs.dev")
+    );
+    assert!(
+        normalize_open_url_query("www.example.md").is_some(),
+        "www. prefix allows any TLD"
+    );
 }
 
 #[test]
 fn filenames_versions_and_ip_literals_are_not_treated_as_domains() {
     for query in [
-        "readme.md", "main.rs", "index.html", "script.py", "notes.txt", "setup.sh", "app.exe",
-        "Cargo.toml", "package.json", "v1.2.3", "1.2.3", "1.2.3.4", "node-v20", "c++", "42",
-        "localhost:3000", "hello world", "github", "a.b", ".com", "com.", "github..com",
+        "readme.md",
+        "main.rs",
+        "index.html",
+        "script.py",
+        "notes.txt",
+        "setup.sh",
+        "app.exe",
+        "Cargo.toml",
+        "package.json",
+        "v1.2.3",
+        "1.2.3",
+        "1.2.3.4",
+        "node-v20",
+        "c++",
+        "42",
+        "localhost:3000",
+        "hello world",
+        "github",
+        "a.b",
+        ".com",
+        "com.",
+        "github..com",
     ] {
         assert_eq!(normalize_open_url_query(query), None, "query {query:?}");
     }
@@ -151,7 +182,10 @@ fn credentials_whitespace_control_characters_and_malformed_hosts_are_rejected() 
 
 #[test]
 fn over_long_urls_are_rejected() {
-    let at_cap = format!("https://example.com/{}", "a".repeat(MAX_OPEN_URL_CHARS - 20));
+    let at_cap = format!(
+        "https://example.com/{}",
+        "a".repeat(MAX_OPEN_URL_CHARS - 20)
+    );
     assert!(at_cap.chars().count() <= MAX_OPEN_URL_CHARS);
     assert!(normalize_open_url_query(&at_cap).is_some());
     let over = format!("https://example.com/{}", "a".repeat(MAX_OPEN_URL_CHARS));
@@ -183,7 +217,10 @@ fn backend_revalidation_accepts_only_clean_http_and_https_urls() {
         "example.com",
         "https:example.com",
     ] {
-        assert!(validate_search_open_url(url).is_err(), "url {url:?} must be rejected");
+        assert!(
+            validate_search_open_url(url).is_err(),
+            "url {url:?} must be rejected"
+        );
     }
     let over = format!("https://example.com/{}", "a".repeat(MAX_OPEN_URL_CHARS));
     assert!(validate_search_open_url(&over).is_err());
@@ -192,8 +229,20 @@ fn backend_revalidation_accepts_only_clean_http_and_https_urls() {
 #[test]
 fn action_safety_matches_backend_revalidation_for_web_and_bookmark_actions() {
     for url in ["https://github.com/", "http://example.org/"] {
-        assert!(SearchResultAction::OpenWebUrl { url: url.to_string() }.is_safe(), "{url}");
-        assert!(SearchResultAction::OpenBookmark { url: url.to_string() }.is_safe(), "{url}");
+        assert!(
+            SearchResultAction::OpenWebUrl {
+                url: url.to_string()
+            }
+            .is_safe(),
+            "{url}"
+        );
+        assert!(
+            SearchResultAction::OpenBookmark {
+                url: url.to_string()
+            }
+            .is_safe(),
+            "{url}"
+        );
     }
     for url in [
         "https://user:pw@example.com/",
@@ -204,8 +253,20 @@ fn action_safety_matches_backend_revalidation_for_web_and_bookmark_actions() {
         "https://example.com/\n",
         "file:///C:/x",
     ] {
-        assert!(!SearchResultAction::OpenWebUrl { url: url.to_string() }.is_safe(), "{url}");
-        assert!(!SearchResultAction::OpenBookmark { url: url.to_string() }.is_safe(), "{url}");
+        assert!(
+            !SearchResultAction::OpenWebUrl {
+                url: url.to_string()
+            }
+            .is_safe(),
+            "{url}"
+        );
+        assert!(
+            !SearchResultAction::OpenBookmark {
+                url: url.to_string()
+            }
+            .is_safe(),
+            "{url}"
+        );
     }
 }
 
@@ -248,7 +309,13 @@ fn web_search_url_rejects_empty_oversized_and_control_character_queries() {
     assert_eq!(web_search_url(WebSearchEngine::Google, "a\nb"), None);
     assert_eq!(web_search_url(WebSearchEngine::Google, "a\u{0}b"), None);
     assert!(web_search_url(WebSearchEngine::Google, &"a".repeat(MAX_WEB_QUERY_CHARS)).is_some());
-    assert_eq!(web_search_url(WebSearchEngine::Google, &"a".repeat(MAX_WEB_QUERY_CHARS + 1)), None);
+    assert_eq!(
+        web_search_url(
+            WebSearchEngine::Google,
+            &"a".repeat(MAX_WEB_QUERY_CHARS + 1)
+        ),
+        None
+    );
 }
 
 #[test]
@@ -271,10 +338,18 @@ fn fallback_row_exists_for_any_non_empty_query_and_never_carries_the_raw_query_i
     assert_eq!(run.results.len(), 1, "{:#?}", run.results);
     let row = &run.results[0];
     assert_eq!(row.id, "web:search");
-    assert!(row.record_key.starts_with("web:search"), "{}", row.record_key);
+    assert!(
+        row.record_key.starts_with("web:search"),
+        "{}",
+        row.record_key
+    );
     assert_eq!(row.provider_id, SearchProviderId::Web);
     assert_eq!(row.kind, SearchResultKind::Web);
-    assert!(row.title.contains("Search the web for") && row.title.contains("hello world"), "{}", row.title);
+    assert!(
+        row.title.contains("Search the web for") && row.title.contains("hello world"),
+        "{}",
+        row.title
+    );
     assert_eq!(
         row.action,
         SearchResultAction::OpenWebUrl {
@@ -307,7 +382,12 @@ fn fallback_row_follows_the_configured_engine() {
 fn fallback_row_is_absent_for_blank_oversized_or_control_character_queries() {
     let oversized = "x".repeat(MAX_WEB_QUERY_CHARS + 1);
     for query in ["", "   ", "a\nb", oversized.as_str()] {
-        assert!(search_web(query, 10, WebSearchEngine::Google).results.is_empty(), "{query:?}");
+        assert!(
+            search_web(query, 10, WebSearchEngine::Google)
+                .results
+                .is_empty(),
+            "{query:?}"
+        );
     }
 }
 
@@ -330,9 +410,17 @@ fn url_like_query_yields_open_url_row_before_the_fallback_row() {
 
 #[test]
 fn dangerous_url_like_queries_only_ever_produce_the_search_fallback() {
-    for query in ["javascript:alert(1)", "file:///C:/Windows/notepad.exe", "https://u:p@example.com", "readme.md"] {
+    for query in [
+        "javascript:alert(1)",
+        "file:///C:/Windows/notepad.exe",
+        "https://u:p@example.com",
+        "readme.md",
+    ] {
         let run = search_web(query, 10, WebSearchEngine::Google);
-        assert!(run.results.iter().all(|row| row.id != "web:open-url"), "{query:?}");
+        assert!(
+            run.results.iter().all(|row| row.id != "web:open-url"),
+            "{query:?}"
+        );
         for row in &run.results {
             assert!(row.action.is_safe(), "{query:?}: {:?}", row.action);
             match &row.action {
@@ -345,7 +433,13 @@ fn dangerous_url_like_queries_only_ever_produce_the_search_fallback() {
     }
 }
 
-fn row(id: &str, provider_id: SearchProviderId, kind: SearchResultKind, title: &str, action: SearchResultAction) -> SearchResult {
+fn row(
+    id: &str,
+    provider_id: SearchProviderId,
+    kind: SearchResultKind,
+    title: &str,
+    action: SearchResultAction,
+) -> SearchResult {
     SearchResult {
         id: id.to_string(),
         provider_id,
@@ -362,7 +456,7 @@ fn row(id: &str, provider_id: SearchProviderId, kind: SearchResultKind, title: &
         record_key: id.to_string(),
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: None,
+        icon_url: None,
     }
 }
 
@@ -372,7 +466,9 @@ fn app_row(index: usize, title: &str) -> SearchResult {
         SearchProviderId::Apps,
         SearchResultKind::App,
         title,
-        SearchResultAction::OpenApp { path: format!(r"C:\Apps\{title}.lnk") },
+        SearchResultAction::OpenApp {
+            path: format!(r"C:\Apps\{title}.lnk"),
+        },
     )
 }
 
@@ -382,7 +478,9 @@ fn file_row(title: &str) -> SearchResult {
         SearchProviderId::Everything,
         SearchResultKind::File,
         title,
-        SearchResultAction::OpenFile { path: format!(r"C:\data\{title}") },
+        SearchResultAction::OpenFile {
+            path: format!(r"C:\data\{title}"),
+        },
     );
     file.path = Some(format!(r"C:\data\{title}"));
     file
@@ -395,13 +493,21 @@ fn fallback_row_never_outranks_any_other_result_even_exact_weak_matches() {
     rows.extend(fallback);
     rows.push(app_row(1, "Foo"));
     let ranked = rank_visible_results("foo", rows, 10);
-    assert_eq!(ranked.last().map(|r| r.id.as_str()), Some("web:search"), "{ranked:#?}");
+    assert_eq!(
+        ranked.last().map(|r| r.id.as_str()),
+        Some("web:search"),
+        "{ranked:#?}"
+    );
     assert!(ranked.len() >= 3, "{ranked:#?}");
 }
 
 #[test]
 fn fallback_row_is_kept_in_last_slot_when_the_limit_truncates_other_results() {
-    let mut rows = vec![app_row(1, "Foo One"), app_row(2, "Foo Two"), app_row(3, "Foo Three")];
+    let mut rows = vec![
+        app_row(1, "Foo One"),
+        app_row(2, "Foo Two"),
+        app_row(3, "Foo Three"),
+    ];
     rows.extend(search_web("foo", 10, WebSearchEngine::Google).results);
     let ranked = rank_visible_results("foo", rows, 2);
     assert_eq!(ranked.len(), 2, "{ranked:#?}");
@@ -411,14 +517,22 @@ fn fallback_row_is_kept_in_last_slot_when_the_limit_truncates_other_results() {
 
 #[test]
 fn fallback_row_is_the_only_result_when_nothing_else_matches() {
-    let ranked = rank_visible_results("zzqx", search_web("zzqx", 10, WebSearchEngine::Google).results, 10);
+    let ranked = rank_visible_results(
+        "zzqx",
+        search_web("zzqx", 10, WebSearchEngine::Google).results,
+        10,
+    );
     assert_eq!(ranked.len(), 1);
     assert_eq!(ranked[0].id, "web:search");
 }
 
 #[test]
 fn open_url_row_ranks_above_the_fallback_row_and_survives_the_text_matcher() {
-    let ranked = rank_visible_results("github.com", search_web("github.com", 10, WebSearchEngine::Google).results, 10);
+    let ranked = rank_visible_results(
+        "github.com",
+        search_web("github.com", 10, WebSearchEngine::Google).results,
+        10,
+    );
     let ids = ranked.iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
     assert_eq!(ids, vec!["web:open-url", "web:search"]);
 }
@@ -426,7 +540,10 @@ fn open_url_row_ranks_above_the_fallback_row_and_survives_the_text_matcher() {
 #[test]
 fn engine_appends_the_web_fallback_last_and_honours_the_configured_engine() {
     use crate::search::SearchProviderInputs;
-    let inputs = SearchProviderInputs { web_engine: WebSearchEngine::DuckDuckGo, ..Default::default() };
+    let inputs = SearchProviderInputs {
+        web_engine: WebSearchEngine::DuckDuckGo,
+        ..Default::default()
+    };
     let response = crate::search::run_search_engine_with_inputs(
         SearchQueryRequest::new("display settings", 7_101),
         &inputs,
@@ -458,21 +575,34 @@ fn engine_appends_the_web_fallback_last_and_honours_the_configured_engine() {
     assert!(response.results.len() >= 2, "{:#?}", response.results);
     let last = response.results.last().unwrap();
     assert_eq!(last.id, "web:search");
-    assert_ne!(response.results[0].id, "web:search", "fallback must not be first when others exist");
+    assert_ne!(
+        response.results[0].id, "web:search",
+        "fallback must not be first when others exist"
+    );
     match &last.action {
-        SearchResultAction::OpenWebUrl { url } => assert!(url.starts_with("https://duckduckgo.com/?q="), "{url}"),
+        SearchResultAction::OpenWebUrl { url } => {
+            assert!(url.starts_with("https://duckduckgo.com/?q="), "{url}")
+        }
         other => panic!("unexpected {other:?}"),
     }
-    assert!(response.provider_timings.iter().any(|t| t.provider_id == SearchProviderId::Web));
+    assert!(response
+        .provider_timings
+        .iter()
+        .any(|t| t.provider_id == SearchProviderId::Web));
 }
 
 #[test]
 fn web_engine_setting_defaults_to_google_and_omitted_field_migrates() {
-    assert_eq!(SearchSettings::default().web_engine, WebSearchEngine::Google);
-    let migrated: SearchSettings = serde_json::from_value(serde_json::json!({ "resultLimit": 10 })).expect("legacy search settings");
+    assert_eq!(
+        SearchSettings::default().web_engine,
+        WebSearchEngine::Google
+    );
+    let migrated: SearchSettings = serde_json::from_value(serde_json::json!({ "resultLimit": 10 }))
+        .expect("legacy search settings");
     assert_eq!(migrated.web_engine, WebSearchEngine::Google);
     assert_eq!(migrated.result_limit, 10);
-    let empty: SearchSettings = serde_json::from_value(serde_json::json!({})).expect("empty search settings");
+    let empty: SearchSettings =
+        serde_json::from_value(serde_json::json!({})).expect("empty search settings");
     assert_eq!(empty.web_engine, WebSearchEngine::Google);
 }
 
@@ -484,13 +614,15 @@ fn web_engine_setting_round_trips_exactly_the_four_allowlisted_names() {
         ("bing", WebSearchEngine::Bing),
         ("brave", WebSearchEngine::Brave),
     ] {
-        let parsed: SearchSettings = serde_json::from_value(serde_json::json!({ "webEngine": name })).expect(name);
+        let parsed: SearchSettings =
+            serde_json::from_value(serde_json::json!({ "webEngine": name })).expect(name);
         assert_eq!(parsed.web_engine, engine);
         let json = serde_json::to_value(&parsed).expect("serialize");
         assert_eq!(json["webEngine"], name);
     }
     for invalid in ["yahoo", "Google", "", "https://evil.example/?q=", "ecosia"] {
-        let result = serde_json::from_value::<SearchSettings>(serde_json::json!({ "webEngine": invalid }));
+        let result =
+            serde_json::from_value::<SearchSettings>(serde_json::json!({ "webEngine": invalid }));
         assert!(result.is_err(), "{invalid:?} must not deserialize");
     }
 }
@@ -509,35 +641,64 @@ fn every_action_variant_serializes_to_the_shared_fixture_shape() {
             serde_json::from_value(wire.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(parsed.is_safe(), "{name} must be safe");
         let serialized = serde_json::to_value(&parsed).expect("serialize");
-        assert_eq!(&serialized, wire, "{name}: serialized action differs from fixture");
+        assert_eq!(
+            &serialized, wire,
+            "{name}: serialized action differs from fixture"
+        );
         kinds.insert(wire["kind"].as_str().unwrap().to_string());
     }
     let expected = [
-        "openApp", "focusWindow", "openFile", "openFolder", "runCommand", "openSetting",
-        "runControlPanel", "copyText", "openWebUrl", "openBookmark",
+        "openApp",
+        "focusWindow",
+        "openFile",
+        "openFolder",
+        "runCommand",
+        "openSetting",
+        "runControlPanel",
+        "copyText",
+        "openWebUrl",
+        "openBookmark",
     ];
     assert_eq!(kinds, expected.iter().map(|s| s.to_string()).collect());
 }
 
 #[test]
 fn control_panel_action_without_args_omits_the_args_key() {
-    let action = SearchResultAction::RunControlPanel { executable: "control.exe".to_string(), args: None };
+    let action = SearchResultAction::RunControlPanel {
+        executable: "control.exe".to_string(),
+        args: None,
+    };
     let json = serde_json::to_value(&action).unwrap();
-    assert!(json.get("args").is_none(), "args must be omitted when None: {json}");
+    assert!(
+        json.get("args").is_none(),
+        "args must be omitted when None: {json}"
+    );
     let with_args = SearchResultAction::RunControlPanel {
         executable: "control.exe".to_string(),
         args: Some(vec!["Microsoft.Display".to_string()]),
     };
-    assert_eq!(serde_json::to_value(&with_args).unwrap()["args"][0], "Microsoft.Display");
+    assert_eq!(
+        serde_json::to_value(&with_args).unwrap()["args"][0],
+        "Microsoft.Display"
+    );
 }
 
 #[test]
 fn action_fields_are_camel_case_on_the_wire() {
-    let focus = serde_json::to_value(SearchResultAction::FocusWindow { window_id: "1".into() }).unwrap();
+    let focus = serde_json::to_value(SearchResultAction::FocusWindow {
+        window_id: "1".into(),
+    })
+    .unwrap();
     assert_eq!(focus["windowId"], "1");
-    let run = serde_json::to_value(SearchResultAction::RunCommand { command_id: "quick:a".into() }).unwrap();
+    let run = serde_json::to_value(SearchResultAction::RunCommand {
+        command_id: "quick:a".into(),
+    })
+    .unwrap();
     assert_eq!(run["commandId"], "quick:a");
     for json in [focus, run] {
-        assert!(json.as_object().unwrap().keys().all(|k| !k.contains('_')), "{json}");
+        assert!(
+            json.as_object().unwrap().keys().all(|k| !k.contains('_')),
+            "{json}"
+        );
     }
 }

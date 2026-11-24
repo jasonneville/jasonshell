@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
-import { IPC_COMMANDS } from '../ipc/commands';
-import { broadcastShellSettings, type ShellSettings, type StandardHotkeyAction, type StandardHotkeySettings } from './settings';
+import { invoke } from '../ipc/invoke.js';
+import { IPC_COMMANDS } from '../ipc/commands.js';
+import { type ShellSettings, type StandardHotkeyAction, type StandardHotkeySettings } from './settings';
 
 export const HOTKEY_ACTION_NAMES: Record<StandardHotkeyAction, string> = {
   search: 'Search', terminal: 'Terminal', stackBrowser: 'Stack Browser',
@@ -49,13 +49,8 @@ export function getStandardHotkeyStatus(): Promise<StandardHotkeyStatus> {
   return invoke(IPC_COMMANDS.getStandardHotkeyStatus);
 }
 export async function saveStandardHotkeys(hotkeys: StandardHotkeySettings, revision: number) {
-  const result = await invoke<SaveStandardHotkeysResponse>(IPC_COMMANDS.saveStandardHotkeys, { request: { hotkeys, revision } });
-  try {
-    broadcastShellSettings(result.settings);
-  } catch {
-    // Renderer synchronization cannot turn an already committed Save into failure.
-  }
-  return result;
+  // Rust announces the committed settings (`settings:changed`); nothing to broadcast here.
+  return invoke<SaveStandardHotkeysResponse>(IPC_COMMANDS.saveStandardHotkeys, { request: { hotkeys, revision } });
 }
 export function beginStandardHotkeyCapture(revision: number): Promise<HotkeyCaptureLease> {
   return invoke(IPC_COMMANDS.beginStandardHotkeyCapture, { request: { revision } });

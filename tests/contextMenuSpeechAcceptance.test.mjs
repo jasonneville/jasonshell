@@ -1,32 +1,28 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { ruleDeclarations } from './support/designTokens.mjs';
+import { markupNodes } from './support/svelteControls.mjs';
 
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const menuPath = 'src/components/ContextMenu.svelte';
 
-test('shared app-owned menu provides rounded glass motion, icons, and disabled/destructive items', () => {
+test('shared app-owned menu delegates to the kit menu item, which owns icons, disabled and destructive rows', () => {
   assert.ok(existsSync(new URL(`../${menuPath}`, import.meta.url)), 'shared ContextMenu component required');
-  const menu = source(menuPath);
-  assert.match(menu, /MaterialSymbolIcon/);
-  assert.match(menu, /(?:icon|placeholder)/i);
-  assert.match(menu, /disabled/);
-  assert.match(menu, /destructive/);
-  assert.match(menu, /separator/i);
-  assert.match(menu, /150\s*ms|duration\s*:\s*150/);
-  assert.match(menu, /(?:scale|transform)/);
-  assert.match(menu, /(?:opacity|fade)/);
-  assert.match(menu, /(?:backdrop-filter|backdropFilter)/);
-  assert.match(menu, /border-radius|rounded/);
+  const [item] = markupNodes('src/components/ContextMenuItem.svelte');
+  assert.equal(item.name, 'MenuItem');
+  for (const prop of ['icon', 'disabled', 'destructive', 'aria-label', 'onclick']) assert.ok(prop in item.attrs, prop);
+  const menu = ruleDeclarations('src/ui/menu.css', '.js-menu');
+  assert.equal(menu['border-radius'], '8px');
+  assert.match(menu.animation, /^js-menu-in /);
 });
 
 test('app-controlled Stack, terminal, command, and Git menus share menu presentation', () => {
   for (const path of [
     'src/components/StackPopupSurface.svelte',
     'src/components/TerminalPanelSurface.svelte',
-    'src/components/StackTerminalPane.svelte',
     'src/components/CommandPanelSurface.svelte',
-    'src/components/StackGitPanel.svelte'
+    'src/features/git/GitIgnoreFlow.svelte'
   ]) {
     assert.ok(/ContextMenu/.test(source(path)), `${path} should consume the shared menu`);
   }
@@ -55,7 +51,7 @@ test('speech capture retains original typing target and verifies focus before in
 
 test('speech history copy remains clipboard-only, never paste or injected keystrokes', () => {
   const runtime = source('src-tauri/src/speech_runtime.rs');
-  const history = runtime.match(/pub\(crate\) fn copy_speech_history_transcript\([\s\S]*?\n\}/)?.[0];
+  const history = runtime.match(/pub\(crate\) async fn copy_speech_history_transcript\([\s\S]*?\n\}/)?.[0];
   assert.ok(history, 'history copy command present');
   assert.match(history, /write_unicode_text\(transcript\)/);
   assert.doesNotMatch(history, /paste|send_input|SendInput/i);

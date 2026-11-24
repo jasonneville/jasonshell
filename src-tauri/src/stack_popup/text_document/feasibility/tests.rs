@@ -542,6 +542,8 @@ fn t02_01_authoritative_identity_rejection_and_races() {
         matches!(source::ProtectedSource::open_authorized_path(&path, None), Err(error) if error.code == ProtocolErrorCode::Readonly)
     );
     let mut permissions = fs::metadata(&path).expect("metadata").permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    // Windows-only test: clears the readonly attribute
     permissions.set_readonly(false);
     fs::set_permissions(&path, permissions).expect("restore synthetic permissions");
     for rejected in [

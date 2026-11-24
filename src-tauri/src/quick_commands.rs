@@ -1,4 +1,5 @@
 use crate::contracts::surfaces;
+use crate::ipc::IpcError;
 #[cfg(all(test, windows))]
 #[path = "../tests/fixtures/graceful_exit_quick_probe.rs"]
 pub(crate) mod shutdown_test_probe;
@@ -6,7 +7,7 @@ use crate::settings::{
     self, validate_quick_command_args, validate_quick_command_commands,
     validate_quick_command_entry, QuickCommandEntry, QuickCommandMode, QuickCommandTranscriptEntry,
 };
-use crate::stack_popup::{authorize_stack_command, CallerAuthError, StackCommandAuth};
+use crate::stack_popup::{authorize_stack_command, StackCommandAuth};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -30,6 +31,8 @@ const QUICK_COMMAND_ARTIFACT_OPEN_AUTH: StackCommandAuth = StackCommandAuth::All
     callers: &[crate::shell_windows::COMMAND_PANEL_LABEL],
 };
 
+#[cfg(all(windows, test))]
+use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 use windows::core::PCWSTR;
 #[cfg(windows)]
@@ -38,22 +41,19 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
 };
+#[cfg(all(windows, test))]
+use windows::Win32::System::JobObjects::AssignProcessToJobObject;
 #[cfg(windows)]
 use windows::Win32::System::JobObjects::{
-    CreateJobObjectW, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject, QueryInformationJobObject, JobObjectBasicAccountingInformation,
+    CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 #[cfg(all(windows, test))]
-use std::os::windows::process::CommandExt;
-#[cfg(all(windows, test))]
-use windows::Win32::System::JobObjects::AssignProcessToJobObject;
-#[cfg(all(windows, test))]
 use windows::Win32::System::Threading::{
-    OpenProcess, OpenThread, ResumeThread, CREATE_SUSPENDED,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-    THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
+    OpenProcess, OpenThread, ResumeThread, CREATE_SUSPENDED, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
 };
 #[cfg(all(windows, test))]
 use windows::Win32::System::Threading::{TerminateProcess, PROCESS_SET_QUOTA};
@@ -135,13 +135,24 @@ struct OwnedQuickRun {
     creating: AtomicBool,
 }
 #[cfg(windows)]
-fn owned_runs() -> &'static Mutex<HashMap<String, Arc<OwnedQuickRun>>> { OWNED_RUNS.get_or_init(|| Mutex::new(HashMap::new())) }
+fn owned_runs() -> &'static Mutex<HashMap<String, Arc<OwnedQuickRun>>> {
+    OWNED_RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 #[cfg(windows)]
-fn job_accounting(job: &QuickCommandJobHandle) -> Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, String> {
+fn job_accounting(
+    job: &QuickCommandJobHandle,
+) -> Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, String> {
     let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-    unsafe { QueryInformationJobObject(Some(job.0), JobObjectBasicAccountingInformation,
-        (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(), std::mem::size_of_val(&info) as u32, None) }
-        .map_err(|_| "Owned command job completion is unavailable")?;
+    unsafe {
+        QueryInformationJobObject(
+            Some(job.0),
+            JobObjectBasicAccountingInformation,
+            (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of_val(&info) as u32,
+            None,
+        )
+    }
+    .map_err(|_| "Owned command job completion is unavailable")?;
     Ok(info)
 }
 #[cfg(windows)]
@@ -150,16 +161,35 @@ fn job_active_processes(job: &QuickCommandJobHandle) -> Result<u32, String> {
 }
 #[cfg(windows)]
 fn reap_owned_run(id: &str, owned: &Arc<OwnedQuickRun>) -> Result<bool, String> {
-    if !owned.worker_ready.load(Ordering::Acquire) { return Ok(false); }
-    if job_active_processes(&owned.job)? != 0 || job_active_processes(&owned.holder_job)? != 0 { return Ok(false); }
-    let mut worker = owned.worker.lock().map_err(|_| "Owned command worker unavailable")?;
-    if worker.as_ref().is_some_and(|worker| !worker.is_finished()) { return Ok(false); }
-    if let Some(worker) = worker.take() {
-        if !matches!(worker.join(), Ok(Ok(()))) { owned.worker_failed.store(true, Ordering::Release); }
+    if !owned.worker_ready.load(Ordering::Acquire) {
+        return Ok(false);
     }
-    if owned.worker_failed.load(Ordering::Acquire) { return Err("Owned command worker completion failed; ownership retained".into()); }
-    owned_runs().lock().map_err(|_| "Owned command registry unavailable")?.remove(id);
-    runs().lock().map_err(|_| "Command history unavailable")?.remove(id);
+    if job_active_processes(&owned.job)? != 0 || job_active_processes(&owned.holder_job)? != 0 {
+        return Ok(false);
+    }
+    let mut worker = owned
+        .worker
+        .lock()
+        .map_err(|_| "Owned command worker unavailable")?;
+    if worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
+        return Ok(false);
+    }
+    if let Some(worker) = worker.take() {
+        if !matches!(worker.join(), Ok(Ok(()))) {
+            owned.worker_failed.store(true, Ordering::Release);
+        }
+    }
+    if owned.worker_failed.load(Ordering::Acquire) {
+        return Err("Owned command worker completion failed; ownership retained".into());
+    }
+    owned_runs()
+        .lock()
+        .map_err(|_| "Owned command registry unavailable")?
+        .remove(id);
+    runs()
+        .lock()
+        .map_err(|_| "Command history unavailable")?
+        .remove(id);
     Ok(true)
 }
 
@@ -172,37 +202,47 @@ fn reap_owned_run(id: &str, owned: &Arc<OwnedQuickRun>) -> Result<bool, String> 
 /// `Err` means unverified, not that termination was skipped or failed.
 #[cfg(windows)]
 pub(crate) fn drain_owned_quick_commands(deadline: Instant) -> Result<(), String> {
-    let owned = owned_runs().lock().unwrap_or_else(|poison| poison.into_inner())
-        .values().cloned().collect::<Vec<_>>();
+    let owned = owned_runs()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
     // Job accounting can reach zero before the kernel signals a terminating
     // process. Keep observation handles from before termination as well.
     let mut observed = Vec::new();
     let mut complete_snapshot = true;
-    let mut owned = owned.into_iter().map(|run| {
-        // A pending CreateProcessW can add a suspended root without entering
-        // the resume gate. Do not certify this run's snapshot in that case.
-        complete_snapshot &= !run.creating.load(Ordering::Acquire);
-        let totals = [&*run.job, &run.holder_job].map(|job| {
-            if Instant::now() < deadline {
-                if let Ok(sample) = job_accounting(job) {
-                    if let Ok(handles) = windows_launch::observe_job_members(job.0) {
-                        let count = handles.iter().filter(|handle| !windows_launch::has_exited(handle)).count();
-                        complete_snapshot &= sample.TotalProcesses != u32::MAX
-                            && count == sample.ActiveProcesses as usize
-                            && job_accounting(job).is_ok_and(|current| {
-                                current.ActiveProcesses == sample.ActiveProcesses
-                                    && current.TotalProcesses == sample.TotalProcesses
-                            });
-                        observed.extend(handles);
-                        return Some(sample.TotalProcesses);
+    let mut owned = owned
+        .into_iter()
+        .map(|run| {
+            // A pending CreateProcessW can add a suspended root without entering
+            // the resume gate. Do not certify this run's snapshot in that case.
+            complete_snapshot &= !run.creating.load(Ordering::Acquire);
+            let totals = [&*run.job, &run.holder_job].map(|job| {
+                if Instant::now() < deadline {
+                    if let Ok(sample) = job_accounting(job) {
+                        if let Ok(handles) = windows_launch::observe_job_members(job.0) {
+                            let count = handles
+                                .iter()
+                                .filter(|handle| !windows_launch::has_exited(handle))
+                                .count();
+                            complete_snapshot &= sample.TotalProcesses != u32::MAX
+                                && count == sample.ActiveProcesses as usize
+                                && job_accounting(job).is_ok_and(|current| {
+                                    current.ActiveProcesses == sample.ActiveProcesses
+                                        && current.TotalProcesses == sample.TotalProcesses
+                                });
+                            observed.extend(handles);
+                            return Some(sample.TotalProcesses);
+                        }
                     }
                 }
-            }
-            complete_snapshot = false;
-            None
-        });
-        (run, totals)
-    }).collect::<Vec<_>>();
+                complete_snapshot = false;
+                None
+            });
+            (run, totals)
+        })
+        .collect::<Vec<_>>();
     #[cfg(test)]
     if let Some(callback) = BEFORE_EXIT_JOB_TERMINATION.with(std::cell::RefCell::take) {
         callback();
@@ -218,11 +258,14 @@ pub(crate) fn drain_owned_quick_commands(deadline: Instant) -> Result<(), String
             // interpret zero as final until its creation attempt has retired.
             let creating = run.creating.load(Ordering::Acquire);
             match (job_accounting(&run.job), job_accounting(&run.holder_job)) {
-                (Ok(root), Ok(holder)) if root.ActiveProcesses == 0 && holder.ActiveProcesses == 0 => {
+                (Ok(root), Ok(holder))
+                    if root.ActiveProcesses == 0 && holder.ActiveProcesses == 0 =>
+                {
                     // TotalProcesses includes exited processes. A fork after
                     // the snapshot means the new member was not proven dead,
                     // even if Windows already removed it from active counts.
-                    complete_snapshot &= *totals == [Some(root.TotalProcesses), Some(holder.TotalProcesses)];
+                    complete_snapshot &=
+                        *totals == [Some(root.TotalProcesses), Some(holder.TotalProcesses)];
                     creating
                 }
                 _ => {
@@ -233,28 +276,34 @@ pub(crate) fn drain_owned_quick_commands(deadline: Instant) -> Result<(), String
             }
         });
         if owned.is_empty() && observed.iter().all(windows_launch::has_exited) {
-            return if complete_snapshot { Ok(()) } else { Err("Owned command job termination could not be verified".into()) };
+            return if complete_snapshot {
+                Ok(())
+            } else {
+                Err("Owned command job termination could not be verified".into())
+            };
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() { return Err("Owned command job termination could not be verified".into()); }
+        if remaining.is_zero() {
+            return Err("Owned command job termination could not be verified".into());
+        }
         std::thread::sleep(remaining.min(Duration::from_millis(10)));
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RunQuickCommandRequest {
     pub id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCommandSpawnResult {
     pub run_id: String,
     pub process_id: u32,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StopQuickCommandRequest {
     pub id: String,
@@ -262,7 +311,7 @@ pub struct StopQuickCommandRequest {
     pub run_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SendQuickCommandInputRequest {
     pub id: String,
@@ -389,14 +438,34 @@ struct QuickCommandRunUpdatedPayload {
     pending: bool,
 }
 
+/// Interactive input is one FIFO stream per run (a pending input request id is
+/// single-use). The lane is keyed by run id, so a child whose stdin pipe is full
+/// only delays its own run, never another run's input. The stdin write can block,
+/// so it never runs on the IPC thread.
+static QUICK_COMMAND_INPUT_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
+
 #[tauri::command]
-pub fn run_quick_command(
+#[specta::specta]
+pub async fn run_quick_command(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: RunQuickCommandRequest,
+) -> Result<QuickCommandSpawnResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "run_quick_command")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (crate::ipc::blocking::run_blocking("run_quick_command", move || {
+        let _admission = admission;
+        run_quick_command_blocking(app_handle, request)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn run_quick_command_blocking(
+    app_handle: AppHandle,
+    request: RunQuickCommandRequest,
 ) -> Result<QuickCommandSpawnResult, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers { command: crate::contracts::commands::RUN_QUICK_COMMAND, callers: &[crate::shell_windows::COMMAND_PANEL_LABEL] }).map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     if request.id.trim().is_empty() {
         return Err("quick command id must not be empty".into());
     }
@@ -419,7 +488,14 @@ pub fn run_quick_command(
                     std::mem::take(&mut settings.quick_commands.history),
                     history,
                 );
-            }).is_ok_and(|settings| settings.quick_commands.history.iter().any(|run| run.run_id == saved_id))
+            })
+            .is_ok_and(|settings| {
+                settings
+                    .quick_commands
+                    .history
+                    .iter()
+                    .any(|run| run.run_id == saved_id)
+            })
         },
     )?;
     emit_run_snapshot(
@@ -444,13 +520,28 @@ pub fn run_quick_command(
 }
 
 #[tauri::command]
-pub fn send_quick_command_input(
+#[specta::specta]
+pub async fn send_quick_command_input(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: SendQuickCommandInputRequest,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "send_quick_command_input")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    let lane_key = request.run_id.clone();
+    (QUICK_COMMAND_INPUT_LANE
+        .run(&lane_key, "send_quick_command_input", move || {
+            let _admission = admission;
+            send_quick_command_input_blocking(app_handle, request)
+        })
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn send_quick_command_input_blocking(
+    app_handle: AppHandle,
+    request: SendQuickCommandInputRequest,
 ) -> Result<(), String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers { command: crate::contracts::commands::SEND_QUICK_COMMAND_INPUT, callers: &[crate::shell_windows::COMMAND_PANEL_LABEL] }).map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let mut runs_guard = runs()
         .lock()
         .map_err(|_| "quick command runtime state is poisoned".to_string())?;
@@ -538,34 +629,37 @@ pub fn send_quick_command_input(
 }
 
 #[tauri::command]
-pub fn open_quick_command_url(
-    window: WebviewWindow,
-    url: String,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_QUICK_COMMAND_URL,
-            callers: &[crate::shell_windows::COMMAND_PANEL_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn open_quick_command_url(window: WebviewWindow, url: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_quick_command_url")?;
+    (crate::ipc::blocking::run_blocking("open_quick_command_url", move || {
+        open_quick_command_url_blocking(url)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn open_quick_command_url_blocking(url: String) -> Result<(), String> {
     open_quick_command_url_native(&validate_quick_command_url(&url)?)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn open_quick_command_artifact_location(
     window: WebviewWindow,
     id: String,
-) -> Result<(), String> {
-
-    authorize_stack_command(&window, QUICK_COMMAND_ARTIFACT_OPEN_AUTH)
-        .map_err(CallerAuthError::into_string)?;
-    let settings = settings::load_shell_settings_for_app(window.app_handle())?;
-    let artifact_location = resolve_quick_command_artifact_location(&settings, &id)?;
-    tauri::async_runtime::spawn_blocking(move || open_artifact_location_native(&artifact_location))
-        .await
-        .map_err(|error| format!("Failed to open quick command artifact location: {error}"))?
+) -> Result<(), IpcError> {
+    authorize_stack_command(&window, QUICK_COMMAND_ARTIFACT_OPEN_AUTH)?;
+    let app = window.app_handle().clone();
+    // Settings load (stat/read) and the folder probe both block: off the runtime.
+    (tauri::async_runtime::spawn_blocking(move || {
+        let settings = settings::load_shell_settings_for_app(&app)?;
+        let artifact_location = resolve_quick_command_artifact_location(&settings, &id)?;
+        open_artifact_location_native(&artifact_location)
+    })
+    .await
+    .map_err(|error| format!("Failed to open quick command artifact location: {error}"))?)
+    .map_err(IpcError::from)
 }
 
 fn resolve_quick_command_artifact_location(
@@ -623,6 +717,15 @@ fn validate_quick_command_url(url: &str) -> Result<String, String> {
 
 #[cfg(target_os = "windows")]
 fn open_quick_command_url_native(url: &str) -> Result<(), String> {
+    let url = url.to_owned();
+    // ShellExecute may show a prompt: it gets its own bounded interactive STA thread.
+    crate::ipc::workers::run_interactive_blocking("open_quick_command_url", move || {
+        open_quick_command_url_on_sta(&url)
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn open_quick_command_url_on_sta(url: &str) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
@@ -660,15 +763,16 @@ fn open_quick_command_url_native(_url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stop_quick_command(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: StopQuickCommandRequest,
-) -> Result<(), String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers { command: crate::contracts::commands::STOP_QUICK_COMMAND, callers: &[crate::shell_windows::COMMAND_PANEL_LABEL] }).map_err(CallerAuthError::into_string)?;
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "stop_quick_command")?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let app_handle = app_handle.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let _admission = admission;
         stop_running_quick_command(
             &app_handle,
@@ -678,20 +782,40 @@ pub async fn stop_quick_command(
         )
     })
     .await
-    .map_err(|e| format!("failed to stop quick command: {e}"))?
+    .map_err(|e| format!("failed to stop quick command: {e}"))?)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn list_quick_command_history(
+#[specta::specta]
+pub async fn list_quick_command_history(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: Option<RunQuickCommandRequest>,
+) -> Result<Vec<settings::QuickCommandRunHistoryEntry>, IpcError> {
+    crate::ipc::policy::authorize(&window, "list_quick_command_history")?;
+    (crate::ipc::blocking::run_blocking("list_quick_command_history", move || {
+        list_quick_command_history_blocking(app_handle, request)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn list_quick_command_history_blocking(
+    app_handle: AppHandle,
+    request: Option<RunQuickCommandRequest>,
 ) -> Result<Vec<settings::QuickCommandRunHistoryEntry>, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers { command: crate::contracts::commands::LIST_QUICK_COMMAND_HISTORY, callers: &[crate::shell_windows::COMMAND_PANEL_LABEL] }).map_err(CallerAuthError::into_string)?;
     #[cfg(windows)]
     {
-        let finished = owned_runs().lock().map_err(|_| "Owned command registry unavailable")?.iter().map(|(id, run)| (id.clone(), run.clone())).collect::<Vec<_>>();
-        for (id, run) in finished { let _ = reap_owned_run(&id, &run); }
+        let finished = owned_runs()
+            .lock()
+            .map_err(|_| "Owned command registry unavailable")?
+            .iter()
+            .map(|(id, run)| (id.clone(), run.clone()))
+            .collect::<Vec<_>>();
+        for (id, run) in finished {
+            let _ = reap_owned_run(&id, &run);
+        }
     }
     let settings = settings::load_shell_settings_for_app(&app_handle)?;
     let mut history = runs()
@@ -714,13 +838,31 @@ pub fn list_quick_command_history(
 }
 
 #[tauri::command]
-pub fn save_quick_commands_settings(
+#[specta::specta]
+pub async fn save_quick_commands_settings(
     window: WebviewWindow,
     app_handle: AppHandle,
     quick_commands: settings::QuickCommandsSettings,
+) -> Result<settings::QuickCommandsSettings, IpcError> {
+    crate::ipc::policy::authorize(&window, "save_quick_commands_settings")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (settings::SETTINGS_LANE
+        .run(
+            settings::SETTINGS_LANE_KEY,
+            "save_quick_commands_settings",
+            move || {
+                let _admission = admission;
+                save_quick_commands_settings_blocking(app_handle, quick_commands)
+            },
+        )
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn save_quick_commands_settings_blocking(
+    app_handle: AppHandle,
+    quick_commands: settings::QuickCommandsSettings,
 ) -> Result<settings::QuickCommandsSettings, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers { command: crate::contracts::commands::SAVE_QUICK_COMMANDS_SETTINGS, callers: &[crate::shell_windows::COMMAND_PANEL_LABEL] }).map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     settings::update_shell_settings_for_app(&app_handle, |settings| {
         settings.quick_commands.entries = quick_commands.entries;
         settings.quick_commands.list_width = quick_commands.list_width;
@@ -728,18 +870,28 @@ pub fn save_quick_commands_settings(
     .map(|s| s.quick_commands)
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RunSearchQuickCommandRequest {
     pub id: String,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[serde(tag = "outcome", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[derive(specta::Type)]
 pub enum SearchQuickCommandRunResult {
-    Started { run_id: String, process_id: u32 },
+    Started {
+        run_id: String,
+        process_id: u32,
+    },
     /// Nothing was launched: the command asks for input only the panel can give.
-    OpenPanel { command_id: String },
+    OpenPanel {
+        command_id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -752,14 +904,27 @@ pub(crate) enum SearchQuickCommandLaunch {
 static SEARCH_LAUNCH_LOCK: Mutex<()> = Mutex::new(());
 
 /// Runs off the UI thread: settings I/O and process creation can block.
-#[tauri::command(async)]
-pub fn run_search_quick_command(
+#[tauri::command]
+#[specta::specta]
+pub async fn run_search_quick_command(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: RunSearchQuickCommandRequest,
+) -> Result<SearchQuickCommandRunResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "run_search_quick_command")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (crate::ipc::blocking::run_blocking("run_search_quick_command", move || {
+        let _admission = admission;
+        run_search_quick_command_blocking(app_handle, request)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn run_search_quick_command_blocking(
+    app_handle: AppHandle,
+    request: RunSearchQuickCommandRequest,
 ) -> Result<SearchQuickCommandRunResult, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers { command: crate::contracts::commands::RUN_SEARCH_QUICK_COMMAND, callers: &[crate::shell_windows::TOP_BAR_LABEL] }).map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let _launching = SEARCH_LAUNCH_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -768,7 +933,9 @@ pub fn run_search_quick_command(
     let entry = match plan_search_quick_command_launch(&settings, &request.id, &running)? {
         SearchQuickCommandLaunch::Run(entry) => entry,
         SearchQuickCommandLaunch::OpenPanel(entry) => {
-            return Ok(SearchQuickCommandRunResult::OpenPanel { command_id: entry.id });
+            return Ok(SearchQuickCommandRunResult::OpenPanel {
+                command_id: entry.id,
+            });
         }
     };
     let plan = build_spawn_plan(&entry)?;
@@ -787,7 +954,14 @@ pub fn run_search_quick_command(
                     std::mem::take(&mut settings.quick_commands.history),
                     history,
                 );
-            }).is_ok_and(|settings| settings.quick_commands.history.iter().any(|run| run.run_id == saved_id))
+            })
+            .is_ok_and(|settings| {
+                settings
+                    .quick_commands
+                    .history
+                    .iter()
+                    .any(|run| run.run_id == saved_id)
+            })
         },
     )?;
     emit_run_snapshot(
@@ -847,7 +1021,9 @@ pub(crate) fn plan_search_quick_command_launch(
 /// Commands that emit the input marker, directly or through the injected helper, would wait for
 /// an answer only the panel can give. The escape byte is usually spelled as a shell expression.
 fn requests_panel_input(entry: &QuickCommandEntry) -> bool {
-    let marker = MARKER_PREFIX.trim_start_matches('\x1b').to_ascii_lowercase();
+    let marker = MARKER_PREFIX
+        .trim_start_matches('\x1b')
+        .to_ascii_lowercase();
     entry.commands.iter().any(|command| {
         let command = command.to_ascii_lowercase();
         command.contains(&marker) || command.contains("request-jasonshellinput")
@@ -936,10 +1112,17 @@ pub(crate) fn spawn_quick_command(
     run_id: String,
     on_exit: impl FnOnce(settings::QuickCommandRunHistoryEntry) + Send + 'static,
 ) -> Result<u32, String> {
-    spawn_quick_command_with_completion(app_handle, plan, command_id, run_id, None, move |history| {
-        on_exit(history);
-        false
-    })
+    spawn_quick_command_with_completion(
+        app_handle,
+        plan,
+        command_id,
+        run_id,
+        None,
+        move |history| {
+            on_exit(history);
+            false
+        },
+    )
 }
 
 #[cfg(windows)]
@@ -953,21 +1136,29 @@ fn spawn_quick_command_with_completion(
 ) -> Result<u32, String> {
     let job_handle = Arc::new(create_quick_command_job()?);
     let owned = Arc::new(OwnedQuickRun {
-        job: job_handle.clone(), worker: Mutex::new(None), worker_failed: AtomicBool::new(false),
+        job: job_handle.clone(),
+        worker: Mutex::new(None),
+        worker_failed: AtomicBool::new(false),
         holder_job: create_quick_command_job()?,
-        job_stop_failed: AtomicBool::new(false), worker_ready: AtomicBool::new(false),
+        job_stop_failed: AtomicBool::new(false),
+        worker_ready: AtomicBool::new(false),
         creating: AtomicBool::new(true),
     });
     crate::graceful_exit::while_running(&app_handle, || {
-        let mut jobs = owned_runs().lock().map_err(|_| "Owned command registry unavailable")?;
-        if jobs.contains_key(&run_id) { return Err("Quick Command run id already exists"); }
+        let mut jobs = owned_runs()
+            .lock()
+            .map_err(|_| "Owned command registry unavailable")?;
+        if jobs.contains_key(&run_id) {
+            return Err("Quick Command run id already exists");
+        }
         jobs.insert(run_id.clone(), owned.clone());
         Ok(())
     })??;
     // PROC_THREAD_ATTRIBUTE_JOB_LIST binds the tracked job to the process in
     // CreateProcessW. Creation may block, so no admission lock is held here.
     let launch = (|| {
-        let (child, primary_thread) = windows_launch::create_suspended(plan, job_handle.0, owned.holder_job.0)?;
+        let (child, primary_thread) =
+            windows_launch::create_suspended(plan, job_handle.0, owned.holder_job.0)?;
         #[cfg(test)]
         if let Some(callback) = AFTER_SUSPENDED_CREATE.with(std::cell::RefCell::take) {
             callback(child.id);
@@ -975,7 +1166,9 @@ fn spawn_quick_command_with_completion(
         let created = process_creation_time_for_handle(child.process())?;
         // If shutdown won while CreateProcessW was in flight, no user code can
         // execute: the process is still suspended and already job-contained.
-        crate::graceful_exit::while_running(&app_handle, || windows_launch::resume(&primary_thread))??;
+        crate::graceful_exit::while_running(&app_handle, || {
+            windows_launch::resume(&primary_thread)
+        })??;
         Ok::<_, String>((child, created))
     })();
     owned.creating.store(false, Ordering::Release);
@@ -994,7 +1187,8 @@ fn spawn_quick_command_with_completion(
     let (process, stdin, stdout, stderr) = child.into_parts();
     let started_at_epoch_ms = current_epoch_ms();
     runs()
-        .lock().unwrap_or_else(|poison| poison.into_inner())
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
         .insert(
             run_id.clone(),
             QuickCommandRunState {
@@ -1029,8 +1223,12 @@ fn spawn_quick_command_with_completion(
         let run_id_stderr = run_id.clone();
         let app_for_stdout = app_handle.clone();
         let app_for_stderr = app_handle.clone();
-        let stdout = std::thread::spawn(move || capture_stream(&app_for_stdout, stdout, true, run_id_stdout));
-        let stderr = std::thread::spawn(move || capture_stream(&app_for_stderr, stderr, false, run_id_stderr));
+        let stdout = std::thread::spawn(move || {
+            capture_stream(&app_for_stdout, stdout, true, run_id_stdout)
+        });
+        let stderr = std::thread::spawn(move || {
+            capture_stream(&app_for_stderr, stderr, false, run_id_stderr)
+        });
         let status = windows_launch::wait(&process);
         #[cfg(test)]
         if let Some(callback) = before_root_drain {
@@ -1044,7 +1242,8 @@ fn spawn_quick_command_with_completion(
             .unwrap_or(false);
         #[cfg(windows)]
         if !matches!(job_active_processes(&job_handle), Ok(0))
-            && unsafe { TerminateJobObject(job_handle.0, 1) }.is_err() {
+            && unsafe { TerminateJobObject(job_handle.0, 1) }.is_err()
+        {
             // Do not drop the job or stream workers. A later native drain can
             // terminate this original job even after its root has exited.
             owned_worker.job_stop_failed.store(true, Ordering::Release);
@@ -1054,8 +1253,10 @@ fn spawn_quick_command_with_completion(
         // handles cannot outlive a falsely completed run.
         let stdout_result = stdout.join();
         let stderr_result = stderr.join();
-        let (stdout, stdout_truncated) = stdout_result.map_err(|_| "Command stdout worker failed")?;
-        let (stderr, stderr_truncated) = stderr_result.map_err(|_| "Command stderr worker failed")?;
+        let (stdout, stdout_truncated) =
+            stdout_result.map_err(|_| "Command stdout worker failed")?;
+        let (stderr, stderr_truncated) =
+            stderr_result.map_err(|_| "Command stderr worker failed")?;
         let exit_code = Some(status?);
         let (history, exit_payload) = {
             let mut runs = runs().lock().ok();
@@ -1133,7 +1334,9 @@ fn spawn_quick_command_with_completion(
         };
         let notification = notification_label.and_then(|label| {
             let sample = crate::quick_command_notification::sample_completion(
-                &app_handle, exit_code, exit_payload.kind == "stopped",
+                &app_handle,
+                exit_code,
+                exit_payload.kind == "stopped",
             )?;
             let target = crate::quick_command_notification_queue::RunTarget {
                 command_id: history.command_id.clone(),
@@ -1145,7 +1348,10 @@ fn spawn_quick_command_with_completion(
         let saved = on_exit(history);
         // UI/history state may retire now. OWNED_RUNS independently retains
         // the original job and this worker until verified native reaping.
-        runs().lock().map_err(|_| "Command history unavailable")?.remove(&run_id);
+        runs()
+            .lock()
+            .map_err(|_| "Command history unavailable")?
+            .remove(&run_id);
         if let Some((sample, target, label)) = notification {
             crate::quick_command_notification::complete(&app_handle, sample, target, label, saved);
         }
@@ -1153,7 +1359,10 @@ fn spawn_quick_command_with_completion(
     });
     let result = match worker {
         Ok(worker) => {
-            *owned.worker.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(worker);
+            *owned
+                .worker
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(worker);
             Ok(process_id)
         }
         Err(_) => {
@@ -1167,7 +1376,10 @@ fn spawn_quick_command_with_completion(
 
 #[cfg(not(windows))]
 fn spawn_quick_command_with_completion(
-    _app: AppHandle, _plan: &QuickCommandSpawnPlan, _command_id: String, _run_id: String,
+    _app: AppHandle,
+    _plan: &QuickCommandSpawnPlan,
+    _command_id: String,
+    _run_id: String,
     _notification_label: Option<String>,
     _on_exit: impl FnOnce(settings::QuickCommandRunHistoryEntry) -> bool + Send + 'static,
 ) -> Result<u32, String> {
@@ -2022,7 +2234,10 @@ fn decode_terminal_text_stateful(chunk: &[u8], carry: &mut AnsiCarry, eof: bool)
                 }
             }
             AnsiControl::Escape => {
-                carry.control_len = carry.control_len.saturating_add(1).min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
+                carry.control_len = carry
+                    .control_len
+                    .saturating_add(1)
+                    .min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
                 carry.control = match byte {
                     b'[' => AnsiControl::Csi,
                     b']' | b'P' | b'^' | b'_' => AnsiControl::StringControl,
@@ -2035,7 +2250,10 @@ fn decode_terminal_text_stateful(chunk: &[u8], carry: &mut AnsiCarry, eof: bool)
             AnsiControl::Charset => carry.control = AnsiControl::Text,
             AnsiControl::Csi => {
                 carry.discarding |= carry.control_len >= MAX_INCOMPLETE_ANSI_CONTROL_BYTES;
-                carry.control_len = carry.control_len.saturating_add(1).min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
+                carry.control_len = carry
+                    .control_len
+                    .saturating_add(1)
+                    .min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
                 // Any CSI final byte ends the sequence, including after overflow.
                 if (b'@'..=b'~').contains(&byte) {
                     carry.control = AnsiControl::Text;
@@ -2043,7 +2261,10 @@ fn decode_terminal_text_stateful(chunk: &[u8], carry: &mut AnsiCarry, eof: bool)
                 }
             }
             AnsiControl::StringControl => {
-                carry.control_len = carry.control_len.saturating_add(1).min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
+                carry.control_len = carry
+                    .control_len
+                    .saturating_add(1)
+                    .min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
                 if byte == 0x07 {
                     carry.control = AnsiControl::Text;
                 } else if byte == 0x1b {
@@ -2051,7 +2272,10 @@ fn decode_terminal_text_stateful(chunk: &[u8], carry: &mut AnsiCarry, eof: bool)
                 }
             }
             AnsiControl::StringEscape => {
-                carry.control_len = carry.control_len.saturating_add(1).min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
+                carry.control_len = carry
+                    .control_len
+                    .saturating_add(1)
+                    .min(MAX_INCOMPLETE_ANSI_CONTROL_BYTES);
                 carry.control = if byte == b'\\' || byte == 0x07 {
                     AnsiControl::Text
                 } else if byte == 0x1b {
@@ -2096,64 +2320,6 @@ pub(crate) fn append_quick_command_history_bounded(
 mod tests {
     use super::*;
     use crate::settings::QuickCommandRunHistoryEntry;
-
-    #[test]
-    fn each_quick_command_policy_accepts_command_panel_only_and_redacts_denial() {
-        use crate::stack_popup::authorize_stack_command_caller;
-        let source = include_str!("quick_commands.rs").replace("\r\n", "\n");
-        let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
-        let artifact_auth = production.split("const QUICK_COMMAND_ARTIFACT_OPEN_AUTH:").nth(1).unwrap().split(';').next().unwrap();
-        assert!(artifact_auth.contains("callers: &[crate::shell_windows::COMMAND_PANEL_LABEL]"), "artifact open must bind command-panel-only policy");
-        for (handler_name, contract) in [
-            ("run_quick_command", crate::contracts::commands::RUN_QUICK_COMMAND),
-            ("send_quick_command_input", crate::contracts::commands::SEND_QUICK_COMMAND_INPUT),
-            ("open_quick_command_url", crate::contracts::commands::OPEN_QUICK_COMMAND_URL),
-            ("open_quick_command_artifact_location", crate::contracts::commands::OPEN_QUICK_COMMAND_ARTIFACT_LOCATION),
-            ("stop_quick_command", crate::contracts::commands::STOP_QUICK_COMMAND),
-            ("list_quick_command_history", crate::contracts::commands::LIST_QUICK_COMMAND_HISTORY),
-            ("save_quick_commands_settings", crate::contracts::commands::SAVE_QUICK_COMMANDS_SETTINGS),
-        ] {
-            let signature = format!("pub fn {handler_name}(");
-            let async_signature = format!("pub async fn {handler_name}(");
-            let body = production.split(&signature).nth(1).or_else(|| production.split(&async_signature).nth(1)).unwrap();
-            let body = body.split("#[tauri::command]").next().unwrap();
-            assert!(body.contains("callers: &[crate::shell_windows::COMMAND_PANEL_LABEL]") ||
-                (handler_name == "open_quick_command_artifact_location" && body.contains("QUICK_COMMAND_ARTIFACT_OPEN_AUTH")),
-                "{handler_name} must bind command-panel-only policy");
-            let auth = StackCommandAuth::AllowedCallers {
-                command: contract,
-                callers: &[crate::shell_windows::COMMAND_PANEL_LABEL],
-            };
-            assert!(authorize_stack_command_caller(crate::shell_windows::COMMAND_PANEL_LABEL, auth).is_ok(), "{handler_name}");
-            for denied in [crate::contracts::surfaces::TOP_BAR, crate::contracts::surfaces::SETTINGS_PANEL, crate::contracts::surfaces::PROCESS_MANAGER] {
-                let error = authorize_stack_command_caller(denied, auth).unwrap_err().into_string();
-                assert_eq!(error, format!("Unauthorized caller for command {contract}"), "{handler_name}");
-                assert!(!error.contains(denied), "{handler_name}: caller label leaked");
-            }
-        }
-    }
-
-    #[test]
-    fn all_quick_command_handlers_authorize_the_invoking_panel_before_work() {
-        let source = include_str!("quick_commands.rs").replace("\r\n", "\n");
-        let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
-        for command in [
-            "run_quick_command", "send_quick_command_input", "open_quick_command_url",
-            "open_quick_command_artifact_location", "stop_quick_command",
-            "list_quick_command_history", "save_quick_commands_settings",
-        ] {
-            let signature = format!("pub fn {command}(");
-            let async_signature = format!("pub async fn {command}(");
-            let body = production.split(&signature).nth(1).or_else(|| production.split(&async_signature).nth(1)).unwrap_or_else(|| panic!("missing {command}"));
-            let body = body.split("#[tauri::command]").next().unwrap();
-            let params = body.split(") ->").next().unwrap();
-            assert!(params.contains("WebviewWindow"), "{command} must accept invoking webview, not only AppHandle");
-            let guard = body.find("authorize_stack_command(").unwrap_or_else(|| panic!("{command} must authorize command-panel caller"));
-            let first_statement = body.find("{\n").unwrap() + 2;
-            assert!(body[first_statement..guard].trim().is_empty(), "{command} must authorize before work");
-        }
-    }
-
     const QUICK_COMMANDS_SOURCE: &str = include_str!("quick_commands.rs");
 
     fn quick_commands_production_source() -> &'static str {
@@ -2344,11 +2510,22 @@ mod tests {
                 && quick_commands_production_source().contains("TerminateJobObject"),
             "root PID reuse must be rejected before job termination"
         );
-        let stop = quick_commands_production_source().split_once("let (job, stopping_snapshot) = {").unwrap().1;
-        assert!(stop.find("run.started_at_filetime_100ns != started_at_filetime_100ns").unwrap()
-            < stop.find("Arc::clone(&run.job)").unwrap());
-        let terminator = stop.split_once("let terminator = DefaultQuickCommandTerminator::new();").unwrap().1;
-        assert!(terminator.trim_start().starts_with("if let Err(error) = terminator.terminate(process_id, started_at_filetime_100ns, job)"));
+        let stop = quick_commands_production_source()
+            .split_once("let (job, stopping_snapshot) = {")
+            .unwrap()
+            .1;
+        assert!(
+            stop.find("run.started_at_filetime_100ns != started_at_filetime_100ns")
+                .unwrap()
+                < stop.find("Arc::clone(&run.job)").unwrap()
+        );
+        let terminator = stop
+            .split_once("let terminator = DefaultQuickCommandTerminator::new();")
+            .unwrap()
+            .1;
+        assert!(terminator.trim_start().starts_with(
+            "if let Err(error) = terminator.terminate(process_id, started_at_filetime_100ns, job)"
+        ));
     }
 
     #[test]
@@ -2365,12 +2542,21 @@ mod tests {
     fn stop_state_uses_arc_job_handle_and_checked_resume_thread() {
         let source = quick_commands_production_source();
         assert!(source.contains("job: Arc<QuickCommandJobHandle>"));
-        let state = source.split_once("struct QuickCommandRunState {").unwrap().1.split_once("\n}").unwrap().0;
+        let state = source
+            .split_once("struct QuickCommandRunState {")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
         assert!(state.contains("job: Arc<QuickCommandJobHandle>"));
         assert!(!state.contains("job: Option<usize>"));
         let native_launch = include_str!("quick_commands/windows_launch.rs");
         assert!(native_launch.contains("ResumeThread(HANDLE(thread.as_raw_handle())) } != 1"));
-        let assign = source.split_once("windows_launch::create_suspended(plan, job_handle.0,").unwrap().1;
+        let assign = source
+            .split_once("windows_launch::create_suspended(plan, job_handle.0,")
+            .unwrap()
+            .1;
         let capture = assign
             .find("process_creation_time_for_handle(child.process())")
             .expect("root identity must be captured from opened process handle");
@@ -2419,16 +2605,34 @@ mod tests {
     #[test]
     fn stopped_root_terminates_owned_descendants_and_joins_both_output_workers() {
         let source = quick_commands_production_source();
-        let owned_worker = source.split_once("let owned_worker = owned.clone();").expect("owned completion authority").1;
-        let worker = owned_worker.split_once("let worker = std::thread::Builder::new().spawn(move || {").expect("owned completion worker").1;
-        let terminate = worker.find("TerminateJobObject(job_handle.0, 1)").expect("stop original owned job before pipe joins");
-        let stdout = worker.find("let stdout_result = stdout.join();").expect("join stdout worker");
-        let stderr = worker.find("let stderr_result = stderr.join();").expect("join stderr worker");
-        let complete = worker.find("emit_run_snapshot(&app_handle, &exit_payload)").expect("publish completed state");
-        assert!(terminate < stdout && terminate < stderr && stdout < complete && stderr < complete,
-            "owned descendants must be terminated and both pipe workers joined before completion");
-        assert!(!worker[..complete].contains("(vec![], false, vec![], false)"),
-            "explicit stop must not discard still-owned pipe worker handles");
+        let owned_worker = source
+            .split_once("let owned_worker = owned.clone();")
+            .expect("owned completion authority")
+            .1;
+        let worker = owned_worker
+            .split_once("let worker = std::thread::Builder::new().spawn(move || {")
+            .expect("owned completion worker")
+            .1;
+        let terminate = worker
+            .find("TerminateJobObject(job_handle.0, 1)")
+            .expect("stop original owned job before pipe joins");
+        let stdout = worker
+            .find("let stdout_result = stdout.join();")
+            .expect("join stdout worker");
+        let stderr = worker
+            .find("let stderr_result = stderr.join();")
+            .expect("join stderr worker");
+        let complete = worker
+            .find("emit_run_snapshot(&app_handle, &exit_payload)")
+            .expect("publish completed state");
+        assert!(
+            terminate < stdout && terminate < stderr && stdout < complete && stderr < complete,
+            "owned descendants must be terminated and both pipe workers joined before completion"
+        );
+        assert!(
+            !worker[..complete].contains("(vec![], false, vec![], false)"),
+            "explicit stop must not discard still-owned pipe worker handles"
+        );
     }
 
     #[cfg(windows)]
@@ -2664,20 +2868,36 @@ mod tests {
     fn ansi_unsupported_two_byte_escapes_never_reach_transcript_bound_text() {
         for control in [b'M', b'D', b'Z'] {
             let mut carry = AnsiCarry::default();
-            let output = decode_terminal_text_stateful(&[b'b', 0x1b, control, b'a'], &mut carry, true);
-            assert_eq!(output, "ba", "ESC {control:?} must be consumed without discarding following text");
-            assert!(!output.contains('\x1b'), "raw ESC must never reach transcript-bound output");
+            let output =
+                decode_terminal_text_stateful(&[b'b', 0x1b, control, b'a'], &mut carry, true);
+            assert_eq!(
+                output, "ba",
+                "ESC {control:?} must be consumed without discarding following text"
+            );
+            assert!(
+                !output.contains('\x1b'),
+                "raw ESC must never reach transcript-bound output"
+            );
         }
     }
 
     #[test]
     fn ansi_fragmented_unknown_escape_carries_safely_and_eof_discards_lone_escape() {
         let mut carry = AnsiCarry::default();
-        assert_eq!(decode_terminal_text_stateful(b"before\x1b", &mut carry, false), "before");
-        assert_eq!(decode_terminal_text_stateful(b"Mafter", &mut carry, false), "after");
+        assert_eq!(
+            decode_terminal_text_stateful(b"before\x1b", &mut carry, false),
+            "before"
+        );
+        assert_eq!(
+            decode_terminal_text_stateful(b"Mafter", &mut carry, false),
+            "after"
+        );
         assert_eq!(decode_terminal_text_stateful(b"\x1b", &mut carry, true), "");
         assert!(carry.bytes.is_empty());
-        assert_eq!(decode_terminal_text_stateful(b"plain", &mut carry, true), "plain");
+        assert_eq!(
+            decode_terminal_text_stateful(b"plain", &mut carry, true),
+            "plain"
+        );
     }
 
     #[test]
@@ -2685,13 +2905,26 @@ mod tests {
         for final_byte in [b'H', b'J', b'K', b'@', b'~', b'm'] {
             let mut carry = AnsiCarry::default();
             let mut sequence = b"\x1b[".to_vec();
-            sequence.extend(std::iter::repeat_n(b'0', ANSI_INCOMPLETE_CONTROL_LIMIT + 16));
-            assert_eq!(decode_terminal_text_stateful(&sequence, &mut carry, false), "");
+            sequence.extend(std::iter::repeat_n(
+                b'0',
+                ANSI_INCOMPLETE_CONTROL_LIMIT + 16,
+            ));
+            assert_eq!(
+                decode_terminal_text_stateful(&sequence, &mut carry, false),
+                ""
+            );
             assert!(carry.bytes.len() <= ANSI_INCOMPLETE_CONTROL_LIMIT);
             let mut completed = vec![final_byte];
             completed.extend_from_slice(b"visible");
-            assert_eq!(decode_terminal_text_stateful(&completed, &mut carry, false), "visible", "valid CSI final {final_byte:?} must end discard mode");
-            assert_eq!(decode_terminal_text_stateful(b" tail", &mut carry, true), " tail");
+            assert_eq!(
+                decode_terminal_text_stateful(&completed, &mut carry, false),
+                "visible",
+                "valid CSI final {final_byte:?} must end discard mode"
+            );
+            assert_eq!(
+                decode_terminal_text_stateful(b" tail", &mut carry, true),
+                " tail"
+            );
             assert!(carry.bytes.is_empty());
         }
     }
@@ -2705,23 +2938,41 @@ mod tests {
             (b"\x1b_private\x1b".as_slice(), b"\\".as_slice()),
         ] {
             let mut carry = AnsiCarry::default();
-            assert_eq!(decode_terminal_text_stateful(b"before", &mut carry, false), "before");
+            assert_eq!(
+                decode_terminal_text_stateful(b"before", &mut carry, false),
+                "before"
+            );
             assert_eq!(decode_terminal_text_stateful(prefix, &mut carry, false), "");
             let mut final_chunk = suffix.to_vec();
             final_chunk.extend_from_slice(b"after");
-            assert_eq!(decode_terminal_text_stateful(&final_chunk, &mut carry, true), "after");
+            assert_eq!(
+                decode_terminal_text_stateful(&final_chunk, &mut carry, true),
+                "after"
+            );
             assert!(carry.bytes.is_empty());
         }
     }
 
     #[test]
     fn ansi_huge_unterminated_controls_remain_bounded_and_never_leak_payload() {
-        for prefix in [b"\x1b[".as_slice(), b"\x1b]".as_slice(), b"\x1bP".as_slice(), b"\x1b_".as_slice()] {
+        for prefix in [
+            b"\x1b[".as_slice(),
+            b"\x1b]".as_slice(),
+            b"\x1bP".as_slice(),
+            b"\x1b_".as_slice(),
+        ] {
             let mut carry = AnsiCarry::default();
             let mut payload = prefix.to_vec();
             payload.extend(std::iter::repeat_n(b'0', ANSI_INCOMPLETE_CONTROL_LIMIT * 3));
-            assert_eq!(decode_terminal_text_stateful(&payload, &mut carry, false), "");
-            assert!(carry.bytes.len() <= ANSI_INCOMPLETE_CONTROL_LIMIT, "unbounded retained control for {prefix:?}: {}", carry.bytes.len());
+            assert_eq!(
+                decode_terminal_text_stateful(&payload, &mut carry, false),
+                ""
+            );
+            assert!(
+                carry.bytes.len() <= ANSI_INCOMPLETE_CONTROL_LIMIT,
+                "unbounded retained control for {prefix:?}: {}",
+                carry.bytes.len()
+            );
         }
     }
 
@@ -2736,15 +2987,36 @@ mod tests {
             let mut carry = AnsiCarry::default();
             assert_eq!(decode_terminal_text_stateful(prefix, &mut carry, false), "");
             for _ in 0..(ANSI_INCOMPLETE_CONTROL_LIMIT * 2) {
-                assert_eq!(decode_terminal_text_stateful(b"0", &mut carry, false), "", "discarded control payload leaked");
-                assert!(carry.bytes.len() <= ANSI_INCOMPLETE_CONTROL_LIMIT, "tiny fragments exceeded cap for {prefix:?}");
+                assert_eq!(
+                    decode_terminal_text_stateful(b"0", &mut carry, false),
+                    "",
+                    "discarded control payload leaked"
+                );
+                assert!(
+                    carry.bytes.len() <= ANSI_INCOMPLETE_CONTROL_LIMIT,
+                    "tiny fragments exceeded cap for {prefix:?}"
+                );
             }
             // CSI body bytes must stay in parameter/intermediate ranges; a letter
             // such as 'p' would itself be a valid final byte and end the CSI.
-            let trailing_body = if prefix == b"\x1b[" { b"123;45".as_slice() } else { b"private".as_slice() };
-            assert_eq!(decode_terminal_text_stateful(trailing_body, &mut carry, false), "", "overflow payload leaked");
-            assert_eq!(decode_terminal_text_stateful(terminator, &mut carry, false), "");
-            assert_eq!(decode_terminal_text_stateful(b"visible", &mut carry, true), "visible");
+            let trailing_body = if prefix == b"\x1b[" {
+                b"123;45".as_slice()
+            } else {
+                b"private".as_slice()
+            };
+            assert_eq!(
+                decode_terminal_text_stateful(trailing_body, &mut carry, false),
+                "",
+                "overflow payload leaked"
+            );
+            assert_eq!(
+                decode_terminal_text_stateful(terminator, &mut carry, false),
+                ""
+            );
+            assert_eq!(
+                decode_terminal_text_stateful(b"visible", &mut carry, true),
+                "visible"
+            );
             assert!(carry.bytes.is_empty(), "EOF must clear carry");
         }
     }
@@ -2752,9 +3024,15 @@ mod tests {
     #[test]
     fn ansi_eof_drops_incomplete_control_and_next_stream_starts_clean() {
         let mut carry = AnsiCarry::default();
-        assert_eq!(decode_terminal_text_stateful(b"\x1b]private", &mut carry, true), "");
+        assert_eq!(
+            decode_terminal_text_stateful(b"\x1b]private", &mut carry, true),
+            ""
+        );
         assert!(carry.bytes.is_empty());
-        assert_eq!(decode_terminal_text_stateful(b"plain", &mut carry, true), "plain");
+        assert_eq!(
+            decode_terminal_text_stateful(b"plain", &mut carry, true),
+            "plain"
+        );
     }
 
     #[cfg(windows)]

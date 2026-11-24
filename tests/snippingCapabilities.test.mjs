@@ -5,22 +5,25 @@ const read = path => readFileSync(new URL(`../src-tauri/${path}`, import.meta.ur
 const commands = ['start_snip','snip_bar_ready','get_snip_context','get_snip_image','snip_ready',
   'snip_begin_selection','complete_snip','cancel_snip','copy_snip','save_snip','dismiss_snip'];
 const entries = [
-  ['snipping-top-bar',['top-bar'],['start_snip','snip_bar_ready']],
-  ['snipping-overlay',['snip-overlay-*'],['get_snip_context','get_snip_image','snip_ready','snip_begin_selection','complete_snip','cancel_snip']],
-  ['snipping-preview',['snip-preview-*'],['get_snip_context','get_snip_image','copy_snip','save_snip','dismiss_snip']]
+  ['top-bar',['top-bar'],['start_snip','snip_bar_ready']],
+  ['snip-overlay',['snip-overlay-*'],['get_snip_context','get_snip_image','snip_ready','snip_begin_selection','complete_snip','cancel_snip']],
+  ['snip-preview',['snip-preview-*'],['get_snip_context','get_snip_image','copy_snip','save_snip','dismiss_snip']]
 ];
 const permission = command => `allow-${command.replaceAll('_','-')}`;
 test('three snipping capabilities grant only exact surface operations and event subscriptions', () => {
   for (const [name,windows,allowed] of entries) {
-    const cap=JSON.parse(read(`capabilities/${name}.json`));
-    assert.equal(cap.identifier,name); assert.deepEqual(cap.windows,windows);
-    assert.deepEqual([...cap.permissions].sort(),[...allowed.map(permission),'core:event:allow-listen','core:event:allow-unlisten'].sort());
+    const cap=JSON.parse(read(`capabilities/generated/${name}.json`));
+    assert.equal(cap.identifier,`ipc-${name}`); assert.deepEqual(cap.windows,windows);
+    const snipOnly = cap.permissions.filter(value=>commands.map(permission).includes(value));
+    // The top bar also holds its own non-snip commands; the dynamic snip windows hold nothing else.
+    assert.deepEqual([...snipOnly].sort(),[...allowed.map(permission)].sort());
+    if (name!=='top-bar') assert.deepEqual([...cap.permissions].sort(),[...allowed.map(permission),'core:event:allow-listen','core:event:allow-unlisten'].sort());
     assert.equal(cap.remote,undefined); assert.notEqual(cap.local,false);
     assert.ok(!cap.windows.includes('*'));
   }
-  for (const file of readdirSync(new URL('../src-tauri/capabilities/',import.meta.url)).filter(file=>file.endsWith('.json'))) {
+  for (const file of readdirSync(new URL('../src-tauri/capabilities/generated/',import.meta.url)).filter(file=>file.endsWith('.json'))) {
     if (entries.some(([name])=>file===`${name}.json`)) continue;
-    const cap=JSON.parse(read(`capabilities/${file}`));
+    const cap=JSON.parse(read(`capabilities/generated/${file}`));
     assert.ok(!cap.permissions.some(value=>commands.map(permission).includes(value)),`${file} must not inherit snipping authority`);
   }
 });
@@ -39,7 +42,7 @@ test('generated permissions expose exactly one command for allow and deny, never
     assert.deepEqual(JSON.parse(allow.allow),[command]); assert.equal(allow.deny,undefined);
     assert.deepEqual(JSON.parse(deny.deny),[command]); assert.equal(deny.allow,undefined);
   }
-  const defaultCap=JSON.parse(read('capabilities/default.json'));
-  assert.ok(!defaultCap.permissions.includes('default'));
-  assert.ok(!defaultCap.permissions.some(value=>commands.map(permission).includes(value)));
+  const topBar=JSON.parse(read('capabilities/generated/top-bar.json'));
+  assert.ok(!topBar.permissions.includes('default'));
+  assert.deepEqual(topBar.permissions.filter(value=>commands.map(permission).includes(value)).sort(),['allow-snip-bar-ready','allow-start-snip']);
 });

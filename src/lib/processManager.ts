@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { EVENTS } from '../ipc/events.js';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 export { getSystemInfoSnapshot } from './systemInfo.js';
 export type { SystemInfoSnapshot } from './systemInfo.js';
@@ -18,15 +19,15 @@ export function setProcessManagerTab(args: { openGeneration: number; tabRevision
 // SystemInfoSnapshot.snapshotRevision is a JS-safe monotonic cache revision;
 // getSystemInfoSnapshot accepts afterRevision without scheduling native work.
 
-export const PROCESS_MANAGER_OPEN_EVENT = 'process-manager:open';
-export const PROCESS_MANAGER_CLOSED_EVENT = 'process-manager:closed';
+export const PROCESS_MANAGER_OPEN_EVENT = EVENTS.processManagerOpen;
+export const PROCESS_MANAGER_CLOSED_EVENT = EVENTS.processManagerClosed;
 
 export type ProcessInfo = {
   pid: number;
   parentPid?: number | null;
   parentName?: string | null;
   name: string;
-  iconDataUrl?: string | null;
+  iconUrl?: string | null;
   executablePath?: string | null;
   commandLine?: string | null;
   listeningPorts?: number[];

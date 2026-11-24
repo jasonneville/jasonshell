@@ -1,9 +1,11 @@
 <script lang="ts">
   import './SpeechHistoryPanelSurface.css';
   import { onMount } from 'svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { createLatest } from '../lib/latest';
   import type { SpeechHistoryEntry } from '../ipc/events';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
+  import { AssetIcon, IconButton } from '../ui';
   import {
     copySpeechHistoryTranscript,
     getSpeechHistory,
@@ -17,14 +19,14 @@
     import.meta.url
   ).href;
 
-  let entries: SpeechHistoryEntry[] = [];
-  let loading = false;
-  let loadFailed = false;
-  let disposed = false;
-  let openSequence = 0;
-  let copyingNonce: number | null = null;
-  let copyErrorNonce: number | null = null;
-  let dialogElement: HTMLDivElement;
+  const latest = createLatest();
+  let entries = $state.raw<SpeechHistoryEntry[]>([]);
+  let loading = $state(false);
+  let loadFailed = $state(false);
+  let copyingNonce = $state<number | null>(null);
+  let copyErrorNonce = $state<number | null>(null);
+  let dialogElement = $state<HTMLDivElement>();
+  let token = latest.begin();
 
   function outcomeLabel(outcome: SpeechHistoryEntry['outcome']) {
     return outcome === 'copied'
@@ -33,46 +35,46 @@
   }
 
   async function loadHistory() {
-    const sequence = ++openSequence;
+    const mine = (token = latest.begin());
     loading = true;
     loadFailed = false;
     copyingNonce = null;
     copyErrorNonce = null;
     try {
       const history = await getSpeechHistory();
-      if (disposed || sequence !== openSequence) return;
+      if (!latest.isCurrent(mine)) return;
       entries = history.slice(0, 5);
     } catch {
-      if (disposed || sequence !== openSequence) return;
+      if (!latest.isCurrent(mine)) return;
       entries = [];
       loadFailed = true;
     } finally {
-      if (!disposed && sequence === openSequence) loading = false;
+      if (latest.isCurrent(mine)) loading = false;
     }
   }
 
   async function copyTranscript(entry: SpeechHistoryEntry) {
-    const sequence = openSequence;
+    const mine = token;
     copyingNonce = entry.nonce;
     copyErrorNonce = null;
     try {
       await copySpeechHistoryTranscript({ nonce: entry.nonce });
-      if (disposed || sequence !== openSequence) return;
+      if (!latest.isCurrent(mine)) return;
       entries = entries.map((candidate) => candidate.nonce === entry.nonce
         ? { ...candidate, outcome: 'copied' }
         : candidate);
     } catch {
-      if (disposed || sequence !== openSequence) return;
+      if (!latest.isCurrent(mine)) return;
       copyErrorNonce = entry.nonce;
     } finally {
-      if (!disposed && sequence === openSequence && copyingNonce === entry.nonce) {
+      if (latest.isCurrent(mine) && copyingNonce === entry.nonce) {
         copyingNonce = null;
       }
     }
   }
 
   function closePanel() {
-    openSequence += 1;
+    latest.retire();
     void hideSpeechHistoryPanel();
   }
 
@@ -89,42 +91,28 @@
   }
 
   onMount(() => {
-    const unlisteners: Array<() => void> = [];
-    disposed = false;
-
-    function registerAsyncUnlistener(registration: Promise<() => void>) {
-      void registration.then((unlisten) => {
-        if (disposed) unlisten();
-        else unlisteners.push(unlisten);
-      });
-    }
-
-    registerAsyncUnlistener(listen(SPEECH_HISTORY_PANEL_OPEN_EVENT, () => {
-      if (!disposed) {
+    const unsubscribe = subscribeAll([
+      () => listenHere(SPEECH_HISTORY_PANEL_OPEN_EVENT, () => {
         dialogElement?.focus();
         void loadHistory();
-      }
-    }));
-    registerAsyncUnlistener(listen(SPEECH_HISTORY_PANEL_CLOSED_EVENT, () => {
-      openSequence += 1;
-      entries = [];
-      loading = false;
-      loadFailed = false;
-      copyingNonce = null;
-      copyErrorNonce = null;
-    }));
-    window.addEventListener('blur', handleFocusLoss);
-
+      }),
+      () => listenHere(SPEECH_HISTORY_PANEL_CLOSED_EVENT, () => {
+        latest.retire();
+        entries = [];
+        loading = false;
+        loadFailed = false;
+        copyingNonce = null;
+        copyErrorNonce = null;
+      })
+    ]);
     return () => {
-      disposed = true;
-      openSequence += 1;
-      window.removeEventListener('blur', handleFocusLoss);
-      for (const unlisten of unlisteners) unlisten();
+      latest.retire();
+      unsubscribe();
     };
   });
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} onblur={handleFocusLoss} />
 
 <div bind:this={dialogElement} class="speech-history-panel" role="dialog" tabindex="-1" aria-labelledby="speech-history-heading">
   <header class="speech-history-header">
@@ -148,16 +136,14 @@
           <li>
             <div class="speech-history-row-main">
               <p class="speech-history-transcript">{entry.transcript}</p>
-              <button
-                type="button"
+              <IconButton
                 class="speech-history-copy"
-                aria-label="Copy speech transcription"
-                title="Copy speech transcription"
+                label="Copy speech transcription"
                 disabled={copyingNonce === entry.nonce}
-                on:click={() => copyTranscript(entry)}
+                onclick={() => copyTranscript(entry)}
               >
-                <img src={contentCopyIconUrl} alt="" aria-hidden="true" draggable="false" />
-              </button>
+                <AssetIcon src={contentCopyIconUrl} />
+              </IconButton>
             </div>
             <span class:copied={entry.outcome === 'copied'}>{outcomeLabel(entry.outcome)}</span>
             {#if copyErrorNonce === entry.nonce}

@@ -1,44 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { readRepoFile } from './support/repoSource.mjs';
+import { extractBlockAfter, extractFunction } from './support/sourceExtract.mjs';
 
-const contractsSource = readFileSync('src-tauri/src/contracts.rs', 'utf8');
-const stackPopupSource = readFileSync('src-tauri/src/stack_popup.rs', 'utf8');
-const openWithSource = readFileSync('src-tauri/src/stack_popup/open_with.rs', 'utf8');
-
-function extractFunction(source, name) {
-  const marker = new RegExp(`(?:pub(?:\\(crate\\))?\\s+)?(?:async\\s+)?fn\\s+${name}(?:<[^>]+>)?\\s*\\(`);
-  const match = marker.exec(source);
-  assert.ok(match, `missing function ${name}`);
-  const start = match.index;
-  const bodyStart = source.indexOf('{', start);
-  assert.ok(bodyStart >= 0, `missing body for ${name}`);
-  let depth = 0;
-  for (let index = bodyStart; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === '{') depth += 1;
-    if (char === '}') depth -= 1;
-    if (depth === 0) return source.slice(start, index + 1);
-  }
-  throw new Error(`could not extract ${name}`);
-}
+const contractsSource = readRepoFile('src-tauri/src/contracts.rs');
+const stackPopupSource = readRepoFile('src-tauri/src/stack_popup.rs');
+const openWithSource = readRepoFile('src-tauri/src/stack_popup/open_with.rs');
 
 function extractSpawnBlockingClosure(functionSource, functionName) {
-  const spawnIndex = functionSource.indexOf('spawn_blocking');
-  assert.ok(spawnIndex >= 0, `${functionName} missing spawn_blocking`);
-  const closureMarker = /spawn_blocking\s*\(\s*move\s*\|\|\s*\{/g;
-  closureMarker.lastIndex = spawnIndex;
-  const match = closureMarker.exec(functionSource);
-  assert.ok(match, `${functionName} missing move spawn_blocking closure`);
-  const bodyStart = match.index + match[0].length - 1;
-  let depth = 0;
-  for (let index = bodyStart; index < functionSource.length; index += 1) {
-    const char = functionSource[index];
-    if (char === '{') depth += 1;
-    if (char === '}') depth -= 1;
-    if (depth === 0) return functionSource.slice(bodyStart, index + 1);
-  }
-  throw new Error(`could not extract spawn_blocking closure for ${functionName}`);
+  assert.ok(functionSource.includes('spawn_blocking'), `${functionName} missing spawn_blocking`);
+  const closure = extractBlockAfter(functionSource, /spawn_blocking\s*\(\s*move\s*\|\|\s*/, { rust: true });
+  return `{${closure}}`;
 }
 
 function assertDirectoryRejectedBeforeWork(closureSource, functionName, workPattern) {
@@ -74,8 +46,7 @@ test('stack Open With commands are async and authorize before blocking work', ()
   for (const [constantName, functionName] of openWithCommands) {
     const body = extractFunction(stackPopupSource, functionName);
     assert.match(body, new RegExp(`pub\\s+async\\s+fn\\s+${functionName}\\s*\\(`));
-    assert.match(body, new RegExp(`command:\\s*crate::contracts::commands::${constantName}`));
-    assert.ok(body.indexOf('authorize_stack_command') >= 0, `${functionName} missing auth`);
+    assert.match(body, new RegExp(`policy::authorize\\(&window, "${functionName}"\\)`));
     assert.ok(body.indexOf('spawn_blocking') >= 0, `${functionName} missing spawn_blocking`);
     assert.ok(
       body.indexOf('authorize_stack_command') < body.indexOf('spawn_blocking'),
@@ -129,7 +100,7 @@ test('Windows Open With uses association handlers and IDataObject invocation, ne
 });
 
 test('candidate serialization contract contains identity, label and association provenance only', () => {
-  const models = readFileSync('src-tauri/src/stack_popup/models.rs', 'utf8');
+  const models = readRepoFile('src-tauri/src/stack_popup/models.rs');
   const candidate = /pub(?:\(crate\))? struct StackOpenWithCandidate\s*\{([^}]+)\}/.exec(models);
   assert.ok(candidate, 'candidate model exists');
   const fields = [...candidate[1].matchAll(/pub(?:\(crate\))?\s+(\w+)\s*:/g)].map((match) => match[1]).sort();

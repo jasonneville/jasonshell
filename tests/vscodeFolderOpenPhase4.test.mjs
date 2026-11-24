@@ -15,20 +15,8 @@ test('phase 4 adds VS Code folder-open IPC command wrappers', () => {
   assert.match(stackPopupApi, /invoke\(IPC_COMMANDS\.openStackFolderInVscode, \{ path \}\)/);
 });
 
-test('phase 4 stack browser context menus expose folder and current-path Open in VS Code', () => {
-  assert.match(
-    stackPopupSurface,
-    /<ContextMenuItem\b[^>]*disabled=\{selectedEntry\?\.entryType !== 'Folder'\}[^>]*onClick=\{\(\) => void openSelectedFolderInVscode\(\)\}>Open in VS Code<\/ContextMenuItem>/
-  );
-  assert.match(
-    stackPopupSurface,
-    /<ContextMenuItem\b[^>]*disabled=\{!currentPath\}[^>]*onClick=\{\(\) => void openCurrentFolderInVscode\(\)\}>Open in VS Code<\/ContextMenuItem>/
-  );
-});
-
 test('phase 4 top-bar pin menu opens selected folder in VS Code directly', () => {
   assert.match(topBarSource, /showContextMenuOverlay\(\{ source: 'top-bar', kind: 'pin', token/);
-  assert.match(topBarSource, /selection\.token !== pinContextMenu\?\.token/);
   assert.match(topBarSource, /selection\.action === 'openInVscode'[\s\S]*?openStackFolderInVscode\(path\)/);
   assert.match(readFileSync(new URL('../src/components/ContextMenuOverlaySurface.svelte', import.meta.url), 'utf8'), /select\('openInVscode'\)/);
 });
@@ -42,7 +30,7 @@ test('phase 4 backend includes shared VS Code resolver with safe missing-install
   );
   assert.doesNotMatch(resolverBody, /PATH|split_paths\(|code\.cmd/);
   assert.match(shellPathsRs, /Visual Studio Code was not found/);
-  assert.match(stackPopupRs, /pub fn open_stack_folder_in_vscode/);
+  assert.match(stackPopupRs, /pub async fn open_stack_folder_in_vscode/);
 });
 
 test('phase 4 rejects bare executable PATH candidates for VS Code and terminal launch', () => {

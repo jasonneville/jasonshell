@@ -48,10 +48,16 @@ pub fn now() -> u64 {
 }
 impl SystemInfoRuntime {
     pub fn start(&self, app: &AppHandle) {
-        if self.stop.load(Ordering::Acquire) { return; }
-        let Ok(mut scheduler) = self.scheduler.lock() else { return; };
+        if self.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut scheduler) = self.scheduler.lock() else {
+            return;
+        };
         // Serialize the last admission check with drain's scheduler inspection.
-        if self.stop.load(Ordering::Acquire) { return; }
+        if self.stop.load(Ordering::Acquire) {
+            return;
+        }
         if self.started.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -67,14 +73,20 @@ impl SystemInfoRuntime {
             ));
             loop {
                 std::thread::sleep(Duration::from_millis(50));
-                if stop.load(Ordering::Acquire) { break; }
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 {
                     let mut workers = workers.lock().unwrap_or_else(|poison| poison.into_inner());
                     let mut index = 0;
                     while index < workers.len() {
                         if workers[index].is_finished() {
-                            if workers.swap_remove(index).join().is_err() { worker_failed.store(true, Ordering::Release); }
-                        } else { index += 1; }
+                            if workers.swap_remove(index).join().is_err() {
+                                worker_failed.store(true, Ordering::Release);
+                            }
+                        } else {
+                            index += 1;
+                        }
                     }
                 }
                 let Some(window) = app.get_webview_window("process-manager") else {
@@ -95,7 +107,9 @@ impl SystemInfoRuntime {
                     let context = state.coordinator.context();
                     // Refocus can retain the same mounted tab after a short blur.
                     // Resume its cache without publishing a new open/tab context.
-                    if context.visible && visible && focused
+                    if context.visible
+                        && visible
+                        && focused
                         && context.active_tab == ProcessManagerTab::SystemInfo
                         && state.cache.is_none()
                         && state.warm(now()).is_err()
@@ -120,7 +134,9 @@ impl SystemInfoRuntime {
                     let collector = live_collector.clone();
                     let app = app.clone();
                     let Ok(admission) = crate::graceful_exit::admit_mutation(&app) else {
-                        if let Ok(mut state) = inner.lock() { state.suspend(); }
+                        if let Ok(mut state) = inner.lock() {
+                            state.suspend();
+                        }
                         continue;
                     };
                     let worker = std::thread::spawn(move || {
@@ -186,7 +202,10 @@ impl SystemInfoRuntime {
                     });
                     // A poisoned ownership mutex is recoverable for retention,
                     // not permission to drop a still-running JoinHandle.
-                    workers.lock().unwrap_or_else(|poison| poison.into_inner()).push(worker);
+                    workers
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .push(worker);
                 }
             }
         }));
@@ -197,34 +216,59 @@ impl SystemInfoRuntime {
     pub fn stop_and_drain(&self) -> Result<crate::graceful_exit::DrainReceipt, String> {
         self.stop.store(true, Ordering::Release);
         {
-            let mut state = self.inner.lock().map_err(|_| "System Info state unavailable")?;
+            let mut state = self
+                .inner
+                .lock()
+                .map_err(|_| "System Info state unavailable")?;
             state.suspend();
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             let scheduler_done = {
-                let mut scheduler = self.scheduler.lock().map_err(|_| "System Info scheduler unavailable")?;
-                if scheduler.as_ref().is_some_and(|worker| worker.is_finished()) {
-                    if scheduler.take().ok_or("System Info scheduler unavailable")?.join().is_err() {
+                let mut scheduler = self
+                    .scheduler
+                    .lock()
+                    .map_err(|_| "System Info scheduler unavailable")?;
+                if scheduler
+                    .as_ref()
+                    .is_some_and(|worker| worker.is_finished())
+                {
+                    if scheduler
+                        .take()
+                        .ok_or("System Info scheduler unavailable")?
+                        .join()
+                        .is_err()
+                    {
                         self.worker_failed.store(true, Ordering::Release);
                     }
                 }
                 scheduler.is_none()
             };
             if scheduler_done {
-                let mut workers = self.workers.lock().map_err(|_| "System Info workers unavailable")?;
+                let mut workers = self
+                    .workers
+                    .lock()
+                    .map_err(|_| "System Info workers unavailable")?;
                 let mut index = 0;
                 while index < workers.len() {
                     if workers[index].is_finished() {
-                        if workers.swap_remove(index).join().is_err() { self.worker_failed.store(true, Ordering::Release); }
-                    } else { index += 1; }
+                        if workers.swap_remove(index).join().is_err() {
+                            self.worker_failed.store(true, Ordering::Release);
+                        }
+                    } else {
+                        index += 1;
+                    }
                 }
                 if workers.is_empty() {
-                    if self.worker_failed.load(Ordering::Acquire) { return Err("System Info worker completion could not be verified".into()); }
+                    if self.worker_failed.load(Ordering::Acquire) {
+                        return Err("System Info worker completion could not be verified".into());
+                    }
                     return Ok(crate::graceful_exit::DrainReceipt { finished: true });
                 }
             }
-            if Instant::now() >= deadline { return Err("System Info helpers still draining; retry retained workers".into()); }
+            if Instant::now() >= deadline {
+                return Err("System Info helpers still draining; retry retained workers".into());
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
     }

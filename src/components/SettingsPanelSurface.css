@@ -2,17 +2,17 @@
   background: var(--js-bg-surface);
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-lg);
-  box-shadow: var(--js-shadow-panel), var(--js-inset-highlight);
+  box-shadow: var(--js-elevation-3), var(--js-inset-highlight);
   color: var(--js-color-text);
   display: flex;
   flex-direction: column;
   font-family: var(--js-font-sans);
-  gap: 0.72rem;
+  gap: var(--js-space-3);
   height: 100%;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 0.8rem;
+  padding: var(--js-space-3);
   scrollbar-color: var(--js-scrollbar-thumb) var(--js-scrollbar-track);
   width: 100%;
 }
@@ -23,7 +23,7 @@
   display: flex;
   flex: 0 0 auto;
   justify-content: space-between;
-  gap: 0.7rem;
+  gap: var(--js-space-3);
 }
 
 .settings-panel-header p,
@@ -33,39 +33,17 @@
 
 .settings-panel-header p {
   color: var(--js-color-accent);
-  font-size: 0.62rem;
-  font-weight: 850;
-  text-transform: uppercase;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
 }
 
 .settings-panel-header h1 {
   color: var(--js-color-text-strong);
-  font-size: 1.05rem;
-  line-height: 1.1;
+  font: var(--js-type-title);
 }
 
-.settings-panel-header button,
-.settings-panel-footer button {
-  background: var(--js-bg-control);
-  border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
-  font-size: 0.68rem;
-  font-weight: 800;
-  min-height: 1.55rem;
-  padding: 0 0.55rem;
-}
 
-.settings-panel-header button {
-  min-width: 1.55rem;
-  padding: 0;
-}
 
-.settings-panel-header button:hover,
-.settings-panel-footer button:hover {
-  background: var(--js-color-control-hover);
-  border-color: var(--js-color-accent-border);
-}
 
 .settings-section {
   background: var(--js-color-surface-overlay);
@@ -74,114 +52,68 @@
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-  gap: 0.55rem;
-  padding: 0.66rem;
+  gap: var(--js-space-2);
+  padding: var(--js-space-3);
 }
 
 .settings-section h2 {
   color: var(--js-color-text-strong);
-  font-size: 0.76rem;
+  font: var(--js-type-body-strong);
   margin: 0;
 }
 
 .settings-select-guard {
   border: 0;
   display: grid;
-  gap: 0.55rem;
+  gap: var(--js-space-2);
   margin: 0;
   min-width: 0;
   padding: 0;
 }
 
-.settings-section > label,
-.google-font-installer label {
-  display: grid;
-  gap: 0.26rem;
-}
-
-.settings-section label span,
 .settings-help {
   color: var(--js-color-text-muted);
-  font-size: 0.62rem;
-  font-weight: 750;
+  font: var(--js-type-caption);
 }
 
-.settings-section input[type='text'],
-.settings-section input:not([type]) {
-  background: var(--js-color-surface-sunken);
-  border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
-  font-size: 0.7rem;
-  min-height: 1.65rem;
-  min-width: 0;
-  padding: 0 0.48rem;
-}
 
 .settings-help {
-  margin: -0.2rem 0 0;
+  margin: calc(-1 * var(--js-space-1)) 0 0;
 }
 
 .google-font-installer {
   align-items: end;
   display: grid;
-  gap: 0.42rem;
+  gap: var(--js-space-1-5);
   grid-template-columns: minmax(0, 1fr) max-content;
 }
 
-.google-font-installer button,
-.speech-model-actions button {
-  background: var(--js-bg-control);
-  border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
-  font-size: 0.68rem;
-  font-weight: 800;
-  min-height: 1.7rem;
-  padding: 0 0.55rem;
-}
 
 .speech-model-actions {
   display: flex;
   flex-wrap: wrap;
+  gap: var(--js-space-1-5);
 }
 
-.speech-model-actions button:hover:not(:disabled) {
-  background: var(--js-color-control-hover);
-  border-color: var(--js-color-accent-border);
-}
 
-.speech-model-actions button:focus-visible {
-  outline: 2px solid var(--js-focus-color);
-  outline-offset: 2px;
-}
 
-.speech-model-actions button:disabled {
-  cursor: wait;
-  opacity: 0.62;
-}
 
 .settings-success {
-  color: var(--js-color-success, #8be38b);
-  font-size: 0.64rem;
-  font-weight: 700;
-  margin: -0.2rem 0 0;
+  color: var(--js-fg-success);
+  font: var(--js-type-caption);
+  margin: calc(-1 * var(--js-space-1)) 0 0;
 }
 
 .settings-toggle-grid {
   display: grid;
-  gap: 0.42rem;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.settings-toggle-grid.two {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--js-space-1-5);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
 }
 
 :global(.settings-section .date-format-presets .melt-radio-label) {
   color: var(--js-color-text-muted);
-  font-size: 0.62rem;
-  font-weight: 750;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
 }
 
 .settings-preview {
@@ -191,20 +123,20 @@
   border-radius: var(--js-radius-md);
   display: flex;
   justify-content: space-between;
-  gap: 0.7rem;
+  gap: var(--js-space-3);
   min-height: 2.1rem;
-  padding: 0 0.62rem;
+  padding: 0 var(--js-space-2);
 }
 
 .settings-preview strong {
   color: var(--js-color-text-strong);
-  font-size: 0.82rem;
+  font-size: var(--js-text-body);
 }
 
 .settings-preview span {
   color: var(--js-color-text-muted);
-  font-size: 0.68rem;
-  font-weight: 700;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -212,7 +144,7 @@
 
 .hotkey-list {
   display: grid;
-  gap: 0.4rem;
+  gap: var(--js-space-1-5);
 }
 
 .hotkey-row {
@@ -221,44 +153,48 @@
   border: 1px solid var(--js-color-border-soft);
   border-radius: var(--js-radius-sm);
   display: grid;
-  gap: 0.7rem;
+  gap: var(--js-space-3);
   grid-template-columns: minmax(0, 1fr) minmax(7.5rem, auto);
   min-height: 2.15rem;
-  padding: 0.34rem 0.42rem 0.34rem 0.58rem;
+  padding: var(--js-space-1-5) var(--js-space-1-5) var(--js-space-1-5) var(--js-space-2);
 }
 
 .hotkey-row > span {
   color: var(--js-color-text);
-  font-size: 0.68rem;
-  font-weight: 750;
-}
-
-.hotkey-capture,
-.hotkey-reset {
-  background: var(--js-bg-control);
-  border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
-  min-height: 1.65rem;
+  font: var(--js-type-body);
 }
 
 .hotkey-capture {
+  background: var(--js-fill-control);
+  border: 1px solid var(--js-stroke);
+  border-radius: var(--js-radius-sm);
+  color: var(--js-fg);
+  min-height: max(var(--js-target-min), var(--js-control-md));
   cursor: crosshair;
-  padding: 0 0.5rem;
+  padding: 0 var(--js-space-2);
   text-align: right;
 }
 
 .hotkey-capture kbd {
   color: var(--js-color-text-strong);
-  font-family: var(--js-font-mono, monospace);
-  font-size: 0.66rem;
-  font-weight: 800;
+  font-family: var(--js-font-mono);
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
 }
 
-.hotkey-capture:hover,
-.hotkey-reset:hover {
-  background: var(--js-color-control-hover);
-  border-color: var(--js-color-accent-border);
+
+.hotkey-capture:hover {
+  background: var(--js-fill-hover);
+  border-color: var(--js-stroke-accent);
+}
+
+.hotkey-capture:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
+.hotkey-reset {
+  align-self: flex-start;
 }
 
 .hotkey-capture:focus-visible {
@@ -267,17 +203,12 @@
   outline: 2px solid var(--js-focus-color);
 }
 
-.hotkey-capture:disabled,
-.hotkey-reset:disabled {
-  cursor: wait;
-  opacity: 0.62;
-}
 
 .hotkey-reset {
   align-self: flex-start;
-  font-size: 0.65rem;
-  font-weight: 800;
-  padding: 0 0.58rem;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
+  padding: 0 var(--js-space-2);
 }
 
 @media (max-width: 25rem) {
@@ -294,29 +225,18 @@
 .settings-power-actions,
 .settings-power-confirm-actions {
   display: grid;
-  gap: 0.42rem;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--js-space-1-5);
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
 }
 
-.settings-power-actions button,
-.settings-power-confirm-actions button {
-  background: var(--js-bg-control);
-  border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
-  font-size: 0.68rem;
-  font-weight: 800;
-  min-height: 1.7rem;
-  padding: 0 0.55rem;
-}
 
 .settings-power-confirm {
   background: var(--js-color-surface-sunken);
   border: 1px solid var(--js-color-accent-border);
   border-radius: var(--js-radius-md);
   display: grid;
-  gap: 0.45rem;
-  padding: 0.58rem;
+  gap: var(--js-space-2);
+  padding: var(--js-space-2);
 }
 
 .settings-power-confirm h3,
@@ -326,40 +246,31 @@
 
 .settings-power-confirm h3 {
   color: var(--js-color-text-strong);
-  font-size: 0.72rem;
+  font: var(--js-type-body-strong);
 }
 
 .settings-power-confirm p {
   color: var(--js-color-text-muted);
-  font-size: 0.64rem;
-  font-weight: 700;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
 }
 
 .settings-power-error,
 .settings-error {
-  color: var(--js-color-danger, #ff7a7a) !important;
+  color: var(--js-fg-danger);
 }
 
 .settings-error {
-  font-size: 0.64rem;
-  font-weight: 700;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   margin: 0;
-}
-
-.settings-power-confirm-actions {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .settings-panel-footer {
   margin-top: 0;
-  padding-bottom: 0.2rem;
+  padding-bottom: var(--js-space-1);
 }
 
-.settings-panel-footer button:last-child {
-  background: var(--js-bg-active);
-  border-color: var(--js-color-accent-border);
-  color: var(--js-color-text-strong);
-}
 .settings-exit {
   --js-color-text: #f1f5ff;
   --js-color-text-strong: #ffffff;
@@ -369,6 +280,10 @@
   --js-color-accent: #b5d0ff;
   --js-color-accent-border: #9dbdf2;
   --js-bg-control: #27364b;
+  --js-color-control: #27364b;
+  --js-color-control-hover: #33455d;
+  --js-color-control-active: #3d5371;
+  --js-color-error-text: #ffffff;
   --js-color-error: #702d3b;
   --js-color-error-border: #ffb5bf;
   --js-focus-ring: 0 0 0 2px #b5d0ff;
@@ -379,5 +294,5 @@
   background: #182231;
   border: 1px solid #58677e;
   border-radius: var(--js-radius-md);
-  padding: .65rem;
+  padding: var(--js-space-3);
 }

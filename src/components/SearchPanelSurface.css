@@ -2,15 +2,15 @@
   background: var(--js-bg-surface);
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-lg);
-  box-shadow: var(--js-shadow-panel);
+  box-shadow: var(--js-elevation-3);
   color: var(--js-color-text);
   display: flex;
   flex-direction: column;
-  gap: var(--js-space-3);
+  gap: var(--js-space-2);
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  padding: var(--js-space-4);
+  padding: var(--js-space-3);
   position: relative;
   width: 100%;
 }
@@ -20,14 +20,14 @@
   border-bottom: 1px solid var(--js-color-border-soft);
   display: flex;
   flex: 0 0 auto;
-  gap: var(--js-space-3);
-  padding: 0 var(--js-space-1) var(--js-space-3);
+  gap: var(--js-space-2);
+  padding: 0 var(--js-space-1) var(--js-space-2);
 }
 
 .search-panel-status {
   color: var(--js-color-text-muted);
-  font-size: 0.62rem;
-  font-weight: 650;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   line-height: 1.2;
   min-height: 0.9rem;
   padding: 0 var(--js-space-1);
@@ -38,13 +38,12 @@
 }
 
 .search-panel-header strong {
-  font-size: 0.9rem;
-  font-weight: 800;
+  font: var(--js-type-body-strong);
 }
 
 .search-panel-header span {
   color: var(--js-color-text-muted);
-  font-size: 0.72rem;
+  font-size: var(--js-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -53,13 +52,13 @@
 .search-panel-header kbd {
   background: var(--js-color-surface-overlay);
   border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-xs);
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-text-muted);
   font: inherit;
-  font-size: 0.56rem;
-  font-weight: 800;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   margin-left: auto;
-  padding: 0.08rem 0.32rem;
+  padding: var(--js-space-0-5) var(--js-space-1-5);
   white-space: nowrap;
 }
 
@@ -67,10 +66,10 @@
   background: var(--js-bg-control);
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-sm);
-  gap: 10px;
+  gap: var(--js-space-3);
   min-height: 52px;
   min-width: 0;
-  padding: 4px 10px 4px 6px;
+  padding: var(--js-space-1) var(--js-space-3) var(--js-space-1) var(--js-space-1-5);
 }
 
 .search-panel-header-centered:focus-within {
@@ -111,11 +110,11 @@
   cursor: pointer;
   font: inherit;
   font-family: var(--js-font-sans);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--js-text-body);
+  font-weight: var(--js-weight-semibold);
   min-height: 34px;
   min-width: 0;
-  padding: 4px 4px 4px 28px;
+  padding: var(--js-space-1) var(--js-space-1) var(--js-space-1) var(--js-space-8);
   width: 112px;
 }
 
@@ -134,7 +133,7 @@
   height: 18px;
   justify-content: center;
   line-height: 0;
-  margin-left: 4px;
+  margin-left: var(--js-space-1);
   width: 8px;
 }
 
@@ -149,15 +148,15 @@
 .search-panel .search-panel-scope .melt-select-content {
   border-radius: var(--js-radius-sm);
   font-family: var(--js-font-sans);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--js-text-body);
+  font-weight: var(--js-weight-semibold);
   max-width: calc(100vw - 16px);
 }
 
 .search-panel .search-panel-scope .melt-select-option {
   font: inherit;
-  gap: 0.35rem;
-  padding: 0 0.35rem;
+  gap: var(--js-space-1-5);
+  padding: 0 var(--js-space-1-5);
 }
 
 .search-panel .search-panel-scope .melt-select-trigger span,
@@ -179,8 +178,9 @@
   color: var(--js-color-text);
   flex: 1 1 0;
   font: inherit;
-  font-size: 0.95rem;
-  font-weight: 650;
+  font-size: var(--js-text-subtitle);
+  line-height: var(--js-leading-subtitle);
+  font-weight: var(--js-weight-semibold);
   height: 42px;
   min-width: 0;
   outline: none;
@@ -190,13 +190,13 @@
 
 .search-panel-query::placeholder {
   color: var(--js-color-text-muted);
-  font-weight: 450;
+  font-weight: var(--js-weight-regular);
   opacity: 1;
 }
 
 /* The composite field owns query focus; keep separate picker/button focus cues. */
 .search-panel-header-centered .search-panel-query {
-  padding-left: 4px;
+  padding-left: var(--js-space-1);
 }
 
 .search-panel-header-centered .search-panel-query:focus-visible {
@@ -204,66 +204,36 @@
   outline: none;
 }
 
-.search-panel-clear-button {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: var(--js-radius-xs);
-  color: var(--js-color-text-muted);
-  cursor: pointer;
-  display: inline-flex;
-  flex: 0 0 auto;
-  font-size: 1rem;
-  font-weight: 800;
-  height: 32px;
-  justify-content: center;
-  line-height: 1;
-  margin-left: 0;
-  padding: 0;
-  width: 28px;
-  z-index: 1;
-}
 
-.search-panel-clear-button:hover,
-.search-panel-clear-button:focus-visible {
-  background: var(--js-color-surface-overlay);
-  color: var(--js-color-text);
+
+.search-panel-clear-button {
+  font-size: var(--js-text-subtitle);
+  height: 32px;
+  z-index: 1;
 }
 
 .result-list {
   align-content: start;
   display: grid;
   flex: 1 1 auto;
-  gap: var(--js-space-2);
+  gap: var(--js-space-1-5);
   grid-auto-rows: minmax(2.55rem, max-content);
   min-height: 0;
   overflow-y: auto;
   scrollbar-color: var(--js-scrollbar-thumb) var(--js-scrollbar-track);
 }
 
-.result-group {
-  display: grid;
-  gap: var(--js-space-1);
-}
 
-.result-group-label {
-  color: var(--js-color-text-subtle);
-  font-size: 0.56rem;
-  font-weight: 850;
-  letter-spacing: 0;
-  padding: 0 var(--js-space-1);
-  text-transform: uppercase;
-}
 
 .result-row {
   align-items: center;
   border: 1px solid transparent;
   border-radius: var(--js-radius-md);
   display: grid;
-  gap: var(--js-space-3);
+  gap: var(--js-space-2);
   grid-template-columns: 1.8rem minmax(0, 1fr) auto;
   min-height: 2.55rem;
-  padding: 0.34rem 0.45rem;
+  padding: var(--js-space-1-5) var(--js-space-2);
   text-align: left;
   user-select: none;
   cursor: pointer;
@@ -283,8 +253,8 @@
   border-radius: var(--js-radius-sm);
   color: var(--js-color-text-muted);
   display: grid;
-  font-size: 0.72rem;
-  font-weight: 800;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
   height: 1.8rem;
   justify-items: center;
   width: 1.8rem;
@@ -308,37 +278,33 @@
 }
 
 .result-copy strong {
-  font-size: 0.76rem;
-  font-weight: 750;
+  font: var(--js-type-body);
+  font-weight: var(--js-weight-semibold);
 }
 
 .result-highlight {
   color: var(--js-color-accent);
-  font-weight: 850;
+  font-weight: var(--js-weight-semibold);
 }
 
 .result-copy small,
 .result-kind {
   color: var(--js-color-text-muted);
-  font-size: 0.62rem;
+  font-size: var(--js-text-caption);
 }
 
-.result-kind,
-.result-action-primary {
-  text-transform: uppercase;
-}
 
 .result-action-primary {
   color: var(--js-color-text);
-  font-size: 0.58rem;
-  font-weight: 850;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
 }
 
 .result-actions {
   align-items: center;
   display: flex;
   white-space: nowrap;
-  gap: var(--js-space-2);
+  gap: var(--js-space-1-5);
 }
 
 .pin-folder {
@@ -346,17 +312,15 @@
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
-  font-size: 0.58rem;
-  font-weight: 800;
-  padding: 0.12rem 0.36rem;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
+  padding: var(--js-space-0-5) var(--js-space-1-5);
 }
 
 .pin-folder-shortcut {
   color: var(--js-color-text-muted);
-  font-size: 0.54rem;
-  font-weight: 750;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
 }
 
 .pin-folder:hover,
@@ -365,32 +329,13 @@
   border-color: var(--js-color-accent-border);
 }
 
-.result-show-more {
-  background: transparent;
-  border: 1px solid var(--js-color-border-soft);
-  border-radius: var(--js-radius-sm);
-  color: var(--js-color-text-muted);
-  cursor: pointer;
-  font-size: 0.6rem;
-  font-weight: 760;
-  justify-self: start;
-  margin-left: calc(1.8rem + var(--js-space-3));
-  padding: 0.18rem 0.44rem;
-  text-transform: uppercase;
-}
 
-.result-show-more:hover,
-.result-show-more:focus-visible {
-  background: var(--js-color-surface-overlay);
-  border-color: var(--js-color-accent-border);
-  color: var(--js-color-text);
-}
 
 .empty-state {
   color: var(--js-color-text-muted);
   display: grid;
   flex: 1 1 auto;
-  font-size: 0.62rem;
+  font-size: var(--js-text-caption);
   min-height: 0;
   place-items: center;
 }
@@ -400,11 +345,11 @@
   border: 0;
   bottom: 0;
   cursor: nwse-resize;
-  height: 1.2rem;
+  height: var(--js-target-min);
   padding: 0;
   position: absolute;
   right: 0;
-  width: 1.2rem;
+  width: var(--js-target-min);
 }
 
 .result-row:focus-visible,
@@ -426,7 +371,7 @@
 
 @media (max-width: 420px) {
   .search-panel {
-    padding: var(--js-space-3);
+    padding: var(--js-space-2);
   }
 
   .result-row {

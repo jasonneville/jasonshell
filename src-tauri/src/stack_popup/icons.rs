@@ -1,18 +1,10 @@
+use crate::icon_store::{self, IconSource, IconStore};
 use crate::stack_popup::models::{StackItemIconResolution, StackItemIconResolutionBatch};
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 use std::time::Instant;
 
-use crate::task_windows::bounded_string_cache::BoundedStringCache;
-
 pub(crate) const STACK_ICON_RESOLVE_BATCH_LIMIT: usize = 24;
-
-static STACK_POPUP_ICON_CACHE: OnceLock<Mutex<BoundedStringCache<String>>> = OnceLock::new();
-const STACK_ICON_CACHE_CAPACITY: usize = 128;
-const STACK_ICON_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
-const STACK_ICON_CACHE_NEGATIVE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) fn resolve_stack_item_icons_for_paths(
     paths: Vec<String>,
@@ -78,72 +70,55 @@ pub(crate) fn resolve_stack_item_icons_batch(
     batch
 }
 
+#[tracing::instrument(level = "debug", name = "stack_icon", skip_all)]
 fn resolve_stack_item_icon(path: &str) -> StackItemIconResolution {
     let trimmed_path = path.trim().to_string();
     let started = Instant::now();
     if trimmed_path.is_empty() {
         return StackItemIconResolution {
             path: path.to_string(),
-            icon_data_url: None,
+            icon_url: None,
             cache_hit: false,
             resolution_duration_ms: started.elapsed().as_millis(),
         };
     }
 
-    let cache_key = normalize_icon_cache_key(&trimmed_path);
-    let (icon_data_url, cache_hit) = if let Some(cached) = cached_stack_icon_lookup(&cache_key) {
-        (cached, true)
-    } else {
-        let icon_data_url = resolve_shell_icon_data_url(&trimmed_path);
-        store_stack_icon_cache_result(cache_key, icon_data_url.clone());
-        (icon_data_url, false)
-    };
+    let (icon_url, cache_hit) =
+        resolve_stack_icon_url(icon_store::global(), &trimmed_path, shell_icon_png);
 
     StackItemIconResolution {
         path: trimmed_path,
-        icon_data_url,
+        icon_url,
         cache_hit,
         resolution_duration_ms: started.elapsed().as_millis(),
     }
 }
 
-fn cached_stack_icon_lookup(cache_key: &str) -> Option<Option<String>> {
-    let cache = STACK_POPUP_ICON_CACHE.get_or_init(|| {
-        Mutex::new(BoundedStringCache::new(
-            STACK_ICON_CACHE_CAPACITY,
-            STACK_ICON_CACHE_TTL,
-            STACK_ICON_CACHE_NEGATIVE_TTL,
-        ))
-    });
-    cache
-        .lock()
-        .ok()
-        .and_then(|mut cache_guard| cache_guard.get_cloned(&cache_key.to_string()))
+/// Icon URL for `path` through the shared icon store (stack namespace), extracting at most once.
+pub(crate) fn stack_icon_url_for_path(path: &Path) -> Option<String> {
+    let text = path.to_string_lossy();
+    if text.trim().is_empty() {
+        return None;
+    }
+    resolve_stack_icon_url(icon_store::global(), text.trim(), shell_icon_png).0
 }
 
-fn store_stack_icon_cache_result(cache_key: String, icon_data_url: Option<String>) {
-    let cache = STACK_POPUP_ICON_CACHE.get_or_init(|| {
-        Mutex::new(BoundedStringCache::new(
-            STACK_ICON_CACHE_CAPACITY,
-            STACK_ICON_CACHE_TTL,
-            STACK_ICON_CACHE_NEGATIVE_TTL,
-        ))
-    });
-    if let Ok(mut cache_guard) = cache.lock() {
-        cache_guard.insert(cache_key, icon_data_url);
-    }
+fn resolve_stack_icon_url<F>(store: &IconStore, path: &str, extractor: F) -> (Option<String>, bool)
+where
+    F: FnOnce(&str) -> Option<Vec<u8>>,
+{
+    let key = normalize_icon_cache_key(path);
+    let resolved = store.resolve(IconSource::Stack, &key, || extractor(path));
+    (
+        resolved.icon.as_ref().map(icon_store::IconRef::url_string),
+        resolved.cache_hit,
+    )
 }
 
 fn normalize_icon_cache_key(path: &str) -> String {
     path.trim().replace('/', "\\").to_lowercase()
 }
 
-#[cfg(target_os = "windows")]
-fn resolve_shell_icon_data_url(path: &str) -> Option<String> {
-    crate::task_windows::shell_file_icon_data_url(Path::new(path)).ok()
-}
-
-#[cfg(not(target_os = "windows"))]
-fn resolve_shell_icon_data_url(_path: &str) -> Option<String> {
-    None
+fn shell_icon_png(path: &str) -> Option<Vec<u8>> {
+    crate::task_windows::shell_file_icon_png(Path::new(path)).ok()
 }

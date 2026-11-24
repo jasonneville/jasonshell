@@ -93,10 +93,10 @@ test('official node tests clean dist-tests before execution', () => {
 
   assert.match(script, /node scripts\/clean-dist-tests\.mjs/);
   assert.match(script, /tsc -p tsconfig\.test\.json/);
-  assert.match(script, /node --test tests\/\*\.test\.mjs/);
+  assert.match(script, /node --import \.\/tests\/helpers\/expandMainRs\.mjs --import \.\/tests\/helpers\/expandSurfaces\.mjs --test tests\/\*\.test\.mjs/);
   assert.ok(
     script.indexOf('node scripts/clean-dist-tests.mjs') < script.indexOf('tsc -p tsconfig.test.json') &&
-      script.indexOf('tsc -p tsconfig.test.json') < script.indexOf('node --test tests/*.test.mjs'),
+      script.indexOf('tsc -p tsconfig.test.json') < script.indexOf('--test tests/*.test.mjs'),
     'test:node must clean dist-tests, compile, then run node tests'
   );
 });

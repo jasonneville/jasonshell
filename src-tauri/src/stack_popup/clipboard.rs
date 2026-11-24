@@ -1,21 +1,21 @@
-#[cfg(test)]
-use crate::stack_popup::file_ops::{copy_path_with_journal, move_path_with_fallback_journal};
-use crate::stack_popup::file_ops::{
-    available_destination_path, ensure_paste_destination_allowed,
-    copy_path_with_journal_progress, move_path_with_fallback_journal_progress, MoveMethod,
-};
 #[cfg(windows)]
 use super::local_drop::{UndoItem, MAX_LOCAL_ITEMS};
+use crate::stack_popup::file_ops::{
+    available_destination_path, copy_path_with_journal_progress, ensure_paste_destination_allowed,
+    move_path_with_fallback_journal_progress, MoveMethod,
+};
+#[cfg(test)]
+use crate::stack_popup::file_ops::{copy_path_with_journal, move_path_with_fallback_journal};
 use crate::stack_popup::items::stack_item_from_path;
+use crate::stack_popup::models::StackFileOperationProgress;
 use crate::stack_popup::models::{
     ClipboardMode, StackClipboard, StackPasteFailure, StackPasteResult, StackPopupRuntimeState,
 };
 use crate::stack_popup::paths::{normalize_existing_dir, normalize_existing_path};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use tauri::WebviewWindow;
 use tauri::{AppHandle, Manager, State};
-use tauri::{Emitter, WebviewWindow};
-use crate::stack_popup::models::StackFileOperationProgress;
 
 #[cfg(target_os = "windows")]
 struct ClipboardSession;
@@ -26,7 +26,9 @@ use super::models::NativeCutPublication;
 #[cfg(windows)]
 impl NativeCutPublication {
     fn retire(self) -> Result<(), String> {
-        use windows::Win32::System::DataExchange::{EmptyClipboard, GetClipboardOwner, GetClipboardSequenceNumber};
+        use windows::Win32::System::DataExchange::{
+            EmptyClipboard, GetClipboardOwner, GetClipboardSequenceNumber,
+        };
 
         // Hold the OS clipboard lock from comparison through clearing. A busy
         // clipboard must not leave a completed move backed by a live stale cut.
@@ -37,8 +39,12 @@ impl NativeCutPublication {
             if current == 0 || self.sequence == 0 {
                 return Err("Unable to verify the staged Cut clipboard".into());
             }
-            if current == self.sequence && GetClipboardOwner().ok().map(|owner| owner.0 as isize) == Some(self.owner) {
-                EmptyClipboard().map_err(|error| format!("Failed to retire the staged Cut clipboard: {error}"))?;
+            if current == self.sequence
+                && GetClipboardOwner().ok().map(|owner| owner.0 as isize) == Some(self.owner)
+            {
+                EmptyClipboard().map_err(|error| {
+                    format!("Failed to retire the staged Cut clipboard: {error}")
+                })?;
             }
         }
         Ok(())
@@ -167,16 +173,27 @@ pub(crate) fn set_stack_clipboard(
         .collect::<Result<Vec<_>, _>>()?;
 
     #[cfg(target_os = "windows")]
-    let (_session, native_cut) = set_native_file_clipboard(window.hwnd().map_err(|_| "File clipboard owner unavailable")?, &resolved, mode)?;
+    let (_session, native_cut) = set_native_file_clipboard(
+        window
+            .hwnd()
+            .map_err(|_| "File clipboard owner unavailable")?,
+        &resolved,
+        mode,
+    )?;
     #[cfg(not(windows))]
     let _ = window;
 
     // Keep the native clipboard open until the matching internal snapshot is staged.
     let mut state = state.lock().map_err(|_| "Stack popup state unavailable")?;
     state.clipboard_revision = state.clipboard_revision.wrapping_add(1);
-    state.clipboard = Some(StackClipboard { mode, paths: resolved });
+    state.clipboard = Some(StackClipboard {
+        mode,
+        paths: resolved,
+    });
     #[cfg(windows)]
-    { state.native_cut = native_cut; }
+    {
+        state.native_cut = native_cut;
+    }
     Ok(())
 }
 
@@ -187,79 +204,114 @@ pub(crate) async fn paste_stack_clipboard_items_async(
     window: WebviewWindow,
     operation_id: String,
 ) -> Result<StackPasteResult, String> {
-    let mut progress = StackFileOperationProgress::new(operation_id, "paste", "planning", super::file_ops::now_ms());
+    let mut progress = StackFileOperationProgress::new(
+        operation_id,
+        "paste",
+        "planning",
+        super::file_ops::now_ms(),
+    );
     let started = progress.clone();
-    let report = |progress: &StackFileOperationProgress| { let _ = window.emit(crate::contracts::events::STACK_FILE_OPERATION_PROGRESS, progress); };
+    let report = |progress: &StackFileOperationProgress| {
+        let _ = crate::ipc::emit::to_label(
+            &window,
+            window.label(),
+            crate::contracts::events::STACK_FILE_OPERATION_PROGRESS,
+            progress,
+        );
+    };
     report(&progress);
     let result: Result<StackPasteResult, String> = async {
-    let destination = PathBuf::from(normalize_existing_dir(&destination)?);
-    let emergency_disable =
-        crate::stack_popup::recovery_journal::emergency_recovery_journal_disable();
-    let journal_dir = if emergency_disable {
-        None
-    } else {
-        Some(recovery_journal_dir(app_handle)?)
-    };
-    let snapshot = clipboard_for_paste(state)?;
-    let clipboard_revision = snapshot.revision;
-    let clipboard = snapshot.clipboard;
-    #[cfg(windows)]
-    let native_cut = snapshot.native_cut;
-    let mode = clipboard.mode;
-    #[cfg(windows)]
-    let permit = if mode == ClipboardMode::Cut {
-        Some(state.lock().map_err(|_| "Stack popup state unavailable")?.move_undo.reserve()?)
-    } else {
-        None
-    };
-    #[cfg(windows)]
-    let owner = permit.as_ref().and_then(|_| {
-        // External Cut publications cannot be retired by Stack. Restoring their
-        // sources would make the unchanged publication actionable again.
-        (clipboard_revision.is_some() && window.label() == crate::shell_windows::STACK_POPUP_LABEL)
-            .then(|| super::visible_local_drop_owner(app_handle, &window).ok()).flatten()
-    });
-    let worker_window = window.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+        let destination = PathBuf::from(normalize_existing_dir(&destination)?);
+        let emergency_disable =
+            crate::stack_popup::recovery_journal::emergency_recovery_journal_disable();
+        let journal_dir = if emergency_disable {
+            None
+        } else {
+            Some(recovery_journal_dir(app_handle)?)
+        };
+        let snapshot = clipboard_for_paste(state)?;
+        let clipboard_revision = snapshot.revision;
+        let clipboard = snapshot.clipboard;
         #[cfg(windows)]
-        if let Some(publication) = native_cut {
-            // Retire before mutating. Failed items remain staged internally
-            // without republishing stale paths to the system clipboard.
-            publication.retire()?;
-        }
-        let worker_result = paste_clipboard_items_progress(
-            &clipboard, &destination, journal_dir.as_deref(), &worker_window, &mut progress,
+        let native_cut = snapshot.native_cut;
+        let mode = clipboard.mode;
+        #[cfg(windows)]
+        let permit = if mode == ClipboardMode::Cut {
+            Some(
+                state
+                    .lock()
+                    .map_err(|_| "Stack popup state unavailable")?
+                    .move_undo
+                    .reserve()?,
+            )
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let owner = permit.as_ref().and_then(|_| {
+            // External Cut publications cannot be retired by Stack. Restoring their
+            // sources would make the unchanged publication actionable again.
+            (clipboard_revision.is_some()
+                && window.label() == crate::shell_windows::STACK_POPUP_LABEL)
+                .then(|| super::visible_local_drop_owner(app_handle, &window).ok())
+                .flatten()
+        });
+        let worker_window = window.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
             #[cfg(windows)]
-            owner.is_some(),
-        );
+            if let Some(publication) = native_cut {
+                // Retire before mutating. Failed items remain staged internally
+                // without republishing stale paths to the system clipboard.
+                publication.retire()?;
+            }
+            let worker_result = paste_clipboard_items_progress(
+                &clipboard,
+                &destination,
+                journal_dir.as_deref(),
+                &worker_window,
+                &mut progress,
+                #[cfg(windows)]
+                owner.is_some(),
+            );
+            #[cfg(windows)]
+            return Ok::<_, String>((worker_result, permit));
+            #[cfg(not(windows))]
+            Ok::<_, String>(worker_result)
+        })
+        .await
+        .map_err(|error| format!("Failed to join stack paste task: {error}"))??;
+
         #[cfg(windows)]
-        return Ok::<_, String>((worker_result, permit));
+        let (worker_result, permit) = result;
         #[cfg(not(windows))]
-        Ok::<_, String>(worker_result)
-    })
-    .await
-    .map_err(|error| format!("Failed to join stack paste task: {error}"))??;
+        let worker_result = result;
+        let mut result = worker_result.result;
+        #[cfg(windows)]
+        if let Some(permit) = permit.as_ref() {
+            result.undo_move_id = super::record_stack_move(
+                state,
+                permit,
+                owner,
+                worker_result.moved,
+                worker_result.undo_items,
+            );
+        }
+        #[cfg(not(windows))]
+        if worker_result.moved > 0 {
+            result.undo_move_id = Some(None);
+        }
 
-    #[cfg(windows)]
-    let (worker_result, permit) = result;
-    #[cfg(not(windows))]
-    let worker_result = result;
-    let mut result = worker_result.result;
-    #[cfg(windows)]
-    if let Some(permit) = permit.as_ref() {
-        result.undo_move_id = super::record_stack_move(state, permit, owner, worker_result.moved, worker_result.undo_items);
-    }
-    #[cfg(not(windows))]
-    if worker_result.moved > 0 {
-        result.undo_move_id = Some(None);
-    }
+        if matches!(mode, ClipboardMode::Cut) {
+            update_cut_clipboard_after_paste(
+                state,
+                clipboard_revision,
+                worker_result.retry_cut_paths,
+            );
+        }
 
-    if matches!(mode, ClipboardMode::Cut) {
-        update_cut_clipboard_after_paste(state, clipboard_revision, worker_result.retry_cut_paths);
+        Ok(result)
     }
-
-    Ok(result)
-    }.await;
+    .await;
     if let Err(error) = &result {
         let mut failed = started;
         failed.error = Some(error.clone());
@@ -274,13 +326,19 @@ fn update_cut_clipboard_after_paste(
     clipboard_revision: Option<u64>,
     retry_cut_paths: Vec<PathBuf>,
 ) {
-    let Some(revision) = clipboard_revision else { return };
+    let Some(revision) = clipboard_revision else {
+        return;
+    };
     let Ok(mut state) = state.lock() else { return };
-    if state.clipboard_revision != revision { return; }
+    if state.clipboard_revision != revision {
+        return;
+    }
 
     state.clipboard_revision = state.clipboard_revision.wrapping_add(1);
     #[cfg(windows)]
-    { state.native_cut = None; }
+    {
+        state.native_cut = None;
+    }
     if retry_cut_paths.is_empty() {
         state.clipboard = None;
     } else {
@@ -313,12 +371,13 @@ fn clipboard_for_paste(
         }
     }
 
-    read_native_file_clipboard()?.map(|clipboard| ClipboardSnapshot {
-        clipboard,
-        revision: None,
-        #[cfg(windows)]
-        native_cut: None,
-    })
+    read_native_file_clipboard()?
+        .map(|clipboard| ClipboardSnapshot {
+            clipboard,
+            revision: None,
+            #[cfg(windows)]
+            native_cut: None,
+        })
         .ok_or_else(|| "Stack clipboard is empty".to_string())
 }
 
@@ -341,7 +400,11 @@ pub(crate) fn paste_clipboard_items(
         }
     }
 
-    StackPasteResult { pasted, failures, undo_move_id: None }
+    StackPasteResult {
+        pasted,
+        failures,
+        undo_move_id: None,
+    }
 }
 
 struct PasteWorkerResult {
@@ -353,11 +416,21 @@ struct PasteWorkerResult {
 }
 
 fn paste_clipboard_items_progress(
-    clipboard: &StackClipboard, destination: &Path, journal_dir: Option<&Path>,
-    window: &WebviewWindow, progress: &mut StackFileOperationProgress,
+    clipboard: &StackClipboard,
+    destination: &Path,
+    journal_dir: Option<&Path>,
+    window: &WebviewWindow,
+    progress: &mut StackFileOperationProgress,
     #[cfg(windows)] track_undo: bool,
 ) -> PasteWorkerResult {
-    let report = |p: &StackFileOperationProgress| { let _ = window.emit(crate::contracts::events::STACK_FILE_OPERATION_PROGRESS, p); };
+    let report = |p: &StackFileOperationProgress| {
+        let _ = crate::ipc::emit::to_label(
+            window,
+            window.label(),
+            crate::contracts::events::STACK_FILE_OPERATION_PROGRESS,
+            p,
+        );
+    };
     let mut pasted = Vec::new();
     let mut failures = Vec::new();
     let mut moved_count = 0;
@@ -368,63 +441,96 @@ fn paste_clipboard_items_progress(
         let mut did_move = false;
         progress.current_path = Some(source.to_string_lossy().into_owned());
         progress.determinate = false;
-        progress.total_files = None; progress.completed_files = None;
-        progress.total_bytes = None; progress.completed_bytes = None;
-        progress.phase("planning"); report(progress);
+        progress.total_files = None;
+        progress.completed_files = None;
+        progress.total_bytes = None;
+        progress.completed_bytes = None;
+        progress.phase("planning");
+        report(progress);
         let item = (|| {
             ensure_paste_destination_allowed(source, destination)?;
             let target = available_destination_path(destination, source)?;
             if clipboard.mode == ClipboardMode::Copy {
                 let (files, bytes) = super::file_ops::scan_copy_totals(source)?;
-                progress.total_files = Some(files); progress.completed_files = Some(0);
-                progress.total_bytes = Some(bytes); progress.completed_bytes = Some(0);
-                progress.determinate = true; progress.phase("copying"); report(progress);
-                copy_path_with_journal_progress(source, &target, journal_dir, &mut |path, bytes| {
-                    progress.completed_files = Some(progress.completed_files.unwrap_or(0) + 1);
-                    progress.completed_bytes = Some(progress.completed_bytes.unwrap_or(0).saturating_add(bytes));
-                    progress.current_path = Some(path.to_string_lossy().into_owned());
-                    progress.phase("copying"); report(progress);
-                })?;
+                progress.total_files = Some(files);
+                progress.completed_files = Some(0);
+                progress.total_bytes = Some(bytes);
+                progress.completed_bytes = Some(0);
+                progress.determinate = true;
+                progress.phase("copying");
+                report(progress);
+                copy_path_with_journal_progress(
+                    source,
+                    &target,
+                    journal_dir,
+                    &mut |path, bytes| {
+                        progress.completed_files = Some(progress.completed_files.unwrap_or(0) + 1);
+                        progress.completed_bytes =
+                            Some(progress.completed_bytes.unwrap_or(0).saturating_add(bytes));
+                        progress.current_path = Some(path.to_string_lossy().into_owned());
+                        progress.phase("copying");
+                        report(progress);
+                    },
+                )?;
             } else {
-                progress.phase("moving"); report(progress);
+                progress.phase("moving");
+                report(progress);
                 // The rename path is phase-only; only fallback copy has scanned totals.
                 let progress_cell = std::cell::RefCell::new(&mut *progress);
                 #[cfg(windows)]
                 let mut undo_item = if track_undo && clipboard.paths.len() <= MAX_LOCAL_ITEMS {
                     UndoItem::before_clipboard_rename(source, &target)
-                } else { None };
-                move_path_with_fallback_journal_progress(source, &target, journal_dir,
+                } else {
+                    None
+                };
+                move_path_with_fallback_journal_progress(
+                    source,
+                    &target,
+                    journal_dir,
                     &mut |path, bytes| {
                         let mut progress = progress_cell.borrow_mut();
                         progress.completed_files = Some(progress.completed_files.unwrap_or(0) + 1);
-                        progress.completed_bytes = Some(progress.completed_bytes.unwrap_or(0).saturating_add(bytes));
+                        progress.completed_bytes =
+                            Some(progress.completed_bytes.unwrap_or(0).saturating_add(bytes));
                         progress.current_path = Some(path.to_string_lossy().into_owned());
-                        progress.phase("copying"); report(&progress);
+                        progress.phase("copying");
+                        report(&progress);
                     },
                     &mut || {
                         let mut progress = progress_cell.borrow_mut();
                         let (files, bytes) = super::file_ops::scan_copy_totals(source)?;
-                        progress.total_files = Some(files); progress.completed_files = Some(0);
-                        progress.total_bytes = Some(bytes); progress.completed_bytes = Some(0);
+                        progress.total_files = Some(files);
+                        progress.completed_files = Some(0);
+                        progress.total_bytes = Some(bytes);
+                        progress.completed_bytes = Some(0);
                         progress.determinate = true;
-                        progress.phase("copying"); report(&progress);
+                        progress.phase("copying");
+                        report(&progress);
                         Ok(())
-                    }, &mut || {
+                    },
+                    &mut || {
                         let mut progress = progress_cell.borrow_mut();
                         progress.determinate = false;
-                        progress.total_files = None; progress.completed_files = None;
-                        progress.total_bytes = None; progress.completed_bytes = None;
-                        progress.phase("deleting"); report(&progress);
-                    }, &mut |method: MoveMethod| {
+                        progress.total_files = None;
+                        progress.completed_files = None;
+                        progress.total_bytes = None;
+                        progress.completed_bytes = None;
+                        progress.phase("deleting");
+                        report(&progress);
+                    },
+                    &mut |method: MoveMethod| {
                         did_move = true;
                         moved_count += 1;
                         #[cfg(windows)]
                         if let MoveMethod::Rename = method {
-                            undo_items.extend(undo_item.take().and_then(UndoItem::verify_clipboard_rename));
+                            undo_items.extend(
+                                undo_item.take().and_then(UndoItem::verify_clipboard_rename),
+                            );
                         }
                         #[cfg(not(windows))]
                         let _ = method;
-                    })?;
+                    },
+                )?;
             }
             stack_item_from_path(target)
         })();
@@ -434,18 +540,31 @@ fn paste_clipboard_items_progress(
                 if clipboard.mode == ClipboardMode::Cut && !did_move {
                     retry_cut_paths.push(source.clone());
                 }
-                failures.push(StackPasteFailure { path: source.to_string_lossy().into_owned(), message });
+                failures.push(StackPasteFailure {
+                    path: source.to_string_lossy().into_owned(),
+                    message,
+                });
             }
         }
     }
     progress.determinate = false;
-    progress.total_files = None; progress.completed_files = None;
-    progress.total_bytes = None; progress.completed_bytes = None;
-    if failures.is_empty() { progress.phase("completed"); }
-    else { progress.error = Some(format!("{} item(s) could not be pasted", failures.len())); progress.phase("failed"); }
+    progress.total_files = None;
+    progress.completed_files = None;
+    progress.total_bytes = None;
+    progress.completed_bytes = None;
+    if failures.is_empty() {
+        progress.phase("completed");
+    } else {
+        progress.error = Some(format!("{} item(s) could not be pasted", failures.len()));
+        progress.phase("failed");
+    }
     report(progress);
     PasteWorkerResult {
-        result: StackPasteResult { pasted, failures, undo_move_id: None },
+        result: StackPasteResult {
+            pasted,
+            failures,
+            undo_move_id: None,
+        },
         moved: moved_count,
         retry_cut_paths,
         #[cfg(windows)]
@@ -501,8 +620,7 @@ fn read_native_file_clipboard() -> Result<Option<StackClipboard>, String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HGLOBAL;
     use windows::Win32::System::DataExchange::{
-        GetClipboardData, IsClipboardFormatAvailable,
-        RegisterClipboardFormatW,
+        GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
     };
     use windows::Win32::System::Ole::CF_HDROP;
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};

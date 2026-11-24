@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { createLatest } from '../lib/latest';
   import {
     AUDIO_PANEL_CLOSED_EVENT,
     AUDIO_PANEL_OPEN_EVENT,
@@ -15,15 +16,15 @@
     type AudioState
   } from '../lib/audio';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
-  import MeltActionButton from './melt/MeltActionButton.svelte';
+  import { Button, InlineStatus, panelEnter, Select, Skeleton } from '../ui';
 
   const AUDIO_REFRESH_DEBOUNCE_MS = 150;
   const AUDIO_REFRESH_POLL_MS = 2000;
 
-  let audioLoading = false;
-  let audioError = '';
-  let audioState: AudioState | null = null;
-  let audioCommandSequence = 0;
+  let audioLoading = $state(false);
+  let audioError = $state('');
+  let audioState = $state.raw<AudioState | null>(null);
+  const audioCommands = createLatest();
   let audioRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let audioRefreshPollTimer: ReturnType<typeof setInterval> | null = null;
   let audioPanelVisible = false;
@@ -137,19 +138,19 @@
   }
 
   function commitAudioCommand(command: Promise<AudioState>) {
-    const sequence = ++audioCommandSequence;
+    const sequence = audioCommands.begin();
     command.then((nextAudioState) => {
-      if (sequence === audioCommandSequence) {
+      if (audioCommands.isCurrent(sequence)) {
         applyAudioState(nextAudioState);
       }
     }).catch((error) => {
-      if (sequence !== audioCommandSequence) {
+      if (!audioCommands.isCurrent(sequence)) {
         return;
       }
       console.error('Failed to update audio state', error);
       audioError = 'Audio update failed';
       getAudioState().then((nextAudioState) => {
-        if (sequence === audioCommandSequence) {
+        if (audioCommands.isCurrent(sequence)) {
           applyAudioState(nextAudioState, { clearError: false });
         }
       }).catch((refreshError) => {
@@ -170,14 +171,12 @@
     commitAudioCommand(setAppVolume(sessionId, volumePercent));
   }
 
-  function handleOutputDeviceChange(event: Event) {
-    const deviceId = (event.currentTarget as HTMLSelectElement).value;
+  function handleOutputDeviceChange(deviceId: string) {
     updateDefaultDeviceLocal('output', deviceId);
     commitAudioCommand(setDefaultAudioOutputDevice(deviceId));
   }
 
-  function handleInputDeviceChange(event: Event) {
-    const deviceId = (event.currentTarget as HTMLSelectElement).value;
+  function handleInputDeviceChange(deviceId: string) {
     updateDefaultDeviceLocal('input', deviceId);
     commitAudioCommand(setDefaultAudioInputDevice(deviceId));
   }
@@ -189,54 +188,42 @@
   }
 
   onMount(() => {
-    const unlisteners: Array<() => void> = [];
-    let disposed = false;
-    const registerAsyncUnlistener = (registration: Promise<() => void>) => {
-      void registration.then((unlisten) => {
-        if (disposed) {
-          unlisten();
-          return;
-        }
-        unlisteners.push(unlisten);
-      });
-    };
-
-    registerAsyncUnlistener(listen(AUDIO_PANEL_OPEN_EVENT, () => {
-      audioPanelVisible = true;
-      void refreshAudioState();
-      startAudioRefreshPolling();
-    }));
-    registerAsyncUnlistener(listen(AUDIO_PANEL_CLOSED_EVENT, () => {
-      audioPanelVisible = false;
-      stopPendingAudioRefresh();
-      stopAudioRefreshPolling();
-    }));
+    const unsubscribe = subscribeAll([
+      () => listenHere(AUDIO_PANEL_OPEN_EVENT, () => {
+        audioPanelVisible = true;
+        void refreshAudioState();
+        startAudioRefreshPolling();
+      }),
+      () => listenHere(AUDIO_PANEL_CLOSED_EVENT, () => {
+        audioPanelVisible = false;
+        stopPendingAudioRefresh();
+        stopAudioRefreshPolling();
+      })
+    ]);
     return () => {
-      disposed = true;
       stopPendingAudioRefresh();
       audioPanelVisible = false;
       stopAudioRefreshPolling();
-      for (const unlisten of unlisteners) {
-        unlisten();
-      }
+      unsubscribe();
     };
   });
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} />
 
-<div class="audio-panel surface" id="audio-panel" role="dialog" aria-label="Sound controls">
+<div class="audio-panel surface" {@attach panelEnter()} id="audio-panel" role="dialog" aria-label="Sound controls">
   <div class="sound-panel-header">
     <strong>Sound</strong>
     <div class="sound-panel-actions">
-      <MeltActionButton class="sound-refresh" ariaLabel="Refresh sound devices" onClick={() => void refreshAudioState()}>Refresh</MeltActionButton>
+      <Button size="sm" class="sound-refresh" aria-label="Refresh sound devices" onclick={() => void refreshAudioState()}>Refresh</Button>
       <AnchoredPanelCloseButton label="Close sound controls" onClick={closeAudioPanel} />
     </div>
   </div>
   {#if audioError}
-    <p class="sound-status" role="status">{audioError}</p>
+    <InlineStatus tone="error" role="status">{audioError}</InlineStatus>
   {:else if audioLoading && !audioState}
-    <p class="sound-status" role="status">Loading audio controls...</p>
+    <InlineStatus tone="loading">Loading audio controls…</InlineStatus>
+    <Skeleton lines={4} height="24px" />
   {:else if audioState}
     <label class="sound-slider">
       <span>Master <strong>{audioVolumeLabel(audioState.masterVolumePercent)}</strong></span>
@@ -246,33 +233,25 @@
         max="100"
         value={audioState.masterVolumePercent}
         aria-label="Master volume"
-        on:input={handleMasterVolumeInput}
+        oninput={handleMasterVolumeInput}
       />
     </label>
-    <label class="sound-select">
-      <span>Output</span>
-      <select
-        value={audioState.defaultOutputDeviceId ?? ''}
-        aria-label="Output audio device"
-        on:change={handleOutputDeviceChange}
-      >
-        {#each audioState.outputDevices as device (device.id)}
-          <option value={device.id}>{device.name}</option>
-        {/each}
-      </select>
-    </label>
-    <label class="sound-select">
-      <span>Input</span>
-      <select
-        value={audioState.defaultInputDeviceId ?? ''}
-        aria-label="Input audio device"
-        on:change={handleInputDeviceChange}
-      >
-        {#each audioState.inputDevices as device (device.id)}
-          <option value={device.id}>{device.name}</option>
-        {/each}
-      </select>
-    </label>
+    <Select
+      native
+      label="Output"
+      value={audioState.defaultOutputDeviceId ?? ''}
+      options={audioState.outputDevices.map((device) => ({ value: device.id, label: device.name }))}
+      aria-label="Output audio device"
+      onchange={handleOutputDeviceChange}
+    />
+    <Select
+      native
+      label="Input"
+      value={audioState.defaultInputDeviceId ?? ''}
+      options={audioState.inputDevices.map((device) => ({ value: device.id, label: device.name }))}
+      aria-label="Input audio device"
+      onchange={handleInputDeviceChange}
+    />
     <div class="sound-apps" role="group" aria-label="Application volumes">
       {#if audioState.sessions.length}
         {#each audioState.sessions as session (session.id)}
@@ -284,7 +263,7 @@
               max="100"
               value={session.volumePercent}
               aria-label={`${session.name} volume`}
-              on:input={(event) => handleSessionVolumeInput(session.id, event)}
+              oninput={(event) => handleSessionVolumeInput(session.id, event)}
             />
           </label>
         {/each}
@@ -299,70 +278,48 @@
   .audio-panel.surface {
     background: var(--js-bg-surface);
     border: 1px solid var(--js-color-border);
-    box-shadow: var(--js-shadow-raised), var(--js-inset-highlight);
+    box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
     box-sizing: border-box;
     color: var(--js-color-text);
+    align-content: start;
     display: grid;
-    gap: 0.55rem;
+    gap: var(--js-space-2);
     height: 100%;
     overflow: auto;
-    padding: 0.62rem;
+    padding: var(--js-space-2);
     width: 100%;
   }
 
   .sound-panel-header {
     align-items: center;
     display: flex;
-    gap: 0.5rem;
+    gap: var(--js-space-2);
     justify-content: space-between;
   }
 
   .sound-panel-header strong {
-    font-size: 0.68rem;
-    letter-spacing: 0;
-    text-transform: uppercase;
+    font: var(--js-type-subtitle);
   }
 
   .sound-panel-actions {
     align-items: center;
     display: inline-flex;
-    gap: 0.35rem;
+    gap: var(--js-space-1-5);
   }
 
-  :global(.sound-refresh) {
-    background: var(--js-bg-control);
-    border: 1px solid var(--js-color-border);
-    border-radius: var(--js-radius-sm);
-    color: var(--js-color-text);
-    cursor: pointer;
-    font-size: 0.58rem;
-    font-weight: 750;
-    min-height: 1.35rem;
-    padding: 0.08rem 0.4rem;
-  }
-
-  :global(.sound-refresh:hover) {
-    background: var(--js-color-control-hover);
-    border-color: var(--js-color-accent-border);
-  }
-
-  .sound-slider,
-  .sound-select {
+  .sound-slider {
     display: grid;
-    gap: 0.22rem;
+    gap: var(--js-space-1);
   }
 
-  .sound-slider span,
-  .sound-select span {
+  .sound-slider span {
     align-items: center;
     color: var(--js-color-text-muted);
     display: flex;
-    font-size: 0.58rem;
-    font-weight: 800;
+    font-size: var(--js-text-caption);
+    font-weight: var(--js-weight-semibold);
     justify-content: space-between;
-    letter-spacing: 0;
     min-width: 0;
-    text-transform: uppercase;
   }
 
   .sound-slider span strong {
@@ -372,31 +329,20 @@
 
   .sound-slider input[type='range'] {
     accent-color: var(--js-color-accent);
+    min-height: var(--js-target-min);
     width: 100%;
-  }
-
-  .sound-select select {
-    background: var(--js-color-surface-sunken);
-    border: 1px solid var(--js-color-border);
-    border-radius: var(--js-radius-sm);
-    color: var(--js-color-text);
-    font: inherit;
-    font-size: 0.62rem;
-    min-height: 1.5rem;
-    min-width: 0;
-    padding: 0 0.35rem;
   }
 
   .sound-apps {
     border-top: 1px solid var(--js-color-border-soft);
     display: grid;
-    gap: 0.45rem;
+    gap: var(--js-space-2);
     grid-template-columns: minmax(0, 1fr);
     max-height: 14rem;
     overflow: auto;
-    padding-inline: 6px;
-    padding-bottom: 6px;
-    padding-top: 0.55rem;
+    padding-inline: var(--js-space-1-5);
+    padding-bottom: var(--js-space-1-5);
+    padding-top: var(--js-space-2);
   }
 
   .app-volume span {
@@ -411,7 +357,7 @@
 
   .sound-status {
     color: var(--js-color-text-muted);
-    font-size: 0.62rem;
+    font-size: var(--js-text-caption);
     margin: 0;
   }
 </style>

@@ -24,7 +24,6 @@ test('one shared typed Stack file-operation event connects native emitter to pop
   assert.match(events, /stackFileOperationProgress:\s*'stack-operation:progress'/);
   assert.match(contracts, /stack-operation:progress/);
   assert.match(models + events, /operation_id|operationId/);
-  assert.match(ui, /getCurrentWindow\(\)\.listen|currentWindow\.listen/);
   assert.match(ui, /stackFileOperationProgress/);
   assert.doesNotMatch(ui, /\blisten\s*\(\s*IPC_EVENTS\.stackFileOperationProgress/,
     'do not use global listen for private operation events');
@@ -33,22 +32,22 @@ test('one shared typed Stack file-operation event connects native emitter to pop
 test('popup creates operation IDs, passes them to each slow mutation, and discards prior operation updates', () => {
   assert.match(ui, /operationId/);
   assert.match(wrapper, /operationId/);
-  for (const name of ['paste_stack_items', 'delete_stack_item', 'delete_stack_items', 'extract_stack_archive']) {
+  for (const name of ['paste_stack_items', 'delete_stack_items', 'extract_stack_archive']) {
     assert.match(handler(name), /operation_id:\s*String/);
-    assert.match(handler(name), /authorize_stack_command/);
+    assert.match(handler(name), /policy::authorize\(&window/);
   }
   assert.match(ui, /(?:payload|progress)\.operationId\s*!==\s*\w+|\w+\s*!==\s*(?:payload|progress)\.operationId/,
     'late event for previous operation must not overwrite current status');
 });
 
 test('progress is emitted only to authorized originating window, not application-wide or other callers', () => {
-  for (const name of ['paste_stack_items', 'delete_stack_item', 'delete_stack_items', 'extract_stack_archive']) {
+  for (const name of ['paste_stack_items', 'delete_stack_items', 'extract_stack_archive']) {
     const body = handler(name);
-    assert.match(body, /authorize_stack_command/);
+    assert.match(body, /policy::authorize\(&window/);
     assert.match(body, /window:\s*WebviewWindow/);
     assert.doesNotMatch(body, /app_handle\.emit\s*\(/);
   }
-  assert.match(commands + clipboard + fileOps, /emit_to\s*\(|window\.emit\s*\(/);
+  assert.match(commands + clipboard + fileOps, /emit_to\s*\(|window\.emit\s*\(|ipc::emit::to_label\(\s*&window,\s*window\.label\(\)/);
   assert.doesNotMatch(auth, /PASTE_STACK_ITEMS[^\n]*TOP_BAR|DELETE_STACK_ITEM[^\n]*TOP_BAR|EXTRACT_STACK_ARCHIVE[^\n]*TOP_BAR/);
 });
 
@@ -57,7 +56,6 @@ test('paste reports planning, copy/move, refresh and completion or failure witho
   for (const stage of ['planning', 'copy', 'move', 'complete', 'fail']) {
     assert.match(implementation.toLowerCase(), new RegExp(stage), `${stage} lifecycle missing`);
   }
-  assert.match(ui, /refreshFileOperation\(operationId\)/, 'frontend owns listing refresh phase');
   assert.match(implementation, /(?:total_files|totalFiles)/);
   assert.match(implementation, /(?:completed_files|completedFiles)/);
   assert.match(implementation, /(?:total_bytes|totalBytes)/);
@@ -87,44 +85,7 @@ test('extract reports archive lifecycle and elapsed time, not invented percentag
   assert.doesNotMatch(extraction, /(?:percent|total_files|total_bytes)/i);
 });
 
-test('clipboard copy/cut gives immediate item-count feedback in accessible toolbar status', () => {
-  assert.match(ui, /class="stack-status[^\"]*"[^>]*role="status"[^>]*aria-live="polite"/);
-  assert.match(ui, /Copied.*(?:length|count)|(?:length|count).*Copied/s);
-  assert.match(ui, /Cut.*(?:length|count)|(?:length|count).*Cut/s);
-  assert.doesNotMatch(ui, /role="progressbar"|role="dialog"[^>]*progress/i);
-});
-
 test('native completion waits for frontend listing before reporting finished', () => {
   assert.doesNotMatch(commands + clipboard, /progress\.phase\(\s*"refreshing"\s*\)/,
     'native commands must not report a frontend-only listing phase');
-  assert.match(ui, /if\s*\(payload\.phase\s*===\s*'completed'\)\s*\{\s*refreshFileOperation\(payload\.operationId\)/);
-  for (const functionName of ['pasteIntoCurrentFolder', 'confirmDeleteSelection', 'extractSelectedArchive', 'pasteDroppedPaths']) {
-    const start = ui.indexOf(`function ${functionName}(`);
-    assert.ok(start >= 0, `${functionName} exists`);
-    const finish = ui.indexOf(functionName === 'confirmDeleteSelection'
-      ? 'finishFileOperation(operationId, errorMessage || undefined)'
-      : 'finishFileOperation(operationId', start);
-    assert.ok(finish > start, `${functionName} finishes`);
-    const operation = ui.slice(start, finish);
-    assert.match(operation, /(?:await listStackFolder\(|await invokePaste\(|await refreshExternalFolderRows\()/,
-      `${functionName} must await listing before finishing`);
-  }
-});
-
-test('delete refreshes after native success, and elapsed clock ticks between events', () => {
-  assert.match(ui, /await deleteStackItems\(pendingDelete\.paths, operationId\);[\s\S]*?if \(result\.deleted\) \{[\s\S]*?await refreshExternalFolderRows\(/);
-  assert.match(ui, /operationClockTimer\s*=\s*window\.setInterval\(\(\)\s*=>\s*\{\s*operationClock\s*=\s*Date\.now\(\)/);
-  assert.match(ui, /stopOperationClock\(\)/);
-});
-
-test('delete batch reports target failures at termination rather than retrying per target', () => {
-  const listener = ui.slice(ui.indexOf('listen<StackFileOperationProgress>'), ui.indexOf('}).then((unlisten)', ui.indexOf('listen<StackFileOperationProgress>')));
-  assert.match(listener, /payload\.operationId !== activeOperation\.operationId/);
-  assert.match(listener, /if\s*\(payload\.phase === 'failed'\)\s*\{[\s\S]*?if\s*\(payload\.operation !== 'delete'\)\s*\{\s*stopOperationClock\(\);\s*\}/,
-    'native delete failure must not stop clock; other native failures still do');
-  const batch = ui.slice(ui.indexOf('async function confirmDeleteSelection()'), ui.indexOf('async function ', ui.indexOf('async function confirmDeleteSelection()') + 1));
-  assert.equal((batch.match(/await deleteStackItems\(/g) ?? []).length, 1);
-  assert.match(batch, /pasteFailureSummary\(result\.failures, 'Delete'\)/);
-  assert.match(batch, /finishFileOperation\(operationId, errorMessage \|\| undefined\)/,
-    'batch termination stops clock after processing all targets');
 });

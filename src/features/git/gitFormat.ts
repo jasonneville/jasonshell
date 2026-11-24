@@ -1,0 +1,114 @@
+import type { StackGitBranches, StackGitFileStatus, StackGitStashEntry } from '../../lib/stackPopup';
+
+const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+export function formatGitDate(value: string | number | null | undefined) {
+  if (!value) return '';
+  const parsed = typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(parsed) ? dateFormatter.format(new Date(parsed)) : String(value);
+}
+
+export function operationErrorMessage(error: unknown, fallback: string) {
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
+/** Message for a failed read: only real Error instances carry text, anything else gets the fallback. */
+export function errorText(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
+
+export function normalizeOperationOutput(output: string | null | undefined) {
+  return output?.trim() ?? '';
+}
+
+export function formatOperationOutput(parts: { heading: string; output?: string | null | undefined }[]) {
+  return parts
+    .map((part) => {
+      const output = normalizeOperationOutput(part.output);
+      return output ? `${part.heading}\n${output}` : '';
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function stackGitPathParts(relativePath: string) {
+  const lastSeparator = Math.max(relativePath.lastIndexOf('/'), relativePath.lastIndexOf('\\'));
+  return lastSeparator < 0
+    ? { directory: '', separator: '', name: relativePath }
+    : { directory: relativePath.slice(0, lastSeparator).replaceAll('\\', '/'), separator: '/', name: relativePath.slice(lastSeparator + 1) };
+}
+
+export function changeGroupLabel(label: string, count: number) {
+  return `${label} (${count} ${count === 1 ? 'file' : 'files'})`;
+}
+
+export function gitStatusSymbol(statusKind: StackGitFileStatus['status'] | null | undefined) {
+  if (statusKind === 'added') return 'A';
+  if (statusKind === 'deleted') return 'D';
+  if (statusKind === 'modified') return 'M';
+  if (statusKind === 'untracked') return '?';
+  return 'M';
+}
+
+export function gitStatusLabel(statusKind: StackGitFileStatus['status'] | null | undefined) {
+  if (statusKind === 'added') return 'Added';
+  if (statusKind === 'deleted') return 'Deleted';
+  if (statusKind === 'modified') return 'Modified';
+  if (statusKind === 'untracked') return 'Untracked';
+  if (statusKind === 'conflict') return 'Conflict';
+  return 'Changed';
+}
+
+export function statusBadgeClass(kind: StackGitFileStatus['status']) {
+  return `stack-git-badge git-status-${kind}`;
+}
+
+const commitStatusClasses: Record<string, string> = { A: 'added', D: 'deleted', M: 'modified', R: 'renamed', C: 'copied', T: 'type-changed', U: 'conflict', '?': 'untracked' };
+const commitStatusDescriptions: Record<string, string> = { A: 'New file', D: 'Deleted file', M: 'Modified file', R: 'Renamed file', C: 'Copied file', T: 'Type changed', U: 'Conflict', '?': 'Untracked file' };
+
+export function commitFileStatusSymbol(status: string) {
+  return status.charAt(0) || 'M';
+}
+
+export function commitFileStatusClass(status: string) {
+  return `stack-git-badge git-status-${commitStatusClasses[commitFileStatusSymbol(status)] ?? 'modified'}`;
+}
+
+export function commitFileStatusDescription(status: string) {
+  return commitStatusDescriptions[commitFileStatusSymbol(status)] ?? 'Modified file';
+}
+
+export function fileStatLabel(entry: { additions: number; deletions: number }) {
+  return `+${entry.additions ?? 0} -${entry.deletions ?? 0}`;
+}
+
+export function changeRowStats(entry: StackGitFileStatus, group: 'staged' | 'unstaged') {
+  if (group === 'staged') return { additions: entry.stagedAdditions ?? 0, deletions: entry.stagedDeletions ?? 0 };
+  return { additions: entry.unstagedAdditions ?? 0, deletions: entry.unstagedDeletions ?? 0 };
+}
+
+export function changeGroupFileId(staged: boolean, index: number) {
+  return `stack-git-change-group-${staged ? 'staged' : 'unstaged'}-file-${index}`;
+}
+
+export function normalizeRef(entry: StackGitStashEntry) {
+  return entry.stashRef ?? entry.ref ?? '';
+}
+
+export function normalizeStashLabel(entry: StackGitStashEntry) {
+  return entry.message ?? entry.ref ?? `stash@{${entry.index}}`;
+}
+
+export function normalizeBranchLabel(entry: StackGitBranches['branches'][number]) {
+  return entry.name.replace(/^refs\/heads\//, '');
+}
+
+export function isCurrentBranch(branch: StackGitBranches['branches'][number], currentBranch: string) {
+  return !branch.remote && normalizeBranchLabel(branch) === currentBranch;
+}
+
+export function canDiscardEntry(entry: StackGitFileStatus) {
+  return entry.status !== 'untracked' && !entry.staged;
+}

@@ -295,8 +295,8 @@ pub(crate) mod runtime_acceptance {
     #[test]
     fn snip_runtime_exact_ack_once_orders_composition_capture_release() {
         let f=Fixture::new();let (tx,entered)=mpsc::channel();let (release,rx)=mpsc::channel();*f.edges.flush_gate.lock().unwrap()=Some((tx,rx));
-        let work=f.launch();let t=f.pending();let ack=v::ack(&f.runtime,bar(),t.clone()).unwrap();assert_eq!(ack["accepted"],true);
-        assert_eq!(ack["generation"],t.generation);assert_eq!(ack["captureId"],t.capture_id);
+        let work=f.launch();let t=f.pending();let ack=v::ack(&f.runtime,bar(),t.clone()).unwrap();assert_eq!(ack.accepted,Some(true));
+        assert_eq!(ack.generation,t.generation);assert_eq!(ack.capture_id,t.capture_id);
         entered.recv_timeout(Duration::from_secs(2)).unwrap();assert_eq!(v::ack(&f.runtime,bar(),t.clone()),Err(SnipError::Stale));
         assert_eq!(f.count("capture"),0);release.send(()).unwrap();assert_eq!(work.finish(),Ok(t.clone()));f.released(&t);
         assert_eq!(f.count("composition"),1);assert_eq!(f.count("capture"),1);

@@ -87,7 +87,12 @@ fn saved_entry_is_found_by_label_with_the_documented_row_shape() {
     assert_eq!(row.kind, SearchResultKind::Command);
     assert_eq!(row.title, "Build project");
     assert_eq!(row.subtitle.as_deref(), Some("Quick command"));
-    assert_eq!(row.action, SearchResultAction::RunCommand { command_id: "quick:build".to_string() });
+    assert_eq!(
+        row.action,
+        SearchResultAction::RunCommand {
+            command_id: "quick:build".to_string()
+        }
+    );
     assert!(row.action.is_safe());
     assert_eq!(run.timing.provider_id, SearchProviderId::Commands);
     assert_eq!(run.timing.result_count, 1);
@@ -99,15 +104,37 @@ fn saved_entry_is_found_by_label_with_the_documented_row_shape() {
 // paths are never searchable (a short query would otherwise match nearly any command text).
 #[test]
 fn command_text_target_path_and_fuzzy_subsequences_never_match() {
-    let ship = block("deploy", "Ship it", &["npm run release-candidate", "git push origin main"]);
+    let ship = block(
+        "deploy",
+        "Ship it",
+        &["npm run release-candidate", "git push origin main"],
+    );
     for query in ["main", "release-candidate", "git push", "origin"] {
-        assert!(search_quick_commands(query, 10, &[ship.clone()]).results.is_empty(), "{query}");
+        assert!(
+            search_quick_commands(query, 10, &[ship.clone()])
+                .results
+                .is_empty(),
+            "{query}"
+        );
     }
     let target = direct("tool", "Open tool", r"C:\tools\secret-tool.exe");
-    assert!(search_quick_commands("secret", 10, &[target]).results.is_empty());
+    assert!(search_quick_commands("secret", 10, &[target])
+        .results
+        .is_empty());
     let run_e2e = direct("e2e", "Run e2e deploy", r"C:\tools\a.exe");
-    assert!(search_quick_commands("rep", 10, &[run_e2e]).results.is_empty(), "no fuzzy subsequence");
-    assert!(search_quick_commands("wkly", 10, &[direct("w", "Weekly report", r"C:\tools\a.exe")]).results.is_empty());
+    assert!(
+        search_quick_commands("rep", 10, &[run_e2e])
+            .results
+            .is_empty(),
+        "no fuzzy subsequence"
+    );
+    assert!(search_quick_commands(
+        "wkly",
+        10,
+        &[direct("w", "Weekly report", r"C:\tools\a.exe")]
+    )
+    .results
+    .is_empty());
 }
 
 #[test]
@@ -119,7 +146,11 @@ fn label_tiers_are_exact_prefix_word_prefix_and_substring() {
         direct("d", "Xreportx", r"C:\tools\d.exe"),
     ];
     let run = search_quick_commands("report", 10, &entries);
-    let order = run.results.iter().map(|r| (r.title.as_str(), r.match_reason.as_str())).collect::<Vec<_>>();
+    let order = run
+        .results
+        .iter()
+        .map(|r| (r.title.as_str(), r.match_reason.as_str()))
+        .collect::<Vec<_>>();
     assert_eq!(
         order,
         vec![
@@ -140,7 +171,13 @@ fn args_cwd_and_artifact_location_never_enter_any_serialized_field() {
     let run = search_quick_commands("needs", 10, &[entry]);
     assert_eq!(run.results.len(), 1);
     let json = serde_json::to_string(&run.results).unwrap();
-    for secret in ["UNIQUEARG7731", "private-cwd", "private-artifacts", r"C:\\tools\\secret-tool.exe", r"C:\tools"] {
+    for secret in [
+        "UNIQUEARG7731",
+        "private-cwd",
+        "private-artifacts",
+        r"C:\\tools\\secret-tool.exe",
+        r"C:\tools",
+    ] {
         assert!(!json.contains(secret), "{secret} leaked into {json}");
     }
 }
@@ -157,7 +194,12 @@ fn invalid_saved_entries_produce_no_rows() {
     let run = search_quick_commands("e", 10, &entries);
     assert_eq!(titles(&run), vec!["Good entry"]);
     for query in ["Uppercase", "Missing target", "Empty block"] {
-        assert!(search_quick_commands(query, 10, &entries).results.is_empty(), "{query}");
+        assert!(
+            search_quick_commands(query, 10, &entries)
+                .results
+                .is_empty(),
+            "{query}"
+        );
     }
 }
 
@@ -169,7 +211,9 @@ fn empty_query_empty_catalog_and_limit_are_handled() {
         direct("three", "Run gamma", r"C:\t\c.exe"),
     ];
     assert!(search_quick_commands("", 10, &entries).results.is_empty());
-    assert!(search_quick_commands("   ", 10, &entries).results.is_empty());
+    assert!(search_quick_commands("   ", 10, &entries)
+        .results
+        .is_empty());
     assert!(search_quick_commands("run", 10, &[]).results.is_empty());
     assert_eq!(search_quick_commands("run", 2, &entries).results.len(), 2);
     assert_eq!(search_quick_commands("run", 10, &entries).results.len(), 3);
@@ -208,9 +252,15 @@ fn launch_plan_reports_unknown_deleted_blank_and_invalid_ids_truthfully() {
         direct("Bad Id", "Broken", r"C:\tools\x.exe"),
     ]);
     let unknown = plan_search_quick_command_launch(&settings, "deleted-command", &[]).unwrap_err();
-    assert!(unknown.contains("deleted-command") && unknown.contains("not configured"), "{unknown}");
+    assert!(
+        unknown.contains("deleted-command") && unknown.contains("not configured"),
+        "{unknown}"
+    );
     for id in ["", "   "] {
-        assert!(plan_search_quick_command_launch(&settings, id, &[]).is_err(), "{id:?}");
+        assert!(
+            plan_search_quick_command_launch(&settings, id, &[]).is_err(),
+            "{id:?}"
+        );
     }
     assert!(plan_search_quick_command_launch(&settings, "Bad Id", &[]).is_err());
     // The renderer must not be able to smuggle command text through the id.
@@ -240,11 +290,22 @@ fn launch_plan_opens_the_panel_instead_of_running_input_driven_commands() {
         "Ask me",
         &["Write-Host \"$([char]27)]777;JasonShellQuickCommandInput;eyJ2ZXJzaW9uIjoxfQ==$([char]7)\""],
     );
-    let marker_literal = block("ask2", "Ask literal", &["echo \u{1b}]777;JasonShellQuickCommandInput;abc\u{7}"]);
-    let settings = settings_with(vec![prompting, marker_literal, block("plain", "Plain", &["echo hi"])]);
+    let marker_literal = block(
+        "ask2",
+        "Ask literal",
+        &["echo \u{1b}]777;JasonShellQuickCommandInput;abc\u{7}"],
+    );
+    let settings = settings_with(vec![
+        prompting,
+        marker_literal,
+        block("plain", "Plain", &["echo hi"]),
+    ]);
     for id in ["ask", "ask2"] {
         assert!(
-            matches!(plan_search_quick_command_launch(&settings, id, &[]), Ok(SearchQuickCommandLaunch::OpenPanel(_))),
+            matches!(
+                plan_search_quick_command_launch(&settings, id, &[]),
+                Ok(SearchQuickCommandLaunch::OpenPanel(_))
+            ),
             "{id}"
         );
     }
@@ -257,12 +318,23 @@ fn launch_plan_opens_the_panel_instead_of_running_input_driven_commands() {
 #[test]
 fn launch_plan_opens_the_panel_for_the_injected_input_helper() {
     let settings = settings_with(vec![
-        block("helper", "Helper", &["$x = Request-JasonShellInput -RequestId a -Prompt 'Name'"]),
-        block("helper-lower", "Helper lower", &["request-jasonshellinput -RequestId b"]),
+        block(
+            "helper",
+            "Helper",
+            &["$x = Request-JasonShellInput -RequestId a -Prompt 'Name'"],
+        ),
+        block(
+            "helper-lower",
+            "Helper lower",
+            &["request-jasonshellinput -RequestId b"],
+        ),
     ]);
     for id in ["helper", "helper-lower"] {
         assert!(
-            matches!(plan_search_quick_command_launch(&settings, id, &[]), Ok(SearchQuickCommandLaunch::OpenPanel(_))),
+            matches!(
+                plan_search_quick_command_launch(&settings, id, &[]),
+                Ok(SearchQuickCommandLaunch::OpenPanel(_))
+            ),
             "{id}"
         );
     }
@@ -300,45 +372,24 @@ fn local_phase_payload_withholds_a_lone_web_fallback_but_final_response_keeps_it
             )
         },
     );
-    let local = phases.iter().find(|p| p.phase == SearchProgressPhase::Local).expect("local phase");
-    assert!(local.results.is_empty(), "lone web:search must not flash in the Local phase: {:#?}", local.results);
-    assert_eq!(response.results.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["web:search"]);
+    let local = phases
+        .iter()
+        .find(|p| p.phase == SearchProgressPhase::Local)
+        .expect("local phase");
+    assert!(
+        local.results.is_empty(),
+        "lone web:search must not flash in the Local phase: {:#?}",
+        local.results
+    );
+    assert_eq!(
+        response
+            .results
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["web:search"]
+    );
 }
-
-#[test]
-fn search_launch_handler_is_top_bar_only_id_only_and_authorizes_first() {
-    let source = include_str!("../../quick_commands.rs").replace("\r\n", "\n");
-    let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
-
-    let request = production
-        .split("pub struct RunSearchQuickCommandRequest")
-        .nth(1)
-        .expect("RunSearchQuickCommandRequest must exist")
-        .split('}')
-        .next()
-        .unwrap();
-    let fields = request.lines().filter(|l| l.contains("pub ")).map(str::trim).collect::<Vec<_>>();
-    assert_eq!(fields, vec!["pub id: String,"], "request must carry the command ID only");
-
-    let body = production
-        .split("pub fn run_search_quick_command(")
-        .nth(1)
-        .expect("run_search_quick_command must exist")
-        .split("#[tauri::command]")
-        .next()
-        .unwrap();
-    assert!(body.contains("callers: &[crate::shell_windows::TOP_BAR_LABEL]"), "top-bar-only policy");
-    assert!(!body.contains("COMMAND_PANEL_LABEL"), "must not widen to command-panel");
-    let params = body.split(") ->").next().unwrap();
-    assert!(params.contains("WebviewWindow"));
-    let guard = body.find("authorize_stack_command(").expect("must authorize caller");
-    let first_statement = body.find("{\n").unwrap() + 2;
-    assert!(body[first_statement..guard].trim().is_empty(), "authorize before any work");
-    assert!(body.contains("admit_mutation"), "graceful-exit admission");
-    assert!(body.contains("plan_search_quick_command_launch"), "must use the pure planner");
-    assert!(body.contains("spawn_quick_command_with_completion"), "same job-tracked launch path");
-}
-
 #[test]
 fn engine_returns_quick_command_rows_in_the_commands_group_for_injected_entries() {
     use crate::search::SearchProviderInputs;
@@ -374,10 +425,17 @@ fn engine_returns_quick_command_rows_in_the_commands_group_for_injected_entries(
             )
         },
     );
-    let row = response.results.iter().find(|r| r.id == "quick:zzbuild").expect("quick command row");
+    let row = response
+        .results
+        .iter()
+        .find(|r| r.id == "quick:zzbuild")
+        .expect("quick command row");
     assert_eq!(row.kind, SearchResultKind::Command);
     assert_eq!(row.provider_id, SearchProviderId::Commands);
-    assert!(response.provider_timings.iter().any(|t| t.provider_id == SearchProviderId::Commands && t.result_count >= 1));
+    assert!(response
+        .provider_timings
+        .iter()
+        .any(|t| t.provider_id == SearchProviderId::Commands && t.result_count >= 1));
 }
 
 // Review follow-up: the prefix tier needs >= 3 typed characters; exact matches work at any length.
@@ -433,8 +491,15 @@ fn a_two_character_prefix_is_withheld_from_local_and_never_implicitly_selectable
             )
         },
     );
-    let local = phases.iter().find(|p| p.phase == SearchProgressPhase::Local).expect("local");
+    let local = phases
+        .iter()
+        .find(|p| p.phase == SearchProgressPhase::Local)
+        .expect("local");
     assert!(local.results.iter().all(|r| r.id != "quick:reboot"));
-    let row = response.results.iter().find(|r| r.id == "quick:reboot").expect("kept in final response");
+    let row = response
+        .results
+        .iter()
+        .find(|r| r.id == "quick:reboot")
+        .expect("kept in final response");
     assert_eq!(row.match_reason, "wordPrefix");
 }

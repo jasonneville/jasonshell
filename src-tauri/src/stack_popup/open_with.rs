@@ -190,8 +190,15 @@ mod tests {
     fn extensionless_names_return_empty_without_com_or_filesystem_work() {
         // No apartment, registered-handler enumeration, files, picker or launch.
         // Calling the native adapter directly proves its pre-COM empty branch.
-        for path in [r"C:\fixture\README", r"C:\fixture\.gitignore", r"C:\fixture\trailing."] {
-            assert!(native::handlers(Path::new(path)).unwrap().is_empty(), "{path}");
+        for path in [
+            r"C:\fixture\README",
+            r"C:\fixture\.gitignore",
+            r"C:\fixture\trailing.",
+        ] {
+            assert!(
+                native::handlers(Path::new(path)).unwrap().is_empty(),
+                "{path}"
+            );
         }
     }
 }

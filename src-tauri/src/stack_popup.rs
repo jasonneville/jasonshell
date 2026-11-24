@@ -2,8 +2,8 @@ mod auth;
 mod clipboard;
 mod file_ops;
 pub(crate) mod folder_watch;
+mod git_refresh;
 mod git_status;
-pub(crate) use git_status::{trusted_git_path, workspace_git_stdout};
 mod icons;
 mod items;
 #[cfg(windows)]
@@ -13,14 +13,18 @@ mod native_drag;
 mod open_with;
 mod paging;
 mod paths;
+#[cfg(test)]
+mod perf_baseline;
 mod pins;
 mod popup_window;
 mod process_runner;
 mod recovery_journal;
 pub(crate) mod terminal;
+pub(crate) mod terminal_stream;
 #[cfg(any(test, debug_assertions))]
 pub(crate) mod text_document;
 
+use crate::ipc::IpcError;
 use crate::shell_paths;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -30,9 +34,9 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
 };
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StackPathSuggestion {
     pub name: String,
@@ -43,24 +47,23 @@ pub struct StackPathSuggestion {
 pub(crate) use auth::authorize_stack_command_caller;
 pub(crate) use auth::{authorize_stack_command, CallerAuthError, StackCommandAuth};
 pub use models::{
-    StackGitContext, StackGitMetadata,
-    PinnedStackFolder, ShowStackPopupRequest, StackBasicTextFile, StackFolderPage,
-    StackGitBranchRequest, StackGitBranches, StackGitCommitFileDiff, StackGitCommitFileDiffRequest,
-    StackGitCommitFiles, StackGitCommitFilesRequest, StackGitCommitRequest, StackGitDiff,
-    StackGitDiffRequest, StackGitIgnorePathRequest, StackGitLog, StackGitLogRequest,
+    PinnedStackFolder, ShowStackPopupRequest, StackBasicTextFile, StackDeleteResult,
+    StackFolderPage, StackGitBranchRequest, StackGitBranches, StackGitCommitFileDiff,
+    StackGitCommitFileDiffRequest, StackGitCommitFiles, StackGitCommitFilesRequest,
+    StackGitCommitRequest, StackGitContext, StackGitDiff, StackGitDiffRequest,
+    StackGitIgnorePathRequest, StackGitLog, StackGitLogRequest, StackGitMetadata,
     StackGitOperationResult, StackGitRevertRequest, StackGitStageRequest, StackGitStashFileDiff,
     StackGitStashFileDiffRequest, StackGitStashFiles, StackGitStashFilesRequest,
     StackGitStashRefRequest, StackGitStashRequest, StackGitStashes, StackGitStatus, StackGitTree,
-    StackGitTreeRequest, StackItem, StackItemIconResolutionBatch, StackNativeDragOutcome,
-    StackLocalDropResult, StackOpenWithCandidate, StackPasteResult, StackPopupLogicalSize, StackPopupRuntimeState,
-    StackDeleteResult, StackUndoMoveResult,
+    StackGitTreeRequest, StackItem, StackItemIconResolutionBatch, StackLocalDropResult,
+    StackNativeDragOutcome, StackOpenWithCandidate, StackPasteResult, StackPopupLogicalSize,
+    StackPopupRuntimeState, StackUndoMoveResult,
 };
 
 const STACK_BASIC_TEXT_FILE_MAX_BYTES: u64 = 1024 * 1024;
 pub use terminal::{
-    StackTerminalPollResult, StackTerminalRenameRequest, StackTerminalResizeRequest,
-    StackTerminalSessionSnapshot, StackTerminalStartRequest, StackTerminalStopRequest,
-    StackTerminalWriteRequest,
+    StackTerminalRenameRequest, StackTerminalResizeRequest, StackTerminalSessionSnapshot,
+    StackTerminalStartRequest, StackTerminalStopRequest, StackTerminalWriteRequest,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,14 +90,14 @@ impl ArchiveKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ArchiveDestinationMode {
     Here,
     Folder,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ArchiveExtractor {
     Builtin,
@@ -256,78 +259,167 @@ pub(crate) use pins::{backup_corrupt_pin_store, reorder_pins_by_paths};
 #[cfg(test)]
 pub(crate) use popup_window::normalize_show_stack_popup_request;
 
+/// Pins are a read-modify-write file: one FIFO lane keeps pin/unpin/reorder in
+/// invocation order and makes each cycle atomic against the others.
+static PINS_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
+const PINS_LANE_KEY: &str = "pins";
+
 pub(crate) fn suppress_stack_popup_focus_loss(app_handle: &AppHandle) -> bool {
     popup_window::suppress_stack_popup_focus_loss(app_handle)
 }
 
 #[tauri::command]
-pub fn list_pinned_stack_folders(app_handle: AppHandle) -> Result<Vec<PinnedStackFolder>, String> {
+#[specta::specta]
+pub async fn list_pinned_stack_folders(
+    window: tauri::WebviewWindow,
+    app_handle: AppHandle,
+) -> Result<Vec<PinnedStackFolder>, IpcError> {
+    crate::ipc::policy::authorize(&window, "list_pinned_stack_folders")?;
+    (PINS_LANE
+        .run(PINS_LANE_KEY, "list_pinned_stack_folders", move || {
+            list_pinned_stack_folders_blocking(app_handle)
+        })
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn list_pinned_stack_folders_blocking(
+    app_handle: AppHandle,
+) -> Result<Vec<PinnedStackFolder>, String> {
     pins::load_pins_with_defaults(&app_handle)
 }
 
-#[tauri::command]
-pub fn pin_stack_folder(
-    app_handle: AppHandle,
-    path: String,
-) -> Result<Vec<PinnedStackFolder>, String> {
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    pins::pin_folder(&app_handle, &path)
+/// The top bar renders the pin rail: every committed pin change is pushed to it from
+/// here (the renderer has no emit permission and no longer broadcasts the list).
+fn publish_pins_updated(app_handle: &AppHandle, pins: &[PinnedStackFolder]) {
+    let _ = crate::ipc::emit::to_label(
+        app_handle,
+        crate::shell_windows::TOP_BAR_LABEL,
+        crate::contracts::events::STACK_PINS_UPDATED,
+        pins.to_vec(),
+    );
 }
 
 #[tauri::command]
-pub fn unpin_stack_folder(
+#[specta::specta]
+pub async fn pin_stack_folder(
+    window: tauri::WebviewWindow,
+    app_handle: AppHandle,
+    path: String,
+) -> Result<Vec<PinnedStackFolder>, IpcError> {
+    crate::ipc::policy::authorize(&window, "pin_stack_folder")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (PINS_LANE
+        .run(PINS_LANE_KEY, "pin_stack_folder", move || {
+            let _admission = admission;
+            pin_stack_folder_blocking(app_handle, path)
+        })
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn pin_stack_folder_blocking(
     app_handle: AppHandle,
     path: String,
 ) -> Result<Vec<PinnedStackFolder>, String> {
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    pins::unpin_folder(&app_handle, &path)
+    let pins = pins::pin_folder(&app_handle, &path)?;
+    publish_pins_updated(&app_handle, &pins);
+    Ok(pins)
 }
 
 #[tauri::command]
-pub fn reorder_pinned_stack_folders(
+#[specta::specta]
+pub async fn unpin_stack_folder(
+    window: tauri::WebviewWindow,
+    app_handle: AppHandle,
+    path: String,
+) -> Result<Vec<PinnedStackFolder>, IpcError> {
+    crate::ipc::policy::authorize(&window, "unpin_stack_folder")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (PINS_LANE
+        .run(PINS_LANE_KEY, "unpin_stack_folder", move || {
+            let _admission = admission;
+            unpin_stack_folder_blocking(app_handle, path)
+        })
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn unpin_stack_folder_blocking(
+    app_handle: AppHandle,
+    path: String,
+) -> Result<Vec<PinnedStackFolder>, String> {
+    let pins = pins::unpin_folder(&app_handle, &path)?;
+    publish_pins_updated(&app_handle, &pins);
+    Ok(pins)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reorder_pinned_stack_folders(
+    window: tauri::WebviewWindow,
+    app_handle: AppHandle,
+    ordered_paths: Vec<String>,
+) -> Result<Vec<PinnedStackFolder>, IpcError> {
+    crate::ipc::policy::authorize(&window, "reorder_pinned_stack_folders")?;
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (PINS_LANE
+        .run(PINS_LANE_KEY, "reorder_pinned_stack_folders", move || {
+            let _admission = admission;
+            reorder_pinned_stack_folders_blocking(app_handle, ordered_paths)
+        })
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn reorder_pinned_stack_folders_blocking(
     app_handle: AppHandle,
     ordered_paths: Vec<String>,
 ) -> Result<Vec<PinnedStackFolder>, String> {
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    pins::reorder_pinned_folders(&app_handle, &ordered_paths)
+    let pins = pins::reorder_pinned_folders(&app_handle, &ordered_paths)?;
+    publish_pins_updated(&app_handle, &pins);
+    Ok(pins)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_stack_popup(
+    window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     request: ShowStackPopupRequest,
-) -> Result<(), String> {
-    popup_window::show_stack_popup_window(app_handle, state, request)
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "show_stack_popup")?;
+    (popup_window::show_stack_popup_window(app_handle, state, request)).map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn hide_stack_popup(app_handle: AppHandle) -> Result<(), String> {
-    popup_window::hide_stack_popup_window(app_handle)
+#[specta::specta]
+pub fn hide_stack_popup(app_handle: AppHandle) -> Result<(), IpcError> {
+    (popup_window::hide_stack_popup_window(app_handle)).map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn toggle_stack_popup(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     close_only: Option<bool>,
-) -> Result<Option<bool>, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::TOGGLE_STACK_POPUP,
-            callers: &[crate::shell_windows::TOP_BAR_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<Option<bool>, IpcError> {
+    crate::ipc::policy::authorize(&window, "toggle_stack_popup")?;
     let popup = app_handle
         .get_webview_window(crate::shell_windows::STACK_POPUP_LABEL)
         .ok_or_else(|| "Stack popup window is unavailable".to_string())?;
     if popup.is_visible().unwrap_or(false) {
-        popup
-            .emit(crate::contracts::events::STACK_POPUP_CLOSE_REQUESTED, ())
-            .map_err(|error| format!("Failed to request Stack popup close: {error}"))?;
+        crate::ipc::emit::to_label(
+            &popup,
+            popup.label(),
+            crate::contracts::events::STACK_POPUP_CLOSE_REQUESTED,
+            (),
+        )
+        .map_err(|error| format!("Failed to request Stack popup close: {error}"))?;
         // Visibility does not change until the renderer's dirty-editor guard
         // accepts the request. The closed event updates the top-bar state.
         Ok(Some(true))
@@ -356,42 +448,68 @@ pub(crate) fn restore_stack_popup_topmost(app_handle: &AppHandle) {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_stack_popup_request(
+    window: WebviewWindow,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
-) -> Result<Option<ShowStackPopupRequest>, String> {
+) -> Result<Option<ShowStackPopupRequest>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_stack_popup_request")?;
     Ok(popup_window::latest_stack_popup_request(state))
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn begin_stack_popup_focus_loss_hold(
     state: State<'_, Mutex<StackPopupRuntimeState>>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     popup_window::begin_stack_popup_focus_hold(&state);
     Ok(())
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn end_stack_popup_focus_loss_hold(
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     popup_window::end_stack_popup_focus_hold(&app_handle, &state);
     Ok(())
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn resize_stack_popup(
+    window: WebviewWindow,
     app_handle: AppHandle,
     width: f64,
     height: f64,
     persist: bool,
-) -> Result<StackPopupLogicalSize, String> {
+) -> Result<StackPopupLogicalSize, IpcError> {
+    crate::ipc::policy::authorize(&window, "resize_stack_popup")?;
     let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    popup_window::resize_stack_popup_window(app_handle, width, height, persist)
+    (popup_window::resize_stack_popup_window(app_handle, width, height, persist))
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn read_stack_folder(
+#[specta::specta]
+pub async fn read_stack_folder(
+    window: tauri::WebviewWindow,
+    path: String,
+    offset: crate::ipc::wire::SafeUsize,
+    limit: Option<crate::ipc::wire::SafeUsize>,
+    session_id: Option<String>,
+) -> Result<StackFolderPage, IpcError> {
+    crate::ipc::policy::authorize(&window, "read_stack_folder")?;
+    let (offset, limit) = (offset.0, limit.map(|limit| limit.0));
+    (crate::ipc::blocking::run_blocking("read_stack_folder", move || {
+        read_stack_folder_blocking(path, offset, limit, session_id)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn read_stack_folder_blocking(
     path: String,
     offset: usize,
     limit: Option<usize>,
@@ -411,24 +529,43 @@ pub fn read_stack_folder(
     )
 }
 
+/// Text editor baseline conflicts: the file changed under the editor, so the caller must
+/// reload before saving. They travel as the `stale` code; the renderer branches on it.
+pub(crate) const TEXT_CHANGED_ON_DISK: &str = "Text file changed on disk; reload before saving";
+pub(crate) const TEXT_CHANGED_DURING_SAVE: &str =
+    "Text file changed during save; reload before saving";
+pub(crate) const TEXT_TARGET_CHANGED: &str = "Text file target changed while opening";
+
+fn text_file_error(message: String) -> IpcError {
+    if [
+        TEXT_CHANGED_ON_DISK,
+        TEXT_CHANGED_DURING_SAVE,
+        TEXT_TARGET_CHANGED,
+    ]
+    .contains(&message.as_str())
+    {
+        IpcError::stale(message)
+    } else {
+        IpcError::from(message)
+    }
+}
+
 #[tauri::command]
+#[specta::specta]
 pub async fn read_stack_basic_text_file(
     window: WebviewWindow,
     path: String,
-) -> Result<StackBasicTextFile, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::READ_STACK_BASIC_TEXT_FILE,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackBasicTextFile, IpcError> {
+    crate::ipc::policy::authorize(&window, "read_stack_basic_text_file")?;
 
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    tauri::async_runtime::spawn_blocking(move || { let _admission = admission; read_stack_basic_text_file_blocking(&path) })
-        .await
-        .map_err(|_| "Text file read task failed".to_string())?
+    (tauri::async_runtime::spawn_blocking(move || {
+        let _admission = admission;
+        read_stack_basic_text_file_blocking(&path)
+    })
+    .await
+    .map_err(|_| "Text file read task failed".to_string())?)
+    .map_err(text_file_error)
 }
 
 fn read_stack_basic_text_file_blocking(path: &str) -> Result<StackBasicTextFile, String> {
@@ -475,29 +612,24 @@ fn read_stack_basic_text_file_with_open_hook(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn save_stack_basic_text_file(
     window: WebviewWindow,
     path: String,
     content: String,
     expected_content: String,
     expected_identity: String,
-) -> Result<StackBasicTextFile, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::SAVE_STACK_BASIC_TEXT_FILE,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackBasicTextFile, IpcError> {
+    crate::ipc::policy::authorize(&window, "save_stack_basic_text_file")?;
 
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let _admission = admission;
         save_stack_basic_text_file_blocking(&path, &content, &expected_content, &expected_identity)
     })
     .await
-    .map_err(|_| "Text file save task failed".to_string())?
+    .map_err(|_| "Text file save task failed".to_string())?)
+    .map_err(text_file_error)
 }
 
 fn save_stack_basic_text_file_blocking(
@@ -564,7 +696,7 @@ where
     let mut published_target = open_stack_basic_text_file(&candidate)?;
     let published_identity = stack_basic_text_file_identity(&published_target)?;
     if read_stack_basic_text_file_content(&mut published_target)? != content {
-        return Err("Text file changed during save; reload before saving".to_string());
+        return Err(TEXT_CHANGED_DURING_SAVE.to_string());
     }
     Ok(StackBasicTextFile {
         path: stack_basic_text_file_final_path(&published_target, &candidate)?,
@@ -629,7 +761,7 @@ fn stack_basic_text_file_matches(
     if identity != expected_identity
         || read_stack_basic_text_file_content(file)? != expected_content
     {
-        return Err("Text file changed on disk; reload before saving".to_string());
+        return Err(TEXT_CHANGED_ON_DISK.to_string());
     }
     Ok(())
 }
@@ -750,7 +882,7 @@ fn open_stack_basic_text_file(path: &Path) -> Result<fs::File, String> {
     let file = fs::File::open(path).map_err(|_| "Text file could not be opened".to_string())?;
     let after = fs::symlink_metadata(path).map_err(|_| "Text file is unavailable".to_string())?;
     if after.file_type().is_symlink() || !same_file_identity(&before, &after, &file)? {
-        return Err("Text file target changed while opening".to_string());
+        return Err(TEXT_TARGET_CHANGED.to_string());
     }
     Ok(file)
 }
@@ -768,7 +900,7 @@ fn open_stack_basic_text_file_for_save(path: &Path) -> Result<fs::File, String> 
         .map_err(|_| "Text file could not be opened".to_string())?;
     let after = fs::symlink_metadata(path).map_err(|_| "Text file is unavailable".to_string())?;
     if after.file_type().is_symlink() || !same_file_identity(&before, &after, &file)? {
-        return Err("Text file target changed while opening".to_string());
+        return Err(TEXT_TARGET_CHANGED.to_string());
     }
     Ok(file)
 }
@@ -897,80 +1029,97 @@ fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
 }
 
 #[tauri::command]
-pub async fn start_stack_folder_watch(window: WebviewWindow, path: String) -> Result<folder_watch::StackFolderWatch, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::START_STACK_FOLDER_WATCH,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
-    folder_watch::start(window, path).await
+#[specta::specta]
+pub async fn start_stack_folder_watch(
+    window: WebviewWindow,
+    path: String,
+) -> Result<folder_watch::StackFolderWatch, IpcError> {
+    crate::ipc::policy::authorize(&window, "start_stack_folder_watch")?;
+    (folder_watch::start(window, path).await).map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub async fn stop_stack_folder_watch(window: WebviewWindow, watch_id: String) -> Result<(), String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::STOP_STACK_FOLDER_WATCH,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
-    folder_watch::stop(window, watch_id).await
+#[specta::specta]
+pub async fn stop_stack_folder_watch(
+    window: WebviewWindow,
+    watch_id: String,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "stop_stack_folder_watch")?;
+    (folder_watch::stop(window, watch_id).await).map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub async fn get_stack_git_context(window: WebviewWindow, path: String) -> Result<Option<StackGitContext>, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::GET_STACK_GIT_CONTEXT,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn get_stack_git_context(
+    window: WebviewWindow,
+    path: String,
+) -> Result<Option<StackGitContext>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_stack_git_context")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_context_for_path_async(path)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_context_for_path_async(path),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub async fn get_stack_git_summary(window: WebviewWindow, path: String) -> Result<Option<StackGitStatus>, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::GET_STACK_GIT_SUMMARY,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn get_stack_git_summary(
+    window: WebviewWindow,
+    path: String,
+) -> Result<Option<StackGitStatus>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_stack_git_summary")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_summary_for_path_async(path)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_summary_for_path_async(path),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub async fn get_stack_git_metadata(window: WebviewWindow, path: String) -> Result<Option<StackGitMetadata>, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::GET_STACK_GIT_METADATA,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn get_stack_git_metadata(
+    window: WebviewWindow,
+    path: String,
+) -> Result<Option<StackGitMetadata>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_stack_git_metadata")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_metadata_for_path_async(path)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_metadata_for_path_async(path),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_stack_git_status(
     window: WebviewWindow,
     path: String,
-) -> Result<Option<StackGitStatus>, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::GET_STACK_GIT_STATUS,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<Option<StackGitStatus>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_stack_git_status")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_status_for_path_async(path)).await
+    (retain_stack_mutation(admission, git_status::stack_git_status_for_path_async(path)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn open_stack_git_remote_url(window: WebviewWindow, url: String) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_STACK_GIT_REMOTE_URL,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn open_stack_git_remote_url(window: WebviewWindow, url: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_stack_git_remote_url")?;
+    (crate::ipc::blocking::run_blocking("open_stack_git_remote_url", move || {
+        open_stack_git_remote_url_blocking(url)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn open_stack_git_remote_url_blocking(url: String) -> Result<(), String> {
     open_stack_git_remote_url_native(&validate_stack_git_remote_url(&url)?)
 }
 
@@ -994,6 +1143,15 @@ fn validate_stack_git_remote_url(url: &str) -> Result<String, String> {
 
 #[cfg(target_os = "windows")]
 fn open_stack_git_remote_url_native(url: &str) -> Result<(), String> {
+    // ShellExecute may show a prompt or load protocol handlers: bounded interactive STA.
+    let url = url.to_owned();
+    crate::ipc::workers::run_interactive_blocking("open_stack_git_remote_url", move || {
+        open_stack_git_remote_url_on_sta(&url)
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn open_stack_git_remote_url_on_sta(url: &str) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
@@ -1033,424 +1191,352 @@ fn open_stack_git_remote_url_native(_url: &str) -> Result<(), String> {
 /// The runtime-owned async worker retains BOTH admission and the delegated
 /// blocking worker's JoinHandle. Dropping an IPC future never cancels this task
 /// or releases the reservation while Git/filesystem effects are still running.
-async fn retain_stack_mutation<T, F>(admission: crate::graceful_exit::Admission, effect: F) -> Result<T, String>
-where T: Send + 'static, F: std::future::Future<Output = Result<T, String>> + Send + 'static {
+async fn retain_stack_mutation<T, F>(
+    admission: crate::graceful_exit::Admission,
+    effect: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = Result<T, String>> + Send + 'static,
+{
     tauri::async_runtime::spawn(async move {
         let _admission = admission;
         effect.await
-    }).await.map_err(|_| "Stack mutation worker completion unavailable".to_string())?
+    })
+    .await
+    .map_err(|_| "Stack mutation worker completion unavailable".to_string())?
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_add_paths(
     window: WebviewWindow,
     request: StackGitStageRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_ADD_PATHS,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_add_paths")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_add_paths_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_add_paths_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_ignore_path(
     window: WebviewWindow,
     request: StackGitIgnorePathRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_IGNORE_PATH,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_ignore_path")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_ignore_path_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_ignore_path_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_unstage_paths(
     window: WebviewWindow,
     request: StackGitStageRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_UNSTAGE_PATHS,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_unstage_paths")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_unstage_paths_async(request)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_unstage_paths_async(request),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_revert_paths(
     window: WebviewWindow,
     request: StackGitRevertRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_REVERT_PATHS,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_revert_paths")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_revert_paths_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_revert_paths_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_diff(
     window: WebviewWindow,
     request: StackGitDiffRequest,
-) -> Result<StackGitDiff, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_DIFF,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitDiff, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_diff")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_diff_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_diff_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_stashes(
     window: WebviewWindow,
     folder_path: String,
-) -> Result<StackGitStashes, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_STASHES,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitStashes, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_stashes")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_stashes_async(folder_path)).await
+    (retain_stack_mutation(admission, git_status::stack_git_stashes_async(folder_path)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_stash(
     window: WebviewWindow,
     request: StackGitStashRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_STASH,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_stash")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_stash_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_stash_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_stash_apply(
     window: WebviewWindow,
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_STASH_APPLY,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_stash_apply")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_stash_apply_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_stash_apply_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_stash_pop(
     window: WebviewWindow,
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_STASH_POP,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_stash_pop")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_stash_pop_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_stash_pop_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_stash_drop(
     window: WebviewWindow,
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_STASH_DROP,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_stash_drop")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_stash_drop_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_stash_drop_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_commit(
     window: WebviewWindow,
     request: StackGitCommitRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_COMMIT,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_commit")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_commit_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_commit_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_commit_files(
     window: WebviewWindow,
     request: StackGitCommitFilesRequest,
-) -> Result<StackGitCommitFiles, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_COMMIT_FILES,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitCommitFiles, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_commit_files")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_commit_files_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_commit_files_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_commit_file_diff(
     window: WebviewWindow,
     request: StackGitCommitFileDiffRequest,
-) -> Result<StackGitCommitFileDiff, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_COMMIT_FILE_DIFF,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitCommitFileDiff, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_commit_file_diff")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_commit_file_diff_async(request)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_commit_file_diff_async(request),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_stash_files(
     window: WebviewWindow,
     request: StackGitStashFilesRequest,
-) -> Result<StackGitStashFiles, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_STASH_FILES,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitStashFiles, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_stash_files")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_stash_files_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_stash_files_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_stash_file_diff(
     window: WebviewWindow,
     request: StackGitStashFileDiffRequest,
-) -> Result<StackGitStashFileDiff, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_STASH_FILE_DIFF,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitStashFileDiff, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_stash_file_diff")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_stash_file_diff_async(request)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_stash_file_diff_async(request),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_log(
     window: WebviewWindow,
     request: StackGitLogRequest,
-) -> Result<StackGitLog, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_LOG,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitLog, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_log")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_log_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_log_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_tree(
     window: WebviewWindow,
     request: StackGitTreeRequest,
-) -> Result<StackGitTree, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_TREE,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitTree, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_tree")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_tree_async(request)).await
+    (retain_stack_mutation(admission, git_status::stack_git_tree_async(request)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_branches(
     window: WebviewWindow,
     path: String,
-) -> Result<StackGitBranches, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_BRANCHES,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitBranches, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_branches")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_branches_async(path)).await
+    (retain_stack_mutation(admission, git_status::stack_git_branches_async(path)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_fetch(
     window: WebviewWindow,
     folder_path: String,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_FETCH,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_fetch")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_fetch_async(folder_path)).await
+    (retain_stack_mutation(admission, git_status::stack_git_fetch_async(folder_path)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_pull(
     window: WebviewWindow,
     folder_path: String,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_PULL,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_pull")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_pull_async(folder_path)).await
+    (retain_stack_mutation(admission, git_status::stack_git_pull_async(folder_path)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_push(
     window: WebviewWindow,
     folder_path: String,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_PUSH,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_push")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_push_async(folder_path)).await
+    (retain_stack_mutation(admission, git_status::stack_git_push_async(folder_path)).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_checkout_branch(
     window: WebviewWindow,
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_CHECKOUT_BRANCH,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_checkout_branch")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_checkout_branch_async(request)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_checkout_branch_async(request),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_create_branch(
     window: WebviewWindow,
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_CREATE_BRANCH,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_create_branch")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_create_branch_async(request)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_create_branch_async(request),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stack_git_delete_branch(
     window: WebviewWindow,
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STACK_GIT_DELETE_BRANCH,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackGitOperationResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "stack_git_delete_branch")?;
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, git_status::stack_git_delete_branch_async(request)).await
+    (retain_stack_mutation(
+        admission,
+        git_status::stack_git_delete_branch_async(request),
+    )
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn suggest_stack_paths(
+#[specta::specta]
+pub async fn suggest_stack_paths(
+    window: tauri::WebviewWindow,
+    parent_path: String,
+    segment: String,
+    limit: Option<crate::ipc::wire::SafeUsize>,
+) -> Result<Vec<StackPathSuggestion>, IpcError> {
+    crate::ipc::policy::authorize(&window, "suggest_stack_paths")?;
+    let limit = limit.map(|limit| limit.0);
+    (crate::ipc::blocking::run_blocking("suggest_stack_paths", move || {
+        suggest_stack_paths_blocking(parent_path, segment, limit)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn suggest_stack_paths_blocking(
     parent_path: String,
     segment: String,
     limit: Option<usize>,
@@ -1491,48 +1577,42 @@ pub fn suggest_stack_paths(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn resolve_stack_item_icons(
+    window: tauri::WebviewWindow,
     paths: Vec<String>,
-) -> Result<StackItemIconResolutionBatch, String> {
-    icons::resolve_stack_item_icons_for_paths_async(paths).await
+) -> Result<StackItemIconResolutionBatch, IpcError> {
+    crate::ipc::policy::authorize(&window, "resolve_stack_item_icons")?;
+    (icons::resolve_stack_item_icons_for_paths_async(paths).await).map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn open_stack_item(window: WebviewWindow, path: String) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_STACK_ITEM,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+#[specta::specta]
+pub async fn open_stack_item(window: WebviewWindow, path: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_stack_item")?;
+    (crate::ipc::blocking::run_blocking("open_stack_item", move || open_stack_item_blocking(path))
+        .await)
+        .map_err(IpcError::from)
+}
+
+fn open_stack_item_blocking(path: String) -> Result<(), String> {
     let path = paths::normalize_existing_path(&path)?;
     if shell_paths::classify_stack_item_open_route(Path::new(&path))
         == shell_paths::StackItemOpenRoute::AuditedApp
     {
-        return shell_paths::launch_app_path(path);
+        return shell_paths::launch_app_path_blocking(path);
     }
-    shell_paths::open_shell_path(path)
+    shell_paths::open_shell_path_blocking(path)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn open_stack_item_with_picker(
     window: WebviewWindow,
     path: String,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_STACK_ITEM_WITH_PICKER,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    tauri::async_runtime::spawn_blocking(move || {
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_stack_item_with_picker")?;
+    (tauri::async_runtime::spawn_blocking(move || {
         let path = paths::normalize_existing_path(&path)?;
         if Path::new(&path).is_dir() {
             return Err("Open with is only available for files".to_string());
@@ -1540,23 +1620,18 @@ pub async fn open_stack_item_with_picker(
         shell_paths::open_shell_path_with_picker(path)
     })
     .await
-    .map_err(|error| format!("Failed to join open with picker task: {error}"))?
+    .map_err(|error| format!("Failed to join open with picker task: {error}"))?)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn list_stack_open_with_candidates(
     window: WebviewWindow,
     path: String,
-) -> Result<Vec<StackOpenWithCandidate>, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::LIST_STACK_OPEN_WITH_CANDIDATES,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    tauri::async_runtime::spawn_blocking(move || {
+) -> Result<Vec<StackOpenWithCandidate>, IpcError> {
+    crate::ipc::policy::authorize(&window, "list_stack_open_with_candidates")?;
+    (tauri::async_runtime::spawn_blocking(move || {
         let path = paths::normalize_existing_path(&path)?;
         if Path::new(&path).is_dir() {
             return Err("Open with is only available for files".to_string());
@@ -1564,24 +1639,19 @@ pub async fn list_stack_open_with_candidates(
         open_with::open_with_candidates_for_path(Path::new(&path))
     })
     .await
-    .map_err(|error| format!("Failed to join open with candidate task: {error}"))?
+    .map_err(|error| format!("Failed to join open with candidate task: {error}"))?)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn open_stack_item_with_app(
     window: WebviewWindow,
     path: String,
     app_id: String,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_STACK_ITEM_WITH_APP,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    tauri::async_runtime::spawn_blocking(move || {
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_stack_item_with_app")?;
+    (tauri::async_runtime::spawn_blocking(move || {
         let path = paths::normalize_existing_path(&path)?;
         if Path::new(&path).is_dir() {
             return Err("Open with is only available for files".to_string());
@@ -1589,63 +1659,61 @@ pub async fn open_stack_item_with_app(
         open_with::open_with_app(Path::new(&path), &app_id)
     })
     .await
-    .map_err(|error| format!("Failed to join open with app task: {error}"))?
+    .map_err(|error| format!("Failed to join open with app task: {error}"))?)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn rename_stack_item(
+#[specta::specta]
+pub async fn rename_stack_item(
     window: WebviewWindow,
     path: String,
     new_name: String,
-) -> Result<StackItem, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::RENAME_STACK_ITEM,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+) -> Result<StackItem, IpcError> {
+    crate::ipc::policy::authorize(&window, "rename_stack_item")?;
+    let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    (crate::ipc::blocking::run_blocking("rename_stack_item", move || {
+        let _admission = admission;
+        rename_stack_item_blocking(path, new_name)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn rename_stack_item_blocking(path: String, new_name: String) -> Result<StackItem, String> {
     file_ops::rename_stack_item_path(path, new_name)
 }
 
+/// Copy/cut publish the native clipboard (OLE) and the internal snapshot; one lane
+/// keeps a copy followed by a cut (or the reverse) in invocation order.
+static CLIPBOARD_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
+const CLIPBOARD_LANE_KEY: &str = "clipboard";
+
 #[tauri::command]
-pub fn copy_stack_items(
-    window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
-    paths: Vec<String>,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::COPY_STACK_ITEMS,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    clipboard::set_stack_clipboard(&window, &state, models::ClipboardMode::Copy, paths)
+#[specta::specta]
+pub async fn copy_stack_items(window: WebviewWindow, paths: Vec<String>) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "copy_stack_items")?;
+    let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    (CLIPBOARD_LANE
+        .run(CLIPBOARD_LANE_KEY, "copy_stack_items", move || {
+            let _admission = admission;
+            let state = window.state::<Mutex<StackPopupRuntimeState>>();
+            clipboard::set_stack_clipboard(&window, &state, models::ClipboardMode::Copy, paths)
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn start_stack_file_drag(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     paths: Vec<String>,
-) -> Result<StackNativeDragOutcome, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::START_STACK_FILE_DRAG,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackNativeDragOutcome, IpcError> {
+    crate::ipc::policy::authorize(&window, "start_stack_file_drag")?;
     let started = std::time::Instant::now();
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let request_id = format!(
@@ -1667,7 +1735,11 @@ pub async fn start_stack_file_drag(
         stage: result.stage,
         message: result.message,
     };
-    let paths = match native_drag::normalize_drag_paths(paths) {
+    let normalized = crate::ipc::blocking::run_blocking("start_stack_file_drag", move || {
+        native_drag::normalize_drag_paths(paths)
+    })
+    .await;
+    let paths = match normalized {
         Ok(paths) => paths,
         Err(_) => {
             return Ok(outcome(native_drag::NativeDragResult::new(
@@ -1714,15 +1786,17 @@ pub async fn start_stack_file_drag(
             let _admission = admission;
             let hold = popup_window::NativeDragHold::new(ui_app.clone());
             let result = match stack_popup_owner_hwnd(&ui_app) {
-                Ok(hwnd) if hwnd.0 as isize == owner => match set_stack_popup_topmost(hwnd, false) {
-                    Ok(()) => native_drag::start_native_file_drag(&paths, hwnd),
-                    Err(_) => native_drag::NativeDragResult::new(
-                        "failed",
-                        "none",
-                        Some("demote"),
-                        Some("Failed to lower Stack popup during drag".into()),
-                    ),
-                },
+                Ok(hwnd) if hwnd.0 as isize == owner => {
+                    match set_stack_popup_topmost(hwnd, false) {
+                        Ok(()) => native_drag::start_native_file_drag(&paths, hwnd),
+                        Err(_) => native_drag::NativeDragResult::new(
+                            "failed",
+                            "none",
+                            Some("demote"),
+                            Some("Failed to lower Stack popup during drag".into()),
+                        ),
+                    }
+                }
                 _ => native_drag::NativeDragResult::new(
                     "failed",
                     "none",
@@ -1758,16 +1832,14 @@ pub async fn start_stack_file_drag(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn prepare_stack_local_drop(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     paths: Vec<String>,
-) -> Result<PreparedStackLocalDrop, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::PREPARE_STACK_LOCAL_DROP,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+) -> Result<PreparedStackLocalDrop, IpcError> {
+    crate::ipc::policy::authorize(&window, "prepare_stack_local_drop")?;
     #[cfg(windows)]
     {
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
@@ -1781,19 +1853,32 @@ pub async fn prepare_stack_local_drop(
             guard.local_drop_generation
         };
         let owner = visible_local_drop_owner(&app_handle, &window)?;
-        if paths.is_empty() || paths.len() > local_drop::MAX_LOCAL_ITEMS ||
-            paths.iter().any(|path| path.len() > 131_068 || path.contains('\0')) {
+        if paths.is_empty()
+            || paths.len() > local_drop::MAX_LOCAL_ITEMS
+            || paths
+                .iter()
+                .any(|path| path.len() > 131_068 || path.contains('\0'))
+        {
             return Err("Invalid local move selection".into());
         }
         let (sources, _admission) = tauri::async_runtime::spawn_blocking(move || {
-            (local_drop::Sources::snapshot_listed_paths(&paths), admission)
-        }).await.map_err(|_| "Local move preparation unavailable")?;
-        let sources = sources.ok_or("Local move requires distinct, non-linked items from the same folder")?;
+            (
+                local_drop::Sources::snapshot_listed_paths(&paths),
+                admission,
+            )
+        })
+        .await
+        .map_err(|_| "Local move preparation unavailable")?;
+        let sources =
+            sources.ok_or("Local move requires distinct, non-linked items from the same folder")?;
         if visible_local_drop_owner(&app_handle, &window)? != owner {
             return Err("Stack popup changed during move preparation".into());
         }
         let mut guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
-        if guard.local_drop_generation != generation || guard.local_drop_hiding || guard.native_drag_active {
+        if guard.local_drop_generation != generation
+            || guard.local_drop_hiding
+            || guard.native_drag_active
+        {
             return Err("Local move preparation superseded".into());
         }
         let request_id = format!("stack-local-{}-{generation}", std::process::id());
@@ -1807,7 +1892,7 @@ pub async fn prepare_stack_local_drop(
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedStackLocalDrop {
     request_id: String,
@@ -1816,7 +1901,9 @@ pub struct PreparedStackLocalDrop {
 #[cfg(windows)]
 fn visible_local_drop_owner(app: &AppHandle, window: &WebviewWindow) -> Result<isize, String> {
     let owner = stack_popup_owner_hwnd(app)?.0 as isize;
-    if window.hwnd().ok().map(|hwnd| hwnd.0 as isize) != Some(owner) || !window.is_visible().unwrap_or(false) {
+    if window.hwnd().ok().map(|hwnd| hwnd.0 as isize) != Some(owner)
+        || !window.is_visible().unwrap_or(false)
+    {
         return Err("Stack popup is not available for this move".into());
     }
     Ok(owner)
@@ -1830,15 +1917,23 @@ fn record_stack_move(
     moved: usize,
     items: Vec<local_drop::UndoItem>,
 ) -> Option<Option<String>> {
-    if moved == 0 { return None; }
+    if moved == 0 {
+        return None;
+    }
     let receipt = if owner.is_some() && items.len() == moved {
         // SAFETY: CoCreateGuid has no input pointers; the binding owns the GUID output.
-        unsafe { windows::Win32::System::Com::CoCreateGuid() }.ok()
+        unsafe { windows::Win32::System::Com::CoCreateGuid() }
+            .ok()
             .map(|guid| (format!("{guid:?}"), items))
     } else {
         None
     };
-    Some(state.lock().ok().and_then(|mut state| state.move_undo.replace(permit, owner, receipt)))
+    Some(
+        state
+            .lock()
+            .ok()
+            .and_then(|mut state| state.move_undo.replace(permit, owner, receipt)),
+    )
 }
 
 #[cfg(windows)]
@@ -1853,36 +1948,49 @@ pub(crate) fn retire_move_undo(app: &AppHandle) {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn commit_stack_local_drop(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     request_id: String,
     destination: String,
-) -> Result<StackLocalDropResult, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::COMMIT_STACK_LOCAL_DROP,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+) -> Result<StackLocalDropResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "commit_stack_local_drop")?;
     #[cfg(windows)]
     {
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
         let owner = visible_local_drop_owner(&app_handle, &window)?;
         let (receipt, permit) = {
             let mut guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
-            if guard.native_drag_active || guard.local_drop_hiding || !guard.native_drop.as_ref().is_some_and(|receipt| receipt.matches(&request_id, owner)) {
+            if guard.native_drag_active
+                || guard.local_drop_hiding
+                || !guard
+                    .native_drop
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.matches(&request_id, owner))
+            {
                 return Err("Local drop receipt unavailable".into());
             }
             let permit = guard.move_undo.reserve()?;
-            (guard.native_drop.take().ok_or("Local drop receipt unavailable")?, permit)
+            (
+                guard
+                    .native_drop
+                    .take()
+                    .ok_or("Local drop receipt unavailable")?,
+                permit,
+            )
         };
         return tauri::async_runtime::spawn_blocking(move || {
             let _admission = admission;
             let (mut result, items) = receipt.commit(Path::new(&destination))?;
             let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
-            result.undo_move_id = record_stack_move(&state, &permit, Some(owner), result.moved, items);
+            result.undo_move_id =
+                record_stack_move(&state, &permit, Some(owner), result.moved, items);
             Ok(result)
-        }).await.map_err(|_| "Local drop worker unavailable".to_string())?;
+        })
+        .await
+        .map_err(|_| "Local drop worker unavailable".to_string())?;
     }
     #[cfg(not(windows))]
     {
@@ -1892,16 +2000,14 @@ pub async fn commit_stack_local_drop(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn undo_stack_move(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     undo_move_id: String,
-) -> Result<StackUndoMoveResult, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::UNDO_STACK_MOVE,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+) -> Result<StackUndoMoveResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "undo_stack_move")?;
     #[cfg(windows)]
     {
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
@@ -1917,7 +2023,9 @@ pub async fn undo_stack_move(
         tauri::async_runtime::spawn_blocking(move || {
             let (_admission, _permit) = (admission, permit);
             local_drop::undo_moves(items)
-        }).await.map_err(|_| "Move undo worker unavailable".into())
+        })
+        .await
+        .map_err(|_| "Move undo worker unavailable".into())
     }
     #[cfg(not(windows))]
     {
@@ -1927,65 +2035,57 @@ pub async fn undo_stack_move(
 }
 
 #[tauri::command]
-pub fn cut_stack_items(
-    window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
-    paths: Vec<String>,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::CUT_STACK_ITEMS,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    clipboard::set_stack_clipboard(&window, &state, models::ClipboardMode::Cut, paths)
+#[specta::specta]
+pub async fn cut_stack_items(window: WebviewWindow, paths: Vec<String>) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "cut_stack_items")?;
+    let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    (CLIPBOARD_LANE
+        .run(CLIPBOARD_LANE_KEY, "cut_stack_items", move || {
+            let _admission = admission;
+            let state = window.state::<Mutex<StackPopupRuntimeState>>();
+            clipboard::set_stack_clipboard(&window, &state, models::ClipboardMode::Cut, paths)
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn paste_stack_items(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     destination: String,
     operation_id: String,
-) -> Result<StackPasteResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::PASTE_STACK_ITEMS,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<StackPasteResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "paste_stack_items")?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let _ = state;
-    retain_stack_mutation(admission, async move {
+    (retain_stack_mutation(admission, async move {
         let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
-        clipboard::paste_stack_clipboard_items_async(&app_handle, &state, destination, window, operation_id).await
-    }).await
+        clipboard::paste_stack_clipboard_items_async(
+            &app_handle,
+            &state,
+            destination,
+            window,
+            operation_id,
+        )
+        .await
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn delete_stack_items(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     paths: Vec<String>,
     operation_id: String,
-) -> Result<StackDeleteResult, String> {
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::DELETE_STACK_ITEMS,
-        callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+) -> Result<StackDeleteResult, IpcError> {
+    crate::ipc::policy::authorize(&window, "delete_stack_items")?;
     #[cfg(windows)]
     {
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
@@ -1997,36 +2097,63 @@ pub async fn delete_stack_items(
             }
             guard.move_undo.reserve()?
         };
-        if paths.is_empty() || paths.len() > local_drop::MAX_LOCAL_ITEMS ||
-            paths.iter().any(|path| path.len() > 131_068 || path.contains('\0')) {
+        if paths.is_empty()
+            || paths.len() > local_drop::MAX_LOCAL_ITEMS
+            || paths
+                .iter()
+                .any(|path| path.len() > 131_068 || path.contains('\0'))
+        {
             return Err("Invalid recoverable-delete selection".into());
         }
-        let staging = app_handle.path().app_local_data_dir()
-            .map_err(|_| "Recovery storage unavailable")?.join("stack-deleted");
-        tauri::async_runtime::spawn_blocking(move || {
+        let staging = app_handle
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| "Recovery storage unavailable")?
+            .join("stack-deleted");
+        (tauri::async_runtime::spawn_blocking(move || {
             let _admission = admission;
             let paths: Vec<_> = paths.into_iter().map(PathBuf::from).collect();
             let mut progress = models::StackFileOperationProgress::new(
-                operation_id, "delete", "deleting", file_ops::now_ms(),
+                operation_id,
+                "delete",
+                "deleting",
+                file_ops::now_ms(),
             );
             let report = |progress: &models::StackFileOperationProgress| {
-                let _ = window.emit(crate::contracts::events::STACK_FILE_OPERATION_PROGRESS, progress);
+                let _ = crate::ipc::emit::to_label(
+                    &window,
+                    window.label(),
+                    crate::contracts::events::STACK_FILE_OPERATION_PROGRESS,
+                    progress,
+                );
             };
             report(&progress);
-            let outcome = local_drop::stage_deleted_items(&paths, &staging).map(|(mut result, items)| {
-                let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
-                result.undo_move_id = record_stack_move(&state, &permit, Some(owner), result.deleted, items);
-                result
-            });
+            let outcome =
+                local_drop::stage_deleted_items(&paths, &staging).map(|(mut result, items)| {
+                    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+                    result.undo_move_id =
+                        record_stack_move(&state, &permit, Some(owner), result.deleted, items);
+                    result
+                });
             progress.error = match &outcome {
-                Ok(result) if !result.failures.is_empty() => Some(format!("{} item(s) could not be moved to recovery storage", result.failures.len())),
+                Ok(result) if !result.failures.is_empty() => Some(format!(
+                    "{} item(s) could not be moved to recovery storage",
+                    result.failures.len()
+                )),
                 Err(error) => Some(error.clone()),
                 _ => None,
             };
-            progress.phase(if progress.error.is_some() { "failed" } else { "completed" });
+            progress.phase(if progress.error.is_some() {
+                "failed"
+            } else {
+                "completed"
+            });
             report(&progress);
             outcome
-        }).await.map_err(|_| "Recoverable-delete worker unavailable".to_string())?
+        })
+        .await
+        .map_err(|_| "Recoverable-delete worker unavailable".to_string())?)
+        .map_err(IpcError::from)
     }
     #[cfg(not(windows))]
     {
@@ -2036,121 +2163,84 @@ pub async fn delete_stack_items(
 }
 
 #[tauri::command]
-pub async fn delete_stack_item(
-    window: WebviewWindow,
-    app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
-    path: String,
-    operation_id: String,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::DELETE_STACK_ITEM,
-            callers: &[crate::shell_windows::TERMINAL_PANEL_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let mut progress = models::StackFileOperationProgress::new(operation_id, "delete", "planning", file_ops::now_ms());
-    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    let _ = state;
-    retain_stack_mutation(admission, async move {
-    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
-    progress.current_path = Some(path.clone());
-    let report = |progress: &models::StackFileOperationProgress| { let _ = window.emit(crate::contracts::events::STACK_FILE_OPERATION_PROGRESS, progress); };
-    report(&progress);
-    progress.phase("deleting"); report(&progress);
-    popup_window::begin_stack_popup_focus_hold(&state);
-    let result = file_ops::delete_stack_item_path_async(path).await;
-    popup_window::end_stack_popup_focus_hold(&app_handle, &state);
-    match &result {
-        Ok(()) => { progress.phase("completed"); },
-        Err(error) => { progress.error = Some(error.clone()); progress.phase("failed"); },
-    }
-    report(&progress);
-    result
-    }).await
-}
-
-#[tauri::command]
-pub fn new_stack_folder(
+#[specta::specta]
+pub async fn new_stack_folder(
     window: WebviewWindow,
     parent: String,
     name: String,
-) -> Result<StackItem, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::NEW_STACK_FOLDER,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+) -> Result<StackItem, IpcError> {
+    crate::ipc::policy::authorize(&window, "new_stack_folder")?;
+    let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    (crate::ipc::blocking::run_blocking("new_stack_folder", move || {
+        let _admission = admission;
+        new_stack_folder_blocking(parent, name)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn new_stack_folder_blocking(parent: String, name: String) -> Result<StackItem, String> {
     file_ops::new_stack_folder_path(parent, name)
 }
 
 #[tauri::command]
-pub fn new_stack_text_file(window: WebviewWindow, parent: String) -> Result<StackItem, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::NEW_STACK_TEXT_FILE,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+#[specta::specta]
+pub async fn new_stack_text_file(
+    window: WebviewWindow,
+    parent: String,
+) -> Result<StackItem, IpcError> {
+    crate::ipc::policy::authorize(&window, "new_stack_text_file")?;
+    let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    (crate::ipc::blocking::run_blocking("new_stack_text_file", move || {
+        let _admission = admission;
+        new_stack_text_file_blocking(parent)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn new_stack_text_file_blocking(parent: String) -> Result<StackItem, String> {
     file_ops::new_stack_text_file_path(parent)
 }
 
 #[tauri::command]
-pub fn open_stack_terminal_here(window: WebviewWindow, path: String) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_STACK_TERMINAL_HERE,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+#[specta::specta]
+pub async fn open_stack_terminal_here(window: WebviewWindow, path: String) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_stack_terminal_here")?;
+    let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    (crate::ipc::blocking::run_blocking("open_stack_terminal_here", move || {
+        let _admission = admission;
+        open_stack_terminal_here_blocking(path)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn open_stack_terminal_here_blocking(path: String) -> Result<(), String> {
     file_ops::open_terminal_here_path(path)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn start_persistent_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
-) -> Result<StackTerminalSessionSnapshot, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::START_PERSISTENT_TERMINAL,
-            callers: &[crate::shell_windows::TERMINAL_PANEL_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let folder_path = std::env::var("USERPROFILE")
-        .ok()
-        .filter(|path| Path::new(path).is_dir())
-        .or_else(|| {
-            std::env::current_dir()
-                .ok()
-                .map(|path| path.to_string_lossy().into_owned())
-        })
-        .ok_or_else(|| "No startup directory is available for the terminal".to_string())?;
-    terminal::start_stack_terminal_session(
+) -> Result<StackTerminalSessionSnapshot, IpcError> {
+    crate::ipc::policy::authorize(&window, "start_persistent_terminal")?;
+    let folder_path = crate::ipc::blocking::run_blocking("start_persistent_terminal", || {
+        std::env::var("USERPROFILE")
+            .ok()
+            .filter(|path| Path::new(path).is_dir())
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|path| path.to_string_lossy().into_owned())
+            })
+            .ok_or_else(|| "No startup directory is available for the terminal".to_string())
+    })
+    .await?;
+    (terminal::start_stack_terminal_session(
         &app_handle,
         &state,
         window.label(),
@@ -2160,16 +2250,18 @@ pub async fn start_persistent_terminal(
             target_label: Some(crate::shell_windows::TERMINAL_PANEL_LABEL.to_string()),
         },
     )
-    .await
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn start_stack_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     request: StackTerminalStartRequest,
-) -> Result<StackTerminalSessionSnapshot, String> {
+) -> Result<StackTerminalSessionSnapshot, IpcError> {
     authorize_stack_command(
         &window,
         StackCommandAuth::TerminalSessionTarget {
@@ -2179,40 +2271,20 @@ pub async fn start_stack_terminal(
                 crate::shell_windows::STACK_POPUP_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    terminal::start_stack_terminal_session(&app_handle, &state, window.label(), request).await
+    )?;
+    (terminal::start_stack_terminal_session(&app_handle, &state, window.label(), request).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn read_stack_terminal(
-    window: WebviewWindow,
-    app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
-    session_id: String,
-) -> Result<terminal::StackTerminalReadResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::TerminalSessionTarget {
-            command: crate::contracts::commands::READ_STACK_TERMINAL,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    terminal::read_stack_terminal(&app_handle, &state, window.label(), session_id)
-}
-
-#[tauri::command]
+#[specta::specta]
 pub async fn write_stack_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     session_id: String,
     input: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     authorize_stack_command(
         &window,
         StackCommandAuth::TerminalSessionTarget {
@@ -2222,27 +2294,27 @@ pub async fn write_stack_terminal(
                 crate::shell_windows::TERMINAL_PANEL_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    terminal::write_stack_terminal(
+    )?;
+    (terminal::write_stack_terminal(
         &app_handle,
         &state,
         window.label(),
         StackTerminalWriteRequest { session_id, input },
     )
-    .await
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn resize_stack_terminal(
+#[specta::specta]
+pub async fn resize_stack_terminal(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
     session_id: String,
     cols: u16,
     rows: u16,
     pixel_width: Option<u16>,
     pixel_height: Option<u16>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     authorize_stack_command(
         &window,
         StackCommandAuth::TerminalSessionTarget {
@@ -2252,29 +2324,40 @@ pub fn resize_stack_terminal(
                 crate::shell_windows::TERMINAL_PANEL_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    terminal::resize_stack_terminal_session(
-        &state,
-        window.label(),
-        StackTerminalResizeRequest {
-            session_id,
-            cols,
-            rows,
-            pixel_width,
-            pixel_height,
-        },
-    )
+    )?;
+    let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    let caller = window.label().to_owned();
+    let app = window.app_handle().clone();
+    let lane_key = session_id.clone();
+    // ConPTY resize can block; it shares the per-session lane with PTY writes.
+    (terminal::TERMINAL_IO_LANE
+        .run(&lane_key, "resize_stack_terminal", move || {
+            let _admission = admission;
+            let state = app.state::<Mutex<StackPopupRuntimeState>>();
+            terminal::resize_stack_terminal_session(
+                &state,
+                &caller,
+                StackTerminalResizeRequest {
+                    session_id,
+                    cols,
+                    rows,
+                    pixel_width,
+                    pixel_height,
+                },
+            )
+        })
+        .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stop_stack_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     session_id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     authorize_stack_command(
         &window,
         StackCommandAuth::TerminalSessionTarget {
@@ -2284,45 +2367,32 @@ pub async fn stop_stack_terminal(
                 crate::shell_windows::TERMINAL_PANEL_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
+    )?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let _ = state;
     let caller = window.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let _admission = admission;
         let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
-        terminal::stop_stack_terminal(&app_handle, &state, &caller, StackTerminalStopRequest { session_id })
-    }).await.map_err(|_| "Terminal stop worker unavailable".to_string())?
+        terminal::stop_stack_terminal(
+            &app_handle,
+            &state,
+            &caller,
+            StackTerminalStopRequest { session_id },
+        )
+    })
+    .await
+    .map_err(|_| "Terminal stop worker unavailable".to_string())?)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn poll_stack_terminal_session(
-    window: WebviewWindow,
-    app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
-    session_id: String,
-) -> Result<StackTerminalPollResult, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::TerminalSessionTarget {
-            command: crate::contracts::commands::POLL_STACK_TERMINAL_SESSION,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    terminal::poll_stack_terminal_session(&app_handle, &state, window.label(), session_id)
-}
-
-#[tauri::command]
+#[specta::specta]
 pub fn list_stack_terminals(
     window: WebviewWindow,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     target_label: Option<String>,
-) -> Result<Vec<StackTerminalSessionSnapshot>, String> {
+) -> Result<Vec<StackTerminalSessionSnapshot>, IpcError> {
     authorize_stack_command(
         &window,
         StackCommandAuth::TerminalSessionTarget {
@@ -2332,19 +2402,19 @@ pub fn list_stack_terminals(
                 crate::shell_windows::TERMINAL_PANEL_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
+    )?;
     terminal::reap_finished_terminal_drains(window.app_handle(), &state)?;
-    terminal::list_stack_terminals(&state, window.label(), target_label)
+    (terminal::list_stack_terminals(&state, window.label(), target_label)).map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn rename_stack_terminal(
     window: WebviewWindow,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     session_id: String,
     title: String,
-) -> Result<StackTerminalSessionSnapshot, String> {
+) -> Result<StackTerminalSessionSnapshot, IpcError> {
     authorize_stack_command(
         &window,
         StackCommandAuth::TerminalSessionTarget {
@@ -2354,45 +2424,47 @@ pub fn rename_stack_terminal(
                 crate::shell_windows::TERMINAL_PANEL_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
+    )?;
     let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    terminal::rename_stack_terminal(
+    (terminal::rename_stack_terminal(
         &state,
         window.label(),
         StackTerminalRenameRequest { session_id, title },
-    )
+    ))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn stop_terminal_panel_sessions(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::STOP_TERMINAL_PANEL_SESSIONS,
-            callers: &[crate::shell_windows::TERMINAL_PANEL_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "stop_terminal_panel_sessions")?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let _ = state;
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let _admission = admission;
         let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
-        terminal::stop_terminal_sessions_for_target(&app_handle, &state, crate::shell_windows::TERMINAL_PANEL_LABEL)
-    }).await.map_err(|_| "Terminal stop worker unavailable".to_string())?
+        terminal::stop_terminal_sessions_for_target(
+            &app_handle,
+            &state,
+            crate::shell_windows::TERMINAL_PANEL_LABEL,
+        )
+    })
+    .await
+    .map_err(|_| "Terminal stop worker unavailable".to_string())?)
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_stack_terminal_cwd(
     window: WebviewWindow,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     session_id: String,
-) -> Result<StackTerminalSessionSnapshot, String> {
+) -> Result<StackTerminalSessionSnapshot, IpcError> {
     authorize_stack_command(
         &window,
         StackCommandAuth::TerminalSessionTarget {
@@ -2402,47 +2474,128 @@ pub fn get_stack_terminal_cwd(
                 crate::shell_windows::TERMINAL_PANEL_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    terminal::get_stack_terminal_cwd(&state, window.label(), session_id)
+    )?;
+    (terminal::get_stack_terminal_cwd(&state, window.label(), session_id)).map_err(IpcError::from)
 }
 
+/// Binds the caller's Channel to the session output (raw bytes, framed; see `terminal_stream`).
+/// `from_offset` is the stream position the renderer already holds.
 #[tauri::command]
-pub fn open_stack_folder_in_vscode(window: WebviewWindow, path: String) -> Result<(), String> {
+#[specta::specta]
+pub fn attach_stack_terminal_session(
+    window: WebviewWindow,
+    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    session_id: String,
+    from_offset: crate::ipc::wire::SafeU64,
+    owner: crate::ipc::wire::SafeU64,
+    channel: tauri::ipc::Channel<terminal::TerminalFrame>,
+) -> Result<(), IpcError> {
     authorize_stack_command(
         &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::OPEN_STACK_FOLDER_IN_VSCODE,
+        StackCommandAuth::TerminalSessionTarget {
+            command: crate::contracts::commands::ATTACH_STACK_TERMINAL_SESSION,
             callers: &[
-                crate::shell_windows::TOP_BAR_LABEL,
                 crate::shell_windows::STACK_POPUP_LABEL,
                 crate::shell_windows::TERMINAL_PANEL_LABEL,
             ],
         },
-    )
-    .map_err(CallerAuthError::into_string)?;
+    )?;
+    (terminal::attach_stack_terminal_session(
+        &state,
+        window.label(),
+        &session_id,
+        from_offset.0,
+        owner.0,
+        channel,
+    ))
+    .map_err(IpcError::from)
+}
+
+/// The renderer received every output byte before `offset`.
+#[tauri::command]
+#[specta::specta]
+pub fn ack_stack_terminal_output(
+    window: WebviewWindow,
+    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    session_id: String,
+    offset: crate::ipc::wire::SafeU64,
+    owner: crate::ipc::wire::SafeU64,
+) -> Result<(), IpcError> {
+    authorize_stack_command(
+        &window,
+        StackCommandAuth::TerminalSessionTarget {
+            command: crate::contracts::commands::ACK_STACK_TERMINAL_OUTPUT,
+            callers: &[
+                crate::shell_windows::STACK_POPUP_LABEL,
+                crate::shell_windows::TERMINAL_PANEL_LABEL,
+            ],
+        },
+    )?;
+    (terminal::ack_stack_terminal_output(&state, window.label(), &session_id, offset.0, owner.0))
+        .map_err(IpcError::from)
+}
+
+/// Stops delivery to the attached channel; output keeps accumulating in the replay ring.
+#[tauri::command]
+#[specta::specta]
+pub fn detach_stack_terminal_session(
+    window: WebviewWindow,
+    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    session_id: String,
+    owner: crate::ipc::wire::SafeU64,
+) -> Result<(), IpcError> {
+    authorize_stack_command(
+        &window,
+        StackCommandAuth::TerminalSessionTarget {
+            command: crate::contracts::commands::DETACH_STACK_TERMINAL_SESSION,
+            callers: &[
+                crate::shell_windows::STACK_POPUP_LABEL,
+                crate::shell_windows::TERMINAL_PANEL_LABEL,
+            ],
+        },
+    )?;
+    (terminal::detach_stack_terminal_session(&state, window.label(), &session_id, owner.0))
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_stack_folder_in_vscode(
+    window: WebviewWindow,
+    path: String,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "open_stack_folder_in_vscode")?;
+    (crate::ipc::blocking::run_blocking("open_stack_folder_in_vscode", move || {
+        open_stack_folder_in_vscode_blocking(path)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn open_stack_folder_in_vscode_blocking(path: String) -> Result<(), String> {
     let path = paths::normalize_existing_dir(&path)?;
     crate::shell_paths::open_folder_in_vscode(path)
 }
 
 #[tauri::command]
-pub fn reveal_stack_item(
+#[specta::specta]
+pub async fn reveal_stack_item(
     window: WebviewWindow,
     app: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
     path: String,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::REVEAL_STACK_ITEM,
-            callers: &[
-                crate::shell_windows::STACK_POPUP_LABEL,
-                crate::shell_windows::TERMINAL_PANEL_LABEL,
-            ],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "reveal_stack_item")?;
+    (crate::ipc::blocking::run_blocking("reveal_stack_item", move || {
+        reveal_stack_item_blocking(app, path)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+/// Popup state is taken only briefly (never across a window call) so this worker
+/// cannot deadlock against the main-thread popup commands.
+fn reveal_stack_item_blocking(app: AppHandle, path: String) -> Result<(), String> {
+    let state = app.state::<Mutex<StackPopupRuntimeState>>();
     let path = paths::normalize_existing_path(&path)?;
     #[cfg(not(target_os = "windows"))]
     let _ = (&app, &state);
@@ -2477,55 +2630,71 @@ pub fn reveal_stack_item(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn extract_stack_archive(
     window: WebviewWindow,
     archive_path: String,
     destination_mode: ArchiveDestinationMode,
     extractor: ArchiveExtractor,
     operation_id: String,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::EXTRACT_STACK_ARCHIVE,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    let mut progress = models::StackFileOperationProgress::new(operation_id, "extract", "planning", file_ops::now_ms());
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "extract_stack_archive")?;
+    let mut progress = models::StackFileOperationProgress::new(
+        operation_id,
+        "extract",
+        "planning",
+        file_ops::now_ms(),
+    );
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    retain_stack_mutation(admission, async move {
-    progress.current_path = Some(archive_path.clone());
-    let report = |progress: &models::StackFileOperationProgress| { let _ = window.emit(crate::contracts::events::STACK_FILE_OPERATION_PROGRESS, progress); };
-    report(&progress);
-    let result: Result<(), String> = async {
-    let archive = PathBuf::from(paths::normalize_existing_path(&archive_path)?);
-    if !archive.is_absolute() {
-        return Err("Archive path must be absolute".to_string());
-    }
-    if !archive.is_file() {
-        return Err("Archive path must be a file".to_string());
-    }
-    let kind =
-        ArchiveKind::from_path(&archive).ok_or_else(|| "Unsupported archive type".to_string())?;
-    let seven_zip = if extractor == ArchiveExtractor::SevenZip || kind == ArchiveKind::Rar {
-        find_seven_zip()
-    } else {
-        None
-    };
-    let plan = build_archive_extraction_plan(&archive, destination_mode, extractor, seven_zip)?;
-    progress.phase("extracting"); report(&progress);
-    tauri::async_runtime::spawn_blocking(move || run_archive_extraction_plan(plan))
-        .await
-        .map_err(|error| format!("Failed to join archive extraction task: {error}"))?
-    }.await;
-    match &result {
-        Ok(()) => { progress.phase("completed"); },
-        Err(error) => { progress.error = Some(error.clone()); progress.phase("failed"); },
-    }
-    report(&progress);
-    result
-    }).await
+    (retain_stack_mutation(admission, async move {
+        progress.current_path = Some(archive_path.clone());
+        let report = |progress: &models::StackFileOperationProgress| {
+            let _ = crate::ipc::emit::to_label(
+                &window,
+                window.label(),
+                crate::contracts::events::STACK_FILE_OPERATION_PROGRESS,
+                progress,
+            );
+        };
+        report(&progress);
+        let result: Result<(), String> = async {
+            let archive = PathBuf::from(paths::normalize_existing_path(&archive_path)?);
+            if !archive.is_absolute() {
+                return Err("Archive path must be absolute".to_string());
+            }
+            if !archive.is_file() {
+                return Err("Archive path must be a file".to_string());
+            }
+            let kind = ArchiveKind::from_path(&archive)
+                .ok_or_else(|| "Unsupported archive type".to_string())?;
+            let seven_zip = if extractor == ArchiveExtractor::SevenZip || kind == ArchiveKind::Rar {
+                find_seven_zip()
+            } else {
+                None
+            };
+            let plan =
+                build_archive_extraction_plan(&archive, destination_mode, extractor, seven_zip)?;
+            progress.phase("extracting");
+            report(&progress);
+            tauri::async_runtime::spawn_blocking(move || run_archive_extraction_plan(plan))
+                .await
+                .map_err(|error| format!("Failed to join archive extraction task: {error}"))?
+        }
+        .await;
+        match &result {
+            Ok(()) => {
+                progress.phase("completed");
+            }
+            Err(error) => {
+                progress.error = Some(error.clone());
+                progress.phase("failed");
+            }
+        }
+        report(&progress);
+        result
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 fn run_archive_extraction_plan(plan: ArchiveExtractionPlan) -> Result<(), String> {
@@ -2589,20 +2758,22 @@ fn archive_extraction_timeout() -> Duration {
 }
 
 #[tauri::command]
-pub fn show_stack_item_properties(
+#[specta::specta]
+pub async fn show_stack_item_properties(
     window: WebviewWindow,
     app: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
     path: String,
-) -> Result<(), String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::SHOW_STACK_ITEM_PROPERTIES,
-            callers: &[crate::shell_windows::STACK_POPUP_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "show_stack_item_properties")?;
+    (crate::ipc::blocking::run_blocking("show_stack_item_properties", move || {
+        show_stack_item_properties_blocking(app, path)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn show_stack_item_properties_blocking(app: AppHandle, path: String) -> Result<(), String> {
+    let state = app.state::<Mutex<StackPopupRuntimeState>>();
     let path = PathBuf::from(paths::normalize_existing_path(&path)?);
     let plan = build_stack_item_properties_plan(&path)?;
     popup_window::suppress_next_stack_popup_focus_loss(&state);
@@ -2625,6 +2796,7 @@ fn show_stack_item_properties_native(
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -2634,23 +2806,32 @@ fn show_stack_item_properties_native(
 
     let owner_hwnd = stack_popup_owner_hwnd(app)?;
     set_stack_popup_topmost(owner_hwnd, false)?;
-    let path_wide = to_wide(plan.path.as_os_str());
-    let verb_wide = to_wide(OsStr::new(plan.verb));
-    let mut execute_info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: if plan.invoke_id_list {
-            SEE_MASK_INVOKEIDLIST
-        } else {
-            0
-        },
-        hwnd: owner_hwnd,
-        lpVerb: PCWSTR(verb_wide.as_ptr()),
-        lpFile: PCWSTR(path_wide.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-
-    match unsafe { ShellExecuteExW(&mut execute_info) } {
+    let owner_raw = owner_hwnd.0 as isize;
+    let path = plan.path.clone();
+    let verb = plan.verb;
+    let invoke_id_list = plan.invoke_id_list;
+    // The property sheet is owned by the shell thread this call creates, which
+    // needs a live, message-pumping STA for as long as the sheet is open: the
+    // dedicated, never-torn-down properties worker, outside the launch budget.
+    let outcome = crate::ipc::workers::properties().run(move || {
+        let path_wide = to_wide(path.as_os_str());
+        let verb_wide = to_wide(OsStr::new(verb));
+        let mut execute_info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: if invoke_id_list {
+                SEE_MASK_INVOKEIDLIST
+            } else {
+                0
+            },
+            hwnd: HWND(owner_raw as *mut _),
+            lpVerb: PCWSTR(verb_wide.as_ptr()),
+            lpFile: PCWSTR(path_wide.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut execute_info) }.map_err(|error| error.to_string())
+    });
+    match outcome {
         Ok(()) => Ok(()),
         Err(error) => {
             let _ = set_stack_popup_topmost(owner_hwnd, true);
@@ -2739,8 +2920,7 @@ mod tests {
     use super::{
         available_destination_path, backup_corrupt_pin_store, clipboard_mode_from_drop_effect,
         copy_dir, move_path_with_rename, native_drag_mechanism, next_new_text_document_path,
-        paste_clipboard_items,
-        paths_match_for_unpin, read_stack_basic_text_file_blocking,
+        paste_clipboard_items, paths_match_for_unpin, read_stack_basic_text_file_blocking,
         read_stack_basic_text_file_with_open_hook, read_stack_folder_page,
         read_stack_folder_page_with_session, reorder_pins_by_paths,
         resolve_stack_alias_with_profile, resolve_stack_item_icons_batch,
@@ -3126,9 +3306,12 @@ mod tests {
             label: "Registered application".into(),
             source: "windows-association".into(),
         };
-        assert_eq!(serde_json::to_value(candidate).unwrap(), serde_json::json!({
-            "id": "00410042", "label": "Registered application", "source": "windows-association"
-        }));
+        assert_eq!(
+            serde_json::to_value(candidate).unwrap(),
+            serde_json::json!({
+                "id": "00410042", "label": "Registered application", "source": "windows-association"
+            })
+        );
     }
 
     #[test]
@@ -3156,13 +3339,13 @@ mod tests {
     }
 
     #[test]
-    fn serializes_stack_item_icon_data_url_for_frontend() {
+    fn serializes_stack_item_icon_url_for_frontend() {
         let item = StackItem {
             path: r"C:\Items\app.exe".to_string(),
             name: "app.exe".to_string(),
             kind: "file".to_string(),
             type_label: "EXE File".to_string(),
-            icon_data_url: Some("data:image/png;base64,icon".to_string()),
+            icon_url: Some("http://icon.localhost/00000000000000000000000000000000".to_string()),
             size_bytes: Some(1),
             modified_at: None,
             is_hidden: false,
@@ -3174,7 +3357,11 @@ mod tests {
 
         let serialized = serde_json::to_value(item).unwrap();
 
-        assert_eq!(serialized["iconDataUrl"], "data:image/png;base64,icon");
+        assert_eq!(
+            serialized["iconUrl"],
+            "http://icon.localhost/00000000000000000000000000000000"
+        );
+        assert!(serialized.get("iconDataUrl").is_none());
     }
 
     #[test]
@@ -3194,7 +3381,7 @@ mod tests {
         }))
         .unwrap();
 
-        assert_eq!(parsed.icon_data_url, None);
+        assert_eq!(parsed.icon_url, None);
     }
 
     #[test]
@@ -3326,9 +3513,12 @@ mod tests {
         fs::create_dir_all(root.join("Alpha")).unwrap();
         fs::write(root.join("aardvark.txt"), b"x").unwrap();
 
-        let suggestions =
-            super::suggest_stack_paths(root.to_string_lossy().into_owned(), "".into(), Some(1))
-                .unwrap();
+        let suggestions = super::suggest_stack_paths_blocking(
+            root.to_string_lossy().into_owned(),
+            "".into(),
+            Some(1),
+        )
+        .unwrap();
 
         assert_eq!(suggestions.len(), 1);
         assert_eq!(suggestions[0].name, "Alpha");
@@ -3343,9 +3533,12 @@ mod tests {
         let file = root.join("file.txt");
         fs::write(&file, b"x").unwrap();
 
-        let error =
-            super::suggest_stack_paths(file.to_string_lossy().into_owned(), "".into(), Some(20))
-                .unwrap_err();
+        let error = super::suggest_stack_paths_blocking(
+            file.to_string_lossy().into_owned(),
+            "".into(),
+            Some(20),
+        )
+        .unwrap_err();
 
         assert!(error.contains("Folder unavailable"));
         fs::remove_dir_all(root).ok();
@@ -3505,6 +3698,8 @@ mod tests {
 
         assert!(item.is_readonly);
         let mut permissions = fs::metadata(&file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        // Windows-only test: clears the readonly attribute
         permissions.set_readonly(false);
         fs::set_permissions(&file, permissions).ok();
         fs::remove_dir_all(root).ok();
@@ -3763,8 +3958,6 @@ mod tests {
         assert!(stack_source.contains("pub async fn paste_stack_items("));
         assert!(stack_source
             .contains("clipboard::paste_stack_clipboard_items_async(&state, destination).await"));
-        assert!(stack_source.contains("pub async fn delete_stack_item("));
-        assert!(stack_source.contains("file_ops::delete_stack_item_path_async(path).await"));
         assert!(stack_source.contains("pub async fn extract_stack_archive("));
         assert!(stack_source.contains(
             "tauri::async_runtime::spawn_blocking(move || run_archive_extraction_plan(plan))"
@@ -3780,43 +3973,28 @@ mod tests {
             .and_then(|value| value.split("fn update_cut_clipboard_after_paste").next())
             .expect("paste body present");
         assert!(paste_body.contains("tauri::async_runtime::spawn_blocking(move || {"));
-        assert!(paste_body.contains("paste_clipboard_items_progress(&clipboard, &destination, journal_dir.as_deref(), &worker_window, &mut progress)"));
+        // Whitespace/CRLF-insensitive: the call may carry trailing cfg-gated
+        // args (undo tracking), but the leading args must stay in order and
+        // the call must live inside the spawn_blocking closure.
+        let squashed: String = paste_body.chars().filter(|c| !c.is_whitespace()).collect();
+        let spawn_at = squashed
+            .find("tauri::async_runtime::spawn_blocking(move||{")
+            .expect("spawn_blocking closure present");
+        let call_at = squashed
+            .find("paste_clipboard_items_progress(&clipboard,&destination,journal_dir.as_deref(),&worker_window,&mutprogress")
+            .expect("progress paste call with ordered leading args present");
+        let join_at = squashed[spawn_at..]
+            .find(".await")
+            .map(|offset| spawn_at + offset)
+            .expect("spawn_blocking is awaited");
+        assert!(
+            spawn_at < call_at && call_at < join_at,
+            "paste call must sit inside the spawn_blocking closure"
+        );
         assert!(paste_body.contains("let worker_window = window.clone();"));
         assert!(paste_body.contains("recovery_journal_dir(app_handle)?"));
         assert!(paste_body.contains("journal_dir.as_deref()"));
     }
-
-    #[test]
-    fn stack_phase1_matrix_commands_are_guarded_in_source() {
-        let stack_source = include_str!("stack_popup.rs").replace("\r\n", "\n");
-        let production = stack_source.split("#[cfg(test)]\nmod tests").next().unwrap();
-        for command in [
-            "OPEN_STACK_ITEM",
-            "COPY_STACK_ITEMS",
-            "CUT_STACK_ITEMS",
-            "PASTE_STACK_ITEMS",
-            "DELETE_STACK_ITEM",
-            "NEW_STACK_FOLDER",
-            "NEW_STACK_TEXT_FILE",
-            "REVEAL_STACK_ITEM",
-            "OPEN_STACK_FOLDER_IN_VSCODE",
-        ] {
-            let name = command.to_ascii_lowercase();
-            let signature = format!("pub fn {name}(");
-            let async_signature = format!("pub async fn {name}(");
-            let handler = production.split(&signature).nth(1)
-                .or_else(|| production.split(&async_signature).nth(1))
-                .unwrap_or_else(|| panic!("missing handler {name}"));
-            let handler = handler.split("#[tauri::command]").next().unwrap();
-            let params = handler.split(") ->").next().unwrap();
-            assert!(params.contains("WebviewWindow"), "{name} must use invoking webview");
-            let guard = handler.find("authorize_stack_command(")
-                .unwrap_or_else(|| panic!("missing guard for {name}"));
-            let first_statement = handler.find("{\n").unwrap() + 2;
-            assert!(handler[first_statement..guard].trim().is_empty(), "{name} must authorize before work");
-        }
-    }
-
     #[test]
     fn stack_popup_setwindowpos_uses_noactivate_for_z_order_changes() {
         let stack_source = include_str!("stack_popup.rs");
@@ -3853,7 +4031,7 @@ mod tests {
         let batch = resolve_stack_item_icons_for_paths(vec![missing.clone()]).unwrap();
         assert_eq!(batch.items.len(), 1);
         assert_eq!(batch.items[0].path, missing);
-        assert_eq!(batch.items[0].icon_data_url, None);
+        assert_eq!(batch.items[0].icon_url, None);
     }
 
     #[test]
@@ -4061,9 +4239,13 @@ mod tests {
         writer.write_all(b"exe").unwrap();
         writer.finish().unwrap();
 
-        let page =
-            super::read_stack_folder(archive.to_string_lossy().to_string(), 0, Some(20), None)
-                .unwrap();
+        let page = super::read_stack_folder_blocking(
+            archive.to_string_lossy().to_string(),
+            0,
+            Some(20),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             page.items
                 .iter()

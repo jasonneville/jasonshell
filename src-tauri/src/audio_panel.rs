@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition};
 
@@ -8,7 +9,7 @@ pub const AUDIO_PANEL_CLOSED_EVENT: &str = "audio-panel:closed";
 const AUDIO_PANEL_MARGIN_PHYSICAL: i32 = 0;
 const AUDIO_PANEL_EDGE_PADDING_PHYSICAL: i32 = 8;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowAudioPanelRequest {
     pub anchor_left: f64,
@@ -16,10 +17,11 @@ pub struct ShowAudioPanelRequest {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_audio_panel(
     app_handle: AppHandle,
     request: ShowAudioPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(AUDIO_PANEL_LABEL)
         .ok_or_else(|| "Audio panel window is unavailable".to_string())?;
@@ -56,20 +58,21 @@ pub fn show_audio_panel(
     panel
         .set_focus()
         .map_err(|error| format!("Failed to focus the audio panel: {error}"))?;
-    panel
-        .emit(AUDIO_PANEL_OPEN_EVENT, ())
-        .map_err(|error| format!("Failed to publish audio panel open event: {error}"))
+    crate::ipc::emit::to_label(&panel, panel.label(), AUDIO_PANEL_OPEN_EVENT, ()).map_err(|error| {
+        IpcError::unavailable(format!("Failed to publish audio panel open event: {error}"))
+    })
 }
 
 #[tauri::command]
-pub fn hide_audio_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_audio_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(AUDIO_PANEL_LABEL)
         .ok_or_else(|| "Audio panel window is unavailable".to_string())?;
     panel
         .hide()
         .map_err(|error| format!("Failed to hide the audio panel: {error}"))?;
-    emit_audio_panel_closed(&app_handle)
+    (emit_audio_panel_closed(&app_handle)).map_err(IpcError::from)
 }
 
 pub fn emit_audio_panel_closed(app_handle: &AppHandle) -> Result<(), String> {

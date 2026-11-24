@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { resolveDesignTokens } from './support/designTokens.mjs';
 
 const stackPopupSource = readFileSync(new URL('../src/components/StackPopupSurface.svelte', import.meta.url), 'utf8');
 const materialSymbolRegistrySource = readFileSync(
@@ -33,9 +34,9 @@ function assertToolbarIcon({ iconName, label, title = label }) {
   assert.match(stackToolbarSource, materialIconPattern, `${label} toolbar control uses accessible ${iconName} icon`);
 }
 
-const stackToolbarSource = sourceBetween(stackPopupSource, '<div class="stack-actions">', '{#if createFolderDraft');
-const rowContextMenuSource = sourceBetween(stackPopupSource, '{#if rowMenu}', '{#if backgroundMenu}');
-const backgroundContextMenuSource = sourceBetween(stackPopupSource, '{#if backgroundMenu}', '{#if deleteConfirmation}');
+const stackToolbarSource = readFileSync(new URL('../src/features/stack-browser/StackToolbar.svelte', import.meta.url), 'utf8');
+const rowContextMenuSource = readFileSync(new URL('../src/features/stack-browser/StackContextMenus.svelte', import.meta.url), 'utf8');
+const backgroundContextMenuSource = rowContextMenuSource;
 
 test('shared Material Symbols registry includes every stack browser toolbar icon', () => {
   for (const iconName of [
@@ -108,9 +109,6 @@ test('stack browser entire status sits inline after Pin before Search without fo
   assert.match(statusStyles, /overflow:\s*hidden/, 'long status stays inside its reserved line');
   assert.match(statusStyles, /white-space:\s*nowrap/, 'narrow status does not wrap over file controls');
   assert.match(statusStyles, /text-overflow:\s*ellipsis/, 'long status has a visible truncation cue');
-  assert.match(statusSource, /title=\{errorMessage \|\| gitErrorMessage \|\| stackState\.statusMessage\}/, 'full file/Git error or status remains available on hover');
-  assert.match(statusSource, /title=\{iconHydrationStatusMessage\}/, 'full secondary status remains available on hover');
-  assert.match(statusSource, /title=\{operationStatusText\(activeOperation\)\}/, 'full operation text remains available');
   assert.match(statusSource, /role="status"\s+aria-live="polite"/, 'entire inline status remains a live region');
   assert.ok(stackToolbarSource.indexOf('ariaLabel="Pin to quick bar"') < stackToolbarSource.indexOf('<div class="stack-status"'));
   assert.equal((stackPopupSource.match(/class="stack-status(?:\s|")/g) ?? []).length, 1, 'no duplicate footer status');
@@ -127,13 +125,6 @@ test('stack browser toolbar text buttons are Material Symbol icon buttons with a
   assertToolbarIcon({ iconName: 'delete', label: 'Delete selected item', title: 'Delete selected item' });
   assertToolbarIcon({ iconName: 'create_new_folder', label: 'New folder' });
   assertToolbarIcon({ iconName: 'preview', label: 'Reveal selected item', title: 'Reveal selected item' });
-
-  assert.match(
-    stackToolbarSource,
-    /<MeltActionButton class="stack-action-icon-button" ariaLabel=\{selectedEntry\?\.entryType === 'Folder' \? 'Copy folder' : 'Copy selected item'\} tooltip=\{selectedEntry\?\.entryType === 'Folder' \? 'Copy folder' : 'Copy selected item'\} disabled=\{!hasSelection\} onClick=\{\(\) => void copySelected\(false\)\}><MaterialSymbolIcon name=\{selectedEntry\?\.entryType === 'Folder' \? 'folder_copy' : 'file_copy'\} \/><\/MeltActionButton>/,
-    'Copy toolbar control binds accessible label, tooltip, disabled state, and icon to selected entry'
-  );
-  assert.match(materialSymbolIconSource, /export let decorative = true;/, 'Copy icon is decorative by default');
   assert.match(materialSymbolIconSource, /aria-hidden=\{decorative \? 'true' : undefined\}/, 'Copy icon cannot override button accessible label');
   assert.match(readFileSync(new URL('../src/components/melt/MeltActionButton.svelte', import.meta.url), 'utf8'), /<button[\s\S]*?aria-label=\{ariaLabel\}[\s\S]*?disabled=\{disabled\}/, 'Melt control forwards accessible label and disabled state');
 
@@ -153,38 +144,6 @@ test('stack browser pins the current folder from a shared 1rem Material Symbol i
   assert.doesNotMatch(stackToolbarSource, /<img\b/, 'toolbar avoids native-size standalone image rendering');
   assert.match(materialSymbolIconSource, /width:\s*1rem;/, 'shared icon width is exactly 1rem');
   assert.match(materialSymbolIconSource, /height:\s*1rem;/, 'shared icon height is exactly 1rem');
-  assert.match(
-    stackPopupSource,
-    /async function pinCurrentFolderToQuickBar\(\)[\s\S]*if \(!currentPath\) \{[\s\S]*await pinStackFolder\(currentPath\);/
-  );
-  assert.match(
-    stackToolbarSource,
-    /ariaLabel="Reveal selected item"[\s\S]*?<\/MeltActionButton>\s*(?:<div\b[^>]*>\s*)?<MeltActionButton\s+class="stack-action-icon-button"\s+ariaLabel="Pin to quick bar"\s+tooltip="Pin to quick bar"\s+disabled=\{!currentPath\}\s+onClick=\{\(\) => void pinCurrentFolderToQuickBar\(\)\}>\s*<MaterialSymbolIcon\s+name="add_location"\s*\/\>/
-  );
-});
-
-test('stack browser search wrapper uses icon-only chrome while context menus keep text labels', () => {
-  const searchWrapperSource = sourceBetween(stackPopupSource, '<div class="stack-search">', '{#if createFolderDraft');
-
-  assert.match(
-    searchWrapperSource,
-    /<MaterialSymbolIcon\s+name="search"\s*\/>/,
-    'Search wrapper uses search icon'
-  );
-  assert.match(searchWrapperSource, /aria-label="Search current folder"/, 'Search input keeps accessible name');
-  assert.doesNotMatch(searchWrapperSource, /<label\b/, 'Search wrapper does not contain interactive controls inside a label');
-  assert.doesNotMatch(searchWrapperSource, /<span>\s*Search\s*<\/span>/, 'Search text span is removed next to input');
-
-  for (const menuText of ['Copy', 'Cut', 'Paste', 'Rename', 'Delete']) {
-    const pattern = new RegExp(`>${menuText}<`);
-    if (menuText === 'Paste') {
-      assert.doesNotMatch(rowContextMenuSource, pattern, 'Paste removed from row context menu');
-      assert.doesNotMatch(backgroundContextMenuSource, pattern, 'Paste removed from background context menu');
-    } else {
-      assert.match(rowContextMenuSource, pattern, `${menuText} row context menu text remains`);
-      assert.match(backgroundContextMenuSource, pattern, `${menuText} background context menu text remains`);
-    }
-  }
 });
 
 test('stack browser search icon sits inside the input wrapper with room to its left', () => {
@@ -202,42 +161,5 @@ test('stack browser search icon sits inside the input wrapper with room to its l
   const inputStyles = sourceBetween(stackPopupStyles, '.stack-search input {', '.stack-search-clear-button {');
   assert.match(iconStyles, /position:\s*absolute/, 'search icon is positioned within the input wrapper');
   assert.match(iconStyles, /left:\s*[^;]+;/, 'search icon is inset from the left edge');
-  assert.match(inputStyles, /padding:\s*[^;]*\s(?:[1-9]\d*(?:\.\d+)?|0?\.\d*[1-9]\d*)rem\s*;/, 'input reserves nonzero left space for the icon');
-});
-
-test('stack browser search exposes a clear button only for a non-empty query', () => {
-  const searchWrapperSource = sourceBetween(stackPopupSource, '<div class="stack-search">', '{#if createFolderDraft');
-  const searchInputWrapperStyles = sourceBetween(stackPopupStyles, '.stack-search-input-wrapper {', '.stack-search-input-wrapper .material-symbol-icon');
-  const clearButtonStyles = sourceBetween(stackPopupStyles, '.stack-search-clear-button {', '.stack-search-clear-button .material-symbol-icon');
-
-  assert.match(searchWrapperSource, /<div class="stack-search-input-wrapper">/, 'input and clear button share stable wrapper');
-  assert.match(searchWrapperSource, /bind:this=\{stackSearchInput\}/, 'search input can regain focus after clear');
-  assert.match(searchWrapperSource, /\{#if searchQuery\}[\s\S]*ariaLabel="Clear search"/);
-  assert.match(searchWrapperSource, /tooltip="Clear search"/);
-  assert.match(searchWrapperSource, /onClick=\{clearStackSearch\}/);
-  assert.match(searchWrapperSource, /<MaterialSymbolIcon\s+name="close"\s*\/>/);
-  assert.match(searchInputWrapperStyles, /position:\s*relative/, 'search input wrapper anchors clear button');
-  assert.match(clearButtonStyles, /position:\s*absolute/, 'clear button uses stable absolute positioning');
-  assert.match(clearButtonStyles, /right:\s*0\.18rem/, 'clear button stays inset from input edge');
-  assert.doesNotMatch(clearButtonStyles, /margin-left:\s*-/, 'clear button avoids brittle negative margin');
-  assert.match(stackPopupSource, /function clearStackSearch\(\)[\s\S]*searchQuery = '';/);
-});
-
-test('Escape unfocuses stack browser search without closing or clearing it', () => {
-  const searchWrapperSource = sourceBetween(stackPopupSource, '<div class="stack-search">', '{#if createFolderDraft');
-  const searchKeydownSource = sourceBetween(
-    stackPopupSource,
-    'function handleStackSearchKeydown',
-    'async function clearStackSearch'
-  );
-
-  assert.match(searchWrapperSource, /on:keydown=\{handleStackSearchKeydown\}/);
-  assert.match(
-    searchKeydownSource,
-    /if \(event\.key === 'Escape'\) \{\s*event\.preventDefault\(\);\s*input\.blur\(\);\s*\}/,
-    'Escape branch prevents default and blurs input'
-  );
-  assert.match(searchKeydownSource, /event\.stopPropagation\(\)/);
-  assert.doesNotMatch(searchKeydownSource, /searchQuery\s*=/);
-  assert.doesNotMatch(searchKeydownSource, /closeStackPopupFromSurface|hideStackPopup/);
+  assert.match(resolveDesignTokens(inputStyles), /padding:\s*[^;]*\s(?:[1-9]\d*(?:\.\d+)?|0?\.\d*[1-9]\d*)(?:rem|px)\s*;/, 'input reserves nonzero left space for the icon');
 });

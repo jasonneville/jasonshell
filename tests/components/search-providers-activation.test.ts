@@ -204,12 +204,12 @@ it('a reveal intent on a non-quick-command row never opens the Quick Commands pa
 
 it('built-in non-quick command rows keep their existing activation (no search-owned quick launch)', async () => {
   const control: Row = {
-    id: 'command:open-control-plane', providerId: 'commands', kind: 'command', title: 'Open Control Plane',
+    id: 'command:open-settings', providerId: 'commands', kind: 'command', title: 'Open Control Plane',
     action: A.runCommand, terms: [], aliases: [], score: 700,
-    matchReason: 'prefix', recordKey: 'command:open-control-plane'
+    matchReason: 'prefix', recordKey: 'command:open-settings'
   };
   const { tauri, activate } = await openSearchWith([control], 'control');
-  activate({ id: 'command:open-control-plane' });
+  activate({ id: 'command:open-settings' });
   await waitFor(() => expect(calls(tauri, 'hide_search_panel').length).toBeGreaterThan(0));
   expect(calls(tauri, 'run_search_quick_command')).toHaveLength(0);
   expect(calls(tauri, 'run_quick_command')).toHaveLength(0);

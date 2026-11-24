@@ -148,7 +148,11 @@ pub fn collect(inner: &Arc<Mutex<RuntimeInner>>, origin: Instant, work: WorkToke
                             .lock()
                             .map(|state| {
                                 !state.coordinator.owns_work(work)
-                                    || !state.probes.may_publish(&token, work.generation, work.revision)
+                                    || !state.probes.may_publish(
+                                        &token,
+                                        work.generation,
+                                        work.revision,
+                                    )
                             })
                             .unwrap_or(true)
                     },
@@ -160,9 +164,10 @@ pub fn collect(inner: &Arc<Mutex<RuntimeInner>>, origin: Instant, work: WorkToke
         let publish = inner
             .lock()
             .map(|mut state| {
-                let publish = state.coordinator.owns_work(work) && state
-                    .probes
-                    .may_publish(&token, work.generation, work.revision);
+                let publish = state.coordinator.owns_work(work)
+                    && state
+                        .probes
+                        .may_publish(&token, work.generation, work.revision);
                 state.probes.reaped(&token);
                 publish
             })

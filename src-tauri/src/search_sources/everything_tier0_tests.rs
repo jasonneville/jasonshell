@@ -85,7 +85,9 @@ fn dev_policy_orders_env_then_cwd_ancestors_then_installed() {
             .unwrap_or_else(|| panic!("missing {needle:?} in {c:?}"))
     };
     let env_i = pos(p(r"D:\evil\sdk\Everything64.dll"));
-    let cwd_i = pos(p(r"D:\evil\work\a\b\.local\Everything-SDK\dll\Everything64.dll"));
+    let cwd_i = pos(p(
+        r"D:\evil\work\a\b\.local\Everything-SDK\dll\Everything64.dll",
+    ));
     let inst_i = pos(p(r"C:\Program Files\Everything\Everything64.dll"));
     assert!(env_i < cwd_i && cwd_i < inst_i, "{c:?}");
 }

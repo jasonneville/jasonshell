@@ -130,12 +130,22 @@ fn discovers_default_and_numbered_profiles_for_chrome_and_edge_only() {
     for profile in ["Default", "Profile 3"] {
         root.write_bookmarks("edge", profile, &empty);
     }
-    for ignored in ["Guest Profile", "System Profile", "Profile x", "Profile", "Profile 1 copy"] {
+    for ignored in [
+        "Guest Profile",
+        "System Profile",
+        "Profile x",
+        "Profile",
+        "Profile 1 copy",
+    ] {
         root.write_bookmarks("chrome", ignored, &empty);
     }
     // A profile directory without a Bookmarks file, a backup file, and a directory named Bookmarks.
     root.profile_dir("chrome", "Profile 5");
-    fs::write(root.profile_dir("edge", "Profile 6").join("Bookmarks.bak"), b"{}").unwrap();
+    fs::write(
+        root.profile_dir("edge", "Profile 6").join("Bookmarks.bak"),
+        b"{}",
+    )
+    .unwrap();
     fs::create_dir_all(root.profile_dir("edge", "Profile 7").join("Bookmarks")).unwrap();
 
     let mut names = relative_names(root.path(), &bookmark_file_candidates(root.path()));
@@ -180,8 +190,18 @@ fn parser_flattens_nested_folders_and_ignores_folder_names() {
     let entries = parse_bookmarks_json(&json, MAX_BOOKMARK_ENTRIES);
     let mut urls = entries.iter().map(|e| e.url.as_str()).collect::<Vec<_>>();
     urls.sort();
-    assert_eq!(urls, vec!["http://example.org/", "https://crates.io/", "https://docs.rs/", "https://www.rust-lang.org/"]);
-    assert!(entries.iter().all(|e| !["Dev", "Deep", "Bookmarks bar"].contains(&e.title.as_str())));
+    assert_eq!(
+        urls,
+        vec![
+            "http://example.org/",
+            "https://crates.io/",
+            "https://docs.rs/",
+            "https://www.rust-lang.org/"
+        ]
+    );
+    assert!(entries
+        .iter()
+        .all(|e| !["Dev", "Deep", "Bookmarks bar"].contains(&e.title.as_str())));
 }
 
 #[test]
@@ -205,7 +225,10 @@ fn parser_keeps_only_clean_http_and_https_urls() {
     )
     .to_string();
     let entries = parse_bookmarks_json(&json, MAX_BOOKMARK_ENTRIES);
-    assert_eq!(entries.iter().map(|e| e.url.as_str()).collect::<Vec<_>>(), vec!["https://ok.example/"]);
+    assert_eq!(
+        entries.iter().map(|e| e.url.as_str()).collect::<Vec<_>>(),
+        vec!["https://ok.example/"]
+    );
 }
 
 #[test]
@@ -232,13 +255,18 @@ fn parser_returns_empty_for_malformed_or_wrong_shaped_json() {
         r#"{"roots": {"bookmark_bar": {"children": [null, 1, "x", {"type": "url"}]}}}"#,
         "\u{feff}{\"roots\":",
     ] {
-        assert!(parse_bookmarks_json(json, MAX_BOOKMARK_ENTRIES).is_empty(), "{json:?}");
+        assert!(
+            parse_bookmarks_json(json, MAX_BOOKMARK_ENTRIES).is_empty(),
+            "{json:?}"
+        );
     }
 }
 
 #[test]
 fn parser_never_returns_more_than_the_entry_cap_and_survives_deep_nesting() {
-    let many = (0..50).map(|i| url_node(&format!("n{i}"), &format!("https://e{i}.example/"))).collect();
+    let many = (0..50)
+        .map(|i| url_node(&format!("n{i}"), &format!("https://e{i}.example/")))
+        .collect();
     let json = doc(many, vec![]).to_string();
     assert_eq!(parse_bookmarks_json(&json, 5).len(), 5);
     assert_eq!(parse_bookmarks_json(&json, 0).len(), 0);
@@ -258,7 +286,8 @@ fn parser_never_returns_more_than_the_entry_cap_and_survives_deep_nesting() {
 #[test]
 fn files_over_the_size_cap_are_skipped_but_files_at_the_cap_are_read() {
     let root = TempRoot::new();
-    let valid = serde_json::to_string(&doc(vec![url_node("Big", "https://big.example/")], vec![])).unwrap();
+    let valid =
+        serde_json::to_string(&doc(vec![url_node("Big", "https://big.example/")], vec![])).unwrap();
     let pad_to = |len: u64| {
         let mut text = valid.clone();
         text.push_str(&" ".repeat((len as usize) - valid.len()));
@@ -267,34 +296,96 @@ fn files_over_the_size_cap_are_skipped_but_files_at_the_cap_are_read() {
     let dir = root.profile_dir("chrome", "Default");
     fs::write(dir.join("Bookmarks"), pad_to(MAX_BOOKMARK_FILE_BYTES + 1)).unwrap();
     let cache = BookmarkCache::new();
-    assert!(cache.snapshot(root.path()).entries.is_empty(), "oversized file must be ignored");
-    assert_eq!(cache.file_reads(), 0, "oversized file must not be read/parsed");
+    assert!(
+        cache.snapshot(root.path()).entries.is_empty(),
+        "oversized file must be ignored"
+    );
+    assert_eq!(
+        cache.file_reads(),
+        0,
+        "oversized file must not be read/parsed"
+    );
 
     fs::write(dir.join("Bookmarks"), pad_to(MAX_BOOKMARK_FILE_BYTES)).unwrap();
     let cache = BookmarkCache::new();
     let snapshot = cache.snapshot(root.path());
-    assert_eq!(snapshot.entries.iter().map(|e| e.url.as_str()).collect::<Vec<_>>(), vec!["https://big.example/"]);
+    assert_eq!(
+        snapshot
+            .entries
+            .iter()
+            .map(|e| e.url.as_str())
+            .collect::<Vec<_>>(),
+        vec!["https://big.example/"]
+    );
 }
 
 #[test]
 fn malformed_and_empty_files_are_treated_as_empty_without_hiding_other_profiles() {
     let root = TempRoot::new();
-    fs::write(root.profile_dir("chrome", "Default").join("Bookmarks"), b"{ definitely not json").unwrap();
-    fs::write(root.profile_dir("chrome", "Profile 1").join("Bookmarks"), b"").unwrap();
-    root.write_bookmarks("edge", "Default", &doc(vec![url_node("Still here", "https://still.example/")], vec![]));
+    fs::write(
+        root.profile_dir("chrome", "Default").join("Bookmarks"),
+        b"{ definitely not json",
+    )
+    .unwrap();
+    fs::write(
+        root.profile_dir("chrome", "Profile 1").join("Bookmarks"),
+        b"",
+    )
+    .unwrap();
+    root.write_bookmarks(
+        "edge",
+        "Default",
+        &doc(
+            vec![url_node("Still here", "https://still.example/")],
+            vec![],
+        ),
+    );
     let cache = BookmarkCache::new();
     let snapshot = cache.snapshot(root.path());
-    assert_eq!(snapshot.entries.iter().map(|e| e.url.as_str()).collect::<Vec<_>>(), vec!["https://still.example/"]);
+    assert_eq!(
+        snapshot
+            .entries
+            .iter()
+            .map(|e| e.url.as_str())
+            .collect::<Vec<_>>(),
+        vec!["https://still.example/"]
+    );
 }
 
 #[test]
 fn snapshot_deduplicates_by_url_across_profiles_and_browsers() {
     let root = TempRoot::new();
-    root.write_bookmarks("chrome", "Default", &doc(vec![url_node("Rust", "https://www.rust-lang.org/")], vec![]));
-    root.write_bookmarks("chrome", "Profile 1", &doc(vec![url_node("Rust again", "https://www.rust-lang.org/")], vec![]));
-    root.write_bookmarks("edge", "Default", &doc(vec![url_node("Rust edge", "https://www.rust-lang.org/"), url_node("Docs", "https://docs.rs/")], vec![]));
+    root.write_bookmarks(
+        "chrome",
+        "Default",
+        &doc(vec![url_node("Rust", "https://www.rust-lang.org/")], vec![]),
+    );
+    root.write_bookmarks(
+        "chrome",
+        "Profile 1",
+        &doc(
+            vec![url_node("Rust again", "https://www.rust-lang.org/")],
+            vec![],
+        ),
+    );
+    root.write_bookmarks(
+        "edge",
+        "Default",
+        &doc(
+            vec![
+                url_node("Rust edge", "https://www.rust-lang.org/"),
+                url_node("Docs", "https://docs.rs/"),
+            ],
+            vec![],
+        ),
+    );
     let cache = BookmarkCache::new();
-    let mut urls = cache.snapshot(root.path()).entries.into_iter().map(|e| e.url).collect::<Vec<_>>();
+    let mut urls = cache
+        .snapshot(root.path())
+        .entries
+        .into_iter()
+        .map(|e| e.url)
+        .collect::<Vec<_>>();
     urls.sort();
     assert_eq!(urls, vec!["https://docs.rs/", "https://www.rust-lang.org/"]);
 }
@@ -302,7 +393,11 @@ fn snapshot_deduplicates_by_url_across_profiles_and_browsers() {
 #[test]
 fn snapshot_is_cached_by_mtime_and_length_and_reports_hit_then_miss() {
     let root = TempRoot::new();
-    let file = root.write_bookmarks("chrome", "Default", &doc(vec![url_node("One", "https://one.example/")], vec![]));
+    let file = root.write_bookmarks(
+        "chrome",
+        "Default",
+        &doc(vec![url_node("One", "https://one.example/")], vec![]),
+    );
     let cache = BookmarkCache::new();
 
     let first = cache.snapshot(root.path());
@@ -315,7 +410,18 @@ fn snapshot_is_cached_by_mtime_and_length_and_reports_hit_then_miss() {
     assert_eq!(second.entries, first.entries);
 
     // Different length (and normally mtime) invalidates.
-    fs::write(&file, serde_json::to_vec(&doc(vec![url_node("One", "https://one.example/"), url_node("Two", "https://two.example/")], vec![])).unwrap()).unwrap();
+    fs::write(
+        &file,
+        serde_json::to_vec(&doc(
+            vec![
+                url_node("One", "https://one.example/"),
+                url_node("Two", "https://two.example/"),
+            ],
+            vec![],
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     let third = cache.snapshot(root.path());
     assert_eq!(third.cache, SearchProviderCacheState::Miss);
     assert_eq!(cache.file_reads(), 2);
@@ -329,11 +435,21 @@ fn snapshot_is_cached_by_mtime_and_length_and_reports_hit_then_miss() {
 #[test]
 fn provider_never_modifies_bookmark_files() {
     let root = TempRoot::new();
-    let file = root.write_bookmarks("chrome", "Default", &doc(vec![url_node("Rust", "https://www.rust-lang.org/")], vec![]));
-    let before = (fs::read(&file).unwrap(), fs::metadata(&file).unwrap().modified().unwrap());
+    let file = root.write_bookmarks(
+        "chrome",
+        "Default",
+        &doc(vec![url_node("Rust", "https://www.rust-lang.org/")], vec![]),
+    );
+    let before = (
+        fs::read(&file).unwrap(),
+        fs::metadata(&file).unwrap().modified().unwrap(),
+    );
     let cache = BookmarkCache::new();
     let _ = search_bookmarks("rust", 10, root.path(), &cache);
-    let after = (fs::read(&file).unwrap(), fs::metadata(&file).unwrap().modified().unwrap());
+    let after = (
+        fs::read(&file).unwrap(),
+        fs::metadata(&file).unwrap().modified().unwrap(),
+    );
     assert_eq!(before, after);
 }
 
@@ -348,10 +464,17 @@ fn sample_root() -> TempRoot {
                 url_node("Crates registry", "https://crates.io/"),
                 url_node("Tauri guides", "https://v2.tauri.app/start/"),
             ],
-            vec![url_node("Everything about rust", "https://example.org/blog")],
+            vec![url_node(
+                "Everything about rust",
+                "https://example.org/blog",
+            )],
         ),
     );
-    root.write_bookmarks("edge", "Profile 2", &doc(vec![url_node("Svelte", "https://svelte.dev/docs")], vec![]));
+    root.write_bookmarks(
+        "edge",
+        "Profile 2",
+        &doc(vec![url_node("Svelte", "https://svelte.dev/docs")], vec![]),
+    );
     root
 }
 
@@ -361,16 +484,32 @@ fn search_matches_title_and_url_with_all_tokens_case_insensitively() {
     let cache = BookmarkCache::new();
 
     let by_title = search_bookmarks("RUST programming", 10, root.path(), &cache);
-    assert_eq!(by_title.results.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["Rust Programming Language"]);
+    assert_eq!(
+        by_title
+            .results
+            .iter()
+            .map(|r| r.title.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Rust Programming Language"]
+    );
 
     let by_url = search_bookmarks("tauri.app", 10, root.path(), &cache);
-    assert_eq!(by_url.results.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["Tauri guides"]);
+    assert_eq!(
+        by_url
+            .results
+            .iter()
+            .map(|r| r.title.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Tauri guides"]
+    );
 
     let none = search_bookmarks("rust tauri", 10, root.path(), &cache);
     assert!(none.results.is_empty(), "every token must match");
 
     for blank in ["", "   "] {
-        assert!(search_bookmarks(blank, 10, root.path(), &cache).results.is_empty());
+        assert!(search_bookmarks(blank, 10, root.path(), &cache)
+            .results
+            .is_empty());
     }
 }
 
@@ -379,10 +518,23 @@ fn search_orders_title_prefix_before_url_only_matches_and_honours_limit() {
     let root = sample_root();
     let cache = BookmarkCache::new();
     let run = search_bookmarks("rust", 10, root.path(), &cache);
-    let titles = run.results.iter().map(|r| r.title.as_str()).collect::<Vec<_>>();
-    assert_eq!(titles.first().copied(), Some("Rust Programming Language"), "{titles:?}");
+    let titles = run
+        .results
+        .iter()
+        .map(|r| r.title.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        titles.first().copied(),
+        Some("Rust Programming Language"),
+        "{titles:?}"
+    );
     assert!(titles.contains(&"Everything about rust"), "{titles:?}");
-    assert_eq!(search_bookmarks("rust", 1, root.path(), &cache).results.len(), 1);
+    assert_eq!(
+        search_bookmarks("rust", 1, root.path(), &cache)
+            .results
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -393,13 +545,22 @@ fn result_rows_use_the_open_bookmark_contract() {
     assert_eq!(run.results.len(), 1);
     let row = &run.results[0];
     assert_eq!(row.id, "bookmark:https://svelte.dev/docs");
-    assert!(row.record_key.starts_with("bookmark:"), "{}", row.record_key);
+    assert!(
+        row.record_key.starts_with("bookmark:"),
+        "{}",
+        row.record_key
+    );
     assert_eq!(row.provider_id, SearchProviderId::Bookmarks);
     assert_eq!(row.kind, SearchResultKind::Bookmark);
     assert_eq!(row.title, "Svelte");
     assert_eq!(row.subtitle.as_deref(), Some("https://svelte.dev/docs"));
     assert_eq!(row.path, None);
-    assert_eq!(row.action, SearchResultAction::OpenBookmark { url: "https://svelte.dev/docs".to_string() });
+    assert_eq!(
+        row.action,
+        SearchResultAction::OpenBookmark {
+            url: "https://svelte.dev/docs".to_string()
+        }
+    );
     assert!(row.action.is_safe());
     assert_eq!(run.timing.provider_id, SearchProviderId::Bookmarks);
     assert_eq!(run.timing.result_count, 1);
@@ -411,15 +572,28 @@ fn result_rows_use_the_open_bookmark_contract() {
 fn timing_reports_cache_miss_then_hit() {
     let root = sample_root();
     let cache = BookmarkCache::new();
-    assert_eq!(search_bookmarks("rust", 10, root.path(), &cache).timing.cache, SearchProviderCacheState::Miss);
-    assert_eq!(search_bookmarks("rust", 10, root.path(), &cache).timing.cache, SearchProviderCacheState::Hit);
+    assert_eq!(
+        search_bookmarks("rust", 10, root.path(), &cache)
+            .timing
+            .cache,
+        SearchProviderCacheState::Miss
+    );
+    assert_eq!(
+        search_bookmarks("rust", 10, root.path(), &cache)
+            .timing
+            .cache,
+        SearchProviderCacheState::Hit
+    );
 }
 
 #[test]
 fn engine_includes_bookmark_rows_from_the_injected_root() {
     use crate::search::SearchProviderInputs;
     let root = sample_root();
-    let inputs = SearchProviderInputs { bookmarks_local_app_data: Some(root.path().to_path_buf()), ..Default::default() };
+    let inputs = SearchProviderInputs {
+        bookmarks_local_app_data: Some(root.path().to_path_buf()),
+        ..Default::default()
+    };
     let response = crate::search::run_search_engine_with_inputs(
         SearchQueryRequest::new("crates registry", 7_201),
         &inputs,
@@ -448,12 +622,27 @@ fn engine_includes_bookmark_rows_from_the_injected_root() {
             )
         },
     );
-    let bookmark = response.results.iter().find(|r| r.kind == SearchResultKind::Bookmark).expect("bookmark row");
-    assert_eq!(bookmark.action, SearchResultAction::OpenBookmark { url: "https://crates.io/".to_string() });
-    assert!(response.provider_timings.iter().any(|t| t.provider_id == SearchProviderId::Bookmarks));
+    let bookmark = response
+        .results
+        .iter()
+        .find(|r| r.kind == SearchResultKind::Bookmark)
+        .expect("bookmark row");
+    assert_eq!(
+        bookmark.action,
+        SearchResultAction::OpenBookmark {
+            url: "https://crates.io/".to_string()
+        }
+    );
+    assert!(response
+        .provider_timings
+        .iter()
+        .any(|t| t.provider_id == SearchProviderId::Bookmarks));
     let web_pos = response.results.iter().position(|r| r.id == "web:search");
     let bookmark_pos = response.results.iter().position(|r| r.id == bookmark.id);
-    assert!(web_pos.is_none() || web_pos > bookmark_pos, "web fallback must stay last");
+    assert!(
+        web_pos.is_none() || web_pos > bookmark_pos,
+        "web fallback must stay last"
+    );
 }
 
 #[test]
@@ -487,24 +676,40 @@ fn default_inputs_with_no_root_read_no_bookmarks() {
             )
         },
     );
-    assert!(response.results.iter().all(|r| r.kind != SearchResultKind::Bookmark));
+    assert!(response
+        .results
+        .iter()
+        .all(|r| r.kind != SearchResultKind::Bookmark));
 }
 
 #[test]
 fn large_but_in_budget_bookmark_files_parse_quickly_and_respect_the_entry_cap() {
     let root = TempRoot::new();
     let many = (0..(MAX_BOOKMARK_ENTRIES + 500))
-        .map(|i| url_node(&format!("Bookmark number {i}"), &format!("https://host{i}.example/page")))
+        .map(|i| {
+            url_node(
+                &format!("Bookmark number {i}"),
+                &format!("https://host{i}.example/page"),
+            )
+        })
         .collect();
     root.write_bookmarks("chrome", "Default", &doc(many, vec![]));
     let cache = BookmarkCache::new();
     let started = std::time::Instant::now();
     let snapshot = cache.snapshot(root.path());
     assert!(snapshot.entries.len() <= MAX_BOOKMARK_ENTRIES);
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "cold parse took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "cold parse took {:?}",
+        started.elapsed()
+    );
     let started = std::time::Instant::now();
     let _ = search_bookmarks("number 7", 10, root.path(), &cache);
-    assert!(started.elapsed() < std::time::Duration::from_millis(2000), "warm search took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(2000),
+        "warm search took {:?}",
+        started.elapsed()
+    );
 }
 
 // ---- Review M1: a query needs at least one alphanumeric character to match bookmarks.
@@ -518,27 +723,64 @@ fn punctuation_only_queries_match_no_bookmarks() {
     );
     let cache = BookmarkCache::new();
     for query in [".", "..", "-", "/", "//", ":", "?", "- .", "._-"] {
-        assert!(search_bookmarks(query, 10, root.path(), &cache).results.is_empty(), "{query:?}");
+        assert!(
+            search_bookmarks(query, 10, root.path(), &cache)
+                .results
+                .is_empty(),
+            "{query:?}"
+        );
     }
-    assert_eq!(search_bookmarks("a.b", 10, root.path(), &cache).results.len(), 1);
-    assert_eq!(search_bookmarks("c/d", 10, root.path(), &cache).results.len(), 1);
+    assert_eq!(
+        search_bookmarks("a.b", 10, root.path(), &cache)
+            .results
+            .len(),
+        1
+    );
+    assert_eq!(
+        search_bookmarks("c/d", 10, root.path(), &cache)
+            .results
+            .len(),
+        1
+    );
 }
 
 // ---- Review M2: bookmark match tiers. Title start decides exact/prefix; URL-only is substring.
 fn reason_for(query: &str, title: &str, url: &str) -> Option<String> {
     let root = TempRoot::new();
-    root.write_bookmarks("chrome", "Default", &doc(vec![url_node(title, url)], vec![]));
+    root.write_bookmarks(
+        "chrome",
+        "Default",
+        &doc(vec![url_node(title, url)], vec![]),
+    );
     let cache = BookmarkCache::new();
-    search_bookmarks(query, 10, root.path(), &cache).results.first().map(|r| r.match_reason.clone())
+    search_bookmarks(query, 10, root.path(), &cache)
+        .results
+        .first()
+        .map(|r| r.match_reason.clone())
 }
 
 #[test]
 fn bookmark_rows_carry_exact_prefix_token_prefix_or_substring_reasons() {
-    assert_eq!(reason_for("main", "main", "https://x.example/").as_deref(), Some("exact"));
-    assert_eq!(reason_for("main", "Main page", "https://x.example/").as_deref(), Some("prefix"));
-    assert_eq!(reason_for("main", "The main page", "https://x.example/").as_deref(), Some("tokenPrefix"));
-    assert_eq!(reason_for("main", "Some site", "https://domain.com/").as_deref(), Some("substring"));
-    assert_eq!(reason_for("main", "Domain site", "https://x.example/").as_deref(), Some("substring"));
+    assert_eq!(
+        reason_for("main", "main", "https://x.example/").as_deref(),
+        Some("exact")
+    );
+    assert_eq!(
+        reason_for("main", "Main page", "https://x.example/").as_deref(),
+        Some("prefix")
+    );
+    assert_eq!(
+        reason_for("main", "The main page", "https://x.example/").as_deref(),
+        Some("tokenPrefix")
+    );
+    assert_eq!(
+        reason_for("main", "Some site", "https://domain.com/").as_deref(),
+        Some("substring")
+    );
+    assert_eq!(
+        reason_for("main", "Domain site", "https://x.example/").as_deref(),
+        Some("substring")
+    );
 }
 
 #[test]
@@ -558,7 +800,10 @@ fn weak_bookmark_matches_are_withheld_from_local_payloads_but_kept_in_the_final_
             vec![],
         ),
     );
-    let inputs = SearchProviderInputs { bookmarks_local_app_data: Some(root.path().to_path_buf()), ..Default::default() };
+    let inputs = SearchProviderInputs {
+        bookmarks_local_app_data: Some(root.path().to_path_buf()),
+        ..Default::default()
+    };
     let mut phases = Vec::new();
     let response = crate::search::run_search_engine_with_inputs(
         SearchQueryRequest::new("main", 7_204),
@@ -596,7 +841,10 @@ fn weak_bookmark_matches_are_withheld_from_local_payloads_but_kept_in_the_final_
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(final_urls.contains(&"https://domain.com/") && final_urls.contains(&"https://tp.example/"), "{final_urls:?}");
+    assert!(
+        final_urls.contains(&"https://domain.com/") && final_urls.contains(&"https://tp.example/"),
+        "{final_urls:?}"
+    );
     for phase in [SearchProgressPhase::Local, SearchProgressPhase::Provider] {
         for payload in phases.iter().filter(|p| p.phase == phase) {
             let urls = payload
@@ -607,8 +855,14 @@ fn weak_bookmark_matches_are_withheld_from_local_payloads_but_kept_in_the_final_
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert!(!urls.contains(&"https://domain.com/".to_string()), "{phase:?}: {urls:?}");
-            assert!(!urls.contains(&"https://tp.example/".to_string()), "{phase:?}: {urls:?}");
+            assert!(
+                !urls.contains(&"https://domain.com/".to_string()),
+                "{phase:?}: {urls:?}"
+            );
+            assert!(
+                !urls.contains(&"https://tp.example/".to_string()),
+                "{phase:?}: {urls:?}"
+            );
         }
     }
 }

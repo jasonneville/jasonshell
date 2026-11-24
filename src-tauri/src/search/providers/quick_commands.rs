@@ -165,6 +165,6 @@ fn quick_command_result(tier: QuickCommandMatch, entry: &QuickCommandEntry) -> S
         record_key: key,
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
-        icon_data_url: None,
+        icon_url: None,
     }
 }

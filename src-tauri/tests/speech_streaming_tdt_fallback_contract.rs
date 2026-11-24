@@ -36,8 +36,10 @@ fn runtime_source() -> String {
         .expect("speech_runtime.rs should be readable");
     let emit_body = function_body(&source, "emit");
     assert!(
-        emit_body.contains("app.emit(contracts::events::SPEECH_STATUS_CHANGED, event)"),
-        "shared speech emit helper must publish the canonical status event"
+        emit_body.contains("crate::ipc::emit::to_labels(")
+            && emit_body.contains("contracts::events::SPEECH_STATUS_CHANGED,")
+            && emit_body.contains("SPEECH_INDICATOR_LABEL"),
+        "shared speech emit helper must publish the canonical status event to its two windows"
     );
     source
 }
@@ -458,7 +460,7 @@ fn tdt_rolling_context_window_is_at_least_eight_seconds_with_explicit_overlap() 
 #[test]
 fn start_speech_capture_does_not_load_model_synchronously_before_mic_activation() {
     let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture");
+    let start = function_body(&source, "start_speech_capture_blocking");
 
     assert!(
         !start.contains("preload_parakeet_tdt") && !start.contains("load_parakeet_tdt"),
@@ -512,7 +514,7 @@ fn tdt_model_is_reused_across_sessions_and_returned_after_worker_finishes() {
 #[test]
 fn model_checkout_cannot_escape_when_controller_start_fails() {
     let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture");
+    let start = function_body(&source, "start_speech_capture_blocking");
 
     let take_model = index_of(start, "take_model()");
     let controller_start = index_of(start, "controller.start");
@@ -536,7 +538,7 @@ fn model_checkout_cannot_escape_when_controller_start_fails() {
 #[test]
 fn start_speech_capture_rejects_shutdown_before_model_checkout_and_capture_publish() {
     let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture");
+    let start = function_body(&source, "start_speech_capture_blocking");
 
     let shutdown_guard = start
         .find("state.shutting_down.load")
@@ -562,7 +564,7 @@ fn start_speech_capture_rejects_shutdown_before_model_checkout_and_capture_publi
 #[test]
 fn start_speech_capture_rechecks_shutdown_under_commit_guard_before_publishing_capture() {
     let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture");
+    let start = function_body(&source, "start_speech_capture_blocking");
 
     let commit_guard = start.find("state.commit.lock").unwrap_or_else(|| {
         panic!(
@@ -593,7 +595,7 @@ fn start_speech_capture_rechecks_shutdown_under_commit_guard_before_publishing_c
 #[test]
 fn intake_is_installed_before_stream_play_can_fire_callbacks() {
     let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture");
+    let start = function_body(&source, "start_speech_capture_blocking");
 
     let stream_play = index_of(start, "stream.play");
     let intake_install = index_of(start, "intake_slot.set");
@@ -667,7 +669,7 @@ fn deadline_crossing_callback_keeps_pre_cap_prefix_and_refuses_post_cap_suffix()
 #[test]
 fn start_emit_failure_rolls_back_live_capture_and_wakes_worker_for_model_return() {
     let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture");
+    let start = function_body(&source, "start_speech_capture_blocking");
 
     let emit = index_of(start, "emit(&app, &event)");
     let schedule_limit = index_of(start, "schedule_recording_limit");
@@ -709,7 +711,7 @@ fn start_emit_failure_rolls_back_live_capture_and_wakes_worker_for_model_return(
 #[test]
 fn start_recording_emit_is_inside_commit_guard_after_shutdown_recheck_and_capture_publish() {
     let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture");
+    let start = function_body(&source, "start_speech_capture_blocking");
 
     let commit_guard = start.find("state.commit.lock").unwrap_or_else(|| {
         panic!("start_speech_capture must acquire commit/lifecycle guard before start publication")
@@ -854,9 +856,16 @@ fn stop_speech_capture_holds_lifecycle_gate_through_transcribing_handoff() {
     let source = runtime_source();
     let entry = function_body(&source, "stop_speech_capture");
     let admission = index_of(entry, "crate::graceful_exit::admit_mutation(&app)?");
-    let worker = index_of(entry, "tauri::async_runtime::spawn_blocking(move || {");
+    // The stop runs on the shared speech FIFO lane (blocking pool) with admission retained.
+    let worker = index_of(
+        entry,
+        ".run(SPEECH_LANE_KEY, \"stop_speech_capture\", move || {",
+    );
     let retained = index_of(entry, "let (_admission, _work) = (admission, work)");
-    let delegated = index_of(entry, "stop_speech_capture_blocking(app.clone(), &state, request)");
+    let delegated = index_of(
+        entry,
+        "stop_speech_capture_blocking(app.clone(), &state, request)",
+    );
     assert!(admission < worker && worker < retained && retained < delegated,
         "entry must reserve admission and retain it inside the actual worker while forwarding the original nonce-bearing request");
     let stop = function_body(&source, "stop_speech_capture_blocking");

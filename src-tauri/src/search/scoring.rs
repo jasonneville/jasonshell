@@ -129,8 +129,9 @@ fn provider_owned_score(
         SearchProviderId::Web => (MatchQuality::Exact, EXPLICIT_URL_SCORE, WEB_URL_REASON),
         SearchProviderId::Commands => {
             let tier = QuickCommandMatch::of_row(row)?;
-            let bases =
-                kind_base(row.kind) + provider_base(row.provider_id) + intent_boost(row.kind, intent);
+            let bases = kind_base(row.kind)
+                + provider_base(row.provider_id)
+                + intent_boost(row.kind, intent);
             let (quality, score) = match tier {
                 QuickCommandMatch::Exact => (MatchQuality::Exact, MatchTier::Exact.score() + bases),
                 QuickCommandMatch::Prefix => {
@@ -558,7 +559,7 @@ mod tests {
             record_key: id.to_string(),
             title_highlight_data: Vec::new(),
             subtitle_highlight_data: Vec::new(),
-            icon_data_url: None,
+            icon_url: None,
         }
     }
 
@@ -1273,7 +1274,7 @@ mod tests {
                 record_key: "setting:control-panel".to_string(),
                 title_highlight_data: Vec::new(),
                 subtitle_highlight_data: Vec::new(),
-                icon_data_url: None,
+                icon_url: None,
             },
         ];
 

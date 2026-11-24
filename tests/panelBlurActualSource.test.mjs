@@ -32,7 +32,7 @@ test('actual native delayed branch + PM runtime survive queued refocus/reopen', 
     .replace('/* ACTUAL_COLLECTOR_INACTIVE */', inactiveCollector)
     .replace('/* ACTUAL_DEFERRED_BRANCH */', delayed);
   writeFileSync(join(directory, 'src/lib.rs'), fixture);
-  writeFileSync(join(directory, 'Cargo.toml'), '[package]\nname="panel-blur-actual-source"\nversion="0.0.0"\nedition="2021"\n[dependencies]\nserde={version="1",features=["derive"]}\n');
+  writeFileSync(join(directory, 'Cargo.toml'), '[package]\nname="panel-blur-actual-source"\nversion="0.0.0"\nedition="2021"\n[dependencies]\nserde={version="1",features=["derive"]}\nspecta={version="=2.0.0-rc.28",features=["derive"]}\nspecta-typescript="=0.0.15"\n');
   const result = spawnSync('cargo', ['test', '--offline', '--manifest-path', join(directory, 'Cargo.toml'), '--target-dir', join(base, 'target'), '--', '--nocapture'], { encoding: 'utf8', timeout: 120000, env: { ...process.env, RUSTC_WRAPPER: '', RUSTC_WORKSPACE_WRAPPER: '' } });
   const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
   writeFileSync(join(base, 'latest.log'), output);

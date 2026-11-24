@@ -1,10 +1,9 @@
-import { loadSavedThemeState, writeSavedThemeState, type SavedThemeState, SAVED_THEMES_STORAGE_KEY } from './themePersistence.js';
-import { installThemeSelectionAuthority, requestThemeSelectionThroughAuthority } from './themeSelectionAuthority.js';
+import { loadSavedThemeState, persistThemeSelection, type SavedThemeState } from './themePersistence.js';
 import { THEME_PALETTE_TOKENS, getThemePaletteColorLayers, resolveThemePaletteColor, validateCustomTheme, type CustomTheme } from './themePalette.js';
 import { installThemePreviewSync, previewSelectionGuard, requestPreviewSelection, currentPreviewTheme, reportThemeSyncError } from './themePreview.js';
+import { uiState } from './uiState.js';
 
 export const SHELL_THEME_STORAGE_KEY = 'jasonshell.theme';
-export const SHELL_THEME_CHANNEL = 'jasonshell.theme.changed';
 
 export type ShellThemeMode = 'dark' | 'light';
 
@@ -91,7 +90,8 @@ export function shellThemeById(value: unknown): ShellTheme {
   return SHELL_THEMES.find((theme) => theme.id === id) ?? SHELL_THEMES[0];
 }
 
-export function storedShellThemeId(storage: ThemeStorageLike | null = browserStorage()): string {
+/** The selected theme: Rust's confirmed value, else the first-paint cache (or the given cache). */
+export function storedShellThemeId(storage?: ThemeStorageLike | null): string {
   return loadSavedThemeState(storage).state.selectedId;
 }
 
@@ -106,12 +106,11 @@ export function applyShellTheme(
     storage?: ThemeStorageLike | null;
   } = {}
 ): ShellTheme {
-  const state = loadSavedThemeState(options.storage === null ? browserStorage() : options.storage ?? browserStorage()).state;
+  // Applying never persists: selection is saved with `selectShellTheme` (Rust owns it).
+  // `storage` reads a specific first-paint cache; `null` means this window's cache.
+  const state = loadSavedThemeState(options.storage === undefined ? undefined : options.storage ?? browserStorage()).state;
   const custom = state.customThemes.find((item) => item.id === value);
   const theme = custom ? customThemeOption(custom) : shellThemeById(value);
-  if (options.storage !== null) {
-    writeSavedThemeState({ ...state, selectedId: theme.id }, state.revision, options.storage ?? browserStorage());
-  }
   const documentElement = options.documentElement ?? browserDocumentElement();
   if (documentElement) {
     applyThemeToElement(custom ?? theme.id, documentElement);
@@ -123,69 +122,6 @@ export function applyShellTheme(
   return theme;
 }
 
-export function setShellTheme(value: unknown): ShellTheme {
-  if (previewSelectionGuard()) throw new Error('A theme editor is open; use requestShellThemeSelection to coordinate selection');
-  const theme = applyShellTheme(value);
-  broadcastTheme(theme.id);
-  publishSavedThemeState();
-  return theme;
-}
-
-export function installShellThemeSync(): () => void {
-  const theme = applyShellTheme(storedShellThemeId(), { storage: null });
-  const channel = browserBroadcastChannel();
-
-  const applyRemoteTheme = (value: unknown) => {
-    if (typeof value === 'string' && !loadSavedThemeState().initial) {
-      refreshSavedThemes();
-      return;
-    }
-    if (!currentPreviewTheme()) applyShellTheme(value, { storage: null });
-  };
-
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === SAVED_THEMES_STORAGE_KEY) refreshSavedThemes();
-    if (event.key === SHELL_THEME_STORAGE_KEY) {
-      applyRemoteTheme(event.newValue);
-    }
-  };
-
-  if (channel) {
-    channel.onmessage = (event) => {
-      if (event.data && typeof event.data === 'object' && event.data.type === 'saved-changed' && event.data.version === 1) refreshSavedThemes();
-      else if (typeof event.data === 'string') applyRemoteTheme(event.data);
-    };
-  }
-
-  if (typeof window !== 'undefined') {
-    window.addEventListener('storage', handleStorage);
-  }
-
-  applyRemoteTheme(theme.id);
-  const uninstallPreview = installThemePreviewSync();
-
-  return () => {
-    uninstallPreview();
-    if (channel) {
-      channel.close();
-    }
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('storage', handleStorage);
-    }
-  };
-}
-
-function broadcastTheme(id: string): void {
-  const channel = browserBroadcastChannel();
-  try {
-    channel?.postMessage(id);
-  } catch {
-    reportThemeSyncError('Theme was saved, but live synchronization is unavailable; reopen other surfaces to refresh');
-  } finally {
-    channel?.close();
-  }
-}
-
 function browserStorage(): ThemeStorageLike | null {
   try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
 }
@@ -195,25 +131,44 @@ function customThemeOption(theme: CustomTheme): ShellTheme {
 }
 
 export function getSavedThemeState(): SavedThemeState { return loadSavedThemeState().state; }
-const savedListeners = new Set<(state: SavedThemeState) => void>();
+/**
+ * Pickers follow the saved themes through the shared UI-state client: each
+ * accepted `themes` change reaches a listener once (its own saves included),
+ * and a listener always starts with the current state.
+ */
 export function subscribeShellThemes(listener: (state: SavedThemeState) => void): () => void {
-  savedListeners.add(listener);
-  listener(getSavedThemeState());
-  return () => { savedListeners.delete(listener); };
-}
-export function refreshSavedThemes(): void {
-  const state = getSavedThemeState();
-  if (!currentPreviewTheme()) applyShellTheme(state.selectedId, { storage: null });
-  for (const listener of savedListeners) {
+  const stop = uiState().subscribe((_snapshot, changed) => {
+    if (!changed.has('themes')) return;
     try { listener(getSavedThemeState()); } catch { reportThemeSyncError('Theme was saved, but a picker could not refresh'); }
-  }
+  });
+  listener(getSavedThemeState());
+  return stop;
 }
-export function publishSavedThemeState(): void {
-  refreshSavedThemes();
-  const channel = browserBroadcastChannel();
-  try { channel?.postMessage({ type: 'saved-changed', version: 1 }); }
-  catch { reportThemeSyncError('Theme was saved, but live synchronization is unavailable; reopen other surfaces to refresh'); }
-  finally { channel?.close(); }
+/** Re-apply the saved selection unless a draft is previewing it. */
+export function refreshSavedThemes(): void {
+  if (!currentPreviewTheme()) applyShellTheme(getSavedThemeState().selectedId);
+}
+
+/**
+ * Follow the Rust-owned theme state in this window: paint from the first-paint
+ * cache now, apply every accepted `themes` change exactly once (this window's own
+ * saves included, via the same revision-ordered path), and run the ephemeral
+ * cross-window draft-preview channel. The caller (`App.svelte`) starts the shared
+ * `uiState().start()` once; nothing else listens to storage or BroadcastChannel
+ * for saved themes.
+ */
+export function installShellThemeSync(): () => void {
+  applyShellTheme(storedShellThemeId(), { storage: null });
+  const stopFollowing = uiState().subscribe((_snapshot, changed) => {
+    if (changed.has('themes')) refreshSavedThemes();
+  });
+  // A snapshot may already have arrived before this component mounted.
+  if (uiState().snapshot) refreshSavedThemes();
+  const uninstallPreview = installThemePreviewSync();
+  return () => {
+    uninstallPreview();
+    stopFollowing();
+  };
 }
 export function applyThemeToElement(value: string | CustomTheme, element: ThemeDocumentElementLike | null = browserDocumentElement()): void {
   if (!element) return;
@@ -239,34 +194,22 @@ export function applyThemeToElement(value: string | CustomTheme, element: ThemeD
   }
 }
 
+export const THEME_SELECTION_DEADLINE_MS = 30_000;
+/**
+ * Select a theme. With a draft open the editor asks first (keep editing or
+ * discard); otherwise the selection is committed. Any window may select: the
+ * compare-and-swap in Rust is the only arbiter, so there is no "authority" window.
+ */
 export async function requestShellThemeSelection(id: string): Promise<boolean> {
-  return requestThemeSelectionThroughAuthority(id);
+  if (previewSelectionGuard()) return requestPreviewSelection(id, Date.now() + THEME_SELECTION_DEADLINE_MS);
+  await commitShellThemeSelection(id);
+  return true;
 }
-/** Only the mounted Settings theme editor installs canonical selection authority. */
-export function installShellThemeSelectionAuthority(): () => void {
-  return installThemeSelectionAuthority(crypto.randomUUID().replaceAll('-', ''), async (id, expiresAt) => {
-    if (Date.now() >= expiresAt) throw new Error('Theme selection request expired; retry');
-    if (previewSelectionGuard()) return requestPreviewSelection(id, expiresAt);
-    commitShellThemeSelection(id);
-    return true;
-  });
-}
-export function commitShellThemeSelection(id: string): void {
-  applyShellTheme(id);
-  publishSavedThemeState();
+/** Persist the selection; the accepted change applies it everywhere, here included. */
+export async function commitShellThemeSelection(id: string): Promise<void> {
+  await persistThemeSelection(id);
 }
 
 function browserDocumentElement(): ThemeDocumentElementLike | null {
   return typeof document === 'undefined' ? null : document.documentElement;
-}
-
-function browserBroadcastChannel(): BroadcastChannel | null {
-  if (typeof BroadcastChannel === 'undefined') {
-    return null;
-  }
-  try {
-    return new BroadcastChannel(SHELL_THEME_CHANNEL);
-  } catch (_error) {
-    return null;
-  }
 }

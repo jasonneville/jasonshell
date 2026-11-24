@@ -22,7 +22,7 @@ async function mountPanel() {
   await fireEvent.dblClick(await screen.findByText('repo'));
   await screen.findByText('draft.txt');
   const selectedPaths = [...document.querySelectorAll('[data-stack-entry-path][aria-selected="true"]')].map((row) => row.getAttribute('data-stack-entry-path'));
-  await fireEvent.click(await screen.findByRole('button', { name: 'main', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'main', }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Branch main' })).toBeTruthy());
   return { view, selectedPaths };
 }
@@ -31,8 +31,8 @@ function assertReadOnly() {
   expect(ledger.filter(({ command }) => command === 'read_stack_folder')).toHaveLength(2);
   expect(ledger.some(({ command }) => command === 'hide_stack_popup')).toBe(false);
   expect((screen.getByRole('textbox', { name: 'Current folder path' }) as HTMLInputElement).value).toBe(child);
-  expect((screen.getByRole('button', { name: 'Back', exact: true }) as HTMLButtonElement).disabled).toBe(false);
-  expect((screen.getByRole('button', { name: 'Forward', exact: true }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Back', }) as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByRole('button', { name: 'Forward', }) as HTMLButtonElement).disabled).toBe(true);
 }
 
 it.each(['staged', 'unstaged'] as const)('collapsed %s Changes group removes visible diff; Forward preserves panel and Back closes panel without folder navigation', async (group) => {

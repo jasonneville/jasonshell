@@ -17,7 +17,6 @@ const expectedSurfaceImports = {
   'stack-popup': '../components/StackPopupSurface.svelte',
   'process-manager': '../components/ProcessManagerSurface.svelte',
   'quick-launch-panel': '../components/QuickLaunchPanelSurface.svelte',
-  'control-plane': '../components/ControlPlaneSurface.svelte',
   'settings-panel': '../components/SettingsPanelSurface.svelte',
   'speech-indicator': '../components/SpeechIndicatorSurface.svelte',
   'speech-history-panel': '../components/SpeechHistoryPanelSurface.svelte',

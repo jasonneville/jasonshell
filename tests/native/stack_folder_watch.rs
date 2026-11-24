@@ -156,13 +156,11 @@ fn recursive_watch_does_not_traverse_a_junction_outside_the_repository() {
 
 #[test]
 fn watch_commands_are_popup_only_and_deny_other_surface_callers() {
-    use crate::stack_popup::auth::{allowed_stack_command_callers, authorize_stack_command_caller, STACK_GUARDED_COMMANDS};
-    for command in [crate::contracts::commands::START_STACK_FOLDER_WATCH, crate::contracts::commands::STOP_STACK_FOLDER_WATCH] {
-        let entry = STACK_GUARDED_COMMANDS.iter().copied().find(|entry| match entry { crate::stack_popup::StackCommandAuth::AllowedCallers { command: candidate, .. } | crate::stack_popup::StackCommandAuth::TerminalSessionTarget { command: candidate, .. } => *candidate == command }).expect("watch command must be in auth matrix");
-        assert_eq!(allowed_stack_command_callers(entry), &[crate::contracts::surfaces::STACK_POPUP]);
-        assert!(authorize_stack_command_caller(crate::contracts::surfaces::STACK_POPUP, entry).is_ok());
-        assert!(authorize_stack_command_caller(crate::contracts::surfaces::TOP_BAR, entry).is_err());
-        assert!(authorize_stack_command_caller("untrusted-renderer", entry).is_err());
+    // The generated policy (ipc/commands.json) is the runtime authority.
+    for command in ["start_stack_folder_watch", "stop_stack_folder_watch"] {
+        assert!(crate::ipc::policy::authorize_label(crate::contracts::surfaces::STACK_POPUP, command).is_ok());
+        assert!(crate::ipc::policy::authorize_label(crate::contracts::surfaces::TOP_BAR, command).is_err());
+        assert!(crate::ipc::policy::authorize_label("untrusted-renderer", command).is_err());
     }
 }
 

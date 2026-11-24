@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition};
 
@@ -10,7 +11,7 @@ pub const SPEECH_HISTORY_PANEL_CLOSED_EVENT: &str = "speech-history-panel:closed
 const PANEL_MARGIN_PHYSICAL: i32 = 0;
 const PANEL_EDGE_PADDING_PHYSICAL: i32 = 8;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowSpeechHistoryPanelRequest {
     pub anchor_left: f64,
@@ -18,10 +19,11 @@ pub struct ShowSpeechHistoryPanelRequest {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_speech_history_panel(
     app_handle: AppHandle,
     request: ShowSpeechHistoryPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SPEECH_HISTORY_PANEL_LABEL)
         .ok_or_else(|| "Speech history panel window is unavailable".to_string())?;
@@ -60,24 +62,26 @@ pub fn show_speech_history_panel(
     app_handle
         .emit_to(TOP_BAR_LABEL, SPEECH_HISTORY_PANEL_OPEN_EVENT, ())
         .map_err(|error| format!("Failed to publish speech history panel open event: {error}"))?;
-    app_handle
+    (app_handle
         .emit_to(
             SPEECH_HISTORY_PANEL_LABEL,
             SPEECH_HISTORY_PANEL_OPEN_EVENT,
             (),
         )
-        .map_err(|error| format!("Failed to publish speech history panel open event: {error}"))
+        .map_err(|error| format!("Failed to publish speech history panel open event: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn hide_speech_history_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_speech_history_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SPEECH_HISTORY_PANEL_LABEL)
         .ok_or_else(|| "Speech history panel window is unavailable".to_string())?;
     panel
         .hide()
         .map_err(|error| format!("Failed to hide the speech history panel: {error}"))?;
-    emit_speech_history_panel_closed(&app_handle)
+    (emit_speech_history_panel_closed(&app_handle)).map_err(IpcError::from)
 }
 
 pub fn emit_speech_history_panel_closed(app_handle: &AppHandle) -> Result<(), String> {

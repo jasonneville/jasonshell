@@ -11,7 +11,7 @@ pub(crate) const MAX_PAUSE_TOTAL: Duration = Duration::from_secs(30);
 pub(crate) const READINESS_LIMIT: Duration = Duration::from_secs(2);
 const WAITING_LIMIT: usize = 3;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum BannerStatus {
     Success,
@@ -38,21 +38,21 @@ impl BannerStatus {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunTarget {
     pub(crate) command_id: String,
     pub(crate) run_id: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, specta::Type)]
 pub(crate) struct Banner {
     pub(crate) id: String,
     pub(crate) label: String,
     pub(crate) status: BannerStatus,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum BannerAction {
     Open,
@@ -231,9 +231,9 @@ impl Queue {
     }
 
     pub(crate) fn is_paused(&self) -> bool {
-        self.current.as_ref().is_some_and(|current| {
-            matches!(current.phase, Phase::Shown(shown) if shown.paused_at.is_some())
-        })
+        self.current.as_ref().is_some_and(
+            |current| matches!(current.phase, Phase::Shown(shown) if shown.paused_at.is_some()),
+        )
     }
 
     pub(crate) fn banner(&self) -> Option<&Banner> {
@@ -262,8 +262,7 @@ impl Queue {
         self.current
             .as_ref()
             .and_then(|current| match current.phase {
-                Phase::Awaiting { deadline, .. }
-                | Phase::Acknowledged(deadline) => Some(deadline),
+                Phase::Awaiting { deadline, .. } | Phase::Acknowledged(deadline) => Some(deadline),
                 Phase::Shown(shown) => Some(shown.wake()),
                 Phase::Queued => None,
             })

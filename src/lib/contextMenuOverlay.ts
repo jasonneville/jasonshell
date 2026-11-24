@@ -1,13 +1,14 @@
-import { emitTo } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
+import { EVENTS } from '../ipc/events.js';
+import { invoke } from '../ipc/invoke.js';
+import { relayShellEvent } from '../ipc/relay.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export const CONTEXT_MENU_OVERLAY_LABEL = 'context-menu-overlay';
-export const CONTEXT_MENU_OVERLAY_OPEN_EVENT = 'context-menu-overlay:open';
-export const CONTEXT_MENU_OVERLAY_SELECT_EVENT = 'context-menu-overlay:select';
+export const CONTEXT_MENU_OVERLAY_OPEN_EVENT = EVENTS.contextMenuOverlayOpen;
+export const CONTEXT_MENU_OVERLAY_SELECT_EVENT = EVENTS.contextMenuOverlaySelect;
 
 export type ContextMenuOverlaySource = 'top-bar' | 'bottom-bar';
-export type ContextMenuOverlayKind = 'pin' | 'task-window' | 'task-group' | 'launcher';
+export type ContextMenuOverlayKind = 'pin' | 'task-window' | 'task-group';
 
 export type ContextMenuOverlayRequest = {
   source: ContextMenuOverlaySource;
@@ -32,7 +33,8 @@ export async function showContextMenuOverlay(
   // Native preparation can finish after a newer origin request. Never publish
   // that obsolete presentation back into the shared overlay.
   if (!isCurrent()) return;
-  await emitTo(CONTEXT_MENU_OVERLAY_LABEL, CONTEXT_MENU_OVERLAY_OPEN_EVENT, request);
+  // Rust checks the source against the calling window and records the open menu's token.
+  await relayShellEvent({ event: CONTEXT_MENU_OVERLAY_OPEN_EVENT, payload: request });
 }
 
 export function hideContextMenuOverlay(
@@ -43,5 +45,5 @@ export function hideContextMenuOverlay(
 }
 
 export function dispatchContextMenuOverlaySelection(selection: ContextMenuOverlaySelection): Promise<void> {
-  return emitTo(selection.source, CONTEXT_MENU_OVERLAY_SELECT_EVENT, selection);
+  return relayShellEvent({ event: CONTEXT_MENU_OVERLAY_SELECT_EVENT, payload: selection });
 }

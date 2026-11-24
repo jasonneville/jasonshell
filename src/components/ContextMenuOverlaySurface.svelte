@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { Typeahead } from '../ui/menuContext';
   import ContextMenu from './ContextMenu.svelte';
   import ContextMenuItem from './ContextMenuItem.svelte';
   import ContextMenuSeparator from './ContextMenuSeparator.svelte';
@@ -12,12 +13,13 @@
   } from '../lib/contextMenuOverlay';
   import { positionScrollableContextMenuInViewport } from '../lib/contextMenuPosition';
 
-  let request: ContextMenuOverlayRequest | null = null;
-  let menuElement: HTMLDivElement | null = null;
+  let request = $state.raw<ContextMenuOverlayRequest | null>(null);
+  let menuElement = $state<HTMLDivElement | null>(null);
+  const typeahead = new Typeahead();
   const MENU_INSET = 8;
   const FOCUS_GUTTER = 4;
-  let placement: { x: number; y: number; maxHeight?: number } = { x: MENU_INSET, y: MENU_INSET };
-  let positioned = false;
+  let placement = $state.raw<{ x: number; y: number; maxHeight?: number }>({ x: MENU_INSET, y: MENU_INSET });
+  let positioned = $state(false);
 
   function enabledMenuItems(): HTMLButtonElement[] {
     return Array.from(menuElement?.querySelectorAll<HTMLButtonElement>('button:not(:disabled).context-menu-item') ?? []);
@@ -68,6 +70,7 @@
   function dismiss() {
     const source = request?.source;
     request = null;
+    typeahead.reset();
     // The native hide command restores origin focus only for dismissal, not selected actions.
     void hideContextMenuOverlay(source, true).catch((error) => console.error('Failed to hide context menu overlay', error));
   }
@@ -103,38 +106,34 @@
     } else if (event.key === 'End') {
       event.preventDefault();
       focusMenuItem(items.length - 1);
+    } else if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const match = typeahead.next(items, activeIndex, event.key);
+      if (match >= 0) focusMenuItem(match);
     }
   }
 
-  onMount(() => {
-    let disposed = false;
-    const registration = listen<ContextMenuOverlayRequest>(CONTEXT_MENU_OVERLAY_OPEN_EVENT, (event) => {
+  onMount(() => subscribeAll([
+    () => listenHere<ContextMenuOverlayRequest>(CONTEXT_MENU_OVERLAY_OPEN_EVENT, (event) => {
       positioned = false;
+      typeahead.reset();
       placement = { x: MENU_INSET, y: MENU_INSET };
       request = event.payload;
       void positionMenu();
-    });
-    window.addEventListener('resize', positionMenu);
-    return () => {
-      disposed = true;
-      window.removeEventListener('resize', positionMenu);
-      void registration.then((unlisten) => unlisten());
-      void disposed;
-    };
-  });
+    })
+  ]));
 </script>
 
-<svelte:window on:keydown={handleKeydown} on:blur={dismiss} />
+<svelte:window onkeydown={handleKeydown} onblur={dismiss} onresize={positionMenu} />
 
 {#if request}
-  <div class="context-menu-overlay-backdrop" class:positioned on:pointerdown={dismiss} role="presentation">
+  <div class="context-menu-overlay-backdrop" class:positioned onpointerdown={dismiss} role="presentation">
     <ContextMenu
       className="context-menu-overlay"
       ariaLabel="Context menu"
       style={`left:${placement.x}px;top:${placement.y}px;${placement.maxHeight === undefined ? '' : `max-height:${placement.maxHeight}px`}`}
       bind:element={menuElement}
-      on:click={(event) => event.stopPropagation()}
-      on:pointerdown={(event) => event.stopPropagation()}
+      onclick={(event) => event.stopPropagation()}
+      onpointerdown={(event) => event.stopPropagation()}
     >
     {#if request.kind === 'pin'}
       <ContextMenuItem icon="preview" onClick={() => select('open')}>Open</ContextMenuItem>
@@ -153,15 +152,6 @@
       <ContextMenuItem icon="add_location" onClick={() => select('pin')}>Pin to taskbar</ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem icon="close" destructive onClick={() => select('close')}>Close window</ContextMenuItem>
-    {:else}
-      <ContextMenuItem icon="preview" onClick={() => select('launch')}>Launch</ContextMenuItem>
-      <ContextMenuItem icon="settings" onClick={() => select('runas')}>Run as administrator</ContextMenuItem>
-      <ContextMenuItem icon="settings" onClick={() => select('properties')}>Properties</ContextMenuItem>
-      <ContextMenuItem icon="folder" onClick={() => select('reveal')}>Open shortcut location</ContextMenuItem>
-      <ContextMenuItem icon="folder" onClick={() => select('revealTarget')}>Open target location</ContextMenuItem>
-      <ContextMenuItem icon="file_copy" onClick={() => select('copyPath')}>Copy shortcut path</ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem icon="delete" destructive onClick={() => select('unpin')}>Unpin from taskbar</ContextMenuItem>
     {/if}
     </ContextMenu>
   </div>

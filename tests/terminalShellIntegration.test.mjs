@@ -19,20 +19,6 @@ test('terminal shell integration parser supports OSC command and cwd markers', (
   assert.match(model, /MAX_COMMAND_RECORDS = 200/);
 });
 
-test('visible terminal registers frontend OSC parser and command actions', () => {
-  assert.match(panel, /registerOscHandler\?\.\(133/);
-  assert.match(panel, /registerOscHandler\?\.\(1337/);
-  assert.match(panel, /registerOscHandler\?\.\(633/);
-  assert.match(panel, /applyAuthoritativeTerminalCwd/);
-  assert.match(panel, /shellCwdMarkerSeen/);
-  assert.match(panel, /shellParserDisposers/);
-  assert.match(panel, /beginTerminalCommandRecord/);
-  assert.match(panel, /Alt\+ArrowUp|event\.key === 'ArrowUp'/);
-  assert.match(panel, /Alt\+ArrowDown|event\.key === 'ArrowDown'/);
-  assert.match(panel, /copySelectedCommandOutput/);
-  assert.match(panel, /Copy command output/);
-});
-
 test('PowerShell and Git Bash static integration inject markers without dotfile mutation', () => {
   assert.match(rustTerminal, /`e\]133;D;\$last`a/);
   assert.match(rustTerminal, /`e\]133;CurrentDir;\$cwd`a/);

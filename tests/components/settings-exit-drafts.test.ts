@@ -1,3 +1,4 @@
+import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Settings from '../../src/components/SettingsPanelSurface.svelte';
@@ -47,10 +48,10 @@ async function stage(region: ReturnType<typeof within>) {
   await waitFor(()=>expect(button.textContent).toContain('Alt+X'));
   return button;
 }
-async function cancelExit(view: ReturnType<typeof render>) {
-  await fireEvent.click(view.getByRole('button',{name:'Exit JasonShell',exact:true}));
+async function cancelExit(view: RenderResult<any>) {
+  await fireEvent.click(view.getByRole('button',{name:'Exit JasonShell'}));
   const dialog=await view.findByRole('alertdialog');
-  await fireEvent.click(within(dialog).getByRole('button',{name:'Cancel',exact:true}));
+  await fireEvent.click(within(dialog).getByRole('button',{name:'Cancel'}));
 }
 
 describe('Settings shortcut editing during local exit confirmation',()=>{

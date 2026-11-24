@@ -6,7 +6,7 @@ import { defaultShellSettings } from '../../src/lib/settings';
 import { tauriMocks } from './setup';
 import { hotkeyDraftError } from '../../src/lib/standardHotkeys';
 
-vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'settings-panel' }) }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'settings-panel', listen: (name: string, handler: unknown) => tauriMocks().listen(name, handler, { target: { kind: 'WebviewWindow', label: 'settings-panel' } }) }) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'settings-panel', listen: tauriMocks().listen }) }));
 
 // Production-mounted Settings; only the agreed native boundary is replaced.
@@ -50,7 +50,7 @@ function deferred<T>() {
 function runtimeStatus() {
   return { revision: runtimeRevision, bindings: actions.map((action, index) => ({
     action, id: index + 1, binding: (committed.hotkeys as unknown as Record<string, string>)[action],
-    active: true, reason: null, state: 'active'
+    active: true, reason: null as string | null, state: 'active'
   })) };
 }
 
@@ -263,7 +263,7 @@ describe('seven-action shortcut draft acceptance', () => {
   it('unrelated bar control persists committed bindings and retains shortcut draft', async () => {
     const { view, region } = await mount();
     await capture(region, 'Search', 'X');
-    const toggle = view.getByRole('button', { name: 'Lock top bar', exact: true });
+    const toggle = view.getByRole('button', { name: 'Lock top bar', });
     await fireEvent.click(toggle);
     await waitFor(() => expect(tauriMocks().invoke.mock.calls.some(([command]) => command === 'save_shell_bar_lock')).toBe(true));
     expect(committed.hotkeys.search).toBe('Ctrl+Space');

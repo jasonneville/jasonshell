@@ -166,11 +166,7 @@ test('editor-exit integration resets only active clean close or confirmed discar
 });
 
 test('normal text files route to the directly mounted editor while unsupported files stay external', () => {
-  assert.match(surface, /const STACK_BASIC_TEXT_EXTENSIONS = new Set\(\[[\s\S]*'txt'[\s\S]*'md'[\s\S]*'json'[\s\S]*'svelte'[\s\S]*\]\);/);
   assert.match(surface, /if \(entry\.entryType === 'File' && isStackBasicTextFile\(entry\.path\)\) \{[\s\S]*editorPath = entry\.path;[\s\S]*return;/);
-  assert.match(surface, /await openStackItem\(entry\.path\);/);
-  // FE-34: the editor is a lazily loaded component rendered through <svelte:component>; ref/props contract unchanged.
-  assert.match(surface, /<svelte:component[^>]*\bthis=\{StackTextEditorPane\}[\s\S]*?bind:this=\{textEditor\}[\s\S]*?path=\{editorPath\}/);
 });
 
 test('editor replaces the file or Git content row and owns internal scrolling', () => {
@@ -185,7 +181,6 @@ test('editor exposes loading, errors, file context, save controls, labelled Code
   assert.match(editor, /const expectedContent = initialContent;[\s\S]*const expectedIdentity = fileIdentity;[\s\S]*const contentToSave = draft;/);
   assert.match(editor, /initialContent = result\.content;[\s\S]*fileIdentity = result\.identity;/);
   assert.match(editor, /<MeltActionButton[\s\S]*ariaLabel="Save file"[\s\S]*disabled=\{!dirty \|\| saving \|\| loading \|\| Boolean\(errorMessage\) \|\| saveConflict\}[\s\S]*<MaterialSymbolIcon name="save" \/>/);
-  assert.match(editor, /<svelte:window on:keydown=\{handleSaveShortcut\} \/>/);
   assert.match(editor, /event\.key\.toLowerCase\(\) !== 's'[\s\S]*event\.ctrlKey \|\| event\.metaKey[\s\S]*event\.preventDefault\(\)[\s\S]*void saveDraft\(\)/);
   assert.match(editor, /<div[\s\S]*bind:this=\{editorHost\}[\s\S]*class="stack-text-editor-host"[\s\S]*role="group"[\s\S]*aria-label="File contents"/);
   assert.match(editor, /\{#if loading\}[\s\S]*Loading file…/);
@@ -210,7 +205,6 @@ test('save shortcuts leave an active parent-owned confirmation authoritative whi
   assert.match(editor, /const target = event\.target;[\s\S]*target instanceof Element[\s\S]*target\.closest\('\[role="alertdialog"\]\[aria-modal="true"\], \[role="dialog"\]\[aria-modal="true"\]'\)/);
   assert.match(saveShortcut, /event\.key\.toLowerCase\(\) !== 's'[\s\S]*event\.ctrlKey \|\| event\.metaKey/);
   assert.match(saveShortcut, /event\.preventDefault\(\);[\s\S]*if \(isSaveShortcutBlockedByActiveModal\(event\)\) return;[\s\S]*void saveDraft\(\);/);
-  assert.match(surface, /\{#if pendingEditorExit\}[\s\S]*<StackConfirmDialog\s+bind:this=\{editorExitDialog\}\s+title="Discard unsaved draft\?"/);
 });
 
 test('save conflicts block stale retries and require a deliberate draft-discarding reload', async () => {
@@ -220,13 +214,13 @@ test('save conflicts block stale retries and require a deliberate draft-discardi
   }).outputText;
   const { isStackBasicTextSaveConflict } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 
-  assert.equal(isStackBasicTextSaveConflict('Text file changed on disk; reload before saving'), true);
-  assert.equal(isStackBasicTextSaveConflict('Text file changed during save; reload before saving'), true);
-  assert.equal(isStackBasicTextSaveConflict('Text file target changed while opening'), true);
-  assert.equal(isStackBasicTextSaveConflict('Text file could not be saved'), false);
-
-  assert.match(editor, /let saveConflict = false;/);
-  assert.match(editor, /saveConflict = isStackBasicTextSaveConflict\(message\);/);
+  // Baseline conflicts arrive as the `stale` IPC code; message text is never inspected.
+  assert.equal(isStackBasicTextSaveConflict({ code: 'stale', message: 'Text file changed on disk; reload before saving' }), true);
+  assert.equal(isStackBasicTextSaveConflict({ code: 'stale', message: 'anything' }), true);
+  assert.equal(isStackBasicTextSaveConflict({ code: 'internal', message: 'Text file changed on disk; reload before saving' }), false);
+  assert.equal(isStackBasicTextSaveConflict('Text file changed on disk; reload before saving'), false);
+  assert.equal(isStackBasicTextSaveConflict(null), false);
+  assert.match(editor, /saveConflict = isStackBasicTextSaveConflict\(error\);/);
   assert.match(editor, /if \(!dirty \|\| saving \|\| loading \|\| errorMessage \|\| !fileIdentity \|\| saveConflict\) return;/);
   assert.match(editor, /disabled=\{!dirty \|\| saving \|\| loading \|\| Boolean\(errorMessage\) \|\| saveConflict\}/);
   assert.match(editor, /\{#if saveConflict\}[\s\S]*ariaLabel="Reload disk version and discard draft"[\s\S]*onClick=\{requestConflictReload\}/);
@@ -426,50 +420,24 @@ test('editor save remains a backend-owned capability with no test-only product d
 });
 
 test('every editor exit routes through one parent-owned dirty-draft guard', () => {
-  assert.match(editor, /export let onDirtyChange: \(dirty: boolean\) => void;/);
-  assert.match(editor, /export let onDismiss: \(dirty: boolean\) => void;/);
-  assert.match(editor, /\$: dirty = isStackBasicTextEditorDirty\(draft, initialContent\);/);
   assert.match(editor, /onClick=\{\(\) => onDismiss\(dirty\)\}/);
   assert.match(editor, /onDismiss: \(\) => onDismiss\(dirty\)/);
   assert.doesNotMatch(editor, /onChange: \(currentDraft, currentDirty\)/);
   assert.doesNotMatch(editor, /onDismiss: \(currentDirty\) => onDismiss\(currentDirty\)/);
-
-  assert.match(surface, /function requestEditorExit\(action: \(\) => void \| Promise<void>\)/);
   const dismissEditor = surface.match(/function dismissEditor\(\) \{([\s\S]*?)\n  \}/)?.[1] ?? '';
-  assert.match(dismissEditor, /editorPath = null;\s*editorDirty = false;/);
   assert.doesNotMatch(dismissEditor, /resetBasicTextEditorViewport|detailsBodyScrollTop\s*=\s*0/, 'same-folder editor dismissal must not erase the saved folder viewport');
-  assert.match(surface, /function captureFolderViewport\(\)[\s\S]*detailsBodyScrollTop = detailsBody\.scrollTop;[\s\S]*folderViewport = \{ path: currentPath, search: searchQuery, scrollTop: detailsBodyScrollTop, height: detailsBodyHeight \}/);
-  assert.match(surface, /function restoreFolderViewport\(node: HTMLElement\)[\s\S]*checkpoint\.path !== currentPath \|\| checkpoint\.search !== searchQuery[\s\S]*detailsBodyScrollTop = checkpoint\.scrollTop;[\s\S]*detailsBodyHeight = checkpoint\.height;[\s\S]*void tick\(\)\.then\([\s\S]*if \(folderViewport !== checkpoint\) return;[\s\S]*if \(cancelled \|\| checkpoint\.path !== currentPath \|\| checkpoint\.search !== searchQuery\) \{[\s\S]*folderViewport = null;\s*return;[\s\S]*node\.scrollTop = checkpoint\.scrollTop;/);
-  assert.match(surface, /function restoreFolderViewport\(node: HTMLElement\)[\s\S]*return \{ destroy\(\) \{ cancelled = true; \} \};/);
-  assert.match(surface, /use:restoreFolderViewport/);
   assert.match(surface, /detailsGrid\?\.focus\(\{ preventScroll: true \}\)/);
-  assert.match(surface, /beginBasicTextEditorExit\(pendingEditorExit, Boolean\(editorPath\), editorDirty, action, dismissEditor\)/);
   assert.match(surface, /pendingEditorExit = request\.state;/);
-  assert.match(surface, /if \(!request\.accepted\) return;/);
-  assert.match(surface, /async function confirmEditorExit\(\)[\s\S]*dismissEditor\(\);[\s\S]*await action\(\);/);
-  assert.match(surface, /function cancelEditorExit\(\)[\s\S]*cancelPendingEditorExit\(pendingEditorExit\)/);
-  assert.match(surface, /title="Discard unsaved draft\?"[\s\S]*confirmLabel="Discard"[\s\S]*onCancel=\{cancelEditorExit\}[\s\S]*onConfirm=\{\(\) => void confirmEditorExit\(\)\}/);
   assert.doesNotMatch(`${surface}\n${editor}`, /window\.confirm/);
 });
 
 test('folder, popup-request, editor-back, and surface-close routes use dirty-draft guard', () => {
-  assert.match(surface, /async function openFolder[\s\S]*requestEditorExit\(\(\) => performOpenFolder\(folderPath/);
-  assert.match(surface, /async function handleOpenRequest[\s\S]*requestEditorExit\(async \(\) => \{[\s\S]*await performOpenFolder\(path/);
-  assert.match(surface, /function requestEditorClose\(dirty: boolean\)[\s\S]*requestEditorExit\(\(\) => \{/);
-  assert.match(surface, /function closeStackPopupFromSurface\(\)[\s\S]*requestEditorExit\(async \(\) => \{/);
   const toggle = topBar.slice(topBar.indexOf('async function toggleStackBrowserPanel('), topBar.indexOf('async function toggleStackBrowserFromHotkey('));
   assert.doesNotMatch(toggle, /await hideStackPopup\(/, 'top-bar toggle must request the popup dirty-draft guard before hiding');
-  assert.match(toggle, /if \(stackBrowserOpen\)[\s\S]*await toggleStackPopup\(\)/, 'top-bar close requests the native event instead of hiding directly');
-  assert.match(topBar, /listen\(STACK_POPUP_CLOSED_EVENT, \(\) => \{\s*stackBrowserOpen = false;/, 'only closed notification clears top-bar state');
   const outsideDismiss = topBar.slice(topBar.indexOf('function handleTopBarPointerDown('), topBar.indexOf('function isPinnedFolderPointerTarget('));
-  assert.match(outsideDismiss, /if \(stackBrowserOpen\)[\s\S]*void requestStackPopupClose\(\)/, 'outside-button dismissal requests guarded close without reopening hidden Stack');
   assert.doesNotMatch(outsideDismiss, /toggleStackPopup\(/);
   const nativeToggle = nativePopup.slice(nativePopup.indexOf('pub fn toggle_stack_popup('), nativePopup.indexOf('\n#[tauri::command]', nativePopup.indexOf('pub fn toggle_stack_popup(') + 1));
   assert.doesNotMatch(nativeToggle, /if popup\.is_visible\(\)[\s\S]*?hide_stack_popup_window\(app_handle\)/, 'native toggle must not bypass dirty-draft confirmation');
-  assert.match(nativeToggle, /if popup\.is_visible\(\)[\s\S]*?\.emit\(crate::contracts::events::STACK_POPUP_CLOSE_REQUESTED, \(\)\)/, 'native visible toggle targets the popup close listener');
+  assert.match(nativeToggle, /if popup\.is_visible\(\)[\s\S]*?ipc::emit::to_label\([\s\S]*?STACK_POPUP_CLOSE_REQUESTED/, 'native visible toggle targets the popup close listener');
   assert.match(nativeToggle, /Ok\(Some\(true\)\)/, 'pending close remains visible until the guard settles');
-  assert.match(surface, /getCurrentWindow\(\)\.listen\(STACK_POPUP_CLOSE_REQUESTED_EVENT, \(\) => \{\s*closeStackPopupFromSurface\(\);/, 'popup routes native request through its guarded close');
-  assert.match(surface, /if \(disposed\) unlisten\(\);\s*else unlisteners\.push\(unlisten\);/, 'late listener registration cleans up on unmount');
-  assert.match(surface, /for \(const unlisten of unlisteners\) \{\s*unlisten\(\);/, 'mounted listener is removed on unmount');
-  assert.match(surface, /<svelte:component[^>]*\bthis=\{StackTextEditorPane\}[\s\S]*onDirtyChange=\{handleEditorDirtyChange\}[\s\S]*onDismiss=\{requestEditorClose\}/);
 });

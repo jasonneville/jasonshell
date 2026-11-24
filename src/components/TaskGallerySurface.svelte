@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { emit, listen } from '@tauri-apps/api/event';
+  import { EVENTS } from '../ipc/events';
   import { onMount, tick } from 'svelte';
+  import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { emitGalleryHoverEnter, emitTaskbarRefreshWindows } from '../features/task-gallery/galleryEmits';
   import {
     activateTaskGalleryWindow,
     closeTaskGalleryWindow,
@@ -21,57 +25,54 @@
   import type { TaskbarWindow } from '../lib/taskbarWindows';
   import {
     TASK_PREVIEW_HIDE_DELAY_MS,
-    TASKBAR_REFRESH_WINDOWS_EVENT,
     TASK_PREVIEW_HIDE_REQUEST_EVENT,
-    TASK_PREVIEW_HOVER_ENTER_EVENT,
-    type TaskPreviewHoverEnter,
     type TaskPreviewHideRequest
   } from '../lib/taskbarUi';
   import { positionScrollableContextMenuInViewport } from '../lib/contextMenuPosition';
   import './TaskGallerySurface.css';
 
-  let payload: TaskGalleryPayload | null = null;
-  let focusedHwnd: string | null = null;
-  let focusedIndex = -1;
-  let rowButtons: HTMLButtonElement[] = [];
-  let panelElement: HTMLDivElement | null = null;
-  let viewportElement: HTMLDivElement | null = null;
+  let payload = $state.raw<TaskGalleryPayload | null>(null);
+  let focusedHwnd = $state<string | null>(null);
+  let rowButtons = $state<HTMLButtonElement[]>([]);
+  let panelElement = $state<HTMLDivElement | null>(null);
+  let viewportElement = $state<HTMLDivElement | null>(null);
   let activeNonce: string | null = null;
   let disposed = false;
   let galleryHoverCloseTimer: number | null = null;
-  let contextTask: { item: TaskbarWindow; x: number; y: number } | null = null;
+  let contextTask = $state.raw<{ item: TaskbarWindow; x: number; y: number } | null>(null);
   type ContextIntent = { request: number; nonce: string; revision: number; epoch: number; publication: number;
     item: TaskbarWindow; x: number; y: number };
   let pendingContextTask: ContextIntent | null = null;
   let contextRequestId = 0;
-  let contextDiagnostic = '';
-  let contextMenuElement: HTMLDivElement | null = null;
-  let contextMenuPositioned = false;
-  let contextMenuPlacement = { x: 0, y: 0, maxWidth: 128, maxHeight: 86 };
+  let contextDiagnostic = $state('');
+  let contextMenuElement = $state<HTMLDivElement | null>(null);
+  let contextMenuPositioned = $state(false);
+  let contextMenuPlacement = $state.raw({ x: 0, y: 0, maxWidth: 128, maxHeight: 86 });
   let sessionEpoch = 0;
   let publicationEpoch = 0;
   let galleryClosing = false;
-  let pendingCloseHwnds = new Set<string>();
-  let closeDiagnostic = '';
-  let thumbnailDiagnostic = '';
-  let thumbnails = new Map<string, TaskGalleryThumbnail>();
-  type CapturedImage = { imageDataUrl: string; nonce: string; epoch: number; requestId: number };
-  let capturedImages = new Map<string, CapturedImage>();
-  let visibleLiveHwnds = new Set<string>();
+  const pendingCloseHwnds = new SvelteSet<string>();
+  let closeDiagnostic = $state('');
+  let thumbnailDiagnostic = $state('');
+  // Not rendered: the latest thumbnail result per window, kept for diagnostics and retention checks.
+  const thumbnails = new Map<string, TaskGalleryThumbnail>();
+  type CapturedImage = { imageUrl: string; nonce: string; epoch: number; requestId: number };
+  const capturedImages = new SvelteMap<string, CapturedImage>();
+  const visibleLiveHwnds = new SvelteSet<string>();
   // IDs never reset on snapshot/session replacement: older replies cannot collide.
   let requestId = 0;
   let geometryEpoch = 0;
   let syncFrame: number | null = null;
   let resizeObserver: ResizeObserver | null = null;
 
-  $: galleryItems = payload?.windows ?? [];
-  $: layout = payload?.layout ?? taskGalleryLayout(galleryItems.length);
-  $: focusedIndex = galleryItems.findIndex((item) => item.hwnd === focusedHwnd);
-  $: layoutStyle = `--gallery-columns:${layout.columns}; --gallery-card-width:${layout.cardWidth}px; --gallery-card-height:${layout.cardHeight}px; --gallery-thumbnail-width:${layout.thumbnailWidth}px; --gallery-thumbnail-height:${layout.thumbnailHeight}px; --gallery-footer-height:${layout.footerHeight}px; --gallery-viewport-width:${layout.viewportWidth}px; --gallery-viewport-height:${layout.viewportHeight}px;`;
+  const galleryItems = $derived(payload?.windows ?? []);
+  const layout = $derived(payload?.layout ?? taskGalleryLayout(galleryItems.length));
+  const focusedIndex = $derived(galleryItems.findIndex((item) => item.hwnd === focusedHwnd));
+  const layoutStyle = $derived(`--gallery-columns:${layout.columns}; --gallery-card-width:${layout.cardWidth}px; --gallery-card-height:${layout.cardHeight}px; --gallery-thumbnail-width:${layout.thumbnailWidth}px; --gallery-thumbnail-height:${layout.thumbnailHeight}px; --gallery-footer-height:${layout.footerHeight}px; --gallery-viewport-width:${layout.viewportWidth}px; --gallery-viewport-height:${layout.viewportHeight}px;`);
 
   function invalidateCloseRequests() {
     sessionEpoch += 1;
-    pendingCloseHwnds = new Set();
+    pendingCloseHwnds.clear();
     closeDiagnostic = '';
   }
 
@@ -81,19 +82,19 @@
     const hwnd = item.hwnd;
     const epoch = sessionEpoch;
     const isCurrent = () => !disposed && !galleryClosing && sessionEpoch === epoch && payload?.nonce === nonce;
-    pendingCloseHwnds = new Set([...pendingCloseHwnds, hwnd]);
+    pendingCloseHwnds.add(hwnd);
     closeDiagnostic = '';
     try {
       await closeTaskGalleryWindow(hwnd, nonce);
       // Accepted WM_CLOSE is not proof of destruction: only snapshots remove cards.
-      if (isCurrent()) await emit(TASKBAR_REFRESH_WINDOWS_EVENT);
+      if (isCurrent()) await emitTaskbarRefreshWindows();
     } catch (error) {
       if (isCurrent()) {
         closeDiagnostic = `Could not request close for ${item.title}. Try Close again.`;
         console.error(`Failed to close gallery window ${hwnd}`, error);
       }
     } finally {
-      if (isCurrent()) pendingCloseHwnds = new Set([...pendingCloseHwnds].filter((target) => target !== hwnd));
+      if (isCurrent()) pendingCloseHwnds.delete(hwnd);
     }
   }
 
@@ -156,21 +157,18 @@
       if (!isCurrent() || !result || result.nonce !== request.nonce || result.revision !== request.revision
         || result.requestId !== request.requestId) return;
       const allowed = new Set(request.frames.map((frame) => frame.hwnd));
-      const next = new Map(thumbnails);
-      const captures = new Map(capturedImages);
       const live = new Set<string>();
       for (const thumbnail of result.thumbnails) {
         if (!allowed.has(thumbnail.hwnd)) continue;
-        next.set(thumbnail.hwnd, thumbnail);
-        if ((thumbnail.source === 'captured' || thumbnail.source === 'live') && thumbnail.imageDataUrl) {
-          captures.set(thumbnail.hwnd, { imageDataUrl: thumbnail.imageDataUrl,
+        thumbnails.set(thumbnail.hwnd, thumbnail);
+        if ((thumbnail.source === 'captured' || thumbnail.source === 'live') && thumbnail.imageUrl) {
+          capturedImages.set(thumbnail.hwnd, { imageUrl: thumbnail.imageUrl,
             nonce: request.nonce, epoch, requestId: request.requestId });
         }
         if (thumbnail.source === 'live') live.add(thumbnail.hwnd);
       }
-      thumbnails = next;
-      capturedImages = captures;
-      visibleLiveHwnds = live;
+      visibleLiveHwnds.clear();
+      for (const hwnd of live) visibleLiveHwnds.add(hwnd);
       thumbnailDiagnostic = '';
     } catch (error) {
       if (isCurrent()) {
@@ -186,14 +184,10 @@
     if (disposed || galleryClosing || payload?.nonce !== capture.nonce || sessionEpoch !== capture.epoch
       || capturedImages.get(hwnd) !== capture || !(event.currentTarget instanceof HTMLImageElement)
       || !viewportElement?.contains(event.currentTarget)) return;
-    const captures = new Map(capturedImages);
-    captures.delete(hwnd);
-    capturedImages = captures;
+    capturedImages.delete(hwnd);
     if (!visibleLiveHwnds.has(hwnd)) {
-      const next = new Map(thumbnails);
-      next.set(hwnd, { hwnd, source: 'unavailable', imageDataUrl: null,
+      thumbnails.set(hwnd, { hwnd, source: 'unavailable', imageUrl: null,
         error: 'Captured image could not be displayed.' });
-      thumbnails = next;
     }
   }
 
@@ -220,7 +214,7 @@
 
   function clearNativeFrames() {
     cancelThumbnailSync();
-    visibleLiveHwnds = new Set();
+    visibleLiveHwnds.clear();
     const request = thumbnailRequest(true);
     if (request) void syncTaskGalleryThumbnails(request).catch(() => undefined);
   }
@@ -276,7 +270,7 @@
   function handleGalleryPointerEnter() {
     cancelGalleryHoverClose();
     if (!payload) return;
-    void emit<TaskPreviewHoverEnter>(TASK_PREVIEW_HOVER_ENTER_EVENT, { source: 'gallery', nonce: payload.nonce });
+    emitGalleryHoverEnter(payload.nonce).catch((error) => console.error('Failed to announce gallery hover', error));
   }
 
   async function activateFocused(minimizeIfActive = false) {
@@ -351,7 +345,7 @@
 
   async function clearFramesForContext(intent: ContextIntent) {
     cancelThumbnailSync();
-    visibleLiveHwnds = new Set();
+    visibleLiveHwnds.clear();
     const request = thumbnailRequest(true);
     const isCurrent = () => !disposed && !galleryClosing && pendingContextTask === intent
       && contextRequestId === intent.request && sessionEpoch === intent.epoch && publicationEpoch === intent.publication
@@ -428,119 +422,129 @@
     }
   }
 
+  function handleWindowBlur() {
+    if (disposed) return;
+    invalidateContextTask();
+    clearNativeFrames();
+    void hideTaskGalleryOnFocusLoss();
+  }
+
+  function handleVisibilityChange() {
+    if (document.visibilityState === 'hidden') {
+      invalidateContextTask();
+      clearNativeFrames();
+    } else scheduleThumbnailSync();
+  }
+
+  function pruneToRetained(retainedMembers: ReadonlySet<string>) {
+    for (const hwnd of [...thumbnails.keys()]) if (!retainedMembers.has(hwnd)) thumbnails.delete(hwnd);
+    for (const hwnd of [...capturedImages.keys()]) if (!retainedMembers.has(hwnd)) capturedImages.delete(hwnd);
+    for (const hwnd of [...visibleLiveHwnds]) if (!retainedMembers.has(hwnd)) visibleLiveHwnds.delete(hwnd);
+  }
+
+  async function handleGalleryOpen(incoming: TaskGalleryPayload) {
+    const sameNonce = activeNonce === incoming.nonce;
+    if (disposed || (sameNonce && galleryClosing)) return;
+    // New sessions may start with smaller revisions; only compare within a nonce.
+    const incomingRevision = Number.isSafeInteger(incoming.revision) && incoming.revision > 0
+      ? incoming.revision : (sameNonce ? (payload?.revision ?? 0) + 1 : 1);
+    if (sameNonce && incomingRevision <= (payload?.revision ?? 0)) return;
+    const incomingLayout = incoming.layout ?? taskGalleryLayout(incoming.windows.length);
+    const previousMembers = new Map(payload?.windows.map((item) => [item.hwnd, item]) ?? []);
+    const retainedMembers = new Set(sameNonce ? incoming.windows
+      .filter((item) => sameRetainedMember(previousMembers.get(item.hwnd), item)).map((item) => item.hwnd) : []);
+    const geometryChanged = !sameNonce || JSON.stringify(payload?.layout) !== JSON.stringify(incomingLayout)
+      || payload?.windows.map((item) => item.hwnd).join(',') !== incoming.windows.map((item) => item.hwnd).join(',')
+      || retainedMembers.size !== incoming.windows.length;
+    const contextItem = contextTask?.item ?? pendingContextTask?.item;
+    const survivingContext = sameNonce && incoming.windows.find((item) => sameRetainedMember(contextItem, item));
+    if (!survivingContext) invalidateContextTask();
+    // Invalidate old replies without dropping unchanged native destinations.
+    cancelThumbnailSync();
+    if (!sameNonce) clearNativeFrames();
+    const publication = ++publicationEpoch;
+    const focusedControl = document.activeElement;
+    const focusedTile = focusedControl instanceof Element ? focusedControl.closest('[data-gallery-hwnd]') : null;
+    const removedFocusedControl = sameNonce && Boolean(focusedTile && panelElement?.contains(focusedTile)
+      && !incoming.windows.some((item) => item.hwnd === focusedTile.getAttribute('data-gallery-hwnd')));
+    if (!sameNonce) {
+      invalidateCloseRequests();
+      galleryClosing = false;
+      contextTask = null;
+      thumbnails.clear();
+      capturedImages.clear();
+      thumbnailDiagnostic = '';
+      cancelGalleryHoverClose();
+    } else if (contextTask && survivingContext) {
+      contextTask = { ...contextTask, item: survivingContext };
+    }
+    pruneToRetained(retainedMembers);
+    payload = { ...incoming, revision: incomingRevision,
+      layout: incomingLayout };
+    activeNonce = incoming.nonce;
+    if (pendingContextTask && survivingContext) {
+      const intent = { ...pendingContextTask, item: survivingContext,
+        revision: incomingRevision, publication };
+      pendingContextTask = intent;
+      void clearFramesForContext(intent);
+    } else if (sameNonce && geometryChanged && !contextTask) clearNativeFrames();
+    const next = reconcileTaskGalleryFocus(sameNonce ? focusedHwnd : null, incoming.windows);
+    focusedHwnd = next.focusedHwnd;
+    await tick();
+    if (disposed || activeNonce !== incoming.nonce || publicationEpoch !== publication) return;
+    // Re-observing an unchanged viewport emits a synthetic initial resize and
+    // would clear the native frames on every taskbar snapshot refresh.
+    if (!sameNonce) {
+      resizeObserver?.disconnect();
+      if (viewportElement) resizeObserver?.observe(viewportElement);
+    }
+    // Keyed cards preserve surviving activation/Close focus, including mode changes.
+    if (removedFocusedControl && document.hasFocus() && document.activeElement === document.body) {
+      if (focusedIndex >= 0) void focusRow(focusedIndex);
+      else panelElement?.focus();
+    }
+    if (!sameNonce && incoming.focusGallery) panelElement?.focus();
+    if (contextTask) void positionContextTask();
+    else scheduleThumbnailSync();
+  }
+
+  function handleGalleryClosed(closedNonce: string | null) {
+    if (activeNonce && closedNonce && closedNonce !== activeNonce) return;
+    invalidateContextTask();
+    clearNativeFrames();
+    invalidateCloseRequests();
+    publicationEpoch += 1;
+    resizeObserver?.disconnect();
+    contextTask = null;
+    cancelGalleryHoverClose();
+    payload = null;
+    activeNonce = null;
+    focusedHwnd = null;
+    rowButtons = [];
+    thumbnails.clear();
+    capturedImages.clear();
+    thumbnailDiagnostic = '';
+  }
+
+  function handlePreviewHideRequest(request: TaskPreviewHideRequest) {
+    // The local action menu owns hover lifetime; blur/closed still invalidate it.
+    if (contextTask || pendingContextTask) {
+      cancelGalleryHoverClose();
+      return;
+    }
+    if (request.mode === 'immediate') {
+      if (!request.preserveGallery) void closeTaskGallery();
+    } else scheduleGalleryHoverClose();
+  }
+
   onMount(() => {
     disposed = false;
-    const blurHandler = () => {
-      if (disposed) return;
-      invalidateContextTask();
-      clearNativeFrames();
-      void hideTaskGalleryOnFocusLoss();
-    };
-    const visibilityHandler = () => {
-      if (document.visibilityState === 'hidden') {
-        invalidateContextTask();
-        clearNativeFrames();
-      } else scheduleThumbnailSync();
-    };
-    window.addEventListener('blur', blurHandler);
-    window.addEventListener('resize', handleViewportChange);
-    document.addEventListener('visibilitychange', visibilityHandler);
     if (typeof ResizeObserver !== 'undefined') resizeObserver = new ResizeObserver(handleViewportChange);
-    const unlistenOpen = listen<TaskGalleryPayload>('task-gallery:open', async (event) => {
-      const incoming = event.payload;
-      const sameNonce = activeNonce === incoming.nonce;
-      if (disposed || (sameNonce && galleryClosing)) return;
-      // New sessions may start with smaller revisions; only compare within a nonce.
-      const incomingRevision = Number.isSafeInteger(incoming.revision) && incoming.revision > 0
-        ? incoming.revision : (sameNonce ? (payload?.revision ?? 0) + 1 : 1);
-      if (sameNonce && incomingRevision <= (payload?.revision ?? 0)) return;
-      const incomingLayout = incoming.layout ?? taskGalleryLayout(incoming.windows.length);
-      const previousMembers = new Map(payload?.windows.map((item) => [item.hwnd, item]) ?? []);
-      const retainedMembers = new Set(sameNonce ? incoming.windows
-        .filter((item) => sameRetainedMember(previousMembers.get(item.hwnd), item)).map((item) => item.hwnd) : []);
-      const geometryChanged = !sameNonce || JSON.stringify(payload?.layout) !== JSON.stringify(incomingLayout)
-        || payload?.windows.map((item) => item.hwnd).join(',') !== incoming.windows.map((item) => item.hwnd).join(',')
-        || retainedMembers.size !== incoming.windows.length;
-      const contextItem = contextTask?.item ?? pendingContextTask?.item;
-      const survivingContext = sameNonce && incoming.windows.find((item) => sameRetainedMember(contextItem, item));
-      if (!survivingContext) invalidateContextTask();
-      // Invalidate old replies without dropping unchanged native destinations.
-      cancelThumbnailSync();
-      if (!sameNonce) clearNativeFrames();
-      const publication = ++publicationEpoch;
-      const focusedControl = document.activeElement;
-      const focusedTile = focusedControl instanceof Element ? focusedControl.closest('[data-gallery-hwnd]') : null;
-      const removedFocusedControl = sameNonce && Boolean(focusedTile && panelElement?.contains(focusedTile)
-        && !incoming.windows.some((item) => item.hwnd === focusedTile.getAttribute('data-gallery-hwnd')));
-      if (!sameNonce) {
-        invalidateCloseRequests();
-        galleryClosing = false;
-        contextTask = null;
-        thumbnails = new Map();
-        capturedImages = new Map();
-        thumbnailDiagnostic = '';
-        cancelGalleryHoverClose();
-      } else if (contextTask && survivingContext) {
-        contextTask = { ...contextTask, item: survivingContext };
-      }
-      thumbnails = new Map([...thumbnails].filter(([hwnd]) => retainedMembers.has(hwnd)));
-      capturedImages = new Map([...capturedImages].filter(([hwnd]) => retainedMembers.has(hwnd)));
-      visibleLiveHwnds = new Set([...visibleLiveHwnds].filter((hwnd) => retainedMembers.has(hwnd)));
-      payload = { ...incoming, revision: incomingRevision,
-        layout: incomingLayout };
-      activeNonce = incoming.nonce;
-      if (pendingContextTask && survivingContext) {
-        const intent = { ...pendingContextTask, item: survivingContext,
-          revision: incomingRevision, publication };
-        pendingContextTask = intent;
-        void clearFramesForContext(intent);
-      } else if (sameNonce && geometryChanged && !contextTask) clearNativeFrames();
-      const next = reconcileTaskGalleryFocus(sameNonce ? focusedHwnd : null, incoming.windows);
-      focusedHwnd = next.focusedHwnd;
-      await tick();
-      if (disposed || activeNonce !== incoming.nonce || publicationEpoch !== publication) return;
-      // Re-observing an unchanged viewport emits a synthetic initial resize and
-      // would clear the native frames on every taskbar snapshot refresh.
-      if (!sameNonce) {
-        resizeObserver?.disconnect();
-        if (viewportElement) resizeObserver?.observe(viewportElement);
-      }
-      // Keyed cards preserve surviving activation/Close focus, including mode changes.
-      if (removedFocusedControl && document.hasFocus() && document.activeElement === document.body) {
-        if (focusedIndex >= 0) void focusRow(focusedIndex);
-        else panelElement?.focus();
-      }
-      if (!sameNonce && incoming.focusGallery) panelElement?.focus();
-      if (contextTask) void positionContextTask();
-      else scheduleThumbnailSync();
-    });
-    const unlistenClosed = listen<{ nonce: string | null }>('task-gallery:closed', (event) => {
-      if (activeNonce && event.payload.nonce && event.payload.nonce !== activeNonce) return;
-      invalidateContextTask();
-      clearNativeFrames();
-      invalidateCloseRequests();
-      publicationEpoch += 1;
-      resizeObserver?.disconnect();
-      contextTask = null;
-      cancelGalleryHoverClose();
-      payload = null;
-      activeNonce = null;
-      focusedHwnd = null;
-      rowButtons = [];
-      thumbnails = new Map();
-      capturedImages = new Map();
-      thumbnailDiagnostic = '';
-    });
-    const unlistenPreviewHide = listen<TaskPreviewHideRequest>(TASK_PREVIEW_HIDE_REQUEST_EVENT, (event) => {
-      // The local action menu owns hover lifetime; blur/closed still invalidate it.
-      if (contextTask || pendingContextTask) {
-        cancelGalleryHoverClose();
-        return;
-      }
-      if (event.payload.mode === 'immediate') {
-        if (!event.payload.preserveGallery) void closeTaskGallery();
-      } else scheduleGalleryHoverClose();
-    });
+    const unsubscribe = subscribeAll([
+      () => listenHere<TaskGalleryPayload>(EVENTS.taskGalleryOpen, (event) => handleGalleryOpen(event.payload)),
+      () => listenHere<{ nonce: string | null }>(EVENTS.taskGalleryClosed, (event) => handleGalleryClosed(event.payload.nonce)),
+      () => listenHere<TaskPreviewHideRequest>(TASK_PREVIEW_HIDE_REQUEST_EVENT, (event) => handlePreviewHideRequest(event.payload))
+    ]);
     return () => {
       invalidateContextTask();
       clearNativeFrames();
@@ -548,23 +552,19 @@
       invalidateCloseRequests();
       cancelGalleryHoverClose();
       resizeObserver?.disconnect();
-      window.removeEventListener('blur', blurHandler);
-      window.removeEventListener('resize', handleViewportChange);
-      document.removeEventListener('visibilitychange', visibilityHandler);
       void hideTaskGalleryNative(activeNonce).catch(() => undefined);
-      for (const unlisten of [unlistenOpen, unlistenClosed, unlistenPreviewHide]) {
-        void unlisten.then((fn) => fn()).catch(() => undefined);
-      }
+      unsubscribe();
     };
   });
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} onblur={handleWindowBlur} onresize={handleViewportChange} />
+<svelte:document onvisibilitychange={handleVisibilityChange} />
 
 {#if payload}
 <div bind:this={panelElement} class="task-gallery-panel surface" class:task-gallery-matrix={layout.mode === 'matrix'}
   data-gallery-mode={layout.mode} style={layoutStyle} role="dialog" aria-modal="false" aria-label="Task window gallery"
-  tabindex="0" on:pointerenter={handleGalleryPointerEnter} on:pointerleave={scheduleGalleryHoverClose}>
+  tabindex="0" onpointerenter={handleGalleryPointerEnter} onpointerleave={scheduleGalleryHoverClose}>
   <div class="task-gallery-header">
     <span class="task-gallery-app-label">{payload.label}</span>
     <span class="task-gallery-count">{galleryItems.length} windows</span>
@@ -573,29 +573,29 @@
         title={contextDiagnostic || closeDiagnostic || thumbnailDiagnostic}>{contextDiagnostic || closeDiagnostic || thumbnailDiagnostic}</span>
     {/if}
   </div>
-  <div bind:this={viewportElement} class="task-gallery-viewport" on:scroll={handleViewportChange}>
+  <div bind:this={viewportElement} class="task-gallery-viewport" onscroll={handleViewportChange}>
     <div class="task-gallery-strip" role="group" aria-label={payload.label}>
       {#each galleryItems as item, index (item.hwnd)}
         <div class="task-gallery-tile" role="group" aria-label={taskGalleryTabLabel(item)} data-gallery-hwnd={item.hwnd}
           class:focused={index === focusedIndex} class:active={item.isActive} class:minimized={item.isMinimized}>
           <button bind:this={rowButtons[index]} type="button" class="task-gallery-activate"
             aria-label={`Activate ${taskGalleryTabLabel(item)}`} title={item.title} tabindex={index === focusedIndex ? 0 : -1}
-            on:focus={() => focusItem(item)} on:click={() => void handleTaskGalleryItemClick(item)}
-            on:contextmenu={(event) => handleTaskGalleryItemContextMenu(event, item)}>
+            onfocus={() => focusItem(item)} onclick={() => void handleTaskGalleryItemClick(item)}
+            oncontextmenu={(event) => handleTaskGalleryItemContextMenu(event, item)}>
             <span class="task-gallery-thumbnail" data-thumbnail-hwnd={item.hwnd}>
               {#if capturedImages.get(item.hwnd)}
                 {@const capture = capturedImages.get(item.hwnd)!}
                 {#key capture}
-                  <img class="task-gallery-captured-image" src={capture.imageDataUrl} alt="" draggable="false"
-                    on:error={(event) => handleCapturedImageError(event, item.hwnd, capture)} />
+                  <img class="task-gallery-captured-image" src={capture.imageUrl} alt="" draggable="false"
+                    onerror={(event) => handleCapturedImageError(event, item.hwnd, capture)} />
                 {/key}
               {:else}
                 <span class="task-gallery-placeholder">{visibleLiveHwnds.has(item.hwnd) ? 'Live preview' : 'Preview unavailable'}</span>
               {/if}
             </span>
             <span class="task-gallery-caption">
-              {#if item.iconDataUrl}<img class="task-gallery-app-icon" src={item.iconDataUrl} alt="" draggable="false"
-                on:error={(event) => { if (event.currentTarget instanceof HTMLImageElement) event.currentTarget.style.visibility = 'hidden'; }} />{/if}
+              {#if iconSrc(item.iconUrl)}<img class="task-gallery-app-icon" src={iconSrc(item.iconUrl)} alt="" draggable="false"
+                onerror={(event) => { markIconFailed(item.iconUrl); if (event.currentTarget instanceof HTMLImageElement) event.currentTarget.style.visibility = 'hidden'; }} />{/if}
               <span class="task-gallery-copy"><span class="task-gallery-tab-title"><OverflowTicker text={item.title} /></span>
                 <span class="task-gallery-window-state">{item.isActive ? 'Active' : item.isMinimized ? 'Minimized' : 'Open'}
                   {#if capturedImages.has(item.hwnd) && !visibleLiveHwnds.has(item.hwnd)} · Captured{/if}</span>
@@ -604,9 +604,9 @@
           </button>
           <button type="button" class="task-gallery-close" aria-label={`Close ${item.title}`}
             aria-disabled={pendingCloseHwnds.has(item.hwnd)} aria-busy={pendingCloseHwnds.has(item.hwnd)} title={`Close ${item.title}`}
-            tabindex={index === focusedIndex ? 0 : -1} on:focus={() => focusItem(item)}
-            on:click={() => { focusedHwnd = item.hwnd; void requestWindowClose(item); }}
-            on:contextmenu={(event) => handleTaskGalleryItemContextMenu(event, item)}><MaterialSymbolIcon name="close" /></button>
+            tabindex={index === focusedIndex ? 0 : -1} onfocus={() => focusItem(item)}
+            onclick={() => { focusedHwnd = item.hwnd; void requestWindowClose(item); }}
+            oncontextmenu={(event) => handleTaskGalleryItemContextMenu(event, item)}><MaterialSymbolIcon name="close" /></button>
         </div>
       {/each}
     </div>
@@ -614,7 +614,7 @@
   {#if contextTask}
     <ContextMenu bind:element={contextMenuElement} className="task-gallery-context-menu" ariaLabel={`${contextTask.item.title} actions`}
       style={`left:${contextMenuPlacement.x}px; top:${contextMenuPlacement.y}px; --gallery-menu-max-width:${contextMenuPlacement.maxWidth}px; --gallery-menu-max-height:${contextMenuPlacement.maxHeight}px; visibility:${contextMenuPositioned ? 'visible' : 'hidden'};`}
-      on:click={dismissContextTask}>
+      onclick={dismissContextTask}>
       <ContextMenuItem icon="preview" onClick={() => void activateContextTask(false)}>Restore / Switch</ContextMenuItem>
       <ContextMenuItem icon={null} onClick={() => void activateContextTask(true)}>Minimize</ContextMenuItem>
     </ContextMenu>

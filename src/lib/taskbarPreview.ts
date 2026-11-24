@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export type ShowTaskPreviewRequest = {
@@ -6,7 +6,7 @@ export type ShowTaskPreviewRequest = {
   hwnd: string;
   title: string;
   processName: string;
-  iconDataUrl: string;
+  iconUrl: string;
   isMinimized: boolean;
   anchorLeft: number;
   anchorWidth: number;
@@ -25,12 +25,12 @@ export type TaskPreviewPayload = {
   hwnd: string;
   title: string;
   processName: string;
-  iconDataUrl: string;
+  iconUrl: string;
   isMinimized: boolean;
   galleryNonce?: string | null;
   previewSource?: TaskPreviewSource | null;
   nativeLiveThumbnailActive?: boolean | null;
-  imageDataUrl?: string | null;
+  imageUrl?: string | null;
   width?: number | null;
   height?: number | null;
   error?: string | null;

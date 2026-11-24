@@ -1,13 +1,10 @@
-use crate::settings;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use tauri::AppHandle;
 
-const ACTIVATION_SEARCH_BOOST: u16 = 32;
 const RESERVED_RESTORATION_STATUS: &str = "reserved-not-implemented";
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceProfile {
     pub id: String,
@@ -27,7 +24,7 @@ pub struct WorkspaceProfile {
     pub restoration: WorkspaceRestorationReservation,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceToolDefaults {
     pub terminal: Option<String>,
@@ -35,7 +32,7 @@ pub struct WorkspaceToolDefaults {
     pub shell: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspacePin {
     pub id: String,
@@ -45,7 +42,7 @@ pub struct WorkspacePin {
     pub kind: WorkspacePinKind,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspacePinKind {
     #[default]
@@ -53,7 +50,7 @@ pub enum WorkspacePinKind {
     File,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceTaskDeclaration {
     pub id: String,
@@ -70,7 +67,7 @@ pub struct WorkspaceTaskDeclaration {
     pub pinned: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceEnvDeclaration {
     pub name: String,
@@ -79,7 +76,7 @@ pub struct WorkspaceEnvDeclaration {
     pub value_source: WorkspaceEnvValueSource,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceEnvValueSource {
     #[default]
@@ -88,7 +85,7 @@ pub enum WorkspaceEnvValueSource {
     Prompt,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceStartupSafety {
     #[serde(default)]
@@ -101,7 +98,7 @@ pub struct WorkspaceStartupSafety {
     pub env: Vec<WorkspaceEnvDeclaration>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceStartupMode {
     #[default]
@@ -109,7 +106,7 @@ pub enum WorkspaceStartupMode {
     SuggestOnly,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceStartupCommand {
     pub id: String,
@@ -122,7 +119,7 @@ pub struct WorkspaceStartupCommand {
     pub env: Vec<WorkspaceEnvDeclaration>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceRestorationReservation {
     #[serde(default = "reserved_restoration_status")]
@@ -135,177 +132,6 @@ impl Default for WorkspaceRestorationReservation {
             status: reserved_restoration_status(),
         }
     }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceActivationPlan {
-    pub workspace: WorkspaceProfile,
-    pub layout: WorkspaceLayoutPlan,
-    pub search: WorkspaceSearchPlan,
-    pub pins: WorkspacePinsPlan,
-    pub tasks: WorkspaceTasksPlan,
-    pub startup: WorkspaceStartupPlan,
-    pub restoration: WorkspaceRestorationPlan,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceLayoutPlan {
-    pub active_workspace_id: String,
-    pub root_path: String,
-    pub aliases: Vec<String>,
-    pub window_app_restoration_status: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceSearchPlan {
-    pub bias_roots: Vec<String>,
-    pub aliases: Vec<String>,
-    pub result_boost: u16,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspacePinsPlan {
-    pub top_bar: Vec<WorkspaceActivationPin>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceActivationPin {
-    pub id: String,
-    pub label: String,
-    pub path: String,
-    pub workspace_id: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceTasksPlan {
-    pub exposed: Vec<WorkspaceActivationTask>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceActivationTask {
-    pub id: String,
-    pub name: String,
-    pub command: String,
-    pub args: Vec<String>,
-    pub cwd: Option<String>,
-    pub pinned: bool,
-    pub will_execute_on_activation: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceStartupPlan {
-    pub mode: WorkspaceStartupMode,
-    pub will_execute: bool,
-    pub reason: String,
-    pub task_ids: Vec<String>,
-    pub commands: Vec<WorkspaceStartupCommand>,
-    pub env: Vec<WorkspaceEnvDeclaration>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceRestorationPlan {
-    pub status: String,
-}
-
-#[tauri::command]
-pub fn list_workspaces(app_handle: AppHandle) -> Result<Vec<WorkspaceProfile>, String> {
-    Ok(settings::load_shell_settings_for_app(&app_handle)?.workspaces)
-}
-
-#[tauri::command]
-pub fn create_workspace(
-    app_handle: AppHandle,
-    workspace: WorkspaceProfile,
-) -> Result<WorkspaceProfile, String> {
-    let workspace = normalize_workspace(workspace)?;
-    let mut settings = settings::load_shell_settings_for_app(&app_handle)?;
-    if settings
-        .workspaces
-        .iter()
-        .any(|existing| existing.id == workspace.id)
-    {
-        return Err(format!("workspace already exists: {}", workspace.id));
-    }
-    if settings
-        .workspaces
-        .iter()
-        .any(|existing| existing.name.eq_ignore_ascii_case(&workspace.name))
-    {
-        return Err(format!("context name must be unique: {}", workspace.name));
-    }
-    settings.workspaces.push(workspace.clone());
-    settings::save_shell_settings_for_app(&app_handle, settings)?;
-    Ok(workspace)
-}
-
-#[tauri::command]
-pub fn update_workspace(
-    app_handle: AppHandle,
-    workspace: WorkspaceProfile,
-) -> Result<WorkspaceProfile, String> {
-    let workspace = normalize_workspace(workspace)?;
-    let mut settings = settings::load_shell_settings_for_app(&app_handle)?;
-    if settings.workspaces.iter().any(|existing| {
-        existing.id != workspace.id && existing.name.eq_ignore_ascii_case(&workspace.name)
-    }) {
-        return Err(format!("context name must be unique: {}", workspace.name));
-    }
-    let Some(existing) = settings
-        .workspaces
-        .iter_mut()
-        .find(|existing| existing.id == workspace.id)
-    else {
-        return Err(format!("workspace not found: {}", workspace.id));
-    };
-    *existing = workspace.clone();
-    settings::save_shell_settings_for_app(&app_handle, settings)?;
-    Ok(workspace)
-}
-
-#[tauri::command]
-pub fn delete_workspace(
-    app_handle: AppHandle,
-    id: String,
-) -> Result<Vec<WorkspaceProfile>, String> {
-    let mut settings = settings::load_shell_settings_for_app(&app_handle)?;
-    let initial_len = settings.workspaces.len();
-    settings.workspaces.retain(|workspace| workspace.id != id);
-    if settings.workspaces.len() == initial_len {
-        return Err(format!("workspace not found: {id}"));
-    }
-    if settings.ui.active_workspace_id.as_deref() == Some(id.as_str()) {
-        settings.ui.active_workspace_id = None;
-    }
-    let saved = settings::save_shell_settings_for_app(&app_handle, settings)?;
-    Ok(saved.workspaces)
-}
-
-#[tauri::command]
-pub fn activate_workspace(
-    app_handle: AppHandle,
-    id: String,
-) -> Result<WorkspaceActivationPlan, String> {
-    let mut settings = settings::load_shell_settings_for_app(&app_handle)?;
-    let Some(workspace) = settings
-        .workspaces
-        .iter()
-        .find(|workspace| workspace.id == id)
-        .cloned()
-    else {
-        return Err(format!("workspace not found: {id}"));
-    };
-    settings.ui.active_workspace_id = Some(workspace.id.clone());
-    settings::save_shell_settings_for_app(&app_handle, settings)?;
-    Ok(build_activation_plan(&workspace))
 }
 
 pub(crate) fn normalize_workspace(
@@ -393,70 +219,6 @@ pub(crate) fn validate_workspace(workspace: &WorkspaceProfile) -> Result<(), Str
         );
     }
     Ok(())
-}
-
-pub(crate) fn build_activation_plan(workspace: &WorkspaceProfile) -> WorkspaceActivationPlan {
-    let top_bar = if workspace.pins.is_empty() {
-        vec![WorkspaceActivationPin {
-            id: format!("workspace-root:{}", workspace.id),
-            label: workspace.name.clone(),
-            path: workspace.root_path.clone(),
-            workspace_id: workspace.id.clone(),
-        }]
-    } else {
-        workspace
-            .pins
-            .iter()
-            .map(|pin| WorkspaceActivationPin {
-                id: pin.id.clone(),
-                label: pin.label.clone(),
-                path: pin.path.clone(),
-                workspace_id: workspace.id.clone(),
-            })
-            .collect()
-    };
-    let exposed = workspace
-        .tasks
-        .iter()
-        .filter(|task| task.expose_in_search || task.pinned)
-        .map(|task| WorkspaceActivationTask {
-            id: task.id.clone(),
-            name: task.name.clone(),
-            command: task.command.clone(),
-            args: task.args.clone(),
-            cwd: task.cwd.clone(),
-            pinned: task.pinned,
-            will_execute_on_activation: false,
-        })
-        .collect();
-
-    WorkspaceActivationPlan {
-        workspace: workspace.clone(),
-        layout: WorkspaceLayoutPlan {
-            active_workspace_id: workspace.id.clone(),
-            root_path: workspace.root_path.clone(),
-            aliases: workspace.aliases.clone(),
-            window_app_restoration_status: RESERVED_RESTORATION_STATUS.to_string(),
-        },
-        search: WorkspaceSearchPlan {
-            bias_roots: vec![workspace.root_path.clone()],
-            aliases: workspace.aliases.clone(),
-            result_boost: ACTIVATION_SEARCH_BOOST,
-        },
-        pins: WorkspacePinsPlan { top_bar },
-        tasks: WorkspaceTasksPlan { exposed },
-        startup: WorkspaceStartupPlan {
-            mode: workspace.startup.mode.clone(),
-            will_execute: false,
-            reason: "workspace activation only returns a startup plan; command execution is reserved for a later task-runner phase".to_string(),
-            task_ids: workspace.startup.task_ids.clone(),
-            commands: workspace.startup.commands.clone(),
-            env: workspace.startup.env.clone(),
-        },
-        restoration: WorkspaceRestorationPlan {
-            status: RESERVED_RESTORATION_STATUS.to_string(),
-        },
-    }
 }
 
 fn reserved_restoration_status() -> String {
@@ -773,30 +535,5 @@ mod tests {
 
         assert!(error.contains("workspace startup command args"));
         assert!(error.contains("secret-like key"));
-    }
-
-    #[test]
-    fn activation_plan_never_executes_startup_or_restores_windows() {
-        let workspace = sample_workspace();
-
-        let plan = build_activation_plan(&workspace);
-
-        assert_eq!(plan.layout.active_workspace_id, "jasonshell");
-        assert_eq!(plan.pins.top_bar[0].path, "C:\\dev\\jasonshell\\src");
-        assert_eq!(plan.tasks.exposed[0].id, "validate");
-        assert!(!plan.tasks.exposed[0].will_execute_on_activation);
-        assert!(!plan.startup.will_execute);
-        assert_eq!(plan.restoration.status, RESERVED_RESTORATION_STATUS);
-    }
-
-    #[test]
-    fn activation_plan_uses_root_pin_when_workspace_has_no_pins() {
-        let mut workspace = sample_workspace();
-        workspace.pins.clear();
-
-        let plan = build_activation_plan(&workspace);
-
-        assert_eq!(plan.pins.top_bar[0].label, "JasonShell");
-        assert_eq!(plan.pins.top_bar[0].path, "C:\\dev\\jasonshell");
     }
 }

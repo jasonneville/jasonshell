@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { IPC_COMMANDS } from '../ipc/commands';
+import { invoke } from '../ipc/invoke.js';
+import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export interface ShowSettingsPanelRequest {
   anchorLeft: number;

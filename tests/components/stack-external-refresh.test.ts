@@ -37,7 +37,7 @@ it('external change updates production-mounted rows, summary and badges without 
 it('idle and ordinary same-repo navigation never scan Git without a change event', async () => {
   await open(); const before = scans(); const metadata = calls('get_stack_git_metadata').length;
   await settle(); expect(scans()).toBe(before);
-  await navigate(child); await fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true })); await settle();
+  await navigate(child); await fireEvent.click(screen.getByRole('button', { name: 'Back', })); await settle();
   expect(scans()).toBe(before); expect(calls('get_stack_git_metadata')).toHaveLength(metadata);
   expect(calls('start_stack_folder_watch')).toHaveLength(1); expect(calls('stop_stack_folder_watch')).toHaveLength(0);
 });
@@ -120,7 +120,7 @@ it('watch failure shows manual Refresh fallback while preserving the last good s
   render(StackPopupSurface); await screen.findByText('draft.txt');
   await screen.findByText(/fixture watcher unavailable/);
   expect(document.querySelector('.stack-git-branch')?.textContent).toBe('main');
-  mutate(2); await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true })); await screen.findByText('external-2.txt');
+  mutate(2); await fireEvent.click(screen.getByRole('button', { name: 'Refresh', })); await screen.findByText('external-2.txt');
 });
 
 it('failed external summary retains known Git snapshot, reports failure and does not silently retry', async () => {
@@ -129,7 +129,7 @@ it('failed external summary retains known Git snapshot, reports failure and does
   mutate(1); await notify(); await screen.findByText('external-1.txt'); await screen.findByText(/external summary unavailable/);
   expect(document.querySelector('.stack-git-branch')).toBe(branch); await settle(); expect(scans()).toBe(before + 1);
   overrides.set('get_stack_git_summary', ({ path }) => summary(String(path)));
-  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh', }));
   await waitFor(() => expect(document.querySelector('.stack-git-count.git-status-modified')?.textContent).toContain('1'));
 });
 
@@ -138,7 +138,7 @@ it('current asynchronous native watch error preserves the snapshot and exposes m
   await emit('stack-popup:folder-watch-error', { watchId: 'watch-1', message: 'Live folder updates unavailable. Use Refresh.' });
   await screen.findByText(/Live folder updates unavailable/); expect(document.querySelector('.stack-git-branch')).toBe(branch);
   await notify('watch-1'); await settle(); expect(scans()).toBe(before);
-  mutate(2); await fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true })); await screen.findByText('external-2.txt');
+  mutate(2); await fireEvent.click(screen.getByRole('button', { name: 'Refresh', })); await screen.findByText('external-2.txt');
 });
 
 it('stale asynchronous watch error cannot mark a newer repository subscription unavailable', async () => {

@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
+import { serialInvoke } from './ipcLane.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export const QUICK_COMMAND_MODES = ['direct', 'commandBlock'] as const;
@@ -267,9 +268,11 @@ export async function saveQuickCommandsSettings(quickCommands: QuickCommandsSett
     ...coerceQuickCommandsSettings(quickCommands),
     orderVersion: QUICK_COMMAND_ORDER_VERSION
   } satisfies QuickCommandsSettings;
-  const saved = await invoke<QuickCommandsSettings>(IPC_COMMANDS.saveQuickCommandsSettings, {
-    quickCommands: normalized
-  });
+  const saved = await serialInvoke('settings', () =>
+    invoke<QuickCommandsSettings>(IPC_COMMANDS.saveQuickCommandsSettings, {
+      quickCommands: normalized
+    })
+  );
   return coerceQuickCommandsSettings(saved);
 }
 
@@ -289,7 +292,10 @@ export function listQuickCommandHistory(request: ListQuickCommandHistoryRequest 
 
 export function sendQuickCommandInput(request: SendQuickCommandInputRequest): Promise<void> {
   const normalized = normalizeQuickCommandInputRequest(request);
-  return invoke<void>(IPC_COMMANDS.sendQuickCommandInput, { request: normalized });
+  // One ordered stream per run: a stalled run never delays another run's input.
+  return serialInvoke(`quick-command-input:${normalized.runId}`, () =>
+    invoke<void>(IPC_COMMANDS.sendQuickCommandInput, { request: normalized })
+  );
 }
 
 export function openQuickCommandUrl(url: string): Promise<void> {

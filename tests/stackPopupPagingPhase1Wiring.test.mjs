@@ -10,8 +10,8 @@ test('stack folder first-paint path materializes metadata rows without shell ico
   assert.doesNotMatch(pagingSource, /stack_item_from_path\(/);
 });
 
-test('stack popup rows render fallback icon shape when iconDataUrl is absent', () => {
-  assert.match(stackPopupSurfaceSource, /\{#if entry\.iconDataUrl\}/);
+test('stack popup rows render fallback icon shape when iconUrl is absent', () => {
+  assert.match(stackPopupSurfaceSource, /\{#if iconSrc\(entry\.iconUrl\)\}/);
   assert.match(stackPopupSurfaceSource, /\{:else\}/);
   assert.match(stackPopupSurfaceSource, /stackFileIconForEntry\(entry\)/);
 });

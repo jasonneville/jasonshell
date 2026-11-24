@@ -10,7 +10,7 @@ const MAX_UNRESOLVED_SAMPLES: usize = 8;
 const MAX_APP_ID_CACHE: usize = 128;
 const MAX_UNRESOLVED_IDENTS: usize = 128;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ToastListenerStatus {
     #[default]
@@ -21,10 +21,11 @@ pub enum ToastListenerStatus {
     Error,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskbarRuntimeDiagnostics {
     pub toast_listener_status: ToastListenerStatus,
+    #[specta(type = specta_typescript::Number)]
     pub status_updated_at_ms: u64,
     pub snapshot: TaskbarRuntimeDiagnosticsSnapshot,
     pub package_identity_status: PackageIdentityStatus,
@@ -33,12 +34,14 @@ pub struct TaskbarRuntimeDiagnostics {
     pub last_success: Option<RedactedDiagnosticEvent>,
     pub last_failure: Option<RedactedDiagnosticEvent>,
     pub counters: TaskbarRuntimeCounters,
+    #[specta(type = specta_typescript::Number)]
     pub known_app_id_count: usize,
+    #[specta(type = specta_typescript::Number)]
     pub unresolved_app_id_count: usize,
     pub unresolved_sample: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskbarRuntimeDiagnosticsSnapshot {
     pub native_hooks: NativeHooksDiagnosticsSnapshot,
@@ -48,51 +51,58 @@ pub struct TaskbarRuntimeDiagnosticsSnapshot {
     pub explorer: ExplorerTaskbarDiagnosticsSnapshot,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeHooksDiagnosticsSnapshot {
     pub health: NativeHooksHealthSnapshot,
     pub last_signal: Option<NativeHooksSignalSnapshot>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeHooksHealthSnapshot {
     pub shell_hook: String,
     pub win_event: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeHooksSignalSnapshot {
     pub signal: String,
+    #[specta(type = specta_typescript::Number)]
     pub timestamp_ms: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotPipelineDiagnosticsSnapshot {
+    #[specta(type = specta_typescript::Number)]
     pub sequence: u64,
     pub refresh_reason: String,
+    #[specta(type = specta_typescript::Number)]
     pub refreshed_at_ms: u64,
+    #[specta(type = specta_typescript::Number)]
     pub latency_ms: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionDiagnosticsSnapshot {
+    #[specta(type = specta_typescript::Number)]
     pub tracked_count: usize,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ToastDiagnosticsSnapshot {
     pub status: ToastListenerStatus,
+    #[specta(type = specta_typescript::Number)]
     pub last_poll_at_ms: u64,
+    #[specta(type = specta_typescript::Number)]
     pub unresolved_count: usize,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageIdentityStatus {
     pub available: bool,
@@ -100,37 +110,47 @@ pub struct PackageIdentityStatus {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageIdentitySummary {
     pub available: bool,
     pub summary: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RedactedDiagnosticEvent {
     pub kind: String,
     pub message: String,
+    #[specta(type = specta_typescript::Number)]
     pub timestamp_ms: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskbarRuntimeCounters {
+    #[specta(type = specta_typescript::Number)]
     pub listener_start_attempts: u64,
+    #[specta(type = specta_typescript::Number)]
     pub listener_poll_attempts: u64,
+    #[specta(type = specta_typescript::Number)]
     pub listener_poll_successes: u64,
+    #[specta(type = specta_typescript::Number)]
     pub listener_poll_failures: u64,
+    #[specta(type = specta_typescript::Number)]
     pub denied_requests: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExplorerTaskbarDiagnosticsSnapshot {
+    #[specta(type = specta_typescript::Number)]
     pub tracked: u64,
+    #[specta(type = specta_typescript::Number)]
     pub hidden: u64,
+    #[specta(type = specta_typescript::Number)]
     pub recreation_failures: u64,
+    #[specta(type = specta_typescript::Number)]
     pub hide_failures: u64,
     pub last_error: Option<String>,
 }

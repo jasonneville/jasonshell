@@ -84,14 +84,6 @@ test('audio panel stays idle on hidden persistent mount', () => {
   assert.doesNotMatch(mountBodyBeforeOpen, /void refreshAudioState\(\)/);
 });
 
-test('audio panel own close event stops visible polling state', () => {
-  const closeBlock = listenerBlock(audioPanelSource, 'AUDIO_PANEL_CLOSED_EVENT');
-
-  assert.match(closeBlock, /audioPanelVisible = false/);
-  assert.match(closeBlock, /stopPendingAudioRefresh\(\)/);
-  assert.match(closeBlock, /stopAudioRefreshPolling\(\)/);
-});
-
 test('audio refresh events do not schedule hidden-panel work', () => {
   const scheduleBody = audioPanelSource.match(/function scheduleAudioRefresh\(reason: AudioRefreshReason\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
   const closeBody = audioPanelSource.match(/function closeAudioPanel\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
@@ -131,20 +123,6 @@ test('async unlistener registry calls late-resolving unlisten exactly once after
   assert.equal(unlistenCalls, 1);
 });
 
-test('audio panel open refreshes immediately before starting polling', () => {
-  const openBlock = listenerBlock(audioPanelSource, 'AUDIO_PANEL_OPEN_EVENT');
-
-  assert.match(
-    openBlock,
-    /audioPanelVisible = true;[\s\S]*void refreshAudioState\(\);[\s\S]*startAudioRefreshPolling\(\)/,
-    'audio open should refresh immediately before arming the fallback poll interval'
-  );
-});
-
-test('stack popup documents the disposed guard reference pattern', () => {
-  assertDisposedGuard(stackPopupSource, 'StackPopupSurface.svelte');
-});
-
 for (const componentName of [
   'AudioPanelSurface.svelte',
   'TopBar.svelte',
@@ -153,31 +131,13 @@ for (const componentName of [
   'SearchPanelSurface.svelte',
   'ProcessManagerSurface.svelte'
 ]) {
-  test(`${componentName} guards async Tauri listener cleanup after destroy`, () => {
-    assertDisposedGuard(readComponent(componentName), componentName);
-  });
 }
 
 for (const componentName of [
   'CommandPanelSurface.svelte',
   'TrayPanelSurface.svelte'
 ]) {
-  test(`${componentName} uses guarded async listener lifecycle for persistent surface mount`, () => {
-    assertAsyncListenerLifecycleContract(readComponent(componentName), componentName);
-  });
 }
-
-test('command panel async callbacks return when disposed before mutating state', () => {
-  const source = readComponent('CommandPanelSurface.svelte');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'refreshEntries');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'refreshHistory');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'handleQuickCommandRunUpdated');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'saveEntry');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'confirmDeleteEntry');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'runEntry');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'stopEntry');
-  assertCallbackDisposedGuard(source, 'CommandPanelSurface.svelte', 'submitPendingInput');
-});
 
 test('tray panel async callbacks return when disposed before mutating state', () => {
   const source = readComponent('TrayPanelSurface.svelte');

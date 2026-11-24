@@ -135,7 +135,7 @@ function startResponse(response: () => Promise<Token>) {
 }
 
 it('rejected snip start announces a useful timeout and retry guidance instead of silently doing nothing', async () => {
-  startResponse(() => Promise.reject('readiness-timeout'));
+  startResponse(() => Promise.reject({ code: 'timeout', message: 'readiness-timeout' }));
   const { view, button, root } = await bar();
   await fireEvent.click(button);
   await waitFor(() => expect(calls('start_snip')).toHaveLength(1));

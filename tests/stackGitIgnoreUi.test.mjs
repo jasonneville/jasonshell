@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readRepoFile } from './support/repoSource.mjs';
-import ts from 'typescript';
+import { readGitPanelSources } from './support/gitPanelSource.mjs';
 
-const panel = readRepoFile('src/components/StackGitPanel.svelte');
+const panel = readGitPanelSources();
 const popup = readRepoFile('src/components/StackPopupSurface.svelte');
 const dialog = readRepoFile('src/components/StackConfirmDialog.svelte');
 
-async function importPanelHelpers() {
-  const source = panel.match(/<script context="module" lang="ts">([\s\S]*?)<\/script>/)?.[1] ?? '';
-  const javascript = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
-  }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+// The ignore helpers live in the compiled lib module (they used to be a component module script).
+function importPanelHelpers() {
+  return import('../dist-tests/lib/stackGitPanelState.js');
 }
 
 test('gitignore hierarchy normalizes separators, excludes repo root, and defaults exact file', async () => {
@@ -28,11 +25,13 @@ test('gitignore hierarchy normalizes separators, excludes repo root, and default
 });
 
 test('untracked Changes rows expose isolated right-click ignore flow and authoritative refresh', () => {
-  assert.match(panel, /on:contextmenu\|preventDefault\|stopPropagation=.*openGitIgnoreMenu/);
+  // The flow itself is behaviour: tests/components/git-panel-changes.test.ts ("git panel: ignore flow").
+  assert.match(panel, /oncontextmenu=\{staged \? undefined : \(event\) => contextMenu\(event, entry\)\}/);
+  assert.match(panel, /event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*status\.openIgnoreMenu\(event, entry\)/);
   assert.match(panel, />Add to \.gitignore</);
-  assert.match(panel, /selectedGitIgnorePath = choices\[choices\.length - 1\]\.absolutePath/);
-  assert.match(panel, /\.stackGitIgnorePath\(folderPath, selectedGitIgnorePath\)/);
-  assert.match(panel, /await refreshAfterMutation\(\)/);
+  assert.match(panel, /this\.selectedIgnorePath = choices\[choices\.length - 1\]\.absolutePath/);
+  assert.match(panel, /\.stackGitIgnorePath\(core\.folderPath, this\.selectedIgnorePath\)/);
+  assert.match(panel, /await this\.refreshAfterMutation\(\)/);
   assert.match(panel, /window\.innerWidth[\s\S]*window\.innerHeight/);
 });
 
@@ -51,7 +50,6 @@ test('shared Stack confirmation dialog owns modal a11y and both Stack surfaces u
 });
 
 test('shared confirmation focus trap discovers visible enabled descendants in DOM order', () => {
-  assert.match(dialog, /dialog\.querySelectorAll<HTMLElement>\(/);
   assert.match(dialog, /input:not\(\[type="hidden"\]\)/);
   assert.match(dialog, /control\.disabled/);
   assert.match(dialog, /element\.matches\(':disabled'\)/);

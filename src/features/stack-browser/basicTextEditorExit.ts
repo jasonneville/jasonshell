@@ -2,6 +2,8 @@ export type BasicTextEditorExitAction = () => void | Promise<void>;
 
 export type PendingBasicTextEditorExit = Readonly<{
   action: BasicTextEditorExitAction;
+  /** Runs when the action will never execute (the discard prompt was cancelled), so the requester can release what it reserved. */
+  onCancel?: () => void;
 }>;
 
 export type BasicTextEditorViewport = Readonly<{
@@ -24,7 +26,8 @@ export function beginBasicTextEditorExit(
   editorActive: boolean,
   editorDirty: boolean,
   action: BasicTextEditorExitAction,
-  dismissEditor: () => void
+  dismissEditor: () => void,
+  onCancel?: () => void
 ): BasicTextEditorExitRequest {
   if (!editorActive) {
     return { state, accepted: true, completion: Promise.resolve().then(action) };
@@ -33,16 +36,17 @@ export function beginBasicTextEditorExit(
     dismissEditor();
     return { state, accepted: true, completion: Promise.resolve().then(action) };
   }
-  const pending = enqueuePendingEditorExit(state, action);
+  const pending = enqueuePendingEditorExit(state, action, onCancel);
   return { ...pending, completion: null };
 }
 
 export function enqueuePendingEditorExit(
   state: PendingBasicTextEditorExit | null,
-  action: BasicTextEditorExitAction
+  action: BasicTextEditorExitAction,
+  onCancel?: () => void
 ): { state: PendingBasicTextEditorExit; accepted: boolean } {
   if (state) return { state, accepted: false };
-  return { state: { action }, accepted: true };
+  return { state: onCancel ? { action, onCancel } : { action }, accepted: true };
 }
 
 export function cancelPendingEditorExit(_state: PendingBasicTextEditorExit | null): null {

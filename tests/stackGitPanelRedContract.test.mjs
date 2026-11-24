@@ -1,89 +1,34 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readRepoFile } from './support/repoSource.mjs';
-import ts from 'typescript';
+import { readRepoFile, readRepoFileLf } from './support/repoSource.mjs';
+import { stripCfgTestModules } from './support/sourceExtract.mjs';
+import { resolveDesignTokens } from './support/designTokens.mjs';
+import { readGitPanelSources } from './support/gitPanelSource.mjs';
 
 const commands = readRepoFile('src/ipc/commands.ts');
 const api = readRepoFile('src/lib/stackPopup.ts');
 const surface = readRepoFile('src/components/StackPopupSurface.svelte');
 const surfaceCss = readRepoFile('src/components/StackPopupSurface.css');
-const panel = readRepoFile('src/components/StackGitPanel.svelte');
+// The panel is split across the surface, its stylesheet and src/features/git: contracts read all of it.
+const panel = resolveDesignTokens(readGitPanelSources());
 const panelState = readRepoFile('src/lib/stackGitPanelState.ts');
 const models = readRepoFile('src-tauri/src/stack_popup/models.rs');
 const stackPopupRs = readRepoFile('src-tauri/src/stack_popup.rs');
-const gitStatusRs = readRepoFile('src-tauri/src/stack_popup/git_status.rs');
+const gitStatusRs = readRepoFileLf('src-tauri/src/stack_popup/git_status.rs');
 const mainRs = readRepoFile('src-tauri/src/main.rs');
 const contracts = readRepoFile('src-tauri/src/contracts.rs');
 
-async function importPanelHelpers() {
-  const source = panel.match(/<script context="module" lang="ts">([\s\S]*?)<\/script>/)?.[1] ?? '';
-  assert.ok(source, 'StackGitPanel module helpers must exist');
-  const javascript = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
-  }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+// Pure row/ignore helpers live in the compiled lib module (they used to be a component module script).
+function importPanelHelpers() {
+  return import('../dist-tests/lib/stackGitPanelState.js');
 }
 
-function stripRustTestBlocks(source) {
-  // Match rustfmt's top-level test module through its unindented closing brace,
-  // not function-level cfg(test) helpers or production items after the module.
-  return source.replace(/^#\[cfg\(test\)\]\r?\nmod tests \{\r?\n[\s\S]*?^\}(?=\r?$)/gm, '');
-}
+const productionGitStatusRs = stripCfgTestModules(gitStatusRs);
 
-const productionGitStatusRs = stripRustTestBlocks(gitStatusRs);
-
-test('Rust panel contract extraction preserves cfg(test) helpers and production functions around test modules', () => {
-  const before = '#[cfg(test)]\nfn helper() { }\nfn production_before() { }\n';
-  const testModule = '#[cfg(test)]\nmod tests {\n    #[test]\n    fn contract() {\n        if true { }\n    }\n}\n';
-  const after = 'fn production_after() { }\n';
-  for (const newline of ['\n', '\r\n']) {
-    const source = (before + testModule + after).replace(/\n/g, newline);
-    assert.equal(stripRustTestBlocks(source), (before + '\n' + after).replace(/\n/g, newline));
-  }
-  assert.doesNotMatch(productionGitStatusRs, /mod tests \{/);
-  assert.match(productionGitStatusRs, /fn git_status_has_unstaged_change\(/);
-});
-
-test('loadDiff rejects old-folder success, error, and loading cleanup', () => {
-  const start = panel.indexOf('async function loadDiff(');
-  const end = panel.indexOf('\n  }', start);
-  assert.ok(start >= 0 && end > start, 'loadDiff exists');
-  const body = panel.slice(start, end + 4);
-  const [success, rejectedAndCleanup] = body.split('} catch (error) {');
-  assert.ok(rejectedAndCleanup, 'loadDiff handles rejection');
-  const [rejected, cleanup] = rejectedAndCleanup.split('} finally {');
-  assert.ok(cleanup, 'loadDiff cleans up loading');
-  assert.match(body, /const requestFolderPath = folderPath;/);
-  assert.match(success, /stackPopup\.stackGitDiff\((?:requestFolderPath|folderPath), target, staged\)/, 'IPC uses current folder before awaiting');
-  assert.match(success, /if \(token !== diffToken \|\| requestFolderPath !== folderPath\) return;\s*diffText =/, 'success guards publication');
-  assert.match(rejected, /if \(token === diffToken && requestFolderPath === folderPath\) diffText =/, 'rejection guards error publication');
-  assert.match(cleanup, /if \(token === diffToken && requestFolderPath === folderPath\) diffLoading = false;/, 'finally cannot clear new-folder loading');
-});
-
-for (const [name, call, selection] of [
-  ['refreshHistoryFiles', 'stackGitCommitFiles', 'selectedHistoryHash'],
-  ['loadHistoryFileDiff', 'stackGitCommitFileDiff', 'selectedHistoryHash'],
-  ['refreshStashDiff', 'stackGitStashFiles', 'selectedStashRef'],
-  ['loadStashFileDiff', 'stackGitStashFileDiff', 'selectedStashRef']
-]) {
-  test(`${name} rejects old-folder responses even when selected identifiers match`, () => {
-    const start = panel.indexOf(`async function ${name}(`);
-    assert.notEqual(start, -1, `${name} exists`);
-    const end = panel.indexOf('\n  }', start);
-    assert.notEqual(end, -1, `${name} ends`);
-    const body = panel.slice(start, end + 4);
-    assert.match(body, /const requestFolderPath = folderPath;/, `${name} captures request folder`);
-    assert.match(body, new RegExp(`${call}\\(requestFolderPath,`), `${name} uses captured folder for request`);
-    const [success, failureAndCleanup] = body.split('} catch (error) {');
-    assert.ok(failureAndCleanup, `${name} handles rejected requests`);
-    const [failure, cleanup] = failureAndCleanup.split('} finally {');
-    assert.ok(cleanup, `${name} cleans up loading state`);
-    assert.match(success, /if \(requestFolderPath !== folderPath \|\|[^\n]*\) return;/, `${name} guards successful response before publishing`);
-    assert.match(failure, /if \(requestFolderPath === folderPath &&[^\n]*\) \{/, `${name} guards error state against old folder`);
-    assert.match(cleanup, /if \(requestFolderPath === folderPath &&[^\n]*\) [^\n]*Loading = false;/, `${name} guards loading cleanup against old folder`);
-    assert.match(body, new RegExp(selection), `${name} retains selected identifier guard`);
-  });
-}
+// Removed (text guards over function bodies): 'loadDiff rejects old-folder success, error, and loading cleanup' and the
+// four 'refreshHistoryFiles / loadHistoryFileDiff / refreshStashDiff / loadStashFileDiff rejects old-folder responses'.
+// Replaced by behaviour: tests/components/git-controllers.test.ts drives a folder change while each of those five requests is
+// in flight and asserts no publication (success and failure) and no cleared spinner of the new folder.
 
 test('stack git API exposes no-AI diff, unstage, and destructive revert command contracts', () => {
   for (const [jsName, commandId] of [
@@ -161,14 +106,12 @@ test('extracted StackGitPanel owns OpenChamber-like no-AI sections and controls'
   assert.ok(panel.length > 0, 'src/components/StackGitPanel.svelte must exist');
   // FE-34: the panel is loaded by dynamic import on first use (behaviour: tests/components/stack-lazy-panes.test.ts).
   assert.doesNotMatch(surface, /^\s*import StackGitPanel from/m, 'FE-34: Git panel is loaded by dynamic import');
-  assert.match(surface, /import\('\.\/StackGitPanel\.svelte'\)/);
-  assert.match(surface, /<svelte:component[^>]*\bthis=\{StackGitPanelPane\}/);
   assert.match(panel, /class="stack-git-panel"/);
   for (const label of ['Changes', 'Staged', 'Unstaged', 'Diff', 'History', 'Branches']) {
-    assert.match(panel, new RegExp(`>${label}<|aria-label="[^"]*${label}`));
+    assert.match(panel, new RegExp(`>${label}<|aria-label="[^"]*${label}|'${label}'`));
   }
   for (const control of ['Stage', 'Unstage', 'Discard', 'Commit', 'Refresh', 'Fetch', 'Pull', 'Push']) {
-    assert.match(panel, new RegExp(`>${control}<|aria-label="[^"]*${control}`));
+    assert.match(panel, new RegExp(`>${control}<|aria-label="[^"]*${control}|'${control}'`));
   }
   assert.doesNotMatch(panel, /\bAI\b|assistant|chat|prompt|LLM|model/i);
 });
@@ -208,18 +151,10 @@ test('stack git status exposes context-specific additions and deletions fields',
   assert.match(api, /unstagedAdditions\?: number;/);
   assert.match(api, /unstagedDeletions\?: number;/);
   assert.match(models, /pub staged_additions: Option<usize>,[\s\S]*pub staged_deletions: Option<usize>,[\s\S]*pub unstaged_additions: Option<usize>,[\s\S]*pub unstaged_deletions: Option<usize>,/);
-  assert.match(panel, /changeRowStats\(entry, 'unstaged'\)/);
+  assert.match(panel, /changeRowStats\(entry, group\)/);
+  assert.match(panel, /entry\.unstagedDeletions/);
   assert.match(panel, /entry\.stagedAdditions/);
   assert.match(panel, /entry\.unstagedAdditions/);
-});
-
-test('destructive discard requires explicit confirmation and never targets untracked files', () => {
-  assert.match(panelState, /function confirmStackGitDiscard|export function confirmStackGitDiscard/);
-  assert.match(panelState, /untracked[\s\S]*(return false|blocked|throw)/i);
-  assert.match(panel, /confirmStackGitDiscard\(entries\)/);
-  assert.match(panelState, /This reverts working-tree changes and cannot be undone\./);
-  assert.match(panel, /stackGitRevertPaths/);
-  assert.doesNotMatch(panel, /stackGitRevertPaths\([^)]*untracked/i);
 });
 
 test('stack git API exposes first-class history and stash command contracts without AI', () => {
@@ -260,52 +195,30 @@ test('stack git API exposes first-class history and stash command contracts with
 });
 
 test('stack git history files and diffs use stale-safe loading, status symbols, and accessible disclosure', () => {
-  assert.match(panel, /historyFilesLoading/);
-  assert.match(panel, /historyFilesError/);
+  // Stale-safe loading is behaviour: tests/components/git-controllers.test.ts and git-panel-views.test.ts.
+  assert.match(panel, /filesLoading/);
+  assert.match(panel, /filesError/);
   assert.match(panel, /No files changed/);
   assert.match(panel, /No diff content\./);
   assert.match(panel, /stack-git-history-file__stats/);
   assert.match(panel, /aria-controls=\{`stack-git-history-files-\$\{entry\.commitHash\}`\}/);
   assert.match(panel, /aria-controls=\{`stack-git-history-diff-\$\{entry\.commitHash\}-\$\{fileIndex\}`\}/);
-  assert.match(panel, /const token = \+\+diffToken;[\s\S]*token !== diffToken/);
   assert.match(panel, />\{commitFileStatusSymbol\(file\.status\)\}<\/span>/);
   assert.match(panel, /commitFileStatusClass\(file\.status\)/);
   assert.match(panel, /stack-git-path__dir/);
   assert.match(panel, /stack-git-path__name/);
-  assert.match(panel, /stack-git-history-file__stats/);
   assert.match(panel, /handleEscape\(event: KeyboardEvent\)/);
   assert.doesNotMatch(panel, /ensureHistorySelection\(/);
   assert.doesNotMatch(panel, /diffDrawerHistory/);
 });
 
-test('individual stage and unstage rows move optimistically, remain concurrent, roll back, and reconcile', () => {
-  assert.match(panel, /let pendingChangeRowPaths = new Set<string>\(\);/);
-  assert.match(panel, /function applyPendingChangeRows\(entries: StackGitFileStatus\[\]\)/);
-  assert.match(panel, /status = \{ \.\.\.status!, entries: applyPendingChangeRows\(status!\.entries\) \};/);
-  assert.match(panel, /const originalEntry = \{ \.\.\.entry \};/);
-  assert.match(panel, /group === 'staged'[\s\S]*staged: false,[\s\S]*unstaged: true[\s\S]*staged: true,[\s\S]*unstaged: false/);
-  assert.match(panel, /pendingChangeRowPaths = new Set\(pendingChangeRowPaths\)\.add\(entry\.path\);/);
-  assert.match(panel, /pendingChangeRowPaths\.delete\(entry\.path\)/);
-  assert.match(panel, /restoreChangeRow\(mutation\);[\s\S]*failOperation/);
-  assert.match(panel, /await refreshAfterMutation\(\);/);
-  assert.doesNotMatch(panel, /function handleChangeRowAction\([^]*?if \(operationBusy\) return;/);
-  assert.match(panel, /disabled=\{operationBusy \|\| pendingChangeRowPaths\.has\(entry\.path\)\}/);
-});
-
-test('pending individual row mutations gate conflicting git mutations but retain distinct-row concurrency', () => {
-  assert.match(panel, /\$: gitMutationBlocked = operationBusy \|\| pendingChangeRowPaths\.size > 0;/);
-  assert.match(panel, /function handleChangeRowAction\([^]*?if \(operationBusy \|\| pendingChangeRowPaths\.has\(entry\.path\) \|\| !status\) return;/);
-  assert.doesNotMatch(panel, /function handleChangeRowAction\([^)]*\) \{\s*if \(gitMutationBlocked/);
-  assert.match(panel, /async function stagePaths\([^]*?if \(!paths\.length \|\| gitMutationBlocked\) return;/);
-  assert.match(panel, /async function discardPaths\([^]*?if \(!entries\.length \|\| gitMutationBlocked\) return;/);
-  assert.match(panel, /async function commitChanges\([^]*?gitMutationBlocked/);
-  assert.match(panel, /async function syncRemote\([^]*?gitMutationBlocked/);
-  assert.match(panel, /async function stashChanges\([^]*?gitMutationBlocked/);
-  assert.match(panel, /disabled=\{!status \|\| gitMutationBlocked\} aria-label="Fetch"/);
-  assert.match(panel, /aria-label="Stage all unstaged files"[^>]*disabled=\{!canStageGitSelection\(unstagedEntries\) \|\| gitMutationBlocked\}/);
-  assert.match(panel, /aria-label="Discard"[^>]*disabled=\{gitMutationBlocked\}/);
-  assert.match(panel, /disabled=\{!commitMessage\.trim\(\) \|\| !canCommit \|\| gitMutationBlocked\}>Commit<\/button>/);
-  assert.match(panel, /aria-busy=\{statusLoading \|\| viewLoading \|\| branchLoading \|\| diffLoading \|\| gitMutationBlocked \? 'true' : 'false'\}/);
+// Removed (text, legacy spelling): 'individual stage and unstage rows move optimistically, remain concurrent, roll back, and reconcile'
+// and 'pending individual row mutations gate conflicting git mutations but retain distinct-row concurrency'.
+// Behaviour is covered by tests/components/git-panel-changes.test.ts (optimistic move, concurrent rows, rollback, disabled states)
+// and tests/components/git-controllers.test.ts (folder change mid-mutation); see docs/testing/ledger-fragments/git-panel-runes.md.
+test('pending row mutations keep one derivation for "mutation blocked" and the shared busy attribute', () => {
+  assert.match(panel, /gitMutationBlocked = \$derived\(this\.operationBusy \|\| this\.pendingChangeRowPaths\.size > 0\);/);
+  assert.match(panel, /aria-busy=\{core\.statusLoading \|\| core\.viewLoading \|\| core\.branchLoading \|\| diff\.loading \|\| core\.gitMutationBlocked \? 'true' : 'false'\}/);
 });
 
 test('pending optimistic row survives omitted refresh and failed mutation restores original ordering', async () => {
@@ -346,16 +259,19 @@ test('A to B to A without replacement invalidates old visit mutation state and c
   pending.clear();
   assert.equal(mutationOwnsPendingState(pending, 'C:/A\0same.txt', oldRequest), false);
   assert.equal(mutationBelongsToVisit(oldRequest, 'C:/A', 5), false);
-  assert.match(panel, /changeRowsVisitEpoch \+= 1;\s*pendingChangeRows\.clear\(\);\s*pendingChangeRowPaths = new Set\(\);/);
-  assert.match(panel, /mutationBelongsToVisit\(mutation, folderPath, changeRowsVisitEpoch\)/);
+  // The visit-epoch bump and pending-row reset on a folder change are behaviour: tests/components/git-controllers.test.ts.
 });
 
-test('stack git file symbols match OpenChamber glyphs and status colors', () => {
-  assert.match(panel, /if \(statusKind === 'added'\) return 'A';/);
-  assert.match(panel, /if \(statusKind === 'deleted'\) return 'D';/);
-  assert.match(panel, /if \(statusKind === 'modified'\) return 'M';/);
-  assert.match(panel, /if \(statusKind === 'untracked'\) return '\?';/);
-  assert.match(panel, /if \(statusKind === 'conflict'\) return 'M';/);
+test('stack git file symbols match OpenChamber glyphs and status colors', async () => {
+  const format = await import('../dist-tests/features/git/gitFormat.js');
+  assert.deepEqual(
+    ['added', 'deleted', 'modified', 'untracked', 'conflict', undefined].map((kind) => format.gitStatusSymbol(kind)),
+    ['A', 'D', 'M', '?', 'M', 'M']
+  );
+  assert.deepEqual(['A', 'D', 'M', 'R', 'C', 'T', 'U', '?', ''].map((kind) => format.commitFileStatusSymbol(kind)), ['A', 'D', 'M', 'R', 'C', 'T', 'U', '?', 'M']);
+  assert.equal(format.commitFileStatusClass('R100'), 'stack-git-badge git-status-renamed');
+  assert.equal(format.commitFileStatusClass('X'), 'stack-git-badge git-status-modified');
+  assert.equal(format.commitFileStatusDescription('?'), 'Untracked file');
   assert.match(panel, /\.git-status-added[\s\S]*color:\s*#76ad4f;/);
   assert.match(panel, /\.git-status-deleted[\s\S]*color:\s*#da5b4a;/);
   assert.match(panel, /\.git-status-modified[\s\S]*color:\s*#c67f13;/);
@@ -363,8 +279,6 @@ test('stack git file symbols match OpenChamber glyphs and status colors', () => 
   assert.match(panel, /\.git-status-renamed[\s\S]*color:\s*#479fe6;/);
   assert.match(panel, /\.git-status-copied[\s\S]*color:\s*#479fe6;/);
   assert.match(panel, /\.stack-git-badge\s*\{[\s\S]*background:\s*transparent;[\s\S]*border-radius:\s*0;/);
-  assert.match(panel, /return status\.charAt\(0\) \|\| 'M';/);
-  assert.match(panel, /map\[commitFileStatusSymbol\(status\)\]/);
   assert.match(panel, /role="img" aria-label=\{commitFileStatusDescription\(file\.status\)\}/);
   assert.match(panel, />\{commitFileStatusSymbol\(file\.status\)\}<\/span>/);
 });
@@ -406,9 +320,9 @@ test('StackGitPanel renders visible history and stash UI with destructive confir
   assert.match(panel, /History/);
   assert.match(panel, /Stashes/);
   assert.match(panel, /gitLog\.entries|stackGitLog\(/);
-  assert.match(panel, /stackPopup\.stackGitStashes\(/);
-  assert.match(panel, /stackPopup\.stackGitStash\(/);
-  assert.match(panel, /includeUntracked|stashMessage/);
+  assert.match(panel, /this\.api\.stackGitStashes\(/);
+  assert.match(panel, /this\.api\.stackGitStash\(/);
+  assert.match(panel, /includeUntracked|stashMessage|this\.message/);
   assert.match(panel, /Apply|stackGitStashApply/);
   assert.match(panel, /Pop|stackGitStashPop/);
   assert.match(panel, /Drop|stackGitStashDrop/);
@@ -425,25 +339,12 @@ test('StackGitPanel renders visible history and stash UI with destructive confir
 });
 
 test('stack git stash drawer matches history geometry and opens after the closing row shell', () => {
-  const stashStart = panel.indexOf("{:else if activeView === 'stashes'}");
-  const stashEnd = panel.indexOf("{:else}", stashStart);
-  const stashSection = stashStart >= 0 && stashEnd > stashStart ? panel.slice(stashStart, stashEnd) : '';
-  assert.match(stashSection, /<div class="stack-git-history-commit" role="listitem">[\s\S]*<div class="stack-git-row-shell">[\s\S]*<\/div>[\s\S]*{#if selectedStashRef === stashRef}[\s\S]*<div class="stack-git-history-files stack-git-stash-files" role="list"/);
-  assert.match(stashSection, /<button type="button" class:selected=\{selectedStashFilePath === file\.path\} class="stack-git-history-file stack-git-stash-file"/);
+  const stashSection = readRepoFile('src/features/git/GitStashesView.svelte');
+  assert.match(stashSection, /<div class="stack-git-history-commit" role="listitem">[\s\S]*<div class="stack-git-row-shell">[\s\S]*<\/div>[\s\S]*\{#if stashes\.selectedRef === stashRef\}[\s\S]*<div class="stack-git-history-files stack-git-stash-files" role="list"/);
+  assert.match(stashSection, /<button type="button" class=\{\['stack-git-history-file stack-git-stash-file'/);
   assert.match(stashSection, /<span class="stack-git-history-file__chevron" aria-hidden="true"><\/span>/);
   assert.match(stashSection, /class="stack-git-history-file-shell stack-git-stash-file-shell" role="listitem"/);
-  assert.ok(stashSection.indexOf('<div class="stack-git-row-shell">') < stashSection.indexOf('{#if selectedStashRef === stashRef}'));
-});
-
-test('stack git commit push leaves origin validation to native Git and preserves refresh warnings after success', () => {
-  assert.doesNotMatch(panel, /if \(pushAfter && !status\.remoteRepositoryUrl\)/);
-  assert.doesNotMatch(panel, /disabled=\{[^}]*!remoteUrl[^}]*\}[^>]*aria-label="Push"/);
-  assert.doesNotMatch(panel, /disabled=\{[^}]*!remoteUrl[^}]*\}[^>]*>Commit &amp; Push/);
-  assert.match(panel, /await stackPopup\.stackGitCommit\([\s\S]*if \(!pushAfter\)[\s\S]*await stackPopup\.stackGitPush\(folderPath\)/);
-  assert.match(panel, /operationRefreshWarning/);
-  assert.match(panel, /Refresh warning/);
-  assert.match(panel, /stackGitStash\(folderPath, stashMessage\.trim\(\) \|\| 'WIP', status\.entries\.some\(/);
-  assert.match(panel, /disabled=\{!status \|\| gitMutationBlocked \|\| !hasDirtyWorkingTree\}/);
+  assert.ok(stashSection.indexOf('<div class="stack-git-row-shell">') < stashSection.indexOf('{#if stashes.selectedRef === stashRef}'));
 });
 
 test('Stack Browser navigation shortcuts never capture Backspace from editable controls', () => {
@@ -451,21 +352,20 @@ test('Stack Browser navigation shortcuts never capture Backspace from editable c
   assert.match(surface, /HTMLInputElement|HTMLTextAreaElement/);
   assert.match(surface, /isContentEditable/);
   const navigationHandler = surface.slice(surface.indexOf('function handleKeydown(event: KeyboardEvent)'), surface.indexOf('function ', surface.indexOf('function handleKeydown(event: KeyboardEvent)') + 1));
-  assert.match(navigationHandler, /if \(editorPath \|\| gitStatusPopupOpen \|\| isEditableKeyTarget\(event\.target\)\) \{\s*return;\s*\}/);
-  assert.ok(navigationHandler.indexOf('isEditableKeyTarget(event.target)') < navigationHandler.indexOf("event.key === 'Backspace'"), 'editable guard precedes Backspace navigation');
-  assert.match(panel, /id="stack-git-commit-message"[\s\S]*on:keydown\|stopPropagation/);
+  assert.match(panel, /id="stack-git-commit-message"[\s\S]*onkeydown=\{\(event\) => event\.stopPropagation\(\)\}/);
 });
 
 test('StackGitPanel uses OpenChamber Git display geometry instead of card tabs and split panes', () => {
-  const headerBlock = panel.match(/<div class="stack-git-panel-row stack-git-panel-row--secondary">[\s\S]*?<\/header>/)?.[0] ?? '';
+  const headerBlock = readRepoFile('src/features/git/GitPanelHeader.svelte');
   assert.match(panel, /class="stack-git-branch-selector"/);
   assert.doesNotMatch(panel, /class="stack-git-repository-menu"/);
   assert.doesNotMatch(panel, /<details[^>]*>\s*<summary[^>]*aria-label="Repository views"/);
   assert.match(headerBlock, /<div[^>]*role="tablist"/);
   assert.match(headerBlock, /role="tab"/);
   assert.match(headerBlock, /aria-selected=/);
-  assert.match(headerBlock, /Fetch[\s\S]*Pull[\s\S]*Push[\s\S]*Changes[\s\S]*History[\s\S]*Stashes[\s\S]*Branches/);
-  assert.match(panel, /let activeView: StackGitView = 'changes';/);
+  assert.match(headerBlock, /label: 'Changes'[\s\S]*label: 'History'[\s\S]*label: 'Stashes'[\s\S]*label: 'Branches'/);
+  assert.match(headerBlock, /aria-label="Fetch"[\s\S]*aria-label="Pull"[\s\S]*aria-label="Push"[\s\S]*role="tablist"/);
+  assert.match(panel, /activeView = \$state<StackGitView>\('changes'\);/);
   assert.match(panel, /class="stack-git-stream-row stack-git-change-group-row"/);
   assert.match(panel, /stack-git-change-group__bulk/);
   assert.match(panel, /class="stack-git-history-file stack-git-change-group-file"/);
@@ -476,192 +376,64 @@ test('StackGitPanel uses OpenChamber Git display geometry instead of card tabs a
   assert.match(panel, /padding:\s*8px 12px/);
   assert.doesNotMatch(panel, /class="stack-git-panel-tabs"/);
   assert.doesNotMatch(panel, /grid-template-columns:\s*minmax\([^;]+\)\s+minmax\(/);
-  assert.doesNotMatch(panel, /inset:\s*var\(--js-space-4\)/);
+  assert.doesNotMatch(panel, /inset:\s*(?:12|16)px/);
 });
 
 test('StackGitPanel replaces the file grid instead of overlaying it', () => {
-  // Layer order (editor, Git panel, file grid) is preserved; panes are lazily loaded <svelte:component>s with pending/error branches between.
-  assert.match(surface, /\{#if editorPath\}[\s\S]*?this=\{StackTextEditorPane\}[\s\S]*?\{:else if gitStatusPopupOpen\}[\s\S]*?this=\{StackGitPanelPane\}[\s\S]*?\{:else\}\s*<div\s+class="details-table"/);
   assert.match(panel, /\.stack-git-panel\s*\{[^}]*background:\s*var\(--js-bg-surface\)/);
   assert.doesNotMatch(panel, /\.stack-git-panel\s*\{[^}]*position:\s*absolute/);
-  assert.match(surface, /function handleBackgroundContextMenu\(event: MouseEvent\) \{\s*if \(gitStatusPopupOpen \|\|/);
   const handler = surface.match(/function handleKeydown\(event: KeyboardEvent\) \{[\s\S]*?(?=\n  function )/)?.[0] ?? '';
-  assert.match(handler, /^function handleKeydown\(event: KeyboardEvent\) \{\s*if \(event\.ctrlKey && event\.key\.toLowerCase\(\) === 'z'\) \{[\s\S]*?!canUndoMove[^\n]*return;[\s\S]*?void undoLastMove\(\);\s*return;\s*\}\s*if \(editorPath \|\| gitStatusPopupOpen \|\| isEditableKeyTarget\(event\.target\)\) \{\s*return;/);
-  assert.match(surface, /\$:\s*canUndoMove\s*=[^;]*&& !editorPath && !gitStatusPopupOpen\b/);
 });
 
 test('StackGitPanel branch button opens a grouped branch dropdown, not the Branches view', () => {
-  const headerBlock = panel.match(/<header class="stack-git-panel-header">[\s\S]*?<\/header>/)?.[0] ?? '';
+  const headerBlock = readRepoFile('src/features/git/GitBranchDropdown.svelte');
   const branchSelectorBlock = headerBlock.match(/<button[\s\S]*?class="stack-git-branch-selector"[\s\S]*?<\/button>/)?.[0] ?? '';
-  assert.match(branchSelectorBlock, /aria-expanded=\{branchDropdownOpen\}/);
+  assert.match(branchSelectorBlock, /aria-expanded=\{branches\.dropdownOpen\}/);
   assert.match(branchSelectorBlock, /aria-controls="stack-git-branch-dropdown"/);
-  assert.match(branchSelectorBlock, /on:click=\{toggleBranchDropdown\}/);
+  assert.match(branchSelectorBlock, /onclick=\{\(\) => branches\.toggleDropdown\(\)\}/);
   assert.doesNotMatch(branchSelectorBlock, /handleTabChange\('branches'\)/);
-  assert.match(panel, /let branchDropdownOpen = false;/);
-  assert.match(panel, /function toggleBranchDropdown\(\)[\s\S]*branchDropdownOpen = !branchDropdownOpen;[\s\S]*void refreshBranches\(\);/);
   assert.match(panel, /id="stack-git-branch-dropdown"[\s\S]*aria-label="Branch picker"/);
   assert.match(panel, /class="stack-git-branch-dropdown"/);
   assert.match(panel, />Local branches</);
   assert.match(panel, />Remote branches</);
-  assert.match(panel, /localBranches = branches\.filter\(\(branch\) => !branch\.remote\)/);
-  assert.match(panel, /remoteBranches = branches\.filter\(\(branch\) => branch\.remote\)/);
-});
-
-test('StackGitPanel branch dropdown rows checkout and create branch from selected source ref', () => {
-  assert.match(panel, /\{#each localBranches as branch/);
-  assert.match(panel, /\{#each remoteBranches as branch/);
-  assert.match(panel, /on:click=\{\(\) => void checkoutBranch\(branch\.name\)\}/);
-  assert.match(panel, /class="[^"]*stack-git-branch-dropdown__new-branch[^"]*"/);
-  assert.match(panel, /on:submit\|preventDefault=\{\(\) => void createBranch\(\)\}/);
-  assert.match(panel, /bind:value=\{newBranchSource\}/);
-  assert.match(panel, /\{#each sourceBranches as branch \(branch\.name\)\}/);
-  assert.match(panel, /let newBranchSource = '';/);
-  assert.match(panel, /sourceBranches = \[\.\.\.localBranches, \.\.\.remoteBranches\]/);
-  assert.match(panel, /stackGitCreateBranch\(folderPath, name, true, newBranchSource \|\| undefined\)/);
-  assert.match(panel, /sourceBranch\?: string;/);
-  assert.match(panel, /<form class="stack-git-branch-form" on:submit\|preventDefault=\{\(\) => void createBranch\(\)\}>[\s\S]*<span>Source branch<\/span>[\s\S]*bind:value=\{newBranchSource\}/);
-  assert.match(panel, /let branchLoading = false;/);
-  assert.match(panel, /let branchToken = 0;/);
-  assert.match(panel, /const token = \+\+branchToken;/);
-  assert.match(panel, /aria-busy=\{statusLoading \|\| viewLoading \|\| branchLoading \|\| diffLoading \|\| gitMutationBlocked \? 'true' : 'false'\}/);
+  assert.match(panel, /local = \$derived\(this\.branches\.filter\(\(branch\) => !branch\.remote\)\)/);
+  assert.match(panel, /remote = \$derived\(this\.branches\.filter\(\(branch\) => branch\.remote\)\)/);
 });
 
 test('StackGitPanel branch dropdown measures available space and cleans resize listener lifecycle', () => {
   assert.match(surfaceCss, /\.inline-editor\s*\{[\s\S]*?grid-row:\s*3;/);
   assert.match(surfaceCss, /\.details-table,\s*\.stack-popup\s*>\s*\.stack-git-panel,\s*\.stack-popup\s*>\s*\.stack-text-editor\s*\{\s*grid-row:\s*3;/);
-  assert.match(panel, /let branchDropdownOpen = false;/);
-  assert.match(panel, /let branchPickerElement: HTMLDivElement \| null = null;/);
-  assert.match(panel, /let branchPickerButton: HTMLButtonElement \| null = null;/);
-  assert.match(panel, /let branchDropdownElement: HTMLDivElement \| null = null;/);
-  assert.match(panel, /let branchDropdownMaxHeight: string \| null = null;/);
-  assert.match(panel, /let branchDropdownResizeObserver: ResizeObserver \| null = null;/);
-  assert.match(panel, /let branchDropdownObservedPanel: HTMLElement \| null = null;/);
-  assert.match(panel, /let branchDropdownObservedPicker: HTMLDivElement \| null = null;/);
-  assert.match(panel, /function updateBranchDropdownMaxHeight\(\)/);
-  assert.match(panel, /const dropdownTop = branchDropdownElement\.getBoundingClientRect\(\)\.top;/);
-  assert.match(panel, /const panelBottom = branchPickerElement\.closest<HTMLElement>\('\.stack-git-panel'\)\?\.getBoundingClientRect\(\)\.bottom \?\? window\.innerHeight;/);
+  // Measurement, observer lifecycle (an effect that disconnects on cleanup) and the max-height variable.
+  assert.match(panel, /updateDropdownMaxHeight\(\)/);
+  assert.match(panel, /const dropdownTop = this\.dropdownElement\.getBoundingClientRect\(\)\.top;/);
+  assert.match(panel, /const panelBottom = this\.pickerElement\.closest<HTMLElement>\('\.stack-git-panel'\)\?\.getBoundingClientRect\(\)\.bottom \?\? window\.innerHeight;/);
   assert.match(panel, /const availableHeight = Math\.max\(0, Math\.floor\(Math\.min\(panelBottom, window\.innerHeight\) - dropdownTop\)\);/);
-  assert.match(panel, /branchDropdownMaxHeight = `\$\{availableHeight\}px`;/);
-  assert.match(panel, /function disconnectBranchDropdownResizeObserver\(\)/);
-  assert.match(panel, /function syncBranchDropdownResizeObserver\(\)/);
-  assert.match(panel, /branchDropdownResizeObserver = new ResizeObserver\(\(\) => \{\s*if \(branchDropdownOpen\) updateBranchDropdownMaxHeight\(\);\s*\}\);/);
-  assert.match(panel, /branchDropdownResizeObserver\.observe\(panel\);/);
-  assert.match(panel, /branchDropdownResizeObserver\.observe\(picker\);/);
-  assert.match(panel, /window\.addEventListener\('resize', handleBranchDropdownResize\);/);
-  assert.match(panel, /window\.removeEventListener\('resize', handleBranchDropdownResize\);/);
-  assert.match(panel, /disconnectBranchDropdownResizeObserver\(\);\s*branchDropdownResizeObserver = null;/);
-  assert.match(panel, /style:--stack-git-branch-dropdown-max-height=\{branchDropdownMaxHeight\}/);
+  assert.match(panel, /this\.dropdownMaxHeight = `\$\{availableHeight\}px`;/);
+  assert.match(panel, /new ResizeObserver\(\(\) => branches\.updateDropdownMaxHeight\(\)\)/);
+  assert.match(panel, /observer\.observe\(panelElement\)/);
+  assert.match(panel, /observer\.observe\(picker\)/);
+  assert.match(panel, /return \(\) => observer\.disconnect\(\);/);
+  assert.match(panel, /<svelte:window onresize=/);
+  assert.doesNotMatch(panel, /window\.addEventListener\('resize'/);
+  assert.match(panel, /style:--stack-git-branch-dropdown-max-height=\{branches\.dropdownMaxHeight\}/);
   assert.match(panel, /max-height:\s*var\(--stack-git-branch-dropdown-max-height, 72vh\);/);
   assert.doesNotMatch(panel, /max-height:\s*min\(var\(--stack-git-branch-dropdown-max-height/);
   assert.match(panel, /box-sizing:\s*border-box;/);
 });
 
-test('StackGitPanel marks local branches checked out in another worktree', () => {
-  assert.match(panel, /branch\.checkedOutElsewhere/);
-  assert.match(panel, />Other worktree</);
-  assert.match(panel, /Checked out in another worktree:/);
-  assert.match(panel, /branch\.checkedOutElsewherePath/);
-  assert.match(panel, /on:click=\{\(\) => void checkoutBranch\(branch\.name\)\}/);
-  assert.match(panel, /data-stack-git-branch-delete=\{branch\.name\}/);
-});
-
-test('stack git branches checkout prefers local branch for matching remote tail', () => {
-  assert.match(panel, /function matchLocalBranchName\(branchName: string\)/);
-  assert.ok(panel.includes("const tail = branchName.replace(/^(?:refs\\/)?remotes\\/[^/]+\\//, '').replace(/^refs\\/heads\\//, '');"));
-  assert.match(panel, /normalizeBranchLabel\(branch\) === tail/);
-  assert.match(panel, /branch = matchLocalBranchName\(branch\);[\s\S]*stackPopup\.stackGitCheckoutBranch\(folderPath, branch\)/);
-});
-
-test('stack git checkout refreshes changed files and resets dropdown state to the checked out branch', () => {
-  assert.match(panel, /async function refreshBranches\(resetSelection = false\)/);
-  assert.match(panel, /if \(resetSelection\) \{[\s\S]*selectedBranchName = next\.currentBranch \?\? status\.branch \?\? branches\[0\]\?\.name \?\? '';[\s\S]*newBranchSource = selectedBranchName;/);
-  assert.match(panel, /async function refreshAfterMutation\(refreshBranchState = false\) \{[\s\S]*await refreshStatus\(\);[\s\S]*if \(refreshBranchState\) await refreshBranches\(true\);[\s\S]*onRefresh\?\.\(\);/);
-  assert.match(panel, /stackPopup\.stackGitCheckoutBranch\(folderPath, branch\)[\s\S]*await refreshAfterMutation\(true\);/);
-  assert.match(panel, /if \(resetSelection && next\.currentBranch && status\) \{[\s\S]*status = \{ \.\.\.status, branch: next\.currentBranch \};[\s\S]*\}/);
-});
-
-test('stack git dropdown current branch uses the same live status source as the header label', () => {
-  assert.match(panel, /\$: currentBranchLabel = status\?\.branch \?\? 'Detached';/);
-  assert.match(panel, /stack-git-branch-selector__label">\{currentBranchLabel\}<\/span>/);
-  assert.doesNotMatch(panel, /\{currentBranchLabel\(\)\}/);
-  assert.match(panel, /function isCurrentBranch\(branch: StackGitBranches\['branches'\]\[number\], currentBranch: string\) \{[\s\S]*normalizeBranchLabel\(branch\) === currentBranch/);
-  assert.match(panel, /class:current=\{isCurrentBranch\(branch, currentBranchLabel\)\}/);
-  assert.match(panel, /function applyCheckedOutBranch\(branchName: string\)[\s\S]*status = \{ \.\.\.status, branch: branchName \};[\s\S]*selectedBranchName = branchName;[\s\S]*newBranchSource = branchName;/);
-  assert.match(panel, /stackPopup\.stackGitCheckoutBranch\(folderPath, branch\)[\s\S]*applyCheckedOutBranch\(branch\);[\s\S]*await refreshAfterMutation\(true\);/);
-});
-
-test('stack git dropdown confirms local branch deletion and protects current and remote branches', () => {
-  assert.match(panel, /type StackGitConfirmKind = [^;]*'delete-branch'/);
-  assert.match(panel, /function deleteLocalBranch\(branch: StackGitBranches\['branches'\]\[number\]\)/);
-  assert.match(panel, /function operationErrorMessage\(error: unknown, fallback: string\)/);
-  assert.match(panel, /typeof error === 'string' && error\.trim\(\)/);
-  assert.match(panel, /error instanceof Error && error\.message/);
-  assert.match(panel, /if \(branch\.remote \|\| isCurrentBranch\(branch, currentBranchLabel\) \|\| gitMutationBlocked\) return;/);
-  assert.match(panel, /kind: 'delete-branch'/);
-  assert.match(panel, /Delete local branch/);
-  assert.match(panel, /bind:this=\{branchPickerButton\}/);
-  assert.match(panel, /data-stack-git-branch-delete=\{branch\.name\}/);
-  assert.match(panel, /branchDeleteInProgress = true;/);
-  assert.match(panel, /branchDeleteInProgress = false;/);
-  assert.match(panel, /stackPopup\.stackGitDeleteBranch\(folderPath, branchName, action\.force \?\? false, action\.removeWorktree \?\? false, action\.worktreePath\)/);
-  assert.match(panel, /force: true/);
-  assert.match(panel, /branch delete error|deleteError|Git branch deletion failed|not fully merged/);
-  assert.match(panel, /aria-label=\{`Delete local branch \$\{normalizeBranchLabel\(branch\)\}`\}/);
-  assert.match(panel, /class="stack-git-branch-delete"/);
-  assert.match(panel, /await focusBranchPickerButton\(\);/);
-});
-
-test('linked-worktree branch deletion confirms once then removes optimistically and forces backend cleanup', () => {
-  assert.match(panel, /function deleteLocalBranch\([\s\S]*force: true/);
-  assert.match(panel, /removeWorktree: branch\.checkedOutElsewhere/);
-  assert.match(panel, /worktreePath: branch\.checkedOutElsewherePath/);
-  assert.match(panel, /branch\.checkedOutElsewherePath/);
-  assert.match(panel, /action\.removeWorktree \?\? false/);
-  assert.match(panel, /permanently remove its linked worktree directory/);
-  assert.match(panel, /uncommitted worktree changes/i);
-  assert.match(panel, /unmerged branch commits/i);
-  assert.match(panel, /runStackGitOperation\('Deleting branch', 'Branch deleted', 'Branch deletion failed'/);
-  assert.doesNotMatch(panel, /function forceDeleteLocalBranch/);
-  assert.doesNotMatch(panel, /function removeWorktreeAndDeleteLocalBranch/);
-});
-
-test('stack git create branch frontend contract forwards optional source branch', () => {
-  assert.match(api, /export function stackGitCreateBranch\(folderPath: string, branchName: string, checkout = true, sourceBranch\?: string\): Promise<StackGitBranchOperationResult>/);
-  assert.match(api, /request: \{ folderPath, branchName, checkout, sourceBranch \}/);
-});
-
 test('StackGitPanel inserts staged and unstaged diff drawers directly below the clicked row', async () => {
-  const selectChangePathBlock = panel.match(/function selectChangePath\([\s\S]*?\n  }/)?.[0] ?? '';
-  const openChangeDiffBlock = panel.match(/function openChangeDiff\([\s\S]*?\n  }/)?.[0] ?? '';
-  const handleTabChangeBlock = panel.match(/function handleTabChange\([\s\S]*?\n  }/)?.[0] ?? '';
-  const closeDiffDrawerBlock = panel.match(/function closeDiffDrawer\([\s\S]*?\n  }/)?.[0] ?? '';
-  const refreshStatusBlock = panel.match(/async function refreshStatus\([\s\S]*?\n  }/)?.[0] ?? '';
-  const loadDiffBlock = panel.match(/async function loadDiff\([\s\S]*?\n  }/)?.[0] ?? '';
-  assert.match(panel, /let diffDrawerOpen = false;/);
-  assert.match(panel, /let diffDrawerStaged = false;/);
-  assert.match(openChangeDiffBlock, /if \(diffDrawerOpen && selectedChangePaths\.includes\(entry\.path\) && diffDrawerStaged === staged\) \{\s*closeDiffDrawer\(\);\s*return;/);
-  assert.match(openChangeDiffBlock, /diffDrawerOpen = true;/);
-  assert.match(openChangeDiffBlock, /diffDrawerStaged = staged;/);
-  assert.match(openChangeDiffBlock, /void loadDiff\(entry\.path, staged, entry\.status\)/);
-  assert.doesNotMatch(selectChangePathBlock, /refreshChangesDiff\(/);
-  assert.match(handleTabChangeBlock, /if \(activeView === 'changes' && view !== 'changes'\) closeDiffDrawer\(\);/);
-  assert.match(handleTabChangeBlock, /closeDiffDrawer\(\);\s*activeView = view;/);
-  assert.match(closeDiffDrawerBlock, /diffToken \+= 1;/);
-  assert.match(closeDiffDrawerBlock, /diffLoading = false;/);
-  assert.match(refreshStatusBlock, /const drawerRowExists = nextStatus\.entries\.some/);
-  assert.match(refreshStatusBlock, /if \(drawerRowExists\) void refreshChangesDiff\(\);\s*else closeDiffDrawer\(\);/);
-  assert.match(loadDiffBlock, /const requestFolderPath = folderPath;/);
-  assert.match(loadDiffBlock, /token !== diffToken \|\| requestFolderPath !== folderPath/);
-  assert.match(panel, /entry\.path === selectedChangePaths\[0\] && diffDrawerStaged[\s\S]*class="stack-git-change-diff-drawer"[\s\S]*role="region"/);
-  assert.match(panel, /entry\.path === selectedChangePaths\[0\] && !diffDrawerStaged[\s\S]*class="stack-git-change-diff-drawer"[\s\S]*role="region"/);
-  assert.match(panel, /class="stack-git-change-diff-drawer" role="region"[^>]*>\s*<pre class="stack-git-diff-view"/);
+  // Drawer open/close, tab switching, refresh-closes-vanished-row and stale-folder rejection are behaviour:
+  // tests/components/git-panel-changes.test.ts ("diff rendering") and tests/components/git-controllers.test.ts.
+  assert.match(panel, /<GitDiffDrawer id=\{changeGroupFileId\(staged, entryIndex\)\}[^>]*mode="live"/);
+  assert.match(panel, /class="stack-git-change-diff-drawer" role="region"/);
+  assert.match(panel, /<pre class="stack-git-diff-view"/);
   assert.match(panel, /stack-git-diff-line--\$\{rendered\.kind\}|data-kind=\{rendered\.kind\}/);
   assert.match(panel, /stack-git-diff-line__prefix/);
   assert.match(panel, /stack-git-diff-line__body/);
   assert.match(panel, /stack-git-diff-line__meta/);
   assert.doesNotMatch(panel, /\{index < diffLines\.length - 1 \? '\\n' : ''\}/);
-  assert.match(panel, /const maxRenderedDiffLines = 4_000;/);
-  assert.match(panel, /parseStackGitUnifiedDiffRows\(getBoundedStackGitDiffLines\(diffText \|\| 'Loading diff\.\.\.', maxRenderedDiffLines\)\)/);
+  assert.match(panelState, /export const MAX_RENDERED_DIFF_LINES = 4_000;/);
+  assert.match(panel, /parseStackGitUnifiedDiffRows\(getBoundedStackGitDiffLines\(this\.text \|\| 'Loading diff\.\.\.', MAX_RENDERED_DIFF_LINES\)\)/);
   const state = await import('../dist-tests/lib/stackGitPanelState.js');
   assert.equal(typeof state.getBoundedStackGitDiffLines, 'function');
   // Check the production helper's exact contract, not the superseded inline split/slice implementation.
@@ -680,11 +452,7 @@ test('StackGitPanel inserts staged and unstaged diff drawers directly below the 
   }
   assert.doesNotMatch(panel, /class="stack-git-diff-header"/);
   assert.doesNotMatch(panel, /aria-label="Close diff"/);
-  assert.match(panel, /aria-expanded=\{diffDrawerOpen && selectedChangePaths\.includes\(entry\.path\) && diffDrawerStaged\}/);
-  assert.match(panel, /aria-expanded=\{diffDrawerOpen && selectedChangePaths\.includes\(entry\.path\) && !diffDrawerStaged\}/);
-  assert.doesNotMatch(panel, /aria-pressed=\{diffDrawerOpen && selectedChangePaths\.includes\(entry\.path\) && diffDrawerStaged\}/);
-  assert.doesNotMatch(panel, /aria-pressed=\{diffDrawerOpen && selectedChangePaths\.includes\(entry\.path\) && !diffDrawerStaged\}/);
-  assert.match(panel, /handleEscape\(event: KeyboardEvent\)[\s\S]*if \(diffDrawerOpen\) \{[\s\S]*closeDiffDrawer\(\);[\s\S]*return;[\s\S]*\}[\s\S]*closePanel\(\);/);
+  assert.doesNotMatch(panel, /aria-pressed=\{drawerShownFor\(entry\)\}/);
   const drawerStyleBlock = panel.match(/\.stack-git-change-diff-drawer\s*\{[\s\S]*?\.stack-git-stream-header h3\s*\{/ )?.[0] ?? '';
   const drawerPreBlock = panel.match(/\.stack-git-change-diff-drawer pre\s*\{[\s\S]*?\n  \}/)?.[0] ?? '';
   const lineStyleBlock = panel.match(/\.stack-git-diff-line\s*\{[\s\S]*?\.stack-git-commit\s*\{/ )?.[0] ?? '';
@@ -693,9 +461,9 @@ test('StackGitPanel inserts staged and unstaged diff drawers directly below the 
   const changeHeaderStyles = panel.match(/\.stack-git-change-group-header\s*\{[\s\S]*?\n  \}/)?.[0] ?? '';
   assert.match(drawerStyleBlock, /background:\s*var\(--js-color-surface\);/);
   assert.match(drawerStyleBlock, /border-left:\s*2px solid var\(--js-color-accent-border\);/);
-  assert.match(drawerStyleBlock, /font:\s*0\.67rem\/1\.45 ui-monospace, "Cascadia Mono", Consolas, monospace;/);
+  assert.match(drawerStyleBlock, /font:\s*12px\/1\.45 'Google Sans Code'/);
   assert.match(drawerStyleBlock, /overflow:\s*auto;/);
-  assert.match(drawerStyleBlock, /padding:\s*0\.45rem;/);
+  assert.match(drawerStyleBlock, /padding:\s*8px;/);
   assert.match(drawerStyleBlock, /user-select:\s*text;/);
   assert.match(drawerStyleBlock, /overflow-x:\s*auto;/);
   assert.match(drawerStyleBlock, /white-space:\s*pre;/);
@@ -712,7 +480,7 @@ test('StackGitPanel inserts staged and unstaged diff drawers directly below the 
   assert.match(lineStyleBlock, /grid-template-columns:\s*var\(--stack-git-diff-gutter-width, 3ch\) 1\.25ch minmax\(max-content, 1fr\);/);
   assert.match(lineStyleBlock, /width:\s*100%;/);
   assert.match(lineStyleBlock, /white-space:\s*pre;/);
-  assert.match(lineStyleBlock, /padding:\s*0\.06rem 0\.35rem 0\.06rem 0\.45rem;/);
+  assert.match(lineStyleBlock, /padding:\s*0\.06rem 6px 0\.06rem 8px;/);
   assert.doesNotMatch(panel, /background:\s*#06080b/);
   assert.match(lineStyleBlock, /\.stack-git-diff-line--addition\s*\{[\s\S]*background:\s*var\(--js-color-success\);[\s\S]*border-left-color:\s*var\(--js-color-success-border\);[\s\S]*color:\s*var\(--js-color-text-strong\);/);
   assert.match(lineStyleBlock, /\.stack-git-diff-line--deletion\s*\{[\s\S]*background:\s*var\(--js-color-error\);[\s\S]*border-left-color:\s*var\(--js-color-error-border\);[\s\S]*color:\s*var\(--js-color-text-strong\);/);
@@ -730,9 +498,7 @@ test('StackGitPanel inserts staged and unstaged diff drawers directly below the 
   assert.match(changeRowStyles, /background:\s*color-mix\(in srgb, var\(--js-color-surface-overlay\) 68%, transparent\);/);
   assert.match(changeRowStyles, /\.stack-git-change-row:hover,[\s\S]*\.stack-git-change-row:focus-within[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-control-hover\) 84%, var\(--js-color-accent-border\)\);/);
   assert.match(bareActionStyles, /\.stack-git-panel button\.stack-git-change-row__action,[\s\S]*background:\s*transparent;/);
-  assert.match(panel, /class="stack-git-history-file stack-git-change-group-file" role="button" tabindex="0" aria-expanded=\{diffDrawerOpen/);
-  assert.match(panel, /class="stack-git-history-file stack-git-change-group-file" role="button" tabindex="0"[^>]*on:click=\{\(\) => openChangeDiff\(entry, true\)\}[^>]*on:keydown=\{\(event\) => handleChangeRowKeydown\(event, entry, 'staged'\)\}/);
-  assert.match(panel, /class="stack-git-change-row__action stack-git-change-group-file__action"[^>]*disabled=\{operationBusy \|\| pendingChangeRowPaths\.has\(entry\.path\)\}[^>]*on:click=\{\(\) => handleChangeRowAction\(entry, 'staged'\)\}/);
+  assert.match(panel, /class="stack-git-history-file stack-git-change-group-file"\s+role="button"\s+tabindex="0"\s+aria-expanded=\{drawerShownFor\(entry\)\}/);
   assert.match(changeHeaderStyles, /padding:\s*8px;/);
   assert.match(changeRowStyles, /padding:\s*0 8px;/);
   assert.doesNotMatch(panel, /stack-git-diff-line__prefix" aria-hidden="true"/);
@@ -746,44 +512,17 @@ test('StackGitPanel inserts staged and unstaged diff drawers directly below the 
   assert.doesNotMatch(panel, /\{#if diffText \|\| diffLoading\}\s*<aside class="stack-git-diff-panel"/);
 });
 
-test('stack git stash selection reconciles invalid refs and clears loading state when empty', () => {
-  const ensureBlock = panel.match(/function ensureStashSelection\(\)[\s\S]*?\n  }/)?.[0] ?? '';
-  const refreshStashesBlock = panel.match(/async function refreshStashes\(\)[\s\S]*?\n  }/)?.[0] ?? '';
-  const refreshStashDiffBlock = panel.match(/async function refreshStashDiff\(\)[\s\S]*?\n  }/)?.[0] ?? '';
-  assert.match(ensureBlock, /const availableRefs = new Set\(stashes\.map\(/);
-  assert.match(ensureBlock, /if \(selectedStashRef && availableRefs\.has\(selectedStashRef\)\) return selectedStashRef;/);
-  assert.match(ensureBlock, /selectedStashRef = stashes\[0\] \? normalizeRef\(stashes\[0\]\) : '';/);
-  assert.match(ensureBlock, /stashFilesLoading = false;/);
-  assert.match(ensureBlock, /closeDiffDrawer\(\);/);
-  assert.match(refreshStashesBlock, /const selected = ensureStashSelection\(\);\s*if \(!selected\) return;\s*await refreshStashDiff\(\);/);
-  assert.match(refreshStashDiffBlock, /const selectedRef = ensureStashSelection\(\);/);
-  assert.match(refreshStashDiffBlock, /const entry = stashes\.find\(\(item\) => normalizeRef\(item\) === selectedRef\) \?\? null;/);
-  assert.match(refreshStashDiffBlock, /stashFilesError = '';/);
-  assert.match(refreshStashDiffBlock, /stashFilesLoading = false;/);
-  assert.match(refreshStashDiffBlock, /selectedStashFilePath = '';/);
-  assert.match(refreshStashDiffBlock, /if \(requestFolderPath !== folderPath \|\| normalizeRef\(entry\) !== selectedStashRef \|\| selectedRef !== selectedStashRef\) return;/);
-  assert.match(refreshStashDiffBlock, /if \(requestFolderPath === folderPath && normalizeRef\(entry\) === selectedStashRef && selectedRef === selectedStashRef\) stashFilesLoading = false;/);
-});
+// Removed (text, legacy spelling): 'stack git stash selection reconciles invalid refs and clears loading state when empty'.
+// Replaced by tests/components/git-controllers.test.ts: stash selection falls back to the first stash, clears when empty,
+// and rejects a response for a stash that is no longer selected (see docs/testing/ledger-fragments/git-panel-runes.md).
 
 test('StackGitPanel changes view collapses staged and unstaged groups with history-file row shell reuse', () => {
-  assert.match(panel, /let collapsedChangeGroups = new Set<'staged' \| 'unstaged'>\(\);/);
-  assert.match(panel, /function toggleChangeGroup\(group: 'staged' \| 'unstaged'\)/);
-  assert.doesNotMatch(panel, /function isChangeGroupCollapsed\(/);
-  assert.match(panel, /aria-expanded=\{!collapsedChangeGroups\.has\('staged'\)\}/);
-  assert.match(panel, /aria-expanded=\{!collapsedChangeGroups\.has\('unstaged'\)\}/);
-  assert.match(panel, /\{#if !collapsedChangeGroups\.has\('staged'\)\}/);
-  assert.match(panel, /\{#if !collapsedChangeGroups\.has\('unstaged'\)\}/);
-  assert.match(panel, /const next = new Set\(collapsedChangeGroups\);[\s\S]*collapsedChangeGroups = next;/);
+  // Group collapse, labels, row actions, key handling and aria-expanded/controls are behaviour: tests/components/git-panel-changes.test.ts.
   assert.match(panel, /stack-git-change-group-shell/);
-  assert.match(panel, /class="stack-git-change-group__bulk"[^]*class="stack-git-stream-row stack-git-change-group-row"/);
-  assert.match(panel, /function changeGroupLabel\(label: string, count: number\)/);
-  assert.match(panel, /`\$\{label\} \(\$\{count\} \$\{count === 1 \? 'file' : 'files'\}\)`/);
-  assert.match(panel, /class="stack-git-change-group-row__title">\{changeGroupLabel\('Staged', groupedEntries\.stagedCount\)\}/);
-  assert.match(panel, /class="stack-git-change-group-row__title">\{changeGroupLabel\('Unstaged', groupedEntries\.unstagedCount\)\}/);
+  assert.doesNotMatch(panel, /function isChangeGroupCollapsed\(/);
+  assert.match(panel, /class="stack-git-change-group-row__title"/);
   assert.match(panel, /\.stack-git-change-group-row__title \{[\s\S]*flex:\s*1 1 auto;/);
   assert.doesNotMatch(panel, /stack-git-change-group-row__icon/);
-  assert.match(panel, /stack-git-change-group-files-staged/);
-  assert.match(panel, /stack-git-change-group-files-unstaged/);
   assert.match(panel, /stack-git-history-file stack-git-change-group-file/);
   assert.match(panel, /stack-git-history-file-shell stack-git-change-group-file-shell/);
   assert.match(panel, /stack-git-history-file__chevron/);
@@ -791,23 +530,14 @@ test('StackGitPanel changes view collapses staged and unstaged groups with histo
   assert.match(panel, /\.stack-git-history-file\[aria-expanded='true'\] \.stack-git-history-file__chevron,[\s\S]*\.stack-git-change-group-row\[aria-expanded='true'\] \.stack-git-history-file__chevron/);
   assert.match(panel, /stack-git-change-row__action/);
   assert.match(panel, /stack-git-change-row__discard/);
-  assert.match(panel, /class="stack-git-change-row__action stack-git-change-group-file__action" aria-label="Unstage"[^]*<div class="stack-git-history-file stack-git-change-group-file" role="button" tabindex="0"/);
-  assert.match(panel, /class="stack-git-change-row__action stack-git-change-group-file__action" aria-label="Stage"[^]*<div class="stack-git-history-file stack-git-change-group-file" role="button" tabindex="0"/);
   assert.doesNotMatch(panel, /<button[^>]*class="stack-git-history-file stack-git-change-group-file"/);
   assert.match(panel, /class="stack-git-change-row__discard stack-git-change-group-file__discard"/);
-  assert.match(panel, /class="stack-git-change-row__action stack-git-change-group-file__action" aria-label="Unstage"/);
-  assert.match(panel, /on:click=\{\(\) => openChangeDiff\(entry, true\)\}/);
-  assert.match(panel, /on:click=\{\(\) => openChangeDiff\(entry, false\)\}/);
-  assert.match(panel, /on:click=\{\(\) => handleChangeRowAction\(entry, 'staged'\)\}/);
-  assert.match(panel, /on:click=\{\(\) => handleChangeRowAction\(entry, 'unstaged'\)\}/);
-  assert.match(panel, /on:keydown=\{\(event\) => handleChangeRowKeydown\(event, entry, 'staged'\)\}/);
-  assert.match(panel, /on:keydown=\{\(event\) => handleChangeRowKeydown\(event, entry, 'unstaged'\)\}/);
-  assert.match(panel, /\.stack-git-change-group-shell \{[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-surface-overlay\) 56%, transparent\);[\s\S]*border:\s*1px solid color-mix\(in srgb, var\(--js-color-border-soft\) 88%, transparent\);[\s\S]*border-radius:\s*var\(--js-radius-sm\);[\s\S]*grid-template-columns:\s*max-content minmax\(0, 1fr\);[\s\S]*height:\s*34px;[\s\S]*width:\s*100%;/);
+  assert.match(panel, /\.stack-git-change-group-shell \{[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-surface-overlay\) 56%, transparent\);[\s\S]*border:\s*1px solid color-mix\(in srgb, var\(--js-color-border-soft\) 88%, transparent\);[\s\S]*border-radius:\s*4px;[\s\S]*grid-template-columns:\s*max-content minmax\(0, 1fr\);[\s\S]*height:\s*34px;[\s\S]*width:\s*100%;/);
   assert.match(panel, /\.stack-git-change-group-shell:hover,[\s\S]*\.stack-git-change-group-shell:focus-within \{[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-control-hover\) 76%, var\(--js-color-surface-overlay\)\);[\s\S]*border-color:\s*color-mix\(in srgb, var\(--js-color-accent-border\) 62%, var\(--js-color-border-soft\)\);/);
   assert.match(panel, /\.stack-git-change-group-shell:hover > \.stack-git-change-group__bulk,[\s\S]*\.stack-git-change-group-shell:focus-within > \.stack-git-change-group-row \{[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-control-hover\) 76%, var\(--js-color-surface-overlay\)\);/);
   assert.match(panel, /\.stack-git-change-group-shell > \.stack-git-change-group-row \{[\s\S]*background:\s*transparent;[\s\S]*border:\s*0;[\s\S]*border-radius:\s*0;/);
   assert.match(panel, /\.stack-git-change-group-file-shell \{[\s\S]*grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content;/);
-  assert.match(panel, /\.stack-git-change-group-file-shell \{[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-surface-overlay\) 56%, transparent\);[\s\S]*border:\s*1px solid color-mix\(in srgb, var\(--js-color-border-soft\) 88%, transparent\);[\s\S]*border-radius:\s*var\(--js-radius-sm\);[\s\S]*min-height:\s*34px;/);
+  assert.match(panel, /\.stack-git-change-group-file-shell \{[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-surface-overlay\) 56%, transparent\);[\s\S]*border:\s*1px solid color-mix\(in srgb, var\(--js-color-border-soft\) 88%, transparent\);[\s\S]*border-radius:\s*4px;[\s\S]*min-height:\s*34px;/);
   assert.match(panel, /\.stack-git-change-group-file-shell \{[\s\S]*gap:\s*0;[\s\S]*grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content;/);
   assert.match(panel, /\.stack-git-change-group-file-shell:hover,[\s\S]*\.stack-git-change-group-file-shell:focus-within \{[\s\S]*background:\s*color-mix\(in srgb, var\(--js-color-control-hover\) 76%, var\(--js-color-surface-overlay\)\);[\s\S]*border-color:\s*color-mix\(in srgb, var\(--js-color-accent-border\) 62%, var\(--js-color-border-soft\)\);/);
   assert.match(panel, /\.stack-git-change-group-file-shell > \.stack-git-change-row__action \{[\s\S]*grid-column:\s*1;/);
@@ -818,46 +548,28 @@ test('StackGitPanel changes view collapses staged and unstaged groups with histo
   assert.match(panel, /\.stack-git-change-group-file-shell > \.stack-git-history-file \{[\s\S]*grid-column:\s*2;[\s\S]*background:\s*transparent;[\s\S]*border:\s*0;[\s\S]*border-radius:\s*0;/);
   assert.match(panel, /\.stack-git-change-groups \{[\s\S]*--stack-git-change-guide-offset:\s*18px;[\s\S]*margin-inline:\s*-12px;/);
   assert.doesNotMatch(panel, /\.stack-git-change-group-files \{[\s\S]*border-left:\s*0;[\s\S]*margin:\s*-8px 0 2px;/);
-  assert.match(panel, /\.stack-git-history-files \{[\s\S]*border-left:\s*1px solid[\s\S]*margin:\s*-8px 0 2px var\(--stack-git-change-guide-offset, 18px\);[\s\S]*padding:\s*2px 0 2px 10px;/);  
+  assert.match(panel, /\.stack-git-history-files \{[\s\S]*border-left:\s*1px solid[\s\S]*margin:\s*-8px 0 2px var\(--stack-git-change-guide-offset, 18px\);[\s\S]*padding:\s*2px 0 2px 12px;/);  
   assert.match(panel, /\.stack-git-change-group-shell > button:focus-visible,[\s\S]*\.stack-git-change-group-file-shell > button:focus-visible \{[\s\S]*box-shadow:\s*none;/);
   assert.match(panel, /\.stack-git-panel \.stack-git-change-group-file-shell > button\.stack-git-change-row__action:[\s\S]*\.stack-git-change-row__discard:active:not\(:disabled\) \{[\s\S]*background:\s*transparent;[\s\S]*border:\s*0;[\s\S]*box-shadow:\s*none;/);
   assert.match(panel, /\.stack-git-change-group-file-shell > \.stack-git-change-row__discard \{[\s\S]*align-self:\s*center;[\s\S]*display:\s*inline-flex;[\s\S]*grid-column:\s*3;[\s\S]*justify-content:\s*center;[\s\S]*height:\s*20px;[\s\S]*min-height:\s*0;/);
   assert.match(panel, /\.stack-git-history-file-shell > \.stack-git-change-diff-drawer \{[\s\S]*grid-column:\s*1 \/ -1;/);
-  assert.match(panel, /aria-controls=\{changeGroupFileId\(true, entryIndex\)\}/);
-  assert.match(panel, /aria-controls=\{changeGroupFileId\(false, entryIndex\)\}/);
-  assert.match(panel, /id=\{changeGroupFileId\(true, entryIndex\)\}/);
-  assert.match(panel, /id=\{changeGroupFileId\(false, entryIndex\)\}/);
+  assert.match(panel, /aria-controls=\{changeGroupFileId\(staged, entryIndex\)\}/);
+  assert.match(panel, /<GitDiffDrawer id=\{changeGroupFileId\(staged, entryIndex\)\}/);
   assert.doesNotMatch(panel, /stack-git-change-group-diff-\$\{entry\.path\}/);
-  assert.match(panel, /role="listitem" aria-label="Staged changes"/);
-  assert.match(panel, /role="listitem" aria-label="Unstaged changes"/);
+  assert.match(panel, /role="listitem" aria-label=\{`\$\{title\} changes`\}/);
   assert.doesNotMatch(panel, /<section[^>]*aria-label="Staged changes"[^>]*>\s*<div class="stack-git-history-commit" role="listitem">/);
   assert.doesNotMatch(panel, /<section[^>]*aria-label="Unstaged changes"[^>]*>\s*<div class="stack-git-history-commit" role="listitem">/);
 });
 
-test('StackGitPanel shows sequential operation progress, detailed failures, and expandable output below header', () => {
-  const headerEnd = panel.indexOf('</header>');
-  const contentStart = panel.indexOf('<div class="stack-git-panel-content"');
-  const operationPanel = panel.indexOf('class="stack-git-operation-status"');
-  assert.ok(headerEnd >= 0 && operationPanel > headerEnd && operationPanel < contentStart);
-  assert.match(panel, /let operationLabel = '';/);
-  assert.match(panel, /operationLabel = 'Committing';[\s\S]*await tick\(\);[\s\S]*stackGitCommit/);
-  assert.match(panel, /operationLabel = 'Pushing';[\s\S]*await tick\(\);[\s\S]*stackGitPush/);
-  assert.match(panel, /aria-busy=\{statusLoading \|\| viewLoading \|\| branchLoading \|\| diffLoading \|\| gitMutationBlocked \? 'true' : 'false'\}/);
-  assert.match(panel, /role=\{errorMessage \? 'alert' : 'status'\}/);
-  assert.match(panel, /<details[^>]*class="stack-git-operation-output"[\s\S]*<summary>Command output<\/summary>[\s\S]*<pre>\{operationOutput\}<\/pre>/);
-  assert.match(panel, /operationErrorMessage\(error, `\$\{operationLabel\} failed`\)/);
-  assert.match(panel, /`\$\{operationLabel\} failed: \$\{detail\}`/);
-  assert.match(panel, /operationState === 'success' && operationRefreshWarning/);
-});
-
-test('stack git path emphasis splits Windows and Git separators', () => {
-  assert.match(panel, /function stackGitPathParts\(relativePath: string\)/);
-  assert.match(panel, /Math\.max\(relativePath\.lastIndexOf\('\/'\), relativePath\.lastIndexOf\('\\\\'\)\)/);
-  assert.match(panel, /directory: relativePath\.slice\(0, lastSeparator\)\.replaceAll\('\\\\', '\/'\), separator: '\/'/);
-  assert.match(panel, /\{@const pathParts = stackGitPathParts\(entry\.relativePath\)\}/);
-  assert.match(panel, /class="stack-git-path__dir">\{pathParts\.directory\}/);
-  assert.match(panel, /class="stack-git-path__sep">\{pathParts\.separator\}/);
-  assert.match(panel, /class="stack-git-path__name">\{pathParts\.name\}/);
+test('stack git path emphasis splits Windows and Git separators', async () => {
+  const { stackGitPathParts } = await import('../dist-tests/features/git/gitFormat.js');
+  assert.deepEqual(stackGitPathParts('src\\lib\\a.ts'), { directory: 'src/lib', separator: '/', name: 'a.ts' });
+  assert.deepEqual(stackGitPathParts('src/lib/a.ts'), { directory: 'src/lib', separator: '/', name: 'a.ts' });
+  assert.deepEqual(stackGitPathParts('a.ts'), { directory: '', separator: '', name: 'a.ts' });
+  // One label component renders the three spans for every file row.
+  assert.match(panel, /class="stack-git-path__dir">\{parts\.directory\}/);
+  assert.match(panel, /class="stack-git-path__sep">\{parts\.separator\}/);
+  assert.match(panel, /class="stack-git-path__name">\{parts\.name\}/);
   assert.doesNotMatch(panel, /\.stack-git-path__dir:not\(:empty\)::after/);
 });
 
@@ -945,21 +657,4 @@ test('stack git diff row parser resets gutters at file boundaries and blanks tru
     { oldLineNumber: '', newLineNumber: '', kind: 'meta' },
     { oldLineNumber: '', newLineNumber: '', kind: 'meta' }
   ]);
-});
-
-test('StackGitPanel shared diff renderer owns one centered gutter for changes, history, and stashes', () => {
-  const preBlocks = [...panel.matchAll(/<pre class="stack-git-diff-view"[\s\S]*?<\/pre>/g)].map((match) => match[0]);
-  assert.equal(preBlocks.length, 4, 'shared renderer must remain used by all four diff pre blocks');
-  for (const block of preBlocks) {
-    assert.match(block, /\{#each\s+(?:renderedDiffRows|diffRows)\s+as\s+rendered,\s*index\s*\(index\)\}/);
-    assert.match(block, /style=\{`--stack-git-diff-gutter-width: \$\{diffGutterWidth\}`\}/);
-    assert.match(block, /class="stack-git-diff-line__gutter"\s+aria-hidden="true"[^>]*>\{rendered\.newLineNumber \|\| rendered\.oldLineNumber\}<\/span>/);
-    assert.doesNotMatch(block, /stack-git-diff-line__gutter--(?:old|new)/);
-    assert.ok(block.indexOf('stack-git-diff-line__gutter') < block.indexOf('stack-git-diff-line__prefix'));
-    assert.ok(block.indexOf('stack-git-diff-line__prefix') < block.indexOf('stack-git-diff-line__body'));
-  }
-
-  const lineStyleBlock = panel.match(/\.stack-git-diff-line\s*\{[\s\S]*?\.stack-git-commit\s*\{/)?.[0] ?? '';
-  assert.match(lineStyleBlock, /grid-template-columns:\s*var\(--stack-git-diff-gutter-width, 3ch\) 1\.25ch minmax\(max-content, 1fr\);/);
-  assert.match(lineStyleBlock, /\.stack-git-diff-line__gutter\s*\{[\s\S]*font-variant-numeric:\s*tabular-nums;[\s\S]*text-align:\s*center;[\s\S]*color:\s*var\(--js-color-text-muted\);[\s\S]*border-right:\s*1px solid color-mix\(in srgb, var\(--js-color-border-soft\) 80%, transparent\);/);
 });

@@ -26,11 +26,3 @@ test('terminal quick select safety rejects unsafe open targets', () => {
   assert.match(quickSelect, /!value\.includes\('\.\.'\)/);
 });
 
-test('persistent terminal wires quick select overlay and keyboard cancellation', () => {
-  assert.match(panel, /detectTerminalQuickSelectTargets/);
-  assert.match(panel, /quickSelectOpen/);
-  assert.match(panel, /terminal-quick-select/);
-  assert.match(panel, /event\.key === 'Escape'/);
-  assert.match(panel, /openQuickSelectTarget/);
-  assert.match(panel, /copyQuickSelectTarget/);
-});

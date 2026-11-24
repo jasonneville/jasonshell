@@ -14,23 +14,23 @@
   border-bottom: 1px solid var(--js-color-border-soft);
   box-sizing: border-box;
   display: grid;
-  gap: 0.35rem 0.5rem;
+  gap: var(--js-space-1-5) var(--js-space-2);
   grid-template-columns: minmax(0, 1fr) max-content;
   min-height: 2.35rem;
   overflow: visible;
-  padding: 0.35rem 0.55rem;
+  padding: var(--js-space-1-5) var(--js-space-2);
   position: relative;
   z-index: 20;
 }
 
 .terminal-panel-header strong {
-  font-size: 0.8rem;
+  font-size: var(--js-text-body);
   letter-spacing: 0;
 }
 
 .terminal-panel-header span {
   color: var(--js-color-text-muted);
-  font-size: 0.62rem;
+  font-size: var(--js-text-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -80,13 +80,13 @@
   color: inherit;
   cursor: pointer;
   font: inherit;
-  font-size: 0.66rem;
+  font-size: var(--js-text-caption);
 }
 
 .terminal-tab-button {
   min-width: 0;
   overflow: hidden;
-  padding: 0.2rem 0.2rem 0.2rem 0.55rem;
+  padding: var(--js-space-1) var(--js-space-1) var(--js-space-1) var(--js-space-2);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -102,15 +102,15 @@
   background: var(--js-color-surface);
   border: 1px solid var(--js-color-border);
   flex: 0 0 auto;
-  font-weight: 700;
+  font-weight: var(--js-weight-semibold);
   max-width: none;
   min-width: 1.7rem;
-  padding: 0.2rem 0.55rem;
+  padding: var(--js-space-1) var(--js-space-2);
 }
 
 .terminal-tab-status {
   color: var(--js-status-success);
-  font-size: 0.62rem;
+  font-size: var(--js-text-caption);
   justify-self: center;
 }
 
@@ -118,7 +118,7 @@
   align-items: center;
   color: var(--js-color-text);
   display: none;
-  font-size: 0.8rem;
+  font-size: var(--js-text-body);
   height: 100%;
   justify-content: center;
   line-height: 1;
@@ -150,7 +150,7 @@
   align-items: center;
   display: flex;
   flex-wrap: nowrap;
-  gap: 0.2rem;
+  gap: var(--js-space-1);
   justify-content: flex-end;
   min-width: max-content;
   position: relative;
@@ -173,13 +173,13 @@
 .terminal-quick-select button {
   background: var(--js-bg-control);
   border: 1px solid var(--js-color-border);
-  border-radius: 4px;
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
   cursor: pointer;
   font: inherit;
-  font-size: 0.66rem;
-  min-height: 1.45rem;
-  padding: 0 0.35rem;
+  font-size: var(--js-text-caption);
+  min-height: var(--js-target-min);
+  padding: 0 var(--js-space-1-5);
 }
 
 .terminal-toolbar button:hover:not(:disabled),
@@ -199,14 +199,14 @@
 .terminal-toolbar-menu {
   background: var(--js-color-surface-raised);
   border: 1px solid var(--js-color-border);
-  border-radius: 6px;
-  box-shadow: var(--js-shadow-raised);
+  border-radius: var(--js-radius-md);
+  box-shadow: var(--js-elevation-2);
   display: grid;
-  gap: 0.2rem;
+  gap: var(--js-space-1);
   max-height: min(22rem, calc(100vh - 3.5rem));
   min-width: 12rem;
   overflow: auto;
-  padding: 0.35rem;
+  padding: var(--js-space-1-5);
   position: absolute;
   right: 0;
   top: calc(100% + 0.35rem);
@@ -215,14 +215,14 @@
 
 .terminal-toolbar-menu strong {
   color: var(--js-color-text-muted);
-  font-size: 0.62rem;
-  padding: 0.25rem 0.35rem 0;
+  font-size: var(--js-text-caption);
+  padding: var(--js-space-1) var(--js-space-1-5) 0;
 }
 
 .terminal-toolbar-menu span {
   color: var(--js-color-text-muted);
-  font-size: 0.65rem;
-  padding: 0.25rem 0.35rem;
+  font-size: var(--js-text-caption);
+  padding: var(--js-space-1) var(--js-space-1-5);
 }
 
 .terminal-toolbar-menu button {
@@ -248,7 +248,7 @@
   box-sizing: border-box;
   min-height: 0;
   overflow: hidden;
-  padding: 0.35rem;
+  padding: var(--js-space-1-5);
   position: relative;
   z-index: 1;
 }
@@ -257,7 +257,7 @@
 .terminal-pane-split {
   background: transparent;
   box-sizing: border-box;
-  gap: 0.35rem;
+  gap: var(--js-space-1-5);
   height: 100%;
   min-height: 0;
   min-width: 0;
@@ -291,7 +291,7 @@
 .terminal-pane {
   background: var(--js-color-surface);
   border: 1px solid var(--js-color-border-soft);
-  border-radius: 8px;
+  border-radius: var(--js-radius-md);
   box-sizing: border-box;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -312,11 +312,11 @@
   box-sizing: border-box;
   color: var(--js-color-text-muted);
   display: grid;
-  font-size: 0.62rem;
+  font-size: var(--js-text-caption);
   grid-template-rows: minmax(1.3rem, auto);
   min-height: 1.55rem;
   min-width: 0;
-  padding: 0.12rem 0.55rem;
+  padding: var(--js-space-0-5) var(--js-space-2);
   z-index: 4;
 }
 
@@ -334,9 +334,9 @@
 .terminal-panel-output {
   background: var(--js-color-surface);
   box-sizing: border-box;
-  font-family: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, monospace;
+  font-family: var(--js-font-mono);
   font-feature-settings: "liga" 0, "calt" 0, "tnum" 1;
-  font-size: 13px;
+  font-size: var(--js-text-body);
   font-variant-ligatures: none;
   height: 100%;
   letter-spacing: 0;
@@ -352,7 +352,7 @@
   box-sizing: border-box;
   height: 100%;
   letter-spacing: 0;
-  padding: 0.45rem 0.6rem 0.6rem;
+  padding: var(--js-space-2) var(--js-space-2) var(--js-space-2);
   width: 100%;
 }
 
@@ -393,13 +393,13 @@
 .terminal-quick-select {
   background: var(--js-color-surface-raised);
   border: 1px solid var(--js-color-border);
-  border-radius: 6px;
-  box-shadow: var(--js-shadow-raised);
+  border-radius: var(--js-radius-md);
+  box-shadow: var(--js-elevation-2);
   display: flex;
-  gap: 0.35rem;
+  gap: var(--js-space-1-5);
   left: 0.65rem;
   max-width: min(42rem, calc(100% - 1.3rem));
-  padding: 0.35rem;
+  padding: var(--js-space-1-5);
   position: absolute;
   z-index: 25;
 }
@@ -412,11 +412,11 @@
 .terminal-search-input {
   background: var(--js-color-surface-sunken);
   border: 1px solid var(--js-color-border);
-  border-radius: 4px;
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
   font: inherit;
   min-width: 14rem;
-  padding: 0.3rem 0.45rem;
+  padding: var(--js-space-1) var(--js-space-2);
 }
 
 .terminal-quick-fixes {
@@ -432,14 +432,14 @@
   align-content: start;
   bottom: 0.65rem;
   display: grid;
-  gap: 0.25rem;
+  gap: var(--js-space-1);
   max-height: min(18rem, 60vh);
   overflow: auto;
 }
 
 .terminal-quick-select button {
   display: flex;
-  gap: 0.45rem;
+  gap: var(--js-space-2);
   max-width: 38rem;
   overflow: hidden;
   text-align: left;
@@ -449,23 +449,23 @@
 
 .terminal-quick-select kbd {
   background: var(--js-color-text);
-  border-radius: 3px;
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-bg);
   min-width: 1.15rem;
-  padding: 0 0.2rem;
+  padding: 0 var(--js-space-1);
   text-align: center;
 }
 
 .terminal-panel-status {
   background: var(--js-color-surface-raised);
   border: 1px solid var(--js-color-border);
-  border-radius: 4px;
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
   display: grid;
-  gap: 0.25rem;
+  gap: var(--js-space-1);
   left: 0.65rem;
   max-width: min(34rem, calc(100% - 1.3rem));
-  padding: 0.65rem 0.75rem;
+  padding: var(--js-space-3) var(--js-space-3);
   position: absolute;
   top: 0.65rem;
   z-index: 2;
@@ -476,24 +476,24 @@
 }
 
 .terminal-panel-status strong {
-  font-size: 0.78rem;
+  font-size: var(--js-text-caption);
 }
 
 .terminal-panel-status span {
   color: var(--js-color-text-muted);
-  font-size: 0.65rem;
+  font-size: var(--js-text-caption);
 }
 
 .terminal-panel-context-menu {
   background: var(--js-color-surface-raised);
   border: 1px solid var(--js-color-border);
-  border-radius: 6px;
-  box-shadow: var(--js-shadow-raised);
+  border-radius: var(--js-radius-md);
+  box-shadow: var(--js-elevation-2);
   display: grid;
   max-height: min(24rem, calc(100vh - 1rem));
   min-width: 13rem;
   overflow: auto;
-  padding: 0.25rem;
+  padding: var(--js-space-1);
   position: fixed;
   z-index: 30;
 }
@@ -501,11 +501,11 @@
 .terminal-panel-context-menu button {
   background: transparent;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
   cursor: pointer;
   font: inherit;
-  padding: 0.38rem 0.55rem;
+  padding: var(--js-space-1-5) var(--js-space-2);
   text-align: left;
 }
 

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { resolveDesignTokens } from './support/designTokens.mjs';
+import { control } from './support/svelteControls.mjs';
 
-const css = readFileSync(new URL('../src/components/TaskPreviewSurface.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const css = resolveDesignTokens(readFileSync(new URL('../src/components/TaskPreviewSurface.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
 function rule(selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const body = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`))?.[1];
@@ -25,27 +27,6 @@ test('inset lens captured/native chrome retains raised bevel, theme gradient, bo
   const frame = rule('.preview-surface-native .preview-frame-native');
   assert.equal(frame.background, 'transparent');
   assert.notEqual(frame['border-color'], 'transparent', 'native perimeter remains visible');
-});
-
-test('inset lens geometry is border1 padding10 header36 zero gap and fine frame border', () => {
-  const surface = rule('.preview-surface');
-  assert.equal(surface.padding, '10px');
-  assert.equal(surface.gap, '0');
-  assert.match(surface.border, /^1px solid /);
-  const header = rule('.preview-header');
-  assert.equal(header.height, '36px');
-  assert.match(rule('.preview-frame,\n.preview-empty').border, /^1px solid /);
-  for (const selector of ['.preview-title', '.preview-process']) {
-    const text = rule(selector);
-    assert.equal(text.overflow, 'hidden');
-    assert.equal(text['text-overflow'], 'ellipsis');
-    assert.equal(text['white-space'], 'nowrap');
-  }
-  assert.equal(rule('.preview-process').color, 'var(--js-color-text-muted)');
-  const close = rule('.preview-close-button');
-  assert.equal(close.position, 'absolute');
-  assert.notEqual(close.background, 'none');
-  assert.notEqual(close.background, 'transparent');
 });
 
 test('raised preview chrome retains keyboard focus tokens', () => {

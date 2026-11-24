@@ -19,6 +19,12 @@ const CLOSE_TIMEOUT_MS: u32 = 750;
 const ACTIVATE_RESTORE_ATTEMPTS: usize = 10;
 const ACTIVATE_RESTORE_DELAY_MS: u64 = 50;
 
+/// True when the window's thread is not pumping messages.
+fn window_is_hung(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    // SAFETY: plain query on a window handle; a stale handle reports false.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow(hwnd).as_bool() }
+}
+
 pub(super) fn activate_task_window(hwnd: String, minimize_if_active: bool) -> Result<(), String> {
     let hwnd = parse_hwnd(&hwnd)?;
     let target = resolve_activation_target(hwnd);
@@ -85,12 +91,20 @@ fn focus_task_window(hwnd: String) -> Result<(), String> {
     activate_window(resolve_activation_target(hwnd), hwnd)
 }
 
+/// Every focus path ends here (`activate_task_window`, the focus action, the
+/// gallery). A hung window never answers restore messages and attaching input
+/// queues to its thread would hang us with it, so a hung target gets only
+/// non-blocking calls: a posted restore, an async show and `SetForegroundWindow`.
+/// No restore wait, no `AttachThreadInput`.
 fn activate_window(
     target: windows::Win32::Foundation::HWND,
     raw_hwnd: windows::Win32::Foundation::HWND,
 ) -> Result<(), String> {
     if !window_exists(target) || !window_exists(raw_hwnd) {
         return Err("Task window is no longer available".to_string());
+    }
+    if window_is_hung(target) || window_is_hung(raw_hwnd) {
+        return activate_hung_window(target, raw_hwnd);
     }
 
     let restore_targets = activation_restore_targets(target, raw_hwnd);
@@ -168,6 +182,31 @@ fn activate_window(
     }
 
     Err("Failed to focus task window".to_string())
+}
+
+/// Best-effort focus for a window whose thread is not pumping messages: only
+/// calls that cannot block on it.
+fn activate_hung_window(
+    target: windows::Win32::Foundation::HWND,
+    raw_hwnd: windows::Win32::Foundation::HWND,
+) -> Result<(), String> {
+    for restore_target in activation_restore_targets(target, raw_hwnd) {
+        // SAFETY: PostMessageW queues and returns; it never waits on the target.
+        unsafe {
+            let _ = PostMessageW(
+                Some(restore_target),
+                WM_SYSCOMMAND,
+                WPARAM(SC_RESTORE as usize),
+                LPARAM(0),
+            );
+        }
+    }
+    // SAFETY: both calls are asynchronous or act on our own foreground state.
+    unsafe {
+        let _ = ShowWindowAsync(target, SW_SHOW);
+        let _ = SetForegroundWindow(target);
+    }
+    Ok(())
 }
 
 fn activation_restore_targets(
@@ -265,8 +304,10 @@ pub(crate) fn request_close_task_window_with_identity(
     let hwnd = parse_hwnd(&hwnd)?;
     request_close_with(
         || revalidate_close_target(hwnd, &expected_identity),
-        || unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
-            .map_err(|error| format!("Failed to request task window close: {error}")),
+        || {
+            unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+                .map_err(|error| format!("Failed to request task window close: {error}"))
+        },
     )
 }
 
@@ -461,16 +502,26 @@ mod tests {
     use std::cell::Cell;
 
     fn request_identity_fixture() -> TaskWindowIdentity {
-        TaskWindowIdentity { process_id: 42, creation_time: 99,
-            canonical_image_path: PathBuf::from(r"C:\fixture.exe") }
+        TaskWindowIdentity {
+            process_id: 42,
+            creation_time: 99,
+            canonical_image_path: PathBuf::from(r"C:\fixture.exe"),
+        }
     }
 
     #[test]
     fn request_only_close_dead_target_rejects_before_inspection_or_dispatch() {
         let expected = request_identity_fixture();
         let result = request_close_with(
-            || revalidate_close_target_with(&expected, || false, || panic!("dead target inspected")),
-            || panic!("dead target dispatched"));
+            || {
+                revalidate_close_target_with(
+                    &expected,
+                    || false,
+                    || panic!("dead target inspected"),
+                )
+            },
+            || panic!("dead target dispatched"),
+        );
         assert!(result.unwrap_err().contains("stale"));
     }
 
@@ -478,29 +529,49 @@ mod tests {
     fn request_only_close_identity_mismatches_and_inspection_failure_never_dispatch() {
         let expected = request_identity_fixture();
         for current in [
-            TaskWindowIdentity { process_id: 43, ..expected.clone() },
-            TaskWindowIdentity { creation_time: 100, ..expected.clone() },
-            TaskWindowIdentity { canonical_image_path: PathBuf::from(r"C:\other.exe"), ..expected.clone() },
+            TaskWindowIdentity {
+                process_id: 43,
+                ..expected.clone()
+            },
+            TaskWindowIdentity {
+                creation_time: 100,
+                ..expected.clone()
+            },
+            TaskWindowIdentity {
+                canonical_image_path: PathBuf::from(r"C:\other.exe"),
+                ..expected.clone()
+            },
         ] {
             assert!(request_close_with(
                 || revalidate_close_target_with(&expected, || true, || Ok(current)),
-                || panic!("identity mismatch dispatched")).is_err());
+                || panic!("identity mismatch dispatched")
+            )
+            .is_err());
         }
         let result = request_close_with(
             || revalidate_close_target_with(&expected, || true, || Err("inspection denied".into())),
-            || panic!("uninspectable target dispatched"));
+            || panic!("uninspectable target dispatched"),
+        );
         assert_eq!(result.unwrap_err(), "inspection denied");
     }
 
     #[test]
     fn request_only_close_valid_identity_dispatches_once_and_failure_never_retries() {
         let expected = request_identity_fixture();
-        for outcome in [Ok(()), Err("WM_CLOSE access denied".to_string()), Err("WM_CLOSE failed".to_string())] {
+        for outcome in [
+            Ok(()),
+            Err("WM_CLOSE access denied".to_string()),
+            Err("WM_CLOSE failed".to_string()),
+        ] {
             let dispatches = Cell::new(0);
             let wanted = outcome.clone();
             let result = request_close_with(
                 || revalidate_close_target_with(&expected, || true, || Ok(expected.clone())),
-                || { dispatches.set(dispatches.get() + 1); outcome });
+                || {
+                    dispatches.set(dispatches.get() + 1);
+                    outcome
+                },
+            );
             assert_eq!(result, wanted);
             assert_eq!(dispatches.get(), 1);
         }
@@ -508,13 +579,23 @@ mod tests {
 
     #[test]
     fn request_only_close_malformed_handle_and_shell_admission_errors_never_dispatch() {
-        assert!(request_close_task_window_with_identity("not-an-hwnd".into(), request_identity_fixture()).is_err());
+        assert!(request_close_task_window_with_identity(
+            "not-an-hwnd".into(),
+            request_identity_fixture()
+        )
+        .is_err());
         let shell_path = std::env::current_exe().unwrap();
         let rejected = super::super::reject_internal_shell_process_path(&shell_path).unwrap();
         assert!(rejected);
         assert!(request_close_with(
-            || if rejected { Err("internal shell target".into()) } else { Ok(()) },
-            || panic!("shell target dispatched")).is_err());
+            || if rejected {
+                Err("internal shell target".into())
+            } else {
+                Ok(())
+            },
+            || panic!("shell target dispatched")
+        )
+        .is_err());
     }
 
     #[test]

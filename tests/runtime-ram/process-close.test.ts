@@ -1,3 +1,4 @@
+import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { expect, it, vi } from 'vitest';
@@ -5,13 +6,13 @@ import ProcessManagerSurface from '../../src/components/ProcessManagerSurface.sv
 import { tauriMocks } from '../components/setup';
 import { context } from '../components/fixtures/system-info';
 
-const probe = (view: ReturnType<typeof render>) => (view.component as any).__ramProbe();
+const probe = (view: RenderResult<any>) => (view.component as any).__ramProbe();
 async function mount() {
   const handlers = new Map<string, (event: any) => void>();
   const tauri = tauriMocks();
   tauri.listen.mockImplementation(async (name, callback) => { handlers.set(name, callback); return () => handlers.delete(name); });
   let rows: any[] = Array.from({ length: 40 }, (_, i) => ({ pid: i + 1000, parentPid: 0, name: `Retained-${i}`, status: 'running', isKillable: true,
-    cpuPercent: 0, memoryBytes: 1024, iconDataUrl: `data:image/png;base64,${'A'.repeat(8192)}`, commandLine: 'cmd '.repeat(2048) }));
+    cpuPercent: 0, memoryBytes: 1024, iconUrl: `data:image/png;base64,${'A'.repeat(8192)}`, commandLine: 'cmd '.repeat(2048) }));
   let read = () => Promise.resolve(rows);
   tauri.invoke.mockImplementation(async (command) => {
     if (command === 'get_process_manager_context') return context(0, 0, 'processes', null, false);
@@ -51,7 +52,7 @@ it('late refresh cannot restore retired process payload after close or contamina
   const { view, open, setRead, setRows } = await mount();
   let resolve!: (rows: any[]) => void;
   setRead(() => new Promise((done) => { resolve = done; }));
-  await fireEvent.click(view.getByRole('button', { name: 'Refresh process manager', exact: true }));
+  await fireEvent.click(view.getByRole('button', { name: 'Refresh process manager', }));
   await waitFor(() => expect(resolve).toBeTypeOf('function'));
   await fireEvent.click(view.getByRole('button', { name: 'Close process manager' }));
   resolve([{ pid: 9999, name: 'STALE', status: 'running', isKillable: false }]);

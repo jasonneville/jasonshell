@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { normalizeRust } from './support/repoSource.mjs';
 const read = (path) => readFileSync(path, 'utf8');
 test('System Info commands have a single canonical TS/Rust inventory and registered handlers', () => {
   const ts = read('src/ipc/commands.ts'); const rust = read('src-tauri/src/contracts.rs'); const main = read('src-tauri/src/main.rs');
@@ -48,12 +49,12 @@ test('snapshot handler is a guarded read-only clone path, not a hardware or work
 test('manager authorization resolves the registered concrete instance rather than accepting label equality', () => {
   const source = read('src-tauri/src/process_manager.rs');
   const adapter = rustBody(source,'same_registered_instance');
-  assert.match(adapter,/get_webview_window\(label\)/);
-  assert.match(adapter,/window\.hwnd\(\)/); assert.match(adapter,/registered\.hwnd\(\)/);
-  assert.match(adapter,/actual\s*==\s*expected/,'current HWND identities compared');
+  assert.match(normalizeRust(adapter),/get_webview_window\(label\)/);
+  assert.match(normalizeRust(adapter),/window\.hwnd\(\)/); assert.match(adapter,/registered\.hwnd\(\)/);
+  assert.match(normalizeRust(adapter),/actual\s*==\s*expected/,'current HWND identities compared');
   const bridge = rustBody(source,'authorize_process_manager');
-  assert.match(bridge,/authorize_manager\(window\.label\(\)/);
-  assert.match(bridge,/same_registered_instance\(window,\s*PROCESS_MANAGER_LABEL\)/);
+  assert.match(normalizeRust(bridge),/authorize_manager\(window\.label\(\)/);
+  assert.match(normalizeRust(bridge),/same_registered_instance\(window,\s*PROCESS_MANAGER_LABEL\)/);
 });
 
 test('native closed-event producers carry retired context so delayed closes are generation/revision scoped', () => {
@@ -61,5 +62,5 @@ test('native closed-event producers carry retired context so delayed closes are 
   for(const [path,source] of [['process_manager.rs',bridge],['main.rs',main]]) {
     assert.doesNotMatch(source,/\.emit\(\s*(?:process_manager::)?PROCESS_MANAGER_CLOSED_EVENT\s*,\s*\(\)\s*\)/,`${path}: unversioned close can retire a later opening`);
   }
-  assert.match(bridge,/\.emit\(\s*PROCESS_MANAGER_CLOSED_EVENT\s*,[\s\S]*?\bcontext\b/,'closed payload includes authoritative retired context');
+  assert.match(bridge,/ipc::emit::to_label\([\s\S]*?PROCESS_MANAGER_CLOSED_EVENT\s*,[\s\S]*?\bcontext\b/,'closed payload includes authoritative retired context');
 });

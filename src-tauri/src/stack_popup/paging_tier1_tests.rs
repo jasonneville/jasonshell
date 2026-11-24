@@ -127,7 +127,11 @@ fn old_summary(entry: &fs::DirEntry) -> (String, bool, Option<u64>) {
         false
     };
     let name = entry.file_name().to_string_lossy().into_owned();
-    (name, is_dir, fs::metadata(&path).ok().and_then(|m| mtime_ms(&m)))
+    (
+        name,
+        is_dir,
+        fs::metadata(&path).ok().and_then(|m| mtime_ms(&m)),
+    )
 }
 
 /// Oracle: the pre-change comparator (allocating lowercase per comparison).
@@ -138,7 +142,9 @@ fn old_cmp(
 ) -> std::cmp::Ordering {
     if newest_first {
         match (a.2, b.2) {
-            (Some(x), Some(y)) => y.cmp(&x).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())),
+            (Some(x), Some(y)) => y
+                .cmp(&x)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())),
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, None) => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
@@ -152,9 +158,26 @@ fn old_cmp(
 }
 
 const UNICODE_NAMES: &[&str] = &[
-    "apple.txt", "Banana.txt", "cherry.txt", "Zebra.txt", "zulu.txt", "Éclair.txt", "ärger.txt",
-    "Ünder.txt", "éa.txt", "Ωmega.txt", "ωave.txt", "ǆ.txt", "Straße.txt", "strasse.txt",
-    "_under.txt", "10.txt", "2.txt", "日本.txt", "İstanbul.txt", "ıstanbul.txt",
+    "apple.txt",
+    "Banana.txt",
+    "cherry.txt",
+    "Zebra.txt",
+    "zulu.txt",
+    "Éclair.txt",
+    "ärger.txt",
+    "Ünder.txt",
+    "éa.txt",
+    "Ωmega.txt",
+    "ωave.txt",
+    "ǆ.txt",
+    "Straße.txt",
+    "strasse.txt",
+    "_under.txt",
+    "10.txt",
+    "2.txt",
+    "日本.txt",
+    "İstanbul.txt",
+    "ıstanbul.txt",
 ];
 
 #[test]
@@ -187,7 +210,10 @@ fn plain_files_and_dirs_never_use_the_per_path_resolver() {
             },
         );
         assert_eq!(calls.get(), 0, "{} must not open a handle", old.0);
-        assert_eq!((summary.name.clone(), summary.is_dir, summary.modified_at), old);
+        assert_eq!(
+            (summary.name.clone(), summary.is_dir, summary.modified_at),
+            old
+        );
         assert_eq!(&*summary.sort_key, old.0.to_lowercase().as_str());
         assert!(matches!(&summary.item, StackFolderEntryItem::Filesystem(p) if *p == entry.path()));
         seen += 1;
@@ -345,7 +371,8 @@ fn listing_order_matches_old_comparator_newest_first_with_ties() {
         let path = root.join(name);
         fs::write(&path, b"x").unwrap();
         let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
-        file.set_modified(base + Duration::from_secs(*offset)).unwrap();
+        file.set_modified(base + Duration::from_secs(*offset))
+            .unwrap();
     }
     let (entries, _) = collect_stack_folder_entries(&root.to_string_lossy(), true).unwrap();
     let mut oracle: Vec<_> = fs::read_dir(&root)
@@ -361,7 +388,11 @@ fn listing_order_matches_old_comparator_newest_first_with_ties() {
     // tie group (same mtime) ordered by lowercase name
     assert_eq!(
         names(&entries)[1..4],
-        ["Tie-A.txt".to_string(), "tie-b.txt".to_string(), "tie-é.txt".to_string()]
+        [
+            "Tie-A.txt".to_string(),
+            "tie-b.txt".to_string(),
+            "tie-é.txt".to_string()
+        ]
     );
     let _ = fs::remove_dir_all(&root);
 }
@@ -373,7 +404,11 @@ fn zip_children_finalize_order_matches_old_comparator() {
     let names_in: Vec<(String, bool)> = UNICODE_NAMES
         .iter()
         .map(|n| (n.to_string(), false))
-        .chain(["Beta-dir", "alpha-dir", "Ärztedir"].iter().map(|n| (n.to_string(), true)))
+        .chain(
+            ["Beta-dir", "alpha-dir", "Ärztedir"]
+                .iter()
+                .map(|n| (n.to_string(), true)),
+        )
         .collect();
     let mut lowered = std::collections::HashSet::new();
     let mut kept = Vec::new();
@@ -381,24 +416,32 @@ fn zip_children_finalize_order_matches_old_comparator() {
         if !lowered.insert(name.to_lowercase()) {
             continue; // avoid ties: HashMap iteration order is not deterministic
         }
-        by_name.insert(name.clone(), virtual_zip_stack_item(archive, "", &name, is_dir, 1));
+        by_name.insert(
+            name.clone(),
+            virtual_zip_stack_item(archive, "", &name, is_dir, 1),
+        );
         kept.push((name, is_dir, None::<u64>));
     }
     let mut warnings = Vec::new();
     let got = finalize_zip_children(by_name, archive, false, &mut warnings);
     kept.sort_by(|a, b| old_cmp(a, b, false));
-    assert_eq!(names(&got), kept.iter().map(|k| k.0.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        names(&got),
+        kept.iter().map(|k| k.0.clone()).collect::<Vec<_>>()
+    );
 }
 
 #[test]
 fn suggest_stack_paths_order_matches_old_comparator_and_lists_only_dirs() {
     let root = temp_root("suggest");
-    let dirs = ["Beta", "alpha", "Ärzte", "ärger", "Zulu", "éclair", "Ünder", "ωave", "Ωmega"];
+    let dirs = [
+        "Beta", "alpha", "Ärzte", "ärger", "Zulu", "éclair", "Ünder", "ωave", "Ωmega",
+    ];
     for d in dirs {
         fs::create_dir(root.join(d)).unwrap();
     }
     fs::write(root.join("a-file.txt"), b"x").unwrap();
-    let got = crate::stack_popup::suggest_stack_paths(
+    let got = crate::stack_popup::suggest_stack_paths_blocking(
         root.to_string_lossy().into_owned(),
         String::new(),
         Some(50),
@@ -408,15 +451,20 @@ fn suggest_stack_paths_order_matches_old_comparator_and_lists_only_dirs() {
         .unwrap()
         .filter_map(|e| {
             let e = e.unwrap();
-            e.path().is_dir().then(|| e.file_name().to_string_lossy().into_owned())
+            e.path()
+                .is_dir()
+                .then(|| e.file_name().to_string_lossy().into_owned())
         })
         .collect();
     oracle.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
-    assert_eq!(got.iter().map(|s| s.name.clone()).collect::<Vec<_>>(), oracle);
+    assert_eq!(
+        got.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+        oracle
+    );
     assert_eq!(got.len(), dirs.len());
 
     // prefix filter still case-insensitive incl. Unicode
-    let filtered = crate::stack_popup::suggest_stack_paths(
+    let filtered = crate::stack_popup::suggest_stack_paths_blocking(
         root.to_string_lossy().into_owned(),
         "Ä".to_string(),
         Some(50),
@@ -428,7 +476,10 @@ fn suggest_stack_paths_order_matches_old_comparator_and_lists_only_dirs() {
         .map(|d| d.to_string())
         .collect();
     want.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
-    assert_eq!(filtered.iter().map(|s| s.name.clone()).collect::<Vec<_>>(), want);
+    assert_eq!(
+        filtered.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+        want
+    );
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -460,6 +511,7 @@ fn page_item_from_carried_metadata_equals_stat_based_item_for_plain_rows() {
     }
     let mut perms = fs::metadata(&ro).unwrap().permissions();
     #[allow(clippy::permissions_set_readonly_false)]
+    // Windows-only test: clears the readonly attribute
     perms.set_readonly(false);
     let _ = fs::set_permissions(&ro, perms);
     let _ = fs::remove_dir_all(&root);
@@ -543,8 +595,15 @@ fn continuation_page_shows_fresh_size_after_file_changes_between_pages() {
     fs::write(root.join("b.txt"), vec![b'x'; 4096]).unwrap();
     let second = read_stack_folder_page_with_session(&path, Some(&session), 1, 1).unwrap();
     assert_eq!(second.items[0].name, "b.txt");
-    assert_eq!(second.items[0].size_bytes, Some(4096), "must not show stale size");
+    assert_eq!(
+        second.items[0].size_bytes,
+        Some(4096),
+        "must not show stale size"
+    );
     let want = mtime_ms(&fs::metadata(root.join("b.txt")).unwrap());
-    assert_eq!(second.items[0].modified_at, want, "must not show stale mtime");
+    assert_eq!(
+        second.items[0].modified_at, want,
+        "must not show stale mtime"
+    );
     let _ = fs::remove_dir_all(&root);
 }

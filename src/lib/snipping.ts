@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
+import { getSnipImage } from '../ipc/rawCommands.js';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { IPC_COMMANDS, IPC_EVENTS } from '../ipc';
@@ -95,7 +96,7 @@ export function observeSnipContext(phase: SnipContext['phase'], update: (context
 }
 
 export async function snipImageUrl(context: SnipContext, isCurrent: () => boolean = () => true): Promise<string> {
-  const bytes = await invoke<Uint8Array | ArrayBuffer>(IPC_COMMANDS.getSnipImage, imageArgs(context));
+  const bytes = await getSnipImage(imageArgs(context));
   if (!isCurrent()) throw new Error('stale');
   if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) throw new Error('image-failed');
   if (!bytes.byteLength || bytes.byteLength > 512 * 1024 * 1024) throw new Error('image-failed');

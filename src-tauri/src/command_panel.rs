@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -6,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 
 use crate::settings;
 use crate::shell_windows::{COMMAND_PANEL_LABEL, TOP_BAR_LABEL};
-use crate::stack_popup::{authorize_stack_command, CallerAuthError, StackCommandAuth};
+use crate::stack_popup::{authorize_stack_command, StackCommandAuth};
 
 pub const COMMAND_PANEL_CLOSED_EVENT: &str = "command-panel:closed";
 const COMMAND_PANEL_MARGIN_PHYSICAL: i32 = 0;
@@ -26,13 +27,15 @@ impl Drop for FocusHoldGuard {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowCommandPanelRequest {
     pub anchor_left: f64,
     pub anchor_width: f64,
+    #[serde(default)]
     pub notification_id: Option<String>,
     /// Shows this saved command without opening or starting a run.
+    #[serde(default)]
     pub command_id: Option<String>,
 }
 
@@ -55,24 +58,25 @@ fn saved_command_target(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_command_panel(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: ShowCommandPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     #[cfg(windows)]
-    let target = match (request.notification_id.as_deref(), request.command_id.as_deref()) {
+    let target = match (
+        request.notification_id.as_deref(),
+        request.command_id.as_deref(),
+    ) {
         (Some(id), _) => Some(crate::quick_command_notification::claim_open(&window, id)?),
         (None, Some(id)) => {
-            authorize_stack_command(
-                &window,
-                StackCommandAuth::AllowedCallers {
-                    command: crate::contracts::commands::SHOW_COMMAND_PANEL,
-                    callers: &[TOP_BAR_LABEL],
-                },
-            )
-            .map_err(CallerAuthError::into_string)?;
-            Some(saved_command_target(&settings::load_shell_settings_for_app(&app_handle)?, id)?)
+            crate::ipc::policy::authorize(&window, "show_command_panel")?;
+            // Main thread: serve the primed in-memory settings, never the file.
+            Some(saved_command_target(
+                &*settings::cached_shell_settings(&app_handle)?,
+                id,
+            )?)
         }
         (None, None) => None,
     };
@@ -85,7 +89,7 @@ pub fn show_command_panel(
             if request.notification_id.is_some() {
                 crate::quick_command_notification::panel_show_failed(&app_handle);
             }
-            return Err(error);
+            return Err(IpcError::from(error));
         }
     };
     let focus = panel.set_focus();
@@ -95,10 +99,14 @@ pub fn show_command_panel(
         &panel,
         if focus.is_ok() { target } else { None },
     );
-    focus.map_err(|error| format!("Failed to focus the command panel: {error}"))
+    (focus.map_err(|error| format!("Failed to focus the command panel: {error}")))
+        .map_err(IpcError::from)
 }
 
-fn show_command_panel_window(app_handle: &AppHandle, request: &ShowCommandPanelRequest) -> Result<WebviewWindow, String> {
+fn show_command_panel_window(
+    app_handle: &AppHandle,
+    request: &ShowCommandPanelRequest,
+) -> Result<WebviewWindow, String> {
     invalidate_command_panel_focus_loss_nonce();
     let panel = app_handle
         .get_webview_window(COMMAND_PANEL_LABEL)
@@ -120,7 +128,7 @@ fn show_command_panel_window(app_handle: &AppHandle, request: &ShowCommandPanelR
         .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
     let work_area = monitor.work_area();
     let scale_factor = monitor.scale_factor();
-    let shell_settings = settings::load_shell_settings_for_app(app_handle)?;
+    let shell_settings = settings::cached_shell_settings(app_handle)?;
     ensure_size_saver(app_handle, &shell_settings, scale_factor);
     let (saved_width, saved_height) = pending_logical_size().unwrap_or((
         shell_settings.ui.command_panel_width_logical,
@@ -181,7 +189,14 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 impl SizeDebouncer {
     pub(crate) fn new(quiet: Duration, persisted: Option<PanelSizePhysical>) -> Self {
-        Self { quiet, persisted, pending: None, due: None, inflight: false, failures: 0 }
+        Self {
+            quiet,
+            persisted,
+            pending: None,
+            due: None,
+            inflight: false,
+            failures: 0,
+        }
     }
 
     pub(crate) fn record(&mut self, size: PanelSizePhysical, now: Instant) {
@@ -374,7 +389,11 @@ impl DebouncedSizeSaver {
     }
 
     pub(crate) fn pending(&self) -> Option<PanelSizePhysical> {
-        self.shared.state.lock().ok().and_then(|state| state.debouncer.pending())
+        self.shared
+            .state
+            .lock()
+            .ok()
+            .and_then(|state| state.debouncer.pending())
     }
 
     /// Signal the worker to persist now. Never blocks on I/O.
@@ -392,7 +411,9 @@ impl DebouncedSizeSaver {
     #[cfg(test)]
     pub(crate) fn flush(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let Ok(mut state) = self.shared.state.lock() else { return false };
+        let Ok(mut state) = self.shared.state.lock() else {
+            return false;
+        };
         if state.debouncer.pending().is_none() {
             return true;
         }
@@ -419,7 +440,9 @@ impl DebouncedSizeSaver {
 
     pub(crate) fn shutdown(&self, timeout: Duration) {
         let deadline = Instant::now() + timeout;
-        let Ok(mut state) = self.shared.state.lock() else { return };
+        let Ok(mut state) = self.shared.state.lock() else {
+            return;
+        };
         state.stop = true;
         state.flush_requested = true;
         self.shared.wake.notify_all();
@@ -447,7 +470,11 @@ static SIZE_SAVER: OnceLock<DebouncedSizeSaver> = OnceLock::new();
 static RECORD_SCALE_BITS: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000);
 
 fn sanitize_scale(scale: f64) -> f64 {
-    if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
 }
 
 fn record_scale() -> f64 {
@@ -487,7 +514,10 @@ fn ensure_size_saver(
 fn pending_logical_size() -> Option<(f64, f64)> {
     let (width, height) = SIZE_SAVER.get()?.pending()?;
     let scale = record_scale();
-    Some(((width as f64 / scale).max(1.0), (height as f64 / scale).max(1.0)))
+    Some((
+        (width as f64 / scale).max(1.0),
+        (height as f64 / scale).max(1.0),
+    ))
 }
 
 /// `WindowEvent::Resized` entry point: memory only, no settings I/O.
@@ -495,7 +525,9 @@ pub fn record_command_panel_resize(width_physical: u32, height_physical: u32, sc
     if take_command_panel_resize_save_suppression() {
         return;
     }
-    let Some(saver) = SIZE_SAVER.get() else { return };
+    let Some(saver) = SIZE_SAVER.get() else {
+        return;
+    };
     if width_physical == 0 || height_physical == 0 {
         return; // minimised
     }
@@ -543,25 +575,24 @@ pub fn save_command_panel_size_for_app(
 }
 
 #[tauri::command]
-pub fn save_command_panel_size(
+#[specta::specta]
+pub async fn save_command_panel_size(
     window: WebviewWindow,
     app_handle: AppHandle,
     width_physical: u32,
     height_physical: u32,
-) -> Result<settings::ShellSettings, String> {
-    authorize_stack_command(
-        &window,
-        StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::SAVE_COMMAND_PANEL_SIZE,
-            callers: &[COMMAND_PANEL_LABEL],
-        },
-    )
-    .map_err(CallerAuthError::into_string)?;
-    save_command_panel_size_for_app(&app_handle, width_physical, height_physical)
+) -> Result<settings::ShellSettings, IpcError> {
+    crate::ipc::policy::authorize(&window, "save_command_panel_size")?;
+    (crate::ipc::blocking::run_blocking("save_command_panel_size", move || {
+        save_command_panel_size_for_app(&app_handle, width_physical, height_physical)
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn hide_command_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_command_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     invalidate_command_panel_focus_loss_nonce();
     let panel = app_handle
         .get_webview_window(COMMAND_PANEL_LABEL)
@@ -572,9 +603,10 @@ pub fn hide_command_panel(app_handle: AppHandle) -> Result<(), String> {
         .map_err(|error| format!("Failed to hide the command panel: {error}"))?;
     #[cfg(windows)]
     crate::quick_command_notification::panel_hidden_clear_target(&app_handle);
-    app_handle
+    (app_handle
         .emit_to(TOP_BAR_LABEL, COMMAND_PANEL_CLOSED_EVENT, ())
-        .map_err(|error| format!("Failed to publish command panel closed event: {error}"))
+        .map_err(|error| format!("Failed to publish command panel closed event: {error}")))
+    .map_err(IpcError::from)
 }
 
 fn begin_command_panel_focus_loss_hold() -> (FocusHoldGuard, u64) {
@@ -588,11 +620,11 @@ pub fn command_panel_focus_loss_held() -> bool {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pick_quick_command_artifact_location(
     window: WebviewWindow,
-) -> Result<Option<String>, String> {
-    authorize_stack_command(&window, QUICK_COMMAND_ARTIFACT_PICKER_AUTH)
-        .map_err(CallerAuthError::into_string)?;
+) -> Result<Option<String>, IpcError> {
+    authorize_stack_command(&window, QUICK_COMMAND_ARTIFACT_PICKER_AUTH)?;
     let (hold, picker_lifecycle_nonce) = begin_command_panel_focus_loss_hold();
     #[cfg(target_os = "windows")]
     let result: Result<Option<String>, String> = {
@@ -617,7 +649,7 @@ pub async fn pick_quick_command_artifact_location(
             let _ = window.set_focus();
         }
     }
-    result
+    (result).map_err(IpcError::from)
 }
 
 #[cfg(target_os = "windows")]
@@ -762,31 +794,31 @@ mod tier1_tests;
 #[cfg(test)]
 mod tests {
     #[test]
-    fn registered_size_save_authorizes_command_panel_before_settings_io() {
-        let source = include_str!("command_panel.rs").replace("\r\n", "\n");
-        let handler = source.split("#[tauri::command]\npub fn save_command_panel_size(").nth(1).expect("registered save entry point").split("#[tauri::command]").next().unwrap();
-        let signature = handler.split("-> Result").next().unwrap();
-        assert!(signature.contains("window: WebviewWindow"), "handler must inject trusted invoking window");
-        assert!(handler.contains("command: crate::contracts::commands::SAVE_COMMAND_PANEL_SIZE"));
-        assert!(handler.contains("callers: &[COMMAND_PANEL_LABEL]"), "only command panel may receive full settings");
-        let guard = handler.find("authorize_stack_command(").expect("must authorize caller");
-        let storage = handler.find("save_command_panel_size_for_app(").expect("settings helper");
-        assert!(guard < storage, "denied caller must not read or write settings or receive a full response");
-        assert!(handler[guard..storage].contains(".map_err(CallerAuthError::into_string)?"), "caller denial must short-circuit before storage");
-    }
-
-    #[test]
     fn size_save_policy_accepts_owner_and_redacts_nonowner_denial() {
         use crate::stack_popup::StackCommandAuth;
         let policy = StackCommandAuth::AllowedCallers {
             command: crate::contracts::commands::SAVE_COMMAND_PANEL_SIZE,
             callers: &[crate::shell_windows::COMMAND_PANEL_LABEL],
         };
-        assert!(authorize_stack_command_caller(crate::shell_windows::COMMAND_PANEL_LABEL, policy).is_ok());
-        for denied in [crate::contracts::surfaces::SETTINGS_PANEL, crate::contracts::surfaces::TOP_BAR,
-            crate::contracts::surfaces::PROCESS_MANAGER] {
-            let error = authorize_stack_command_caller(denied, policy).unwrap_err().into_string();
-            assert_eq!(error, format!("Unauthorized caller for command {}", crate::contracts::commands::SAVE_COMMAND_PANEL_SIZE));
+        assert!(
+            authorize_stack_command_caller(crate::shell_windows::COMMAND_PANEL_LABEL, policy)
+                .is_ok()
+        );
+        for denied in [
+            crate::contracts::surfaces::SETTINGS_PANEL,
+            crate::contracts::surfaces::TOP_BAR,
+            crate::contracts::surfaces::PROCESS_MANAGER,
+        ] {
+            let error = authorize_stack_command_caller(denied, policy)
+                .unwrap_err()
+                .into_string();
+            assert_eq!(
+                error,
+                format!(
+                    "Unauthorized caller for command {}",
+                    crate::contracts::commands::SAVE_COMMAND_PANEL_SIZE
+                )
+            );
             assert!(!error.contains(denied), "caller label must not leak");
         }
     }

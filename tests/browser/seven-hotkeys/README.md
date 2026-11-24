@@ -2,7 +2,7 @@
 
 Eighth-action Quick Commands follow-up:
 `pwsh -NoProfile -File tests/browser/seven-hotkeys/run-quick-command-hotkey.ps1`.
-Initial RED and proposed wire contract: `tests/quick-command-hotkey-evidence.md`.
+Initial RED and proposed wire contract: `docs/evidence/quick-command-hotkey-evidence.md`.
 This separate journey preserves the completed panel-toggle/composite fixtures.
 
 Start the test-only server from the repository root:

@@ -5,7 +5,7 @@
     "focusWindow": { "kind": "focusWindow", "windowId": "hwnd-1" },
     "openFile": { "kind": "openFile", "path": "C:\\data\\report.docx" },
     "openFolder": { "kind": "openFolder", "path": "C:\\data" },
-    "runCommand": { "kind": "runCommand", "commandId": "command:open-control-plane" },
+    "runCommand": { "kind": "runCommand", "commandId": "command:open-settings" },
     "runCommandQuick": { "kind": "runCommand", "commandId": "quick:build" },
     "openSetting": { "kind": "openSetting", "uri": "ms-settings:display" },
     "runControlPanel": { "kind": "runControlPanel", "executable": "control.exe", "args": ["Microsoft.Display"] },

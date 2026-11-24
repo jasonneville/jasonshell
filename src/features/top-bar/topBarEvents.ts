@@ -1,0 +1,111 @@
+// Every event the top bar listens to, in one place. Listeners are window-scoped (listenHere) and
+// registered through subscribeAll so a late registration after unmount is released immediately.
+import { EVENTS } from '../../ipc/events.js';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { IPC_EVENTS } from '../../ipc/events.js';
+import { listenHere, type ListenerRegistration } from '../../ipc/subscriptions';
+import { CONTEXT_MENU_OVERLAY_SELECT_EVENT, type ContextMenuOverlaySelection } from '../../lib/contextMenuOverlay';
+import {
+  SEARCH_ENGINE_PROGRESS_EVENT,
+  SEARCH_INDEX_REFRESHED_EVENT,
+  type SearchIndexRefreshedPayload,
+  type SearchProgressPayload
+} from '../../lib/searchEngine';
+import {
+  SEARCH_PANEL_ACTIVATE_EVENT,
+  SEARCH_PANEL_CLOSED_EVENT,
+  SEARCH_PANEL_EXPAND_GROUP_EVENT,
+  SEARCH_PANEL_KEY_EVENT,
+  SEARCH_PANEL_PIN_FOLDER_EVENT,
+  SEARCH_PANEL_QUERY_EVENT,
+  SEARCH_PANEL_SELECT_EVENT,
+  type SearchPanelQueryPayload
+} from '../../lib/searchPanel';
+import { STACK_PINS_UPDATED_EVENT, type StackPin } from '../../lib/stackPopup';
+import type { TaskbarWindow } from '../../lib/taskbarWindows';
+import type { SearchExpandableGroupId, SearchVisibleRowIdentity } from '../search/searchUxState';
+import type { AnchoredPanelKind, PanelsController } from './topBarPanels.svelte';
+import type { PinsController } from './topBarPins.svelte';
+import type { SearchController } from './topBarSearch.svelte';
+import type { SnipController } from './topBarSnip.svelte';
+import type { TopBarRefs } from './topBarRefs';
+
+const SEARCH_HOTKEY_TOGGLE_SEARCH_EVENT = EVENTS.searchToggleCentered;
+const TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT = EVENTS.terminalTogglePanel;
+const STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT = EVENTS.stackBrowserToggle;
+const SPEECH_HOTKEY_TOGGLE_EVENT = EVENTS.speechToggle;
+const STACK_POPUP_CLOSED_EVENT = EVENTS.stackPopupClosed;
+const TOP_BAR_TERMINAL_ACTIVITY_EVENT = EVENTS.terminalPanelActivity;
+const TASKBAR_WINDOWS_SNAPSHOT_EVENT = EVENTS.taskbarWindowsSnapshot;
+
+export type SpeechHotkeyActivation = { kind: 'start'; reservationId: number } | { kind: 'stop'; nonce: number };
+
+export type TopBarEventTargets = {
+  search: SearchController;
+  panels: PanelsController;
+  pins: PinsController;
+  snip: SnipController;
+  refs: TopBarRefs;
+  toggleSpeech(activation: SpeechHotkeyActivation): void;
+  isDisposed(): boolean;
+};
+
+const ANCHORED_PANELS: AnchoredPanelKind[] = ['audio', 'calendar', 'tray', 'terminal', 'command'];
+
+export function topBarListeners(target: TopBarEventTargets): ListenerRegistration[] {
+  const { search, panels, pins, snip } = target;
+  const onUi = (handler: () => void) => () => {
+    if (!target.isDisposed()) handler();
+  };
+  const command = () => document.querySelector('.command-button');
+  return [
+    // Requests addressed to the bar.
+    () => listenHere(IPC_EVENTS.settingsOpenRequested, onUi(() => void panels.openSettings(document.querySelector('.shell-home-button')))),
+    () => listenHere(IPC_EVENTS.quickCommandsToggle, onUi(() => void panels.toggleCommand(command()))),
+    () => listenHere<{ id: string }>(IPC_EVENTS.quickCommandNotificationOpenPanel, ({ payload }) => {
+      if (!target.isDisposed() && typeof payload?.id === 'string' && payload.id) {
+        void panels.queueTransition(() => panels.openCommand(command(), payload.id));
+      }
+    }),
+    // Snip handshake with the capture overlay.
+    () => listenHere<unknown>(IPC_EVENTS.snipPrepareBar, (event) => { void snip.prepareBar(event.payload); }),
+    () => listenHere<unknown>(IPC_EVENTS.snipReleaseBar, (event) => snip.releaseBar(event.payload)),
+    () => listenHere<unknown>(IPC_EVENTS.snipHotkeyFeedback, (event) => snip.receiveHotkeyFeedback(event.payload)),
+    // Hotkeys.
+    () => listenHere(SEARCH_HOTKEY_TOGGLE_SEARCH_EVENT, () => search.toggleCenteredFromHotkey()),
+    () => listenHere(TERMINAL_HOTKEY_TOGGLE_TERMINAL_EVENT, () => { void panels.toggle('terminal', target.refs.terminal); }),
+    () => listenHere(STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT, () => { void panels.toggleStackBrowserFromHotkey(); }),
+    () => listenHere<SpeechHotkeyActivation>(SPEECH_HOTKEY_TOGGLE_EVENT, (event) => target.toggleSpeech(event.payload)),
+    // Search panel webview.
+    () => listenHere<SearchVisibleRowIdentity | string>(SEARCH_PANEL_ACTIVATE_EVENT, (event) => search.activateFromPanel(event.payload)),
+    () => listenHere<SearchVisibleRowIdentity | string>(SEARCH_PANEL_SELECT_EVENT, (event) => search.selectVisibleRow(event.payload)),
+    () => listenHere<SearchExpandableGroupId>(SEARCH_PANEL_EXPAND_GROUP_EVENT, (event) => search.expandGroup(event.payload)),
+    () => listenHere<SearchPanelQueryPayload>(SEARCH_PANEL_QUERY_EVENT, (event) => search.receivePanelQuery(event.payload)),
+    () => listenHere<string>(SEARCH_PANEL_KEY_EVENT, (event) => { search.applyKeyboardAction(event.payload); }),
+    () => listenHere<string>(SEARCH_PANEL_PIN_FOLDER_EVENT, (event) => {
+      void pins.pinSearchFolder(event.payload).catch((error) => {
+        console.error('Failed to pin stack folder', error);
+      });
+    }),
+    () => listenHere(SEARCH_PANEL_CLOSED_EVENT, () => search.handleNativeClosed()),
+    () => listenHere<SearchProgressPayload>(SEARCH_ENGINE_PROGRESS_EVENT, (event) => search.runner.applyProgress(event.payload)),
+    () => listenHere<SearchIndexRefreshedPayload>(SEARCH_INDEX_REFRESHED_EVENT, (event) => search.handleIndexRefreshed(event.payload)),
+    () => listenHere<{ sequence: number; windows: TaskbarWindow[] }>(TASKBAR_WINDOWS_SNAPSHOT_EVENT, (event) => search.applyWindowsSnapshot(event.payload)),
+    // Panels and popups closing themselves.
+    () => listenHere(STACK_POPUP_CLOSED_EVENT, () => { panels.stackBrowserOpen = false; }),
+    ...ANCHORED_PANELS.map((kind): ListenerRegistration => () => listenHere(panels.closedEvent(kind), () => panels.markClosed(kind))),
+    () => listenHere<{ active?: boolean; completed?: boolean }>(TOP_BAR_TERMINAL_ACTIVITY_EVENT, (event) => panels.receiveTerminalActivity(event.payload)),
+    // Pins and their menu.
+    () => listenHere<ContextMenuOverlaySelection>(CONTEXT_MENU_OVERLAY_SELECT_EVENT, (event) => {
+      void pins.handleContextMenuSelection(event.payload).catch((error) => {
+        console.error('Failed to apply top bar context menu action', error);
+      });
+    }),
+    () => listenHere<StackPin[]>(STACK_PINS_UPDATED_EVENT, (event) => {
+      void pins.apply(event.payload).catch((error) => console.error('Failed to apply stack pins update', error));
+    }),
+    () => getCurrentWindow().onDragDropEvent((event) => {
+      if (event.payload.type === 'drop') void pins.pinAndOpenDroppedFolders(event.payload.paths, target.refs.pinRail);
+    })
+  ];
+}

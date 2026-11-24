@@ -1,34 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { extractFunctionBody } from './support/sourceExtract.mjs';
 
 const stackPopupSource = readFileSync(new URL('../src/lib/stackPopup.ts', import.meta.url), 'utf8');
 
 const alpha = { id: 'C:\\Alpha', name: 'Alpha', path: 'C:\\Alpha' };
 const beta = { id: 'C:\\Beta', name: 'Beta', path: 'C:\\Beta' };
-
-function extractFunctionBody(source, functionName) {
-  const start = source.indexOf(`export async function ${functionName}`);
-  assert.notEqual(start, -1, `${functionName} must stay exported for Stack Browser pin actions`);
-
-  const openBrace = source.indexOf('{', start);
-  assert.notEqual(openBrace, -1, `${functionName} must have a function body`);
-
-  let depth = 0;
-  for (let index = openBrace; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === '{') {
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return source.slice(openBrace + 1, index);
-      }
-    }
-  }
-
-  assert.fail(`${functionName} body did not close`);
-}
 
 function currentPinMutationEventPayload({ mutationReturnedPins, postMutationListPins }) {
   const pinStackFolderBody = extractFunctionBody(stackPopupSource, 'pinStackFolder');
@@ -37,7 +15,7 @@ function currentPinMutationEventPayload({ mutationReturnedPins, postMutationList
     return postMutationListPins;
   }
 
-  if (/(pin_stack_folder|IPC_COMMANDS\.pinStackFolder)/.test(pinStackFolderBody) && /emitStackPinsUpdated\(pins\)/.test(pinStackFolderBody)) {
+  if (/(pin_stack_folder|IPC_COMMANDS\.pinStackFolder)/.test(pinStackFolderBody) && /return pins;/.test(pinStackFolderBody) && !/emit/.test(pinStackFolderBody)) {
     return mutationReturnedPins;
   }
 

@@ -1,4 +1,5 @@
 import { defaultShellSettings } from '../../../src/lib/settings';
+import { handleUiStateCommand, NOT_HANDLED } from '../support/mockRustUiState';
 import { context, processRow, snapshot } from '../../components/fixtures/system-info';
 
 type Listener = { name: string; receiver: string; target: any; handler: (event: any) => void };
@@ -71,6 +72,9 @@ export function convertFileSrc(path: string) { return path; }
 
 export async function invoke(command: string, args: Record<string, any> = {}) {
   const n = native(); n.record('invoke', { caller: label(), command, args });
+  // Rust-owned UI state (themes, preferences, orders): a shared in-page document, never an unexpected call.
+  const ui = handleUiStateCommand(command, args, () => undefined);
+  if (ui !== NOT_HANDLED) return ui;
   if (command === 'load_shell_settings') return structuredClone(n.settings);
   if (command === 'get_standard_hotkey_status') { if (!n.settingsFocused) throw new Error('Settings must be visible and focused'); return n.status(); }
   if (command === 'begin_standard_hotkey_capture') {

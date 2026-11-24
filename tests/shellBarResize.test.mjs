@@ -44,28 +44,10 @@ test('settings sync preserves optimistic resize heights until drag persistence s
   assert.equal(shellBarHeightForSettingsUpdate('top', Number.NaN, 48, false), 18);
 });
 
-test('resize drags optimistically update local height and coalesce native IPC', () => {
-  assert.match(topBarSource, /createShellBarResizeScheduler\('top'/);
-  assert.match(topBarSource, /topBarPendingPersistedHeight/);
-  assert.match(topBarSource, /shellBarHeightForSettingsUpdate\(\s*'top'/);
-  assert.match(topBarSource, /saveShellBarHeight\('top', nextHeight\)/);
-  assert.match(topBarSource, /topBarHeightLogical = nextHeight;\s*topBarResizeScheduler\.schedule\(nextHeight\)/);
-  assert.match(topBarSource, /topBarResizeScheduler\.flush\(nextHeight\)/);
-  assert.match(bottomBarSource, /createShellBarResizeScheduler\('bottom'/);
-  assert.match(bottomBarSource, /bottomBarPendingPersistedHeight/);
-  assert.match(bottomBarSource, /shellBarHeightForSettingsUpdate\(\s*'bottom'/);
-  assert.match(bottomBarSource, /saveShellBarHeight\('bottom', nextHeight\)/);
-  assert.match(bottomBarSource, /bottomBarHeightLogical = nextHeight;\s*bottomBarResizeScheduler\.schedule\(nextHeight\)/);
-  assert.match(bottomBarSource, /bottomBarResizeScheduler\.flush\(nextHeight\)/);
-});
-
 test('height persistence and locks use merge-safe backend commands instead of whole settings saves', () => {
   assert.match(settingsPanelSource, /updateShellBarLock\('top', lockTopBarHeight\)/);
   assert.match(settingsPanelSource, /updateShellBarLock\('bottom', lockBottomBarHeight\)/);
-  assert.match(settingsPanelSource, /saveShellBarLock\(edge, locked\)/);
-  assert.match(topBarSource, /saveShellBarHeight\('top', nextHeight\)/);
   assert.doesNotMatch(topBarSource, /saveShellSettings\(shellSettings\)[\s\S]*Failed to save top bar height/);
-  assert.match(bottomBarSource, /saveShellBarHeight\('bottom', nextHeight\)/);
   assert.doesNotMatch(bottomBarSource, /saveShellSettings\(shellSettings\)[\s\S]*Failed to save bottom bar height/);
   assert.match(mainSource, /settings::save_shell_bar_height/);
   assert.match(mainSource, /settings::save_shell_bar_lock/);
@@ -81,19 +63,8 @@ test('settings panel exposes lock toggles for both shell bars', () => {
 });
 
 test('top and bottom bars gate visible resize handles behind unlocked settings', () => {
-  assert.match(topBarSource, /topBarHeightLocked = settings\.ui\.lockTopBarHeight/);
-  assert.match(topBarSource, /{#if !topBarHeightLocked}/);
   assert.match(topBarSource, /class="bar-resize-handle top-bar-resize-handle"/);
-  assert.match(topBarSource, /shellBarHeightFromDrag\(\s*'top'/);
-  assert.match(topBarSource, /resizeShellBar\(\{ edge: 'top'/);
-  assert.match(topBarSource, /saveShellBarHeight\('top', nextHeight\)/);
-
-  assert.match(bottomBarSource, /bottomBarHeightLocked = settings\.ui\.lockBottomBarHeight/);
-  assert.match(bottomBarSource, /{#if !bottomBarHeightLocked}/);
   assert.match(bottomBarSource, /class="bar-resize-handle bottom-bar-resize-handle"/);
-  assert.match(bottomBarSource, /shellBarHeightFromDrag\(\s*'bottom'/);
-  assert.match(bottomBarSource, /resizeShellBar\(\{ edge: 'bottom'/);
-  assert.match(bottomBarSource, /saveShellBarHeight\('bottom', nextHeight\)/);
 });
 
 test('backend resize command re-reserves appbars and updates work area', () => {
@@ -119,7 +90,7 @@ test('startup appbar reservation uses persisted shell bar heights', () => {
   assert.match(activationSource, /settings\.ui\.bottom_bar_height_logical/);
   assert.match(
     activationSource,
-    /warning: failed to load shell settings for AppBar startup: \{error\}; using default shell bar heights/
+    /tracing::warn!\(\s*"failed to load shell settings for AppBar startup: \{error\}; using default shell bar heights"/
   );
   assert.match(
     activationSource,

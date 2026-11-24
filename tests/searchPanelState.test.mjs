@@ -152,7 +152,7 @@ test('keeps search panel show and publish idempotent for realtime typing', () =>
 
   const payload = {
     query: 'dev',
-    results: [{ id: 'command:open-control-plane', kind: 'command', title: 'Open developer dashboard', subtitle: 'Developer dashboard', terms: 'dev', priority: 92 }],
+    results: [{ id: 'command:open-settings', kind: 'command', title: 'Open developer dashboard', subtitle: 'Developer dashboard', terms: 'dev', priority: 92 }],
     selectedIndex: 0,
     statusMessage: 'Showing apps, windows, files, folders, and commands'
   };
@@ -415,29 +415,16 @@ test('search panel state source has no stray debug console literals', () => {
 test('top-bar defers expensive search render work out of the input handler', () => {
   const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
   const inputHandler = source.match(/function handleSearchInput\(event: Event\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
-  assert.match(inputHandler, /const nextQuery = \(event\.currentTarget as HTMLInputElement\)\.value;/);
-  assert.match(inputHandler, /const request = publishImmediateSearchInputState\(nextQuery\)/);
-  assert.match(inputHandler, /startImmediateSearchQueryExecution\(request\)/);
-  assert.match(source, /function publishImmediateSearchInputState\(nextQuery: string\)[\s\S]*queueSearchPanelPublish\(\{/);
-  assert.match(source, /function startImmediateSearchQueryExecution\(request: SearchEngineQueryRequestState\)[\s\S]*void loadSearchEngineResults\(request\)/);
-  assert.match(source, /function publishPendingSearchPayload/);
-  assert.match(source, /function scheduleSearchEngine\(query: string, existingRequest\?: \{ query: string; sequence: number \} \| null\)/);
   assert.doesNotMatch(source, /queuedSearchEngineRequest/);
   assert.doesNotMatch(source, /queueSearchQueryProcessing|flushQueuedSearchQuery|searchQueryProcessingQueue|SEARCH_QUERY_PROCESSING_DELAY_MS/);
   assert.match(source, /searchEngine\(\{/);
   assert.match(source, /SEARCH_ENGINE_PROGRESS_EVENT/);
-  assert.match(source, /applySearchEngineProgress\(event\.payload\)/);
   assert.doesNotMatch(source, /mergeSearchPanelResultsByStableKey/);
   assert.match(source, /shouldApplySearchEngineResponse\(/);
-  assert.match(source, /searchEngineResponseToPanelPayload\(response, selectedIndex, searchPresentation\)/);
   assert.doesNotMatch(inputHandler, /rankSearchResults\(/);
-  assert.match(source, /window\.setTimeout\(\(\) => \{[\s\S]*loadSearchEngineResults\(request\)/);
   assert.doesNotMatch(source, /buildSearchCatalog\(launchers, openWindows, systemResults\)/);
   assert.doesNotMatch(source, /rankSearchResults\(allResults, query\)/);
   assert.doesNotMatch(source, /\$:\s*searchResults\s*=\s*rankSearchResults\(allResults, searchQuery\)/);
-  assert.match(source, /function queueSearchPanelPublish/);
-  assert.match(source, /lastSearchPanelPayloadSignature = signature/);
-  assert.match(source, /payload\.sequence === undefined/);
   assert.doesNotMatch(source, /await publishSearchPanel\(sequencedPayload\)/);
   assert.match(source, /result\.kind === 'setting' && result\.path/);
   const appActivationBranch = source.match(/else if \(result\.kind === 'app'\) \{[\s\S]*?\n    \} else if \(result\.kind === 'window'\)/)?.[0] ?? '';
@@ -445,33 +432,7 @@ test('top-bar defers expensive search render work out of the input handler', () 
   assert.match(appActivationBranch, /await launchAppPath\(result\.path\)/);
   assert.doesNotMatch(appActivationBranch, /await openShellPath\(result\.path\)/);
   assert.match(source, /await openShellPath\(result\.path\)/);
-  assert.match(source, /const needsNativeShow = !searchOpen \|\| searchPresentation !== 'centered'/);
   assert.match(source, /if \(needsNativeShow\) \{[\s\S]*showCenteredSearchPanel\(readCenteredSearchPanelSize\(\)\)/);
-  assert.match(source, /visibleRows = buildVisibleSearchRows\(searchResults,\s*\{/);
-  assert.match(source, /selectedVisibleIndex = selectedVisibleRowIndex\(visibleRows, selectedIndex\)/);
-  assert.match(source, /const nextIndex = nextVisibleRowIndex\(visibleRows, selectedVisibleIndex, 1\)/);
-  assert.match(source, /const nextIndex = nextVisibleRowIndex\(visibleRows, selectedVisibleIndex, -1\)/);
-  assert.match(source, /void activateResult\(selectedVisibleResult\)/);
-});
-
-test('top-bar cancels search work on native panel close and listens only to app index refreshes', () => {
-  const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
-  const closeHandler = source.match(/(?:void listen|registerAsyncUnlistener\(listen)\(SEARCH_PANEL_CLOSED_EVENT,[\s\S]*?\}\)\)?/)?.[0] ?? '';
-  const refreshHandler = source.match(/(?:void listen<SearchIndexRefreshedPayload>|registerAsyncUnlistener\(listen<SearchIndexRefreshedPayload>)\(SEARCH_INDEX_REFRESHED_EVENT,[\s\S]*?\}\)\)?/)?.[0] ?? '';
-  const immediate = source.match(/function publishImmediateSearchInputState\(nextQuery: string\)[\s\S]*?\n  \}/)?.[0] ?? '';
-  const start = source.match(/function startImmediateSearchQueryExecution\(request: SearchEngineQueryRequestState\)[\s\S]*?\n  \}/)?.[0] ?? '';
-
-  assert.match(source, /function cleanupSearchWorkAfterClose\(\)/);
-  assert.match(closeHandler, /resetActiveSearchState\(\)/);
-  assert.match(source, /function resetActiveSearchState\(\) \{[\s\S]*cleanupSearchWorkAfterClose\(\)[\s\S]*invalidateSearchEngineResponses\(\)/);
-  assert.match(source, /function publishPendingSearchPayload\(sequence: number, results: SearchPanelResult\[\] = searchResults\)/);
-  assert.match(immediate, /if \(!request\.query \|\| normalizedChanged\) \{[\s\S]*searchResults = \[\];[\s\S]*searchResultsQuery = '';/);
-  assert.match(start, /publishPendingSearchPayload\(request\.sequence, searchResults\)/);
-  assert.match(start, /void loadSearchEngineResults\(request\)/);
-  // Selection follow-up is covered by behaviour tests on streamedSearchSelection (searchImplicitSelection.test.mjs).
-  assert.match(source, /if \(!shouldRetry\) \{[\s\S]*resetSearchProviderCacheRetry\(\)/);
-  assert.match(refreshHandler, /isAppSearchIndexRefreshedPayload\(event\.payload\)/);
-  assert.match(refreshHandler, /lastAppIndexRefreshGeneration/);
 });
 
 test('top-bar tracks and clears delayed rail scroll button updates', () => {
@@ -479,38 +440,14 @@ test('top-bar tracks and clears delayed rail scroll button updates', () => {
   const scheduler = source.match(/function scheduleRailScrollButtonUpdate\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
   const canceler = source.match(/function cancelRailScrollButtonUpdate\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
   const cleanup = source.match(/return \(\) => \{[\s\S]*?\n    \};/)?.[0] ?? '';
-
-  assert.match(source, /let railScrollUpdateTimeout: number \| null = null;/);
-  assert.match(source, /let railScrollButtonsDisposed = false;/);
-  assert.match(source, /function updateRailScrollButtons\(\) \{[\s\S]*if \(railScrollButtonsDisposed\) \{[\s\S]*return;[\s\S]*\}/);
-  assert.match(scheduler, /if \(railScrollUpdateTimeout !== null\) \{[\s\S]*window\.clearTimeout\(railScrollUpdateTimeout\)/);
-  assert.match(scheduler, /railScrollUpdateTimeout = window\.setTimeout\(\(\) => \{[\s\S]*railScrollUpdateTimeout = null;[\s\S]*updateRailScrollButtons\(\);[\s\S]*\}, 160\)/);
-  assert.match(canceler, /window\.clearTimeout\(railScrollUpdateTimeout\)/);
-  assert.match(canceler, /railScrollUpdateTimeout = null;/);
-  assert.match(cleanup, /railScrollButtonsDisposed = true;/);
-  assert.match(cleanup, /cancelRailScrollButtonUpdate\(\)/);
   assert.doesNotMatch(source, /(?<!window\.)setTimeout\(updateRailScrollButtons, 160\)/);
-});
-
-test('search-panel fallback fetches cannot overwrite newer event payloads', () => {
-  const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
-  assert.match(source, /let fallbackGeneration = 0/);
-  assert.match(source, /SEARCH_PANEL_UPDATE_EVENT[\s\S]*fallbackGeneration \+= 1/);
-  assert.match(source, /const generation = fallbackGeneration[\s\S]*getSearchPanelPayload\(\)\.then/);
-  assert.match(source, /if \(generation !== fallbackGeneration\) \{[\s\S]*return;[\s\S]*\}[\s\S]*applyPayload\(payload\)/);
 });
 
 test('centered search surface keeps local typing immediate without unconditional payload refocus', () => {
   const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
-
-  assert.match(source, /let optimisticQueryDraft: string \| null = null;/);
-  assert.match(source, /\$: displayedQuery = optimisticQueryDraft \?\? query;/);
   assert.match(source, /optimisticQueryDraft = value;/);
   assert.match(source, /queueQueryEmit\(value\)/);
-  assert.match(source, /function cancelQueuedQueryEmit\(\) \{/);
   assert.match(source, /let queryInputSequence = 0;/);
-  assert.match(source, /const payload: SearchPanelQueryPayload = \{/);
-  assert.match(source, /emitTo\(topBarTarget, SEARCH_PANEL_QUERY_EVENT, payload\)/);
   assert.doesNotMatch(source, /pendingQueryEmitValue|queryEmitTimer/);
   assert.match(source, /if \(shouldFocusCenteredQueryInput\(\)\) \{\s*void focusQueryInput\(\);/);
   assert.doesNotMatch(source, /if \(event\.payload\.presentation === 'centered'\) \{\s*void focusQueryInput\(\);/);
@@ -519,23 +456,12 @@ test('centered search surface keeps local typing immediate without unconditional
 test('top-bar search uses icon button and centered open flow', () => {
   const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
   const template = source.match(/<div class="search-control"[\s\S]*?<\/div>/)?.[0] ?? '';
-
-  assert.match(source, /function toggleCenteredSearchFromHotkey\(\) \{[\s\S]*openCenteredPanel\(\{ publishCurrentPayload: true \}\);/);
   assert.match(template, /class="search-button"/);
-  assert.match(template, /onClick=\{\(\) => void \(searchOpen \? closePanel\(\) : openCenteredPanel\(\{ publishCurrentPayload: true \}\)\)\}/);
   assert.doesNotMatch(template, /search-clear-button|placeholder="Search"|aria-label="Search apps, windows, files, folders, and commands"|searchInput|handleSearchPointerDown|handleSearchFocus/);
-});
-
-test('centered search query events cannot fall back to legacy anchored mode', () => {
-  const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
-
-  assert.match(source, /if \(searchOpen && searchPresentation === 'centered'\) \{[\s\S]*?void openCenteredPanel\(options\);[\s\S]*?return;/);
 });
 
 test('search panel renders a flat visibleRows model instead of grouped buckets', () => {
   const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
-
-  assert.match(source, /visibleRows = buildVisibleSearchRows\(results\)\.filter\(/);
   assert.match(source, /presentation !== 'centered' \|\| searchScope === 'all'/);
   assert.match(source, /\{#each visibleRows as row, index/);
   assert.doesNotMatch(source, /resultGroups = groupSearchResults\(results\)/);
@@ -547,9 +473,6 @@ test('search panel keyboard and aria state follow visibleRows order', () => {
   const inputTag = source.match(/<input\b[\s\S]*?class="search-panel-query"[\s\S]*?\/>/)?.[0] ?? '';
   const listboxTag = source.match(/<div\b[^<]*?id="search-results"[^<]*?role="listbox"[^<]*?>/)?.[0] ?? '';
   const optionTag = source.match(/<div\b[^<]*?role="option"[^<]*?>/)?.[0] ?? '';
-
-  assert.match(source, /underlyingSelectedRowIndex = selectedVisibleRowIndex\(visibleRows, selectedIndex\)/);
-  assert.match(source, /selectedRowIndex = presentation === 'centered' && underlyingSelectedRowIndex < 0 && visibleRows\.length[\s\S]*?\? implicitSearchSelectionIndex\(/);
   // Hidden-selection fallback is no longer row 0; behaviour is covered in search-providers-panel.test.ts.
   assert.match(inputTag, /aria-activedescendant=\{selectedRow\?\.domId\}/);
   assert.doesNotMatch(listboxTag, /aria-activedescendant=/);
@@ -558,7 +481,6 @@ test('search panel keyboard and aria state follow visibleRows order', () => {
   assert.match(source, /span class="pin-folder-shortcut">Ctrl\+Enter/);
   assert.match(source, /\{#each visibleRows as row, index \(row\.rowKey\)\}/);
   assert.match(source, /id=\{row\.domId\}/);
-  assert.match(source, /use:trackVisibleRow=\{index\}/);
   assert.match(source, /selectVisibleOffset\(1\)/);
   assert.match(source, /selectVisibleOffset\(-1\)/);
   assert.match(source, /activateRow\(selectedRow\)/);

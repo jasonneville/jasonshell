@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../ipc/invoke';
   import { basicSetup } from 'codemirror';
   import { EditorState, StateEffect, StateField } from '@codemirror/state';
   import { EditorView, keymap } from '@codemirror/view';
@@ -29,14 +29,14 @@
       value,
     ),
   });
-  let host: HTMLDivElement;
+  let host = $state<HTMLDivElement>();
   let view: EditorView;
-  let fixture: 'ime' | 'giant' = 'ime';
-  let adjacentArrived = false;
-  let composing = false;
-  let inputCommits = 0;
+  let fixture = $state<'ime' | 'giant'>('ime');
+  let adjacentArrived = $state(false);
+  let composing = $state(false);
+  let inputCommits = $state(0);
   let harnessState = createImeHarnessState(IME_LEASE);
-  let status = 'Ready. Activate a real IME or assistive technology.';
+  let status = $state('Ready. Activate a real IME or assistive technology.');
 
   async function record(kind: string, metadata: Record<string, unknown> = {}) {
     try { await invoke('p03_record', { event: { kind, timeMs: performance.now(), metadata } }); }
@@ -98,7 +98,7 @@
 
   onMount(() => {
     view = new EditorView({
-      parent: host,
+      parent: host!,
       state: EditorState.create({
         doc: IME_LEASE,
         extensions: [
@@ -153,11 +153,11 @@
   <h1>P03 native bounded projection experiment</h1>
   <p id="fixture-description">Only current bounded lease text is editable and exposed to accessibility APIs. No whole-file mirror or synthetic newline exists.</p>
   <div class="controls" role="group" aria-label="Deterministic fixtures">
-    <button type="button" on:click={() => setFixture('ime')}>Mount IME boundary fixture</button>
+    <button type="button" onclick={() => setFixture('ime')}>Mount IME boundary fixture</button>
     <span>Press Ctrl+Shift+L inside editor to arrive adjacent lease without moving focus.</span>
-    <button type="button" on:click={() => setFixture('giant')}>Mount 20,001 combining + RTL fixture</button>
-    <button type="button" on:click={copySelection}>Copy editor selection</button>
-    <button type="button" on:click={saveEvidence}>Save evidence summary</button>
+    <button type="button" onclick={() => setFixture('giant')}>Mount 20,001 combining + RTL fixture</button>
+    <button type="button" onclick={copySelection}>Copy editor selection</button>
+    <button type="button" onclick={saveEvidence}>Save evidence summary</button>
   </div>
   <dl><dt>Fixture</dt><dd>{fixture}</dd><dt>Composition active</dt><dd>{composing}</dd><dt>Input commits</dt><dd>{inputCommits}</dd><dt>Adjacent arrived</dt><dd>{adjacentArrived}</dd></dl>
   <div class="editor" bind:this={host}></div>

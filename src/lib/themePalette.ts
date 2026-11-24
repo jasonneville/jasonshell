@@ -1,4 +1,5 @@
 import { BUILTIN_THEME_PALETTES } from './builtinThemePalettes.generated.js';
+import { isCustomThemeId } from './customThemeId.js';
 import { normalizeShellThemeId, shellThemeById, type ShellThemeId, type ShellThemeMode } from './themes.js';
 
 export type ThemePalette = Record<string, string>;
@@ -193,7 +194,7 @@ export function createCustomTheme(source: unknown, label: string, id: `custom:${
 export function validateCustomTheme(input: unknown): CustomTheme {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid custom theme');
   const value = input as Record<string, unknown>;
-  if (typeof value.id !== 'string' || !/^custom:[a-zA-Z0-9_-]{1,100}$/.test(value.id)) throw new Error('Invalid custom theme ID');
+  if (!isCustomThemeId(value.id)) throw new Error('Invalid custom theme ID');
   if (typeof value.label !== 'string' || !value.label.trim() || value.label.trim().length > 80 || /[\u0000-\u001f\u007f]/.test(value.label)) throw new Error('Theme name must be 1–80 characters');
   if (normalizeShellThemeId(value.baseBuiltinId) !== value.baseBuiltinId) throw new Error('Invalid base theme');
   if (value.mode !== 'dark' && value.mode !== 'light') throw new Error('Invalid color scheme');

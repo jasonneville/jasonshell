@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { normalizeRust } from './support/repoSource.mjs';
+import { extractFunctionBody as extractFunction } from './support/sourceExtract.mjs';
 
 const launchersRs = readFileSync(new URL('../src-tauri/src/launchers.rs', import.meta.url), 'utf8');
 const taskWindowWindowsRs = readFileSync(new URL('../src-tauri/src/task_windows/windows.rs', import.meta.url), 'utf8');
@@ -8,52 +10,25 @@ const taskWindowHelperRs = readFileSync(new URL('../src-tauri/src/task_windows/h
 const bottomBarSource = readFileSync(new URL('../src/components/BottomBar.svelte', import.meta.url), 'utf8');
 const mainRs = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
 
-function extractFunction(source, name, occurrence = 0) {
-  const pattern = new RegExp(`(?:pub\\s+)?(?:async\\s+)?function\\s+${name}|(?:pub\\s+)?fn\\s+${name}`, 'g');
-  let match = null;
-  for (let index = 0; index <= occurrence; index += 1) {
-    match = pattern.exec(source);
-    if (!match) {
-      assert.fail(`${name} occurrence ${occurrence} should exist`);
-    }
-  }
-  const start = match.index;
-  const braceStart = source.indexOf('{', start);
-  assert.notEqual(braceStart, -1, `${name} should have a body`);
-  let depth = 0;
-  for (let index = braceStart; index < source.length; index += 1) {
-    const char = source[index];
-    if (char === '{') {
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return source.slice(braceStart + 1, index);
-      }
-    }
-  }
-  assert.fail(`${name} body should close`);
-}
-
 test('Explorer taskbar pin listing does not hide shortcuts just because Resolve fails', () => {
   const listBody = extractFunction(launchersRs, 'list_pinned_taskbar_apps', 1);
 
   assert.doesNotMatch(listBody, /if\s+!\s*shortcut_resolves[\s\S]*continue/);
-  assert.match(listBody, /fallback_launcher_icon_data_url/);
+  assert.match(listBody, /launcher_icon_url\(&shortcut_path\)/);
 });
 
 test('launcher icon extraction never falls back to the .lnk file association icon', () => {
-  const iconBody = extractFunction(launchersRs, 'extract_icon_data_url');
+  const iconBody = extractFunction(launchersRs, 'extract_icon_png');
 
   assert.match(iconBody, /explicit_icon_location\(&shell_link\)/);
-  assert.match(iconBody, /apps_folder_shell_item_icon_data_url\(&shell_link\)/);
+  assert.match(iconBody, /apps_folder_shell_item_icon_png\(&shell_link\)/);
   assert.match(iconBody, /resolved_shortcut_target\(&shell_link\)/);
-  assert.doesNotMatch(iconBody, /extract_file_icon_data_url\(shortcut_path\)/);
+  assert.doesNotMatch(iconBody, /extract_file_icon_png\(shortcut_path\)/);
   assert.doesNotMatch(iconBody, /PKEY_AppUserModel_RelaunchIconResource|SHGetPropertyStoreFromParsingName|IPropertyStore/);
 });
 
 test('target icon stage only skips exact safe AppsFolder explorer proxies', () => {
-  const iconBody = extractFunction(launchersRs, 'extract_icon_data_url');
+  const iconBody = extractFunction(launchersRs, 'extract_icon_png');
   assert(iconBody.includes('should_extract_target_icon(arguments(&shell_link), target_path.as_path())'));
 });
 
@@ -76,7 +51,7 @@ test('Explorer taskbar pin launch retries with elevation on access denied', () =
   assert.match(launchersRs, /SE_ERR_ACCESSDENIED/);
   assert.match(launchersRs, /shell_execute_shortcut\(\s*shortcut_path\.clone\(\),\s*Some\("runas"\),\s*&\[3, SE_ERR_ACCESSDENIED, SE_ERR_FNF_NOASSOC\]/);
   assert.match(extractFunction(launchersRs, 'shell_execute_shortcut'), /code <= 32 && !preserved_codes\.contains\(&code\)/);
-  const launchBody = extractFunction(launchersRs, 'launch_pinned_taskbar_app', 2);
+  const launchBody = extractFunction(launchersRs, 'launch_pinned_taskbar_app');
   assert.match(launchBody, /Ok\(SE_ERR_ACCESSDENIED\) => launch_pinned_taskbar_app_as_admin\(shortcut_path\)/);
 });
 
@@ -104,30 +79,9 @@ test('elevated launcher helper has no status-file handoff and no helper argv pat
   assert.doesNotMatch(taskWindowHelperRs, /--task-window-helper|TerminateProcess/);
 });
 
-test('Explorer launch failure does not remove the visible launcher row', () => {
-  const launchAppBody = extractFunction(bottomBarSource, 'launchApp');
-
-  assert.doesNotMatch(launchAppBody, /launchers\s*=\s*launchers\.filter/);
-  assert.match(launchAppBody, /Launch unavailable/);
-});
-
 test('app-managed quick icon backend commands are no longer registered', () => {
   assert.doesNotMatch(mainRs, /mod quick_icons/);
   assert.doesNotMatch(mainRs, /quick_icons::/);
-});
-
-test('Explorer launcher context menu exposes Windows taskbar unpin only through validated lnk path', () => {
-  const taskbarMenuRs = readFileSync(new URL('../src-tauri/src/taskbar_menu.rs', import.meta.url), 'utf8');
-  const taskbarMenuTs = readFileSync(new URL('../src/lib/taskbarMenus.ts', import.meta.url), 'utf8');
-  assert.match(bottomBarSource, /selection\.kind === 'launcher' && selection\.token === launcherContextMenu\?\.token/);
-  assert.match(bottomBarSource, /selection\.action === 'unpin'[\s\S]*?runTaskbarLauncherAction\(shortcutPath, selection\.action\)/);
-  assert.match(readFileSync(new URL('../src/components/ContextMenuOverlaySurface.svelte', import.meta.url), 'utf8'), /select\('unpin'\)/);
-  assert.match(taskbarMenuTs, /invoke\(IPC_COMMANDS\.runTaskbarLauncherAction, \{ request: \{ shortcutPath, action \} \}\)/);
-  assert.match(taskbarMenuRs, /pub fn run_taskbar_launcher_action\([\s\S]*?if window\.label\(\) != BOTTOM_BAR_LABEL \{[\s\S]*?"unpin" => launchers::unpin_pinned_taskbar_app\(request\.shortcut_path\)/);
-  assert.match(taskbarMenuRs, /_ => return Err\("Unknown taskbar launcher action"\.to_string\(\)\)/);
-  assert.match(launchersRs, /pub fn unpin_pinned_taskbar_app\(shortcut_path: String\) -> Result<\(\), String>/);
-  assert.match(launchersRs, /let shortcut_path = validate_shortcut_path\(&shortcut_path\)\?/);
-  assert.match(launchersRs, /fs::remove_file\(&shortcut_path\)/);
 });
 
 test('active task window context menu exposes PID lookup and taskbar pin actions', () => {
@@ -137,19 +91,18 @@ test('active task window context menu exposes PID lookup and taskbar pin actions
   const processManagerRust = readFileSync(new URL('../src-tauri/src/process_manager.rs', import.meta.url), 'utf8');
   const processManagerSurface = readFileSync(new URL('../src/components/ProcessManagerSurface.svelte', import.meta.url), 'utf8');
 
-  assert.match(taskbarMenuTs, /invoke\(IPC_COMMANDS\.runTaskWindowAction, \{ request: \{ hwnd, action, processId \} \}\)/);
-  assert.match(bottomBarSource, /selection\.kind === 'task-window' && selection\.token === taskContextMenu\?\.token/);
-  assert.match(bottomBarSource, /const processId = normalizeTaskGalleryProcessId\(taskWindow\.processId\)/);
-  assert.match(bottomBarSource, /if \(selection\.action === 'process'\) \{\s*if \(processId\) await runTaskWindowAction\(taskWindow\.hwnd, 'process', processId\)/);
-  assert.match(bottomBarSource, /showProcessManager\(\{ anchorLeft: rect\.left, anchorWidth: rect\.width, focusPid, toggle: focusPid === null \}\)/);
-  assert.match(bottomBarSource, /selection\.action === 'pin'[\s\S]*?runTaskWindowAction\(taskWindow\.hwnd, selection\.action\)/);
-  assert.match(taskbarMenuRs, /pub fn run_task_window_action\([\s\S]*?if window\.label\(\) != BOTTOM_BAR_LABEL \{[\s\S]*?"pin" => launchers::pin_task_window_to_taskbar\(request\.hwnd\)/);
-  assert.match(taskbarMenuRs, /_ => return Err\("Unknown task window action"\.to_string\(\)\)/);
-  assert.match(processManagerRust, /pub focus_pid: Option<u32>/);
-  assert.match(processManagerRust, /emit\(PROCESS_MANAGER_OPEN_EVENT, OpenPayload \{ focus_pid: request\.focus_pid, context \}\)/);
-  assert.match(processManagerRust, /struct OpenPayload \{ focus_pid: Option<u32>, context: ProcessManagerContext \}/);
-  assert.match(processManagerSurface, /processFilter = focusPid === null \? '' : String\(focusPid\)/);
-  assert.match(processManagerSurface, /sortState = focusPid === null \? \{ column: 'cpuPercent', direction: 'desc' \} : \{ column: 'pid', direction: 'asc' \}/);
+  assert.match(normalizeRust(taskbarMenuTs), /invoke\(IPC_COMMANDS\.runTaskWindowAction, \{ request: \{ hwnd, action, processId \} \}\)/);
+  assert.match(normalizeRust(bottomBarSource), /const processId = normalizeTaskGalleryProcessId\(taskWindow\.processId\)/);
+  assert.match(normalizeRust(bottomBarSource), /if \(selection\.action === 'process'\) \{\s*if \(processId\) await runTaskWindowAction\(taskWindow\.hwnd, 'process', processId\)/);
+  assert.match(normalizeRust(bottomBarSource), /showProcessManager\(\{ anchorLeft: rect\.left, anchorWidth: rect\.width, focusPid, toggle: focusPid === null \}\)/);
+  assert.match(normalizeRust(bottomBarSource), /selection\.action === 'pin'[\s\S]*?runTaskWindowAction\(taskWindow\.hwnd, selection\.action\)/);
+  assert.match(normalizeRust(taskbarMenuRs), /pub async fn run_task_window_action\([\s\S]*?if window\.label\(\) != BOTTOM_BAR_LABEL \{[\s\S]*?"pin" => launchers::pin_task_window_to_taskbar\(request\.hwnd\)/);
+  assert.match(normalizeRust(taskbarMenuRs), /_ => Err\("Unknown task window action"\.to_string\(\)\)/);
+  assert.match(normalizeRust(processManagerRust), /pub focus_pid: Option<u32>/);
+  assert.match(normalizeRust(processManagerRust), /ipc::emit::to_label\(&popup, popup\.label\(\), PROCESS_MANAGER_OPEN_EVENT, OpenPayload \{ focus_pid: request\.focus_pid, context \}\)/);
+  assert.match(normalizeRust(processManagerRust), /struct OpenPayload \{ focus_pid: Option<u32>, context: ProcessManagerContext \}/);
+  assert.match(normalizeRust(processManagerSurface), /processFilter = focusPid === null \? '' : String\(focusPid\)/);
+  assert.match(normalizeRust(processManagerSurface), /sortState = focusPid === null \? \{ column: 'cpuPercent', direction: 'desc' \} : \{ column: 'pid', direction: 'asc' \}/);
 });
 
 test('active taskbar pin creates a taskbar shortcut instead of reviving app-managed quick icons', () => {

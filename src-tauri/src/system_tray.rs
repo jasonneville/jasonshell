@@ -1,15 +1,9 @@
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
-use png::{BitDepth, ColorType, Encoder};
+use crate::ipc::IpcError;
 use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
-};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Memory::{
     VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
@@ -19,9 +13,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CopyIcon, DestroyIcon, EnumChildWindows, FindWindowExW, FindWindowW, GetClassNameW,
-    GetIconInfo, GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, SetForegroundWindow,
-    HICON, ICONINFO, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_RBUTTONDOWN, WM_RBUTTONUP,
+    GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, SetForegroundWindow, HICON,
+    SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 const TB_BUTTONCOUNT: u32 = 0x0418;
@@ -31,27 +24,26 @@ const TBSTATE_HIDDEN: u8 = 0x08;
 const SEND_TIMEOUT_MS: u32 = 50;
 const MAX_TRAY_METADATA_BYTES: usize = 64;
 const MAX_TRAY_LABEL_CODE_UNITS: usize = 128;
-const EMPTY_TRAY_ICON_DATA_URL: &str = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemTrayIconSnapshot {
     pub id: String,
     pub command_id: i32,
     pub index: i32,
     pub label: String,
-    pub icon_data_url: String,
+    pub icon_url: String,
     pub has_native_icon: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct InvokeSystemTrayIconRequest {
     pub id: String,
     pub button: SystemTrayMouseButton,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SystemTrayMouseButton {
     Left,
@@ -106,7 +98,19 @@ impl ToolbarDiscoverySource {
 }
 
 #[tauri::command]
-pub fn list_system_tray_icons() -> Result<Vec<SystemTrayIconSnapshot>, String> {
+#[specta::specta]
+pub async fn list_system_tray_icons(
+    window: tauri::WebviewWindow,
+) -> Result<Vec<SystemTrayIconSnapshot>, IpcError> {
+    crate::ipc::policy::authorize(&window, "list_system_tray_icons")?;
+    (crate::ipc::blocking::run_blocking("list_system_tray_icons", move || {
+        list_system_tray_icons_blocking()
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+pub(crate) fn list_system_tray_icons_blocking() -> Result<Vec<SystemTrayIconSnapshot>, String> {
     let candidates = tray_toolbar_candidates();
     if candidates.is_empty() {
         return Ok(Vec::new());
@@ -133,7 +137,20 @@ pub fn list_system_tray_icons() -> Result<Vec<SystemTrayIconSnapshot>, String> {
 }
 
 #[tauri::command]
-pub fn invoke_system_tray_icon(request: InvokeSystemTrayIconRequest) -> Result<(), String> {
+#[specta::specta]
+pub async fn invoke_system_tray_icon(
+    window: tauri::WebviewWindow,
+    request: InvokeSystemTrayIconRequest,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "invoke_system_tray_icon")?;
+    (crate::ipc::blocking::run_blocking("invoke_system_tray_icon", move || {
+        invoke_system_tray_icon_blocking(request)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn invoke_system_tray_icon_blocking(request: InvokeSystemTrayIconRequest) -> Result<(), String> {
     let parsed = parse_snapshot_id(&request.id)?;
     let Some(toolbar) = tray_toolbar_candidates()
         .into_iter()
@@ -171,14 +188,14 @@ fn list_toolbar_icons(
             continue;
         };
         let label = resolved_tray_label(tray_label_from_explorer(&process, button), index);
-        let (icon_data_url, has_native_icon) =
-            resolved_tray_icon_payload(tray_native_icon_data_url(&process, button));
+        let (icon_url, has_native_icon) =
+            resolved_tray_icon_payload(tray_native_icon_url(&process, button));
         icons.push(SystemTrayIconSnapshot {
             id: snapshot_id(candidate.source, toolbar, button.id_command),
             command_id: button.id_command,
             index,
             label,
-            icon_data_url,
+            icon_url,
             has_native_icon,
         });
     }
@@ -238,10 +255,10 @@ fn click_toolbar_button(
     Ok(())
 }
 
-fn tray_icon_placeholder_data_url() -> String {
+fn tray_icon_placeholder_url() -> String {
     // Keep the relay snapshot safe by exposing a placeholder when bounded native icon extraction
-    // cannot obtain a copied icon handle for this tray item.
-    EMPTY_TRAY_ICON_DATA_URL.to_string()
+    // cannot obtain a copied icon handle for this tray item: a stored transparent pixel.
+    crate::icon_store::transparent_pixel_url()
 }
 
 fn resolved_tray_label(label: Option<String>, index: i32) -> String {
@@ -271,138 +288,27 @@ fn tray_label_from_explorer(process: &RemoteProcess, button: ToolbarButton) -> O
         .ok()
 }
 
-fn resolved_tray_icon_payload(native_icon_data_url: Option<String>) -> (String, bool) {
-    native_icon_data_url
+fn resolved_tray_icon_payload(native_icon_url: Option<String>) -> (String, bool) {
+    native_icon_url
         .map(|data_url| (data_url, true))
-        .unwrap_or_else(|| (tray_icon_placeholder_data_url(), false))
+        .unwrap_or_else(|| (tray_icon_placeholder_url(), false))
 }
 
-fn tray_native_icon_data_url(process: &RemoteProcess, button: ToolbarButton) -> Option<String> {
+fn tray_native_icon_url(process: &RemoteProcess, button: ToolbarButton) -> Option<String> {
     let metadata = read_tray_metadata(process, button.dw_data).ok()?;
     for icon in metadata.icon_handles() {
         let Some(local_icon) = copy_foreign_icon(icon) else {
             continue;
         };
-        let encoded = icon_to_data_url(local_icon).ok();
+        let encoded = crate::icon_store::hicon::hicon_to_png(local_icon)
+            .ok()
+            .and_then(|png| crate::icon_store::global().intern_png(png));
         destroy_local_icon(local_icon);
-        if let Some(data_url) = encoded {
-            return Some(data_url);
+        if let Some(icon) = encoded {
+            return Some(icon.url_string());
         }
     }
     None
-}
-
-fn icon_to_data_url(icon_handle: HICON) -> Result<String, String> {
-    Ok(format!(
-        "data:image/png;base64,{}",
-        BASE64.encode(icon_to_png_bytes(icon_handle)?)
-    ))
-}
-
-fn icon_to_png_bytes(icon_handle: HICON) -> Result<Vec<u8>, String> {
-    let (width, height, pixels) = icon_to_rgba(icon_handle)?;
-    let mut png_bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut png_bytes, width, height);
-    encoder.set_color(ColorType::Rgba);
-    encoder.set_depth(BitDepth::Eight);
-
-    let mut writer = encoder
-        .write_header()
-        .map_err(|error| format!("Failed to start tray icon PNG encoding: {error}"))?;
-    writer
-        .write_image_data(&pixels)
-        .map_err(|error| format!("Failed to encode tray icon PNG bytes: {error}"))?;
-    drop(writer);
-
-    Ok(png_bytes)
-}
-
-fn icon_to_rgba(icon_handle: HICON) -> Result<(u32, u32, Vec<u8>), String> {
-    let mut icon = ICONINFO::default();
-    unsafe {
-        GetIconInfo(icon_handle, &mut icon)
-            .map_err(|error| format!("Failed to read tray icon metadata: {error}"))?;
-    }
-
-    let conversion_result = (|| {
-        if icon.hbmColor.0.is_null() {
-            return Err("Tray icon does not expose a color bitmap".to_string());
-        }
-
-        let mut bitmap = BITMAP::default();
-        let object_size = unsafe {
-            GetObjectW(
-                icon.hbmColor.into(),
-                size_of::<BITMAP>() as i32,
-                Some((&mut bitmap as *mut BITMAP).cast()),
-            )
-        };
-        if object_size == 0 {
-            return Err("Failed to inspect tray icon bitmap".to_string());
-        }
-
-        let width = bitmap.bmWidth as i32;
-        let height = bitmap.bmHeight as i32;
-        if width <= 0 || height <= 0 {
-            return Err("Tray icon bitmap dimensions are invalid".to_string());
-        }
-
-        let mut pixels = vec![0_u8; (width * height * 4) as usize];
-        let mut bitmap_info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let dc = unsafe { CreateCompatibleDC(Some(HDC::default())) };
-        if dc.0.is_null() {
-            return Err("Failed to create tray icon device context".to_string());
-        }
-
-        let scanlines = unsafe {
-            GetDIBits(
-                dc,
-                icon.hbmColor,
-                0,
-                height as u32,
-                Some(pixels.as_mut_ptr().cast()),
-                &mut bitmap_info,
-                DIB_RGB_COLORS,
-            )
-        };
-        unsafe {
-            let _ = DeleteDC(dc);
-        }
-
-        if scanlines == 0 {
-            return Err("Failed to read tray icon pixels".to_string());
-        }
-
-        for pixel in pixels.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-        }
-
-        Ok((width as u32, height as u32, pixels))
-    })();
-
-    unsafe {
-        delete_bitmap(icon.hbmColor);
-        delete_bitmap(icon.hbmMask);
-    }
-
-    conversion_result
-}
-
-unsafe fn delete_bitmap(bitmap: HBITMAP) {
-    if !bitmap.0.is_null() {
-        let _ = DeleteObject(bitmap.into());
-    }
 }
 
 fn read_tray_metadata(
@@ -982,7 +888,7 @@ mod tests {
     use super::{
         collect_toolbar_candidates_from_tree, merge_toolbar_snapshots, normalize_tray_button,
         parse_snapshot_id, read_usize_at, resolved_tray_icon_payload, resolved_tray_label,
-        snapshot_id, tray_icon_candidate_offsets, tray_icon_placeholder_data_url,
+        snapshot_id, tray_icon_candidate_offsets, tray_icon_placeholder_url,
         tray_metadata_read_bytes, SystemTrayIconSnapshot, ToolbarButton, ToolbarDiscoverySource,
         TrayMetadata, WindowTreeNode, MAX_TRAY_METADATA_BYTES, TBSTATE_HIDDEN,
     };
@@ -1146,7 +1052,8 @@ mod tests {
             return;
         }
 
-        let snapshots = super::list_system_tray_icons().expect("live tray snapshot succeeds");
+        let snapshots =
+            super::list_system_tray_icons_blocking().expect("live tray snapshot succeeds");
         assert!(
             !snapshots.is_empty(),
             "Explorer exposed {} tray toolbar source(s), but JasonShell returned no tray snapshots",
@@ -1186,7 +1093,7 @@ mod tests {
             command_id: 7,
             index: 0,
             label: "Steam".to_string(),
-            icon_data_url: tray_icon_placeholder_data_url(),
+            icon_url: tray_icon_placeholder_url(),
             has_native_icon: false,
         };
         let overflow = SystemTrayIconSnapshot {
@@ -1198,7 +1105,7 @@ mod tests {
             command_id: 7,
             index: 0,
             label: "Steam".to_string(),
-            icon_data_url: tray_icon_placeholder_data_url(),
+            icon_url: tray_icon_placeholder_url(),
             has_native_icon: false,
         };
 
@@ -1217,11 +1124,11 @@ mod tests {
             command_id: 44,
             index: 0,
             label: "Notification area icon 1".to_string(),
-            icon_data_url: tray_icon_placeholder_data_url(),
+            icon_url: tray_icon_placeholder_url(),
             has_native_icon: false,
         };
         let serialized = serde_json::to_value(snapshot).expect("snapshot serializes");
-        assert_eq!(serialized["iconDataUrl"], tray_icon_placeholder_data_url());
+        assert_eq!(serialized["iconUrl"], tray_icon_placeholder_url());
         assert_eq!(serialized["hasNativeIcon"], false);
     }
 
@@ -1236,11 +1143,14 @@ mod tests {
             command_id: 44,
             index: 0,
             label: "Notification area icon 1".to_string(),
-            icon_data_url: "data:image/png;base64,native".to_string(),
+            icon_url: "http://icon.localhost/0123456789abcdef0123456789abcdef".to_string(),
             has_native_icon: true,
         };
         let serialized = serde_json::to_value(snapshot).expect("snapshot serializes");
-        assert_eq!(serialized["iconDataUrl"], "data:image/png;base64,native");
+        assert_eq!(
+            serialized["iconUrl"],
+            "http://icon.localhost/0123456789abcdef0123456789abcdef"
+        );
         assert_eq!(serialized["hasNativeIcon"], true);
     }
 
@@ -1259,13 +1169,17 @@ mod tests {
 
     #[test]
     fn tray_icon_payload_resolution_falls_back_when_native_icon_absent() {
-        let (fallback_data_url, fallback_native) = resolved_tray_icon_payload(None);
-        assert_eq!(fallback_data_url, tray_icon_placeholder_data_url());
+        let (fallback_url, fallback_native) = resolved_tray_icon_payload(None);
+        assert_eq!(fallback_url, tray_icon_placeholder_url());
         assert!(!fallback_native);
 
-        let (native_data_url, native_flag) =
-            resolved_tray_icon_payload(Some("data:image/png;base64,abc".to_string()));
-        assert_eq!(native_data_url, "data:image/png;base64,abc");
+        let (native_url, native_flag) = resolved_tray_icon_payload(Some(
+            "http://icon.localhost/abcdefabcdefabcdefabcdefabcdefab".to_string(),
+        ));
+        assert_eq!(
+            native_url,
+            "http://icon.localhost/abcdefabcdefabcdefabcdefabcdefab"
+        );
         assert!(native_flag);
     }
 

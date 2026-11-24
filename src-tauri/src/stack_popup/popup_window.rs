@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State};
 
 const STACK_POPUP_WIDTH_LOGICAL: f64 = 980.0;
 const STACK_POPUP_HEIGHT_RATIO: f64 = 0.35;
@@ -115,9 +115,13 @@ fn show_stack_popup_window_inner(
         .map_err(|error| format!("Failed to focus the stack popup: {error}"))?;
     restore_stack_popup_topmost_if_allowed(&app_handle, &state);
     if emit_open_event {
-        popup
-            .emit("stack-popup:open", request)
-            .map_err(|error| format!("Failed to publish stack popup path: {error}"))
+        crate::ipc::emit::to_label(
+            &popup,
+            popup.label(),
+            crate::contracts::events::STACK_POPUP_OPEN,
+            request,
+        )
+        .map_err(|error| format!("Failed to publish stack popup path: {error}"))
     } else {
         Ok(())
     }
@@ -132,7 +136,9 @@ pub(crate) fn hide_stack_popup_window(app_handle: AppHandle) -> Result<(), Strin
         }
         #[cfg(windows)]
         {
-            if guard.local_drop_hiding { return Ok(()); }
+            if guard.local_drop_hiding {
+                return Ok(());
+            }
             guard.local_drop_hiding = true;
             guard.local_drop_generation = guard.local_drop_generation.wrapping_add(1);
             guard.native_drop = None;
@@ -143,25 +149,40 @@ pub(crate) fn hide_stack_popup_window(app_handle: AppHandle) -> Result<(), Strin
         guard.restore_focus_after_hold = false;
     }
 
-    let hidden = app_handle.get_webview_window(STACK_POPUP_LABEL)
+    let hidden = app_handle
+        .get_webview_window(STACK_POPUP_LABEL)
         .ok_or_else(|| "Stack popup window is unavailable".to_string())
         .and_then(|popup| {
-            popup.hide().map_err(|error| format!("Failed to hide the stack popup: {error}"))?;
+            popup
+                .hide()
+                .map_err(|error| format!("Failed to hide the stack popup: {error}"))?;
             Ok(popup)
         });
     #[cfg(windows)]
-    { state.lock().map_err(|_| "Stack popup state unavailable")?.local_drop_hiding = false; }
+    {
+        state
+            .lock()
+            .map_err(|_| "Stack popup state unavailable")?
+            .local_drop_hiding = false;
+    }
     let popup = hidden?;
     super::folder_watch::retire(&app_handle);
     // Deliver authoritative retirement to the mounted popup even when hide and
     // reopen happen too quickly for focus/document visibility observation.
-    let popup_closed = popup.emit_to(tauri::EventTarget::WebviewWindow {
-        label: popup.label().into(),
-    }, "stack-popup:closed", ())
-        .map_err(|error| format!("Failed to publish stack popup retirement: {error}"));
-    let top_closed = app_handle
-        .emit_to(TOP_BAR_LABEL, "stack-popup:closed", ())
-        .map_err(|error| format!("Failed to publish stack popup closed state: {error}"));
+    let popup_closed = crate::ipc::emit::to_label(
+        &popup,
+        popup.label(),
+        crate::contracts::events::STACK_POPUP_CLOSED,
+        (),
+    )
+    .map_err(|error| format!("Failed to publish stack popup retirement: {error}"));
+    let top_closed = crate::ipc::emit::to_label(
+        &app_handle,
+        TOP_BAR_LABEL,
+        crate::contracts::events::STACK_POPUP_CLOSED,
+        (),
+    )
+    .map_err(|error| format!("Failed to publish stack popup closed state: {error}"));
     popup_closed.and(top_closed)
 }
 
@@ -483,19 +504,103 @@ fn available_height_below_y(monitor_y: i32, monitor_height: u32, popup_y: i32) -
         .max(EDGE_PADDING_PHYSICAL) as u32
 }
 
-fn load_stack_popup_size(app_handle: &AppHandle) -> Option<StackPopupLogicalSize> {
-    let path = stack_popup_geometry_path(app_handle)?;
-    load_stack_popup_size_from_path(&path).ok()
+/// In-memory copy of the persisted popup size. The file is read at most once (first
+/// show) and every resize updates the copy, so show/resize on the UI thread never
+/// wait for disk after that. `None` inside means "no persisted size".
+static PERSISTED_SIZE: PersistedSizeCache = PersistedSizeCache::new();
+
+/// The cache behind `PERSISTED_SIZE`, separated so its rules are testable.
+struct PersistedSizeCache(Mutex<Option<Option<StackPopupLogicalSize>>>);
+
+impl PersistedSizeCache {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// The cached value, loading it with `load` only on the first call. A save
+    /// that raced the load wins: `get_or_insert` never overwrites it.
+    fn get_or_load(
+        &self,
+        load: impl FnOnce() -> Option<StackPopupLogicalSize>,
+    ) -> Option<StackPopupLogicalSize> {
+        if let Ok(cached) = self.0.lock() {
+            if let Some(cached) = *cached {
+                return cached;
+            }
+        }
+        let loaded = load();
+        match self.0.lock() {
+            Ok(mut cached) => *cached.get_or_insert(loaded),
+            Err(_) => loaded,
+        }
+    }
+
+    fn set(&self, size: StackPopupLogicalSize) {
+        if let Ok(mut cached) = self.0.lock() {
+            *cached = Some(Some(size));
+        }
+    }
 }
+
+fn load_stack_popup_size(app_handle: &AppHandle) -> Option<StackPopupLogicalSize> {
+    PERSISTED_SIZE.get_or_load(|| {
+        let path = stack_popup_geometry_path(app_handle)?;
+        load_stack_popup_size_from_path(&path).ok()
+    })
+}
+
+/// Latest-wins background persistence: resize streams update the in-memory copy at
+/// once and one worker writes only the newest size, so the UI thread never waits on
+/// disk (the command-panel size saver follows the same contract).
+static PENDING_SIZE_SAVE: Mutex<Option<(PathBuf, StackPopupLogicalSize)>> = Mutex::new(None);
+static SIZE_SAVE_WORKER_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 fn save_stack_popup_size(
     app_handle: &AppHandle,
     size: StackPopupLogicalSize,
 ) -> Result<(), String> {
+    PERSISTED_SIZE.set(size);
     let Some(path) = stack_popup_geometry_path(app_handle) else {
         return Ok(());
     };
-    save_stack_popup_size_to_path(&path, size)
+    if let Ok(mut pending) = PENDING_SIZE_SAVE.lock() {
+        *pending = Some((path, size));
+    }
+    use std::sync::atomic::Ordering;
+    if SIZE_SAVE_WORKER_ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            loop {
+                let next = PENDING_SIZE_SAVE
+                    .lock()
+                    .ok()
+                    .and_then(|mut slot| slot.take());
+                let Some((path, size)) = next else {
+                    SIZE_SAVE_WORKER_ACTIVE.store(false, Ordering::Release);
+                    // A save queued between take() and the flag reset must not be lost.
+                    let raced = PENDING_SIZE_SAVE
+                        .lock()
+                        .map(|slot| slot.is_some())
+                        .unwrap_or(false);
+                    if raced
+                        && SIZE_SAVE_WORKER_ACTIVE
+                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                    {
+                        continue;
+                    }
+                    break;
+                };
+                if let Err(error) = save_stack_popup_size_to_path(&path, size) {
+                    tracing::warn!(error = %crate::observability::one_line(&error), "stack popup size was not persisted");
+                }
+            }
+        });
+    }
+    Ok(())
 }
 
 fn load_stack_popup_size_from_path(path: &Path) -> Result<StackPopupLogicalSize, String> {
@@ -601,13 +706,52 @@ mod tests {
         suppress_next_stack_popup_focus_loss_for_runtime_state,
         suppress_next_stack_popup_topmost_restore_for_runtime_state,
         suppress_stack_popup_focus_loss_for_runtime_state,
-        suppress_stack_popup_topmost_restore_for_runtime_state, StackPopupLogicalSize,
-        STACK_POPUP_FOCUS_LOSS_SUPPRESSION_TTL_MS, STACK_POPUP_TOPMOST_RESTORE_SUPPRESSION_TTL_MS,
+        suppress_stack_popup_topmost_restore_for_runtime_state, PersistedSizeCache,
+        StackPopupLogicalSize, STACK_POPUP_FOCUS_LOSS_SUPPRESSION_TTL_MS,
+        STACK_POPUP_TOPMOST_RESTORE_SUPPRESSION_TTL_MS,
     };
     use crate::stack_popup::models::StackPopupRuntimeState;
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn persisted_size_cache_reads_the_file_once_and_saves_win_over_a_racing_load() {
+        let cache = PersistedSizeCache::new();
+        let first = StackPopupLogicalSize {
+            width: 640.0,
+            height: 480.0,
+        };
+        let calls = std::cell::Cell::new(0);
+        let load = || {
+            calls.set(calls.get() + 1);
+            Some(first)
+        };
+        assert_eq!(cache.get_or_load(load), Some(first));
+        assert_eq!(cache.get_or_load(|| panic!("loaded twice")), Some(first));
+        assert_eq!(calls.get(), 1);
+        // A resize updates the copy; the next show sees it without touching disk.
+        let resized = StackPopupLogicalSize {
+            width: 700.0,
+            height: 500.0,
+        };
+        cache.set(resized);
+        assert_eq!(cache.get_or_load(|| panic!("no disk read")), Some(resized));
+
+        // "No persisted size" is cached too, so a missing file is not re-probed.
+        let empty = PersistedSizeCache::new();
+        assert_eq!(empty.get_or_load(|| None), None);
+        assert_eq!(empty.get_or_load(|| panic!("re-probed")), None);
+
+        // A save that lands while the first load is running is not overwritten.
+        let racing = PersistedSizeCache::new();
+        let loaded = racing.get_or_load(|| {
+            racing.set(resized);
+            Some(first)
+        });
+        assert_eq!(loaded, Some(resized));
+        assert_eq!(racing.get_or_load(|| None), Some(resized));
+    }
 
     fn test_path(name: &str) -> PathBuf {
         let timestamp = SystemTime::now()

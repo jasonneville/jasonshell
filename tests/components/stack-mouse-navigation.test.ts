@@ -40,8 +40,8 @@ async function openChild() {
 function snapshotFolder() {
   return {
     path: (screen.getByRole('textbox', { name: 'Current folder path' }) as HTMLInputElement).value,
-    back: (screen.getByRole('button', { name: 'Back', exact: true }) as HTMLButtonElement).disabled,
-    forward: (screen.getByRole('button', { name: 'Forward', exact: true }) as HTMLButtonElement).disabled,
+    back: (screen.getByRole('button', { name: 'Back', }) as HTMLButtonElement).disabled,
+    forward: (screen.getByRole('button', { name: 'Forward', }) as HTMLButtonElement).disabled,
     selected: [...document.querySelectorAll('[data-stack-entry-path][aria-selected="true"]')].map((row) => row.getAttribute('data-stack-entry-path')),
     reads: ledger.filter(({ command }) => command === 'read_stack_folder').length
   };
@@ -91,7 +91,7 @@ it.each(['loading', 'error', 'markdown'])('Back closes %s editor without folder 
   await fireEvent.dblClick(screen.getByText(mode === 'markdown' ? 'readme.md' : 'draft.txt'));
   const close = await screen.findByRole('button', { name: 'Close editor and return to folder' });
   if (mode === 'error') await screen.findByText('Fixture read error');
-  if (mode === 'markdown') await screen.findByRole('button', { name: 'Preview', exact: true });
+  if (mode === 'markdown') await screen.findByRole('button', { name: 'Preview', });
   const folder = snapshotFolder();
   expect(sideEvent(close, 3).defaultPrevented).toBe(true);
   await screen.findByRole('grid', { name: 'Folder details' });
@@ -100,7 +100,7 @@ it.each(['loading', 'error', 'markdown'])('Back closes %s editor without folder 
 
 it('Back cancels inline folder input even when its mousedown stops bubbling', async () => {
   await openChild();
-  await fireEvent.click(screen.getByRole('button', { name: 'New folder', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'New folder', }));
   const input = screen.getByRole('textbox', { name: 'New folder name' });
   await fireEvent.input(input, { target: { value: 'never create' } });
   const folder = snapshotFolder();
@@ -130,7 +130,7 @@ it('bare folder Back/Forward visits history once per physical press; boundaries 
 
 it('folder context menu Back dismisses menu before canceling underlying inline input', async () => {
   await openChild();
-  await fireEvent.click(screen.getByRole('button', { name: 'New folder', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'New folder', }));
   await fireEvent.contextMenu(screen.getByRole('region', { name: 'Stack browser' }));
   await screen.findByRole('menu');
   const folder = snapshotFolder();
@@ -159,10 +159,10 @@ it('fixture control: actual editor dirty guard works through existing ordinary c
   await fireEvent.input(await screen.findByRole('textbox', { name: 'Fixture draft' }), { target: { value: 'control dirty draft' } });
   const folder = snapshotFolder();
   await fireEvent.click(screen.getByRole('button', { name: 'Close editor and return to folder' }));
-  await fireEvent.click(await screen.findByRole('button', { name: 'Cancel', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Cancel', }));
   expect((screen.getByRole('textbox', { name: 'Fixture draft' }) as HTMLTextAreaElement).value).toBe('control dirty draft');
   await fireEvent.click(screen.getByRole('button', { name: 'Close editor and return to folder' }));
-  await fireEvent.click(await screen.findByRole('button', { name: 'Discard', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Discard', }));
   await screen.findByRole('grid', { name: 'Folder details' });
   expect(snapshotFolder()).toEqual(folder);
 });
@@ -200,7 +200,7 @@ it('folder delete confirmation Back cancels only modal, restores existing grid f
   const folder = snapshotFolder();
   await fireEvent.click(screen.getByRole('button', { name: 'Delete selected item' }));
   const dialog = await screen.findByRole('alertdialog');
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel', exact: true })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel', })));
   expect(sideEvent(dialog, 4).defaultPrevented).toBe(true);
   expect(screen.getByRole('alertdialog')).toBe(dialog);
   expect(sideEvent(dialog, 3).defaultPrevented).toBe(true);
@@ -317,7 +317,7 @@ it.each([350, 351])('viewport: clean file %s Back restores same-folder DOM offse
   const { offset, row, selectedPath } = await scrollToFile(index);
   await fireEvent.dblClick(row);
   const close = await screen.findByRole('button', { name: 'Close editor and return to folder' });
-  if (index % 2 === 0) await screen.findByRole('button', { name: 'Preview', exact: true });
+  if (index % 2 === 0) await screen.findByRole('button', { name: 'Preview', });
   await fireEvent.resize(window);
   await framesSettled();
   // Editor scrolling is unrelated to the folder checkpoint.
@@ -330,17 +330,17 @@ it('viewport: dirty Markdown Cancel keeps editor/draft; Discard restores folder 
   await openLargeFolder();
   const first = await scrollToFile(350);
   await fireEvent.dblClick(first.row);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Edit', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Edit', }));
   const draft = await screen.findByRole('textbox', { name: 'Fixture draft' });
   await fireEvent.input(draft, { target: { value: 'viewport dirty markdown' } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Preview', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Preview', }));
   sideEvent(screen.getByRole('button', { name: 'Close editor and return to folder' }), 3);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Cancel', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Cancel', }));
   expect(screen.queryByRole('grid')).toBeNull();
-  await fireEvent.click(screen.getByRole('button', { name: 'Edit', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Edit', }));
   expect((screen.getByRole('textbox', { name: 'Fixture draft' }) as HTMLTextAreaElement).value).toBe('viewport dirty markdown');
   sideEvent(screen.getByRole('button', { name: 'Close editor and return to folder' }), 3);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Discard', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Discard', }));
   await expectRestoredFolder(first.offset, first.selectedPath);
   const second = await scrollToFile(100);
   await fireEvent.dblClick(second.row);
@@ -363,7 +363,7 @@ it.each(['loading', 'error'])('viewport: %s editor exit restores old folder offs
 it('viewport: Git replaces same virtualized grid and Back restores its DOM offset/selection', async () => {
   await openLargeFolder();
   const { offset, selectedPath } = await scrollToFile(350);
-  await fireEvent.click(await screen.findByRole('button', { name: 'main', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'main', }));
   const panel = await screen.findByRole('region', { name: 'Git panel' });
   expect(screen.queryByRole('grid')).toBeNull();
   panel.scrollTop = 72;
@@ -377,7 +377,7 @@ it.each(['folder', 'search', 'sort'])('viewport: %s change must not replay an un
   await fireEvent.dblClick(row);
   await screen.findByRole('button', { name: 'Close editor and return to folder' });
   if (change === 'folder') {
-    await fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Back', }));
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'Current folder path' }) as HTMLInputElement).value).toBe(root));
     await screen.findByText('repo');
   } else if (change === 'search') {
@@ -425,9 +425,9 @@ it('viewport: deferred toolbar Back abandons old checkpoint and new large folder
   await framesSettled();
   const { row } = await scrollToFile(350);
   await fireEvent.dblClick(row);
-  await screen.findByRole('button', { name: 'Preview', exact: true });
+  await screen.findByRole('button', { name: 'Preview', });
   // Existing toolbar navigation dismisses clean editor, remounts grid, then commits another path.
-  await fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Back', }));
   await waitFor(() => expect((screen.getByRole('textbox', { name: 'Current folder path' }) as HTMLInputElement).value).toBe(root));
   await screen.findByRole('grid', { name: 'Folder details' });
   await framesSettled();

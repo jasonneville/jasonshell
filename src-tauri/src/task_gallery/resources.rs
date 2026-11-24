@@ -9,7 +9,11 @@ pub struct ResourceSet<R> {
 }
 
 impl<R> Default for ResourceSet<R> {
-    fn default() -> Self { Self { entries: BTreeMap::new() } }
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
 }
 
 impl<R> ResourceSet<R> {
@@ -38,10 +42,16 @@ impl<R> ResourceSet<R> {
     }
 
     /// Inspect ownership without cloning resources.
-    pub fn get(&self, hwnd: &str) -> Option<&R> { self.entries.get(hwnd) }
+    pub fn get(&self, hwnd: &str) -> Option<&R> {
+        self.entries.get(hwnd)
+    }
 
-    pub fn len(&self) -> usize { self.entries.len() }
-    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 /// Completion transfers either the replaced committed set or the stale candidate
@@ -59,13 +69,20 @@ pub struct ResourceOwner<G, R> {
 }
 
 impl<G, R> Default for ResourceOwner<G, R> {
-    fn default() -> Self { Self { generation: None, resources: ResourceSet::default() } }
+    fn default() -> Self {
+        Self {
+            generation: None,
+            resources: ResourceSet::default(),
+        }
+    }
 }
 
 impl<G: PartialEq, R> ResourceOwner<G, R> {
     /// Accept an already-admitted generation. Committed registrations remain
     /// reusable until this generation takes them; stale workers lose authority.
-    pub fn advance(&mut self, generation: G) { self.generation = Some(generation); }
+    pub fn advance(&mut self, generation: G) {
+        self.generation = Some(generation);
+    }
 
     pub fn is_current(&self, generation: &G) -> bool {
         self.generation.as_ref() == Some(generation)
@@ -73,7 +90,9 @@ impl<G: PartialEq, R> ResourceOwner<G, R> {
 
     /// Revoke completion authority immediately, without native work. Cleanup can
     /// wait for the serialized native lane; staged resources remain worker-owned.
-    pub fn cancel(&mut self) { self.generation = None; }
+    pub fn cancel(&mut self) {
+        self.generation = None;
+    }
 
     /// Hide, host geometry change, and session reset transfer all committed
     /// resources for disposal and revoke every outstanding candidate.
@@ -84,28 +103,46 @@ impl<G: PartialEq, R> ResourceOwner<G, R> {
 
     /// Only the current worker can take committed registrations for reuse.
     pub fn take_if_current(&mut self, generation: &G) -> Option<ResourceSet<R>> {
-        self.is_current(generation).then(|| std::mem::take(&mut self.resources))
+        self.is_current(generation)
+            .then(|| std::mem::take(&mut self.resources))
     }
 
     /// Replace the committed set only if the candidate still owns this exact
     /// generation. A stale candidate is returned intact; newer resources survive.
     pub fn finish(&mut self, generation: &G, candidate: ResourceSet<R>) -> ResourceCompletion<R> {
         if self.is_current(generation) {
-            ResourceCompletion { accepted: true, retired: std::mem::replace(&mut self.resources, candidate) }
+            ResourceCompletion {
+                accepted: true,
+                retired: std::mem::replace(&mut self.resources, candidate),
+            }
         } else {
-            ResourceCompletion { accepted: false, retired: candidate }
+            ResourceCompletion {
+                accepted: false,
+                retired: candidate,
+            }
         }
     }
 
     /// Remove a captured member without clearing other registrations.
-    pub fn remove(&mut self, hwnd: &str) -> Option<R> { self.resources.remove(hwnd) }
+    pub fn remove(&mut self, hwnd: &str) -> Option<R> {
+        self.resources.remove(hwnd)
+    }
 
     /// Retire removed or changed members without disturbing surviving resources.
-    pub fn retain_visible<'a>(&mut self, visible: impl IntoIterator<Item = &'a str>) -> ResourceSet<R> {
+    pub fn retain_visible<'a>(
+        &mut self,
+        visible: impl IntoIterator<Item = &'a str>,
+    ) -> ResourceSet<R> {
         self.resources.retain_visible(visible)
     }
 
-    pub fn get(&self, hwnd: &str) -> Option<&R> { self.resources.get(hwnd) }
-    pub fn len(&self) -> usize { self.resources.len() }
-    pub fn is_empty(&self) -> bool { self.resources.is_empty() }
+    pub fn get(&self, hwnd: &str) -> Option<&R> {
+        self.resources.get(hwnd)
+    }
+    pub fn len(&self) -> usize {
+        self.resources.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.resources.is_empty()
+    }
 }

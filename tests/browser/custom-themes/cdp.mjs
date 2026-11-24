@@ -57,6 +57,7 @@ export async function press(page, key) {
 }
 
 export async function selectTheme(page, label) {
-  await page.evaluate(`document.querySelector('[role="combobox"][aria-label="Theme"]').click()`);
+  await page.evaluate(`(() => { const combo = document.querySelector('[role="combobox"][aria-label="Theme"]'); if (combo.getAttribute('aria-expanded') !== 'true') combo.click(); })()`);
+  await page.wait(`[...document.querySelectorAll('[role="option"]')].some(node => node.getAttribute('data-label') === ${JSON.stringify(label)})`);
   await page.evaluate(`(() => { const option = [...document.querySelectorAll('[role="option"]')].find(node => node.getAttribute('data-label') === ${JSON.stringify(label)}); if (!option) throw new Error('Missing theme option'); option.click(); })()`);
 }

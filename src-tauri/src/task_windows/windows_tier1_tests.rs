@@ -30,7 +30,7 @@
 //! ) -> Option<WindowDetail>;
 //!
 //! /// Pure comparator: true iff `next` differs from `prev` in ANY emitted field
-//! /// (hwnd, title, process_id, process_name, icon_data_url, is_active, is_minimized,
+//! /// (hwnd, title, process_id, process_name, icon_url, is_active, is_minimized,
 //! /// activity_state, notification_count, attention_state, toast_count) or in order/length.
 //! /// `prev == None` => true. Ignores sequence and timestamps.
 //! fn should_emit_taskbar_snapshot(prev: Option<&[TaskbarWindow]>, next: &[TaskbarWindow]) -> bool;
@@ -88,13 +88,11 @@
 
 use super::{
     is_taskbar_candidate, resolve_taskbar_candidacy, should_emit_taskbar_snapshot,
-    CheapWindowFlags, PublishOutcome, SnapshotPublisher, ProcessInfoCache, WindowCandidate,
+    CheapWindowFlags, ProcessInfoCache, PublishOutcome, SnapshotPublisher, WindowCandidate,
     WindowDetail,
 };
 use crate::task_windows::icons::HungIconBackoff;
-use crate::task_windows::{
-    TaskbarWindow, TaskbarWindowActivityState, TaskbarWindowAttentionState,
-};
+use crate::task_windows::{TaskbarWindow, TaskbarWindowActivityState, TaskbarWindowAttentionState};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -187,16 +185,16 @@ fn cheap_rejection_never_resolves_details_and_candidacy_matches_is_taskbar_candi
                                     detail(&d.title, &d.class_name, &d.process_name)
                                 });
                                 let expected = is_taskbar_candidate(&candidate(&flags, d), 4242);
-                                assert_eq!(
-                                    got.is_some(),
-                                    expected,
-                                    "flags={flags:?} detail={d:?}"
-                                );
+                                assert_eq!(got.is_some(), expected, "flags={flags:?} detail={d:?}");
                                 if !cheap_ok {
                                     assert_eq!(calls.get(), 0, "detail resolved for {flags:?}");
                                     cheap_rejects += 1;
                                 } else {
-                                    assert_eq!(calls.get(), 1, "detail resolved once for {flags:?}");
+                                    assert_eq!(
+                                        calls.get(),
+                                        1,
+                                        "detail resolved once for {flags:?}"
+                                    );
                                 }
                                 if let Some(out) = got {
                                     assert_eq!(out.title, d.title);
@@ -209,7 +207,10 @@ fn cheap_rejection_never_resolves_details_and_candidacy_matches_is_taskbar_candi
             }
         }
     }
-    assert!(cheap_rejects > 0 && accepted > 0, "grid must cover both outcomes");
+    assert!(
+        cheap_rejects > 0 && accepted > 0,
+        "grid must cover both outcomes"
+    );
 }
 
 // ---------------------------------------------------------------- emit comparator
@@ -220,7 +221,7 @@ fn win(hwnd: &str) -> TaskbarWindow {
         title: "T".to_string(),
         process_id: 10,
         process_name: "app".to_string(),
-        icon_data_url: "data:image/png;base64,AAAA".to_string(),
+        icon_url: "data:image/png;base64,AAAA".to_string(),
         is_active: false,
         is_minimized: false,
         activity_state: TaskbarWindowActivityState::Idle,
@@ -234,7 +235,10 @@ fn win(hwnd: &str) -> TaskbarWindow {
 fn identical_snapshots_do_not_emit_and_first_snapshot_always_emits() {
     let a = vec![win("100"), win("200")];
     assert!(should_emit_taskbar_snapshot(None, &a));
-    assert!(should_emit_taskbar_snapshot(None, &[]), "new renderer must still get an empty first snapshot");
+    assert!(
+        should_emit_taskbar_snapshot(None, &[]),
+        "new renderer must still get an empty first snapshot"
+    );
     assert!(!should_emit_taskbar_snapshot(Some(&a[..]), &a.clone()));
     assert!(!should_emit_taskbar_snapshot(Some(&a[..0]), &[]));
 }
@@ -247,7 +251,7 @@ fn every_user_visible_field_change_emits() {
     c[1].title = "Other".into();
     cases.push(("title", c));
     let mut c = base.clone();
-    c[0].icon_data_url = "data:image/png;base64,BBBB".into();
+    c[0].icon_url = "data:image/png;base64,BBBB".into();
     cases.push(("icon", c));
     let mut c = base.clone();
     c[0].is_active = true;
@@ -282,7 +286,10 @@ fn every_user_visible_field_change_emits() {
     c.push(win("300"));
     cases.push(("added", c));
     for (label, next) in cases {
-        assert!(should_emit_taskbar_snapshot(Some(&base[..]), &next), "{label} must emit");
+        assert!(
+            should_emit_taskbar_snapshot(Some(&base[..]), &next),
+            "{label} must emit"
+        );
     }
 }
 
@@ -299,15 +306,25 @@ fn publisher_skips_emit_for_unchanged_but_keeps_snapshot_and_sequence_semantics(
 
     let again = p.publish(a.clone());
     assert!(!again.emit, "unchanged => no emit");
-    assert_eq!(again.snapshot.sequence, 1, "sequence not advanced without an emit");
-    assert_eq!(again.snapshot.windows.len(), 1, "snapshot still carries windows for LAST_TASKBAR_SNAPSHOT");
+    assert_eq!(
+        again.snapshot.sequence, 1,
+        "sequence not advanced without an emit"
+    );
+    assert_eq!(
+        again.snapshot.windows.len(),
+        1,
+        "snapshot still carries windows for LAST_TASKBAR_SNAPSHOT"
+    );
     assert_eq!(again.snapshot.windows[0].hwnd, "100");
 
     let mut changed = a.clone();
     changed[0].title = "New".into();
     let third = p.publish(changed.clone());
     assert!(third.emit);
-    assert_eq!(third.snapshot.sequence, 2, "strictly monotonic across emits");
+    assert_eq!(
+        third.snapshot.sequence, 2,
+        "strictly monotonic across emits"
+    );
 
     let fourth = p.publish(changed);
     assert!(!fourth.emit);
@@ -334,8 +351,15 @@ fn publisher_first_empty_snapshot_still_emits_and_resumes_from_start_sequence() 
 fn process_cache_is_keyed_by_pid_and_creation_time_and_bounded() {
     let mut cache = ProcessInfoCache::new(2);
     cache.insert(10, 1_000, Some(PathBuf::from("C:\\a.exe")), "a".into());
-    assert_eq!(cache.get(10, 1_000), Some((Some(PathBuf::from("C:\\a.exe")), "a".to_string())));
-    assert_eq!(cache.get(10, 2_000), None, "pid reuse with new creation time must miss");
+    assert_eq!(
+        cache.get(10, 1_000),
+        Some((Some(PathBuf::from("C:\\a.exe")), "a".to_string()))
+    );
+    assert_eq!(
+        cache.get(10, 2_000),
+        None,
+        "pid reuse with new creation time must miss"
+    );
     assert_eq!(cache.get(11, 1_000), None);
     cache.insert(10, 2_000, None, String::new());
     assert_eq!(cache.get(10, 2_000), Some((None, String::new())));
@@ -355,9 +379,18 @@ fn hung_icon_backoff_skips_briefly_then_retries_and_is_keyed_by_hwnd_and_pid() {
     b.record_unresponsive(0x10, 7, t0);
     assert!(b.should_skip(0x10, 7, t0 + Duration::from_millis(1)));
     assert!(b.should_skip(0x10, 7, t0 + ttl - Duration::from_millis(1)));
-    assert!(!b.should_skip(0x10, 7, t0 + ttl), "retried after ttl, never permanently lost");
-    assert!(!b.should_skip(0x10, 8, t0 + Duration::from_millis(1)), "same HWND, new pid");
-    assert!(!b.should_skip(0x11, 7, t0 + Duration::from_millis(1)), "other HWND");
+    assert!(
+        !b.should_skip(0x10, 7, t0 + ttl),
+        "retried after ttl, never permanently lost"
+    );
+    assert!(
+        !b.should_skip(0x10, 8, t0 + Duration::from_millis(1)),
+        "same HWND, new pid"
+    );
+    assert!(
+        !b.should_skip(0x11, 7, t0 + Duration::from_millis(1)),
+        "other HWND"
+    );
 
     b.record_unresponsive(0x20, 9, t0);
     b.record_responsive(0x20, 9);
@@ -384,7 +417,10 @@ fn heartbeat_forces_emit_at_five_seconds_and_when_never_emitted() {
         Some(base),
         base + HEARTBEAT_FORCE_EMIT_AFTER - Duration::from_millis(1)
     ));
-    assert!(heartbeat_must_emit(Some(base), base + HEARTBEAT_FORCE_EMIT_AFTER));
+    assert!(heartbeat_must_emit(
+        Some(base),
+        base + HEARTBEAT_FORCE_EMIT_AFTER
+    ));
     assert!(heartbeat_must_emit(
         Some(base),
         base + HEARTBEAT_FORCE_EMIT_AFTER + Duration::from_secs(60)

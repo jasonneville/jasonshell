@@ -1,3 +1,5 @@
+@import './ui/tokens.css';
+
 @font-face {
   font-family: 'Open Sans';
   font-display: swap;
@@ -17,30 +19,13 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* One variable file, so every weight in the ramp is a real weight. */
 @font-face {
   font-family: 'Google Sans';
   font-display: swap;
   font-style: normal;
-  font-weight: 400;
-  src: url('./assets/fonts/google-sans/google-sans-latin.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: 'Google Sans';
-  font-display: swap;
-  font-style: normal;
-  font-weight: 500;
-  src: url('./assets/fonts/google-sans/google-sans-latin.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: 'Google Sans';
-  font-display: swap;
-  font-style: normal;
-  font-weight: 700;
-  src: url('./assets/fonts/google-sans/google-sans-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  src: url('@fontsource-variable/google-sans/files/google-sans-latin-wght-normal.woff2') format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
@@ -56,7 +41,6 @@
 
 :root {
   color-scheme: dark;
-  --js-font-sans: 'Open Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --js-color-bg: #090c13;
   --js-color-text: #eef3ff;
   --js-color-text-strong: #fbfdff;
@@ -85,16 +69,8 @@
   --js-color-error: rgba(255, 84, 104, 0.15);
   --js-color-error-border: rgba(255, 119, 137, 0.46);
   --js-color-error-text: #ffdfe4;
-  --js-radius-xs: 0.18rem;
-  --js-radius-sm: 0.28rem;
-  --js-radius-md: 0.42rem;
-  --js-radius-lg: 0.56rem;
-  --js-space-1: 0.18rem;
-  --js-space-2: 0.35rem;
-  --js-space-3: 0.55rem;
-  --js-space-4: 0.72rem;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.42);
-  --js-shadow-panel: 0 24px 56px rgba(0, 0, 0, 0.48);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.42);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.48);
   --js-focus-ring: 0 0 0 2px rgba(160, 190, 255, 0.7);
   --js-focus-color: var(--js-color-accent);
   --js-focus-halo: none;
@@ -105,23 +81,16 @@
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
   --js-bg-active: var(--js-color-control-active);
-  --js-motion-fast: 140ms;
-  --js-motion-medium: 220ms;
-  --js-scrollbar-thumb: rgba(138, 167, 255, 0.48);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.06);
+  --js-scrollbar-thumb: rgba(238, 243, 255, 0.36);
+  --js-scrollbar-track: rgba(238, 243, 255, 0.05);
   font-family: var(--js-font-sans);
+  font-optical-sizing: auto;
   line-height: 1.4;
   font-synthesis: none;
-  font-weight: 400;
+  font-weight: var(--js-weight-regular);
   text-rendering: optimizeLegibility;
   -moz-osx-font-smoothing: grayscale;
   -webkit-font-smoothing: antialiased;
-}
-
-:root[data-shell-density='compact'] {
-  --js-space-2: 0.28rem;
-  --js-space-3: 0.46rem;
-  --js-space-4: 0.58rem;
 }
 
 :root[data-shell-focus='strong'] {
@@ -159,12 +128,12 @@
   --js-color-accent-border: rgba(37, 99, 235, 0.72);
   --js-color-selected: rgba(37, 99, 235, 0.13);
   --js-color-error-text: #7f1d1d;
-  --js-shadow-raised: 0 18px 46px rgba(15, 23, 42, 0.18);
-  --js-shadow-panel: 0 24px 58px rgba(15, 23, 42, 0.22);
+  --js-shadow-raised: 0 4px 12px rgba(15, 23, 42, 0.18);
+  --js-shadow-panel: 0 8px 20px rgba(15, 23, 42, 0.22);
   --js-focus-ring: 0 0 0 2px rgba(37, 99, 235, 0.42);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-  --js-scrollbar-thumb: rgba(37, 99, 235, 0.38);
-  --js-scrollbar-track: rgba(15, 23, 42, 0.08);
+  --js-scrollbar-thumb: rgba(30, 41, 59, 0.36);
+  --js-scrollbar-track: rgba(30, 41, 59, 0.05);
 }
 
 :root[data-theme='monokai'] {
@@ -180,7 +149,8 @@
   --js-color-accent-soft: rgba(166, 226, 46, 0.16);
   --js-color-accent-border: rgba(166, 226, 46, 0.48);
   --js-color-selected: rgba(166, 226, 46, 0.16);
-  --js-scrollbar-thumb: rgba(166, 226, 46, 0.42);
+  --js-scrollbar-thumb: rgba(248, 248, 242, 0.36);
+  --js-scrollbar-track: rgba(248, 248, 242, 0.05);
 }
 
 :root[data-theme='atom-one-dark'] {
@@ -196,7 +166,8 @@
   --js-color-accent-soft: rgba(97, 175, 239, 0.16);
   --js-color-accent-border: rgba(97, 175, 239, 0.61);
   --js-color-selected: rgba(97, 175, 239, 0.16);
-  --js-scrollbar-thumb: rgba(97, 175, 239, 0.44);
+  --js-scrollbar-thumb: rgba(219, 226, 241, 0.36);
+  --js-scrollbar-track: rgba(219, 226, 241, 0.05);
 }
 
 :root[data-theme='atom-one-light'] {
@@ -214,8 +185,10 @@
   --js-color-accent-border: rgba(64, 120, 242, 0.84);
   --js-color-selected: rgba(64, 120, 242, 0.13);
   --js-color-error-text: #7f1d1d;
-  --js-shadow-raised: 0 18px 46px rgba(56, 58, 66, 0.16);
-  --js-shadow-panel: 0 24px 58px rgba(56, 58, 66, 0.18);
+  --js-shadow-raised: 0 4px 12px rgba(56, 58, 66, 0.16);
+  --js-shadow-panel: 0 8px 20px rgba(56, 58, 66, 0.18);
+  --js-scrollbar-thumb: rgba(56, 58, 66, 0.36);
+  --js-scrollbar-track: rgba(56, 58, 66, 0.05);
 }
 
 :root[data-theme='nord'] {
@@ -235,6 +208,8 @@
   -moz-osx-font-smoothing: grayscale;
   text-shadow: 0 0 0.1px rgba(0,0,0,0.3);
   -webkit-font-smoothing: antialiased;
+  --js-scrollbar-thumb: rgba(229, 233, 240, 0.36);
+  --js-scrollbar-track: rgba(229, 233, 240, 0.05);
 }
 
 :root[data-theme='dracula'] {
@@ -250,6 +225,8 @@
   --js-color-accent-soft: rgba(189, 147, 249, 0.17);
   --js-color-accent-border: rgba(189, 147, 249, 0.67);
   --js-color-selected: rgba(189, 147, 249, 0.18);
+  --js-scrollbar-thumb: rgba(248, 248, 242, 0.36);
+  --js-scrollbar-track: rgba(248, 248, 242, 0.05);
 }
 
 :root[data-theme='solarized-dark'] {
@@ -265,6 +242,8 @@
   --js-color-accent-soft: rgba(38, 139, 210, 0.17);
   --js-color-accent-border: rgba(38, 139, 210, 0.87);
   --js-color-selected: rgba(38, 139, 210, 0.17);
+  --js-scrollbar-thumb: rgba(238, 232, 213, 0.36);
+  --js-scrollbar-track: rgba(238, 232, 213, 0.05);
 }
 
 :root[data-theme='solarized-light'] {
@@ -282,8 +261,10 @@
   --js-color-accent-border: rgba(38, 139, 210, 0.92);
   --js-color-selected: rgba(38, 139, 210, 0.13);
   --js-color-error-text: #7f1d1d;
-  --js-shadow-raised: 0 18px 46px rgba(88, 110, 117, 0.16);
-  --js-shadow-panel: 0 24px 58px rgba(88, 110, 117, 0.18);
+  --js-shadow-raised: 0 4px 12px rgba(88, 110, 117, 0.16);
+  --js-shadow-panel: 0 8px 20px rgba(88, 110, 117, 0.18);
+  --js-scrollbar-thumb: rgba(88, 110, 117, 0.36);
+  --js-scrollbar-track: rgba(88, 110, 117, 0.05);
 }
 
 :root[data-theme='github-dark'] {
@@ -301,6 +282,8 @@
   --js-color-accent-soft: rgba(47, 129, 247, 0.16);
   --js-color-accent-border: rgba(47, 129, 247, 0.73);
   --js-color-selected: rgba(47, 129, 247, 0.16);
+  --js-scrollbar-thumb: rgba(230, 237, 243, 0.36);
+  --js-scrollbar-track: rgba(230, 237, 243, 0.05);
 }
 
 :root[data-theme='github-light'] {
@@ -320,8 +303,10 @@
   --js-color-accent-border: rgba(9, 105, 218, 0.72);
   --js-color-selected: rgba(9, 105, 218, 0.12);
   --js-color-error-text: #7f1d1d;
-  --js-shadow-raised: 0 18px 46px rgba(31, 35, 40, 0.14);
-  --js-shadow-panel: 0 24px 58px rgba(31, 35, 40, 0.16);
+  --js-shadow-raised: 0 4px 12px rgba(31, 35, 40, 0.14);
+  --js-shadow-panel: 0 8px 20px rgba(31, 35, 40, 0.16);
+  --js-scrollbar-thumb: rgba(36, 41, 47, 0.36);
+  --js-scrollbar-track: rgba(36, 41, 47, 0.05);
 }
 
 :root[data-theme='gruvbox-dark'] {
@@ -337,6 +322,8 @@
   --js-color-accent-soft: rgba(250, 189, 47, 0.16);
   --js-color-accent-border: rgba(250, 189, 47, 0.53);
   --js-color-selected: rgba(250, 189, 47, 0.15);
+  --js-scrollbar-thumb: rgba(235, 219, 178, 0.36);
+  --js-scrollbar-track: rgba(235, 219, 178, 0.05);
 }
 
 :root[data-theme='gruvbox-light'] {
@@ -354,8 +341,10 @@
   --js-color-accent-border: rgba(181, 118, 20, 0.94);
   --js-color-selected: rgba(181, 118, 20, 0.13);
   --js-color-error-text: #7f1d1d;
-  --js-shadow-raised: 0 18px 46px rgba(60, 56, 54, 0.16);
-  --js-shadow-panel: 0 24px 58px rgba(60, 56, 54, 0.18);
+  --js-shadow-raised: 0 4px 12px rgba(60, 56, 54, 0.16);
+  --js-shadow-panel: 0 8px 20px rgba(60, 56, 54, 0.18);
+  --js-scrollbar-thumb: rgba(60, 56, 54, 0.36);
+  --js-scrollbar-track: rgba(60, 56, 54, 0.05);
 }
 
 :root[data-theme='tokyo-night'] {
@@ -371,6 +360,8 @@
   --js-color-accent-soft: rgba(122, 162, 247, 0.17);
   --js-color-accent-border: rgba(122, 162, 247, 0.6);
   --js-color-selected: rgba(122, 162, 247, 0.17);
+  --js-scrollbar-thumb: rgba(192, 202, 245, 0.36);
+  --js-scrollbar-track: rgba(192, 202, 245, 0.05);
 }
 
 :root[data-theme='catppuccin-mocha'] {
@@ -386,6 +377,8 @@
   --js-color-accent-soft: rgba(203, 166, 247, 0.17);
   --js-color-accent-border: rgba(203, 166, 247, 0.57);
   --js-color-selected: rgba(203, 166, 247, 0.17);
+  --js-scrollbar-thumb: rgba(205, 214, 244, 0.36);
+  --js-scrollbar-track: rgba(205, 214, 244, 0.05);
 }
 
 :root[data-theme='ayu-dark'] {
@@ -401,6 +394,8 @@
   --js-color-accent-soft: rgba(255, 204, 102, 0.16);
   --js-color-accent-border: rgba(255, 204, 102, 0.42);
   --js-color-selected: rgba(255, 204, 102, 0.15);
+  --js-scrollbar-thumb: rgba(230, 225, 207, 0.36);
+  --js-scrollbar-track: rgba(230, 225, 207, 0.05);
 }
 
 :root[data-theme='night-owl'] {
@@ -431,12 +426,12 @@
   --js-color-error: rgba(255, 134, 154, 0.15);
   --js-color-error-border: rgba(255, 134, 154, 0.42);
   --js-color-error-text: #ffe2e8;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.46);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.46);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(130, 170, 255, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(130, 170, 255, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(214, 222, 235, 0.36);
+  --js-scrollbar-track: rgba(214, 222, 235, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -471,12 +466,12 @@
   --js-color-error: rgba(255, 111, 145, 0.15);
   --js-color-error-border: rgba(255, 111, 145, 0.42);
   --js-color-error-text: #ffe4ec;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(199, 146, 234, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(199, 146, 234, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(217, 203, 255, 0.36);
+  --js-scrollbar-track: rgba(217, 203, 255, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -511,12 +506,12 @@
   --js-color-error: rgba(255, 84, 104, 0.15);
   --js-color-error-border: rgba(255, 84, 104, 0.42);
   --js-color-error-text: #ffe1e5;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.45);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(97, 175, 239, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(97, 175, 239, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(207, 215, 230, 0.36);
+  --js-scrollbar-track: rgba(207, 215, 230, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -551,12 +546,12 @@
   --js-color-error: rgba(255, 118, 117, 0.15);
   --js-color-error-border: rgba(255, 118, 117, 0.42);
   --js-color-error-text: #ffe7e6;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(128, 203, 196, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(128, 203, 196, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(215, 227, 235, 0.36);
+  --js-scrollbar-track: rgba(215, 227, 235, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -591,12 +586,12 @@
   --js-color-error: rgba(231, 127, 103, 0.15);
   --js-color-error-border: rgba(231, 127, 103, 0.42);
   --js-color-error-text: #ffe8e2;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(167, 192, 128, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(167, 192, 128, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(216, 224, 208, 0.36);
+  --js-scrollbar-track: rgba(216, 224, 208, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -631,12 +626,12 @@
   --js-color-error: rgba(235, 111, 146, 0.15);
   --js-color-error-border: rgba(235, 111, 146, 0.42);
   --js-color-error-text: #ffe2eb;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(235, 188, 186, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(235, 188, 186, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(225, 223, 233, 0.36);
+  --js-scrollbar-track: rgba(225, 223, 233, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -671,12 +666,12 @@
   --js-color-error: rgba(255, 118, 117, 0.15);
   --js-color-error-border: rgba(255, 118, 117, 0.42);
   --js-color-error-text: #ffe7e6;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(116, 185, 255, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(116, 185, 255, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(215, 229, 239, 0.36);
+  --js-scrollbar-track: rgba(215, 229, 239, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -711,12 +706,12 @@
   --js-color-error: rgba(255, 108, 147, 0.15);
   --js-color-error-border: rgba(255, 108, 147, 0.42);
   --js-color-error-text: #ffe2eb;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(165, 153, 233, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(165, 153, 233, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(214, 207, 248, 0.36);
+  --js-scrollbar-track: rgba(214, 207, 248, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -751,12 +746,12 @@
   --js-color-error: rgba(228, 104, 118, 0.15);
   --js-color-error-border: rgba(228, 104, 118, 0.42);
   --js-color-error-text: #ffe6ea;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.46);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.46);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(126, 156, 216, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(126, 156, 216, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(220, 215, 186, 0.36);
+  --js-scrollbar-track: rgba(220, 215, 186, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -791,12 +786,12 @@
   --js-color-error: rgba(255, 123, 123, 0.15);
   --js-color-error-border: rgba(255, 123, 123, 0.42);
   --js-color-error-text: #ffe9e9;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.48);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.54);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.48);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.54);
   --js-focus-ring: 0 0 0 2px rgba(226, 183, 118, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(226, 183, 118, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(219, 215, 202, 0.36);
+  --js-scrollbar-track: rgba(219, 215, 202, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -831,12 +826,12 @@
   --js-color-error: rgba(255, 106, 136, 0.15);
   --js-color-error-border: rgba(255, 106, 136, 0.42);
   --js-color-error-text: #ffe2ea;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(162, 119, 255, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(162, 119, 255, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(237, 236, 238, 0.36);
+  --js-scrollbar-track: rgba(237, 236, 238, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -871,12 +866,12 @@
   --js-color-error: rgba(255, 117, 136, 0.15);
   --js-color-error-border: rgba(255, 117, 136, 0.42);
   --js-color-error-text: #ffe3e8;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(233, 86, 120, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(233, 86, 120, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(213, 216, 218, 0.36);
+  --js-scrollbar-track: rgba(213, 216, 218, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -911,12 +906,12 @@
   --js-color-error: rgba(255, 121, 143, 0.15);
   --js-color-error-border: rgba(255, 121, 143, 0.42);
   --js-color-error-text: #ffe3ea;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.46);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.52);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.46);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.52);
   --js-focus-ring: 0 0 0 2px rgba(130, 170, 255, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(130, 170, 255, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(200, 211, 245, 0.36);
+  --js-scrollbar-track: rgba(200, 211, 245, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -955,8 +950,8 @@
   --js-shadow-panel: 0 28px 72px rgba(0, 0, 0, 0.56);
   --js-focus-ring: 0 0 0 2px rgba(255, 126, 219, 0.7), 0 0 0 6px rgba(54, 249, 246, 0.12);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --js-scrollbar-thumb: rgba(255, 126, 219, 0.46);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(249, 247, 243, 0.36);
+  --js-scrollbar-track: rgba(249, 247, 243, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -991,12 +986,12 @@
   --js-color-error: rgba(248, 81, 73, 0.15);
   --js-color-error-border: rgba(248, 81, 73, 0.42);
   --js-color-error-text: #ffdada;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.46);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.52);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.46);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.52);
   --js-focus-ring: 0 0 0 2px rgba(83, 155, 245, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(83, 155, 245, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(173, 186, 199, 0.36);
+  --js-scrollbar-track: rgba(173, 186, 199, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -1031,12 +1026,12 @@
   --js-color-error: rgba(204, 102, 102, 0.15);
   --js-color-error-border: rgba(204, 102, 102, 0.42);
   --js-color-error-text: #ffe5e5;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(129, 162, 190, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(129, 162, 190, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(197, 200, 198, 0.36);
+  --js-scrollbar-track: rgba(197, 200, 198, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -1071,12 +1066,12 @@
   --js-color-error: rgba(255, 112, 150, 0.15);
   --js-color-error-border: rgba(255, 112, 150, 0.42);
   --js-color-error-text: #ffe2ea;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.44);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.5);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.5);
   --js-focus-ring: 0 0 0 2px rgba(127, 156, 255, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(127, 156, 255, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(223, 227, 244, 0.36);
+  --js-scrollbar-track: rgba(223, 227, 244, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -1111,12 +1106,12 @@
   --js-color-error: rgba(255, 123, 139, 0.15);
   --js-color-error-border: rgba(255, 123, 139, 0.42);
   --js-color-error-text: #ffe4ea;
-  --js-shadow-raised: 0 18px 46px rgba(0, 0, 0, 0.46);
-  --js-shadow-panel: 0 24px 58px rgba(0, 0, 0, 0.52);
+  --js-shadow-raised: 0 4px 12px rgba(0, 0, 0, 0.46);
+  --js-shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.52);
   --js-focus-ring: 0 0 0 2px rgba(4, 217, 196, 0.62);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --js-scrollbar-thumb: rgba(4, 217, 196, 0.42);
-  --js-scrollbar-track: rgba(255, 255, 255, 0.05);
+  --js-scrollbar-thumb: rgba(229, 229, 229, 0.36);
+  --js-scrollbar-track: rgba(229, 229, 229, 0.05);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
@@ -1192,7 +1187,17 @@ body,
 
 body {
   color: var(--js-color-text);
+  font-size: var(--js-text-body);
   user-select: none;
+}
+
+/* Chrome is not selectable, but messages and values must be copyable. */
+:where(.surface-state, [role='alert'], dd, pre, code, output) {
+  user-select: text;
+}
+
+:where(kbd, code, pre, samp) {
+  font-family: var(--js-font-mono);
 }
 
 * {
@@ -1213,13 +1218,14 @@ body {
 ::-webkit-scrollbar-thumb {
   background: var(--js-scrollbar-thumb);
   border: 2px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--js-radius-full);
   background-clip: padding-box;
 }
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -1236,13 +1242,13 @@ select:not(:disabled) {
   cursor: pointer;
 }
 
-:where(button, input, select, [role='button'], [tabindex]) {
+:where(button, input, select, textarea, [role='button']) {
   transition:
-    background var(--js-motion-fast) ease,
-    border-color var(--js-motion-fast) ease,
-    box-shadow var(--js-motion-fast) ease,
-    color var(--js-motion-fast) ease,
-    opacity var(--js-motion-fast) ease;
+    background-color var(--js-duration-fast) var(--js-ease-standard),
+    border-color var(--js-duration-fast) var(--js-ease-standard),
+    box-shadow var(--js-duration-fast) var(--js-ease-standard),
+    color var(--js-duration-fast) var(--js-ease-standard),
+    opacity var(--js-duration-fast) var(--js-ease-standard);
 }
 
 /* Focus is a real outline so it survives forced colors. At offset 0 it covers
@@ -1254,18 +1260,18 @@ select:not(:disabled) {
   box-shadow: var(--js-focus-halo);
 }
 
-:where(input, select) {
+:where(input, select, textarea) {
   background: var(--js-color-surface-sunken);
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-sm);
   color: var(--js-color-text);
 }
 
-:where(input, select):focus {
+:where(input, select, textarea):focus {
   border-color: var(--js-color-accent-border);
 }
 
-:where(input, select)::placeholder {
+:where(input, select, textarea)::placeholder {
   color: var(--js-color-text-subtle);
 }
 
@@ -1273,8 +1279,8 @@ select:not(:disabled) {
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-md);
   color: var(--js-color-text-muted);
-  font-size: 0.72rem;
-  padding: var(--js-space-3);
+  font: var(--js-type-caption);
+  padding: var(--js-space-2);
 }
 
 .surface-state.loading,
@@ -1295,11 +1301,6 @@ select:not(:disabled) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root {
-    --js-motion-fast: 1ms;
-    --js-motion-medium: 1ms;
-  }
-
   *,
   *::before,
   *::after {
@@ -1336,6 +1337,8 @@ select:not(:disabled) {
     --js-focus-color: Highlight;
     --js-shadow-raised: none;
     --js-shadow-panel: none;
+    --js-scrollbar-thumb: CanvasText;
+    --js-scrollbar-track: Canvas;
     --js-bg-surface: Canvas;
     --js-bg-bar: Canvas;
     --js-bg-control: Canvas;

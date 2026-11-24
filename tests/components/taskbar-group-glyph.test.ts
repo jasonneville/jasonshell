@@ -6,7 +6,7 @@ import BottomBar from '../../src/components/BottomBar.svelte';
 // Real BottomBar and shared button; mocked IPC only. jsdom proves DOM contracts,
 // not CSS layout. Browser cell geometry lives in bottom-bar-alignment-checks.js.
 const bridge = tauriMocks();
-const icon = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E';
+const icon = 'http://icon.localhost/66666666666666666666666666666666';
 
 beforeEach(() => {
   bridge.listen.mockResolvedValue(() => {});
@@ -16,7 +16,7 @@ beforeEach(() => {
 async function mountCapsule(count = 4) {
   const windows = Array.from({ length: count }, (_, index) => ({
     hwnd: String(index + 1), title: `Editor ${index + 1}`, processName: 'Editor',
-    processId: 100 + index, iconDataUrl: icon, isActive: false, isMinimized: false,
+    processId: 100 + index, iconUrl: icon, isActive: false, isMinimized: false,
     activityState: 'idle', attentionState: 'idle', toastCount: 0
   }));
   bridge.invoke.mockImplementation(async (name: string) => {
@@ -105,4 +105,28 @@ it.each([undefined, null, NaN, Infinity, 0, -1])('handles missing/null or invali
       expect(side).toBe(value === undefined || value === null ? 3.2 : 3);
     }
   } finally { delete (SVGElement.prototype as any).getScreenCTM; }
+});
+
+it('a task icon whose blob is gone (img error) drops its src instead of showing a broken image, and a fresh URL loads again', async () => {
+  const { capsule } = await mountCapsule(2);
+  const image = capsule.querySelector<HTMLImageElement>('.task-icon')!;
+  expect(image.getAttribute('src')).toBe(icon);
+  image.dispatchEvent(new Event('error'));
+  await waitFor(() => expect(capsule.querySelector('.task-icon')?.hasAttribute('src')).toBe(false));
+});
+
+it('windows without an icon (empty URL) or with a stale data: URL render no image source at all', async () => {
+  const windows = [
+    { hwnd: '1', title: 'Blank', processName: 'Blank', processId: 1, iconUrl: '', isActive: false, isMinimized: false, activityState: 'idle', attentionState: 'idle', toastCount: 0 },
+    { hwnd: '2', title: 'Stale', processName: 'Stale', processId: 2, iconUrl: 'data:image/png;base64,AAAA', isActive: false, isMinimized: false, activityState: 'idle', attentionState: 'idle', toastCount: 0 }
+  ];
+  bridge.invoke.mockImplementation(async (name: string) => {
+    if (name === 'list_open_task_windows') return windows;
+    if (name === 'list_pinned_taskbar_apps') return [];
+    if (name === 'load_shell_settings') return { ui: { lockBottomBarHeight: true, bottomBarHeightLogical: 32.4 } };
+    return undefined;
+  });
+  render(BottomBar);
+  await waitFor(() => expect(document.querySelectorAll('.task-icon').length).toBeGreaterThanOrEqual(2));
+  for (const image of document.querySelectorAll('.task-icon')) expect(image.hasAttribute('src')).toBe(false);
 });

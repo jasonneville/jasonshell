@@ -11,8 +11,7 @@ const button = `${form}?.querySelector('button:last-of-type')`;
 const terminalFocused = 'document.activeElement.matches(".xterm-helper-textarea")';
 await mkdir(output, { recursive: true });
 for (const [theme, width] of [['dark', 680], ['light', 680], ['translucent', 360]]) {
-  let reference;
-  for (const panel of ['stack-terminal', 'terminal']) {
+  for (const panel of ['terminal']) {
     const id = `${panel}-${theme}-${width}`;
     const check = (condition, assertion) => { if (!condition) failures.push({ id, assertion }); };
     const page = await connectPage(endpoint, 'about:blank');
@@ -48,9 +47,6 @@ for (const [theme, width] of [['dark', 680], ['light', 680], ['translucent', 360
       check(style.icon && !style.text, 'Icon-only close affordance');
       check(style.width >= 24 && style.height >= 24 && style.fits, '24 CSS pixel target fits');
       check(style.focus && hasFocusPaint(style.ring), 'Visible keyboard focus');
-      const chrome = JSON.stringify([style.icon, style.width, style.height, style.ring]);
-      if (panel === 'stack-terminal') reference = chrome;
-      else check(reference === chrome, 'Stack and dedicated terminal use equal icon, target and focus styling');
       await page.evaluate('window.closeParityLedger.length = 0');
       await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...style.point });
       await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...style.point });

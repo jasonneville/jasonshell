@@ -92,3 +92,4 @@ export async function invoke<T>(command: string, args: Record<string, unknown> =
   }
   return result as T;
 }
+export const getCurrentWebviewWindow = getCurrentWindow;

@@ -1,1 +1,5 @@
-<div class="context-menu-separator" role="separator"></div>
+<script lang="ts">
+  import MenuSeparator from '../ui/MenuSeparator.svelte';
+</script>
+
+<MenuSeparator />

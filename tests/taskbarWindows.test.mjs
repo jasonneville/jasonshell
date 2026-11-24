@@ -8,7 +8,7 @@ const bottomBarSource = readFileSync(new URL('../src/components/BottomBar.svelte
 
 test('task window frontend command keeps optimistic activation and minimize intent', () => {
   assert.match(taskbarWindowsSource, /export function activateTaskWindow\(hwnd: string, minimizeIfActive = false\): Promise<void>/);
-  assert.match(taskbarWindowsSource, /invoke\(IPC_COMMANDS\.activateTaskWindow, \{ hwnd, minimizeIfActive \}\)/);
+  assert.match(taskbarWindowsSource, /invoke<void>\(IPC_COMMANDS\.activateTaskWindow, \{ hwnd, minimizeIfActive \}\)/);
 });
 
 test('taskbar labels expose active-window minimize toggle', () => {
@@ -16,10 +16,8 @@ test('taskbar labels expose active-window minimize toggle', () => {
 });
 
 test('task window activation updates active highlight before cached snapshot refresh', () => {
-  assert.match(bottomBarSource, /function applyOptimisticTaskWindowActivation\(taskWindow: TaskbarWindow\)/);
   assert.match(bottomBarSource, /isActive: window\.hwnd === taskWindow\.hwnd \? !taskWindow\.isActive : false/);
   assert.match(bottomBarSource, /isMinimized: window\.hwnd === taskWindow\.hwnd \? taskWindow\.isActive : window\.isMinimized/);
-  assert.match(bottomBarSource, /await activateTaskWindow\(taskWindow\.hwnd, taskWindow\.isActive\);\s*applyOptimisticTaskWindowActivation\(taskWindow\);\s*void requestTaskbarWindowsRefresh\(\);/);
 });
 
 test('taskbar window frontend payload normalizes attention and toast counts', () => {

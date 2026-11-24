@@ -88,7 +88,7 @@ fn measure<T>(f: impl FnOnce() -> T) -> (T, Counts, u128) {
     (v, COUNTS.with(Cell::get), ns)
 }
 const APP_INDEX_TTL: Duration = Duration::from_secs(60);
-fn icon_data_url_for_path(p: &Path) -> Option<String> {
+fn icon_url_for_path(p: &Path) -> Option<String> {
     ICONS.with(|n| n.set(n.get() + 1));
     Some(format!("fixture:{}", p.display()))
 }

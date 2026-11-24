@@ -7,7 +7,10 @@ const bridge = vi.hoisted(() => ({
   handlers: new Map<string, (event: { payload: unknown }) => unknown>(),
   invoke: vi.fn(), emit: vi.fn()
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
+vi.mock('@tauri-apps/api/core', async () => {
+  const { relayAwareInvoke } = await import('../support/relayBridge');
+  return { invoke: relayAwareInvoke(bridge.invoke, (_target, event, payload) => (payload === undefined ? bridge.emit(event) : bridge.emit(event, payload))) };
+});
 vi.mock('@tauri-apps/api/event', () => ({
   listen: async (name: string, handler: (event: { payload: unknown }) => unknown) => {
     bridge.handlers.set(name, handler);
@@ -18,7 +21,7 @@ import TaskGallerySurface from '../../src/components/TaskGallerySurface.svelte';
 
 const rows = Array.from({ length: 30 }, (_, index) => ({
   hwnd: String(101 + index), title: `Window ${index + 1}`, processName: 'Editor', processId: 42,
-  iconDataUrl: '', isActive: index === 0, isMinimized: false
+  iconUrl: '', isActive: index === 0, isMinimized: false
 }));
 // Authoritative native payload contract; dimensions are logical CSS pixels.
 function layout(count: number, columns = Math.min(count, 3)) {
@@ -59,10 +62,10 @@ function deferredSync() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
-function syncReply(args: any, imageDataUrl?: string) {
+function syncReply(args: any, imageUrl?: string) {
   return { nonce: args.nonce, revision: args.revision, requestId: args.requestId,
     thumbnails: args.frames.map((frame: any) => ({ hwnd: frame.hwnd,
-      source: imageDataUrl ? 'captured' : 'unavailable', imageDataUrl: imageDataUrl ?? null, error: imageDataUrl ? null : 'Mock unavailable' })) };
+      source: imageUrl ? 'captured' : 'unavailable', imageUrl: imageUrl ?? null, error: imageUrl ? null : 'Mock unavailable' })) };
 }
 const capture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
 
@@ -232,7 +235,7 @@ it('captured fallback and unavailable states retain independent actions without 
     if (name !== 'sync_task_gallery_thumbnails') return undefined;
     return { ...syncReply(request.args), thumbnails: request.args.frames.map((frame: any, index: number) => ({
       hwnd: frame.hwnd, source: index === 0 ? 'captured' : 'unavailable',
-      imageDataUrl: index === 0 ? capture : null, error: index === 0 ? null : 'Access denied'
+      imageUrl: index === 0 ? capture : null, error: index === 0 ? null : 'Access denied'
     })) };
   });
   await open(3);
@@ -393,7 +396,7 @@ it('live thumbnails retain real captured backups while acknowledged menu cleanup
   bridge.invoke.mockImplementation(async (name: string, request: any) => {
     if (name !== 'sync_task_gallery_thumbnails') return undefined;
     return { ...syncReply(request.args), thumbnails: request.args.frames.map((frame: any) => ({
-      hwnd: frame.hwnd, source: 'live', imageDataUrl: capture, error: null
+      hwnd: frame.hwnd, source: 'live', imageUrl: capture, error: null
     })) };
   });
   await open(6);

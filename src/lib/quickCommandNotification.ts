@@ -1,5 +1,5 @@
-import { invoke, type Channel } from '@tauri-apps/api/core';
-import { IPC_COMMANDS } from '../ipc/commands';
+import { invoke, type Channel } from '../ipc/invoke.js';
+import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export type QuickCommandBanner = { id: string; label: string; status: 'success' | 'failure' };
 export type QuickCommandBannerAction = 'open' | 'dismiss' | 'pause' | 'resume';

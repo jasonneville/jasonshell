@@ -6,8 +6,8 @@ import Calendar from '../../../src/components/CalendarPanelSurface.svelte';
 import Audio from '../../../src/components/AudioPanelSurface.svelte';
 import Tray from '../../../src/components/TrayPanelSurface.svelte';
 import Speech from '../../../src/components/SpeechHistoryPanelSurface.svelte';
-import StackTerminal from '../../../src/components/StackTerminalPane.svelte';
 import Terminal from '../../../src/components/TerminalPanelSurface.svelte';
+import { encodeTerminalFrame } from '../../../src/features/terminal/terminalFrames';
 import { applyThemeToElement } from '../../../src/lib/themes';
 import { createCustomTheme } from '../../../src/lib/themePalette';
 
@@ -16,7 +16,7 @@ const query = new URLSearchParams(location.search);
 const panel = query.get('panel') ?? 'calendar';
 const ledger: string[] = [];
 const session = { sessionId: 'close-fixture', cwd: 'C:\\fixture', profile: 'powershell', title: 'PowerShell', running: true };
-mockIPC(command => {
+mockIPC((command, payload) => {
   ledger.push(command);
   switch (command) {
     case 'get_audio_state': return { masterVolumePercent: 42, inputDevices: [], outputDevices: [], sessions: [] };
@@ -24,7 +24,14 @@ mockIPC(command => {
     case 'hide_audio_panel': case 'hide_calendar_panel': case 'hide_tray_panel': case 'hide_speech_history_panel': return;
     case 'list_stack_terminals': return [];
     case 'start_persistent_terminal': case 'start_stack_terminal': return session;
-    case 'poll_stack_terminal_session': return { ...session, chunks: [{ sequence: 1, text: 'find me\r\n', stream: 'stdout' }] };
+    case 'attach_stack_terminal_session': {
+      // The backend replays its ring through the Channel the pane created (one raw OUTPUT frame).
+      const channel = (payload as { channel: { onmessage: (message: unknown) => void } }).channel;
+      const bytes = encodeTerminalFrame({ kind: 'output', offset: 0, bytes: new TextEncoder().encode('find me\r\n') });
+      queueMicrotask(() => channel.onmessage(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)));
+      return;
+    }
+    case 'ack_stack_terminal_output': case 'detach_stack_terminal_session': return;
     case 'resize_stack_terminal': return;
     default: throw new Error(`Unexpected mock IPC: ${command}`);
   }
@@ -36,10 +43,7 @@ applyThemeToElement(theme === 'translucent' ? {
   ...custom, palette: { ...custom.palette, '--js-color-surface-overlay': '#10182699', '--js-color-surface-raised': '#26364bb3' }
 } : theme === 'light' ? 'base-light' : 'base-dark');
 const target = document.getElementById('app')!;
-if (panel === 'stack-terminal') {
-  const pane = mount(StackTerminal, { target, props: { currentPath: session.cwd } });
-  void pane.startTerminal(true);
-} else if (panel === 'terminal') {
+if (panel === 'terminal') {
   mount(Terminal, { target });
   Object.assign(window, { openFixtureTerminal: () => emit('terminal-panel:open') });
 } else {

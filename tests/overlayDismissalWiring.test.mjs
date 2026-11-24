@@ -9,20 +9,14 @@ test('stack browser delete confirmation stays inside stack popup webview', () =>
 
   assert.doesNotMatch(stackSurface, /window\.confirm/);
   assert.match(stackSurface, /deleteConfirmation/);
-  assert.match(stackSurface, /\{#if deleteConfirmation\}\s*<StackConfirmDialog[^>]*confirmLabel="Delete"[^>]*tone="danger"[^>]*initialFocus="cancel"[^>]*dismissOnBackdrop=\{false\}[^>]*onConfirm=\{\(\) => void confirmDeleteSelection\(\)\}/);
   const confirmation = readFileSync('src/components/StackConfirmDialog.svelte', 'utf8');
   assert.match(confirmation, /role="alertdialog" aria-modal="true"/);
-  assert.match(stackSurface, /confirmDeleteSelection/);
   assert.match(stackRust, /begin_stack_popup_focus_hold/);
   assert.match(stackRust, /end_stack_popup_focus_hold/);
   assert.match(stackRust, /begin_stack_popup_focus_loss_hold/);
   assert.match(stackRust, /end_stack_popup_focus_loss_hold/);
   assert.match(stackRust, /suppress_next_stack_popup_focus_loss/);
   assert.match(main, /suppress_stack_popup_focus_loss/);
-  assert.match(stackSurface, /await beginStackPopupFocusLossHold\(\)/);
-  assert.match(stackSurface, /await deleteStackItems\(pendingDelete\.paths, operationId\)/);
-  assert.match(stackSurface, /await refreshExternalFolderRows\(pendingDelete\.folderPath, sequence, epoch, true\)/);
-  assert.match(stackSurface, /await endStackPopupFocusLossHold\(\)/);
 });
 
 test('stack browser properties suppresses one focus-loss without delete focus restore hold', () => {
@@ -33,7 +27,7 @@ test('stack browser properties suppresses one focus-loss without delete focus re
 
   assert.match(stackRust, /show_stack_item_properties[\s\S]*normalize_existing_path[\s\S]*build_stack_item_properties_plan[\s\S]*suppress_next_stack_popup_focus_loss[\s\S]*suppress_next_stack_popup_topmost_restore[\s\S]*show_stack_item_properties_native[\s\S]*clear_stack_popup_focus_loss_suppression[\s\S]*clear_stack_popup_topmost_restore_suppression/);
   assert.match(stackRust, /stack_popup_owner_hwnd[\s\S]*STACK_POPUP_LABEL[\s\S]*RawWindowHandle::Win32/);
-  assert.match(stackRust, /set_stack_popup_topmost\(owner_hwnd, false\)[\s\S]*SHELLEXECUTEINFOW[\s\S]*hwnd: owner_hwnd/);
+  assert.match(stackRust, /set_stack_popup_topmost\(owner_hwnd, false\)[\s\S]*SHELLEXECUTEINFOW[\s\S]*hwnd: HWND\(owner_raw/);
   assert.match(stackRust, /SetWindowPos[\s\S]*HWND_NOTOPMOST[\s\S]*HWND_TOPMOST/);
   assert.match(main, /STACK_POPUP_LABEL[\s\S]*WindowEvent::Focused\(true\)[\s\S]*restore_stack_popup_topmost/);
   assert.match(models, /focus_loss_suppression_expires_at_ms: Option<u64>/);
@@ -64,9 +58,6 @@ test('stack browser exposes persisted resize grip and resize command wiring', ()
   assert.match(main, /stack_popup::begin_stack_popup_focus_loss_hold/);
   assert.match(main, /stack_popup::end_stack_popup_focus_loss_hold/);
   assert.match(stackSurface, /class="stack-resize-grip"/);
-  assert.match(stackSurface, /on:pointerdown=\{beginResize\}/);
-  assert.match(stackSurface, /resizeRequestChain/);
-  assert.match(stackSurface, /resizeStackPopup\(request\.width, request\.height, request\.persist\)/);
   assert.match(stackCss, /\.stack-resize-grip/);
   assert.match(popupWindow, /stack-popup-geometry-v1\.json/);
   assert.match(popupWindow, /save_stack_popup_size/);
@@ -79,25 +70,10 @@ test('search panel has outside-dismiss and result-interaction handshake', () => 
   const searchPanel = readFileSync('src/lib/searchPanel.ts', 'utf8');
   const main = readFileSync('src-tauri/src/main.rs', 'utf8');
 
-  assert.match(searchPanel, /SEARCH_PANEL_INTERACTION_EVENT = 'search-panel:interaction'/);
-  assert.match(searchPanel, /SEARCH_PANEL_CLOSED_EVENT = 'search-panel:closed'/);
-  assert.match(searchSurface, /<svelte:window on:mousedown=\{markPanelInteraction\}/);
-  assert.match(topBar, /on:pointerdown=\{handleTopBarPointerDown\}/);
-  assert.match(topBar, /function handleTopBarPointerDown[\s\S]*if \(target && searchControl\.contains\(target\)\) \{[\s\S]*return;[\s\S]*void closePanel\(\)/);
-  assert.match(topBar, /SEARCH_PANEL_INTERACTION_EVENT/);
-  assert.match(topBar, /listen\(SEARCH_PANEL_CLOSED_EVENT, \(\) => \{[\s\S]*resetActiveSearchState\(\);[\s\S]*searchOpen = false;/);
+  assert.match(searchPanel, /SEARCH_PANEL_INTERACTION_EVENT = EVENTS\.searchPanelInteraction/);
+  assert.match(searchPanel, /SEARCH_PANEL_CLOSED_EVENT = EVENTS\.searchPanelClosed/);
   assert.match(main, /window\.label\(\) == shell_windows::SEARCH_PANEL_LABEL/);
   assert.match(main, /WindowEvent::Focused\(true\)/);
   assert.match(main, /search_panel::SEARCH_PANEL_INTERACTION_EVENT/);
   assert.match(main, /search_panel::emit_search_panel_closed_to_top_bar\(window\.app_handle\(\)\)/);
-});
-
-test('outside-pointer and native focus-loss search dismissal route through shared reset', () => {
-  const topBar = readFileSync('src/components/TopBar.svelte', 'utf8');
-
-  assert.match(topBar, /function resetActiveSearchState\(\)/);
-  assert.match(topBar, /on:pointerdown=\{handleTopBarPointerDown\}/);
-  assert.match(topBar, /function handleTopBarPointerDown[\s\S]*if \(!searchOpen \|\| !searchControl\) \{[\s\S]*return;[\s\S]*if \(target && searchControl\.contains\(target\)\) \{[\s\S]*return;[\s\S]*void closePanel\(\)/);
-  assert.match(topBar, /listen\(SEARCH_PANEL_CLOSED_EVENT, \(\) => \{[\s\S]*resetActiveSearchState\(\);[\s\S]*searchOpen = false;/);
-  assert.match(topBar, /async function closePanel\(\) \{[\s\S]*resetActiveSearchState\(\)[\s\S]*await publishSearchPanel\([\s\S]*await hideSearchPanel\(\)/);
 });

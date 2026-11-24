@@ -25,7 +25,7 @@ if (label) {
     recordError(String(error));
   }
 } else {
-  const host = window as Window & { __sevenNative: Fixture; runJourney: () => Promise<string>; beginHover: () => Promise<any>; hoverStatus: () => any; endHover: () => Promise<void> };
+  const host = window as unknown as Window & { __sevenNative: Fixture; runJourney: () => Promise<string>; beginHover: () => Promise<any>; hoverStatus: () => any; endHover: () => Promise<void> };
   const n = host.__sevenNative = createFixture();
   n.settings.quickCommands = { orderVersion: 1, listWidth: 180, history: [], entries: [{ id: 'build', label: 'Build', mode: 'direct', targetPath: 'fixture.exe', args: [], commands: [], cwd: null, artifactLocation: null }] };
   const frames = Object.fromEntries(Object.keys(loaders).map(key => {

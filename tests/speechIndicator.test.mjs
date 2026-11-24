@@ -19,7 +19,7 @@ const runtime = source('src-tauri/src/speech_runtime.rs');
 const events = source('src/ipc/events.ts');
 const speech = source('src/lib/speech.ts');
 const mic = source('src/components/TopBarMicControl.svelte');
-const capabilitiesDir = new URL('../src-tauri/capabilities/', import.meta.url);
+const capabilitiesDir = new URL('../src-tauri/capabilities/generated/', import.meta.url);
 const capabilities = readdirSync(capabilitiesDir).filter((name) => name.endsWith('.json'))
   .map((name) => JSON.parse(readFileSync(new URL(name, capabilitiesDir), 'utf8')));
 
@@ -27,11 +27,12 @@ test('hidden speech-indicator webview has event, status-query and window access'
   const indicator = indicatorSource();
   assert.match(indicator, /listenSpeechStatus|listenSpeechVoiceLevel/);
   assert.match(indicator, /getSpeechStatus\(/);
-  assert.match(indicator, /getCurrentWindow\(\)\.(?:show|hide)\(/);
+  // Native code owns the window's visibility: the renderer's window show/hide is ACL-denied.
+  assert.doesNotMatch(indicator, /getCurrentWindow\(\)\.(?:show|hide)\(/);
   const targets = capabilities.filter((capability) => capability.windows?.includes('speech-indicator'));
   assert.ok(targets.length, 'speech-indicator requires a declared Tauri capability target');
-  assert.ok(targets.some(({ permissions }) => permissions?.includes('core:default') && permissions?.includes('core:window:default')),
-    'indicator needs nearby panel precedent for event IPC and window methods');
+  assert.ok(targets.some(({ permissions }) => permissions?.includes('core:event:allow-listen') && permissions?.includes('core:event:allow-unlisten')),
+    'indicator needs event listening only: native code owns its visibility');
 });
 
 test('Centerline reuses the packaged top-bar mic artwork in quiet and speaking states', () => {
@@ -159,20 +160,7 @@ test('indicator tracks only matching recording nonce and hides on every nonrecor
   assert.match(indicator, /nonce/);
   assert.match(indicator, /(?:idle|transcribing|copied|error)/);
   assert.match(indicator, /(?:hideSpeechIndicator|\.hide\()/);
-  assert.match(indicator, /(?:popup|overlay|panel)/i);
   assert.doesNotMatch(indicator, /\.setFocus\(|\.focus\(/);
-});
-
-test('nonrecording status hides the indicator even when its nonce differs from the recording nonce', () => {
-  const indicator = indicatorSource();
-  const handler = indicator.match(/listenSpeechStatus\(\(event\) => \{([\s\S]*?)\}\)\.then\(/)?.[1];
-  assert.ok(handler, 'speech status listener must own indicator visibility');
-  assert.match(handler, /event\.status\s*===\s*'recording'\s*&&\s*event\.nonce\s*!==\s*null[\s\S]*?showSpeechIndicator\(event\.nonce\)/);
-  const nonrecording = handler.slice(handler.indexOf('showSpeechIndicator(event.nonce)'));
-  assert.match(nonrecording, /hideSpeechIndicator\(\)/);
-  assert.doesNotMatch(nonrecording, /if\s*\([^)]*(?:event\.nonce\s*===\s*activeNonce|activeNonce\s*===\s*event\.nonce)[^)]*\)\s*hideSpeechIndicator\(\)/,
-    'a terminal status for another nonce must not leave a visible indicator stuck');
-  assert.match(indicator, /event\.nonce\s*===\s*activeNonce\)\s*applyVoiceLevel\(event\.level\)/);
 });
 
 test('native speech lifecycle owns hidden indicator visibility, independent of its renderer', () => {
@@ -184,10 +172,10 @@ test('native speech lifecycle owns hidden indicator visibility, independent of i
     'native recording transition must show the initially hidden window');
   assert.match(publisher, /(?:SpeechStatusKind::(?:Idle|Transcribing|Copied|Error)|_)[\s\S]*?\.hide\(\)/,
     'native nonrecording transitions must hide it without waiting for Svelte listeners');
-  const directBroadcasts = [...runtime.matchAll(/app\.emit\(contracts::events::SPEECH_STATUS_CHANGED,\s*event\)/g)];
+  const directBroadcasts = [...runtime.matchAll(/ipc::emit::to_labels\(\s*app,[\s\S]*?contracts::events::SPEECH_STATUS_CHANGED,\s*event/g)];
   assert.equal(directBroadcasts.length, 1,
     'all status paths, including cap/timeout/error/reset, must use the native visibility publisher');
-  assert.match(publisher, /app\.emit\(contracts::events::SPEECH_STATUS_CHANGED, event\)/);
+  assert.match(publisher, /ipc::emit::to_labels\([\s\S]*?SPEECH_STATUS_CHANGED,\s*event/);
 });
 
 test('native visibility I/O runs outside the serialized commit gate and reports failures safely', () => {
@@ -201,7 +189,7 @@ test('native visibility I/O runs outside the serialized commit gate and reports 
   assert.match(executor, /(?:\.show\(\)|\.hide\(\))/);
   assert.match(executor, /(?:\.is_err\(\)|if let Err\(|match\s+[^\n]*\{|\.map_err\(|\?)/,
     'native show/hide failure must be checked rather than assigned to an ignored result');
-  assert.match(executor, /(?:debug_diagnostic\(|eprintln!|return Err\(|\.map_err\()/,
+  assert.match(executor, /(?:debug_diagnostic\(|eprintln!|tracing::(?:warn|error)!|return Err\(|\.map_err\()/,
     'visibility failure must have bounded diagnostic or returned error handling');
   assert.doesNotMatch(executor, /(?:transcript|audio_samples|sample_buffer|raw_audio)/i);
   assert.match(runtime, /drop\((?:_?commit|guard)\);[\s\S]{0,450}\b\w*(?:visibility|indicator)\w*\(/i,

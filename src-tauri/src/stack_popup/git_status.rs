@@ -1,3 +1,4 @@
+use crate::stack_popup::git_refresh;
 use crate::stack_popup::models::{
     StackGitBranch, StackGitBranchRequest, StackGitBranches, StackGitCommitFile,
     StackGitCommitFileDiff, StackGitCommitFileDiffRequest, StackGitCommitFiles,
@@ -9,8 +10,8 @@ use crate::stack_popup::models::{
     StackGitStashRefRequest, StackGitStashRequest, StackGitStashes, StackGitStatus, StackGitTree,
     StackGitTreeEntry, StackGitTreeRequest,
 };
-use crate::stack_popup::process_runner::{run_process, ProcessRunError, ProcessRunSpec};
 use crate::stack_popup::models::{StackGitContext, StackGitMetadata};
+use crate::stack_popup::process_runner::{run_process, ProcessRunError, ProcessRunSpec};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,7 +22,10 @@ const DEFAULT_LOG_LIMIT: usize = 40;
 
 #[cfg(test)]
 mod refresh_acceptance {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/native/stack_git_refresh.rs"));
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/native/stack_git_refresh.rs"
+    ));
 }
 
 #[cfg(test)]
@@ -29,12 +33,19 @@ mod refresh_latency_evidence {
     #[test]
     #[ignore = "opt-in read-only checkout latency measurement; run alone with GIT_TRACE2_EVENT"]
     fn measure_existing_initial_status() {
-        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
         for sample in 0..6 {
             let started = std::time::Instant::now();
             let status = super::stack_git_status_for_path(checkout.to_str().unwrap())
-                .expect("checkout status").expect("checkout repository");
-            eprintln!("STACK_GIT_BASELINE sample={sample} elapsed_us={} entries={}", started.elapsed().as_micros(), status.entries.len());
+                .expect("checkout status")
+                .expect("checkout repository");
+            eprintln!(
+                "STACK_GIT_BASELINE sample={sample} elapsed_us={} entries={}",
+                started.elapsed().as_micros(),
+                status.entries.len()
+            );
         }
     }
 }
@@ -46,6 +57,20 @@ const GIT_TIMEOUT_ENV_VAR: &str = "JASONSHELL_GIT_TIMEOUT_MS";
 /// Large worktrees can produce multi-megabyte `status` output. Output beyond
 /// this cap is never parsed (see `ensure_stdout_complete`).
 const GIT_STDOUT_CAP_BYTES: usize = 8 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: a smaller stdout cap for the calling thread's git runs.
+    static STDOUT_CAP_OVERRIDE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn stdout_cap() -> usize {
+    #[cfg(test)]
+    if let Some(cap) = STDOUT_CAP_OVERRIDE.with(|cap| cap.get()) {
+        return cap;
+    }
+    GIT_STDOUT_CAP_BYTES
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GitRunMode {
@@ -210,19 +235,28 @@ pub(crate) async fn stack_git_create_branch_async(
         .map_err(|error| format!("Failed to join stack git branch create task: {error}"))?
 }
 
-pub(crate) async fn stack_git_context_for_path_async(path: String) -> Result<Option<StackGitContext>, String> {
+pub(crate) async fn stack_git_context_for_path_async(
+    path: String,
+) -> Result<Option<StackGitContext>, String> {
     tauri::async_runtime::spawn_blocking(move || stack_git_context_for_path(&path))
-        .await.map_err(|error| format!("Failed to join stack git context task: {error}"))?
+        .await
+        .map_err(|error| format!("Failed to join stack git context task: {error}"))?
 }
 
-pub(crate) async fn stack_git_summary_for_path_async(path: String) -> Result<Option<StackGitStatus>, String> {
+pub(crate) async fn stack_git_summary_for_path_async(
+    path: String,
+) -> Result<Option<StackGitStatus>, String> {
     tauri::async_runtime::spawn_blocking(move || stack_git_summary_for_path(&path))
-        .await.map_err(|error| format!("Failed to join stack git summary task: {error}"))?
+        .await
+        .map_err(|error| format!("Failed to join stack git summary task: {error}"))?
 }
 
-pub(crate) async fn stack_git_metadata_for_path_async(path: String) -> Result<Option<StackGitMetadata>, String> {
+pub(crate) async fn stack_git_metadata_for_path_async(
+    path: String,
+) -> Result<Option<StackGitMetadata>, String> {
     tauri::async_runtime::spawn_blocking(move || stack_git_metadata_for_path(&path))
-        .await.map_err(|error| format!("Failed to join stack git metadata task: {error}"))?
+        .await
+        .map_err(|error| format!("Failed to join stack git metadata task: {error}"))?
 }
 
 fn stack_git_context_for_path(path: &str) -> Result<Option<StackGitContext>, String> {
@@ -231,13 +265,21 @@ fn stack_git_context_for_path(path: &str) -> Result<Option<StackGitContext>, Str
     }
     // Resolve links before asking Git: lexical ancestry is not working-tree identity.
     let folder = canonicalize_existing_path(Path::new(path))?;
-    let Some(output) = git_stdout(&folder, &["rev-parse", "--show-toplevel", "--absolute-git-dir"])? else {
+    let Some(output) = git_stdout(
+        &folder,
+        &["rev-parse", "--show-toplevel", "--absolute-git-dir"],
+    )?
+    else {
         return Ok(None);
     };
     let mut lines = output.lines();
-    let root = lines.next().filter(|value| !value.is_empty())
+    let root = lines
+        .next()
+        .filter(|value| !value.is_empty())
         .ok_or_else(|| "Git repository unavailable".to_string())?;
-    let git_dir = lines.next().filter(|value| !value.is_empty())
+    let git_dir = lines
+        .next()
+        .filter(|value| !value.is_empty())
         .ok_or_else(|| "Git directory unavailable".to_string())?;
     let root = canonicalize_existing_path(Path::new(root))?;
     let git_dir = canonicalize_existing_path(Path::new(git_dir))?;
@@ -248,43 +290,71 @@ fn stack_git_context_for_path(path: &str) -> Result<Option<StackGitContext>, Str
     }))
 }
 
-pub(super) fn stack_git_watch_roots(path: &str) -> Result<Option<(PathBuf, PathBuf, PathBuf)>, String> {
+pub(super) fn stack_git_watch_roots(
+    path: &str,
+) -> Result<Option<(PathBuf, PathBuf, PathBuf)>, String> {
     // Folder notifications remain available when the optional Git installation
     // is absent. Other Git discovery failures must not invent repository roots.
     if trusted_git_path().is_err() {
         return Ok(None);
     }
-    let Some(context) = stack_git_context_for_path(path)? else { return Ok(None); };
+    let Some(context) = stack_git_context_for_path(path)? else {
+        return Ok(None);
+    };
     let root = PathBuf::from(context.repository_root);
-    let common = git_stdout(&root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?
-        .ok_or_else(|| "Git common directory unavailable".to_string())?;
+    let common = git_stdout(
+        &root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?
+    .ok_or_else(|| "Git common directory unavailable".to_string())?;
     let common = canonicalize_existing_path(Path::new(common.trim()))?;
     Ok(Some((root, PathBuf::from(context.git_dir), common)))
 }
 
 fn stack_git_summary_for_path(path: &str) -> Result<Option<StackGitStatus>, String> {
-    let Some(context) = stack_git_context_for_path(path)? else { return Ok(None); };
+    let Some(context) = stack_git_context_for_path(path)? else {
+        return Ok(None);
+    };
     let root = Path::new(&context.repository_root);
     let branch = git_stdout(root, &["branch", "--show-current"])?
-        .map(|value| value.trim().to_string()).unwrap_or_default();
-    let Some(output) = git_stdout_bytes(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])? else {
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    let Some(output) = git_stdout_bytes(
+        root,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    )?
+    else {
         return Ok(None);
     };
     let empty = HashMap::new();
-    Ok(Some(stack_git_status_from_porcelain(root, branch, None, (None, None), &output, &empty, &empty, &empty)))
+    Ok(Some(stack_git_status_from_porcelain(
+        root,
+        branch,
+        None,
+        (None, None),
+        &output,
+        &empty,
+        &empty,
+        &empty,
+    )))
 }
 
 #[cfg(test)]
 pub(super) fn query_watch_summary(path: &Path) -> Result<(), String> {
-    let path = path.to_str().ok_or_else(|| "Git path is not valid Unicode".to_string())?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| "Git path is not valid Unicode".to_string())?;
     stack_git_summary_for_path(path).map(|_| ())
 }
 
 fn stack_git_metadata_for_path(path: &str) -> Result<Option<StackGitMetadata>, String> {
-    let Some(context) = stack_git_context_for_path(path)? else { return Ok(None); };
+    let Some(context) = stack_git_context_for_path(path)? else {
+        return Ok(None);
+    };
     let root = Path::new(&context.repository_root);
     let branch = git_stdout(root, &["branch", "--show-current"])?
-        .map(|value| value.trim().to_string()).unwrap_or_default();
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
     let remote_repository_url = git_metadata_remote_repository_url(root, &branch)?;
     let (ahead, behind) = git_metadata_ahead_behind(root, &branch)?;
     Ok(Some(StackGitMetadata {
@@ -296,7 +366,154 @@ fn stack_git_metadata_for_path(path: &str) -> Result<Option<StackGitMetadata>, S
     }))
 }
 
+/// Repository identity (`rev-parse`), from the per-folder cache when its file
+/// stamps still hold, otherwise one `rev-parse` spawn that fills the cache.
+fn cached_repo_identity(folder: &Path) -> Result<Option<git_refresh::RepoIdentity>, String> {
+    let key = canonicalize_existing_path(folder).unwrap_or_else(|_| folder.to_path_buf());
+    if let Some(identity) = git_refresh::cached_identity(&key) {
+        return Ok(Some(identity));
+    }
+    let Some(output) = git_stdout(
+        folder,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+            "--absolute-git-dir",
+        ],
+    )?
+    else {
+        return Ok(None);
+    };
+    let [common, toplevel, git_dir] = git_refresh::parse_identity_lines(&output)
+        .ok_or_else(|| "Git repository unavailable".to_string())?;
+    let toplevel = canonicalize_existing_path(Path::new(toplevel))
+        .map_err(|_| "Git repository unavailable".to_string())?;
+    let identity = git_refresh::RepoIdentity {
+        toplevel,
+        git_dir: canonicalize_existing_path(Path::new(git_dir))
+            .map_err(|_| "Git directory unavailable".to_string())?,
+        common_dir: canonicalize_existing_path(Path::new(common))
+            .map_err(|_| "Git common directory unavailable".to_string())?,
+    };
+    git_refresh::store_identity(&key, identity.clone());
+    Ok(Some(identity))
+}
+
+/// `remote.origin.url` / `remote.upstream.url` (raw), cached per repository.
+/// Probe failures are treated like absent keys, as before, but are not cached.
+fn cached_remote_urls(identity: &git_refresh::RepoIdentity) -> [Option<String>; 2] {
+    if let Some(urls) = git_refresh::cached_remote_urls(identity) {
+        return urls;
+    }
+    let mut conclusive = true;
+    let mut urls: [Option<String>; 2] = [None, None];
+    for (slot, remote) in urls.iter_mut().zip(["origin", "upstream"]) {
+        let key = format!("remote.{remote}.url");
+        match run_git_command(
+            &identity.toplevel,
+            &["config", "--get", &key],
+            None,
+            GitRunMode::OptionalProbe,
+        ) {
+            Ok(output) if !output.stdout_truncated => {
+                *slot = Some(String::from_utf8_lossy(&output.stdout).trim().to_string());
+            }
+            Ok(_) | Err(GitCommandError::MissingConfig) => {}
+            Err(_) => conclusive = false,
+        }
+    }
+    if conclusive {
+        git_refresh::store_remote_urls(identity, urls.clone());
+    }
+    urls
+}
+
+/// Full status for the Git workbench: three concurrent spawns (`status
+/// --porcelain=v2 --branch` plus the two `diff --numstat` reads) on a warm
+/// cache, instead of the former 7-8 sequential ones (RS-13).
 fn stack_git_status_for_path(path: &str) -> Result<Option<StackGitStatus>, String> {
+    let folder = PathBuf::from(path);
+    if !folder.is_dir() {
+        return Ok(None);
+    }
+    let Some(identity) = cached_repo_identity(&folder)? else {
+        return Ok(None);
+    };
+    let repo_root = identity.toplevel.clone();
+
+    #[cfg(test)]
+    let sink = refresh_acceptance::share();
+    let (status_result, staged_result, unstaged_result) = std::thread::scope(|scope| {
+        let staged = scope.spawn(|| {
+            #[cfg(test)]
+            refresh_acceptance::adopt(&sink);
+            git_stdout_bytes(&repo_root, &["diff", "--cached", "--numstat", "-z"])
+        });
+        let unstaged = scope.spawn(|| {
+            #[cfg(test)]
+            refresh_acceptance::adopt(&sink);
+            git_stdout_bytes(&repo_root, &["diff", "--numstat", "-z"])
+        });
+        // Same working directory as the numstat reads: the cached root, so a stale
+        // identity can never pair one repository's status with another's diffs.
+        let status = match run_git_command(
+            &repo_root,
+            &[
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "-z",
+                "--untracked-files=all",
+            ],
+            None,
+            GitRunMode::OptionalProbe,
+        ) {
+            Ok(output) => Ok(Some(output)),
+            Err(GitCommandError::NotRepository(_)) => Ok(None),
+            Err(error) => Err(error.into_message()),
+        };
+        (status, staged.join(), unstaged.join())
+    });
+    let Some(status_run) = status_result? else {
+        return Ok(None);
+    };
+    if status_run.stdout_truncated {
+        // v2 lines are longer than v1: a very large working tree can overflow the shared
+        // cap here while the old v1 reads still fit. Fall back to that sequence.
+        return stack_git_status_sequential(path);
+    }
+    let status_output = status_run.stdout;
+    let join_failed = |_| "Git numstat worker stopped unexpectedly".to_string();
+    let staged_output = staged_result.map_err(join_failed)??.unwrap_or_default();
+    let unstaged_output = unstaged_result.map_err(join_failed)??.unwrap_or_default();
+
+    let parsed = git_refresh::parse_porcelain_v2(&status_output);
+    let staged_stats = parse_git_numstat_output(&staged_output, &repo_root);
+    let unstaged_stats = parse_git_numstat_output(&unstaged_output, &repo_root);
+    let untracked_stats = parse_git_untracked_numstat_output(&repo_root, &parsed.porcelain_v1);
+
+    let remote_repository_url = cached_remote_urls(&identity)
+        .iter()
+        .flatten()
+        .find_map(|value| normalize_git_remote_url(value, &parsed.branch));
+
+    Ok(Some(stack_git_status_from_porcelain(
+        &repo_root,
+        parsed.branch,
+        remote_repository_url,
+        parsed.ahead_behind,
+        &parsed.porcelain_v1,
+        &staged_stats,
+        &unstaged_stats,
+        &untracked_stats,
+    )))
+}
+
+/// The pre-RS-13 sequential implementation: the fallback when the v2 output exceeds
+/// the stdout cap, and the behavioural oracle the single-pass status is tested against.
+fn stack_git_status_sequential(path: &str) -> Result<Option<StackGitStatus>, String> {
     let folder = PathBuf::from(path);
     if !folder.is_dir() {
         return Ok(None);
@@ -374,14 +591,20 @@ fn git_metadata_ahead_behind(
     // Successful empty ref output distinguishes an absent upstream (including an
     // unborn branch) from operational rev-parse/rev-list failures.
     let branch_ref = format!("refs/heads/{branch}");
-    let upstream = run_git(folder, &["for-each-ref", "--format=%(upstream)", "--", &branch_ref])?;
+    let upstream = run_git(
+        folder,
+        &["for-each-ref", "--format=%(upstream)", "--", &branch_ref],
+    )?;
     if upstream.stdout_truncated {
         return Err("Git upstream output truncated".to_string());
     }
     if upstream.stdout.iter().all(u8::is_ascii_whitespace) {
         return Ok((None, None));
     }
-    let output = run_git(folder, &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])?;
+    let output = run_git(
+        folder,
+        &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],
+    )?;
     if output.stdout_truncated {
         return Err("Git ahead/behind output truncated".to_string());
     }
@@ -395,18 +618,24 @@ fn git_metadata_ahead_behind(
     }
 }
 
-fn git_metadata_remote_repository_url(folder: &Path, branch: &str) -> Result<Option<String>, String> {
+fn git_metadata_remote_repository_url(
+    folder: &Path,
+    branch: &str,
+) -> Result<Option<String>, String> {
     for remote in ["origin", "upstream"] {
         let key = format!("remote.{remote}.url");
-        let output = match run_git_command(folder, &["config", "--get", &key], None, GitRunMode::Read) {
-            Ok(output) => output,
-            Err(GitCommandError::MissingConfig) => continue,
-            Err(error) => return Err(error.into_message()),
-        };
+        let output =
+            match run_git_command(folder, &["config", "--get", &key], None, GitRunMode::Read) {
+                Ok(output) => output,
+                Err(GitCommandError::MissingConfig) => continue,
+                Err(error) => return Err(error.into_message()),
+            };
         if output.stdout_truncated {
             return Err("Git remote configuration output truncated".to_string());
         }
-        if let Some(url) = normalize_git_remote_url(String::from_utf8_lossy(&output.stdout).trim(), branch) {
+        if let Some(url) =
+            normalize_git_remote_url(String::from_utf8_lossy(&output.stdout).trim(), branch)
+        {
             return Ok(Some(url));
         }
     }
@@ -741,7 +970,9 @@ fn stack_git_remote_operation(
         // A short push refspec must not acquire option or force semantics.
         // Use Git's ref rules, not the narrower branch-creation UI policy.
         if branch.starts_with(['+', '-']) {
-            return Err("Current Git branch cannot be pushed safely as a short refspec".to_string());
+            return Err(
+                "Current Git branch cannot be pushed safely as a short refspec".to_string(),
+            );
         }
         let branch_ref = local_branch_ref(&branch);
         run_git(&repo_root, &["check-ref-format", &branch_ref])?;
@@ -1486,7 +1717,7 @@ fn git_status_relative_paths(repo_root: &Path) -> Result<HashSet<String>, String
     Ok(parse_git_status_paths(repo_root, &output))
 }
 
-fn parse_git_status_paths(repo_root: &Path, porcelain: &[u8]) -> HashSet<String> {
+pub(super) fn parse_git_status_paths(repo_root: &Path, porcelain: &[u8]) -> HashSet<String> {
     let mut paths = HashSet::new();
     let fields = porcelain
         .split(|byte| *byte == 0)
@@ -1567,12 +1798,6 @@ fn nul_joined_pathspecs(pathspecs: &[String]) -> Vec<u8> {
     input
 }
 
-/// Hardened read-only git for callers outside `stack_popup` (trusted binary,
-/// hardened config, bounded output and timeout). `Ok(None)` = not a repository.
-pub(crate) fn workspace_git_stdout(cwd: &Path, args: &[&str]) -> Result<Option<String>, String> {
-    git_stdout(cwd, args)
-}
-
 fn git_stdout(cwd: &Path, args: &[&str]) -> Result<Option<String>, String> {
     git_stdout_bytes(cwd, args)
         .map(|output| output.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
@@ -1593,8 +1818,7 @@ fn ensure_stdout_complete(
 ) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, String> {
     if output.stdout_truncated {
         return Err(
-            "Git output was too large to read completely (too many changes to display)"
-                .to_string(),
+            "Git output was too large to read completely (too many changes to display)".to_string(),
         );
     }
     Ok(output)
@@ -1623,8 +1847,7 @@ fn hardened_git_args(mode: GitRunMode, cwd: &Path, args: &[&str]) -> Vec<String>
     let subcommand_words = if args.first() == Some(&"stash") && args.get(1) == Some(&"show") {
         2
     } else if matches!(args.first(), Some(&"diff") | Some(&"show"))
-        || (args.first() == Some(&"log")
-            && args.iter().any(|arg| matches!(*arg, "-p" | "--patch")))
+        || (args.first() == Some(&"log") && args.iter().any(|arg| matches!(*arg, "-p" | "--patch")))
     {
         1
     } else {
@@ -1680,6 +1903,12 @@ fn git_operation_output(output: &crate::stack_popup::process_runner::ProcessRunO
     sections.join("\n\n")
 }
 
+#[tracing::instrument(
+    level = "debug",
+    name = "git_run",
+    skip_all,
+    fields(subcommand = args.first().copied().unwrap_or(""), mode = ?mode)
+)]
 fn run_git_command(
     cwd: &Path,
     args: &[&str],
@@ -1708,7 +1937,7 @@ fn run_git_command(
         envs: std::mem::take(&mut envs),
         stdin,
         timeout,
-        stdout_cap: GIT_STDOUT_CAP_BYTES,
+        stdout_cap: stdout_cap(),
         stderr_cap: 64 * 1024,
         poll_interval: Duration::from_millis(50),
         kill_tree: true,
@@ -1718,10 +1947,20 @@ fn run_git_command(
         // `config --get` uses exit 1 for a missing key. Require the exact
         // command shape and empty, untruncated streams, not arbitrary failure.
         Err(ProcessRunError::NonZero {
-            status: Some(1), stdout, stderr,
-            stdout_truncated: false, stderr_truncated: false, ..
-        }) if args.len() == 3 && args[0] == "config" && args[1] == "--get"
-            && stdout.is_empty() && stderr.is_empty() => Err(GitCommandError::MissingConfig),
+            status: Some(1),
+            stdout,
+            stderr,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            ..
+        }) if args.len() == 3
+            && args[0] == "config"
+            && args[1] == "--get"
+            && stdout.is_empty()
+            && stderr.is_empty() =>
+        {
+            Err(GitCommandError::MissingConfig)
+        }
         Err(error) => Err(map_git_process_error(error)),
     }
 }
@@ -1740,7 +1979,11 @@ fn git_candidates() -> Vec<PathBuf> {
 /// Trusted git locations from absolute environment roots only; relative or
 /// missing values are dropped so discovery can never resolve against the cwd.
 fn git_candidate_paths(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
-    let root = |key: &str| env(key).map(PathBuf::from).filter(|path| path.is_absolute());
+    let root = |key: &str| {
+        env(key)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
     let mut candidates = Vec::new();
     if let Some(system_root) = root("SystemRoot") {
         candidates.push(system_root.join("System32").join("git.exe"));
@@ -1751,7 +1994,13 @@ fn git_candidate_paths(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<
         }
     }
     if let Some(local) = root("LOCALAPPDATA") {
-        candidates.push(local.join("Programs").join("Git").join("cmd").join("git.exe"));
+        candidates.push(
+            local
+                .join("Programs")
+                .join("Git")
+                .join("cmd")
+                .join("git.exe"),
+        );
     }
     if let Some(profile) = root("USERPROFILE") {
         candidates.push(
@@ -2143,7 +2392,7 @@ fn encode_git_branch_path(branch: &str) -> Option<String> {
     Some(encoded)
 }
 
-fn stack_git_status_from_porcelain(
+pub(super) fn stack_git_status_from_porcelain(
     repo_root: &Path,
     branch: String,
     remote_repository_url: Option<String>,
@@ -2555,205 +2804,372 @@ mod tests {
             let home = std::env::var_os("LOCALAPPDATA")
                 .map(|path| std::path::PathBuf::from(path).join("Temp/opencode"))
                 .unwrap_or_else(std::env::temp_dir)
-                .join(format!("push-{}-{}", std::process::id(), std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+                .join(format!(
+                    "push-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_nanos()
+                ));
             std::fs::create_dir_all(&home).unwrap();
-            let fixture = Self { repo: home.join("repo"), origin: home.join("origin.git"), other: home.join("other.git"), home };
-            for (path, bare) in [(&fixture.repo, false), (&fixture.origin, true), (&fixture.other, true)] {
+            let fixture = Self {
+                repo: home.join("repo"),
+                origin: home.join("origin.git"),
+                other: home.join("other.git"),
+                home,
+            };
+            for (path, bare) in [
+                (&fixture.repo, false),
+                (&fixture.origin, true),
+                (&fixture.other, true),
+            ] {
                 std::fs::create_dir_all(path).unwrap();
-                let args = if bare { vec!["init", "--bare", "--initial-branch=master"] } else { vec!["init", "--initial-branch=master"] };
+                let args = if bare {
+                    vec!["init", "--bare", "--initial-branch=master"]
+                } else {
+                    vec!["init", "--initial-branch=master"]
+                };
                 fixture.git(path, &args);
-                fixture.git(path, &["config", "core.hooksPath", ".disabled-fixture-hooks"]);
+                fixture.git(
+                    path,
+                    &["config", "core.hooksPath", ".disabled-fixture-hooks"],
+                );
             }
             fixture.git(&fixture.repo, &["config", "user.name", "Push fixture"]);
-            fixture.git(&fixture.repo, &["config", "user.email", "push@example.invalid"]);
+            fixture.git(
+                &fixture.repo,
+                &["config", "user.email", "push@example.invalid"],
+            );
             fixture.git(&fixture.repo, &["config", "commit.gpgSign", "false"]);
             fixture.git(&fixture.repo, &["config", "push.gpgSign", "false"]);
             fixture.git(&fixture.repo, &["config", "protocol.allow", "never"]);
             fixture.git(&fixture.repo, &["config", "protocol.file.allow", "always"]);
             fixture.git(&fixture.repo, &["config", "push.autoSetupRemote", "false"]);
             fixture.git(&fixture.repo, &["config", "push.default", "simple"]);
-            assert!(fixture.git(&fixture.repo, &["remote"]).is_empty(), "fixture requires no inherited remotes");
-            assert!(super::run_git(&fixture.repo, &["config", "--get-regexp", "^url\\."]).is_err(), "fixture refuses inherited URL rewrites before any push");
-            if committed { fixture.git(&fixture.repo, &["commit", "--allow-empty", "-m", "fixture"]); }
+            assert!(
+                fixture.git(&fixture.repo, &["remote"]).is_empty(),
+                "fixture requires no inherited remotes"
+            );
+            assert!(
+                super::run_git(&fixture.repo, &["config", "--get-regexp", "^url\\."]).is_err(),
+                "fixture refuses inherited URL rewrites before any push"
+            );
+            if committed {
+                fixture.git(&fixture.repo, &["commit", "--allow-empty", "-m", "fixture"]);
+            }
             fixture
         }
 
         fn git(&self, path: &Path, args: &[&str]) -> String {
-            let result = super::run_git(path, args).unwrap_or_else(|error| panic!("fixture {args:?}: {error}"));
+            let result = super::run_git(path, args)
+                .unwrap_or_else(|error| panic!("fixture {args:?}: {error}"));
             String::from_utf8(result.stdout).unwrap().trim().to_owned()
         }
 
         fn origin(&self) {
-            self.git(&self.repo, &["remote", "add", "origin", self.origin.to_str().unwrap()]);
+            self.git(
+                &self.repo,
+                &["remote", "add", "origin", self.origin.to_str().unwrap()],
+            );
         }
 
         fn push(&self, path: &Path) -> Result<super::StackGitOperationResult, String> {
             super::stack_git_remote_operation(path.to_str().unwrap(), "push")
         }
 
-        fn refs(&self, remote: &Path) -> String { self.git(remote, &["for-each-ref", "--format=%(refname) %(objectname)"]) }
+        fn refs(&self, remote: &Path) -> String {
+            self.git(
+                remote,
+                &["for-each-ref", "--format=%(refname) %(objectname)"],
+            )
+        }
 
         fn assert_pushed(&self, branch: &str, source: &Path) {
             let sha = self.git(source, &["rev-parse", "HEAD"]);
-            assert_eq!(self.refs(&self.origin), format!("refs/heads/{branch} {sha}"));
-            assert!(self.refs(&self.other).is_empty(), "default remote must remain untouched");
+            assert_eq!(
+                self.refs(&self.origin),
+                format!("refs/heads/{branch} {sha}")
+            );
+            assert!(
+                self.refs(&self.other).is_empty(),
+                "default remote must remain untouched"
+            );
         }
     }
 
     #[test]
     fn explicit_origin_push_master_without_upstream_and_up_to_date() {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         assert_eq!(f.push(&f.repo).unwrap().summary, "Pushed");
         f.assert_pushed("master", &f.repo);
-        assert!(f.push(&f.repo).unwrap().output.to_lowercase().contains("up-to-date"));
-        assert!(super::run_git(&f.repo, &["config", "--get", "branch.master.remote"]).is_err(), "push must not set upstream");
+        assert!(f
+            .push(&f.repo)
+            .unwrap()
+            .output
+            .to_lowercase()
+            .contains("up-to-date"));
+        assert!(
+            super::run_git(&f.repo, &["config", "--get", "branch.master.remote"]).is_err(),
+            "push must not set upstream"
+        );
     }
 
     fn assert_explicit_origin_branch_push(branch: &str) {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         f.git(&f.repo, &["switch", "-c", branch]);
-        f.push(&f.repo).unwrap(); f.assert_pushed(branch, &f.repo);
-        assert!(super::run_git(&f.repo, &["config", "--get", &format!("branch.{branch}.remote")]).is_err());
+        f.push(&f.repo).unwrap();
+        f.assert_pushed(branch, &f.repo);
+        assert!(super::run_git(
+            &f.repo,
+            &["config", "--get", &format!("branch.{branch}.remote")]
+        )
+        .is_err());
     }
 
     #[test]
-    fn explicit_origin_push_slash_branch() { assert_explicit_origin_branch_push("feature/slash"); }
+    fn explicit_origin_push_slash_branch() {
+        assert_explicit_origin_branch_push("feature/slash");
+    }
 
     #[test]
-    fn explicit_origin_push_unicode_branch() { assert_explicit_origin_branch_push("feature/日本語-é"); }
+    fn explicit_origin_push_unicode_branch() {
+        assert_explicit_origin_branch_push("feature/日本語-é");
+    }
 
     #[test]
-    fn explicit_origin_push_long_branch() { assert_explicit_origin_branch_push(&format!("feature/{}/{}", "a".repeat(65), "b".repeat(65))); }
+    fn explicit_origin_push_long_branch() {
+        assert_explicit_origin_branch_push(&format!(
+            "feature/{}/{}",
+            "a".repeat(65),
+            "b".repeat(65)
+        ));
+    }
 
     #[test]
     fn explicit_origin_push_ignores_upstream_pushremote_default_and_push_refspec() {
-        let f = PushFixture::new(true); f.origin();
-        f.git(&f.repo, &["remote", "add", "other", f.other.to_str().unwrap()]);
-        for (key, value) in [("branch.master.remote", "other"), ("branch.master.merge", "refs/heads/different"), ("branch.master.pushRemote", "other"), ("remote.pushDefault", "other"), ("push.default", "nothing"), ("remote.origin.push", "HEAD:refs/heads/wrong")] { f.git(&f.repo, &["config", key, value]); }
-        f.push(&f.repo).unwrap(); f.assert_pushed("master", &f.repo);
-        assert_eq!(f.git(&f.repo, &["config", "--get", "branch.master.remote"]), "other");
-        assert_eq!(f.git(&f.repo, &["config", "--get", "branch.master.merge"]), "refs/heads/different");
+        let f = PushFixture::new(true);
+        f.origin();
+        f.git(
+            &f.repo,
+            &["remote", "add", "other", f.other.to_str().unwrap()],
+        );
+        for (key, value) in [
+            ("branch.master.remote", "other"),
+            ("branch.master.merge", "refs/heads/different"),
+            ("branch.master.pushRemote", "other"),
+            ("remote.pushDefault", "other"),
+            ("push.default", "nothing"),
+            ("remote.origin.push", "HEAD:refs/heads/wrong"),
+        ] {
+            f.git(&f.repo, &["config", key, value]);
+        }
+        f.push(&f.repo).unwrap();
+        f.assert_pushed("master", &f.repo);
+        assert_eq!(
+            f.git(&f.repo, &["config", "--get", "branch.master.remote"]),
+            "other"
+        );
+        assert_eq!(
+            f.git(&f.repo, &["config", "--get", "branch.master.merge"]),
+            "refs/heads/different"
+        );
     }
 
     #[test]
     fn explicit_origin_push_resolves_current_branch_from_nested_folder_at_call_time() {
-        let f = PushFixture::new(true); f.origin();
-        let nested = f.repo.join("nested/deeper"); std::fs::create_dir_all(&nested).unwrap();
+        let f = PushFixture::new(true);
+        f.origin();
+        let nested = f.repo.join("nested/deeper");
+        std::fs::create_dir_all(&nested).unwrap();
         let _stale_status = super::stack_git_status_for_path(nested.to_str().unwrap()).unwrap();
         f.git(&f.repo, &["switch", "-c", "current/now"]);
-        f.push(&nested).unwrap(); f.assert_pushed("current/now", &f.repo);
+        f.push(&nested).unwrap();
+        f.assert_pushed("current/now", &f.repo);
     }
 
     #[test]
     fn explicit_origin_push_uses_selected_linked_worktree_branch_and_head() {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         let linked = f.home.join("linked");
-        f.git(&f.repo, &["worktree", "add", "-b", "linked/topic", linked.to_str().unwrap()]);
+        f.git(
+            &f.repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "linked/topic",
+                linked.to_str().unwrap(),
+            ],
+        );
         f.git(&linked, &["commit", "--allow-empty", "-m", "linked only"]);
-        let nested = linked.join("nested"); std::fs::create_dir_all(&nested).unwrap();
-        f.push(&nested).unwrap(); f.assert_pushed("linked/topic", &linked);
-        assert_ne!(f.git(&linked, &["rev-parse", "HEAD"]), f.git(&f.repo, &["rev-parse", "HEAD"]));
+        let nested = linked.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        f.push(&nested).unwrap();
+        f.assert_pushed("linked/topic", &linked);
+        assert_ne!(
+            f.git(&linked, &["rev-parse", "HEAD"]),
+            f.git(&f.repo, &["rev-parse", "HEAD"])
+        );
     }
 
     fn assert_explicit_origin_required(mode: &str) {
-            let f = PushFixture::new(true);
-            if mode == "upstream-only" {
-                f.git(&f.repo, &["remote", "add", "other", f.other.to_str().unwrap()]);
-                f.git(&f.repo, &["config", "branch.master.remote", "other"]);
-                f.git(&f.repo, &["config", "branch.master.merge", "refs/heads/master"]);
-            }
-            if mode == "origin-directory" {
-                let directory = f.repo.join("origin"); std::fs::create_dir_all(&directory).unwrap();
-                f.git(&directory, &["init", "--bare"]);
-            }
-            let error = f.push(&f.repo).unwrap_err();
-            assert!(error.to_lowercase().contains("origin"), "{mode}: {error}");
-            assert!(f.refs(&f.origin).is_empty()); assert!(f.refs(&f.other).is_empty());
-            if mode == "origin-directory" { assert!(f.refs(&f.repo.join("origin")).is_empty()); }
+        let f = PushFixture::new(true);
+        if mode == "upstream-only" {
+            f.git(
+                &f.repo,
+                &["remote", "add", "other", f.other.to_str().unwrap()],
+            );
+            f.git(&f.repo, &["config", "branch.master.remote", "other"]);
+            f.git(
+                &f.repo,
+                &["config", "branch.master.merge", "refs/heads/master"],
+            );
+        }
+        if mode == "origin-directory" {
+            let directory = f.repo.join("origin");
+            std::fs::create_dir_all(&directory).unwrap();
+            f.git(&directory, &["init", "--bare"]);
+        }
+        let error = f.push(&f.repo).unwrap_err();
+        assert!(error.to_lowercase().contains("origin"), "{mode}: {error}");
+        assert!(f.refs(&f.origin).is_empty());
+        assert!(f.refs(&f.other).is_empty());
+        if mode == "origin-directory" {
+            assert!(f.refs(&f.repo.join("origin")).is_empty());
+        }
     }
 
     #[test]
-    fn explicit_origin_push_requires_configured_origin() { assert_explicit_origin_required("missing"); }
+    fn explicit_origin_push_requires_configured_origin() {
+        assert_explicit_origin_required("missing");
+    }
 
     #[test]
-    fn explicit_origin_push_rejects_upstream_only_without_origin() { assert_explicit_origin_required("upstream-only"); }
+    fn explicit_origin_push_rejects_upstream_only_without_origin() {
+        assert_explicit_origin_required("upstream-only");
+    }
 
     #[test]
-    fn explicit_origin_push_rejects_origin_directory_without_configured_remote() { assert_explicit_origin_required("origin-directory"); }
+    fn explicit_origin_push_rejects_origin_directory_without_configured_remote() {
+        assert_explicit_origin_required("origin-directory");
+    }
 
     #[test]
     fn explicit_origin_push_detached_has_checkout_guidance() {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         f.git(&f.repo, &["checkout", "--detach"]);
         let error = f.push(&f.repo).unwrap_err().to_lowercase();
-        assert!(error.contains("detached") && (error.contains("check out") || error.contains("checkout")), "{error}");
+        assert!(
+            error.contains("detached")
+                && (error.contains("check out") || error.contains("checkout")),
+            "{error}"
+        );
         assert!(f.refs(&f.origin).is_empty());
     }
 
     #[test]
     fn explicit_origin_push_unborn_fails_without_remote_ref() {
-        let unborn = PushFixture::new(false); unborn.origin();
-        assert!(unborn.push(&unborn.repo).is_err()); assert!(unborn.refs(&unborn.origin).is_empty());
+        let unborn = PushFixture::new(false);
+        unborn.origin();
+        assert!(unborn.push(&unborn.repo).is_err());
+        assert!(unborn.refs(&unborn.origin).is_empty());
     }
 
     #[test]
     fn explicit_origin_push_preserves_git_invalid_destination_error() {
-        let f = PushFixture::new(true); f.origin();
-        f.git(&f.repo, &["remote", "set-url", "origin", f.home.join("absent.git").to_str().unwrap()]);
+        let f = PushFixture::new(true);
+        f.origin();
+        f.git(
+            &f.repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                f.home.join("absent.git").to_str().unwrap(),
+            ],
+        );
         let error = f.push(&f.repo).unwrap_err();
-        assert!(error.contains("absent.git"), "{error}"); assert!(f.refs(&f.origin).is_empty());
+        assert!(error.contains("absent.git"), "{error}");
+        assert!(f.refs(&f.origin).is_empty());
     }
 
     #[test]
     fn explicit_origin_push_preserves_git_branch_tag_ambiguity_error() {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         f.git(&f.repo, &["tag", "master"]);
         let error = f.push(&f.repo).unwrap_err();
-        assert!(error.contains("matches more than one"), "Git ambiguity must propagate: {error}");
+        assert!(
+            error.contains("matches more than one"),
+            "Git ambiguity must propagate: {error}"
+        );
         assert!(f.refs(&f.origin).is_empty());
     }
 
     #[test]
     fn explicit_origin_push_nonfastforward_rejects_without_force_or_upstream_write() {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         f.git(&f.repo, &["push", "origin", "master"]);
         f.git(&f.repo, &["commit", "--allow-empty", "-m", "remote ahead"]);
         f.git(&f.repo, &["push", "origin", "master"]);
         let remote_before = f.refs(&f.origin);
         f.git(&f.repo, &["reset", "--hard", "HEAD~1"]);
-        f.git(&f.repo, &["commit", "--allow-empty", "-m", "local diverged"]);
+        f.git(
+            &f.repo,
+            &["commit", "--allow-empty", "-m", "local diverged"],
+        );
         let error = f.push(&f.repo).unwrap_err().to_lowercase();
-        assert!(error.contains("non-fast-forward") || error.contains("rejected"), "{error}");
+        assert!(
+            error.contains("non-fast-forward") || error.contains("rejected"),
+            "{error}"
+        );
         assert_eq!(f.refs(&f.origin), remote_before);
         assert!(super::run_git(&f.repo, &["config", "--get", "branch.master.remote"]).is_err());
     }
 
     #[test]
     fn explicit_origin_push_rejects_force_refspec_branch_without_overwriting_remote() {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         f.git(&f.repo, &["push", "origin", "master:refs/heads/topic"]);
         f.git(&f.repo, &["commit", "--allow-empty", "-m", "remote ahead"]);
         f.git(&f.repo, &["push", "origin", "master:refs/heads/topic"]);
         let before = f.refs(&f.origin);
         f.git(&f.repo, &["reset", "--hard", "HEAD~1"]);
         f.git(&f.repo, &["switch", "-c", "+topic"]);
-        f.git(&f.repo, &["commit", "--allow-empty", "-m", "diverged plus branch"]);
+        f.git(
+            &f.repo,
+            &["commit", "--allow-empty", "-m", "diverged plus branch"],
+        );
         // If +topic is passed as an unchecked refspec, Git force-pushes *topic*,
         // not +topic. Give that source a divergent commit so the oracle detects it.
         f.git(&f.repo, &["branch", "topic", "HEAD"]);
         let error = f.push(&f.repo).unwrap_err();
         assert!(!error.is_empty());
-        assert_eq!(f.refs(&f.origin), before, "a leading + must never become force semantics");
+        assert_eq!(
+            f.refs(&f.origin),
+            before,
+            "a leading + must never become force semantics"
+        );
     }
 
     #[test]
     fn explicit_origin_push_rejects_malformed_leading_dash_symbolic_head() {
-        let f = PushFixture::new(true); f.origin();
+        let f = PushFixture::new(true);
+        f.origin();
         f.git(&f.repo, &["update-ref", "refs/heads/-topic", "HEAD"]);
         f.git(&f.repo, &["symbolic-ref", "HEAD", "refs/heads/-topic"]);
         assert!(f.push(&f.repo).is_err());
-        assert!(f.refs(&f.origin).is_empty(), "malformed HEAD must not become a push option");
+        assert!(
+            f.refs(&f.origin).is_empty(),
+            "malformed HEAD must not become a push option"
+        );
     }
 
     use super::{
@@ -2995,7 +3411,7 @@ mod tests {
     #[test]
     fn numstat_parser_handles_tab_records_binary_and_rename_nuls() {
         let stats = parse_git_numstat_output(
-            b"2\t1\tsrc/lib.rs\0-\t-\tbinary.dat\03\t0\t\0old name.rs\0new name.rs\0",
+            b"2\t1\tsrc/lib.rs\0-\t-\tbinary.dat\x003\t0\t\0old name.rs\0new name.rs\0",
             Path::new("C:/repo"),
         );
 
@@ -3845,7 +4261,7 @@ mod tests {
     #[test]
     fn git_tree_parser_handles_files_and_directories() {
         let entries = parse_git_tree_output(
-            b"100644 blob abc123 42\tsrc/main.rs\000040000 tree def456 -\tsrc-tauri\0",
+            b"100644 blob abc123 42\tsrc/main.rs\x00040000 tree def456 -\tsrc-tauri\0",
         );
 
         assert_eq!(entries.len(), 2);
@@ -4031,3 +4447,7 @@ mod tests {
 #[cfg(test)]
 #[path = "git_tier0_tests.rs"]
 mod tier0_tests;
+
+#[cfg(test)]
+#[path = "git_refresh_tests.rs"]
+mod refresh_tests;

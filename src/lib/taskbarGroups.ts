@@ -3,7 +3,7 @@ import type { TaskbarWindow } from './taskbarWindows';
 export type TaskWindowGroup = {
   key: string;
   label: string;
-  iconDataUrl: string;
+  iconUrl: string;
   windows: TaskbarWindow[];
   isActive: boolean;
   isMinimized: boolean;
@@ -140,7 +140,7 @@ export function buildTaskWindowGroups(
     groups.set(key, {
       key,
       label: taskWindow.processName || taskWindow.title || 'Application',
-      iconDataUrl: taskWindow.iconDataUrl,
+      iconUrl: taskWindow.iconUrl,
       windows: [taskWindow],
       ...deriveTaskGroupAggregateState([taskWindow])
     });

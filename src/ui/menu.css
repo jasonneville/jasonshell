@@ -1,0 +1,63 @@
+/* Shared by Menu and by ContextMenu, including submenu-trigger rows that other
+   surfaces render themselves. */
+.js-menu {
+  animation: js-menu-in var(--js-duration-normal) var(--js-ease-decelerate);
+  background: var(--js-surface-flyout);
+  border: 1px solid var(--js-stroke);
+  border-radius: var(--js-radius-md);
+  box-shadow: var(--js-elevation-2);
+  color: var(--js-fg);
+  font: var(--js-type-body);
+  min-width: 8rem;
+  overflow-y: auto;
+  padding: var(--js-space-1);
+  position: fixed;
+  transform-origin: var(--context-menu-origin, top left);
+  z-index: var(--js-z-menu);
+}
+.js-menu :is(.js-menu__item, .context-menu-item) {
+  align-items: center;
+  border: 0;
+  border-radius: var(--js-radius-sm);
+  color: inherit;
+  display: grid;
+  font: inherit;
+  gap: var(--js-space-2);
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  justify-content: start;
+  min-height: 30px;
+  padding: var(--js-space-1) var(--js-space-2);
+  text-align: left;
+  width: 100%;
+}
+.js-menu :is(.js-menu__item, .context-menu-item):is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--js-fill-hover);
+  color: var(--js-fg-on-hover);
+}
+.js-menu :is(.js-menu__item, .context-menu-item):active { background: var(--js-fill-pressed); }
+.js-menu :is(.js-menu__item, .context-menu-item):focus-visible { outline-offset: -2px; }
+.js-menu :is(.js-menu__item, .context-menu-item):disabled { cursor: default; opacity: 0.5; pointer-events: none; }
+.js-menu .js-menu__item[data-destructive] { color: var(--js-fg-danger); }
+.js-menu :is(.js-menu__icon, .context-menu-icon) {
+  align-items: center;
+  color: var(--js-fg-muted);
+  display: flex;
+  height: 16px;
+  justify-content: center;
+  line-height: 0;
+  pointer-events: none;
+  width: 16px;
+}
+.js-menu .js-menu__item:is(:hover, [data-destructive]) .js-menu__icon { color: inherit; }
+.js-menu .js-menu__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.js-menu .js-menu__shortcut { color: inherit; font: var(--js-type-caption); opacity: 0.8; }
+.js-menu .js-menu__separator { background: var(--js-stroke-soft); height: 1px; margin: var(--js-space-1) calc(-1 * var(--js-space-1)); }
+
+@keyframes js-menu-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+
+@media (forced-colors: active) {
+  .js-menu { border-color: CanvasText; }
+  .js-menu :is(.js-menu__item, .context-menu-item):is(:hover, :focus-visible, [aria-expanded='true']) { forced-color-adjust: none; }
+  .js-menu :is(.js-menu__item, .context-menu-item):disabled { color: GrayText; opacity: 1; }
+  .js-menu .js-menu__separator { background: CanvasText; }
+}

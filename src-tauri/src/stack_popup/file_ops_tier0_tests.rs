@@ -140,7 +140,10 @@ fn plain_directory_round_trips_for_every_plan() {
         assert_eq!(plan.current_dir, dir, "{plan:?}");
     }
     let wt = plan_for(&plans, "wt.exe");
-    assert_eq!(wt.args, [OsString::from("-d"), dir.clone().into_os_string()]);
+    assert_eq!(
+        wt.args,
+        [OsString::from("-d"), dir.clone().into_os_string()]
+    );
 }
 
 // ---- follow-up: cmd.exe refuses a UNC working directory ----

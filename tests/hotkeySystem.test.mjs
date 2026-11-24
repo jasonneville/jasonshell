@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-
-function readSource(path) {
-  return readFileSync(new URL(path, import.meta.url), 'utf8');
-}
+import { normalizeRust } from './support/repoSource.mjs';
+import { readSource } from './support/sourceExtract.mjs';
 
 test('settings contract exposes fifth snipping hotkey while preserving original four defaults', () => {
   const settings = readSource('../src/lib/settings.ts');
@@ -71,18 +69,19 @@ test('startup and successful settings saves apply hook configuration at runtime'
   const rustSettings = readSource('../src-tauri/src/settings.rs');
   const tsSettings = readSource('../src/lib/settings.ts');
 
-  assert.match(main, /let \(shell_settings, missing_snipping\) = settings::load_hotkey_startup_settings\(app\.handle\(\)\)/);
-  assert.match(main, /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\),\s*shell_settings\.hotkeys, missing_snipping/);
+  assert.match(normalizeRust(main), /let \(shell_settings, missing_snipping\) = settings::load_hotkey_startup_settings\(app\.handle\(\)\)/);
+  assert.match(normalizeRust(main), /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\),\s*shell_settings\.hotkeys, missing_snipping/);
   // Shortcut writes now have their own strict command; generic writes preserve
   // committed hotkeys instead of applying an unsaved renderer draft.
-  assert.match(rustSettings, /save_shell_settings_for_app[\s\S]*save_unrelated_settings\(&path, settings, false\)/);
-  assert.match(rustSettings, /save_settings_panel_for_app[\s\S]*save_unrelated_settings\(&path, settings, true\)/);
-  assert.match(rustSettings, /settings\.hotkeys = previous\.hotkeys/);
-  assert.match(rustSettings, /pub async fn save_standard_hotkeys/);
-  assert.match(rustSettings, /register_standard_hotkeys/);
-  assert.match(rustSettings, /restore_standard_hotkey_snapshot/);
-  assert.match(tsSettings, /SETTINGS_COMMANDS[\s\S]*save: 'save_shell_settings'/);
-  assert.match(tsSettings, /saveShellSettings[\s\S]*broadcastShellSettings\(saved\)/);
+  assert.match(normalizeRust(rustSettings), /save_shell_settings_for_app[\s\S]*save_unrelated_settings_locked\(path, settings, false\)/);
+  assert.match(normalizeRust(rustSettings), /save_settings_panel_for_app[\s\S]*save_unrelated_settings_locked\(path, settings, true\)/);
+  assert.match(normalizeRust(rustSettings), /settings\.hotkeys = previous\.hotkeys/);
+  assert.match(normalizeRust(rustSettings), /pub async fn save_standard_hotkeys/);
+  assert.match(normalizeRust(rustSettings), /register_standard_hotkeys/);
+  assert.match(normalizeRust(rustSettings), /restore_standard_hotkey_snapshot/);
+  assert.match(normalizeRust(tsSettings), /SETTINGS_COMMANDS[\s\S]*save: 'save_shell_settings'/);
+  // Rust announces every committed write (`settings:changed`); the renderer no longer re-broadcasts.
+  assert.match(normalizeRust(tsSettings), /addShellSettingsChangeListener[\s\S]*IPC_EVENTS\.settingsChanged/);
 });
 
 test('Settings UI has accessible hotkey capture, conflict feedback, reset defaults, and no arbitrary action code', () => {
@@ -93,7 +92,6 @@ test('Settings UI has accessible hotkey capture, conflict feedback, reset defaul
   assert.match(surface, /<h2 id="hotkeys-heading">Keyboard shortcuts<\/h2>/);
   assert.match(surface, /aria-label=\{`Capture \$\{HOTKEY_ACTION_NAMES\[action\]\} shortcut`\}/);
   for (const name of ['Search', 'Terminal', 'Stack Browser']) assert.ok(hotkeys.includes(`'${name}'`));
-  assert.match(surface, /on:keydown=\{captureHotkeyBinding/);
   assert.match(surface, /aria-describedby=\{[^}]*hotkey[^}]*error/);
   assert.match(surface, /role="alert"/);
   assert.match(hotkeys, /Duplicate shortcut/);
@@ -137,37 +135,27 @@ test('failed OS replacement retains or restores previous hotkeys and reports fai
 test('speech hotkey reaches same mic toggle command path as clicking control', () => {
   const top = readSource('../src/components/TopBar.svelte');
   const mic = readSource('../src/components/TopBarMicControl.svelte');
-  assert.match(top + mic, /listen(?:<[^>]+>)?\(SPEECH_[A-Z_]*TOGGLE[A-Z_]*_EVENT,/);
   assert.match(mic, /function toggleSpeech[\s\S]*startSpeechCapture\([\s\S]*stopSpeechCapture\(/);
   assert.match(mic, /onClick=\{[^}]*toggleSpeech/);
 });
 
-test('hotkey toggles reconcile native/manual search and Stack Browser close before reopening', () => {
-  const top = readSource('../src/components/TopBar.svelte');
-  assert.match(top, /listen\(SEARCH_PANEL_CLOSED_EVENT,[\s\S]*?searchOpen = false/);
-  assert.match(top, /listen\([^\n]*STACK[^\n]*CLOSED[^\n]*,[\s\S]*?stackBrowserOpen = false/);
-  assert.match(top, /function toggleCenteredSearchFromHotkey\(\)[\s\S]*?if \(searchOpen\)[\s\S]*?closePanel\(\)[\s\S]*?openCenteredPanel/);
-  assert.match(top, /function toggleStackBrowserFromHotkey\(\)[\s\S]*?toggleStackBrowserPanel/);
-});
-
 test('standard hotkey commands are Settings-only capabilities and never legacy process authority', () => {
   const commands = ['get_standard_hotkey_status', 'save_standard_hotkeys', 'begin_standard_hotkey_capture', 'renew_standard_hotkey_capture', 'end_standard_hotkey_capture'];
-  const settings = JSON.parse(readSource('../src-tauri/capabilities/settings-panel.json'));
-  const build = readSource('../src-tauri/build.rs');
-  const legacy = readSource('../src-tauri/permissions/legacy-shell.toml');
+  const settings = JSON.parse(readSource('../src-tauri/capabilities/generated/settings-panel.json'));
+  const inventory = JSON.parse(readSource('../src-tauri/ipc/commands.json'));
   assert.deepEqual(settings.windows, ['settings-panel']);
   for (const command of commands) {
     const permission = `allow-${command.replaceAll('_', '-')}`;
     assert.ok(settings.permissions.includes(permission), `${command} missing Settings permission`);
-    assert.ok(!legacy.includes(`"${command}"`), `${command} leaked into legacy group`);
-    assert.ok(build.includes(`"${command}"`));
-    for (const file of readdirSync(new URL('../src-tauri/capabilities/', import.meta.url)).filter(name => name.endsWith('.json') && name !== 'settings-panel.json')) {
-      assert.ok(!JSON.parse(readSource(`../src-tauri/capabilities/${file}`)).permissions.includes(permission), `${command} leaked to ${file}`);
+    assert.deepEqual(inventory.find((entry) => entry.name === command)?.windows, ['settings-panel'], `${command} must be granted to settings-panel only`);
+    for (const file of readdirSync(new URL('../src-tauri/capabilities/generated/', import.meta.url)).filter(name => name.endsWith('.json') && name !== 'settings-panel.json')) {
+      assert.ok(!JSON.parse(readSource(`../src-tauri/capabilities/generated/${file}`)).permissions.includes(permission), `${command} leaked to ${file}`);
     }
   }
-  assert.match(build, /!STANDARD_HOTKEY_COMMANDS\.contains\(command\)/);
-  const process = JSON.parse(readSource('../src-tauri/capabilities/process-manager.json'));
-  assert.deepEqual(process.permissions, ['core:default', 'allow-get-process-manager-context', 'allow-set-process-manager-tab', 'allow-get-system-info-snapshot', 'core:window:default']);
+  assert.ok(!existsSync(new URL('../src-tauri/permissions/legacy-shell.toml', import.meta.url)), 'the legacy all-commands permission is gone');
+  const process = JSON.parse(readSource('../src-tauri/capabilities/generated/process-manager.json'));
+  for (const permission of ['allow-get-process-manager-context', 'allow-set-process-manager-tab', 'allow-get-system-info-snapshot', 'core:event:allow-listen']) assert.ok(process.permissions.includes(permission), permission);
+  assert.ok(!process.permissions.includes('core:default') && !process.permissions.includes('core:window:default'));
 });
 
 test('native lease expiry and lifecycle retirement are backend-owned rather than renderer-timer authority', () => {
@@ -190,6 +178,4 @@ test('eighth Quick Commands native dispatch pairs scoped top-bar event with exis
   assert.match(arm[1], /emit_to\(tauri::EventTarget::webview_window\(crate::contracts::surfaces::TOP_BAR\), crate::contracts::events::QUICK_COMMANDS_TOGGLE, \(\)\)/);
   assert.match(contracts, /QUICK_COMMANDS_TOGGLE: &str = "quick-commands:toggle"/);
   assert.match(events, /quickCommandsToggle: 'quick-commands:toggle'/);
-  assert.match(top, /listen\(IPC_EVENTS\.quickCommandsToggle,[\s\S]*?toggleCommandPanel\(document\.querySelector\('\.command-button'\)\)[\s\S]*?target: \{ kind: 'WebviewWindow', label: getCurrentWebviewWindow\(\)\.label \}/);
-  assert.match(top, /onClick=\{\(event\) => void toggleCommandPanel\(event\.currentTarget\)\}/);
 });

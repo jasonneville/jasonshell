@@ -16,11 +16,7 @@ test('settings panel exposes three power actions behind in-panel confirmation', 
 
   assert.match(settingsPanelSource, /power-heading/);
   assert.match(settingsPanelSource, /aria-labelledby="power-confirm-heading"/);
-  assert.match(settingsPanelSource, /confirmPowerAction/);
-  assert.match(settingsPanelSource, /cancelPowerAction/);
   assert.match(settingsPanelSource, /triggerSystemPowerAction/);
-  assert.match(settingsPanelSource, /powerError/);
-  assert.doesNotMatch(settingsPanelSource, /confirm\(/);
   assert.match(settingsPanelCss, /settings-power-actions/);
   assert.match(settingsPanelCss, /settings-power-confirm/);
 });

@@ -8,7 +8,10 @@ const bridge = vi.hoisted(() => ({
   handlers: new Map<string, (event: { payload: unknown }) => unknown>(),
   invoke: vi.fn(), emit: vi.fn(), sequence: 0
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
+vi.mock('@tauri-apps/api/core', async () => {
+  const { relayAwareInvoke } = await import('../support/relayBridge');
+  return { invoke: relayAwareInvoke(bridge.invoke, (_target, event, payload) => (payload === undefined ? bridge.emit(event) : bridge.emit(event, payload))) };
+});
 vi.mock('@tauri-apps/api/event', () => ({
   listen: async (name: string, handler: (event: { payload: unknown }) => unknown) => {
     bridge.handlers.set(name, handler);
@@ -24,7 +27,7 @@ let revision = 0;
 
 const windows = ['Alpha', 'Beta', 'Gamma'].map((title, index) => ({
   hwnd: String(101 + index), title, processName: 'Editor', processId: 42,
-  iconDataUrl: '', isActive: index === 0, isMinimized: false
+  iconUrl: '', isActive: index === 0, isMinimized: false
 }));
 type Row = typeof windows[number];
 async function publish(nonce = 'session-A', rows: Row[] = windows, focusGallery = false) {

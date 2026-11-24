@@ -20,12 +20,12 @@ async function mount(options: Parameters<typeof installPushFixture>[0] = {}) {
   render(StackPopupSurface);
   await fireEvent.dblClick(await screen.findByText('repo'));
   await screen.findByText('draft.txt');
-  await fireEvent.click(await screen.findByRole('button', { name: 'main', exact: true }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'main', }));
   await screen.findByRole('button', { name: 'Branch main' });
   await fireEvent.input(screen.getByRole('textbox', { name: 'Commit message' }), { target: { value: 'explicit origin fixture' } });
 }
 const mutations = () => ledger.filter(({ command }) => ['stack_git_commit', 'stack_git_push'].includes(command));
-const button = (name: string) => screen.getByRole('button', { name, exact: true }) as HTMLButtonElement;
+const button = (name: string) => screen.getByRole('button', { name, }) as HTMLButtonElement;
 const deferred = () => {
   let resolve!: (value: unknown) => void;
   const promise = new Promise((done) => { resolve = done; });
@@ -44,7 +44,7 @@ it.each(['Push', 'Commit & Push'])('%s works without browser URL, exactly once, 
   if (action !== 'Push') expect(mutations()[0].args).toEqual({ request: { folderPath: child, message: 'explicit origin fixture', paths: [`${child}\\draft.txt`] } });
   expect(ledger.filter(({ command }) => command === 'get_stack_git_status').length).toBeGreaterThan(statusReads);
   await waitFor(() => {
-    const browserLink = screen.queryByRole('button', { name: 'Open remote repository in browser', exact: true });
+    const browserLink = screen.queryByRole('button', { name: 'Open remote repository in browser', });
     if (browserUrl) expect(browserLink).not.toBeNull();
     else expect(browserLink).toBeNull();
   });

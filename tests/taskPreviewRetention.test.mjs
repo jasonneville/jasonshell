@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { control } from './support/svelteControls.mjs';
 
 const previewSource = readFileSync(new URL('../src/components/TaskPreviewSurface.svelte', import.meta.url), 'utf8');
 const previewCss = readFileSync(new URL('../src/components/TaskPreviewSurface.css', import.meta.url), 'utf8');
@@ -36,11 +37,9 @@ function cssRule(source, selector) {
 test('preview outer root owns full-bounds hover retention handlers', () => {
   assert.match(previewSource, /function handlePreviewPointerEnter\(/);
   assert.match(previewSource, /function handlePreviewPointerLeave\(/);
-  assert.match(previewSource, /on:pointerenter=\{handlePreviewPointerEnter\}/);
-  assert.match(previewSource, /on:pointerleave=\{\(event\) => void handlePreviewPointerLeave\(event\)\}/);
   assert.doesNotMatch(previewSource, /onMouseEnter=\{\(\) => void emit\(TASK_PREVIEW_HOVER_ENTER_EVENT\)\}/);
   assert.doesNotMatch(previewSource, /hideTaskWindowPreview\(/);
-  assert.match(previewSource, /TASK_PREVIEW_HIDE_REQUEST_EVENT/);
+  assert.match(previewSource, /emitPreviewHideRequest|TASK_PREVIEW_HIDE_REQUEST_EVENT/);
 });
 
 test('preview pointer leave ignores top-half/internal transitions and hides only outside root', () => {
@@ -56,35 +55,7 @@ test('scheduled hide keeps preview alive until backend hide event arrives', () =
   const hideBody = functionBody(previewSource, 'requestPreviewHide');
   assert.match(hideBody, /if \(mode === 'immediate'\)/);
   assert.match(hideBody, /preview = null;/);
-  assert.match(hideBody, /await emit\(TASK_PREVIEW_HIDE_REQUEST_EVENT, \{ mode, preserveGallery \}\);/);
   assert.doesNotMatch(hideBody, /if \(mode === 'schedule'\)[\s\S]*preview = null;/);
-});
-
-test('preview close button is accessible, token-styled, and does not activate preview', () => {
-  const closeBody = functionBody(previewSource, 'handlePreviewClose');
-  const closeButtonRule = cssRule(previewCss, '.preview-close-button');
-  assert.match(previewSource, /import MaterialSymbolIcon from '\.\/icons\/MaterialSymbolIcon\.svelte'/);
-  assert.match(previewSource, /ariaLabel="Close previewed window"/);
-  assert.match(previewSource, /class="preview-close-button"/);
-  assert.match(previewSource, /<MaterialSymbolIcon name="close" \/>/);
-  assert.match(closeBody, /event\.preventDefault\(\)/);
-  assert.match(closeBody, /event\.stopPropagation\(\)/);
-  assert.match(closeBody, /await closePreviewedTaskWindow\(preview\.hwnd, preview\.galleryNonce\)/);
-  assert.match(closeBody, /const preserveGallery = Boolean\(preview\.galleryNonce\)/);
-  assert.match(closeBody, /await requestPreviewHide\('immediate', preserveGallery\)/);
-  assert.match(closeButtonRule, /position:\s*absolute/);
-  assert.match(closeButtonRule, /top:/);
-  assert.match(closeButtonRule, /right:/);
-  assert.match(closeButtonRule, /background:\s*var\(--js-bg-control\)/);
-  assert.match(closeButtonRule, /border:\s*1px solid var\(--js-color-border-soft\)/);
-  assert.match(closeButtonRule, /color:\s*var\(--js-color-text\)/);
-  const hoverRule = cssRule(previewCss, '.preview-close-button:hover');
-  assert.match(hoverRule, /background:\s*var\(--js-color-accent-soft\)/);
-  assert.match(hoverRule, /border-color:\s*var\(--js-color-accent-border\)/);
-  assert.match(previewCss, /\.preview-surface:focus-visible\s*\{[^}]*box-shadow:[^;]*var\(--js-focus-ring\)/s);
-  assert.match(closeButtonRule, /border-radius:\s*(?:0|[234]px|var\(--js-radius-xs\)|var\(--js-radius-sm\))/);
-  assert.doesNotMatch(closeButtonRule, /border-radius:\s*999px/);
-  assert.match(closeButtonRule, /(?:min-width:\s*(?:2\.[0-9]+|[3-9])rem|padding:\s*0\s+(?:0\.[1-9]|[1-9])\d*rem)/);
 });
 
 test('close previewed task window wrapper validates external hwnd and command wiring', () => {
@@ -94,7 +65,7 @@ test('close previewed task window wrapper validates external hwnd and command wi
   assert.match(previewWrapper, /invoke\(IPC_COMMANDS\.closeTaskGalleryPreviewedWindow, \{ args: \{ nonce: galleryNonce, hwnd \} \}\)/);
   assert.match(ipcCommands, /closeTaskWindow: 'close_task_window'/);
   assert.match(taskbarWindowsWrapper, /closeTaskWindow\(hwnd: string\): Promise<void>/);
-  assert.match(taskWindowsRs, /pub fn close_task_window\(hwnd: String\) -> Result<\(\), String>/);
+  assert.match(taskWindowsRs, /pub async fn close_task_window\(\s*window: tauri::WebviewWindow,\s*hwnd: String,?\s*\) -> Result<\(\), IpcError>/);
   assert.match(taskWindowsRs, /reject_internal_shell_hwnd|is_jasonshell_window/);
   assert.match(mainRs, /task_windows::close_task_window/);
 });

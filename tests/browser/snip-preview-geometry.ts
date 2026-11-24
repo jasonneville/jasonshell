@@ -34,7 +34,7 @@ if (!params.has('pane')) {
   void (async () => {
   try {
     applyShellTheme(storedShellThemeId(), { storage: null });
-    applyShellPreferences(storedShellPreferences(), { storage: null, dispatch: false });
+    applyShellPreferences(storedShellPreferences());
     const token = { generation: '7', captureId: '77777777777777777777777777777777' };
     const canvas = document.createElement('canvas'); canvas.width = 126; canvas.height = 75;
     const paint = canvas.getContext('2d')!;

@@ -37,7 +37,12 @@ fn target(n: u32) -> RunTarget {
 
 /// Enqueue, offer, acknowledge and show one banner at `at`; returns its id.
 fn show(queue: &mut Queue, run: u32, at: Instant) -> String {
-    assert!(queue.enqueue(target(run), format!("Build {run}"), BannerStatus::Success, true));
+    assert!(queue.enqueue(
+        target(run),
+        format!("Build {run}"),
+        BannerStatus::Success,
+        true
+    ));
     let id = queue.offer(at, true).expect("offered").id.clone();
     assert!(queue.acknowledge(&id, at));
     assert!(queue.settle_show(&id, true, at));
@@ -85,9 +90,16 @@ fn resume_extends_the_deadline_by_exactly_the_paused_time() {
     assert!(queue.is_paused());
     assert!(queue.act(&id, BannerAction::Resume, secs(t0, 5)));
     assert!(!queue.is_paused());
-    assert_eq!(queue.wake_at(), Some(secs(t0, 9)), "6s lifetime + 3s paused");
+    assert_eq!(
+        queue.wake_at(),
+        Some(secs(t0, 9)),
+        "6s lifetime + 3s paused"
+    );
     queue.expire(secs(t0, 8));
-    assert!(current(&queue).is_some(), "still shown before the extended deadline");
+    assert!(
+        current(&queue).is_some(),
+        "still shown before the extended deadline"
+    );
     queue.expire(secs(t0, 9));
     assert!(current(&queue).is_none());
 }
@@ -100,7 +112,11 @@ fn a_paused_banner_does_not_expire_at_the_original_deadline() {
     assert!(queue.act(&id, BannerAction::Pause, secs(t0, 2)));
     queue.expire(secs(t0, 10));
     assert_eq!(current(&queue).map(|b| b.id), Some(id));
-    assert_eq!(queue.wake_at(), Some(secs(t0, 36)), "bounded wake while paused: lifetime + 30s budget");
+    assert_eq!(
+        queue.wake_at(),
+        Some(secs(t0, 36)),
+        "bounded wake while paused: lifetime + 30s budget"
+    );
 }
 
 #[test]
@@ -114,10 +130,17 @@ fn pause_is_bounded_so_a_dead_renderer_cannot_pin_a_banner() {
     queue.expire(secs(t0, 36) - Duration::from_millis(1));
     assert!(current(&queue).is_some(), "not before the cap");
     queue.expire(secs(t0, 36));
-    assert!(current(&queue).is_none(), "cap reached: expiry proceeds even though no resume ever came");
+    assert!(
+        current(&queue).is_none(),
+        "cap reached: expiry proceeds even though no resume ever came"
+    );
     assert!(!queue.is_paused());
     // Expiry advances to the waiting banner.
-    let next = queue.offer(secs(t0, 36), true).expect("waiting banner offered").id.clone();
+    let next = queue
+        .offer(secs(t0, 36), true)
+        .expect("waiting banner offered")
+        .id
+        .clone();
     assert_ne!(next, id);
 }
 
@@ -130,7 +153,11 @@ fn pause_budget_is_cumulative_across_pauses_and_never_exceeds_thirty_seconds() {
     assert!(queue.act(&id, BannerAction::Resume, secs(t0, 21))); // 20s used
     assert_eq!(queue.wake_at(), Some(secs(t0, 26)));
     assert!(queue.act(&id, BannerAction::Pause, secs(t0, 22)));
-    assert_eq!(queue.wake_at(), Some(secs(t0, 36)), "only 10s of budget left: same absolute cap");
+    assert_eq!(
+        queue.wake_at(),
+        Some(secs(t0, 36)),
+        "only 10s of budget left: same absolute cap"
+    );
     assert!(queue.act(&id, BannerAction::Resume, secs(t0, 30))); // 8s more => 28s used
     assert_eq!(queue.wake_at(), Some(secs(t0, 34)));
     // The last two seconds of budget cannot be exceeded by a third long pause.
@@ -152,7 +179,11 @@ fn pause_and_resume_are_idempotent() {
     assert!(queue.act(&id, BannerAction::Pause, secs(t0, 2)));
     assert!(queue.act(&id, BannerAction::Pause, secs(t0, 3)));
     assert!(queue.act(&id, BannerAction::Resume, secs(t0, 5)));
-    assert_eq!(queue.wake_at(), Some(secs(t0, 9)), "3s paused, not 2s or 4s");
+    assert_eq!(
+        queue.wake_at(),
+        Some(secs(t0, 9)),
+        "3s paused, not 2s or 4s"
+    );
     // Repeated resume keeps the deadline.
     assert!(queue.act(&id, BannerAction::Resume, secs(t0, 6)));
     assert_eq!(queue.wake_at(), Some(secs(t0, 9)));
@@ -176,7 +207,10 @@ fn only_the_current_shown_banner_can_be_paused() {
     assert!(!queue.act("999", BannerAction::Resume, secs(t0, 1)));
     assert!(queue.act(&id, BannerAction::Pause, secs(t0, 1)));
     assert!(queue.act(&id, BannerAction::Dismiss, secs(t0, 2)));
-    assert!(!queue.act(&id, BannerAction::Pause, secs(t0, 3)), "retired id is stale");
+    assert!(
+        !queue.act(&id, BannerAction::Pause, secs(t0, 3)),
+        "retired id is stale"
+    );
     assert!(!queue.act(&id, BannerAction::Resume, secs(t0, 3)));
     assert!(!queue.is_paused());
 }
@@ -186,7 +220,10 @@ fn pause_or_resume_after_the_effective_deadline_is_rejected() {
     let t0 = Instant::now();
     let mut queue = Queue::default();
     let id = show(&mut queue, 1, t0);
-    assert!(!queue.act(&id, BannerAction::Pause, secs(t0, 6)), "deadline reached");
+    assert!(
+        !queue.act(&id, BannerAction::Pause, secs(t0, 6)),
+        "deadline reached"
+    );
     assert!(!queue.is_paused());
     // A paused banner whose budget ran out rejects a late resume.
     let mut queue = Queue::default();
@@ -201,7 +238,10 @@ fn dismiss_and_open_retire_a_paused_banner_even_after_the_original_deadline() {
     let mut queue = Queue::default();
     let id = show(&mut queue, 1, t0);
     assert!(queue.act(&id, BannerAction::Pause, secs(t0, 2)));
-    assert!(queue.act(&id, BannerAction::Dismiss, secs(t0, 20)), "20s > 6s lifetime but paused");
+    assert!(
+        queue.act(&id, BannerAction::Dismiss, secs(t0, 20)),
+        "20s > 6s lifetime but paused"
+    );
     assert!(current(&queue).is_none());
     assert!(!queue.is_paused());
 
@@ -211,7 +251,9 @@ fn dismiss_and_open_retire_a_paused_banner_even_after_the_original_deadline() {
     assert!(queue.act(&id, BannerAction::Open, secs(t0, 20)));
     assert!(!queue.is_paused());
     assert!(current(&queue).is_none());
-    let claimed = queue.claim_open(&id, secs(t0, 21)).expect("open claim survives the pause");
+    let claimed = queue
+        .claim_open(&id, secs(t0, 21))
+        .expect("open claim survives the pause");
     assert_eq!(claimed, target(2));
 }
 
@@ -226,7 +268,10 @@ fn panel_open_clear_and_window_destroy_retire_a_paused_banner() {
     assert!(current(&queue).is_none());
     assert!(!queue.is_paused());
     assert!(queue.wake_at().is_none());
-    assert!(queue.offer(secs(t0, 3), true).is_none(), "waiting banners were dropped too");
+    assert!(
+        queue.offer(secs(t0, 3), true).is_none(),
+        "waiting banners were dropped too"
+    );
 }
 
 #[test]
@@ -271,19 +316,35 @@ fn next_banner_is_unpaused_after_the_cap_expired_the_previous_one() {
 #[test]
 fn pause_reuses_the_existing_authorized_command_and_adds_no_acl_surface() {
     let source = include_str!("quick_command_notification.rs");
-    assert_eq!(source.matches("#[tauri::command]").count(), 3, "no new tauri command for pause/resume");
+    assert_eq!(
+        source.matches("#[tauri::command]").count(),
+        3,
+        "no new tauri command for pause/resume"
+    );
     let act = source
         .split("pub(crate) fn act_on_quick_command_notification(")
         .nth(1)
         .expect("act command exists");
     let body = act.split("\n}\n").next().unwrap();
-    assert!(body.contains("authorize("), "caller-window authorization still runs first");
+    assert!(
+        body.contains("authorize("),
+        "caller-window authorization still runs first"
+    );
     assert!(body.contains("commands::ACT_ON_QUICK_COMMAND_NOTIFICATION"));
-    assert!(body.contains("QUICK_COMMAND_NOTIFICATION_LABEL"), "only the notification window may act");
-    let build = include_str!("../build.rs");
+    assert!(
+        body.contains("QUICK_COMMAND_NOTIFICATION_LABEL"),
+        "only the notification window may act"
+    );
+    let build = include_str!("../ipc/commands.json");
     assert!(build.contains("\"act_on_quick_command_notification\""));
-    for forbidden in ["pause_quick_command_notification", "resume_quick_command_notification"] {
-        assert!(!build.contains(forbidden) && !source.contains(forbidden), "{forbidden} must not exist");
+    for forbidden in [
+        "pause_quick_command_notification",
+        "resume_quick_command_notification",
+    ] {
+        assert!(
+            !build.contains(forbidden) && !source.contains(forbidden),
+            "{forbidden} must not exist"
+        );
         assert!(!include_str!("contracts.rs").contains(forbidden));
     }
 }

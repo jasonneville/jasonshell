@@ -9,3 +9,4 @@ export async function invoke(name: string, args: unknown) {
   if (!['maximize_task_window', 'close_task_window', 'close_task_gallery_previewed_window'].includes(name)) throw new Error(`Fixture refuses ${name}`);
   ledger.push({ name, args });
 }
+export const getCurrentWebviewWindow = () => ({ label: 'task-preview', listen });

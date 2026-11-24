@@ -186,14 +186,12 @@ test('terminal idle reset removes current failure without persistent diagnostic 
 
 test('typed Tauri wrapper owns canonical invoke and listen contracts', () => {
   assert.match(speechSource, /startSpeechCapture\(reservation: StartSpeechCaptureRequest\)/);
-  assert.match(speechSource, /const request = reservation;\s*return invoke<StartSpeechCaptureResponse>\(IPC_COMMANDS\.startSpeechCapture, \{ request \}\)/);
-  assert.match(source('../src/ipc/commands.ts'), /interface StartSpeechCaptureRequest\s*\{\s*reservationId: number;/);
+  assert.match(speechSource, /const request = reservation;\s*return serialInvoke\('speech', \(\) =>\s*invoke<StartSpeechCaptureResponse>\(IPC_COMMANDS\.startSpeechCapture, \{ request \}\)/);
+  assert.match(source('../src/ipc/bindings.ts'), /export type StartSpeechCaptureRequest = \{\s*reservationId: number,/);
   assert.match(speechSource, /invoke<SpeechStatusResponse>\(IPC_COMMANDS\.stopSpeechCapture, \{ request \}\)/);
-  assert.match(speechSource, /listen<SpeechStatusEvent>\(SPEECH_STATUS_CHANGED_EVENT/);
 });
 
 test('component uses lifecycle-safe listener and accessible native-driven presentation', () => {
-  assert.match(topBarSource, /<TopBarMicControl bind:this=\{micControl\} \/>[\s\S]*class="sound-control"/);
   assert.match(micSource, /let disposed = false;[\s\S]*onMount\(\(\) => \{[\s\S]*if \(disposed\) resolvedUnlisten\(\)/);
   assert.match(micSource, /role="status" aria-live="polite"/);
   assert.equal(MIC_CONTROL_PRESENTATION.idle.label, 'Start recording and transcribe');
@@ -300,12 +298,7 @@ test('mic hover matches adjacent control and successful paste check overlays vis
   assert.match(micSource, /mic-glyph[\s\S]*mic-copy-check/);
 });
 
-test('planned cap finalization event announces finishing without countdown or cancellation copy', (t) => {
-  if (!speechSource.includes('finalizationReason') && !micSource.includes('finalizationReason')) {
-    t.skip('RED-ready acceptance: enable when cap finalization UI contract is implemented');
-    return;
-  }
-
+test('cap finalization event announces finishing without countdown or cancellation copy', () => {
   const recording = { state: 'recording', nonce: 5, announcement: 'Recording speech', errorCode: null };
   const capped = reduceSpeechEvent(recording, {
     nonce: 5,

@@ -381,7 +381,7 @@ mod tests {
             top_most: None,
         };
         let command = SystemSearchResult {
-            id: "command:open-control-plane".to_string(),
+            id: "command:open-settings".to_string(),
             provider_id: Some("commands".to_string()),
             kind: "command".to_string(),
             title: "Open developer dashboard".to_string(),
@@ -389,7 +389,7 @@ mod tests {
             terms: "developer dashboard settings control plane providers diagnostics".to_string(),
             priority: 92,
             path: String::new(),
-            record_key: Some("command:open-control-plane".to_string()),
+            record_key: Some("command:open-settings".to_string()),
             run_count: None,
             top_most: None,
         };
@@ -397,7 +397,7 @@ mod tests {
 
         assert_eq!(
             results.first().map(|result| result.id.as_str()),
-            Some("command:open-control-plane")
+            Some("command:open-settings")
         );
     }
 

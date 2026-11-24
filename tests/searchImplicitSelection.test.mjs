@@ -25,7 +25,7 @@ const bareUrl = panel('web:open-url', 'web', 'web', 'bareDomain', { recordKey: '
 const explicitUrl = panel('web:open-url', 'web', 'web', 'url', { recordKey: 'web:open-url:https://github.com/' });
 const file = panel('everything:a', 'file', 'everything', 'prefix');
 const app = panel('app:a', 'app', 'apps', 'exact');
-const builtin = panel('command:open-control-plane', 'command', 'commands', 'prefix');
+const builtin = panel('command:open-settings', 'command', 'commands', 'prefix');
 
 test('web fallback and weak rows are not implicitly selectable; strong rows are', () => {
   assert.equal(isWebSearchFallback(webSearch), true);

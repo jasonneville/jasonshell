@@ -1,6 +1,6 @@
+use crate::ipc::IpcError;
 use crate::shell_windows::{
-    BOTTOM_BAR_LABEL, TASK_GALLERY_LABEL, TASK_PREVIEW_HEIGHT_LOGICAL, TASK_PREVIEW_LABEL,
-    TASK_PREVIEW_WIDTH_LOGICAL,
+    BOTTOM_BAR_LABEL, TASK_PREVIEW_HEIGHT_LOGICAL, TASK_PREVIEW_LABEL, TASK_PREVIEW_WIDTH_LOGICAL,
 };
 use crate::task_windows;
 #[cfg(target_os = "windows")]
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 #[cfg(target_os = "windows")]
 use tauri::WebviewWindow;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition};
+use tauri::{AppHandle, Manager, PhysicalPosition};
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{HWND, RECT, SIZE};
 #[cfg(target_os = "windows")]
@@ -28,7 +28,6 @@ const TASK_PREVIEW_EDGE_PADDING_PHYSICAL: i32 = 8;
 const LIVE_PREVIEW_FRAME_TOP_LOGICAL: f64 = 48.0;
 const LIVE_PREVIEW_FRAME_SIDE_LOGICAL: f64 = 12.0;
 const LIVE_PREVIEW_FRAME_BOTTOM_LOGICAL: f64 = 12.0;
-const LIVE_THUMBNAIL_PLACEHOLDER_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
 
 #[derive(Default)]
 pub struct TaskPreviewRuntimeState {
@@ -37,14 +36,15 @@ pub struct TaskPreviewRuntimeState {
     live_thumbnail: Option<LiveTaskThumbnail>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowTaskPreviewRequest {
+    #[specta(type = specta_typescript::Number)]
     pub request_id: u64,
     pub hwnd: String,
     pub title: String,
     pub process_name: String,
-    pub icon_data_url: String,
+    pub icon_url: String,
     pub is_minimized: bool,
     pub anchor_left: f64,
     pub anchor_width: f64,
@@ -58,12 +58,12 @@ struct TaskPreviewPayload {
     hwnd: String,
     title: String,
     process_name: String,
-    icon_data_url: String,
+    icon_url: String,
     is_minimized: bool,
     gallery_nonce: Option<String>,
     preview_source: TaskPreviewSource,
     native_live_thumbnail_active: bool,
-    image_data_url: Option<String>,
+    image_url: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
     error: Option<String>,
@@ -93,29 +93,57 @@ impl Drop for LiveTaskThumbnail {
     }
 }
 
+/// Async because the GDI/PNG capture fallback blocks. The flow is split by thread:
+///
+/// * the request claim and the capture run off the UI thread;
+/// * everything that touches the preview window (initial hide, geometry reads,
+///   DWM registration, emit, position, show) runs on the UI thread, in one
+///   closure per phase. The final closure re-checks the request id once at its
+///   start; because hide commands also run on the UI thread, a hide cannot land
+///   between that check and the show.
+///
+/// A late-finishing show therefore cannot resurrect a newer hide: stale ids are
+/// dropped under the state mutex, which is never held across a window call.
 #[tauri::command]
-pub fn show_task_window_preview(
+#[specta::specta]
+pub async fn show_task_window_preview(
+    window: tauri::WebviewWindow,
     app_handle: AppHandle,
-    state: tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
     request: ShowTaskPreviewRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "show_task_window_preview")?;
     let bottom_bar = app_handle
         .get_webview_window(BOTTOM_BAR_LABEL)
         .ok_or_else(|| "Bottom bar window is unavailable".to_string())?;
-    show_task_window_preview_with_host(&app_handle, &bottom_bar, state, request)
+    (show_task_window_preview_with_host(app_handle, bottom_bar, request).await)
+        .map_err(IpcError::from)
 }
 
-pub(crate) fn show_task_window_preview_with_host(
-    app_handle: &AppHandle,
-    host_window: &tauri::WebviewWindow,
-    state: tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
+#[derive(Clone, Copy)]
+struct PreviewPlacement {
+    x: i32,
+    y: i32,
+}
+
+enum PreviewStep {
+    /// Shown, superseded, or nothing left to do.
+    Done,
+    /// The live DWM thumbnail is unavailable: capture an image off the UI thread.
+    NeedsCapture {
+        placement: PreviewPlacement,
+        live_error: String,
+    },
+}
+
+pub(crate) async fn show_task_window_preview_with_host(
+    app_handle: AppHandle,
+    host_window: tauri::WebviewWindow,
     request: ShowTaskPreviewRequest,
-) -> Result<(), String> {
-    let preview_window = app_handle
-        .get_webview_window(TASK_PREVIEW_LABEL)
-        .ok_or_else(|| "Task preview window is unavailable".to_string())?;
+) -> Result<(), IpcError> {
     let request_id = request.request_id;
+    // Claim the request at dispatch: this is what makes older ids stale.
     let is_current = {
+        let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
         let mut state = state
             .lock()
             .map_err(|_| "task preview runtime state is poisoned".to_string())?;
@@ -124,9 +152,67 @@ pub(crate) fn show_task_window_preview_with_host(
     if !is_current {
         return Ok(());
     }
-    if !ensure_preview_request_is_current(&state, request_id)? {
+    let prepare_app = app_handle.clone();
+    let prepare_request = request.clone();
+    let step =
+        crate::ipc::main_thread::run_on_main(&app_handle, "show_task_window_preview", move || {
+            prepare_preview_on_main(&prepare_app, &host_window, prepare_request)
+        })
+        .await?;
+    let PreviewStep::NeedsCapture {
+        placement,
+        live_error,
+    } = step
+    else {
         return Ok(());
+    };
+    {
+        let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
+        if !ensure_preview_request_is_current(&state, request_id)? {
+            return Ok(());
+        }
     }
+    // Blocking GDI capture: no lock held, no window call.
+    let capture_hwnd = request.hwnd.clone();
+    let preview_image =
+        crate::ipc::blocking::run_blocking_value("task_preview_capture", move || {
+            task_windows::capture_task_window_preview(capture_hwnd)
+        })
+        .await?;
+    let payload = captured_preview_payload(request, live_error, preview_image);
+    let final_app = app_handle.clone();
+    crate::ipc::main_thread::run_on_main(&app_handle, "show_task_window_preview", move || {
+        let preview_window = final_app
+            .get_webview_window(TASK_PREVIEW_LABEL)
+            .ok_or_else(|| "Task preview window is unavailable".to_string())?;
+        let state = final_app.state::<Mutex<TaskPreviewRuntimeState>>();
+        publish_if_current(
+            &preview_window,
+            &state,
+            request_id,
+            payload,
+            placement.x,
+            placement.y,
+        )
+    })
+    .await
+}
+
+/// UI thread. Initial currency check + hide + geometry + live thumbnail; when the
+/// live thumbnail works the whole publish happens in this same turn.
+fn prepare_preview_on_main(
+    app_handle: &AppHandle,
+    host_window: &tauri::WebviewWindow,
+    request: ShowTaskPreviewRequest,
+) -> Result<PreviewStep, String> {
+    let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
+    let request_id = request.request_id;
+    if !ensure_preview_request_is_current(&state, request_id)? {
+        return Ok(PreviewStep::Done);
+    }
+    let preview_window = app_handle
+        .get_webview_window(TASK_PREVIEW_LABEL)
+        .ok_or_else(|| "Task preview window is unavailable".to_string())?;
     let _ = preview_window.hide();
     let scale_factor = host_window
         .scale_factor()
@@ -153,45 +239,49 @@ pub(crate) fn show_task_window_preview_with_host(
         request.anchor_left,
         request.anchor_width,
     );
-    let gallery_nonce = request.gallery_nonce.clone();
-    let live_thumbnail = register_live_task_thumbnail(&preview_window, &request.hwnd, scale_factor);
-    let payload = match live_thumbnail {
+    match register_live_task_thumbnail(&preview_window, &request.hwnd, scale_factor) {
         Ok(live_thumbnail) => {
-            let mut state = state
-                .lock()
-                .map_err(|_| "task preview runtime state is poisoned".to_string())?;
-            if !preview_request_is_current(&state, request_id) {
-                return Ok(());
+            {
+                let mut guard = state
+                    .lock()
+                    .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+                if !preview_request_is_current(&guard, request_id) {
+                    return Ok(PreviewStep::Done);
+                }
+                guard.live_thumbnail = Some(live_thumbnail);
             }
-            state.live_thumbnail = Some(live_thumbnail);
-            TaskPreviewPayload {
+            let payload = TaskPreviewPayload {
                 hwnd: request.hwnd,
                 title: request.title,
                 process_name: request.process_name,
-                icon_data_url: request.icon_data_url,
+                icon_url: request.icon_url,
                 is_minimized: request.is_minimized,
-                gallery_nonce,
+                gallery_nonce: request.gallery_nonce,
                 preview_source: TaskPreviewSource::NativeDwmThumbnail,
                 native_live_thumbnail_active: true,
-                image_data_url: Some(LIVE_THUMBNAIL_PLACEHOLDER_DATA_URL.to_string()),
+                image_url: crate::icon_store::preview::placeholder_url(),
                 width: Some((preview_width.max(0)) as u32),
                 height: Some((preview_height.max(0)) as u32),
                 error: None,
-            }
+            };
+            publish_if_current(
+                &preview_window,
+                &state,
+                request_id,
+                payload,
+                preview_x,
+                preview_y,
+            )?;
+            Ok(PreviewStep::Done)
         }
-        Err(live_error) => match fallback_preview_payload(request, live_error, &state)? {
-            Some(payload) => payload,
-            None => return Ok(()),
-        },
-    };
-    publish_and_show_preview(
-        &preview_window,
-        payload,
-        preview_x,
-        preview_y,
-        &state,
-        request_id,
-    )
+        Err(live_error) => Ok(PreviewStep::NeedsCapture {
+            placement: PreviewPlacement {
+                x: preview_x,
+                y: preview_y,
+            },
+            live_error,
+        }),
+    }
 }
 
 fn preview_position_from_host(
@@ -235,31 +325,22 @@ fn preview_position_from_host(
     )
 }
 
-fn fallback_preview_payload(
+fn captured_preview_payload(
     request: ShowTaskPreviewRequest,
     live_error: String,
-    state: &tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
-) -> Result<Option<TaskPreviewPayload>, String> {
-    let preview_image = task_windows::capture_task_window_preview(request.hwnd.clone());
-    {
-        let state = state
-            .lock()
-            .map_err(|_| "task preview runtime state is poisoned".to_string())?;
-        if !preview_request_is_current(&state, request.request_id) {
-            return Ok(None);
-        }
-    }
-    let payload = match preview_image {
+    preview_image: Result<task_windows::TaskWindowPreviewImage, String>,
+) -> TaskPreviewPayload {
+    match preview_image {
         Ok(preview_image) => TaskPreviewPayload {
             hwnd: request.hwnd,
             title: request.title,
             process_name: request.process_name,
-            icon_data_url: request.icon_data_url,
+            icon_url: request.icon_url,
             is_minimized: request.is_minimized,
             gallery_nonce: request.gallery_nonce.clone(),
             preview_source: TaskPreviewSource::CapturedImage,
             native_live_thumbnail_active: false,
-            image_data_url: Some(preview_image.image_data_url),
+            image_url: Some(preview_image.image_url),
             width: Some(preview_image.width),
             height: Some(preview_image.height),
             error: None,
@@ -268,26 +349,27 @@ fn fallback_preview_payload(
             hwnd: request.hwnd,
             title: request.title,
             process_name: request.process_name,
-            icon_data_url: request.icon_data_url,
+            icon_url: request.icon_url,
             is_minimized: request.is_minimized,
             gallery_nonce: request.gallery_nonce,
             preview_source: TaskPreviewSource::Unavailable,
             native_live_thumbnail_active: false,
-            image_data_url: None,
+            image_url: None,
             width: None,
             height: None,
             error: Some(format!("{live_error}; GDI fallback failed: {error}")),
         },
-    };
-    Ok(Some(payload))
+    }
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn hide_task_window_preview(
     app_handle: AppHandle,
     state: tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
-    request_id: u64,
-) -> Result<(), String> {
+    request_id: crate::ipc::wire::SafeU64,
+) -> Result<(), IpcError> {
+    let request_id = request_id.0;
     let should_hide = {
         let mut state = state
             .lock()
@@ -303,55 +385,80 @@ pub fn hide_task_window_preview(
     if !ensure_preview_request_is_current(&state, request_id)? {
         return Ok(());
     }
-    preview_window
-        .emit(TASK_PREVIEW_HIDE_EVENT, ())
-        .map_err(|error| format!("Failed to clear task preview data: {error}"))?;
+    crate::ipc::emit::to_label(
+        &preview_window,
+        preview_window.label(),
+        TASK_PREVIEW_HIDE_EVENT,
+        (),
+    )
+    .map_err(|error| format!("Failed to clear task preview data: {error}"))?;
     if !ensure_preview_request_is_current(&state, request_id)? {
         return Ok(());
     }
-    preview_window
+    let hidden = preview_window
         .hide()
-        .map_err(|error| format!("Failed to hide the task preview window: {error}"))
+        .map_err(|error| format!("Failed to hide the task preview window: {error}"));
+    // Window contents must not outlive the preview. The gallery owns its own thumbnails and
+    // releases them when it hides; while it is open the shared store is left alone.
+    if !crate::task_gallery::is_open() {
+        crate::icon_store::preview::global().clear();
+    }
+    hidden.map_err(IpcError::from)
 }
 
-fn publish_and_show_preview(
-    preview_window: &tauri::WebviewWindow,
+/// The window operations a preview publish needs, so the ordering rule can be
+/// tested without a window.
+trait PreviewSurface {
+    fn publish(&self, payload: TaskPreviewPayload) -> Result<(), String>;
+    fn place(&self, x: i32, y: i32) -> Result<(), String>;
+    fn reveal(&self) -> Result<(), String>;
+}
+
+impl PreviewSurface for tauri::WebviewWindow {
+    fn publish(&self, payload: TaskPreviewPayload) -> Result<(), String> {
+        crate::ipc::emit::to_label(self, self.label(), TASK_PREVIEW_UPDATE_EVENT, payload)
+            .map_err(|error| format!("Failed to publish task preview data: {error}"))
+    }
+    fn place(&self, x: i32, y: i32) -> Result<(), String> {
+        self.set_position(PhysicalPosition::new(x, y))
+            .map_err(|error| format!("Failed to position the task preview window: {error}"))
+    }
+    fn reveal(&self) -> Result<(), String> {
+        self.show()
+            .map_err(|error| format!("Failed to show the task preview window: {error}"))
+    }
+}
+
+/// UI thread only. Checks that `request_id` is still the latest ONCE, then emits,
+/// positions and shows without re-checking: hide commands are UI-thread commands
+/// too, so none can run between the check and the show, and any request that
+/// supersedes this one afterwards hides/replaces the window itself.
+fn publish_if_current(
+    surface: &dyn PreviewSurface,
+    state: &Mutex<TaskPreviewRuntimeState>,
+    request_id: u64,
     payload: TaskPreviewPayload,
     preview_x: i32,
     preview_y: i32,
-    state: &tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
-    request_id: u64,
 ) -> Result<(), String> {
-    if !ensure_preview_request_is_current(state, request_id)? {
-        return Ok(());
-    }
-    if let Err(error) = preview_window.emit(TASK_PREVIEW_UPDATE_EVENT, payload) {
-        if let Ok(mut state) = state.lock() {
-            clear_active_live_thumbnail_if_current_locked(&mut state, request_id);
+    {
+        let guard = state
+            .lock()
+            .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+        if !preview_request_is_current(&guard, request_id) {
+            return Ok(());
         }
-        return Err(format!("Failed to publish task preview data: {error}"));
     }
-    if !ensure_preview_request_is_current(state, request_id)? {
-        return Ok(());
-    }
-    if let Err(error) = preview_window.set_position(PhysicalPosition::new(preview_x, preview_y)) {
-        if let Ok(mut state) = state.lock() {
-            clear_active_live_thumbnail_if_current_locked(&mut state, request_id);
+    let result = surface
+        .publish(payload)
+        .and_then(|()| surface.place(preview_x, preview_y))
+        .and_then(|()| surface.reveal());
+    if result.is_err() {
+        if let Ok(mut guard) = state.lock() {
+            clear_active_live_thumbnail_if_current_locked(&mut guard, request_id);
         }
-        return Err(format!(
-            "Failed to position the task preview window: {error}"
-        ));
     }
-    if !ensure_preview_request_is_current(state, request_id)? {
-        return Ok(());
-    }
-    if let Err(error) = preview_window.show() {
-        if let Ok(mut state) = state.lock() {
-            clear_active_live_thumbnail_if_current_locked(&mut state, request_id);
-        }
-        return Err(format!("Failed to show the task preview window: {error}"));
-    }
-    Ok(())
+    result
 }
 
 fn ensure_preview_request_is_current(
@@ -382,14 +489,15 @@ fn allocate_next_task_preview_request_id(state: &mut TaskPreviewRuntimeState) ->
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn allocate_task_preview_request_id(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
-) -> Result<u64, String> {
-    if window.label() != BOTTOM_BAR_LABEL && window.label() != TASK_GALLERY_LABEL {
-        return Err("Unauthorized caller for command allocate_task_preview_request_id".to_string());
-    }
+) -> Result<crate::ipc::wire::SafeU64, IpcError> {
+    crate::ipc::policy::authorize(&window, "allocate_task_preview_request_id")?;
     next_task_preview_request_id(&state)
+        .map(crate::ipc::wire::SafeU64)
+        .map_err(IpcError::from)
 }
 
 fn begin_task_preview_request(state: &mut TaskPreviewRuntimeState, request_id: u64) -> bool {
@@ -605,12 +713,48 @@ mod tests {
     #[test]
     fn inset_lens_frame_matches_renderer_content_at_supported_scales() {
         for (scale, expected) in [
-            (1.0, RECT { left: 12, top: 48, right: 320, bottom: 216 }),
-            (1.25, RECT { left: 15, top: 60, right: 400, bottom: 270 }),
-            (1.5, RECT { left: 18, top: 72, right: 480, bottom: 324 }),
-            (2.0, RECT { left: 24, top: 96, right: 640, bottom: 432 }),
+            (
+                1.0,
+                RECT {
+                    left: 12,
+                    top: 48,
+                    right: 320,
+                    bottom: 216,
+                },
+            ),
+            (
+                1.25,
+                RECT {
+                    left: 15,
+                    top: 60,
+                    right: 400,
+                    bottom: 270,
+                },
+            ),
+            (
+                1.5,
+                RECT {
+                    left: 18,
+                    top: 72,
+                    right: 480,
+                    bottom: 324,
+                },
+            ),
+            (
+                2.0,
+                RECT {
+                    left: 24,
+                    top: 96,
+                    right: 640,
+                    bottom: 432,
+                },
+            ),
         ] {
-            assert_eq!(live_thumbnail_frame_rect(332.0, 228.0, scale), expected, "scale {scale}");
+            assert_eq!(
+                live_thumbnail_frame_rect(332.0, 228.0, scale),
+                expected,
+                "scale {scale}"
+            );
         }
     }
 
@@ -618,7 +762,11 @@ mod tests {
     fn inset_lens_aspect_fit_is_centered_and_bounded_for_portrait_wide_and_square() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             let frame = live_thumbnail_frame_rect(332.0, 228.0, scale);
-            for source in [SIZE { cx: 1080, cy: 1920 }, SIZE { cx: 3440, cy: 1440 }, SIZE { cx: 1000, cy: 1000 }] {
+            for source in [
+                SIZE { cx: 1080, cy: 1920 },
+                SIZE { cx: 3440, cy: 1440 },
+                SIZE { cx: 1000, cy: 1000 },
+            ] {
                 let fitted = fit_source_in_destination_frame(frame, source);
                 let width = fitted.right - fitted.left;
                 let height = fitted.bottom - fitted.top;
@@ -628,7 +776,10 @@ mod tests {
                 assert!(((fitted.left - frame.left) - (frame.right - fitted.right)).abs() <= 1);
                 assert!(((fitted.top - frame.top) - (frame.bottom - fitted.bottom)).abs() <= 1);
                 assert!(width == frame.right - frame.left || height == frame.bottom - frame.top);
-                assert!((width as f64 - height as f64 * source.cx as f64 / source.cy as f64).abs() <= 2.0);
+                assert!(
+                    (width as f64 - height as f64 * source.cx as f64 / source.cy as f64).abs()
+                        <= 2.0
+                );
             }
         }
     }
@@ -673,18 +824,30 @@ mod tests {
             PhysicalSize::new(420, 32),
             PhysicalPosition::new(0, 0),
             PhysicalSize::new(1920, 1080),
-            1.0, 0.0, 0.0,
+            1.0,
+            0.0,
+            0.0,
         );
-        assert_eq!(above_y + above_height as i32, 392, "above preview floats eight pixels from host");
+        assert_eq!(
+            above_y + above_height as i32,
+            392,
+            "above preview floats eight pixels from host"
+        );
 
         let (edge_x, edge_y, edge_width, edge_height) = preview_position_from_host(
             PhysicalPosition::new(1800, 50),
             PhysicalSize::new(420, 32),
             PhysicalPosition::new(0, 0),
             PhysicalSize::new(1920, 250),
-            1.0, 0.0, 420.0,
+            1.0,
+            0.0,
+            420.0,
         );
-        assert_eq!(edge_x + edge_width as i32, 1920 - 8, "right edge retains monitor padding");
+        assert_eq!(
+            edge_x + edge_width as i32,
+            1920 - 8,
+            "right edge retains monitor padding"
+        );
         assert_eq!(edge_y, 8, "short monitor clamps vertically to top padding");
         assert_eq!(edge_height, 228);
     }
@@ -693,18 +856,33 @@ mod tests {
         for scale in [1.0_f64, 1.1, 1.25, 1.3, 1.5, 2.0] {
             let gap = (8.0 * scale).round() as i32;
             let (_, above_y, _, height) = preview_position_from_host(
-                PhysicalPosition::new(100, 800), PhysicalSize::new(840, 64),
-                PhysicalPosition::new(0, 0), PhysicalSize::new(3840, 2160), scale, 0.0, 0.0,
+                PhysicalPosition::new(100, 800),
+                PhysicalSize::new(840, 64),
+                PhysicalPosition::new(0, 0),
+                PhysicalSize::new(3840, 2160),
+                scale,
+                0.0,
+                0.0,
             );
             assert_eq!(800 - above_y - height as i32, gap, "above scale {scale}");
             let (_, below_y, _, _) = preview_position_from_host(
-                PhysicalPosition::new(100, 50), PhysicalSize::new(840, 64),
-                PhysicalPosition::new(0, 0), PhysicalSize::new(3840, 2160), scale, 0.0, 0.0,
+                PhysicalPosition::new(100, 50),
+                PhysicalSize::new(840, 64),
+                PhysicalPosition::new(0, 0),
+                PhysicalSize::new(3840, 2160),
+                scale,
+                0.0,
+                0.0,
             );
             assert_eq!(below_y - 114, gap, "below scale {scale}");
             let (x, y, width, _) = preview_position_from_host(
-                PhysicalPosition::new(3800, 50), PhysicalSize::new(840, 64),
-                PhysicalPosition::new(0, 0), PhysicalSize::new(3840, 250), scale, 0.0, 420.0,
+                PhysicalPosition::new(3800, 50),
+                PhysicalSize::new(840, 64),
+                PhysicalPosition::new(0, 0),
+                PhysicalSize::new(3840, 250),
+                scale,
+                0.0,
+                420.0,
             );
             assert_eq!(x + width as i32, 3840 - 8, "right clamp scale {scale}");
             assert_eq!(y, 8, "short monitor top clamp scale {scale}");
@@ -740,5 +918,177 @@ mod tests {
         assert_eq!(opacity, u8::MAX);
         assert!(visible.as_bool());
         assert!(!source_client_only.as_bool());
+    }
+}
+
+#[cfg(test)]
+mod ordering_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct FakeSurface {
+        calls: RefCell<Vec<String>>,
+        fail_at: Option<&'static str>,
+    }
+
+    impl FakeSurface {
+        fn record(&self, call: &str) -> Result<(), String> {
+            self.calls.borrow_mut().push(call.to_string());
+            if self.fail_at == Some(call) {
+                Err(format!("{call} failed"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl PreviewSurface for FakeSurface {
+        fn publish(&self, _payload: TaskPreviewPayload) -> Result<(), String> {
+            self.record("publish")
+        }
+        fn place(&self, x: i32, y: i32) -> Result<(), String> {
+            self.record(&format!("place:{x},{y}"))
+        }
+        fn reveal(&self) -> Result<(), String> {
+            self.record("reveal")
+        }
+    }
+
+    /// Takes the state lock from inside each window call: if `publish_if_current`
+    /// held the runtime mutex across a window operation this would deadlock on
+    /// `try_lock` (reported as a failed call).
+    struct LockProbeSurface<'a> {
+        state: &'a Mutex<TaskPreviewRuntimeState>,
+        lock_free_during_calls: RefCell<Vec<bool>>,
+    }
+
+    impl PreviewSurface for LockProbeSurface<'_> {
+        fn publish(&self, _payload: TaskPreviewPayload) -> Result<(), String> {
+            self.lock_free_during_calls
+                .borrow_mut()
+                .push(self.state.try_lock().is_ok());
+            Ok(())
+        }
+        fn place(&self, _x: i32, _y: i32) -> Result<(), String> {
+            self.lock_free_during_calls
+                .borrow_mut()
+                .push(self.state.try_lock().is_ok());
+            Ok(())
+        }
+        fn reveal(&self) -> Result<(), String> {
+            self.lock_free_during_calls
+                .borrow_mut()
+                .push(self.state.try_lock().is_ok());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_runtime_state_lock_is_never_held_across_a_window_call() {
+        let state = state_with(4);
+        let surface = LockProbeSurface {
+            state: &state,
+            lock_free_during_calls: RefCell::new(Vec::new()),
+        };
+        publish_if_current(&surface, &state, 4, payload(), 0, 0).unwrap();
+        assert_eq!(*surface.lock_free_during_calls.borrow(), [true, true, true]);
+    }
+
+    fn payload() -> TaskPreviewPayload {
+        TaskPreviewPayload {
+            hwnd: "1".into(),
+            title: "t".into(),
+            process_name: "p".into(),
+            icon_url: String::new(),
+            is_minimized: false,
+            gallery_nonce: None,
+            preview_source: TaskPreviewSource::Unavailable,
+            native_live_thumbnail_active: false,
+            image_url: None,
+            width: None,
+            height: None,
+            error: None,
+        }
+    }
+
+    fn state_with(latest: u64) -> Mutex<TaskPreviewRuntimeState> {
+        Mutex::new(TaskPreviewRuntimeState {
+            latest_request_id: latest,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn current_request_publishes_places_then_reveals_in_order() {
+        let surface = FakeSurface::default();
+        let state = state_with(5);
+        publish_if_current(&surface, &state, 5, payload(), 10, 20).unwrap();
+        assert_eq!(
+            *surface.calls.borrow(),
+            ["publish", "place:10,20", "reveal"]
+        );
+    }
+
+    #[test]
+    fn superseded_request_touches_no_window() {
+        let surface = FakeSurface::default();
+        let state = state_with(6);
+        publish_if_current(&surface, &state, 5, payload(), 10, 20).unwrap();
+        assert!(surface.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_hide_queued_before_the_final_closure_wins_over_a_slow_capture() {
+        // The capture is slow; the hover ends (hide id 8 claims the latest slot)
+        // before the final UI-thread closure of show 7 gets its turn.
+        let state = state_with(7);
+        let surface = FakeSurface::default();
+        let mut queue: Vec<Box<dyn FnOnce() + '_>> = Vec::new();
+        queue.push(Box::new(|| {
+            publish_if_current(&surface, &state, 7, payload(), 1, 2).unwrap();
+        }));
+        {
+            let mut guard = state.lock().unwrap();
+            assert!(begin_task_preview_hide(&mut guard, 8));
+        }
+        for job in queue {
+            job();
+        }
+        assert!(
+            surface.calls.borrow().is_empty(),
+            "a late show must never resurrect the preview after a newer hide"
+        );
+    }
+
+    #[test]
+    fn a_hide_after_the_final_closure_is_ordered_after_the_show() {
+        let state = state_with(7);
+        let surface = FakeSurface::default();
+        publish_if_current(&surface, &state, 7, payload(), 1, 2).unwrap();
+        {
+            let mut guard = state.lock().unwrap();
+            assert!(begin_task_preview_hide(&mut guard, 8));
+            assert!(!preview_request_is_current(&guard, 7));
+        }
+        assert_eq!(surface.calls.borrow().len(), 3, "show completed first");
+    }
+
+    #[test]
+    fn publish_failure_releases_the_live_thumbnail_of_the_current_request() {
+        for failing in ["publish", "place:1,2", "reveal"] {
+            let surface = FakeSurface {
+                fail_at: Some(failing),
+                ..Default::default()
+            };
+            let state = state_with(3);
+            state.lock().unwrap().live_thumbnail = Some(LiveTaskThumbnail {
+                #[cfg(target_os = "windows")]
+                handle: 0,
+            });
+            let error = publish_if_current(&surface, &state, 3, payload(), 1, 2).unwrap_err();
+            assert!(error.contains(failing));
+            assert!(state.lock().unwrap().live_thumbnail.is_none());
+        }
     }
 }

@@ -3,8 +3,6 @@
 import type { SearchPanelResult } from './searchPanel';
 import type { PinnedTaskbarLauncher } from './taskbarLaunchers';
 import type { TaskbarWindow } from './taskbarWindows';
-import type { WorkspaceActivationPlan } from './workspaces.js';
-import { applyWorkspaceSearchBias, workspaceSearchResults } from './workspaces.js';
 
 const folderResults: SearchPanelResult[] = [
   folderResult('Home', 'shell:Profile', 'User profile folder', 72),
@@ -15,12 +13,12 @@ const folderResults: SearchPanelResult[] = [
 
 const commandResults: SearchPanelResult[] = [
   {
-    id: 'command:open-control-plane',
+    id: 'command:open-settings',
     kind: 'command',
     priority: 92,
-    subtitle: 'Open settings and developer dashboard',
-    terms: 'developer dashboard settings control plane git changes task history control panel providers diagnostics',
-    title: 'Open developer dashboard'
+    subtitle: 'Open JasonShell settings',
+    terms: 'settings preferences jasonshell control plane dashboard',
+    title: 'JasonShell Settings'
   },
   {
     id: 'command:refresh-search',
@@ -68,11 +66,10 @@ const settingResults: SearchPanelResult[] = [
 export function buildSearchCatalog(
   pinnedLaunchers: PinnedTaskbarLauncher[],
   taskWindows: TaskbarWindow[],
-  systemResults: SearchPanelResult[],
-  workspacePlan: WorkspaceActivationPlan | null = null
+  systemResults: SearchPanelResult[]
 ): SearchPanelResult[] {
   const appResults = pinnedLaunchers.map((launcher) => ({
-    iconDataUrl: launcher.iconDataUrl,
+    iconUrl: launcher.iconUrl,
     id: `app:${launcher.shortcutPath}`,
     kind: 'app' as const,
     path: launcher.shortcutPath,
@@ -84,7 +81,7 @@ export function buildSearchCatalog(
     title: launcher.name
   }));
   const windowResults = taskWindows.map((taskWindow) => ({
-    iconDataUrl: taskWindow.iconDataUrl,
+    iconUrl: taskWindow.iconUrl,
     id: `window:${taskWindow.hwnd}`,
     kind: 'window' as const,
     providerId: 'openWindows',
@@ -95,22 +92,14 @@ export function buildSearchCatalog(
     title: taskWindow.title || taskWindow.processName,
     topMost: taskWindow.isActive
   }));
-  return applyWorkspaceSearchBias(
-    [
-      ...workspaceSearchResultsOrEmpty(workspacePlan),
-      ...windowResults,
-      ...appResults,
-      ...systemResults,
-      ...folderResults,
-      ...settingResults,
-      ...commandResults
-    ],
-    workspacePlan
-  );
-}
-
-function workspaceSearchResultsOrEmpty(workspacePlan: WorkspaceActivationPlan | null): SearchPanelResult[] {
-  return workspacePlan ? workspaceSearchResults(workspacePlan) : [];
+  return [
+    ...windowResults,
+    ...appResults,
+    ...systemResults,
+    ...folderResults,
+    ...settingResults,
+    ...commandResults
+  ];
 }
 
 function folderResult(

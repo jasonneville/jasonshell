@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-relay-shell-event"
+description = "Enables the relay_shell_event command without any pre-configured scope."
+commands.allow = ["relay_shell_event"]
+
+[[permission]]
+identifier = "deny-relay-shell-event"
+description = "Denies the relay_shell_event command without any pre-configured scope."
+commands.deny = ["relay_shell_event"]

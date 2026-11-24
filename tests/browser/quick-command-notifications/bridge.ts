@@ -67,7 +67,7 @@ export async function invoke(command: string, args: Record<string, any> = {}) {
       n.record('show', { args });
       if (request.notificationId) {
         if (request.notificationId !== n.requested?.notificationId) throw new Error('Invalid show token');
-        n.target = { commandId: n.requested.commandId, runId: n.requested.runId };
+        n.target = { commandId: n.requested!.commandId, runId: n.requested!.runId };
         n.requested = null;
       }
       n.panelVisible = true;

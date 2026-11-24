@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount } from 'svelte';
   import SpeechIndicatorOrb from './SpeechIndicatorOrb.svelte';
+  import { subscribeAll } from '../ipc/subscriptions';
   import { getSpeechStatus, listenSpeechStatus, listenSpeechVoiceLevel } from '../lib/speech';
   import { createSpeechIndicatorMeter, type SpeechIndicatorMeterSnapshot } from '../lib/speechIndicatorMeter';
   import { createSpeechIndicatorFill } from '../lib/speechIndicatorFill';
@@ -18,28 +18,28 @@
   const holdMs = 300;
   // Visual full scale only: raw 0.5 fills the mic; speech detection is unchanged.
   const visualFullScale = 0.5;
-  let activeNonce: number | null = null;
+  // Window visibility is owned by native; this surface only renders capture feedback.
+  let activeNonce = $state<number | null>(null);
   const meter = createSpeechIndicatorMeter();
   let meterSnapshot: SpeechIndicatorMeterSnapshot = { showBars: false, level: 0 };
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let statusRevision = 0;
-  let micLevel = 0;
+  let micLevel = $state(0);
   let fill: ReturnType<typeof createSpeechIndicatorFill> | undefined;
 
+  // Window visibility is owned by the native speech indicator controller: the
+  // capability for this surface grants no window show/hide, so the renderer only
+  // tracks the session nonce and resets its meter. This transparent,
+  // pointer-ignoring surface never manages popup, overlay, or panel focus.
   function hideSpeechIndicator() {
     activeNonce = null;
     resetMeter();
-    // This transparent, pointer-ignoring surface never manages popup, overlay, or panel focus.
-    void getCurrentWindow().hide();
   }
 
   function showSpeechIndicator(nonce: number) {
     if (activeNonce !== nonce) resetMeter();
     activeNonce = nonce;
-    void getCurrentWindow().show().then(() => {
-      if (disposed || activeNonce !== nonce) void getCurrentWindow().hide();
-    });
   }
 
   function applyVoiceLevel(level: number) {
@@ -80,48 +80,39 @@
   }
 
   onMount(() => {
-    let unlistenStatus: (() => void) | undefined;
-    let unlistenLevel: (() => void) | undefined;
     disposed = false;
     statusRevision = 0;
     fill = createSpeechIndicatorFill((level) => { micLevel = level; });
 
-    void listenSpeechStatus((event) => {
-      statusRevision += 1;
-      if (event.status === 'recording' && event.nonce !== null) {
-        showSpeechIndicator(event.nonce);
-        return;
-      }
-      // idle, transcribing, copied, and error always end visible capture feedback.
-      // Recording and meter updates remain nonce-scoped; terminal state must fail closed.
-      hideSpeechIndicator();
-    }).then((unlisten) => {
-      if (disposed) unlisten();
-      else {
-        unlistenStatus = unlisten;
-        // Any status event received after this point supersedes this snapshot.
+    const unsubscribe = subscribeAll([
+      async () => {
+        const unlisten = await listenSpeechStatus((event) => {
+          statusRevision += 1;
+          // idle, transcribing, copied, and error always end visible capture feedback.
+          // Recording and meter updates remain nonce-scoped; terminal state must fail closed.
+          applySpeechStatus(event);
+        });
+        // Registration that resolves after teardown is released by subscribeAll; never hydrate then.
+        if (disposed) return unlisten;
+        // Any status event received after registration supersedes this snapshot.
         const hydrationRevision = statusRevision;
         void getSpeechStatus().then((status) => {
           if (!disposed && statusRevision === hydrationRevision) applySpeechStatus(status);
         }).catch(() => {
           if (!disposed && statusRevision === hydrationRevision) hideSpeechIndicator();
         });
-      }
-    });
-
-    void listenSpeechVoiceLevel((event) => {
-      if (!disposed && event.nonce === activeNonce) applyVoiceLevel(event.level);
-    }).then((unlisten) => {
-      if (disposed) unlisten();
-      else unlistenLevel = unlisten;
-    });
+        return unlisten;
+      },
+      () => listenSpeechVoiceLevel((event) => {
+        if (!disposed && event.nonce === activeNonce) applyVoiceLevel(event.level);
+      })
+    ]);
 
     return () => {
       disposed = true;
       resetMeter();
       fill?.dispose();
-      unlistenStatus?.();
-      unlistenLevel?.();
+      unsubscribe();
     };
   });
 

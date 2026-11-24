@@ -1,29 +1,18 @@
 <script lang="ts">
-  import MaterialSymbolIcon from './icons/MaterialSymbolIcon.svelte';
+  import type { Snippet } from 'svelte';
   import type { MaterialSymbolIconName } from './icons/materialSymbolIcons';
+  import MenuItem from '../ui/MenuItem.svelte';
 
-  export let icon: MaterialSymbolIconName | null = null;
-  export let disabled = false;
-  export let destructive = false;
-  export let ariaLabel: string | undefined = undefined;
-  export let onClick: ((event: MouseEvent) => void) | undefined = undefined;
-  export let element: HTMLButtonElement | null = null;
+  interface Props {
+    icon?: MaterialSymbolIconName | null;
+    disabled?: boolean;
+    destructive?: boolean;
+    ariaLabel?: string;
+    onClick?: (event: MouseEvent) => void;
+    element?: HTMLButtonElement | null | undefined;
+    children?: Snippet;
+  }
+  let { icon = null, disabled = false, destructive = false, ariaLabel, onClick, element = $bindable(), children }: Props = $props();
 </script>
 
-<button
-  class:context-menu-item--destructive={destructive}
-  class="context-menu-item"
-  type="button"
-  role="menuitem"
-  {disabled}
-  aria-label={ariaLabel}
-  bind:this={element}
-  on:click={onClick}
->
-  {#if icon}
-    <span class="context-menu-icon"><MaterialSymbolIcon name={icon} /></span>
-  {:else}
-    <span class="context-menu-icon-placeholder" aria-hidden="true"></span>
-  {/if}
-  <slot />
-</button>
+<MenuItem bind:element class={destructive ? 'context-menu-item context-menu-item--destructive' : 'context-menu-item'} {icon} {disabled} {destructive} aria-label={ariaLabel} onclick={onClick} {children} />

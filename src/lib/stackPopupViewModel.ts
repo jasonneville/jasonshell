@@ -14,8 +14,7 @@ export const STACK_BROWSER_BACKGROUND_CONTEXT_MENU_IGNORE_SELECTORS = [
 ] as const;
 
 export const STACK_BROWSER_FRONTEND_EVENTS = {
-  folderWatchRefreshRequested: 'stack-browser:folder-watch-refresh-requested',
-  folderRowsWindowChanged: 'stack-browser:rows-window-changed'
+  folderWatchRefreshRequested: 'stack-browser:folder-watch-refresh-requested'
 } as const;
 
 export type StackBrowserVirtualOptions = {

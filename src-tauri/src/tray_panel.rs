@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use serde::Deserialize;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -14,7 +15,7 @@ const TRAY_PANEL_EDGE_PADDING_PHYSICAL: i32 = 8;
 const TRAY_PANEL_FOCUS_LOSS_SUPPRESSION_TTL_MS: u64 = 1_000;
 static SUPPRESS_TRAY_PANEL_FOCUS_LOSS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowTrayPanelRequest {
     pub anchor_left: f64,
@@ -22,7 +23,11 @@ pub struct ShowTrayPanelRequest {
 }
 
 #[tauri::command]
-pub fn show_tray_panel(app_handle: AppHandle, request: ShowTrayPanelRequest) -> Result<(), String> {
+#[specta::specta]
+pub fn show_tray_panel(
+    app_handle: AppHandle,
+    request: ShowTrayPanelRequest,
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(TRAY_PANEL_LABEL)
         .ok_or_else(|| "Tray panel window is unavailable".to_string())?;
@@ -59,13 +64,15 @@ pub fn show_tray_panel(app_handle: AppHandle, request: ShowTrayPanelRequest) -> 
     panel
         .set_focus()
         .map_err(|error| format!("Failed to focus the tray panel: {error}"))?;
-    app_handle
+    (app_handle
         .emit_to(TRAY_PANEL_LABEL, TRAY_PANEL_OPEN_EVENT, ())
-        .map_err(|error| format!("Failed to publish tray panel open event: {error}"))
+        .map_err(|error| format!("Failed to publish tray panel open event: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn hide_tray_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_tray_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     clear_tray_panel_focus_loss_suppression();
     let panel = app_handle
         .get_webview_window(TRAY_PANEL_LABEL)
@@ -73,9 +80,10 @@ pub fn hide_tray_panel(app_handle: AppHandle) -> Result<(), String> {
     panel
         .hide()
         .map_err(|error| format!("Failed to hide the tray panel: {error}"))?;
-    app_handle
+    (app_handle
         .emit_to(TOP_BAR_LABEL, TRAY_PANEL_CLOSED_EVENT, ())
-        .map_err(|error| format!("Failed to publish tray panel closed event: {error}"))
+        .map_err(|error| format!("Failed to publish tray panel closed event: {error}")))
+    .map_err(IpcError::from)
 }
 
 pub fn suppress_next_tray_panel_focus_loss() {

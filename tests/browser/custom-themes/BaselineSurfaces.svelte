@@ -1,4 +1,4 @@
-<script lang="ts">
+<script>
   import ContextMenu from '../../../src/components/ContextMenu.svelte';
   import ContextMenuItem from '../../../src/components/ContextMenuItem.svelte';
   import SpeechIndicatorSurface from '../../../src/components/SpeechIndicatorSurface.svelte';

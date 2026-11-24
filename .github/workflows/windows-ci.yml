@@ -6,47 +6,198 @@ on:
       - master
   pull_request:
 
+# Least privilege: jobs only read the repository. The advisory audit job adds `checks: write` for itself.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a run for a push to master: every master commit keeps its own result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  # Keep in sync with rust-toolchain.toml (asserted by tests/windowsCiWorkflow.test.mjs).
+  RUST_TOOLCHAIN: 1.97.1
+
 jobs:
-  validate:
-    name: Validate on Windows
+  check:
+    name: Types, themes, bindings, docs, text-test ratchet
     runs-on: windows-latest
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      # `npm run check` includes bindings:check (regenerates src/ipc/bindings.ts with cargo and diffs it).
+      - uses: dtolnay/rust-toolchain@master
         with:
-          node-version: 20
-          cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: check
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run docs:check
+      - run: npm run test:text-ratchet
 
-      - name: Install dependencies
-        run: npm ci
+  build:
+    name: Frontend build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
 
-      - name: Svelte check
-        run: npm run check
+  node:
+    name: Node tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # designSystemGuard compares against the base commit (HEAD^1 in CI).
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:node
 
-      - name: Build
-        run: npm run build
+  component:
+    name: Component tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:component
 
-      - name: Node tests
-        run: npm run test:node
+  browser:
+    name: Browser fixtures (headless Edge/Chrome)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:browser
+      - name: Upload browser traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: test-results/browser
+          if-no-files-found: ignore
+          retention-days: 7
 
-      - name: Component tests
-        run: npm run test:component
+  ram:
+    name: Runtime RAM suite
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:ram
 
-      - name: Cargo test
-        run: npm run cargo:test
+  rust-fmt:
+    name: cargo fmt --check
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm run cargo:fmt
 
-      - name: Permission drift check
+  clippy:
+    name: cargo clippy
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run cargo:clippy
+
+  rust-test:
+    name: cargo test and permission drift
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: test
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run cargo:test
+      - name: Permission drift check (permissions and generated capabilities)
         shell: pwsh
-        run: $drift = git status --porcelain -- src-tauri/permissions; if ($drift) { Write-Host "Build regenerated permission files:"; $drift; git --no-pager diff -- src-tauri/permissions; exit 1 }
+        run: $drift = git status --porcelain -- src-tauri/permissions src-tauri/capabilities; if ($drift) { Write-Host "Build regenerated permission or capability files:"; $drift; git --no-pager diff -- src-tauri/permissions src-tauri/capabilities; exit 1 }
+
+  audit:
+    name: Dependency audit (advisory)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - if: always()
+        # Third-party action pinned by major tag only (no offline SHA lookup); pin to a commit SHA when Dependabot is live.
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: src-tauri

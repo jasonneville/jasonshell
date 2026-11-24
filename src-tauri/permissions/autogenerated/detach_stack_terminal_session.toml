@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-detach-stack-terminal-session"
+description = "Enables the detach_stack_terminal_session command without any pre-configured scope."
+commands.allow = ["detach_stack_terminal_session"]
+
+[[permission]]
+identifier = "deny-detach-stack-terminal-session"
+description = "Denies the detach_stack_terminal_session command without any pre-configured scope."
+commands.deny = ["detach_stack_terminal_session"]

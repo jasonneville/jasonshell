@@ -45,6 +45,7 @@ pub(crate) fn read_stack_folder_page_with_session(
     )
 }
 
+#[tracing::instrument(level = "debug", name = "folder_page", skip_all, fields(offset, limit))]
 pub(crate) fn read_stack_folder_page_with_session_and_downloads_detector(
     path: &str,
     session_id: Option<&str>,
@@ -105,9 +106,10 @@ pub(crate) fn read_stack_folder_page_with_session_and_downloads_detector(
             StackFolderEntryItem::Filesystem(path) => {
                 // Plain rows carry the enumeration metadata: no second stat.
                 let result = match entry.metadata.as_ref() {
-                    Some(metadata) => {
-                        Ok(stack_item_metadata_from_known_metadata(path.clone(), metadata))
-                    }
+                    Some(metadata) => Ok(stack_item_metadata_from_known_metadata(
+                        path.clone(),
+                        metadata,
+                    )),
                     None => stack_item_metadata_from_path(path.clone()),
                 };
                 match result {
@@ -205,7 +207,7 @@ fn log_stack_folder_page_diagnostics(
     total: usize,
     diagnostics: &StackFolderPageDiagnostics,
 ) {
-    eprintln!(
+    tracing::debug!(
         "stack-folder-page path=\"{}\" offset={} requestedLimit={} total={} pageDurationMs={} folderOpenDurationMs={} iconResolutionCount={} iconResolutionDurationMs={} iconCacheHits={} iconCacheMisses={} iconFallbackCount={} payloadItemCount={}",
         path,
         offset,
@@ -381,7 +383,7 @@ fn virtual_zip_stack_item(
         name: name.to_string(),
         kind: if is_dir { "folder" } else { "file" }.to_string(),
         type_label: if is_dir { "Folder" } else { "ZIP Entry" }.to_string(),
-        icon_data_url: None,
+        icon_url: None,
         size_bytes: (!is_dir).then_some(size),
         modified_at: None,
         is_hidden: name.starts_with('.'),

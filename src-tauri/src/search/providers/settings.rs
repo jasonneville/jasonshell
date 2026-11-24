@@ -490,7 +490,7 @@ fn row_to_result(row: &SettingsProviderRow, score: i32, matched: MatchData) -> S
         } else {
             Vec::new()
         },
-        icon_data_url: None,
+        icon_url: None,
     }
 }
 

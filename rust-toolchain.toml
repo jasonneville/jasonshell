@@ -1,0 +1,5 @@
+# Pinned toolchain (CI-04). Bump deliberately together with CI and the lockfile.
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

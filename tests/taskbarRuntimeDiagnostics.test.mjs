@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   normalizeTaskbarRuntimeDiagnostics,
   normalizeToastListenerStatus
-} from '../src/lib/taskbarDiagnostics.ts';
+} from '../dist-tests/lib/taskbarDiagnostics.js';
 
 test('normalizes missing taskbar diagnostics safely', () => {
   const diagnostics = normalizeTaskbarRuntimeDiagnostics(undefined);

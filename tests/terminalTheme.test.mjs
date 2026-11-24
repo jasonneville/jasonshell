@@ -118,7 +118,7 @@ test('there is still no custom terminal palette contract in the theme token set'
 });
 
 // CSS chrome: no literal navy/blue chrome colours; neutral black/white alpha scrims and shadows are allowed.
-for (const file of ['src/components/TerminalPanelSurface.css', 'src/components/StackTerminalPane.css']) {
+for (const file of ['src/components/TerminalPanelSurface.css']) {
   test(`${file} chrome uses theme tokens instead of literal colours`, () => {
     const css = readRepoFile(file).replace(/\/\*[\s\S]*?\*\//g, '');
     const literals = [...css.matchAll(/#[\da-f]{3,8}\b|(?:rgba?|hsla?)\([^)]*\)/gi)].map((m) => m[0])

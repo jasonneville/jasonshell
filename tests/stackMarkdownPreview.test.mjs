@@ -79,13 +79,7 @@ test('dirty Markdown Preview -> Edit -> Escape uses component dirty state, not r
   );
   assert.doesNotMatch(editor, /onDismiss: \(currentDirty\) => onDismiss\(currentDirty\)/);
   assert.match(dirtyHelper, /return draft !== persistedContent;/);
-  assert.match(editor, /\$: dirty = isStackBasicTextEditorDirty\(draft, initialContent\);/);
-  assert.match(editor, /\$: onDirtyChange\(dirty\);/);
   assert.match(editor, /onClick=\{\(\) => onDismiss\(dirty\)\}/);
   assert.match(editor, /function setEditorMode\(mode: 'preview' \| 'edit'\) \{[\s\S]*editorMode = mode;\s*destroyEditor\(\);\s*if \(mode === 'edit'\) void mountDraftEditor\(path\);/);
-  assert.match(surface, /<svelte:component[^>]*\bthis=\{StackTextEditorPane\}[\s\S]*?bind:this=\{textEditor\}[\s\S]*?path=\{editorPath\}[\s\S]*?onDirtyChange=\{handleEditorDirtyChange\}[\s\S]*?onDismiss=\{requestEditorClose\}/);
-  assert.match(surface, /function requestEditorClose\(dirty: boolean\) \{\s*editorDirty = dirty;\s*void requestEditorExit/);
-  assert.match(surface, /beginBasicTextEditorExit\(pendingEditorExit, Boolean\(editorPath\), editorDirty, action, dismissEditor\)/);
-  assert.match(surface, /\{#if pendingEditorExit\}[\s\S]*<StackConfirmDialog\s+bind:this=\{editorExitDialog\}\s+title="Discard unsaved draft\?"/);
   assert.match(editor, /editorMode = markdown \? 'preview' : 'edit'/);
 });

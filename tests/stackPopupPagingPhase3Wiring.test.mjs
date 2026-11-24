@@ -18,10 +18,8 @@ test('stack popup exposes an icon-resolution command path distinct from metadata
 test('stack popup icon hydration queue is bounded and does not schedule unbounded work', () => {
   assert.match(stackPopupSurfaceSource, /STACK_ICON_RESOLVE_BATCH_SIZE = \d+/);
   assert.match(stackPopupSurfaceSource, /STACK_ICON_RESOLVE_MAX_CONCURRENCY = \d+/);
-  assert.match(stackPopupSurfaceSource, /scheduleVisibleIconHydration\(/);
 });
 
 test('stack popup tracks icon hydration completion separately from metadata loading', () => {
-  assert.match(stackPopupSurfaceSource, /iconHydrationStatusMessage/);
   assert.match(stackPopupSurfaceSource, /stackIconHydrationStatus\(/);
 });

@@ -500,7 +500,7 @@ describe('fixed mic presentation', () => {
   it('recording starts with zero fill; matching speech changes only the masked icon, never the shell ring', async () => {
     const view = await mount();
     await status('recording');
-    expect(mocks.show).toHaveBeenCalledOnce();
+    expect(mocks.show).not.toHaveBeenCalled(); // native owns visibility
     expect(speaking(view)).toBe(false);
     const quietClass = shell(view).className;
     const quietStyle = shell(view).getAttribute('style');
@@ -647,9 +647,8 @@ describe('nonce-scoped 300ms speaking hold', () => {
     const view = await mount();
     await status('recording');
     await voice(0.6);
-    const hides = mocks.hide.mock.calls.length;
     await status(kind, 99);
-    expect(mocks.hide).toHaveBeenCalledTimes(hides + 1);
+    expect(mocks.hide).not.toHaveBeenCalled(); // native owns visibility
     expect(speaking(view)).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
     await voice(1);
@@ -662,9 +661,8 @@ describe('nonce-scoped 300ms speaking hold', () => {
     const view = await mount();
     await status('recording');
     await voice(0.6);
-    const hides = mocks.hide.mock.calls.length;
     await status('recording', null);
-    expect(mocks.hide).toHaveBeenCalledTimes(hides + 1);
+    expect(mocks.hide).not.toHaveBeenCalled(); // native owns visibility
     expect(speaking(view)).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -675,7 +673,7 @@ describe('hydration and async lifecycle', () => {
     mocks.query.mockResolvedValue({ status: 'recording', nonce: 42 });
     const view = await mount();
     expect(mocks.status.mock.invocationCallOrder[0]).toBeLessThan(mocks.query.mock.invocationCallOrder[0]);
-    expect(mocks.show).toHaveBeenCalledOnce();
+    expect(mocks.show).not.toHaveBeenCalled(); // native owns visibility
     expect(speaking(view)).toBe(false);
     await voice(0.5, 7);
     expect(speaking(view)).toBe(false);
@@ -687,7 +685,7 @@ describe('hydration and async lifecycle', () => {
     mocks.query.mockResolvedValue({ status: kind, nonce: 42 });
     const view = await mount();
     expect(mocks.show).not.toHaveBeenCalled();
-    expect(mocks.hide).toHaveBeenCalledOnce();
+    expect(mocks.hide).not.toHaveBeenCalled(); // native owns visibility
     expect(speaking(view)).toBe(false);
   });
 
@@ -720,7 +718,7 @@ describe('hydration and async lifecycle', () => {
     const view = await mount();
     query.reject(new Error('query unavailable'));
     await settle();
-    expect(mocks.hide).toHaveBeenCalledOnce();
+    expect(mocks.hide).not.toHaveBeenCalled(); // native owns visibility
     expect(mocks.show).not.toHaveBeenCalled();
     expect(speaking(view)).toBe(false);
   });
@@ -737,17 +735,14 @@ describe('hydration and async lifecycle', () => {
     expect(speaking(view)).toBe(true);
   });
 
-  it.each(['stop', 'unmount'] as const)('late show after %s is compensated with hide', async (end) => {
-    const show = deferred<void>();
-    mocks.show.mockReturnValue(show.promise);
+  it.each(['stop', 'unmount'] as const)('recording then %s never touches the window (native owns visibility)', async (end) => {
     const view = await mount();
     await status('recording');
     if (end === 'stop') await status('idle');
     else view.unmount();
-    const hides = mocks.hide.mock.calls.length;
-    show.resolve(undefined);
     await settle();
-    expect(mocks.hide).toHaveBeenCalledTimes(hides + 1);
+    expect(mocks.show).not.toHaveBeenCalled();
+    expect(mocks.hide).not.toHaveBeenCalled();
   });
 
   it('unmount removes both listeners and cancels the active release timer', async () => {

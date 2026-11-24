@@ -20,8 +20,7 @@ for (const [theme, width] of [['dark', 360], ['light', 360], ['translucent', 320
     const menu = `document.querySelector('[role=menu][aria-label="Beta actions"]')`;
     await page.wait(menu);
     await page.evaluate(`(async () => { await Promise.allSettled(${menu}.getAnimations().map(animation => animation.finished)); })()`);
-    const beforeTab = await page.evaluate('document.activeElement.getAttribute("role")');
-    await press(page, 'Tab');
+    await page.wait(`document.activeElement.getAttribute('role') === 'menuitem'`);
     const measure = await page.evaluate(`(() => {
       const describe = node => { const r = node.getBoundingClientRect(), c = getComputedStyle(node); return { bounds: [r.left,r.top,r.right,r.bottom], text: node.textContent.trim(), focused: node === document.activeElement, focusVisible: node.matches(':focus-visible'), background: c.backgroundColor, color: c.color, border: c.border, radius: c.borderRadius, padding: c.padding, font: c.font, shadow: c.boxShadow, outline: c.outline }; };
       return { menu: describe(${menu}), action: describe(${menu}.querySelector('button')) };
@@ -64,10 +63,10 @@ for (const [theme, width] of [['dark', 360], ['light', 360], ['translucent', 320
     await press(page, 'Escape');
     const detached = await page.evaluate(`({ menuOpen: Boolean(${menu}), hides: window.audit.calls.slice(), connectedFocus: document.activeElement.isConnected })`);
     const fits = [measure.menu, measure.action].every(({ bounds: [l,t,r,b] }) => l >= 0 && t >= 0 && r <= width && b <= 360);
-    rows.push({ theme, width, empty, beforeTab, ...measure, fits, escape, repeat, deliberate, clickAway, detached, lifecycle: { clearedOnClose, clearedOnReopen, freshEscape, stalePreserved }, missing: await page.evaluate('window.audit.missing()') });
+    rows.push({ theme, width, empty, ...measure, fits, escape, repeat, deliberate, clickAway, detached, lifecycle: { clearedOnClose, clearedOnReopen, freshEscape, stalePreserved }, missing: await page.evaluate('window.audit.missing()') });
   } finally { await page.close(); }
 }
 await writeFile(`${output}/report.json`, JSON.stringify(rows, null, 2));
-const failures = rows.filter(row => !row.empty || !row.fits || !row.action.focused || !row.action.focusVisible || row.missing.length || row.escape.menuOpen || !row.escape.restored || row.escape.calls.length || row.repeat.length || JSON.stringify(row.deliberate) !== '["hide_quick_launch_panel"]' || !row.clickAway.menuOpen || row.clickAway.calls.length || row.detached.menuOpen || row.detached.hides.length || !row.detached.connectedFocus || !row.lifecycle.clearedOnClose || !row.lifecycle.clearedOnReopen || JSON.stringify(row.lifecycle.freshEscape) !== '["hide_quick_launch_panel"]' || !row.lifecycle.stalePreserved);
+const failures = rows.filter(row => !row.empty || !row.fits || !row.action.focused || !row.action.focusVisible || row.missing.length || row.escape.menuOpen || !row.escape.restored || row.escape.calls.length || row.repeat.length || JSON.stringify(row.deliberate) !== '["hide_quick_launch_panel"]' || row.clickAway.menuOpen || row.clickAway.calls.length || row.detached.menuOpen || row.detached.hides.length || !row.detached.connectedFocus || !row.lifecycle.clearedOnClose || !row.lifecycle.clearedOnReopen || JSON.stringify(row.lifecycle.freshEscape) !== '["hide_quick_launch_panel"]' || !row.lifecycle.stalePreserved);
 console.log(`${rows.length} populated Quick Launch states; ${failures.length} failures`);
 if (failures.length) process.exitCode = 1;

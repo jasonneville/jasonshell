@@ -1,9 +1,9 @@
+use crate::ipc::IpcError;
 use crate::launchers::canonicalize_pinned_taskbar_shortcut_path;
 use crate::shell_windows::{
     BOTTOM_BAR_LABEL, QUICK_LAUNCH_PANEL_HEIGHT_LOGICAL, QUICK_LAUNCH_PANEL_LABEL,
     QUICK_LAUNCH_PANEL_WIDTH_LOGICAL,
 };
-use crate::taskbar_menu;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 pub const QUICK_LAUNCH_PANEL_CLOSED_EVENT: &str = "quick-launch-panel:closed";
 pub const QUICK_LAUNCH_PANEL_OPEN_EVENT: &str = "quick-launch-panel:open";
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickLaunchPanelShowArgs {
     pub anchor_left: f64,
@@ -21,27 +21,18 @@ pub struct QuickLaunchPanelShowArgs {
     pub rows: Vec<QuickLaunchPanelRow>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickLaunchPanelSelectArgs {
     pub nonce: String,
     pub shortcut_path: String,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickLaunchPanelRunAsAdminArgs {
     pub nonce: String,
     pub shortcut_path: String,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QuickLaunchPanelContextMenuArgs {
-    pub nonce: String,
-    pub shortcut_path: String,
-    pub x: f64,
-    pub y: f64,
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -51,49 +42,93 @@ pub struct QuickLaunchPanelOpenPayload {
     pub rows: Vec<QuickLaunchPanelRow>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickLaunchPanelRow {
     pub shortcut_path: String,
     pub name: String,
-    pub icon_data_url: String,
+    pub icon_url: String,
     pub target_path: Option<String>,
 }
 
+/// Session bookkeeping for the quick launch panel. Pure state, no window calls:
+/// every transition is one short critical section, so the rules below are
+/// testable without a window.
+///
+/// * `generation` is a tombstone counter. A show claims a generation when it is
+///   dispatched; every hide (and every completed selection) advances it, so a
+///   show whose slow work (row canonicalisation) finishes after a hide can see it
+///   was superseded and must not appear.
+/// * `pending_nonce` is the nonce of a show that was dispatched but not applied
+///   yet. A hide that cancels it reports that nonce, so the renderer (which holds
+///   the nonce from the moment it asked to open) can clear its open state.
 #[derive(Default)]
 struct QuickLaunchPanelRuntimeState {
     nonce: Option<String>,
+    pending_nonce: Option<String>,
     allowed_shortcuts: BTreeSet<PathBuf>,
-    focus_loss_hold_count: u32,
+    generation: u64,
+}
+
+impl QuickLaunchPanelRuntimeState {
+    /// Called at command dispatch, before any slow work.
+    fn claim_show(&mut self, nonce: &str) -> u64 {
+        self.generation += 1;
+        self.pending_nonce = Some(nonce.to_owned());
+        self.generation
+    }
+
+    /// Called on the UI thread right before the panel is shown. Returns false when
+    /// a hide (or a newer show) superseded this one.
+    fn apply_show(
+        &mut self,
+        generation: u64,
+        nonce: &str,
+        allowed_shortcuts: BTreeSet<PathBuf>,
+    ) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        self.pending_nonce = None;
+        self.nonce = Some(nonce.to_owned());
+        self.allowed_shortcuts = allowed_shortcuts;
+        true
+    }
+
+    /// A show that failed or timed out before it became visible gives its claim
+    /// back and advances the generation, so nothing still queued under that claim
+    /// can appear later.
+    fn abandon_show(&mut self, generation: u64) {
+        if self.generation == generation {
+            self.generation += 1;
+            self.pending_nonce = None;
+        }
+    }
+
+    /// Hide: always advances the generation. Returns the nonce the renderer can
+    /// match (the live session, else the pending one).
+    fn take_hide(&mut self) -> Option<String> {
+        self.generation += 1;
+        let nonce = self.nonce.take().or_else(|| self.pending_nonce.take());
+        self.pending_nonce = None;
+        self.allowed_shortcuts.clear();
+        nonce
+    }
+
+    /// Completion of an action started inside a session (a launch). Hides only if
+    /// that very session is still the live one.
+    fn finish_if_nonce(&mut self, nonce: &str) -> bool {
+        if self.nonce.as_deref() != Some(nonce) {
+            return false;
+        }
+        self.take_hide();
+        true
+    }
 }
 
 fn state() -> &'static Mutex<QuickLaunchPanelRuntimeState> {
     static STATE: OnceLock<Mutex<QuickLaunchPanelRuntimeState>> = OnceLock::new();
     STATE.get_or_init(|| Mutex::new(QuickLaunchPanelRuntimeState::default()))
-}
-
-fn quick_launch_panel_state_reset() {
-    let mut state = state().lock().unwrap();
-    state.nonce = None;
-    state.allowed_shortcuts.clear();
-    state.focus_loss_hold_count = 0;
-}
-
-fn current_quick_launch_panel_nonce() -> Option<String> {
-    state().lock().unwrap().nonce.clone()
-}
-
-fn begin_quick_launch_panel_focus_hold() {
-    state().lock().unwrap().focus_loss_hold_count += 1;
-}
-
-fn end_quick_launch_panel_focus_hold() {
-    let mut state = state().lock().unwrap();
-    state.focus_loss_hold_count = state.focus_loss_hold_count.saturating_sub(1);
-}
-
-fn quick_launch_panel_focus_loss_held() -> bool {
-    state().lock().unwrap().focus_loss_hold_count > 0
 }
 
 fn validate_quick_launch_panel_shortcut(
@@ -114,55 +149,137 @@ fn validate_quick_launch_panel_shortcut(
     Ok(canonical_shortcut_path)
 }
 
+fn emit_closed(app_handle: &AppHandle, nonce: &Option<String>) -> Result<(), String> {
+    let payload = serde_json::json!({ "nonce": nonce });
+    app_handle
+        .emit_to(
+            BOTTOM_BAR_LABEL,
+            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
+            payload.clone(),
+        )
+        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))?;
+    app_handle
+        .emit_to(
+            QUICK_LAUNCH_PANEL_LABEL,
+            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
+            payload,
+        )
+        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))
+}
+
+/// Canonicalizing every row touches the filesystem, so it runs on a pool thread.
+/// Geometry, show, focus, session state and the open event then happen together
+/// in ONE UI-thread turn, so a hide cannot interleave with a half-applied show.
+/// The generation claimed at dispatch is what makes a late show harmless.
 #[tauri::command]
-pub fn show_quick_launch_panel(
+#[specta::specta]
+pub async fn show_quick_launch_panel(
     window: WebviewWindow,
     app_handle: AppHandle,
     args: QuickLaunchPanelShowArgs,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != BOTTOM_BAR_LABEL {
-        return Err("Unauthorized caller for command show_quick_launch_panel".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command show_quick_launch_panel",
+        ));
     }
-    let panel = app_handle
-        .get_webview_window(QUICK_LAUNCH_PANEL_LABEL)
-        .ok_or_else(|| "Quick launch panel window is unavailable".to_string())?;
-    let bottom_bar = app_handle
-        .get_webview_window(BOTTOM_BAR_LABEL)
-        .ok_or_else(|| "Bottom bar window is unavailable".to_string())?;
-    let allowed_shortcuts = args
+    // Claimed at dispatch (first poll), before any await.
+    let generation = state().lock().unwrap().claim_show(&args.nonce);
+    let canonical_rows = args
         .rows
         .iter()
-        .map(|row| canonicalize_pinned_taskbar_shortcut_path(&row.shortcut_path))
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    let bottom_position = bottom_bar
-        .outer_position()
-        .map_err(|error| format!("Failed to read bottom-bar position: {error}"))?;
-    let scale_factor = bottom_bar
-        .scale_factor()
-        .map_err(|error| format!("Failed to read bottom-bar scale factor: {error}"))?;
+        .map(|row| row.shortcut_path.clone())
+        .collect::<Vec<_>>();
+    let allowed_shortcuts =
+        crate::ipc::blocking::run_blocking("show_quick_launch_panel", move || {
+            canonical_rows
+                .iter()
+                .map(|path| canonicalize_pinned_taskbar_shortcut_path(path))
+                .collect::<Result<BTreeSet<_>, _>>()
+        })
+        .await;
+    let allowed_shortcuts = match allowed_shortcuts {
+        Ok(allowed) => allowed,
+        Err(error) => {
+            state().lock().unwrap().abandon_show(generation);
+            return Err(IpcError::from(error));
+        }
+    };
+    let main_app = app_handle.clone();
+    let shown =
+        crate::ipc::main_thread::run_on_main(&app_handle, "show_quick_launch_panel", move || {
+            show_quick_launch_panel_on_main(&main_app, args, allowed_shortcuts, generation)
+        })
+        .await;
+    if shown.is_err() {
+        // A timed-out or failed hop must not leave a claim that could still apply.
+        state().lock().unwrap().abandon_show(generation);
+    }
+    (shown).map_err(IpcError::from)
+}
+
+/// UI thread only. Holds no state lock across a window call.
+fn show_quick_launch_panel_on_main(
+    app_handle: &AppHandle,
+    args: QuickLaunchPanelShowArgs,
+    allowed_shortcuts: BTreeSet<PathBuf>,
+    generation: u64,
+) -> Result<(), String> {
+    if !state()
+        .lock()
+        .unwrap()
+        .apply_show(generation, &args.nonce, allowed_shortcuts)
+    {
+        // A hide (or a newer show) won the race: stay hidden.
+        return Ok(());
+    }
+    let fail = |message: String, panel: Option<&WebviewWindow>| {
+        if let Some(panel) = panel {
+            let _ = panel.hide();
+        }
+        let mut state = state().lock().unwrap();
+        if state.generation == generation {
+            state.take_hide();
+        }
+        Err(message)
+    };
+    let Some(panel) = app_handle.get_webview_window(QUICK_LAUNCH_PANEL_LABEL) else {
+        return fail("Quick launch panel window is unavailable".to_string(), None);
+    };
+    let Some(bottom_bar) = app_handle.get_webview_window(BOTTOM_BAR_LABEL) else {
+        return fail("Bottom bar window is unavailable".to_string(), None);
+    };
+    let bottom_position = match bottom_bar.outer_position() {
+        Ok(position) => position,
+        Err(error) => return fail(format!("Failed to read bottom-bar position: {error}"), None),
+    };
+    let scale_factor = match bottom_bar.scale_factor() {
+        Ok(scale) => scale,
+        Err(error) => {
+            return fail(
+                format!("Failed to read bottom-bar scale factor: {error}"),
+                None,
+            )
+        }
+    };
     let width = (QUICK_LAUNCH_PANEL_WIDTH_LOGICAL * scale_factor).round() as u32;
     let height = (QUICK_LAUNCH_PANEL_HEIGHT_LOGICAL * scale_factor).round() as u32;
-    let screen_width = bottom_bar
-        .current_monitor()
-        .ok()
-        .and_then(|monitor| monitor)
+    let monitor = bottom_bar.current_monitor().ok().flatten();
+    let screen_width = monitor
+        .as_ref()
         .map(|monitor| monitor.size().width)
         .unwrap_or(width);
+    let work_area_origin_x = monitor
+        .as_ref()
+        .map(|monitor| monitor.position().x)
+        .unwrap_or(0);
+    let work_area_origin_y = monitor
+        .as_ref()
+        .map(|monitor| monitor.position().y)
+        .unwrap_or(0);
     let anchor_left = (args.anchor_left * scale_factor).round() as i32;
     let anchor_width = (args.anchor_width * scale_factor).round() as i32;
     let max_x = screen_width.saturating_sub(width) as i32;
-    let work_area_origin_x = bottom_bar
-        .current_monitor()
-        .ok()
-        .and_then(|monitor| monitor)
-        .map(|monitor| monitor.position().x)
-        .unwrap_or(0);
-    let work_area_origin_y = bottom_bar
-        .current_monitor()
-        .ok()
-        .and_then(|monitor| monitor)
-        .map(|monitor| monitor.position().y)
-        .unwrap_or(0);
     let x = (work_area_origin_x + anchor_left)
         .clamp(work_area_origin_x, work_area_origin_x + max_x.max(0))
         .min(
@@ -170,25 +287,29 @@ pub fn show_quick_launch_panel(
                 .max(work_area_origin_x),
         );
     let y = (bottom_position.y - height as i32).max(work_area_origin_y);
-    panel
-        .set_size(PhysicalSize::new(width, height))
-        .map_err(|e| format!("Failed to size quick launch panel: {e}"))?;
-    panel
-        .set_position(PhysicalPosition::new(x, y))
-        .map_err(|e| format!("Failed to position quick launch panel: {e}"))?;
+    if let Err(error) = panel.set_size(PhysicalSize::new(width, height)) {
+        return fail(
+            format!("Failed to size quick launch panel: {error}"),
+            Some(&panel),
+        );
+    }
+    if let Err(error) = panel.set_position(PhysicalPosition::new(x, y)) {
+        return fail(
+            format!("Failed to position quick launch panel: {error}"),
+            Some(&panel),
+        );
+    }
     if let Err(error) = panel.show() {
-        quick_launch_panel_state_reset();
-        return Err(format!("Failed to show quick launch panel: {error}"));
+        return fail(
+            format!("Failed to show quick launch panel: {error}"),
+            Some(&panel),
+        );
     }
     if let Err(error) = panel.set_focus() {
-        let _ = panel.hide();
-        quick_launch_panel_state_reset();
-        return Err(format!("Failed to focus quick launch panel: {error}"));
-    }
-    {
-        let mut state = state().lock().unwrap();
-        state.nonce = Some(args.nonce.clone());
-        state.allowed_shortcuts = allowed_shortcuts;
+        return fail(
+            format!("Failed to focus quick launch panel: {error}"),
+            Some(&panel),
+        );
     }
     if let Err(error) = app_handle.emit_to(
         QUICK_LAUNCH_PANEL_LABEL,
@@ -198,166 +319,208 @@ pub fn show_quick_launch_panel(
             rows: args.rows,
         },
     ) {
-        let _ = panel.hide();
-        quick_launch_panel_state_reset();
-        return Err(format!(
-            "Failed to publish quick launch panel open event: {error}"
-        ));
+        return fail(
+            format!("Failed to publish quick launch panel open event: {error}"),
+            Some(&panel),
+        );
     }
     Ok(())
 }
 
+/// UI thread. Always advances the generation first, so a show that is still
+/// canonicalising cannot appear after this hide, and reports the live or pending
+/// nonce so the renderer can clear its open state either way.
 #[tauri::command]
-pub fn hide_quick_launch_panel(window: Window, app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_quick_launch_panel(window: Window, app_handle: AppHandle) -> Result<(), IpcError> {
     if window.label() != BOTTOM_BAR_LABEL && window.label() != QUICK_LAUNCH_PANEL_LABEL {
-        return Err("Unauthorized caller for command hide_quick_launch_panel".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command hide_quick_launch_panel",
+        ));
     }
+    (hide_and_publish(&app_handle, |state| Some(state.take_hide()))).map_err(IpcError::from)
+}
+
+/// Shared UI-thread hide: `decide` mutates the session state and returns
+/// `Some(nonce)` when the panel must actually close.
+fn hide_and_publish(
+    app_handle: &AppHandle,
+    decide: impl FnOnce(&mut QuickLaunchPanelRuntimeState) -> Option<Option<String>>,
+) -> Result<(), String> {
+    let Some(nonce) = decide(&mut state().lock().unwrap()) else {
+        return Ok(());
+    };
     let panel = app_handle
         .get_webview_window(QUICK_LAUNCH_PANEL_LABEL)
         .ok_or_else(|| "Quick launch panel window is unavailable".to_string())?;
-    panel
+    let hidden = panel
         .hide()
-        .map_err(|error| format!("Failed to hide quick launch panel: {error}"))?;
-    let nonce = current_quick_launch_panel_nonce();
-    quick_launch_panel_state_reset();
-    app_handle
-        .emit_to(
-            BOTTOM_BAR_LABEL,
-            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
-            serde_json::json!({"nonce": nonce }),
-        )
-        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))?;
-    app_handle
-        .emit_to(
-            QUICK_LAUNCH_PANEL_LABEL,
-            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
-            serde_json::json!({"nonce": nonce }),
-        )
-        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))
+        .map_err(|error| format!("Failed to hide quick launch panel: {error}"));
+    // The nonce is published even when hiding failed, so the renderer never keeps
+    // a phantom open panel.
+    emit_closed(app_handle, &nonce)?;
+    hidden
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn hide_quick_launch_panel_on_focus_loss(
     window: Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != QUICK_LAUNCH_PANEL_LABEL {
-        return Err(
-            "Unauthorized caller for command hide_quick_launch_panel_on_focus_loss".to_string(),
-        );
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command hide_quick_launch_panel_on_focus_loss",
+        ));
     }
-    if quick_launch_panel_focus_loss_held() {
-        return Ok(());
-    }
-    hide_quick_launch_panel(window, app_handle)
+    // Only a live session loses focus; a stale focus-loss event from an earlier
+    // session must not cancel a show that is still being prepared.
+    (hide_and_publish(&app_handle, |state| {
+        state.nonce.is_some().then(|| state.take_hide())
+    }))
+    .map_err(IpcError::from)
+}
+
+/// Hides the panel after an action, on the UI thread, only if `nonce` is still
+/// the live session. A late completion (slow UAC prompt) never closes a newer one.
+async fn hide_after_action(app_handle: &AppHandle, nonce: String) -> Result<(), IpcError> {
+    let main_app = app_handle.clone();
+    crate::ipc::main_thread::run_on_main(app_handle, "quick_launch_panel_complete", move || {
+        hide_and_publish(&main_app, |state| {
+            state.finish_if_nonce(&nonce).then(|| Some(nonce.clone()))
+        })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn select_quick_launch_panel(
+#[specta::specta]
+pub async fn select_quick_launch_panel(
     window: WebviewWindow,
     app_handle: AppHandle,
     args: QuickLaunchPanelSelectArgs,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != QUICK_LAUNCH_PANEL_LABEL {
-        return Err("Unauthorized caller for command select_quick_launch_panel".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command select_quick_launch_panel",
+        ));
     }
-    let shortcut_path =
-        validate_quick_launch_panel_shortcut(args.nonce.as_str(), args.shortcut_path.as_str())?;
-    crate::launchers::launch_pinned_taskbar_app_internal(
-        shortcut_path.to_string_lossy().into_owned(),
-    )?;
-    let panel = app_handle
-        .get_webview_window(QUICK_LAUNCH_PANEL_LABEL)
-        .ok_or_else(|| "Quick launch panel window is unavailable".to_string())?;
-    panel
-        .hide()
-        .map_err(|error| format!("Failed to hide quick launch panel after selection: {error}"))?;
-    quick_launch_panel_state_reset();
-    app_handle
-        .emit_to(
-            BOTTOM_BAR_LABEL,
-            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
-            serde_json::json!({"nonce": args.nonce}),
+    let nonce = args.nonce.clone();
+    crate::ipc::blocking::run_blocking("select_quick_launch_panel", move || {
+        let shortcut_path =
+            validate_quick_launch_panel_shortcut(args.nonce.as_str(), args.shortcut_path.as_str())?;
+        crate::launchers::launch_pinned_taskbar_app_internal(
+            shortcut_path.to_string_lossy().into_owned(),
         )
-        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))?;
-    app_handle
-        .emit_to(
-            QUICK_LAUNCH_PANEL_LABEL,
-            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
-            serde_json::json!({"nonce": args.nonce}),
-        )
-        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))?;
-    Ok(())
+    })
+    .await?;
+    hide_after_action(&app_handle, nonce).await
 }
 
 #[tauri::command]
-pub fn run_quick_launch_panel_as_admin(
+#[specta::specta]
+pub async fn run_quick_launch_panel_as_admin(
     window: WebviewWindow,
     app_handle: AppHandle,
     args: QuickLaunchPanelRunAsAdminArgs,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if window.label() != QUICK_LAUNCH_PANEL_LABEL {
-        return Err("Unauthorized caller for command run_quick_launch_panel_as_admin".to_string());
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for command run_quick_launch_panel_as_admin",
+        ));
     }
-    let shortcut_path =
-        validate_quick_launch_panel_shortcut(args.nonce.as_str(), args.shortcut_path.as_str())?;
-    let result = crate::launchers::run_pinned_taskbar_app_as_admin(
-        shortcut_path.to_string_lossy().into_owned(),
-    );
-    end_quick_launch_panel_focus_hold();
-    result?;
-    let panel = app_handle
-        .get_webview_window(QUICK_LAUNCH_PANEL_LABEL)
-        .ok_or_else(|| "Quick launch panel window is unavailable".to_string())?;
-    panel.hide().map_err(|error| {
-        format!("Failed to hide quick launch panel after admin launch: {error}")
-    })?;
-    quick_launch_panel_state_reset();
-    app_handle
-        .emit_to(
-            BOTTOM_BAR_LABEL,
-            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
-            serde_json::json!({"nonce": args.nonce}),
-        )
-        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))?;
-    app_handle
-        .emit_to(
-            QUICK_LAUNCH_PANEL_LABEL,
-            QUICK_LAUNCH_PANEL_CLOSED_EVENT,
-            serde_json::json!({"nonce": args.nonce}),
-        )
-        .map_err(|error| format!("Failed to publish quick launch panel closed event: {error}"))?;
-    Ok(())
+    let nonce = args.nonce.clone();
+    crate::ipc::blocking::run_blocking("run_quick_launch_panel_as_admin", move || {
+        let shortcut_path =
+            validate_quick_launch_panel_shortcut(args.nonce.as_str(), args.shortcut_path.as_str())?;
+        let result = crate::launchers::run_pinned_taskbar_app_as_admin(
+            shortcut_path.to_string_lossy().into_owned(),
+        );
+        result
+    })
+    .await?;
+    hide_after_action(&app_handle, nonce).await
 }
 
-#[tauri::command]
-pub fn show_quick_launch_panel_context_menu(
-    window: WebviewWindow,
-    app_handle: AppHandle,
-    args: QuickLaunchPanelContextMenuArgs,
-) -> Result<(), String> {
-    if window.label() != QUICK_LAUNCH_PANEL_LABEL {
-        return Err(
-            "Unauthorized caller for command show_quick_launch_panel_context_menu".to_string(),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn allowed(paths: &[&str]) -> BTreeSet<PathBuf> {
+        paths.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn hide_before_show_cancels_the_pending_show_and_reports_its_nonce() {
+        let mut state = QuickLaunchPanelRuntimeState::default();
+        let generation = state.claim_show("A");
+        // The renderer hides while the show is still canonicalising.
+        assert_eq!(state.take_hide().as_deref(), Some("A"));
+        assert!(
+            !state.apply_show(generation, "A", allowed(&["a.lnk"])),
+            "a superseded show must not appear"
         );
+        assert!(state.nonce.is_none() && state.allowed_shortcuts.is_empty());
     }
-    let shortcut_path =
-        validate_quick_launch_panel_shortcut(args.nonce.as_str(), args.shortcut_path.as_str())?;
-    begin_quick_launch_panel_focus_hold();
-    struct FocusHoldGuard;
-    impl Drop for FocusHoldGuard {
-        fn drop(&mut self) {
-            end_quick_launch_panel_focus_hold();
-        }
+
+    #[test]
+    fn hide_with_nothing_open_still_advances_the_generation() {
+        let mut state = QuickLaunchPanelRuntimeState::default();
+        assert_eq!(state.take_hide(), None);
+        let before = state.generation;
+        let generation = state.claim_show("A");
+        assert!(generation > before);
+        let _ = state.take_hide();
+        assert!(!state.apply_show(generation, "A", allowed(&[])));
     }
-    let _focus_hold_guard = FocusHoldGuard;
-    taskbar_menu::show_quick_launch_panel_context_menu(
-        app_handle,
-        taskbar_menu::ShowQuickLaunchPanelContextMenuRequest {
-            nonce: args.nonce,
-            shortcut_path: shortcut_path.to_string_lossy().into_owned(),
-            x: args.x,
-            y: args.y,
-        },
-    )
+
+    #[test]
+    fn show_then_show_only_the_latest_applies() {
+        let mut state = QuickLaunchPanelRuntimeState::default();
+        let first = state.claim_show("A");
+        let second = state.claim_show("B");
+        assert!(!state.apply_show(first, "A", allowed(&["a.lnk"])));
+        assert!(state.apply_show(second, "B", allowed(&["b.lnk"])));
+        assert_eq!(state.nonce.as_deref(), Some("B"));
+        assert!(state.allowed_shortcuts.contains(&PathBuf::from("b.lnk")));
+        assert!(!state.allowed_shortcuts.contains(&PathBuf::from("a.lnk")));
+    }
+
+    #[test]
+    fn late_completion_of_an_old_session_does_not_hide_the_new_one() {
+        let mut state = QuickLaunchPanelRuntimeState::default();
+        let first = state.claim_show("A");
+        assert!(state.apply_show(first, "A", allowed(&["a.lnk"])));
+        // Admin launch for session A is still waiting on UAC; A is hidden and B opens.
+        assert_eq!(state.take_hide().as_deref(), Some("A"));
+        let second = state.claim_show("B");
+        assert!(state.apply_show(second, "B", allowed(&["b.lnk"])));
+        assert!(!state.finish_if_nonce("A"), "stale completion is a no-op");
+        assert_eq!(state.nonce.as_deref(), Some("B"));
+        assert!(state.finish_if_nonce("B"));
+        assert!(state.nonce.is_none());
+    }
+
+    #[test]
+    fn completion_closes_its_own_session_and_blocks_a_late_show() {
+        let mut state = QuickLaunchPanelRuntimeState::default();
+        let generation = state.claim_show("A");
+        assert!(state.apply_show(generation, "A", allowed(&["a.lnk"])));
+        let late = state.claim_show("B");
+        assert!(state.finish_if_nonce("A"));
+        assert!(!state.apply_show(late, "B", allowed(&[])));
+    }
+
+    #[test]
+    fn abandoned_show_releases_only_its_own_claim() {
+        let mut state = QuickLaunchPanelRuntimeState::default();
+        let first = state.claim_show("A");
+        let second = state.claim_show("B");
+        state.abandon_show(first);
+        assert_eq!(state.pending_nonce.as_deref(), Some("B"));
+        state.abandon_show(second);
+        assert!(state.pending_nonce.is_none());
+        // An abandoned (timed-out) show can no longer apply.
+        assert!(!state.apply_show(second, "B", allowed(&[])));
+    }
 }

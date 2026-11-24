@@ -2,7 +2,7 @@
 
 > **Superseded historical draft.** Do not implement the IPC routes, retry/cancel protocol, renderer handshake, or recovery flow described below. The current contract is [`master_spec.md#settings-only-graceful-exit`](../master_spec.md#settings-only-graceful-exit); this file is retained only for historical context.
 
-Status: architecture handoff, 2026-11-16, with the Settings/theme Control Plane authority route implemented, authority protocol checks 6/6, latest three-document browser oracles 10/10, scoped production-owned-process fixture evidence green, and final six-stage `npm run validate` complete. Frontend, native, speech, test-harness, and mechanical-import reviews are clean. This contract does not claim installed-shell or live desktop certification; Windows/AppBar/microphone/WASAPI/hardware smoke remains consent-gated and unrun. The verification owner is `tests/graceful-exit-verification.md`.
+Status: architecture handoff, 2026-11-16, with the Settings/theme Control Plane authority route implemented, authority protocol checks 6/6, latest three-document browser oracles 10/10, scoped production-owned-process fixture evidence green, and final six-stage `npm run validate` complete. Frontend, native, speech, test-harness, and mechanical-import reviews are clean. This contract does not claim installed-shell or live desktop certification; Windows/AppBar/microphone/WASAPI/hardware smoke remains consent-gated and unrun. The verification owner is `docs/evidence/graceful-exit-verification.md`.
 
 ## Decisions and non-negotiable invariants
 

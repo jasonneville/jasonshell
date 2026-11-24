@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import { IPC_EVENTS } from '../ipc/events.js';
 
@@ -7,7 +7,6 @@ export interface ShowCalendarPanelRequest {
   anchorWidth: number;
 }
 
-export const CALENDAR_PANEL_OPEN_EVENT = IPC_EVENTS.calendarPanelOpen;
 export const CALENDAR_PANEL_CLOSED_EVENT = IPC_EVENTS.calendarPanelClosed;
 
 export const CALENDAR_PANEL_COMMANDS = {

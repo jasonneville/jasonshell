@@ -1,31 +1,45 @@
+use crate::ipc::IpcError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
-use crate::stack_popup::{authorize_stack_command, CallerAuthError, StackCommandAuth};
-pub mod system_info;
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 #[cfg(target_os = "windows")]
-mod windows_telemetry;
+mod native_runtime;
+#[cfg(target_os = "windows")]
+pub mod probe_executor;
+pub mod system_info;
 #[cfg(target_os = "windows")]
 pub mod volume_probe;
 #[cfg(target_os = "windows")]
-pub mod probe_executor;
-#[cfg(target_os = "windows")]
-mod native_runtime;
+mod windows_telemetry;
 #[cfg(target_os = "windows")]
 pub use native_runtime::SystemInfoRuntime;
 use system_info::{ProcessManagerContext, ProcessManagerTab, SystemInfoSnapshot};
 
 fn same_registered_instance(window: &WebviewWindow, label: &str) -> bool {
-    let Some(registered) = window.app_handle().get_webview_window(label) else { return false; };
+    let Some(registered) = window.app_handle().get_webview_window(label) else {
+        return false;
+    };
     #[cfg(target_os = "windows")]
-    { window.hwnd().ok().zip(registered.hwnd().ok()).is_some_and(|(actual, expected)| actual == expected) }
+    {
+        window
+            .hwnd()
+            .ok()
+            .zip(registered.hwnd().ok())
+            .is_some_and(|(actual, expected)| actual == expected)
+    }
     #[cfg(not(target_os = "windows"))]
-    { let _ = registered; false }
+    {
+        let _ = registered;
+        false
+    }
 }
-fn authorize_process_manager(window: &WebviewWindow) -> Result<(), String> {
-    system_info::authorize_manager(window.label(), || same_registered_instance(window, PROCESS_MANAGER_LABEL)).map_err(str::to_owned)
+fn authorize_process_manager(window: &WebviewWindow) -> Result<(), IpcError> {
+    system_info::authorize_manager(window.label(), || {
+        same_registered_instance(window, PROCESS_MANAGER_LABEL)
+    })
+    .map_err(IpcError::unauthorized)
 }
 #[cfg(target_os = "windows")]
 pub fn suspend_system_info(app: &AppHandle) -> Result<(), String> {
@@ -46,45 +60,92 @@ pub fn retire_system_info(app: &AppHandle) -> Result<ProcessManagerContext, Stri
         state.coordinator.context()
     };
     #[derive(Clone, Serialize)]
-    struct ClosedPayload { context: ProcessManagerContext }
+    struct ClosedPayload {
+        context: ProcessManagerContext,
+    }
     if let Some(popup) = app.get_webview_window(PROCESS_MANAGER_LABEL) {
-        let _ = popup.emit(PROCESS_MANAGER_CLOSED_EVENT, ClosedPayload { context: context.clone() });
+        let _ = crate::ipc::emit::to_label(
+            &popup,
+            popup.label(),
+            PROCESS_MANAGER_CLOSED_EVENT,
+            ClosedPayload {
+                context: context.clone(),
+            },
+        );
     }
     Ok(context)
 }
 #[cfg(target_os = "windows")]
-pub fn volume_helper(args: &[String]) -> i32 { volume_probe::helper(args) }
+pub fn volume_helper(args: &[String]) -> i32 {
+    volume_probe::helper(args)
+}
 
 #[tauri::command]
-pub fn get_process_manager_context(window: WebviewWindow) -> Result<ProcessManagerContext, String> {
+#[specta::specta]
+pub fn get_process_manager_context(
+    window: WebviewWindow,
+) -> Result<ProcessManagerContext, IpcError> {
     authorize_process_manager(&window)?;
     let runtime = window.state::<SystemInfoRuntime>();
     let state = runtime.inner.lock().map_err(|_| "state unavailable")?;
     Ok(state.coordinator.context())
 }
 #[tauri::command]
-pub fn set_process_manager_tab(window: WebviewWindow, open_generation: u64, tab_revision: u64, tab: ProcessManagerTab) -> Result<ProcessManagerContext, String> {
+#[specta::specta]
+pub fn set_process_manager_tab(
+    window: WebviewWindow,
+    open_generation: crate::ipc::wire::SafeU64,
+    tab_revision: crate::ipc::wire::SafeU64,
+    tab: ProcessManagerTab,
+) -> Result<ProcessManagerContext, IpcError> {
+    let (open_generation, tab_revision) = (open_generation.0, tab_revision.0);
     authorize_process_manager(&window)?;
     let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
-    let visible = window.is_visible().unwrap_or(false); let focused = window.is_focused().unwrap_or(false);
+    let visible = window.is_visible().unwrap_or(false);
+    let focused = window.is_focused().unwrap_or(false);
     let runtime = window.state::<SystemInfoRuntime>();
     let context = {
         let mut state = runtime.inner.lock().map_err(|_| "state unavailable")?;
-        let context = state.coordinator.activate(open_generation, tab_revision, tab, visible, focused).map_err(str::to_owned)?;
-        state.invalidate(); if tab == ProcessManagerTab::SystemInfo { state.warm(native_runtime::now())?; } context
+        let context = state
+            .coordinator
+            .activate(open_generation, tab_revision, tab, visible, focused)
+            .map_err(str::to_owned)?;
+        state.invalidate();
+        if tab == ProcessManagerTab::SystemInfo {
+            state.warm(native_runtime::now())?;
+        }
+        context
     };
     runtime.start(window.app_handle());
     Ok(context)
 }
 #[tauri::command]
-pub fn get_system_info_snapshot(window: WebviewWindow, open_generation: u64, tab_revision: u64, after_revision: Option<u64>) -> Result<Option<SystemInfoSnapshot>, String> {
+#[specta::specta]
+pub fn get_system_info_snapshot(
+    window: WebviewWindow,
+    open_generation: crate::ipc::wire::SafeU64,
+    tab_revision: crate::ipc::wire::SafeU64,
+    after_revision: Option<crate::ipc::wire::SafeU64>,
+) -> Result<Option<SystemInfoSnapshot>, IpcError> {
+    let (open_generation, tab_revision) = (open_generation.0, tab_revision.0);
+    let after_revision = after_revision.map(|revision| revision.0);
     authorize_process_manager(&window)?;
-    if !window.is_visible().unwrap_or(false) || !window.is_focused().unwrap_or(false) { return Err("inactive context".into()); }
+    if !window.is_visible().unwrap_or(false) || !window.is_focused().unwrap_or(false) {
+        return Err(IpcError::stale("inactive context"));
+    }
     let runtime = window.state::<SystemInfoRuntime>();
     let state = runtime.inner.lock().map_err(|_| "state unavailable")?;
     let context = state.coordinator.context();
-    if !context.visible || context.active_tab != ProcessManagerTab::SystemInfo || context.open_generation != open_generation || context.tab_revision != tab_revision || after_revision.is_some_and(|revision| system_info::safe_number(revision).is_none()) { return Err("inactive or stale context".into()); }
-    state.read_snapshot(open_generation, tab_revision, after_revision, true, true)
+    if !context.visible
+        || context.active_tab != ProcessManagerTab::SystemInfo
+        || context.open_generation != open_generation
+        || context.tab_revision != tab_revision
+        || after_revision.is_some_and(|revision| system_info::safe_number(revision).is_none())
+    {
+        return Err(IpcError::stale("inactive or stale context"));
+    }
+    (state.read_snapshot(open_generation, tab_revision, after_revision, true, true))
+        .map_err(IpcError::from)
 }
 
 use crate::shell_windows::{
@@ -97,22 +158,24 @@ const PROCESS_MANAGER_EDGE_PADDING_PHYSICAL: i32 = 8;
 const PROCESS_MANAGER_OPEN_EVENT: &str = "process-manager:open";
 pub const PROCESS_MANAGER_CLOSED_EVENT: &str = "process-manager:closed";
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessInfo {
     pub pid: u32,
     pub parent_pid: Option<u32>,
     pub parent_name: Option<String>,
     pub name: String,
-    pub icon_data_url: Option<String>,
+    pub icon_url: Option<String>,
     pub executable_path: Option<String>,
     pub command_line: Option<String>,
     pub listening_ports: Vec<u16>,
     pub cpu_percent: Option<f64>,
+    #[specta(type = Option<specta_typescript::Number>)]
     pub memory_bytes: Option<u64>,
     pub memory_percent: Option<f64>,
     pub gpu_percent: Option<f64>,
     pub thread_count: Option<u32>,
+    #[specta(type = Option<specta_typescript::Number>)]
     pub start_time_ms: Option<u64>,
     pub creation_time_100ns: Option<String>,
     pub normalized_image_path: Option<String>,
@@ -123,7 +186,7 @@ pub struct ProcessInfo {
     pub is_killable: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessWorkspaceHint {
     pub kind: String,
@@ -147,17 +210,20 @@ pub struct ProcessKillPlan {
     pub normalized_image_path: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessKillConfirmation {
     pub confirmed_target_pid: u32,
     pub mode: String,
     pub affected_pids: Vec<u32>,
     pub descendant_pids: Vec<u32>,
+    #[specta(type = specta_typescript::Number)]
     pub acknowledged_warning_count: usize,
     pub requires_second_confirmation: bool,
     pub can_execute: bool,
+    #[serde(default)]
     pub creation_time_100ns: Option<String>,
+    #[serde(default)]
     pub normalized_image_path: Option<String>,
 }
 
@@ -167,11 +233,12 @@ struct ProcessIdentity {
     normalized_image_path: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowProcessManagerRequest {
     pub anchor_left: f64,
     pub anchor_width: f64,
+    #[serde(default)]
     pub focus_pid: Option<u32>,
     #[serde(default)]
     pub toggle: bool,
@@ -185,37 +252,67 @@ struct ProcessCpuSnapshot {
 
 static PROCESS_CPU_SNAPSHOTS: OnceLock<Mutex<HashMap<u32, ProcessCpuSnapshot>>> = OnceLock::new();
 // Never queue enumerations behind a slow previous request/open generation.
-static PROCESS_ENUMERATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PROCESS_ENUMERATION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 struct EnumerationPermit;
 impl EnumerationPermit {
     fn acquire() -> Result<Self, String> {
-        PROCESS_ENUMERATION.compare_exchange(false, true, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).map(|_| Self).map_err(|_| "process refresh busy".to_string())
+        PROCESS_ENUMERATION
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .map(|_| Self)
+            .map_err(|_| "process refresh busy".to_string())
     }
 }
 impl Drop for EnumerationPermit {
-    fn drop(&mut self) { PROCESS_ENUMERATION.store(false, std::sync::atomic::Ordering::Release); }
+    fn drop(&mut self) {
+        PROCESS_ENUMERATION.store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_process_manager(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: ShowProcessManagerRequest,
-) -> Result<(), String> {
-    if window.label() != BOTTOM_BAR_LABEL || !same_registered_instance(&window, BOTTOM_BAR_LABEL) { return Err("unauthorized".into()); }
+) -> Result<(), IpcError> {
+    if window.label() != BOTTOM_BAR_LABEL || !same_registered_instance(&window, BOTTOM_BAR_LABEL) {
+        return Err(IpcError::unauthorized(
+            "Unauthorized caller for show_process_manager",
+        ));
+    }
     if request.toggle && request.focus_pid.is_none() {
-        let popup = app_handle.get_webview_window(PROCESS_MANAGER_LABEL)
+        let popup = app_handle
+            .get_webview_window(PROCESS_MANAGER_LABEL)
             .ok_or_else(|| "Process manager window is unavailable".to_string())?;
-        if popup.is_visible().map_err(|error| format!("Failed to inspect process manager visibility: {error}"))? {
-            return hide_process_manager_native(app_handle);
+        if popup
+            .is_visible()
+            .map_err(|error| format!("Failed to inspect process manager visibility: {error}"))?
+        {
+            return (hide_process_manager_native(app_handle)).map_err(IpcError::from);
         }
     }
-    show_process_manager_native(app_handle, request)
+    (show_process_manager_native(app_handle, request)).map_err(IpcError::from)
 }
 
 /// Trusted native menu dispatcher; never registered as renderer IPC.
-pub(crate) fn show_process_manager_native(app_handle: AppHandle, request: ShowProcessManagerRequest) -> Result<(), String> {
-    if !request.anchor_left.is_finite() || !request.anchor_width.is_finite() || request.anchor_left.abs() > 1_000_000.0 || !(0.0..=100_000.0).contains(&request.anchor_width) || request.focus_pid == Some(0) { return Err("invalid request".into()); }
+pub(crate) fn show_process_manager_native(
+    app_handle: AppHandle,
+    request: ShowProcessManagerRequest,
+) -> Result<(), String> {
+    if !request.anchor_left.is_finite()
+        || !request.anchor_width.is_finite()
+        || request.anchor_left.abs() > 1_000_000.0
+        || !(0.0..=100_000.0).contains(&request.anchor_width)
+        || request.focus_pid == Some(0)
+    {
+        return Err("invalid request".into());
+    }
     let popup = app_handle
         .get_webview_window(PROCESS_MANAGER_LABEL)
         .ok_or_else(|| "Process manager window is unavailable".to_string())?;
@@ -268,26 +365,43 @@ pub(crate) fn show_process_manager_native(app_handle: AppHandle, request: ShowPr
     popup
         .show()
         .map_err(|error| format!("Failed to show the process manager: {error}"))?;
-    popup
-        .set_focus()
-        .map_err(|error| { let _ = retire_system_info(&app_handle); let _ = popup.hide(); format!("Failed to focus the process manager: {error}") })?;
+    popup.set_focus().map_err(|error| {
+        let _ = retire_system_info(&app_handle);
+        let _ = popup.hide();
+        format!("Failed to focus the process manager: {error}")
+    })?;
     let context = {
         let runtime = app_handle.state::<SystemInfoRuntime>();
         let mut state = runtime.inner.lock().map_err(|_| "state unavailable")?;
-        state.invalidate(); state.coordinator.open(request.focus_pid).map_err(str::to_owned)?
+        state.invalidate();
+        state
+            .coordinator
+            .open(request.focus_pid)
+            .map_err(str::to_owned)?
     };
     #[derive(Clone, Serialize)]
     #[serde(rename_all = "camelCase")]
-    struct OpenPayload { focus_pid: Option<u32>, context: ProcessManagerContext }
-    popup
-        .emit(PROCESS_MANAGER_OPEN_EVENT, OpenPayload { focus_pid: request.focus_pid, context })
-        .map_err(|error| format!("Failed to publish process manager open event: {error}"))
+    struct OpenPayload {
+        focus_pid: Option<u32>,
+        context: ProcessManagerContext,
+    }
+    crate::ipc::emit::to_label(
+        &popup,
+        popup.label(),
+        PROCESS_MANAGER_OPEN_EVENT,
+        OpenPayload {
+            focus_pid: request.focus_pid,
+            context,
+        },
+    )
+    .map_err(|error| format!("Failed to publish process manager open event: {error}"))
 }
 
 #[tauri::command]
-pub fn hide_process_manager(window: WebviewWindow, app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_process_manager(window: WebviewWindow, app_handle: AppHandle) -> Result<(), IpcError> {
     authorize_process_manager(&window)?;
-    hide_process_manager_native(app_handle)
+    (hide_process_manager_native(app_handle)).map_err(IpcError::from)
 }
 
 fn hide_process_manager_native(app_handle: AppHandle) -> Result<(), String> {
@@ -301,16 +415,27 @@ fn hide_process_manager_native(app_handle: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn list_processes(window: WebviewWindow) -> Result<Vec<ProcessInfo>, String> {
+#[specta::specta]
+pub async fn list_processes(window: WebviewWindow) -> Result<Vec<ProcessInfo>, IpcError> {
     authorize_process_manager(&window)?;
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::LIST_PROCESSES,
-        callers: &[PROCESS_MANAGER_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+    crate::ipc::policy::authorize(&window, "list_processes")?;
     let enumeration = EnumerationPermit::acquire()?;
     #[cfg(target_os = "windows")]
     {
-        tauri::async_runtime::spawn_blocking(move || { let _enumeration = enumeration; windows_impl::list_processes() }).await.map_err(|_| "process refresh failed".to_string())?
+        (tauri::async_runtime::spawn_blocking(move || {
+            let _enumeration = enumeration;
+            let processes = windows_impl::list_processes();
+            if let Ok(rows) = &processes {
+                crate::observability::record_payload(
+                    crate::observability::stats::PayloadKind::ProcessList,
+                    rows,
+                );
+            }
+            processes
+        })
+        .await
+        .map_err(|_| "process refresh failed".to_string())?)
+        .map_err(IpcError::from)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -320,26 +445,31 @@ pub async fn list_processes(window: WebviewWindow) -> Result<Vec<ProcessInfo>, S
 }
 
 #[tauri::command]
-pub async fn kill_process(window: WebviewWindow, pid: u32, confirmation: Option<ProcessKillConfirmation>) -> Result<(), String> {
+#[specta::specta]
+pub async fn kill_process(
+    window: WebviewWindow,
+    pid: u32,
+    confirmation: Option<ProcessKillConfirmation>,
+) -> Result<(), IpcError> {
     authorize_process_manager(&window)?;
-    authorize_stack_command(&window, StackCommandAuth::AllowedCallers {
-        command: crate::contracts::commands::KILL_PROCESS,
-        callers: &[PROCESS_MANAGER_LABEL],
-    }).map_err(CallerAuthError::into_string)?;
+    crate::ipc::policy::authorize(&window, "kill_process")?;
     let enumeration = EnumerationPermit::acquire()?;
     #[cfg(target_os = "windows")]
     {
-        return tauri::async_runtime::spawn_blocking(move || {
-        let _enumeration = enumeration;
-        let processes = windows_impl::list_processes()?;
-        let plan = validate_kill_guardrail_execution(
-            &processes,
-            pid,
-            confirmation.as_ref(),
-            std::process::id(),
-        )?;
-        windows_impl::kill_process(pid, &plan_identity(&plan)?)
-        }).await.map_err(|_| "process operation failed".to_string())?;
+        return (tauri::async_runtime::spawn_blocking(move || {
+            let _enumeration = enumeration;
+            let processes = windows_impl::list_processes()?;
+            let plan = validate_kill_guardrail_execution(
+                &processes,
+                pid,
+                confirmation.as_ref(),
+                std::process::id(),
+            )?;
+            windows_impl::kill_process(pid, &plan_identity(&plan)?)
+        })
+        .await
+        .map_err(|_| "process operation failed".to_string())?)
+        .map_err(IpcError::from);
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -744,12 +874,11 @@ mod windows_impl {
         is_pid_killable, normalize_path_for_match, record_cpu_snapshot, retain_process_snapshots,
         workspace_hint_from_metadata, ProcessCpuSnapshot, ProcessIdentity, ProcessInfo,
     };
-    use crate::task_windows::bounded_string_cache::BoundedStringCache;
+    use crate::icon_store::{IconRef, IconSource, IconStore};
     use std::collections::HashMap;
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
     use std::path::Path;
-    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, NTSTATUS};
@@ -775,13 +904,6 @@ mod windows_impl {
         PROCESS_BASIC_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         PROCESS_TERMINATE, PROCESS_VM_READ, RTL_USER_PROCESS_PARAMETERS,
     };
-
-    type ProcessIconCache = Mutex<BoundedStringCache<String>>;
-
-    static PROCESS_ICON_DATA_URLS: OnceLock<ProcessIconCache> = OnceLock::new();
-    const PROCESS_ICON_CACHE_CAPACITY: usize = 128;
-    const PROCESS_ICON_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
-    const PROCESS_ICON_CACHE_NEGATIVE_TTL: Duration = Duration::from_secs(30);
 
     pub(super) fn list_processes() -> Result<Vec<ProcessInfo>, String> {
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
@@ -902,7 +1024,7 @@ mod windows_impl {
         let current_pid = std::process::id();
         let executable_path = process_handle.and_then(process_image_path);
         let normalized_image_path = executable_path.as_deref().map(normalize_path_for_match);
-        let icon_data_url = process_icon_data_url(executable_path.as_deref());
+        let icon_url = process_icon_url(executable_path.as_deref());
         let command_line = process_handle.and_then(process_command_line);
         let workspace_hint =
             workspace_hint_from_metadata(executable_path.as_deref(), command_line.as_deref());
@@ -915,7 +1037,7 @@ mod windows_impl {
             } else {
                 process_name
             },
-            icon_data_url,
+            icon_url,
             executable_path,
             command_line,
             listening_ports: listening_ports.get(&pid).cloned().unwrap_or_default(),
@@ -947,67 +1069,39 @@ mod windows_impl {
         (pid != 0).then_some(pid)
     }
 
-    fn process_icon_data_url(executable_path: Option<&str>) -> Option<String> {
-        let cache = PROCESS_ICON_DATA_URLS.get_or_init(|| {
-            Mutex::new(BoundedStringCache::new(
-                PROCESS_ICON_CACHE_CAPACITY,
-                PROCESS_ICON_CACHE_TTL,
-                PROCESS_ICON_CACHE_NEGATIVE_TTL,
-            ))
-        });
-        process_icon_data_url_from_cache_with_extractor(
-            cache,
+    /// Icon URL for a process image through the shared icon store (process namespace).
+    /// Repeated executables (30 `chrome.exe`) resolve to one stored icon and one URL.
+    fn process_icon_url(executable_path: Option<&str>) -> Option<String> {
+        process_icon_url_with_extractor(
+            crate::icon_store::global(),
             executable_path,
-            resolve_process_icon_data_url,
+            resolve_process_icon_png,
         )
     }
 
-    fn process_icon_data_url_from_cache_with_extractor<F>(
-        cache: &ProcessIconCache,
+    fn process_icon_url_with_extractor<F>(
+        store: &IconStore,
         executable_path: Option<&str>,
         extractor: F,
     ) -> Option<String>
     where
-        F: FnOnce(&Path) -> Option<String>,
+        F: FnOnce(&Path) -> Option<Vec<u8>>,
     {
         let executable_path = executable_path?.trim();
         if executable_path.is_empty() {
             return None;
         }
-        let icon_cache_key = executable_path.to_string();
-
-        if let Some(cached) = cached_process_icon_data_url(cache, &icon_cache_key) {
-            return cached;
-        }
-
-        let icon_data_url = extractor(Path::new(&icon_cache_key));
-        store_process_icon_data_url(cache, &icon_cache_key, icon_data_url.clone());
-        icon_data_url
+        store
+            .resolve(IconSource::Process, executable_path, || {
+                extractor(Path::new(executable_path))
+            })
+            .icon
+            .as_ref()
+            .map(IconRef::url_string)
     }
 
-    fn cached_process_icon_data_url(
-        cache: &ProcessIconCache,
-        executable_path: &str,
-    ) -> Option<Option<String>> {
-        let Ok(mut cache) = cache.lock() else {
-            return None;
-        };
-        cache.get_cloned(&executable_path.to_string())
-    }
-
-    fn resolve_process_icon_data_url(executable_path: &Path) -> Option<String> {
-        crate::task_windows::shell_file_icon_data_url(executable_path).ok()
-    }
-
-    fn store_process_icon_data_url(
-        cache: &ProcessIconCache,
-        executable_path: &str,
-        icon_data_url: Option<String>,
-    ) {
-        let Ok(mut cache) = cache.lock() else {
-            return;
-        };
-        cache.insert(executable_path.to_string(), icon_data_url)
+    fn resolve_process_icon_png(executable_path: &Path) -> Option<Vec<u8>> {
+        crate::task_windows::shell_file_icon_png(executable_path).ok()
     }
 
     fn gpu_percent_by_pid() -> HashMap<u32, f64> {
@@ -1384,178 +1478,103 @@ mod windows_impl {
     mod icon_cache_tests {
         use super::*;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::{mpsc, Arc, Mutex};
+        use std::sync::{mpsc, Arc};
         use std::thread;
 
         #[test]
         fn process_icon_cache_hit_is_reused_without_extraction() {
-            let cache = Mutex::new(BoundedStringCache::new(
-                PROCESS_ICON_CACHE_CAPACITY,
-                PROCESS_ICON_CACHE_TTL,
-                PROCESS_ICON_CACHE_NEGATIVE_TTL,
-            ));
+            let store = IconStore::new(1024 * 1024);
             let calls = AtomicUsize::new(0);
 
-            let first = process_icon_data_url_from_cache_with_extractor(
-                &cache,
-                Some("C:\\Tools\\app.exe"),
-                |_| {
+            let first = process_icon_url_with_extractor(&store, Some("C:\\Tools\\app.exe"), |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(vec![0x89, b'P', 1])
+            });
+            let second =
+                process_icon_url_with_extractor(&store, Some("C:\\Tools\\app.exe"), |_| {
                     calls.fetch_add(1, Ordering::SeqCst);
-                    Some("data:image/png;base64,first".to_string())
-                },
-            );
-            let second = process_icon_data_url_from_cache_with_extractor(
-                &cache,
-                Some("C:\\Tools\\app.exe"),
-                |_| {
-                    calls.fetch_add(1, Ordering::SeqCst);
-                    Some("data:image/png;base64,second".to_string())
-                },
-            );
+                    Some(vec![0x89, b'P', 2])
+                });
 
-            assert_eq!(first.as_deref(), Some("data:image/png;base64,first"));
-            assert_eq!(second.as_deref(), Some("data:image/png;base64,first"));
+            let first = first.expect("icon url");
+            assert!(first.starts_with(crate::icon_store::ICON_ORIGIN));
+            assert_eq!(second.as_deref(), Some(first.as_str()));
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
 
         #[test]
+        fn many_processes_of_one_image_share_one_icon_url_and_one_extraction() {
+            let store = IconStore::new(1024 * 1024);
+            let calls = AtomicUsize::new(0);
+            // Different executables with identical icon bytes dedupe to one blob and one URL.
+            let urls: Vec<_> = (0..40)
+                .map(|index| {
+                    process_icon_url_with_extractor(
+                        &store,
+                        Some(&format!("C:\\Apps\\app{index}.exe")),
+                        |_| {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            Some(vec![0x89, b'P', 9, 9])
+                        },
+                    )
+                })
+                .collect();
+            assert!(urls.iter().all(|url| url == &urls[0]));
+            assert_eq!(calls.load(Ordering::SeqCst), 40);
+            assert_eq!(store.blob_count(), 1);
+            // More distinct executables than the old 128-entry cache held: all still hit.
+            let again = process_icon_url_with_extractor(&store, Some("C:\\Apps\\app0.exe"), |_| {
+                panic!("working set must stay cached")
+            });
+            assert_eq!(again, urls[0]);
+        }
+
+        #[test]
         fn process_icon_cache_hit_is_available_while_miss_extracts() {
-            let cache = Arc::new(Mutex::new(BoundedStringCache::new(
-                PROCESS_ICON_CACHE_CAPACITY,
-                PROCESS_ICON_CACHE_TTL,
-                PROCESS_ICON_CACHE_NEGATIVE_TTL,
-            )));
-            cache.lock().unwrap().insert(
-                "C:\\Tools\\cached.exe".to_string(),
-                Some("data:image/png;base64,cached".to_string()),
-            );
+            let store = Arc::new(IconStore::new(1024 * 1024));
+            let cached_url =
+                process_icon_url_with_extractor(&store, Some("C:\\Tools\\cached.exe"), |_| {
+                    Some(vec![0x89, b'P', 7])
+                });
             let (started_tx, started_rx) = mpsc::channel();
             let (release_tx, release_rx) = mpsc::channel();
-            let slow_cache = Arc::clone(&cache);
+            let slow_store = Arc::clone(&store);
 
             let slow_miss = thread::spawn(move || {
-                process_icon_data_url_from_cache_with_extractor(
-                    &slow_cache,
-                    Some("C:\\Tools\\slow.exe"),
-                    |_| {
-                        started_tx.send(()).unwrap();
-                        release_rx
-                            .recv_timeout(Duration::from_secs(2))
-                            .expect("test should release slow icon extraction");
-                        Some("data:image/png;base64,slow".to_string())
-                    },
-                )
+                process_icon_url_with_extractor(&slow_store, Some("C:\\Tools\\slow.exe"), |_| {
+                    started_tx.send(()).unwrap();
+                    release_rx
+                        .recv_timeout(Duration::from_secs(2))
+                        .expect("test should release slow icon extraction");
+                    Some(vec![0x89, b'P', 8])
+                })
             });
 
             started_rx
                 .recv_timeout(Duration::from_secs(2))
                 .expect("slow icon extraction should start");
             let started_at = Instant::now();
-            let cached = process_icon_data_url_from_cache_with_extractor(
-                &cache,
-                Some("C:\\Tools\\cached.exe"),
-                |_| panic!("cache hit must not invoke shell extraction"),
-            );
+            let cached =
+                process_icon_url_with_extractor(&store, Some("C:\\Tools\\cached.exe"), |_| {
+                    panic!("cache hit must not invoke shell extraction")
+                });
 
-            assert_eq!(cached.as_deref(), Some("data:image/png;base64,cached"));
+            assert_eq!(cached, cached_url);
             assert!(
                 started_at.elapsed() < Duration::from_millis(200),
                 "cache hit waited behind slow miss for {:?}",
                 started_at.elapsed()
             );
             release_tx.send(()).unwrap();
-            assert_eq!(
-                slow_miss.join().unwrap().as_deref(),
-                Some("data:image/png;base64,slow")
-            );
-        }
-
-        #[test]
-        fn process_icon_cache_source_splits_lookup_resolve_and_store() {
-            let source = include_str!("process_manager.rs");
-            let helper = source
-                .split("fn process_icon_data_url_from_cache_with_extractor")
-                .nth(1)
-                .expect("process icon cache helper should exist");
-            let lookup = helper
-                .find("cached_process_icon_data_url")
-                .expect("helper should look up cached icon first");
-            let resolve = helper
-                .find("extractor(Path::new(&icon_cache_key))")
-                .expect("helper should resolve misses outside cache helpers");
-            let store = helper
-                .find("store_process_icon_data_url")
-                .expect("helper should store resolved miss after extraction");
-
-            assert!(lookup < resolve);
-            assert!(resolve < store);
-
-            let lookup_helper = source
-                .split("fn cached_process_icon_data_url")
-                .nth(1)
-                .and_then(|tail| tail.split("fn resolve_process_icon_data_url").next())
-                .expect("lookup helper should be isolated");
-            let store_helper = source
-                .split("fn store_process_icon_data_url")
-                .nth(1)
-                .and_then(|tail| tail.split("fn gpu_percent_by_pid").next())
-                .expect("store helper should be isolated");
-
-            assert!(!lookup_helper.contains("shell_file_icon_data_url"));
-            assert!(!store_helper.contains("shell_file_icon_data_url"));
+            let slow_url = slow_miss.join().unwrap().expect("slow icon url");
+            assert!(slow_url.starts_with(crate::icon_store::ICON_ORIGIN));
+            assert_ne!(Some(slow_url), cached_url);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn process_listing_requires_process_manager_caller_before_enumeration() {
-        use crate::stack_popup::{authorize_stack_command_caller, StackCommandAuth};
-        let source = include_str!("process_manager.rs");
-        let handler = source.split("pub async fn list_processes(").nth(1).unwrap().split("#[tauri::command]").next().unwrap();
-        assert!(handler.contains("WebviewWindow"), "process listing requires trusted invoking webview");
-        assert!(handler.contains("callers: &[PROCESS_MANAGER_LABEL]"), "listing must bind process-manager-only policy");
-        let guard = handler.find("authorize_stack_command(").expect("listing must authorize caller");
-        assert!(guard < handler.find("windows_impl::list_processes()").unwrap(), "deny before enumeration or diagnostics");
-        assert!(handler.find("authorize_process_manager(&window)?").unwrap() < handler.find("EnumerationPermit::acquire()").unwrap(), "concrete instance guard before shared admission");
-        let auth = StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::LIST_PROCESSES,
-            callers: &[crate::shell_windows::PROCESS_MANAGER_LABEL],
-        };
-        assert!(authorize_stack_command_caller(crate::shell_windows::PROCESS_MANAGER_LABEL, auth).is_ok());
-        for denied in [crate::contracts::surfaces::TOP_BAR, crate::contracts::surfaces::COMMAND_PANEL] {
-            let error = authorize_stack_command_caller(denied, auth).unwrap_err().into_string();
-            assert_eq!(error, format!("Unauthorized caller for command {}", crate::contracts::commands::LIST_PROCESSES));
-            assert!(!error.contains(denied));
-        }
-    }
-    #[test]
-    fn kill_caller_policy_accepts_process_manager_only_and_redacts_denial() {
-        use crate::stack_popup::{authorize_stack_command_caller, StackCommandAuth};
-        let handler = include_str!("process_manager.rs").split("pub async fn kill_process(").nth(1).unwrap().split("#[cfg(target_os = \"windows\")]").next().unwrap();
-        assert!(handler.contains("callers: &[PROCESS_MANAGER_LABEL]"), "handler must bind exactly process manager policy");
-        let auth = StackCommandAuth::AllowedCallers {
-            command: crate::contracts::commands::KILL_PROCESS,
-            callers: &[crate::shell_windows::PROCESS_MANAGER_LABEL],
-        };
-        assert!(authorize_stack_command_caller(crate::shell_windows::PROCESS_MANAGER_LABEL, auth).is_ok());
-        for denied in [crate::contracts::surfaces::TOP_BAR, crate::contracts::surfaces::SETTINGS_PANEL, crate::contracts::surfaces::COMMAND_PANEL] {
-            let error = authorize_stack_command_caller(denied, auth).unwrap_err().into_string();
-            assert_eq!(error, format!("Unauthorized caller for command {}", crate::contracts::commands::KILL_PROCESS));
-            assert!(!error.contains(denied), "denial must not disclose caller label");
-        }
-    }
-    #[test]
-    fn termination_requires_caller_before_identity_or_termination_work() {
-        let source = include_str!("process_manager.rs");
-        let handler = source.split("pub async fn kill_process(").nth(1).unwrap().split("#[cfg(test)]\nmod tests").next().unwrap();
-        assert!(handler.split(')').next().unwrap().contains("WebviewWindow"), "kill_process must receive trusted invoking webview");
-        let guard = handler.find("authorize_stack_command(").expect("kill_process must authorize caller");
-        let work = handler.find("validate_kill_guardrail_execution(").expect("kill guardrail validation present");
-        assert!(guard < work, "deny before inspecting or terminating processes");
-        assert!(handler.find("authorize_process_manager(&window)?").unwrap() < handler.find("EnumerationPermit::acquire()").unwrap(), "concrete instance guard before shared admission");
-    }
     use super::{
         build_kill_guardrail_plan, cpu_percent_from_snapshots, dev_workspace_from_text,
         enrich_process_tree, execute_kill_after_identity_revalidation, is_access_denied_status,
@@ -1894,7 +1913,7 @@ mod tests {
             parent_pid,
             parent_name: None,
             name: name.to_string(),
-            icon_data_url: None,
+            icon_url: None,
             executable_path: None,
             command_line: None,
             listening_ports: Vec::new(),

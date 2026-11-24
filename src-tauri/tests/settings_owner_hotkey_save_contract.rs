@@ -10,9 +10,23 @@ fn settings_source() -> String {
         .expect("settings source")
 }
 
+/// Format-insensitive containment: rustfmt line wrapping and trailing commas must not change the result.
+fn squash(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")")
+        .replace(",]", "]")
+        .replace(",}", "}")
+}
+
+fn contains_squashed(haystack: &str, needle: &str) -> bool {
+    squash(haystack).contains(&squash(needle))
+}
+
 fn owner_save_handler(source: &str) -> &str {
     source
-        .split("pub fn save_shell_settings(")
+        .split("pub async fn save_shell_settings(")
         .nth(1)
         .expect("Settings Panel save command")
         .split("fn settings_for_caller(")
@@ -21,11 +35,12 @@ fn owner_save_handler(source: &str) -> &str {
 }
 
 #[test]
-fn settings_panel_explicit_hotkeys_reach_registration_aware_persistence_while_unrelated_saves_preserve_committed_hotkeys() {
+fn settings_panel_explicit_hotkeys_reach_registration_aware_persistence_while_unrelated_saves_preserve_committed_hotkeys(
+) {
     let source = settings_source();
     let handler = owner_save_handler(&source);
     let panel = handler
-        .split("if window.label() == crate::contracts::surfaces::COMMAND_PANEL")
+        .split("if label == crate::contracts::surfaces::COMMAND_PANEL")
         .nth(1)
         .expect("owner-specific save paths")
         .split("fn settings_for_caller(")
@@ -33,7 +48,8 @@ fn settings_panel_explicit_hotkeys_reach_registration_aware_persistence_while_un
         .unwrap();
 
     assert!(
-        handler.contains("SETTINGS_PANEL"),
+        handler.contains("SETTINGS_PANEL")
+            || handler.contains("policy::authorize(&window, \"save_shell_settings\")"),
         "Settings Panel must be authorized"
     );
     assert!(
@@ -52,19 +68,31 @@ fn settings_panel_explicit_hotkeys_reach_registration_aware_persistence_while_un
         .next()
         .unwrap();
     assert!(
-        owner.contains("save_unrelated_settings(&path, settings, true)")
+        owner.contains("save_unrelated_settings_locked(path, settings, true)")
             && owner.contains("settings.hotkeys = previous.hotkeys")
             && owner.contains("save_settings_to_path"),
         "unrelated Settings Panel writes must persist committed hotkeys, never an unsaved draft"
     );
-    let explicit = source.split("pub async fn save_standard_hotkeys(").nth(1).expect("explicit shortcut Save command")
-        .split("// The explicit shortcut Save path.").next().unwrap();
+    let explicit = source
+        .split("pub async fn save_standard_hotkeys(")
+        .nth(1)
+        .expect("explicit shortcut Save command")
+        .split("// The explicit shortcut Save path.")
+        .next()
+        .unwrap();
     assert!(explicit.contains("settings_hotkey_worker(window, app_handle"));
     assert!(explicit.contains("save_standard_hotkeys_transaction("));
-    assert!(explicit.contains("register_standard_hotkeys(caller.clone(), hotkeys.clone(), request.revision)"));
-    assert!(explicit.contains("persist_settings_to_path(path, settings, MissingHotkeys::default())"));
-    assert!(explicit.contains("restore_standard_hotkey_snapshot"),
-        "rollback must restore verified slots, not configured legacy wishes");
+    assert!(contains_squashed(
+        explicit,
+        "register_standard_hotkeys(caller.clone(), hotkeys.clone(), request.revision)"
+    ));
+    assert!(
+        explicit.contains("persist_settings_to_path(path, settings, MissingHotkeys::default())")
+    );
+    assert!(
+        explicit.contains("restore_standard_hotkey_snapshot"),
+        "rollback must restore verified slots, not configured legacy wishes"
+    );
     let transaction = source
         .split("fn save_standard_hotkeys_transaction<Snapshot>(")
         .nth(1)
@@ -85,12 +113,12 @@ fn settings_panel_save_preserves_private_quick_commands_and_redacts_response() {
     let source = settings_source();
     let handler = owner_save_handler(&source);
     let panel = handler
-        .split("if window.label() == crate::contracts::surfaces::COMMAND_PANEL")
+        .split("if label == crate::contracts::surfaces::COMMAND_PANEL")
         .nth(1)
         .expect("owner-specific save paths");
 
     assert!(
-        panel.contains("settings_for_caller(saved, window.label())"),
+        panel.contains("settings_for_caller(saved, &label)"),
         "Settings Panel response must continue redacting Quick Command definitions, history and transcripts"
     );
     assert!(
@@ -108,19 +136,67 @@ fn settings_panel_save_preserves_private_quick_commands_and_redacts_response() {
 #[test]
 fn committed_shortcut_save_uses_trusted_status_without_postcommit_focus_reauthorization() {
     let source = settings_source();
-    let explicit = source.split("pub async fn save_standard_hotkeys(").nth(1).unwrap()
-        .split("// The explicit shortcut Save path.").next().unwrap();
-    assert!(explicit.contains("settings_hotkey_worker(window, app_handle"), "initial concrete-instance authorization must remain");
-    assert!(explicit.contains("register_standard_hotkeys(caller.clone(), hotkeys.clone(), request.revision)"), "registration admission must remain authorized");
-    assert!(explicit.contains("standard_hotkey_save_response("), "command must use the committed response-phase seam");
-    assert!(explicit.contains("crate::windows_key_hook::committed_standard_hotkey_status"), "already committed Save must use the trusted status snapshot even if Settings loses focus");
-    assert!(!explicit.contains("standard_hotkey_status(caller)"), "postcommit focus reauthorization would falsely report a failed committed Save");
-    let hook = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/windows_key_hook.rs")).unwrap();
-    let public_status = hook.split("pub(crate) fn standard_hotkey_status(").nth(1).unwrap().split("pub(crate) fn committed_standard_hotkey_status").next().unwrap();
-    assert!(public_status.contains("registered_settings_window(app, &caller)?"), "public status must keep its exact-instance visible/focused guard");
-    let trusted = hook.split("pub(crate) fn committed_standard_hotkey_status(").nth(1).unwrap().split("pub(crate) fn register_standard_hotkeys(").next().unwrap();
+    let explicit = source
+        .split("pub async fn save_standard_hotkeys(")
+        .nth(1)
+        .unwrap()
+        .split("// The explicit shortcut Save path.")
+        .next()
+        .unwrap();
+    assert!(
+        explicit.contains("settings_hotkey_worker(window, app_handle"),
+        "initial concrete-instance authorization must remain"
+    );
+    assert!(
+        contains_squashed(
+            explicit,
+            "register_standard_hotkeys(caller.clone(), hotkeys.clone(), request.revision)"
+        ),
+        "registration admission must remain authorized"
+    );
+    assert!(
+        explicit.contains("standard_hotkey_save_response("),
+        "command must use the committed response-phase seam"
+    );
+    assert!(
+        explicit.contains("crate::windows_key_hook::committed_standard_hotkey_status"),
+        "already committed Save must use the trusted status snapshot even if Settings loses focus"
+    );
+    assert!(
+        !explicit.contains("standard_hotkey_status(caller)"),
+        "postcommit focus reauthorization would falsely report a failed committed Save"
+    );
+    let hook = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/windows_key_hook.rs"),
+    )
+    .unwrap();
+    let public_status = hook
+        .split("pub(crate) fn standard_hotkey_status(")
+        .nth(1)
+        .unwrap()
+        .split("pub(crate) fn committed_standard_hotkey_status")
+        .next()
+        .unwrap();
+    assert!(
+        public_status.contains("registered_settings_window(app, &caller)?"),
+        "public status must keep its exact-instance visible/focused guard"
+    );
+    let trusted = hook
+        .split("pub(crate) fn committed_standard_hotkey_status(")
+        .nth(1)
+        .unwrap()
+        .split("pub(crate) fn register_standard_hotkeys(")
+        .next()
+        .unwrap();
     assert!(trusted.contains("state.status()"));
-    assert!(!trusted.contains("registered_settings_window"), "trusted postcommit snapshot must not introduce a new focus gate");
-    let main = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
-    assert!(!main.contains("windows_key_hook::committed_standard_hotkey_status"), "trusted helper must not become a renderer command");
+    assert!(
+        !trusted.contains("registered_settings_window"),
+        "trusted postcommit snapshot must not introduce a new focus gate"
+    );
+    let main =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
+    assert!(
+        !main.contains("windows_key_hook::committed_standard_hotkey_status"),
+        "trusted helper must not become a renderer command"
+    );
 }

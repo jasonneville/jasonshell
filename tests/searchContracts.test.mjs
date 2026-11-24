@@ -202,9 +202,9 @@ test('centered surface contract exists without changing current search-panel lab
   );
 });
 
-test('IPC command constants include registered provider health and setup names', () => {
-  assert.equal(IPC_COMMANDS.getSearchProviderHealth, 'get_search_provider_health');
-  assert.equal(IPC_COMMANDS.requestEverythingSetup, 'request_everything_setup');
+test('IPC command constants no longer expose the removed provider health and Everything setup commands', () => {
+  assert.equal('getSearchProviderHealth' in IPC_COMMANDS, false);
+  assert.equal('requestEverythingSetup' in IPC_COMMANDS, false);
   assert.equal(IPC_COMMANDS.showCenteredSearchPanel, 'show_centered_search_panel');
   assert.equal('activateSearchResult' in IPC_COMMANDS, false);
   assert.equal('showCenteredSearch' in IPC_COMMANDS, false);

@@ -1,8 +1,9 @@
-export const SHELL_PREFERENCES_STORAGE_KEY = 'jasonshell.uiPreferences';
-export const SHELL_PREFERENCES_CHANNEL = 'jasonshell.uiPreferences.changed';
-export const SHELL_PREFERENCES_CHANGED_EVENT = 'jasonshell:ui-preferences-changed';
+import { isStaleError, uiState } from './uiState.js';
 
-export type BuiltInShellFontId = 'open-sans' | 'google-sans' | 'google-sans-code' | 'segoe-ui' | 'inter' | 'aptos' | 'system' | 'cascadia';
+/** First-paint cache key; Rust owns the real value (see `uiState.ts`). */
+export const SHELL_PREFERENCES_STORAGE_KEY = 'jasonshell.uiPreferences';
+
+export type BuiltInShellFontId = 'shell-default' | 'open-sans' | 'google-sans' | 'google-sans-code' | 'segoe-ui' | 'inter' | 'aptos' | 'system' | 'cascadia';
 export type ShellFontId = BuiltInShellFontId | string;
 export type StackEditorFontId = 'google-sans-code' | 'cascadia-code' | 'cascadia-mono' | 'consolas' | 'monospace';
 
@@ -45,6 +46,12 @@ export interface PreferenceDocumentElementLike {
 }
 
 export const SHELL_FONT_OPTIONS: readonly ShellFontOption[] = [
+  {
+    // The platform variable font where Windows has it, else the bundled variable font.
+    id: 'shell-default',
+    label: 'Default (Segoe UI Variable)',
+    stack: "'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif"
+  },
   {
     id: 'open-sans',
     label: 'Open Sans',
@@ -98,7 +105,7 @@ export const STACK_EDITOR_FONT_OPTIONS: readonly ShellFontOption[] = [
 export const DEFAULT_DATE_FORMAT = 'EEE, MMM d';
 
 export const defaultShellPreferences: ShellPreferences = {
-  fontId: 'open-sans',
+  fontId: 'shell-default',
   stackEditorFontId: 'google-sans-code',
   customFonts: [],
   dateFormat: DEFAULT_DATE_FORMAT,
@@ -195,7 +202,7 @@ export function parseGoogleFontLink(value: unknown): ParsedGoogleFontLink | null
   };
 }
 
-export function installGoogleFontPreference(value: unknown, current: unknown = storedShellPreferences()): ShellPreferences {
+export function installGoogleFontPreference(value: unknown, current: unknown = storedShellPreferences()): Promise<ShellPreferences> {
   const parsed = parseGoogleFontLink(value);
   if (!parsed) {
     throw new Error('Paste a valid https://fonts.google.com font link.');
@@ -205,11 +212,8 @@ export function installGoogleFontPreference(value: unknown, current: unknown = s
   const customFonts = existingIndex >= 0
     ? preferences.customFonts.map((font, index) => index === existingIndex ? parsed : font)
     : [...preferences.customFonts, parsed];
-  return setShellPreferences({
-    ...preferences,
-    customFonts,
-    fontId: parsed.id
-  });
+  // Only the font fields: other preferences changed meanwhile must not be replayed from `current`.
+  return patchShellPreferences({ customFonts, fontId: parsed.id });
 }
 
 export function normalizeCustomFonts(value: unknown): ShellCustomFont[] {
@@ -288,9 +292,16 @@ export function normalizeShellPreferences(value: unknown): ShellPreferences {
   };
 }
 
+/** Parse a localStorage copy (first-paint cache / migration source). */
 export function storedShellPreferences(
-  storage: PreferenceStorageLike | null = browserStorage()
+  storage?: PreferenceStorageLike | null
 ): ShellPreferences {
+  if (storage === undefined) {
+    // Rust-confirmed preferences win; the cache only paints before the first load.
+    const confirmed = uiState().section('preferences');
+    if (confirmed?.value != null) return normalizeShellPreferences(confirmed.value);
+    storage = uiState().firstPaintStorage();
+  }
   try {
     const raw = storage?.getItem(SHELL_PREFERENCES_STORAGE_KEY);
     return normalizeShellPreferences(raw ? JSON.parse(raw) : defaultShellPreferences);
@@ -303,13 +314,10 @@ export function getInitialShellPreferences(): ShellPreferences {
   return storedShellPreferences();
 }
 
+/** Paint preferences onto the document. Applying never persists or notifies. */
 export function applyShellPreferences(
   value: unknown,
-  options: {
-    documentElement?: PreferenceDocumentElementLike | null;
-    storage?: PreferenceStorageLike | null;
-    dispatch?: boolean;
-  } = {}
+  options: { documentElement?: PreferenceDocumentElementLike | null } = {}
 ): ShellPreferences {
   const preferences = normalizeShellPreferences(value);
   const documentElement = options.documentElement ?? browserDocumentElement();
@@ -321,87 +329,107 @@ export function applyShellPreferences(
   }
 
   injectCustomFontStylesheets(preferences.customFonts);
+  return preferences;
+}
 
-  if (options.storage !== null) {
+type Waiter = { resolve(value: ShellPreferences): void; reject(error: unknown): void };
+let pendingPatch: Partial<ShellPreferences> = {};
+let inflightPatch: Partial<ShellPreferences> = {};
+let waiters: Waiter[] = [];
+let draining = false;
+
+/** Patches not yet confirmed (queued or being saved): UI state that must survive an arriving snapshot. */
+export function overlayPendingShellPreferences(preferences: ShellPreferences): ShellPreferences {
+  return normalizeShellPreferences({ ...preferences, ...inflightPatch, ...pendingPatch });
+}
+
+/** Apply `patch` to the newest Rust value, retrying a lost compare-and-swap on the reloaded value. */
+async function saveMergedPatch(patch: Partial<ShellPreferences>): Promise<ShellPreferences> {
+  const client = uiState();
+  await client.whenSettled();
+  if (!client.snapshot) await client.load();
+  for (let attempt = 0; ; attempt += 1) {
+    const stored = client.section('preferences');
+    const base = stored?.value != null ? normalizeShellPreferences(stored.value) : storedShellPreferences();
+    const next = normalizeShellPreferences({ ...base, ...patch });
     try {
-      (options.storage ?? browserStorage())?.setItem(
-        SHELL_PREFERENCES_STORAGE_KEY,
-        JSON.stringify(preferences)
-      );
-    } catch (_error) {
-      // UI preferences are cosmetic; failed persistence must not break shell surfaces.
+      await client.save('preferences', next, stored?.revision ?? 0);
+      return next;
+    } catch (error) {
+      if (attempt >= 2 || !isStaleError(error)) throw error;
+      await client.load();
     }
   }
+}
 
-  if (options.dispatch !== false) {
-    dispatchShellPreferencesChanged(preferences);
+async function drainPreferencePatches(): Promise<void> {
+  if (draining) return;
+  draining = true;
+  try {
+    while (Object.keys(pendingPatch).length > 0) {
+      const batch = waiters;
+      inflightPatch = pendingPatch;
+      pendingPatch = {};
+      waiters = [];
+      try {
+        const saved = await saveMergedPatch(inflightPatch);
+        for (const waiter of batch) waiter.resolve(saved);
+      } catch (error) {
+        for (const waiter of batch) waiter.reject(error);
+      } finally {
+        inflightPatch = {};
+      }
+    }
+  } finally {
+    draining = false;
   }
-
-  return preferences;
 }
 
-export function setShellPreferences(value: unknown): ShellPreferences {
-  const preferences = applyShellPreferences(value);
-  broadcastPreferences(preferences);
-  return preferences;
-}
-
-export function patchShellPreferences(patch: Partial<ShellPreferences>): ShellPreferences {
-  return setShellPreferences({
-    ...storedShellPreferences(),
-    ...patch
+/**
+ * Change some preferences. One lane per window: patches made while a save is in flight are
+ * coalesced into the next one, and each save applies only its patch to the newest value Rust
+ * holds (a lost compare-and-swap reloads and re-applies the patch, never a stale whole object),
+ * so overlapping edits to different fields cannot undo each other.
+ */
+export function patchShellPreferences(patch: Partial<ShellPreferences>): Promise<ShellPreferences> {
+  pendingPatch = { ...pendingPatch, ...patch };
+  return new Promise<ShellPreferences>((resolve, reject) => {
+    waiters.push({ resolve, reject });
+    void drainPreferencePatches();
   });
 }
 
-export function installShellPreferencesSync(onChange?: (preferences: ShellPreferences) => void): () => void {
-  const applyRemotePreferences = (value: unknown) => {
-    const preferences = applyShellPreferences(value, { storage: null });
-    onChange?.(preferences);
-  };
-  const preferences = applyShellPreferences(storedShellPreferences(), { storage: null });
-  onChange?.(preferences);
-  const channel = browserBroadcastChannel();
-
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === SHELL_PREFERENCES_STORAGE_KEY) {
-      try {
-        applyRemotePreferences(event.newValue ? JSON.parse(event.newValue) : null);
-      } catch (_error) {
-        applyRemotePreferences(null);
-      }
-    }
-  };
-
-  if (channel) {
-    channel.onmessage = (event) => applyRemotePreferences(event.data);
-  }
-
-  if (typeof window !== 'undefined') {
-    window.addEventListener('storage', handleStorage);
-  }
-
-  return () => {
-    channel?.close();
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('storage', handleStorage);
-    }
-  };
+/** Replace every preference (Reset, installing a font) through the same lane. */
+export function setShellPreferences(value: unknown): Promise<ShellPreferences> {
+  return patchShellPreferences(normalizeShellPreferences(value));
 }
 
+/**
+ * Apply preferences now from the cache, then on every accepted `preferences`
+ * change. `onChange` fires once per change (and once at install).
+ */
+export function installShellPreferencesSync(onChange?: (preferences: ShellPreferences) => void): () => void {
+  // `onChange` is optional: apply first, then notify (an optional call would skip the apply).
+  const initial = applyShellPreferences(storedShellPreferences());
+  onChange?.(initial);
+  const stop = uiState().subscribe((snapshot, changed) => {
+    if (changed.has('preferences') && snapshot.preferences.value != null) {
+      const applied = applyShellPreferences(snapshot.preferences.value);
+      onChange?.(applied);
+    }
+  });
+  return stop;
+}
+
+/** Fires once per accepted preferences change, including the saving window. */
 export function addShellPreferencesChangeListener(
   listener: (preferences: ShellPreferences) => void
 ): () => void {
-  if (typeof window === 'undefined') {
-    return () => undefined;
-  }
-  const handleChange = (event: Event) => {
-    const detail = typeof event === 'object' && event && 'detail' in event
-      ? (event as CustomEvent<ShellPreferences>).detail
-      : null;
-    listener(normalizeShellPreferences(detail));
-  };
-  window.addEventListener(SHELL_PREFERENCES_CHANGED_EVENT, handleChange);
-  return () => window.removeEventListener(SHELL_PREFERENCES_CHANGED_EVENT, handleChange);
+  return uiState().subscribe((snapshot, changed) => {
+    if (changed.has('preferences') && snapshot.preferences.value != null) {
+      listener(normalizeShellPreferences(snapshot.preferences.value));
+    }
+  });
 }
 
 export function formatShellTime(date: Date, preferences: ShellPreferences): string {
@@ -448,37 +476,6 @@ function weekdayNameParts(date: Date): { short: string; long: string } {
     short: new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(date),
     long: new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(date)
   };
-}
-
-function dispatchShellPreferencesChanged(preferences: ShellPreferences): void {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(shellPreferencesChangedEvent(preferences));
-  }
-}
-
-function shellPreferencesChangedEvent(preferences: ShellPreferences): Event {
-  if (typeof CustomEvent !== 'undefined') {
-    return new CustomEvent(SHELL_PREFERENCES_CHANGED_EVENT, { detail: preferences });
-  }
-  const event = new Event(SHELL_PREFERENCES_CHANGED_EVENT);
-  Object.defineProperty(event, 'detail', {
-    configurable: true,
-    value: preferences
-  });
-  return event;
-}
-
-function broadcastPreferences(preferences: ShellPreferences): void {
-  const channel = browserBroadcastChannel();
-  try {
-    channel?.postMessage(preferences);
-  } finally {
-    channel?.close();
-  }
-}
-
-function browserStorage(): PreferenceStorageLike | null {
-  return typeof window === 'undefined' ? null : window.localStorage;
 }
 
 function browserDocumentElement(): PreferenceDocumentElementLike | null {
@@ -561,15 +558,4 @@ function customFontIdForCssUrl(cssUrl: string): string {
     hash = Math.imul(hash, 16777619);
   }
   return `google-font:${(hash >>> 0).toString(36)}`;
-}
-
-function browserBroadcastChannel(): BroadcastChannel | null {
-  if (typeof BroadcastChannel === 'undefined') {
-    return null;
-  }
-  try {
-    return new BroadcastChannel(SHELL_PREFERENCES_CHANNEL);
-  } catch (_error) {
-    return null;
-  }
 }

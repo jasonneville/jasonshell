@@ -52,6 +52,7 @@ pub(crate) mod test_observer {
     }
 }
 
+use crate::ipc::IpcError;
 use contracts::{
     iso_now, SearchDiagnostics, SearchEngineResponse, SearchProgressPayload, SearchProgressPhase,
     SearchProviderCacheState, SearchProviderHealth, SearchProviderId, SearchProviderTiming,
@@ -73,7 +74,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::MutexGuard;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 const SEARCH_ENGINE_PROGRESS_EVENT: &str = "search-engine:progress";
 static LATEST_SEARCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -104,19 +105,36 @@ pub(crate) struct SearchProviderInputs {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) async fn search_engine(
+    window: tauri::WebviewWindow,
     app_handle: AppHandle,
     request: SearchQueryRequest,
-) -> Result<SearchEngineResponse, String> {
+) -> Result<SearchEngineResponse, IpcError> {
+    crate::ipc::policy::authorize(&window, "search_engine")?;
     begin_search_engine_request(&request);
-    tauri::async_runtime::spawn_blocking(move || {
+    (tauri::async_runtime::spawn_blocking(move || {
         let inputs = load_search_provider_inputs(&app_handle);
-        run_search_engine_latest_only(request, |payload| {
-            let _ = app_handle.emit(SEARCH_ENGINE_PROGRESS_EVENT, payload);
-        }, &inputs)
+        run_search_engine_latest_only(
+            request,
+            |payload| {
+                crate::observability::record_payload(
+                    crate::observability::stats::PayloadKind::SearchProgress,
+                    &payload,
+                );
+                let _ = crate::ipc::emit::to_label(
+                    &app_handle,
+                    crate::shell_windows::TOP_BAR_LABEL,
+                    SEARCH_ENGINE_PROGRESS_EVENT,
+                    payload,
+                );
+            },
+            &inputs,
+        )
     })
     .await
-    .map_err(|error| format!("search engine worker failed: {error}"))
+    .map_err(|error| format!("search engine worker failed: {error}")))
+    .map_err(IpcError::from)
 }
 
 /// Runs on the blocking search worker. Unreadable settings never fail a search.
@@ -286,9 +304,16 @@ pub(crate) fn run_search_engine_with_inputs(
     on_progress: impl FnMut(SearchProgressPayload),
     search_everything_impl: impl Fn(&str, usize) -> providers::everything::EverythingSearchRun,
 ) -> SearchEngineResponse {
-    run_search_engine_core(request, inputs, || true, on_progress, search_everything_impl)
+    run_search_engine_core(
+        request,
+        inputs,
+        || true,
+        on_progress,
+        search_everything_impl,
+    )
 }
 
+#[tracing::instrument(level = "debug", name = "search", skip_all, fields(sequence = request.sequence))]
 fn run_search_engine_core(
     request: SearchQueryRequest,
     inputs: &SearchProviderInputs,
@@ -301,6 +326,7 @@ fn run_search_engine_core(
     let mut local_rows = Vec::new();
     let mut provider_timings = Vec::new();
     let mut health = Vec::new();
+    let search_started = Instant::now();
 
     let settings_started_at = iso_now();
     let settings_started = Instant::now();
@@ -363,6 +389,12 @@ fn run_search_engine_core(
             .filter(|row| !inputs.web_search_disabled || row.id != WEB_SEARCH_ID),
     );
 
+    tracing::debug!(
+        phase = "local_providers",
+        elapsed_us = search_started.elapsed().as_micros() as u64,
+        rows = local_rows.len(),
+        "search phase done"
+    );
     let mut merged_rows = merge_result_batches(Vec::new(), local_rows);
     let local_ranked = rank_interim_results(&query, &merged_rows, limit);
     on_progress(progress_payload(
@@ -379,7 +411,18 @@ fn run_search_engine_core(
         }
     }
 
+    tracing::debug!(
+        phase = "local_progress",
+        elapsed_us = search_started.elapsed().as_micros() as u64,
+        "search phase done"
+    );
     let everything_run = search_everything_impl(&query, limit);
+    tracing::debug!(
+        phase = "everything",
+        elapsed_us = search_started.elapsed().as_micros() as u64,
+        rows = everything_run.results.len(),
+        "search phase done"
+    );
     provider_timings.push(everything_run.timing.clone());
     let everything_health = everything_run.health.clone();
     let everything_results = everything_run.results;
@@ -431,6 +474,12 @@ fn run_search_engine_core(
         merged_rows = merge_result_batches(merged_rows, bookmarks_run.results);
     }
     let results = rank_visible_results(&query, merged_rows, limit);
+    tracing::debug!(
+        phase = "final_rank",
+        elapsed_us = search_started.elapsed().as_micros() as u64,
+        rows = results.len(),
+        "search phase done"
+    );
 
     let response = SearchEngineResponse {
         query,
@@ -635,7 +684,7 @@ mod tests {
                 title: "Terminal - JasonShell".to_string(),
                 app_name: Some("Windows Terminal".to_string()),
                 executable_path: None,
-                icon_data_url: None,
+                icon_url: None,
             });
 
         let response = run_search_engine(request, |_| {});
@@ -772,7 +821,7 @@ mod tests {
             record_key: "file:c:\\dev\\test.txt".to_string(),
             title_highlight_data: Vec::new(),
             subtitle_highlight_data: Vec::new(),
-            icon_data_url: None,
+            icon_url: None,
         };
 
         assert_eq!(stable_result_key(&result), "file:c:\\dev\\test.txt");

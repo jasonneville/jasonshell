@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { normalizeRust } from './support/repoSource.mjs';
 
 // Source guards are NOT evidence of actual Windows dispatch or caller rejection.
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -39,9 +40,9 @@ test('gallery tile command authorizes gallery caller and session target before r
   const snapshot = body.indexOf('snapshot_window(&args.nonce, &args.hwnd)');
   const dispatch = body.indexOf('request_close_task_window_with_identity');
   assert.ok(caller >= 0 && snapshot > caller && dispatch > snapshot);
-  assert.match(body, /request_gallery_close_with/);
-  assert.match(body, /request_close_task_window_with_identity\(authorized\.row\.hwnd, authorized\.identity\)/);
-  assert.doesNotMatch(body, /windows_by_hwnd\.remove|hide_gallery_and_reset|\bclose_task_window_with_identity\(/);
+  assert.match(normalizeRust(body), /request_gallery_close_with/);
+  assert.match(normalizeRust(body), /request_close_task_window_with_identity\(authorized\.row\.hwnd, authorized\.identity\)/);
+  assert.doesNotMatch(normalizeRust(body), /windows_by_hwnd\.remove|hide_gallery_and_reset|\bclose_task_window_with_identity\(/);
 });
 
 test('request-only primitive validates shell/exact identity before one fallible WM_CLOSE, no force or elevation', () => {

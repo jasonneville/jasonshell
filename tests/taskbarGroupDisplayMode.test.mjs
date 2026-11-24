@@ -14,7 +14,7 @@ function taskWindow(overrides) {
     hwnd: overrides.hwnd,
     title: overrides.title ?? overrides.processName,
     processName: overrides.processName,
-    iconDataUrl: overrides.iconDataUrl ?? `data:image/png;base64,${overrides.hwnd}`,
+    iconUrl: overrides.iconUrl ?? `data:image/png;base64,${overrides.hwnd}`,
     isActive: overrides.isActive ?? false,
     isMinimized: overrides.isMinimized ?? false,
     activityState: overrides.activityState ?? 'idle',

@@ -294,7 +294,7 @@ test('bare settings query outranks exact incidental Everything folder', () => {
 test('nonmatching results do not pass through on provider or type boosts alone', () => {
   const ranked = rankSearchResultsWithUsage([
     {
-      id: 'command:open-control-plane',
+      id: 'command:open-settings',
       providerId: 'commands',
       kind: 'command',
       title: 'Open developer dashboard',
@@ -321,7 +321,7 @@ test('control panel query can match control-plane command alias before files', (
       runCount: 100
     },
     {
-      id: 'command:open-control-plane',
+      id: 'command:open-settings',
       providerId: 'commands',
       kind: 'command',
       title: 'Open developer dashboard',
@@ -331,7 +331,7 @@ test('control panel query can match control-plane command alias before files', (
     }
   ], 'control panel', {});
 
-  assert.equal(ranked[0].id, 'command:open-control-plane');
+  assert.equal(ranked[0].id, 'command:open-settings');
 });
 
 test('exact filename matches outrank weak substring matches', () => {

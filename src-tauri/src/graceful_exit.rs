@@ -1,5 +1,6 @@
 //! A one-way native exit request. Renderer liveness is not part of shutdown.
 
+use crate::ipc::IpcError;
 use std::{
     sync::{mpsc, Mutex},
     thread,
@@ -45,13 +46,14 @@ impl ExitCoordinator {
         // Provision independent threads before accepting. Until the commit below,
         // a setup failure only drops senders; no effects are authorized.
         let watchdog = spawn_waiting("shell-exit-watchdog", move |deadline| {
-            loop {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    break;
-                }
-                thread::sleep(remaining);
-            }
+            // Buffered log lines are flushed just ahead of the deadline, with a
+            // budget smaller than the lead, so the hard-exit time is unchanged.
+            let flush_at = deadline
+                .checked_sub(crate::observability::EXIT_FLUSH_LEAD)
+                .unwrap_or(deadline);
+            wait_until(flush_at);
+            crate::observability::flush_for_exit(crate::observability::EXIT_FLUSH_BUDGET);
+            wait_until(deadline);
             hard_exit();
         })?;
         let restore = spawn_waiting("shell-exit-restore", move |_| restore())?;
@@ -64,6 +66,7 @@ impl ExitCoordinator {
         // The same lock gates tracking and resuming Quick Command roots. No
         // renderer acknowledgement or later cleanup result can reopen it.
         *accepted = Some(deadline);
+        crate::observability::on_exit_accepted();
         let _ = watchdog.send(deadline);
         let _ = restore.send(deadline);
         let _ = cleanup.send(deadline);
@@ -76,6 +79,16 @@ impl ExitCoordinator {
             return Err("JasonShell is exiting".into());
         }
         Ok(admit())
+    }
+}
+
+fn wait_until(deadline: Instant) {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        thread::sleep(remaining);
     }
 }
 
@@ -158,7 +171,9 @@ fn cleanup_native_resources(app: AppHandle, deadline: Instant) {
         // Bounded (1 s) flush of the debounced command panel size; the 3 s
         // watchdog is independent of this lane.
         |_: &AppHandle| crate::command_panel::shutdown_command_panel_size_saver(),
-    ] as [fn(&AppHandle); 10]
+        // Long-lived COM workers finish queued jobs, uninitialize COM and exit.
+        |_: &AppHandle| crate::ipc::workers::shutdown_all(),
+    ] as [fn(&AppHandle); 11]
     {
         let app = app.clone();
         let _ = thread::Builder::new().spawn(move || cleanup(&app));
@@ -183,10 +198,11 @@ fn terminate_current_process() {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub(crate) fn request_shell_exit(
     window: WebviewWindow,
     coordinator: State<'_, ExitCoordinator>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     #[cfg(windows)]
     {
         let app = window.app_handle();
@@ -194,7 +210,7 @@ pub(crate) fn request_shell_exit(
         let initial_caller = authorize_settings_instance(&window, app)?;
         let restore_app = app.clone();
         let cleanup_app = app.clone();
-        coordinator.request_checked(
+        (coordinator.request_checked(
             || {
                 if authorize_settings_instance(&window, app)? != initial_caller {
                     return Err("Unauthorized Settings instance".into());
@@ -204,7 +220,8 @@ pub(crate) fn request_shell_exit(
             move || crate::appbar::restore_on_shell_exit(&restore_app),
             move |deadline| cleanup_native_resources(cleanup_app, deadline),
             terminate_current_process,
-        )
+        ))
+        .map_err(IpcError::from)
     }
     #[cfg(not(windows))]
     {

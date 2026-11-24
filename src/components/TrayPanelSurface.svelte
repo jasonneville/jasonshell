@@ -1,7 +1,9 @@
 <script lang="ts">
   import './TrayPanelSurface.css';
   import { onMount } from 'svelte';
+  import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
+  import { IconButton, InlineStatus, panelEnter } from '../ui';
   import {
     hideTrayPanel,
     invokeTrayPanelIcon,
@@ -9,14 +11,14 @@
     TRAY_PANEL_OPEN_EVENT,
     type SystemTrayIconSnapshot
   } from '../lib/trayPanel';
-  import { listen } from '@tauri-apps/api/event';
+  import { listenHere, subscribeAll } from '../ipc/subscriptions';
 
-  let icons: SystemTrayIconSnapshot[] = [];
-  let loading = false;
-  let loadError = '';
-  let invokeError = '';
-  let activeIconId: string | null = null;
-  let keyboardRelayIconId: string | null = null;
+  let icons = $state.raw<SystemTrayIconSnapshot[]>([]);
+  let loading = $state(false);
+  let loadError = $state('');
+  let invokeError = $state('');
+  let activeIconId = $state<string | null>(null);
+  let keyboardRelayIconId = $state<string | null>(null);
   let isInvokingTrayIcon = false;
   let disposed = false;
   let openGeneration = 0;
@@ -62,10 +64,11 @@
       invokeError = 'Tray icon action failed. Notification area remains open.';
       console.error(`Failed to invoke tray icon ${icon.id}`, error);
     } finally {
-      if (disposed) return;
-      activeIconId = null;
-      keyboardRelayIconId = null;
-      isInvokingTrayIcon = false;
+      if (!disposed) {
+        activeIconId = null;
+        keyboardRelayIconId = null;
+        isInvokingTrayIcon = false;
+      }
     }
   }
 
@@ -99,55 +102,40 @@
   }
 
   onMount(() => {
-    const unlisteners: Array<() => void> = [];
     disposed = false;
-    function registerAsyncUnlistener(registration: Promise<() => void>) {
-      void registration.then((unlisten) => {
-        if (disposed) {
-          unlisten();
-          return;
-        }
-        unlisteners.push(unlisten);
-      }).catch((error) => {
-        if (!disposed) console.error('Failed to register tray panel listener', error);
-      });
-    }
-
-    registerAsyncUnlistener(listen(TRAY_PANEL_OPEN_EVENT, () => {
-      if (disposed) return;
-      openGeneration += 1;
-      keyboardRelayIconId = null;
-      invokeError = '';
-      void loadTrayIcons();
-    }));
+    const unsubscribe = subscribeAll([
+      () => listenHere(TRAY_PANEL_OPEN_EVENT, () => {
+        if (disposed) return;
+        openGeneration += 1;
+        keyboardRelayIconId = null;
+        invokeError = '';
+        void loadTrayIcons();
+      })
+    ], (error) => {
+      if (!disposed) console.error('Failed to register tray panel listener', error);
+    });
 
     return () => {
       disposed = true;
-      while (unlisteners.length) {
-        try {
-          unlisteners.pop()?.();
-        } catch (error) {
-          console.error('Failed to dispose tray panel listener', error);
-        }
-      }
+      unsubscribe();
     };
   });
 </script>
 
-<svelte:window on:keydown={handleTrayPanelKeydown} />
+<svelte:window onkeydown={handleTrayPanelKeydown} />
 
-<div class="tray-panel" id="tray-panel" role="dialog" tabindex="-1" aria-label="Notification area icons">
+<div class="tray-panel" {@attach panelEnter()} id="tray-panel" role="dialog" tabindex="-1" aria-label="Notification area icons">
   <header class="tray-header">
     <AnchoredPanelCloseButton label="Close notification area icons" onClick={() => void closeTrayPanel()} />
   </header>
   <div class="tray-main">
     {#if invokeError}
-      <div class="tray-state tray-state-error" role="alert">{invokeError}</div>
+      <InlineStatus tone="error">{invokeError}</InlineStatus>
     {/if}
     {#if loading}
-      <div class="tray-state" role="status">Loading notification icons…</div>
+      <InlineStatus tone="loading">Loading notification icons…</InlineStatus>
     {:else if loadError}
-      <div class="tray-state tray-state-error" role="alert">{loadError}</div>
+      <InlineStatus tone="error">{loadError}</InlineStatus>
     {:else if !icons.length}
       <div class="tray-state" role="status">No notification icons are currently available.</div>
     {:else}
@@ -155,19 +143,17 @@
         <ul class="tray-grid" role="list">
           {#each icons as icon (icon.id)}
             <li>
-              <button
-                type="button"
+              <IconButton
                 class="tray-icon-button"
-                aria-label={icon.label}
-                title={icon.label}
-                 disabled={Boolean(activeIconId) && keyboardRelayIconId !== icon.id}
-                 aria-disabled={keyboardRelayIconId === icon.id ? true : undefined}
-                on:click={() => void triggerTrayIcon(icon, 'left')}
-                on:contextmenu={(event) => handleTrayContextMenu(event, icon)}
-                on:keydown={(event) => handleTrayIconKeydown(event, icon)}
+                label={icon.label}
+                disabled={Boolean(activeIconId) && keyboardRelayIconId !== icon.id}
+                aria-disabled={keyboardRelayIconId === icon.id ? true : undefined}
+                onclick={() => void triggerTrayIcon(icon, 'left')}
+                oncontextmenu={(event) => handleTrayContextMenu(event, icon)}
+                onkeydown={(event) => handleTrayIconKeydown(event, icon)}
               >
-                <img src={icon.iconDataUrl} alt="" />
-              </button>
+                <img src={iconSrc(icon.iconUrl)} alt="" onerror={() => markIconFailed(icon.iconUrl)} />
+              </IconButton>
             </li>
           {/each}
         </ul>

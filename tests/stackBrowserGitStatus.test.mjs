@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { resolveDesignTokens } from './support/designTokens.mjs';
 
 const surface = readFileSync(new URL('../src/components/StackPopupSurface.svelte', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/components/StackPopupSurface.css', import.meta.url), 'utf8');
@@ -36,7 +37,7 @@ test('stack browser file-list git status matches workbench glyphs and bare color
   assert.match(surface, /if \(status === 'modified'\) return 'M';/);
   assert.match(surface, /if \(status === 'untracked'\) return '\?';/);
   assert.match(surface, /if \(status === 'conflict'\) return 'M';/);
-  assert.match(css, /\.git-status-badge \{[\s\S]*background: transparent;[\s\S]*border: 0;[\s\S]*font-size: 0\.65rem;[\s\S]*font-weight: 600;/);
+  assert.match(resolveDesignTokens(css), /\.git-status-badge \{[\s\S]*background: transparent;[\s\S]*border: 0;[\s\S]*font-size: 12px;[\s\S]*font-weight: 600;/);
   assert.match(css, /\.git-status-badge \{[\s\S]*position: relative;[\s\S]*top: 1px;/);
   assert.match(css, /\.git-status-badge\.git-status-added \{ color: #76ad4f; \}/);
   assert.match(css, /\.git-status-badge\.git-status-deleted \{ color: #da5b4a; \}/);

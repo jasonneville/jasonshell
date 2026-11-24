@@ -1,6 +1,7 @@
 #![cfg(target_os = "windows")]
 
 use crate::explorer;
+use crate::ipc::IpcError;
 use crate::shell_windows::{
     apply_no_alt_tab_shell_style_to_hwnd, AppResult, CreatedShellWindows,
     BOTTOM_BAR_HEIGHT_LOGICAL, TOP_BAR_HEIGHT_LOGICAL,
@@ -29,11 +30,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, GWL_STYLE, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPIF_SENDCHANGE, SPI_GETWORKAREA, SPI_SETWORKAREA,
     SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    WS_CAPTION, WS_THICKFRAME,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_CAPTION, WS_THICKFRAME,
 };
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
 pub struct WindowRectSnapshot {
     pub left: i32,
     pub top: i32,
@@ -43,7 +43,7 @@ pub struct WindowRectSnapshot {
     pub height: i32,
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FrontendSurfaceMetrics {
     pub label: String,
@@ -52,7 +52,7 @@ pub struct FrontendSurfaceMetrics {
     pub client_height: i32,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellSurfaceRuntimeMetrics {
     pub label: String,
@@ -64,21 +64,21 @@ pub struct ShellSurfaceRuntimeMetrics {
     pub webview_height_ok: bool,
 }
 
-#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ShellBarResizeEdge {
     Top,
     Bottom,
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResizeShellBarRequest {
     pub edge: ShellBarResizeEdge,
     pub height_logical: f64,
 }
 
-#[derive(Clone, Debug, serde::Serialize, PartialEq)]
+#[derive(Clone, Debug, serde::Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResizeShellBarResponse {
     pub edge: ShellBarResizeEdge,
@@ -94,6 +94,14 @@ pub struct ShellRuntimeState {
     pub baseline_work_area: Option<RECT>,
     pub registered_appbars: Vec<isize>,
     shell_layout: Option<ShellSurfaceLayout>,
+    /// Logical (top, bottom) bar heights the committed layout was built from.
+    /// Updated on activation, on every resize and by lifecycle relayouts; this,
+    /// not the settings file (written on pointer-up), is the truth for relayout.
+    bar_heights_logical: Option<(f64, f64)>,
+    /// Consecutive work-area repairs the desktop did not accept.
+    work_area_repair_failures: u32,
+    /// Last futile QUERYPOS-vs-committed disagreement (see `lifecycle_ops`).
+    query_latch: Option<lifecycle_ops::QueryLatch>,
     fullscreen_state: FullscreenAppBarState,
     activation_phase: ActivationPhase,
     fullscreen_guard_stop: Option<Arc<AtomicBool>>,
@@ -252,8 +260,8 @@ pub fn activate_shell_surfaces(app: &mut App, windows: &CreatedShellWindows) -> 
                     settings.ui.bottom_bar_height_logical,
                 ),
                 Err(error) => {
-                    eprintln!(
-                        "warning: failed to load shell settings for AppBar startup: {error}; using default shell bar heights"
+                    tracing::warn!(
+                        "failed to load shell settings for AppBar startup: {error}; using default shell bar heights"
                     );
                     (TOP_BAR_HEIGHT_LOGICAL, BOTTOM_BAR_HEIGHT_LOGICAL)
                 }
@@ -275,9 +283,14 @@ pub fn activate_shell_surfaces(app: &mut App, windows: &CreatedShellWindows) -> 
             top_height_logical,
             bottom_height_logical,
         );
-        Ok((monitor_rect, top_rect, bottom_rect))
+        Ok((
+            monitor_rect,
+            top_rect,
+            bottom_rect,
+            (top_height_logical, bottom_height_logical),
+        ))
     })();
-    let (monitor_rect, top_rect, bottom_rect) = match activation_inputs {
+    let (monitor_rect, top_rect, bottom_rect, activation_heights) = match activation_inputs {
         Ok(inputs) => inputs,
         Err(error) => {
             let state = app_handle.state::<Mutex<ShellRuntimeState>>();
@@ -312,7 +325,15 @@ pub fn activate_shell_surfaces(app: &mut App, windows: &CreatedShellWindows) -> 
         }
     };
     let state = app_handle.state::<Mutex<ShellRuntimeState>>();
-    commit_activation_plan(&state, app_handle.clone(), effects).or_else(|failure| {
+    let committed = commit_activation_plan(&state, app_handle.clone(), effects);
+    if committed.is_ok() {
+        // Relayouts build on the heights the layout was committed with, not on
+        // whatever the settings file says later (it lags a drag-resize).
+        if let Ok(mut runtime) = state.lock() {
+            runtime.bar_heights_logical = Some(activation_heights);
+        }
+    }
+    committed.or_else(|failure| {
         let error = failure.error;
         let rollback_error = rollback_activation_side_effects(failure.effects);
         match rollback_error {
@@ -375,7 +396,7 @@ pub fn cleanup_shell_surfaces(app_handle: &AppHandle) -> AppResult<()> {
 /// Signal the guards, but do not wait for completion before attempting restore.
 pub(crate) fn restore_on_shell_exit(app: &AppHandle) {
     if cleanup_shell_surfaces(app).is_err() {
-        eprintln!("AppBar restoration was incomplete during JasonShell exit");
+        tracing::error!("AppBar restoration was incomplete during JasonShell exit");
     }
 }
 
@@ -437,12 +458,16 @@ fn activation_commit_failure_effects(effects: &ActivationSideEffects) -> Activat
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn resize_shell_bar(
+    window: tauri::WebviewWindow,
     app_handle: AppHandle,
     request: ResizeShellBarRequest,
-) -> Result<ResizeShellBarResponse, String> {
+) -> Result<ResizeShellBarResponse, IpcError> {
+    crate::ipc::policy::authorize(&window, "resize_shell_bar")?;
     let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    resize_shell_bar_for_app(&app_handle, request).map_err(|error| error.to_string())
+    (resize_shell_bar_for_app(&app_handle, request).map_err(|error| error.to_string()))
+        .map_err(IpcError::from)
 }
 
 pub(crate) fn resize_shell_bar_for_app(
@@ -463,7 +488,13 @@ pub(crate) fn resize_shell_bar_for_app(
         .scale_factor();
     let height = super::shell_windows::to_physical_height(height_logical, scale_factor);
 
-    resize_shell_bar_runtime(app_handle, request.edge, height)?;
+    resize_shell_bar_runtime(
+        app_handle,
+        request.edge,
+        height,
+        height_logical,
+        scale_factor,
+    )?;
 
     Ok(ResizeShellBarResponse {
         edge: request.edge,
@@ -475,6 +506,8 @@ fn resize_shell_bar_runtime(
     app_handle: &AppHandle,
     edge: ShellBarResizeEdge,
     height: i32,
+    height_logical: f64,
+    scale_factor: f64,
 ) -> AppResult<()> {
     let state = app_handle.state::<Mutex<ShellRuntimeState>>();
     let mut state = state.lock().expect("shell runtime state is poisoned");
@@ -505,6 +538,16 @@ fn resize_shell_bar_runtime(
     move_window_to_rect(top_hwnd, top_rect)?;
     move_window_to_rect(bottom_hwnd, bottom_rect)?;
 
+    // Committed before the settings file is written (pointer-up), so lifecycle
+    // relayouts see the live heights and never snap a drag back.
+    state.bar_heights_logical = Some(heights_after_resize(
+        state.bar_heights_logical,
+        &layout,
+        scale_factor,
+        edge,
+        height_logical,
+    ));
+    state.work_area_repair_failures = 0;
     state.shell_layout = Some(ShellSurfaceLayout {
         top_rect,
         bottom_rect,
@@ -515,6 +558,32 @@ fn resize_shell_bar_runtime(
     super::shell_windows::reposition_speech_indicator(app_handle, indicator_bottom_top)?;
 
     Ok(())
+}
+
+/// New committed logical heights after one bar was resized; the other bar keeps
+/// its committed height, derived from the layout when none was recorded yet.
+fn heights_after_resize(
+    committed: Option<(f64, f64)>,
+    layout: &ShellSurfaceLayout,
+    scale_factor: f64,
+    edge: ShellBarResizeEdge,
+    height_logical: f64,
+) -> (f64, f64) {
+    let scale = if scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let (top, bottom) = committed.unwrap_or_else(|| {
+        (
+            f64::from(rect_thickness(layout.top_rect, AppBarEdge::Top)) / scale,
+            f64::from(rect_thickness(layout.bottom_rect, AppBarEdge::Bottom)) / scale,
+        )
+    });
+    match edge {
+        ShellBarResizeEdge::Top => (height_logical, bottom),
+        ShellBarResizeEdge::Bottom => (top, height_logical),
+    }
 }
 
 fn ensure_shell_bar_resize_allowed(
@@ -660,6 +729,22 @@ fn run_activation_side_effects(
             .copied()
             .find(|snapshot| snapshot.monitor_rect == monitor_rect),
     );
+    // The watchdog restores this baseline if the shell dies; record it before
+    // the first hide writes the crash marker.
+    crate::shell_lifecycle::marker::note_baseline(
+        [
+            baseline_work_area.left,
+            baseline_work_area.top,
+            baseline_work_area.right,
+            baseline_work_area.bottom,
+        ],
+        [
+            monitor_rect.left,
+            monitor_rect.top,
+            monitor_rect.right,
+            monitor_rect.bottom,
+        ],
+    );
     let use_taskbar_v2 = taskbar_suppression_v2_enabled_from_env();
     let mut effects = ActivationSideEffects {
         baseline_work_area,
@@ -738,7 +823,7 @@ fn run_activation_side_effects(
     );
     if let Some(snapshot) = effects.hidden_explorer_taskbars.first().copied() {
         if !try_effect!(explorer::enforce_taskbar_hidden(snapshot), effects) {
-            eprintln!("Explorer taskbar remained visible after startup retries; guard thread will continue enforcement");
+            tracing::warn!("Explorer taskbar remained visible after startup retries; guard thread will continue enforcement");
         }
     }
     try_effect!(move_window_to_rect(top_hwnd, resolved_top_rect), effects);
@@ -774,7 +859,9 @@ fn run_activation_side_effects(
     );
     if let Some(snapshot) = effects.hidden_explorer_taskbars.first().copied() {
         if !try_effect!(explorer::enforce_taskbar_hidden(snapshot), effects) {
-            eprintln!("Explorer taskbar was still visible after shell surfaces finished showing");
+            tracing::warn!(
+                "Explorer taskbar was still visible after shell surfaces finished showing"
+            );
         }
     }
     effects.shell_layout = ShellSurfaceLayout {
@@ -1077,10 +1164,10 @@ fn set_work_area_with_retry(rect: RECT, context: &str) -> AppResult<()> {
 fn sync_work_area_best_effort(rect: RECT, context: &str) -> AppResult<()> {
     match sync_work_area_best_effort_with(rect, set_work_area, get_work_area) {
         WorkAreaSyncResult::SetFailed => {
-            eprintln!("warning: could not set {context}; AppBar geometry remains authoritative");
+            tracing::warn!("could not set {context}; AppBar geometry remains authoritative");
         }
         WorkAreaSyncResult::GetFailed => {
-            eprintln!("warning: could not read {context}; AppBar geometry remains authoritative");
+            tracing::warn!("could not read {context}; AppBar geometry remains authoritative");
         }
         WorkAreaSyncResult::Ok | WorkAreaSyncResult::Mismatch => {}
     }
@@ -1153,7 +1240,7 @@ fn set_work_area_with_retry_or_warn(rect: RECT, context: &str) -> AppResult<()> 
         Err(error) => {
             let message = error.to_string();
             if message.contains("failed to restore") {
-                eprintln!("warning: {message}; continuing with observed work area");
+                tracing::warn!("{message}; continuing with observed work area");
                 Ok(())
             } else {
                 Err(error)
@@ -1288,7 +1375,7 @@ where
             }
         } else {
             stable_polls = 0;
-            eprintln!(
+            tracing::warn!(
                 "{label} runtime rect drift detected (observed: {},{},{},{} height={}; expected: {},{},{},{}) - reapplying shell rect",
                 rect.left,
                 rect.top,
@@ -1365,7 +1452,7 @@ pub fn capture_shell_surface_runtime_metrics(
         client_height: frontend.client_height,
     };
 
-    eprintln!(
+    tracing::debug!(
         "runtime shell metrics label={} native_rect={},{},{},{} native_height={} outer_height={} inner_height={} client_height={} native_height_ok={} webview_height_ok={}",
         metrics.label,
         metrics.native_rect.left,
@@ -1398,6 +1485,7 @@ fn stop_runtime_guard_handles(
 ) -> Option<Arc<Mutex<Vec<explorer::ExplorerTaskbarSnapshot>>>> {
     if let Some(stop) = handles.fullscreen_stop {
         stop.store(true, Ordering::Relaxed);
+        crate::shell_lifecycle::pollers::wake_fullscreen();
     }
     if let Some(stop) = handles.taskbar_stop {
         stop.store(true, Ordering::Relaxed);
@@ -1417,7 +1505,7 @@ fn begin_cleanup_plan(state: &Mutex<ShellRuntimeState>) -> AppResult<CleanupSide
     // finish (bounded) before cleanup takes the state, so it cannot overwrite the work
     // area cleanup restores. No lock is held here, and transitions never wait on cleanup.
     if !wait_for_fullscreen_transition_idle(CLEANUP_TRANSITION_WAIT) {
-        eprintln!("warning: fullscreen shell transition still running during cleanup");
+        tracing::warn!("fullscreen shell transition still running during cleanup");
     }
     let legacy_owned = {
         let mut state = state.lock().expect("shell runtime state is poisoned");
@@ -1435,13 +1523,18 @@ fn begin_cleanup_plan(state: &Mutex<ShellRuntimeState>) -> AppResult<CleanupSide
         // Shutdown cannot wait for either guard worker. An in-flight taskbar
         // operation shares the snapshot mutex with restoration; after the stop
         // signal, no new operation may modify those snapshots.
-        if let Some(stop) = handles.fullscreen_stop { stop.store(true, Ordering::Release); }
-        if let Some(stop) = handles.taskbar_stop { stop.store(true, Ordering::Release); }
+        if let Some(stop) = handles.fullscreen_stop {
+            stop.store(true, Ordering::Release);
+        }
+        if let Some(stop) = handles.taskbar_stop {
+            stop.store(true, Ordering::Release);
+        }
         handles.legacy_taskbar_guard_owned
     };
     explorer::request_taskbar_reconcile();
 
-    let legacy_snapshots = legacy_owned.and_then(|owned| owned.lock().ok().map(|items| items.clone()));
+    let legacy_snapshots =
+        legacy_owned.and_then(|owned| owned.lock().ok().map(|items| items.clone()));
     let mut state = state.lock().expect("shell runtime state is poisoned");
     if let Some(snapshots) = legacy_snapshots {
         state.hidden_explorer_taskbars = snapshots;
@@ -1582,13 +1675,6 @@ where
             }
         }
     }
-    // The hidden marker goes only once every owned taskbar is visible again. Unit
-    // tests drive this function with fake restorers and must not touch the real marker.
-    #[cfg(not(test))]
-    explorer::finish_taskbar_restore(&restore_results);
-    #[cfg(test)]
-    drop(restore_results);
-
     if let Some(baseline_work_area) = state.baseline_work_area.take() {
         if let Err(error) = restore_work_area(
             baseline_work_area,
@@ -1596,8 +1682,18 @@ where
         ) {
             cleanup_errors.push(error.to_string());
             state.baseline_work_area = Some(baseline_work_area);
+            // A failed work-area restore keeps the crash marker so the watchdog
+            // (or the next start) still finishes the job.
+            restore_results.push(false);
         }
     }
+    // The hidden marker goes only once every owned taskbar is visible again AND
+    // the baseline work area was restored. Unit tests drive this function with
+    // fake restorers and must not touch the real marker.
+    #[cfg(not(test))]
+    explorer::finish_taskbar_restore(&restore_results);
+    #[cfg(test)]
+    drop(restore_results);
 
     state.cleaned_up = true;
     state.fullscreen_state = FullscreenAppBarState::Reserved;
@@ -1623,16 +1719,29 @@ fn start_fullscreen_guard_owned(app_handle: AppHandle) -> StartedFullscreenGuard
     let guard = thread::spawn(move || {
         let guard_started_at = Instant::now();
         let mut retry_state = GuardRetryState::default();
+        let mut wake_generation = 0;
         while !stop_signal.load(Ordering::Relaxed) {
             FULLSCREEN_GUARD_WAKE_COUNT.fetch_add(1, Ordering::Relaxed);
             let now = Instant::now();
+            // Paused while the session is locked/disconnected/suspended; the
+            // lifecycle layer wakes this loop on resume and on fullscreen hints.
+            if crate::shell_lifecycle::pollers::paused() {
+                wake_generation = crate::shell_lifecycle::pollers::wait_fullscreen_wake(
+                    wake_generation,
+                    Duration::from_secs(5),
+                );
+                continue;
+            }
             if let Some(target) = foreground_fullscreen_target_for_layout_with_state(&app_handle) {
                 if guard_retry_prepare_target(&mut retry_state, target, now) {
                     let sync_result =
                         sync_fullscreen_shell_surfaces_for_target(&app_handle, target);
                     if let Err(error) = sync_result {
                         if retry_state.failures == 0 {
-                            eprintln!("fullscreen shell sync failed: {error}");
+                            tracing::warn!(
+                                "fullscreen shell sync failed: {}",
+                                crate::observability::one_line(&error)
+                            );
                         }
                         guard_retry_register_failure(&mut retry_state, now);
                     } else {
@@ -1640,9 +1749,24 @@ fn start_fullscreen_guard_owned(app_handle: AppHandle) -> StartedFullscreenGuard
                     }
                 }
             }
-            thread::sleep(FULLSCREEN_GUARD_POLL_DELAY);
+            // 1 s fallback while AppBar fullscreen hints are live, 250 ms when
+            // callback registration failed; a hint wakes this wait immediately.
+            // While the bars are released or parked they are unregistered and
+            // receive no hints, so the exit from fullscreen needs the fast poll.
+            let bars_released = app_handle
+                .state::<Mutex<ShellRuntimeState>>()
+                .try_lock()
+                .map(|state| state.fullscreen_state != FullscreenAppBarState::Reserved)
+                .unwrap_or(false);
+            let delay = if bars_released {
+                FULLSCREEN_GUARD_POLL_DELAY
+            } else {
+                crate::shell_lifecycle::pollers::fullscreen_poll_delay()
+            };
+            wake_generation =
+                crate::shell_lifecycle::pollers::wait_fullscreen_wake(wake_generation, delay);
         }
-        eprintln!(
+        tracing::info!(
             "fullscreen guard summary duration_ms={} wake_count={}",
             guard_started_at.elapsed().as_millis(),
             FULLSCREEN_GUARD_WAKE_COUNT.load(Ordering::Relaxed)
@@ -1657,6 +1781,7 @@ fn start_fullscreen_guard_owned(app_handle: AppHandle) -> StartedFullscreenGuard
 
 fn stop_fullscreen_guard_owned(handles: StartedFullscreenGuardHandles) {
     handles.fullscreen_stop.store(true, Ordering::Relaxed);
+    crate::shell_lifecycle::pollers::wake_fullscreen();
     let _ = handles.fullscreen_guard.join();
 }
 
@@ -2012,9 +2137,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
     // A failed restore can leave registrations tracked. They must be removed
     // successfully before a retry can issue a new ABM_NEW for either HWND.
     if !tracked.is_empty() {
-        if let Err(error) =
-            prepare_fullscreen_restore_retry_with(&mut tracked, unregister_appbar)
-        {
+        if let Err(error) = prepare_fullscreen_restore_retry_with(&mut tracked, unregister_appbar) {
             let mut state = runtime.lock().expect("shell runtime state is poisoned");
             put_back_tracked_appbars(&mut state, tracked);
             return Err(error);
@@ -2057,7 +2180,10 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
                     )
                 },
             )?;
-            (applied, restored_shell_surface_layout(layout, top_rect, bottom_rect))
+            (
+                applied,
+                restored_shell_surface_layout(layout, top_rect, bottom_rect),
+            )
         }
         Err(error) => {
             let mut cleanup_errors = Vec::new();
@@ -2307,13 +2433,25 @@ fn start_taskbar_guard(state: &mut ShellRuntimeState, monitor_rect: RECT) {
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_signal = Arc::clone(&stop);
+    // The guard reads the monitor each pass: a resolution or primary-monitor
+    // change must not leave it filtering live taskbars by a stale rectangle.
+    explorer::set_guard_monitor_rect(monitor_rect);
     let guard = thread::spawn(move || {
         while !stop_signal.load(Ordering::Relaxed) {
+            let paused = crate::shell_lifecycle::pollers::paused();
             if let Ok(mut snapshots) = owned.lock() {
-                if stop_signal.load(Ordering::Acquire) { break; }
-                let _ = explorer::reconcile_primary_taskbar_ownership(&mut snapshots, monitor_rect);
+                if stop_signal.load(Ordering::Acquire) {
+                    break;
+                }
+                if !paused {
+                    let current_monitor = explorer::guard_monitor_rect().unwrap_or(monitor_rect);
+                    let _ = explorer::reconcile_primary_taskbar_ownership(
+                        &mut snapshots,
+                        current_monitor,
+                    );
+                }
             }
-            thread::sleep(Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(if paused { 500 } else { 100 }));
         }
     });
 
@@ -2335,8 +2473,13 @@ fn start_taskbar_guard_v2(
             if stop_signal.load(Ordering::Relaxed) {
                 break;
             }
+            if crate::shell_lifecycle::pollers::paused() {
+                continue;
+            }
             if let Ok(mut snapshots) = owned.lock() {
-                if stop_signal.load(Ordering::Acquire) { break; }
+                if stop_signal.load(Ordering::Acquire) {
+                    break;
+                }
                 let _ = explorer::reconcile_owned_taskbars(&mut snapshots);
             }
         }
@@ -2456,6 +2599,9 @@ mod tests {
             baseline_work_area: Some(baseline_work_area),
             registered_appbars: Vec::new(),
             shell_layout: None,
+            bar_heights_logical: None,
+            work_area_repair_failures: 0,
+            query_latch: None,
             fullscreen_state: FullscreenAppBarState::Reserved,
             activation_phase: ActivationPhase::Idle,
             fullscreen_guard_stop: None,
@@ -3735,6 +3881,11 @@ mod tests {
         assert!(!rect_covers_target(too_small, monitor));
     }
 }
+
+// Lifecycle (Explorer restart, display/DPI change, session/power) AppBar
+// operations live with the lifecycle code but need this module's private items.
+#[path = "shell_lifecycle/appbar_ops.rs"]
+pub(crate) mod lifecycle_ops;
 
 #[cfg(test)]
 #[path = "appbar_tier0_tests.rs"]

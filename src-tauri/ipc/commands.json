@@ -1,0 +1,1829 @@
+[
+  {
+    "name": "ack_stack_terminal_output",
+    "path": "stack_popup::ack_stack_terminal_output",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "act_on_quick_command_notification",
+    "path": "quick_command_notification::act_on_quick_command_notification",
+    "windows": [
+      "quick-command-notification"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits"
+  },
+  {
+    "name": "activate_task_gallery_window",
+    "path": "task_gallery::activate_task_gallery_window",
+    "windows": [
+      "task-gallery"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "activate_task_window",
+    "path": "task_windows::activate_task_window",
+    "windows": [
+      "bottom-bar",
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "allocate_task_preview_request_id",
+    "path": "task_preview::allocate_task_preview_request_id",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "rustGuard wider than callers: task-gallery."
+  },
+  {
+    "name": "attach_stack_terminal_session",
+    "path": "stack_popup::attach_stack_terminal_session",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "begin_stack_popup_focus_loss_hold",
+    "path": "stack_popup::begin_stack_popup_focus_loss_hold",
+    "windows": [
+      "stack-popup",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "begin_standard_hotkey_capture",
+    "path": "settings::begin_standard_hotkey_capture",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "cancel_snip",
+    "path": "snipping::runtime::cancel_snip",
+    "windows": [
+      "snip-overlay-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "capture_speech_paste_target",
+    "path": "speech_runtime::capture_speech_paste_target",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "close_task_gallery_previewed_window",
+    "path": "task_gallery::close_task_gallery_previewed_window",
+    "windows": [
+      "task-preview"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "close_task_gallery_window",
+    "path": "task_gallery::close_task_gallery_window",
+    "windows": [
+      "task-gallery"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "close_task_window",
+    "path": "task_windows::close_task_window",
+    "windows": [
+      "task-preview"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "commit_stack_local_drop",
+    "path": "stack_popup::commit_stack_local_drop",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "complete_snip",
+    "path": "snipping::runtime::complete_snip",
+    "windows": [
+      "snip-overlay-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "copy_search_text",
+    "path": "search_panel::copy_search_text",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "copy_snip",
+    "path": "snipping::runtime::copy_snip",
+    "windows": [
+      "snip-preview-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "copy_speech_history_transcript",
+    "path": "speech_runtime::copy_speech_history_transcript",
+    "windows": [
+      "speech-history-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "copy_stack_items",
+    "path": "stack_popup::copy_stack_items",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: terminal-panel."
+  },
+  {
+    "name": "cut_stack_items",
+    "path": "stack_popup::cut_stack_items",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: terminal-panel."
+  },
+  {
+    "name": "delete_stack_items",
+    "path": "stack_popup::delete_stack_items",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "detach_stack_terminal_session",
+    "path": "stack_popup::detach_stack_terminal_session",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "dismiss_snip",
+    "path": "snipping::runtime::dismiss_snip",
+    "windows": [
+      "snip-preview-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "end_stack_popup_focus_loss_hold",
+    "path": "stack_popup::end_stack_popup_focus_loss_hold",
+    "windows": [
+      "stack-popup",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "end_standard_hotkey_capture",
+    "path": "settings::end_standard_hotkey_capture",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "export_diagnostics",
+    "path": "diagnostics::export_diagnostics",
+    "windows": [],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "contract": "native: diagnostics contract driven from Rust and tests; no renderer holds a grant",
+    "note": "unused NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "extract_stack_archive",
+    "path": "stack_popup::extract_stack_archive",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "blocking_exempt": "Planning stats the archive and the extractor path before the extraction itself runs under spawn_blocking; the long work is off the runtime thread."
+  },
+  {
+    "name": "get_audio_state",
+    "path": "audio::get_audio_state",
+    "windows": [
+      "audio-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "get_process_manager_context",
+    "path": "process_manager::get_process_manager_context",
+    "windows": [
+      "process-manager"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "get_quick_command_notification",
+    "path": "quick_command_notification::get_quick_command_notification",
+    "windows": [
+      "quick-command-notification"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits"
+  },
+  {
+    "name": "get_search_panel_payload",
+    "path": "search_panel::get_search_panel_payload",
+    "windows": [
+      "search-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "get_snip_context",
+    "path": "snipping::runtime::get_snip_context",
+    "windows": [
+      "snip-overlay-*",
+      "snip-preview-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "get_snip_image",
+    "path": "snipping::runtime::get_snip_image",
+    "windows": [
+      "snip-overlay-*",
+      "snip-preview-*"
+    ],
+    "thread": "async",
+    "raw_response": "binary PNG bytes via tauri::ipc::Response; tauri 2.10 has no specta Type for it, so it is registered in the handler but typed by hand in src/ipc/rawCommands.ts",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "get_speech_history",
+    "path": "speech_runtime::get_speech_history",
+    "windows": [
+      "speech-history-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "get_speech_model_status",
+    "path": "speech_runtime::get_speech_model_status",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "get_speech_status",
+    "path": "speech_runtime::get_speech_status",
+    "windows": [
+      "speech-indicator"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "get_stack_git_context",
+    "path": "stack_popup::get_stack_git_context",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "get_stack_git_metadata",
+    "path": "stack_popup::get_stack_git_metadata",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "get_stack_git_status",
+    "path": "stack_popup::get_stack_git_status",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "get_stack_git_summary",
+    "path": "stack_popup::get_stack_git_summary",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "get_stack_popup_request",
+    "path": "stack_popup::get_stack_popup_request",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "get_stack_terminal_cwd",
+    "path": "stack_popup::get_stack_terminal_cwd",
+    "windows": [],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused"
+  },
+  {
+    "name": "get_standard_hotkey_status",
+    "path": "settings::get_standard_hotkey_status",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "get_system_info_snapshot",
+    "path": "process_manager::get_system_info_snapshot",
+    "windows": [
+      "process-manager"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "get_taskbar_runtime_diagnostics",
+    "path": "task_windows::get_taskbar_runtime_diagnostics",
+    "windows": [],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_audio_panel",
+    "path": "audio_panel::hide_audio_panel",
+    "windows": [
+      "audio-panel",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_calendar_panel",
+    "path": "calendar_panel::hide_calendar_panel",
+    "windows": [
+      "calendar-panel",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_command_panel",
+    "path": "command_panel::hide_command_panel",
+    "windows": [
+      "command-panel",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_context_menu_overlay",
+    "path": "context_menu_overlay::hide_context_menu_overlay",
+    "windows": [
+      "context-menu-overlay"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+  },
+  {
+    "name": "hide_process_manager",
+    "path": "process_manager::hide_process_manager",
+    "windows": [
+      "process-manager"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "hide_quick_launch_panel",
+    "path": "quick_launch_panel::hide_quick_launch_panel",
+    "windows": [
+      "bottom-bar",
+      "quick-launch-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+  },
+  {
+    "name": "hide_quick_launch_panel_on_focus_loss",
+    "path": "quick_launch_panel::hide_quick_launch_panel_on_focus_loss",
+    "windows": [
+      "quick-launch-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+  },
+  {
+    "name": "hide_search_panel",
+    "path": "search_panel::hide_search_panel",
+    "windows": [
+      "search-panel",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_settings_panel",
+    "path": "settings_panel::hide_settings_panel",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_speech_history_panel",
+    "path": "speech_history_panel::hide_speech_history_panel",
+    "windows": [
+      "speech-history-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_stack_popup",
+    "path": "stack_popup::hide_stack_popup",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_task_gallery",
+    "path": "task_gallery::hide_task_gallery",
+    "windows": [
+      "bottom-bar",
+      "task-gallery"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "hide_task_gallery_on_focus_loss",
+    "path": "task_gallery::hide_task_gallery_on_focus_loss",
+    "windows": [
+      "task-gallery"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits"
+  },
+  {
+    "name": "hide_task_gallery_window_preview",
+    "path": "task_gallery::hide_task_gallery_window_preview",
+    "windows": [],
+    "thread": "main",
+    "reason": "timing-critical: requestId ordering with show/hide of the task preview window; window calls stay on the UI thread",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused"
+  },
+  {
+    "name": "hide_task_window_preview",
+    "path": "task_preview::hide_task_window_preview",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "main",
+    "reason": "timing-critical: requestId ordering with show/hide of the task preview window; window calls stay on the UI thread",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_terminal_panel",
+    "path": "terminal_panel::hide_terminal_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "hide_tray_panel",
+    "path": "tray_panel::hide_tray_panel",
+    "windows": [
+      "top-bar",
+      "tray-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "import_speech_model",
+    "path": "speech_runtime::import_speech_model",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "import_speech_model_folder",
+    "path": "speech_runtime::import_speech_model_folder",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "invoke_system_tray_icon",
+    "path": "system_tray::invoke_system_tray_icon",
+    "windows": [
+      "tray-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "kill_process",
+    "path": "process_manager::kill_process",
+    "windows": [
+      "process-manager"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "launch_app_path",
+    "path": "shell_paths::launch_app_path",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "list_open_task_windows",
+    "path": "task_windows::list_open_task_windows",
+    "windows": [
+      "bottom-bar",
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "list_pinned_stack_folders",
+    "path": "stack_popup::list_pinned_stack_folders",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "list_pinned_taskbar_apps",
+    "path": "launchers::list_pinned_taskbar_apps",
+    "windows": [
+      "bottom-bar",
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "list_processes",
+    "path": "process_manager::list_processes",
+    "windows": [
+      "process-manager"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "list_quick_command_history",
+    "path": "quick_commands::list_quick_command_history",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "list_stack_open_with_candidates",
+    "path": "stack_popup::list_stack_open_with_candidates",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "list_stack_terminals",
+    "path": "stack_popup::list_stack_terminals",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "blocking_exempt": "Joins only drain threads that already reported is_finished (reap_finished_terminal_drains), so the join returns immediately; no PTY or child wait happens on this thread.",
+    "note": "rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "list_system_tray_icons",
+    "path": "system_tray::list_system_tray_icons",
+    "windows": [
+      "tray-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "list_taskbar_process_windows",
+    "path": "task_windows::list_taskbar_process_windows",
+    "windows": [
+      "process-manager"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "load_shell_settings",
+    "path": "settings::load_shell_settings",
+    "windows": [
+      "bottom-bar",
+      "command-panel",
+      "settings-panel",
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "Rust redacts quickCommands for callers other than command-panel. rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "load_ui_state",
+    "path": "ui_state::load_ui_state",
+    "windows": [
+      "audio-panel",
+      "bottom-bar",
+      "calendar-panel",
+      "command-panel",
+      "context-menu-overlay",
+      "process-manager",
+      "quick-command-notification",
+      "quick-launch-panel",
+      "search-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "speech-indicator",
+      "stack-popup",
+      "task-gallery",
+      "task-preview",
+      "terminal-panel",
+      "top-bar",
+      "tray-panel"
+    ],
+    "thread": "async",
+    "note": "Every surface reads the Rust-owned UI state (themes, preferences, orders); snip windows keep their first-paint cache."
+  },
+  {
+    "name": "maximize_task_window",
+    "path": "task_windows::maximize_task_window",
+    "windows": [
+      "task-preview"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "migrate_ui_state_if_absent",
+    "path": "ui_state::migrate_ui_state_if_absent",
+    "windows": [
+      "bottom-bar",
+      "settings-panel",
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "One-time, first-writer-wins seed from a renderer localStorage copy."
+  },
+  {
+    "name": "new_stack_folder",
+    "path": "stack_popup::new_stack_folder",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: terminal-panel."
+  },
+  {
+    "name": "new_stack_text_file",
+    "path": "stack_popup::new_stack_text_file",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: terminal-panel."
+  },
+  {
+    "name": "open_quick_command_artifact_location",
+    "path": "quick_commands::open_quick_command_artifact_location",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_quick_command_url",
+    "path": "quick_commands::open_quick_command_url",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_search_url",
+    "path": "search_panel::open_search_url",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_shell_path",
+    "path": "shell_paths::open_shell_path",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "open_stack_folder_in_vscode",
+    "path": "stack_popup::open_stack_folder_in_vscode",
+    "windows": [
+      "stack-popup",
+      "terminal-panel",
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_stack_git_remote_url",
+    "path": "stack_popup::open_stack_git_remote_url",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_stack_item",
+    "path": "stack_popup::open_stack_item",
+    "windows": [
+      "stack-popup",
+      "terminal-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_stack_item_with_app",
+    "path": "stack_popup::open_stack_item_with_app",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_stack_item_with_picker",
+    "path": "stack_popup::open_stack_item_with_picker",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_stack_terminal_here",
+    "path": "stack_popup::open_stack_terminal_here",
+    "windows": [
+      "stack-popup",
+      "terminal-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "paste_stack_items",
+    "path": "stack_popup::paste_stack_items",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "blocking_exempt": "Planning stats the destination folder (normalize_existing_dir) before the copy itself moves into spawn_blocking; the long work and all byte copying are off the runtime thread.",
+    "note": "rustGuard wider than callers: terminal-panel."
+  },
+  {
+    "name": "pick_quick_command_artifact_location",
+    "path": "command_panel::pick_quick_command_artifact_location",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "pin_stack_folder",
+    "path": "stack_popup::pin_stack_folder",
+    "windows": [
+      "stack-popup",
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "prepare_stack_local_drop",
+    "path": "stack_popup::prepare_stack_local_drop",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "publish_search_panel",
+    "path": "search_panel::publish_search_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "read_stack_basic_text_file",
+    "path": "stack_popup::read_stack_basic_text_file",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "read_stack_folder",
+    "path": "stack_popup::read_stack_folder",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "record_diagnostic",
+    "path": "diagnostics::record_diagnostic",
+    "windows": [],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "contract": "native: diagnostics contract driven from Rust and tests; no renderer holds a grant",
+    "note": "unused NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "relay_shell_event",
+    "path": "ipc::relay::relay_shell_event",
+    "windows": [
+      "bottom-bar",
+      "context-menu-overlay",
+      "search-panel",
+      "task-gallery",
+      "task-preview",
+      "terminal-panel",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "Typed relay for renderer window-to-window events: per-event source labels and fixed targets are enforced in ipc/relay.rs. Synchronous so one window's relays keep their order."
+  },
+  {
+    "name": "rename_stack_item",
+    "path": "stack_popup::rename_stack_item",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "rename_stack_terminal",
+    "path": "stack_popup::rename_stack_terminal",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "renew_standard_hotkey_capture",
+    "path": "settings::renew_standard_hotkey_capture",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "reorder_pinned_stack_folders",
+    "path": "stack_popup::reorder_pinned_stack_folders",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "report_shell_surface_runtime_metrics",
+    "path": "report_shell_surface_runtime_metrics",
+    "windows": [
+      "bottom-bar",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "Surface is renderer supplied; bind to caller label. NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "request_shell_exit",
+    "path": "graceful_exit::request_shell_exit",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "main",
+    "reason": "timing-critical: exclusive graceful-exit admission must stay ordered with the main-thread exit coordinator",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "request_taskbar_windows_refresh",
+    "path": "task_windows::request_taskbar_windows_refresh",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "resize_search_panel",
+    "path": "search_panel::resize_search_panel",
+    "windows": [
+      "search-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "resize_shell_bar",
+    "path": "appbar::resize_shell_bar",
+    "windows": [
+      "bottom-bar",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: AppBar registration and work-area changes must be serialized with the shell runtime lock that the main thread also takes",
+    "blocking_exempt": "SHAppBarMessage work-area retry sleeps (at most 1 s) run under the ShellRuntimeState lock that the main thread also takes; a worker holding that lock would deadlock on cross-thread SetWindowPos while the UI thread waits for the lock, so the AppBar lock contract keeps this command on the UI thread.",
+    "note": "Edge is renderer supplied and not bound to the caller label: either bar can resize the other. NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "resize_stack_popup",
+    "path": "stack_popup::resize_stack_popup",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "resize_stack_terminal",
+    "path": "stack_popup::resize_stack_terminal",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "resolve_stack_item_icons",
+    "path": "stack_popup::resolve_stack_item_icons",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "reveal_stack_item",
+    "path": "stack_popup::reveal_stack_item",
+    "windows": [
+      "stack-popup",
+      "terminal-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "run_control_panel",
+    "path": "shell_paths::run_control_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "run_quick_command",
+    "path": "quick_commands::run_quick_command",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "run_quick_launch_panel_as_admin",
+    "path": "quick_launch_panel::run_quick_launch_panel_as_admin",
+    "windows": [
+      "quick-launch-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "run_search_quick_command",
+    "path": "quick_commands::run_search_quick_command",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "tauri::command(async) on a sync fn."
+  },
+  {
+    "name": "run_task_window_action",
+    "path": "taskbar_menu::run_task_window_action",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "save_command_panel_size",
+    "path": "command_panel::save_command_panel_size",
+    "windows": [],
+    "thread": "async",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused"
+  },
+  {
+    "name": "save_quick_commands_settings",
+    "path": "quick_commands::save_quick_commands_settings",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "save_shell_bar_height",
+    "path": "settings::save_shell_bar_height",
+    "windows": [
+      "bottom-bar",
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "save_shell_bar_lock",
+    "path": "settings::save_shell_bar_lock",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "save_shell_settings",
+    "path": "settings::save_shell_settings",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: command-panel."
+  },
+  {
+    "name": "save_snip",
+    "path": "snipping::runtime::save_snip",
+    "windows": [
+      "snip-preview-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "save_stack_basic_text_file",
+    "path": "stack_popup::save_stack_basic_text_file",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "save_standard_hotkeys",
+    "path": "settings::save_standard_hotkeys",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "save_ui_state",
+    "path": "ui_state::save_ui_state",
+    "windows": [
+      "bottom-bar",
+      "settings-panel",
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "Compare-and-swap per section; Rust emits ui-state:changed after the commit."
+  },
+  {
+    "name": "search_engine",
+    "path": "search::search_engine",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "select_quick_launch_panel",
+    "path": "quick_launch_panel::select_quick_launch_panel",
+    "windows": [
+      "quick-launch-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "send_quick_command_input",
+    "path": "quick_commands::send_quick_command_input",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "set_app_volume",
+    "path": "audio::set_app_volume",
+    "windows": [
+      "audio-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "set_default_audio_input_device",
+    "path": "audio::set_default_audio_input_device",
+    "windows": [
+      "audio-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "set_default_audio_output_device",
+    "path": "audio::set_default_audio_output_device",
+    "windows": [
+      "audio-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "set_master_volume",
+    "path": "audio::set_master_volume",
+    "windows": [
+      "audio-panel"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "set_process_manager_tab",
+    "path": "process_manager::set_process_manager_tab",
+    "windows": [
+      "process-manager"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "show_audio_panel",
+    "path": "audio_panel::show_audio_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_calendar_panel",
+    "path": "calendar_panel::show_calendar_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_centered_search_panel",
+    "path": "search_panel::show_centered_search_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_command_panel",
+    "path": "command_panel::show_command_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+  },
+  {
+    "name": "show_context_menu_overlay",
+    "path": "context_menu_overlay::show_context_menu_overlay",
+    "windows": [
+      "bottom-bar",
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+  },
+  {
+    "name": "show_process_manager",
+    "path": "process_manager::show_process_manager",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "show_quick_launch_panel",
+    "path": "quick_launch_panel::show_quick_launch_panel",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "show_search_panel",
+    "path": "search_panel::show_search_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_settings_panel",
+    "path": "settings_panel::show_settings_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_speech_history_panel",
+    "path": "speech_history_panel::show_speech_history_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_stack_item_properties",
+    "path": "stack_popup::show_stack_item_properties",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "show_stack_popup",
+    "path": "stack_popup::show_stack_popup",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "blocking_exempt": "Reads the saved popup size (one small file) and canonicalizes the target folder before the popup is sized and shown in the same UI turn; both are single local stats, and splitting them would let a hide interleave with a half-positioned popup.",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_task_gallery",
+    "path": "task_gallery::show_task_gallery",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "show_task_gallery_window_preview",
+    "path": "task_gallery::show_task_gallery_window_preview",
+    "windows": [],
+    "thread": "async",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused"
+  },
+  {
+    "name": "show_task_window_preview",
+    "path": "task_preview::show_task_window_preview",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_terminal_panel",
+    "path": "terminal_panel::show_terminal_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_top_bar_pin_context_menu",
+    "path": "taskbar_menu::show_top_bar_pin_context_menu",
+    "windows": [],
+    "thread": "main",
+    "reason": "timing-critical: native modal popup menu must run on the UI thread that owns the window",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "show_tray_panel",
+    "path": "tray_panel::show_tray_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "snip_bar_ready",
+    "path": "snipping::runtime::snip_bar_ready",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "Rust compares the full registered Caller, not only the label. Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "snip_begin_selection",
+    "path": "snipping::runtime::snip_begin_selection",
+    "windows": [
+      "snip-overlay-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "snip_ready",
+    "path": "snipping::runtime::snip_ready",
+    "windows": [
+      "snip-overlay-*"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "stack_git_add_paths",
+    "path": "stack_popup::stack_git_add_paths",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_branches",
+    "path": "stack_popup::stack_git_branches",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_checkout_branch",
+    "path": "stack_popup::stack_git_checkout_branch",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_commit",
+    "path": "stack_popup::stack_git_commit",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_commit_file_diff",
+    "path": "stack_popup::stack_git_commit_file_diff",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_commit_files",
+    "path": "stack_popup::stack_git_commit_files",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_create_branch",
+    "path": "stack_popup::stack_git_create_branch",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_delete_branch",
+    "path": "stack_popup::stack_git_delete_branch",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_diff",
+    "path": "stack_popup::stack_git_diff",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_fetch",
+    "path": "stack_popup::stack_git_fetch",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_ignore_path",
+    "path": "stack_popup::stack_git_ignore_path",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_log",
+    "path": "stack_popup::stack_git_log",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_pull",
+    "path": "stack_popup::stack_git_pull",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_push",
+    "path": "stack_popup::stack_git_push",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_revert_paths",
+    "path": "stack_popup::stack_git_revert_paths",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_stash",
+    "path": "stack_popup::stack_git_stash",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_stash_apply",
+    "path": "stack_popup::stack_git_stash_apply",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_stash_drop",
+    "path": "stack_popup::stack_git_stash_drop",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_stash_file_diff",
+    "path": "stack_popup::stack_git_stash_file_diff",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_stash_files",
+    "path": "stack_popup::stack_git_stash_files",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_stash_pop",
+    "path": "stack_popup::stack_git_stash_pop",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_stashes",
+    "path": "stack_popup::stack_git_stashes",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stack_git_tree",
+    "path": "stack_popup::stack_git_tree",
+    "windows": [],
+    "thread": "async",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused"
+  },
+  {
+    "name": "stack_git_unstage_paths",
+    "path": "stack_popup::stack_git_unstage_paths",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "start_persistent_terminal",
+    "path": "stack_popup::start_persistent_terminal",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "start_snip",
+    "path": "snipping::runtime::start_snip",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "start_speech_capture",
+    "path": "speech_runtime::start_speech_capture",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "start_stack_file_drag",
+    "path": "stack_popup::start_stack_file_drag",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "start_stack_folder_watch",
+    "path": "stack_popup::start_stack_folder_watch",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "start_stack_terminal",
+    "path": "stack_popup::start_stack_terminal",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "async",
+    "note": "src/components/StackTerminalPane.svelte also calls it, but no surface imports that component (tests only). rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "stop_quick_command",
+    "path": "quick_commands::stop_quick_command",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stop_speech_capture",
+    "path": "speech_runtime::stop_speech_capture",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "stop_stack_folder_watch",
+    "path": "stack_popup::stop_stack_folder_watch",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "stop_stack_terminal",
+    "path": "stack_popup::stop_stack_terminal",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: stack-popup."
+  },
+  {
+    "name": "stop_terminal_panel_sessions",
+    "path": "stack_popup::stop_terminal_panel_sessions",
+    "windows": [],
+    "thread": "async",
+    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
+    "note": "unused"
+  },
+  {
+    "name": "suggest_stack_paths",
+    "path": "stack_popup::suggest_stack_paths",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "sync_task_gallery_thumbnails",
+    "path": "task_gallery::sync_task_gallery_thumbnails",
+    "windows": [
+      "task-gallery"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "take_quick_command_notification_target",
+    "path": "quick_command_notification::take_quick_command_notification_target",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits"
+  },
+  {
+    "name": "toggle_stack_popup",
+    "path": "stack_popup::toggle_stack_popup",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "blocking_exempt": "Same single-file size read and folder canonicalize as show_stack_popup, in the same UI turn as the show/hide decision it feeds."
+  },
+  {
+    "name": "trigger_system_power_action",
+    "path": "system_power::trigger_system_power_action",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "undo_stack_move",
+    "path": "stack_popup::undo_stack_move",
+    "windows": [
+      "stack-popup"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "unpin_stack_folder",
+    "path": "stack_popup::unpin_stack_folder",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "write_stack_terminal",
+    "path": "stack_popup::write_stack_terminal",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "async",
+    "note": "rustGuard wider than callers: stack-popup."
+  }
+]

@@ -1,0 +1,176 @@
+/* JasonShell design tokens. This is the only file allowed to hold raw type,
+   radius, duration and elevation literals; see src/ui/README.md.
+
+   Colours stay in app.css because the theme engine (themePalette.ts and
+   generate-theme-palettes.mjs) owns the --js-color-*, --js-bg-*, --js-shadow-*,
+   --js-focus-ring, --js-inset-highlight and --js-scrollbar-* contracts. The
+   role aliases below only read them, so every preset and custom theme works. */
+
+:root {
+  /* Fonts. --js-font-sans is replaced inline by the font preference. */
+  --js-font-sans: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+  --js-font-mono: 'Google Sans Code', 'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+
+  /* Type ramp: size, paired line height, weight. */
+  --js-text-caption: 12px;
+  --js-text-body: 13px;
+  --js-text-body-strong: 14px;
+  --js-text-subtitle: 16px;
+  --js-text-title: 20px;
+  --js-text-display: 28px;
+  --js-leading-caption: 16px;
+  --js-leading-body: 18px;
+  --js-leading-body-strong: 20px;
+  --js-leading-subtitle: 22px;
+  --js-leading-title: 28px;
+  --js-leading-display: 36px;
+  --js-weight-regular: 400;
+  --js-weight-semibold: 600;
+  --js-weight-bold: 700;
+  --js-type-caption: var(--js-weight-regular) var(--js-text-caption)/var(--js-leading-caption) var(--js-font-sans);
+  --js-type-body: var(--js-weight-regular) var(--js-text-body)/var(--js-leading-body) var(--js-font-sans);
+  --js-type-body-strong: var(--js-weight-semibold) var(--js-text-body-strong)/var(--js-leading-body-strong) var(--js-font-sans);
+  --js-type-subtitle: var(--js-weight-semibold) var(--js-text-subtitle)/var(--js-leading-subtitle) var(--js-font-sans);
+  --js-type-title: var(--js-weight-semibold) var(--js-text-title)/var(--js-leading-title) var(--js-font-sans);
+  --js-type-display: var(--js-weight-semibold) var(--js-text-display)/var(--js-leading-display) var(--js-font-sans);
+
+  /* Radius. Nested radius = outer radius minus padding. */
+  --js-radius-sm: 4px;
+  --js-radius-md: 8px;
+  --js-radius-lg: 12px;
+  --js-radius-full: 999px;
+  --js-radius-xs: var(--js-radius-sm); /* Pre-kit alias. */
+
+  /* Spacing: 4px grid, plus half steps for dense inline chrome. */
+  --js-space-0-5: 2px;
+  --js-space-1: 4px;
+  --js-space-1-5: 6px;
+  --js-space-2: 8px;
+  --js-space-3: 12px;
+  --js-space-4: 16px;
+  --js-space-5: 20px;
+  --js-space-6: 24px;
+  --js-space-8: 32px;
+
+  /* Control heights: never below the 24px target minimum, in any density. */
+  --js-control-sm: 24px;
+  --js-control-md: 28px;
+  --js-control-lg: 32px;
+  --js-target-min: 24px;
+
+  /* Motion. Enter decelerates, exit accelerates. */
+  --js-duration-press: 50ms;
+  --js-duration-fast: 120ms;
+  --js-duration-normal: 160ms;
+  --js-duration-slow: 200ms;
+  --js-duration-spin: 900ms;
+  --js-duration-pulse: 1400ms;
+  --js-ease-standard: cubic-bezier(0.33, 0, 0.67, 1);
+  --js-ease-decelerate: cubic-bezier(0, 0, 0, 1);
+  --js-ease-accelerate: cubic-bezier(1, 0, 1, 1);
+  --js-motion-fast: var(--js-duration-fast); /* Pre-kit aliases. */
+  --js-motion-medium: var(--js-duration-slow);
+
+  /* Layers, lowest to highest. */
+  --js-z-base: 0;
+  --js-z-sticky: 10;
+  --js-z-overlay: 40;
+  --js-z-popover: 60;
+  --js-z-dialog: 80;
+  --js-z-menu: 100;
+  --js-z-tooltip: 120;
+}
+
+:root {
+  /* Elevation. Colours come from the themed shadow tokens; the geometry there
+     is sized for small native windows, where a wide blur would only be clipped. */
+  --js-elevation-1: 0 1px 2px light-dark(rgba(15, 23, 42, 0.12), rgba(0, 0, 0, 0.3));
+  --js-elevation-2: var(--js-shadow-raised);
+  --js-elevation-3: var(--js-shadow-panel);
+}
+
+/* Semantic roles over the themed palette. A subtree that redefines the palette
+   opts in with data-js-theme-scope so its roles resolve against its own colours. */
+:root,
+[data-js-theme-scope] {
+  --js-fg-strong: var(--js-color-text-strong);
+  --js-fg: var(--js-color-text);
+  --js-fg-muted: var(--js-color-text-muted);
+  --js-fg-subtle: var(--js-color-text-subtle);
+  --js-fg-accent: var(--js-color-accent);
+  --js-fg-danger: color-mix(in oklch, var(--js-status-error) 78%, var(--js-color-text-strong));
+  --js-fg-success: var(--js-status-success);
+  --js-fg-on-accent: oklch(from var(--js-color-accent) clamp(0, (0.57 - l) * 1000, 1) 0 h);
+  --js-fg-on-danger: oklch(from var(--js-status-error) clamp(0, (0.57 - l) * 1000, 1) 0 h);
+  --js-fg-on-hover: var(--js-color-text-strong);
+  --js-color-danger: var(--js-fg-danger);
+
+  --js-surface: var(--js-color-surface);
+  --js-surface-raised: var(--js-color-surface-raised);
+  --js-surface-sunken: var(--js-color-surface-sunken);
+  /* Menus and tooltips float over arbitrary content, so they are always opaque. */
+  --js-surface-flyout: rgb(from var(--js-color-surface-raised) r g b / 1);
+
+  --js-fill-control: var(--js-color-control);
+  --js-fill-subtle: transparent;
+  --js-fill-hover: var(--js-color-control-hover);
+  --js-fill-pressed: var(--js-color-control-active);
+  --js-fill-selected: var(--js-color-selected);
+  --js-fill-accent: var(--js-color-accent);
+  /* Hover and press move away from the label colour, so contrast only rises. */
+  --js-fill-accent-shift: oklch(from var(--js-color-accent) clamp(0, (l - 0.57) * 1000, 1) 0 h);
+  --js-fill-accent-hover: color-mix(in oklch, var(--js-color-accent) 88%, var(--js-fill-accent-shift));
+  --js-fill-accent-pressed: color-mix(in oklch, var(--js-color-accent) 78%, var(--js-fill-accent-shift));
+  --js-fill-danger: var(--js-color-error);
+  --js-fill-danger-hover: color-mix(in srgb, var(--js-status-error) 26%, transparent);
+  --js-fill-danger-pressed: color-mix(in srgb, var(--js-status-error) 36%, transparent);
+
+  --js-stroke: var(--js-color-border);
+  --js-stroke-soft: var(--js-color-border-soft);
+  --js-stroke-accent: var(--js-color-accent-border);
+  --js-stroke-danger: var(--js-color-error-border);
+  --js-stroke-focus: var(--js-focus-color);
+}
+
+/* Density tightens spacing and control heights; text never shrinks. */
+:root[data-shell-density='compact'] {
+  --js-space-1-5: 4px;
+  --js-space-2: 6px;
+  --js-space-3: 8px;
+  --js-space-4: 12px;
+  --js-control-md: 24px;
+  --js-control-lg: 28px;
+}
+
+/* The one reduced-motion switch: every tokenised duration collapses, and the
+   kit's Spinner and Skeleton swap to their static form. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --js-duration-press: 1ms;
+    --js-duration-fast: 1ms;
+    --js-duration-normal: 1ms;
+    --js-duration-slow: 1ms;
+    --js-duration-spin: 1ms;
+    --js-duration-pulse: 1ms;
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --js-elevation-1: none;
+    --js-fg-on-accent: HighlightText;
+    --js-fg-on-danger: HighlightText;
+    --js-fg-on-hover: HighlightText;
+    --js-fg-danger: CanvasText;
+    --js-fg-success: CanvasText;
+    --js-fg-accent: CanvasText;
+    --js-color-danger: CanvasText;
+    --js-surface-flyout: Canvas;
+    --js-fill-accent: Highlight;
+    --js-fill-accent-hover: Highlight;
+    --js-fill-accent-pressed: Highlight;
+    --js-fill-danger: Canvas;
+    --js-fill-danger-hover: Highlight;
+    --js-fill-danger-pressed: Highlight;
+  }
+}

@@ -53,5 +53,5 @@ test('BLD-04 CI fails when build regenerates tracked permission files', () => {
 test('BLD-04 build.rs does not rewrite an unchanged legacy permission file (CRLF/LF tolerant)', () => {
   const build = eol(readRepoFile('src-tauri/build.rs'));
   assert.ok(build.includes(String.raw`.replace("\r\n", "\n")`), 'compare after CRLF normalization');
-  assert.match(build, /if !permission_unchanged\([^\n]*\) \{\n\s*fs::write\(path, permission\)/, 'write must be guarded by permission_unchanged');
+  assert.match(build, /fn write_if_changed[\s\S]*?if !unchanged\([^\n]*\) \{\s*fs::write\(path/, 'write must be guarded by the EOL-insensitive unchanged check');
 });

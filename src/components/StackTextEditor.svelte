@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import {
     createStackTextEditorAdapter,
     type StackTextEditorAdapter
@@ -17,29 +17,32 @@
   import StackMarkdownPreview from './StackMarkdownPreview.svelte';
   import StackConfirmDialog from './StackConfirmDialog.svelte';
 
-  export let path: string;
-  export let onDirtyChange: (dirty: boolean) => void;
-  export let onDismiss: (dirty: boolean) => void;
-  export let onSaved: (() => void) | null = null;
+  type Props = {
+    path: string;
+    onDirtyChange: (dirty: boolean) => void;
+    onDismiss: (dirty: boolean) => void;
+    onSaved?: (() => void) | null;
+  };
+  let { path, onDirtyChange, onDismiss, onSaved = null }: Props = $props();
 
-  let editorHost: HTMLDivElement | null = null;
+  let editorHost = $state<HTMLDivElement | null>(null);
   let editorAdapter: StackTextEditorAdapter | null = null;
-  let loading = true;
-  let errorMessage = '';
-  let saveErrorMessage = '';
-  let reloadErrorMessage = '';
-  let saveConflict = false;
-  let reloadConfirmation = false;
-  let reloadDialog: StackConfirmDialog | undefined;
-  let initialContent = '';
+  let loading = $state(true);
+  let errorMessage = $state('');
+  let saveErrorMessage = $state('');
+  let reloadErrorMessage = $state('');
+  let saveConflict = $state(false);
+  let reloadConfirmation = $state(false);
+  let reloadDialog = $state<StackConfirmDialog>();
+  let initialContent = $state('');
   let fileIdentity = '';
-  let draft = '';
-  let saving = false;
+  let draft = $state('');
+  let saving = $state(false);
   let reloadPending = false;
 
   export function hasPendingFileOperation() { return saving || reloadPending; }
-  let markdown = false;
-  let editorMode: 'preview' | 'edit' = 'edit';
+  let markdown = $state(false);
+  let editorMode = $state<'preview' | 'edit'>('edit');
   let requestSequence = 0;
   let disposed = false;
   let stackEditorFontStack = stackEditorFontById(getInitialShellPreferences().stackEditorFontId).stack;
@@ -48,10 +51,19 @@
     editorAdapter?.setFont(stackEditorFontStack);
   });
 
-  $: filename = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-  $: dirty = isStackBasicTextEditorDirty(draft, initialContent);
-  $: onDirtyChange(dirty);
-  $: void loadFile(path);
+  const filename = $derived(path.split(/[\\/]/).filter(Boolean).at(-1) ?? path);
+  const dirty = $derived(isStackBasicTextEditorDirty(draft, initialContent));
+
+  // Pre-effects keep the legacy timing: the host learns about dirtiness, and a new path starts
+  // loading, before the DOM of the same flush is rendered.
+  $effect.pre(() => {
+    const next = dirty;
+    untrack(() => onDirtyChange(next));
+  });
+  $effect.pre(() => {
+    const target = path;
+    untrack(() => void loadFile(target));
+  });
 
   function isMarkdownPath(filePath: string) {
     return /\.md$/i.test(filePath);
@@ -105,7 +117,7 @@
       if (disposed || sequence !== requestSequence) return;
       const message = error instanceof Error && error.message ? error.message : String(error);
       saveErrorMessage = message;
-      saveConflict = isStackBasicTextSaveConflict(message);
+      saveConflict = isStackBasicTextSaveConflict(error);
     } finally {
       if (!disposed && sequence === requestSequence) saving = false;
     }
@@ -234,7 +246,7 @@
   });
 </script>
 
-<svelte:window on:keydown={handleSaveShortcut} />
+<svelte:window onkeydown={handleSaveShortcut} />
 
 <section class="stack-text-editor" aria-labelledby="stack-text-editor-title" aria-busy={loading || saving}>
   <header class="stack-text-editor-header">
@@ -258,8 +270,8 @@
     </MeltActionButton>
     {#if markdown && !loading && !errorMessage}
       <div class="stack-text-editor-mode" aria-label="Markdown view">
-        <button type="button" aria-pressed={editorMode === 'preview'} on:click={() => setEditorMode('preview')}>Preview</button>
-        <button type="button" aria-pressed={editorMode === 'edit'} on:click={() => setEditorMode('edit')}>Edit</button>
+        <button type="button" aria-pressed={editorMode === 'preview'} onclick={() => setEditorMode('preview')}>Preview</button>
+        <button type="button" aria-pressed={editorMode === 'edit'} onclick={() => setEditorMode('edit')}>Edit</button>
       </div>
     {/if}
   </header>
@@ -321,16 +333,16 @@
     background: var(--js-bg-surface);
     border-bottom: 1px solid var(--js-color-border);
     display: grid;
-    gap: var(--js-space-2);
+    gap: var(--js-space-1-5);
     grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-    padding: var(--js-space-2) var(--js-space-3);
+    padding: var(--js-space-1-5) var(--js-space-2);
   }
 
   :global(.stack-text-editor-close) {
     align-items: center;
     background: transparent;
     border: 0;
-    border-radius: var(--js-radius-xs);
+    border-radius: var(--js-radius-sm);
     color: var(--js-color-text);
     display: inline-flex;
     height: 1.75rem;
@@ -348,7 +360,7 @@
     align-items: center;
     background: transparent;
     border: 0;
-    border-radius: var(--js-radius-xs);
+    border-radius: var(--js-radius-sm);
     color: var(--js-color-text);
     display: inline-flex;
     height: 1.75rem;
@@ -365,19 +377,19 @@
   :global(.stack-text-editor-save:disabled) { color: var(--js-color-text-muted); cursor: not-allowed; }
 
   .stack-text-editor-context { display: grid; min-width: 0; }
-  .stack-text-editor-context strong { color: var(--js-color-text-strong); font-size: 0.82rem; }
-  .stack-text-editor-context span { color: var(--js-color-text-muted); font-size: 0.66rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stack-text-editor-context strong { color: var(--js-color-text-strong); font-size: var(--js-text-body); }
+  .stack-text-editor-context span { color: var(--js-color-text-muted); font-size: var(--js-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .stack-text-editor-draft-state {
     border: 1px solid var(--js-color-border);
-    border-radius: 999px;
+    border-radius: var(--js-radius-full);
     color: var(--js-color-text-muted);
-    font-size: 0.64rem;
-    padding: 0.18rem 0.45rem;
+    font-size: var(--js-text-caption);
+    padding: var(--js-space-0-5) var(--js-space-2);
   }
   .stack-text-editor-draft-state.dirty { border-color: var(--js-color-accent-border); color: var(--js-color-text-strong); }
-  .stack-text-editor-mode { background: var(--js-color-surface-sunken); border: 1px solid var(--js-color-border); border-radius: 999px; display: flex; padding: 2px; }
-  .stack-text-editor-mode button { background: transparent; border: 0; border-radius: 999px; color: var(--js-color-text-muted); cursor: pointer; font: inherit; font-size: 0.68rem; padding: 0.28rem 0.65rem; }
+  .stack-text-editor-mode { background: var(--js-color-surface-sunken); border: 1px solid var(--js-color-border); border-radius: var(--js-radius-full); display: flex; padding: var(--js-space-0-5); }
+  .stack-text-editor-mode button { background: transparent; border: 0; border-radius: var(--js-radius-full); color: var(--js-color-text-muted); cursor: pointer; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-3); }
   .stack-text-editor-mode button[aria-pressed='true'] { background: var(--js-color-accent-soft); box-shadow: inset 0 0 0 1px var(--js-color-accent-border); color: var(--js-color-text-strong); }
   .stack-text-editor-mode button:focus-visible { box-shadow: var(--js-focus-ring); }
 
@@ -394,21 +406,21 @@
     border-bottom: 1px solid var(--js-color-border);
     color: var(--js-color-text);
     display: flex;
-    font-size: 0.7rem;
-    gap: var(--js-space-2);
+    font-size: var(--js-text-caption);
+    gap: var(--js-space-1-5);
     justify-content: space-between;
     margin: 0;
-    padding: 0.38rem var(--js-space-3);
+    padding: 0.38rem var(--js-space-2);
   }
 
   :global(.stack-text-editor-reload) {
     background: var(--js-bg-control);
     border: 1px solid var(--js-color-border);
-    border-radius: var(--js-radius-xs);
+    border-radius: var(--js-radius-sm);
     color: var(--js-color-text);
     flex: none;
     font: inherit;
-    padding: 0.2rem 0.45rem;
+    padding: var(--js-space-1) var(--js-space-2);
   }
 
   :global(.stack-text-editor-reload:hover),

@@ -1,3 +1,4 @@
+use crate::ipc::IpcError;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
@@ -8,7 +9,7 @@ pub const TERMINAL_PANEL_CLOSED_EVENT: &str = "terminal-panel:closed";
 const TERMINAL_PANEL_MARGIN_PHYSICAL: i32 = 0;
 const TERMINAL_PANEL_EDGE_PADDING_PHYSICAL: i32 = 8;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowTerminalPanelRequest {
     pub anchor_left: f64,
@@ -16,10 +17,11 @@ pub struct ShowTerminalPanelRequest {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn show_terminal_panel(
     app_handle: AppHandle,
     request: ShowTerminalPanelRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(TERMINAL_PANEL_LABEL)
         .ok_or_else(|| "Terminal panel window is unavailable".to_string())?;
@@ -67,22 +69,25 @@ pub fn show_terminal_panel(
     panel
         .set_focus()
         .map_err(|error| format!("Failed to focus the terminal panel: {error}"))?;
-    app_handle
+    (app_handle
         .emit_to(TERMINAL_PANEL_LABEL, TERMINAL_PANEL_OPEN_EVENT, ())
-        .map_err(|error| format!("Failed to publish terminal panel open event: {error}"))
+        .map_err(|error| format!("Failed to publish terminal panel open event: {error}")))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
-pub fn hide_terminal_panel(app_handle: AppHandle) -> Result<(), String> {
+#[specta::specta]
+pub fn hide_terminal_panel(app_handle: AppHandle) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(TERMINAL_PANEL_LABEL)
         .ok_or_else(|| "Terminal panel window is unavailable".to_string())?;
     panel
         .hide()
         .map_err(|error| format!("Failed to hide the terminal panel: {error}"))?;
-    app_handle
+    (app_handle
         .emit_to(TOP_BAR_LABEL, TERMINAL_PANEL_CLOSED_EVENT, ())
-        .map_err(|error| format!("Failed to publish terminal panel closed event: {error}"))
+        .map_err(|error| format!("Failed to publish terminal panel closed event: {error}")))
+    .map_err(IpcError::from)
 }
 
 fn terminal_panel_width_inside_host(host_width: i32, requested_panel_width: i32) -> i32 {

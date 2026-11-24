@@ -42,7 +42,10 @@ fn every_mode_disables_fsmonitor_and_ext_protocol() {
         let args = hardened_git_args(mode, Path::new(r"C:\repo"), &["status", "--porcelain=v2"]);
         assert_eq!(args[0], "-C");
         assert_eq!(args[1], r"C:\repo");
-        assert!(has_config(&args, "core.fsmonitor=false"), "{mode:?}: {args:?}");
+        assert!(
+            has_config(&args, "core.fsmonitor=false"),
+            "{mode:?}: {args:?}"
+        );
         assert!(
             has_config(&args, "protocol.ext.allow=never"),
             "{mode:?}: {args:?}"
@@ -158,7 +161,10 @@ fn status_stdout_cap_is_at_least_8_mib() {
 #[test]
 fn truncated_stdout_is_an_explicit_error_never_parsed() {
     let err = ensure_stdout_complete(output(b"M a.txt\0".to_vec(), true)).unwrap_err();
-    assert!(err.to_ascii_lowercase().contains("too many changes"), "{err}");
+    assert!(
+        err.to_ascii_lowercase().contains("too many changes"),
+        "{err}"
+    );
 }
 
 #[cfg(windows)]
@@ -174,15 +180,24 @@ fn assert_diff_hardened(mode: GitRunMode, user: &[&str]) {
     let args = hardened_git_args(mode, Path::new(r"C:\repo"), user);
     let end = config_end(&args);
     let tail = &args[end..];
-    assert!(tail.contains(&"--no-ext-diff".to_string()), "{user:?}: {args:?}");
-    assert!(tail.contains(&"--no-textconv".to_string()), "{user:?}: {args:?}");
+    assert!(
+        tail.contains(&"--no-ext-diff".to_string()),
+        "{user:?}: {args:?}"
+    );
+    assert!(
+        tail.contains(&"--no-textconv".to_string()),
+        "{user:?}: {args:?}"
+    );
     let stripped: Vec<_> = tail
         .iter()
         .filter(|a| *a != "--no-ext-diff" && *a != "--no-textconv")
         .cloned()
         .collect();
     assert_eq!(stripped, user, "original args must survive in order");
-    assert_eq!(tail[0], user[0], "flags must follow the subcommand: {args:?}");
+    assert_eq!(
+        tail[0], user[0],
+        "flags must follow the subcommand: {args:?}"
+    );
 }
 
 #[test]
@@ -201,7 +216,10 @@ fn log_with_patch_flags_gets_no_ext_diff_and_no_textconv() {
 
 #[test]
 fn stash_show_gets_no_ext_diff_and_no_textconv_but_stash_push_does_not() {
-    assert_diff_hardened(GitRunMode::LocalMutation, &["stash", "show", "-p", "stash@{0}"]);
+    assert_diff_hardened(
+        GitRunMode::LocalMutation,
+        &["stash", "show", "-p", "stash@{0}"],
+    );
     let args = hardened_git_args(
         GitRunMode::LocalMutation,
         Path::new(r"C:\repo"),
@@ -212,7 +230,11 @@ fn stash_show_gets_no_ext_diff_and_no_textconv_but_stash_push_does_not() {
 
 #[test]
 fn plain_log_without_patch_is_unchanged() {
-    let args = hardened_git_args(GitRunMode::Read, Path::new(r"C:\repo"), &["log", "--format=%H"]);
+    let args = hardened_git_args(
+        GitRunMode::Read,
+        Path::new(r"C:\repo"),
+        &["log", "--format=%H"],
+    );
     assert_eq!(&args[config_end(&args)..], ["log", "--format=%H"]);
 }
 
@@ -252,12 +274,13 @@ fn git_candidates_include_all_trusted_install_locations() {
 
 #[test]
 fn git_candidates_are_absolute_and_drop_relative_or_missing_env() {
-    assert!(git_candidate_paths(fake_env).iter().all(|p| p.is_absolute()));
+    assert!(git_candidate_paths(fake_env)
+        .iter()
+        .all(|p| p.is_absolute()));
     let hostile = |key: &str| -> Option<std::ffi::OsString> {
         match key {
-            "ProgramFiles" | "ProgramFiles(x86)" | "LOCALAPPDATA" | "USERPROFILE" | "SystemRoot" => {
-                Some(r"relative\dir".into())
-            }
+            "ProgramFiles" | "ProgramFiles(x86)" | "LOCALAPPDATA" | "USERPROFILE"
+            | "SystemRoot" => Some(r"relative\dir".into()),
             _ => None,
         }
     };
@@ -265,5 +288,7 @@ fn git_candidates_are_absolute_and_drop_relative_or_missing_env() {
         git_candidate_paths(hostile).iter().all(|p| p.is_absolute()),
         "relative env values must not yield cwd-relative git"
     );
-    assert!(git_candidate_paths(|_| None).iter().all(|p| p.is_absolute()));
+    assert!(git_candidate_paths(|_| None)
+        .iter()
+        .all(|p| p.is_absolute()));
 }

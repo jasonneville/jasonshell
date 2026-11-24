@@ -161,13 +161,11 @@ test('exposes saved-search persistence and scope contracts', () => {
   assert.equal(response.results[0].persistedScope, 'workspace');
 });
 
-test('static developer dashboard command is active through top-bar activation', () => {
+test('static settings command row opens Settings (the Control Plane window no longer exists)', () => {
   const catalog = buildSearchCatalog([], [], []);
-  const command = catalog.find((result) => result.id === 'command:open-control-plane');
-  const topBarSource = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
+  const command = catalog.find((result) => result.id === 'command:open-settings');
 
   assert.equal(command?.kind, 'command');
-  assert.match(command?.terms ?? '', /developer dashboard settings control plane git changes task history/);
-  assert.match(topBarSource, /showControlPlane/);
-  assert.match(topBarSource, /result\.id === 'command:open-control-plane'/);
+  assert.match(command?.terms ?? '', /settings.*control plane/);
+  assert.equal(catalog.some((result) => result.id === 'command:open-control-plane'), false);
 });

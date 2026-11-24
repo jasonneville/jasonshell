@@ -1,0 +1,129 @@
+{
+  "audio-panel": {
+    "description": "Audio panel: volume and device controls; listens to its own open/closed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "bottom-bar": {
+    "description": "Bottom bar: taskbar surface; listens to taskbar, preview and context-menu events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "command-panel": {
+    "description": "Command panel: quick-command runs; listens to its own events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "context-menu-overlay": {
+    "description": "Context-menu overlay: listens for its open request.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "process-manager": {
+    "description": "Process manager: listens to its own open/closed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "quick-launch-panel": {
+    "description": "Quick-launch panel: listens to its own open/closed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "search-panel": {
+    "description": "Search panel: listens to payload updates.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "settings-panel": {
+    "description": "Settings panel: hotkey capture events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "snip-overlay-*": {
+    "description": "Snip overlay: listens to its own context/armed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "snip-preview-*": {
+    "description": "Snip preview: listens to its own context event.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "speech-history-panel": {
+    "description": "Speech history panel: listens to its own open/closed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "speech-indicator": {
+    "description": "Speech indicator: listens to status and voice level.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "stack-popup": {
+    "description": "Stack browser popup: listens to folder, operation and drag events; checks its own visibility.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten",
+      "core:window:allow-is-visible"
+    ]
+  },
+  "task-gallery": {
+    "description": "Task gallery: listens to its own open/closed and preview hide events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "task-preview": {
+    "description": "Task preview: listens to its own update/hide events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "terminal-panel": {
+    "description": "Terminal panel: receives terminal output over a Channel and listens to panel events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "top-bar": {
+    "description": "Top bar: listens to shell, search, taskbar, speech and snip events, plus native file drag.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "tray-panel": {
+    "description": "Tray panel: listens to its own open/closed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  }
+}

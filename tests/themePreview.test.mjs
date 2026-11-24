@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCustomTheme, setThemePaletteColor } from '../dist-tests/lib/themePalette.js';
 import { applyShellTheme, getSavedThemeState } from '../dist-tests/lib/themes.js';
-import { installThemeSelectionAuthority } from '../dist-tests/lib/themeSelectionAuthority.js';
+import { setUiStateClientForTests } from '../dist-tests/lib/uiState.js';
+import { createFakeRust } from './support/fakeRustUiState.mjs';
 import {
   THEME_PREVIEW_CHANNEL, createThemeEditor, currentPreviewTheme,
   getThemePreviewStatus, installThemePreviewSync, queryThemePreviewPresence,
@@ -17,6 +18,14 @@ function environment(t) {
   const values = new Map([['jasonshell.theme', 'nord']]);
   const writes = [];
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => { writes.push([key, value]); values.set(key, value); } };
+  // Rust holds the saved themes (selected: nord); this window follows through its first-paint cache.
+  const rust = createFakeRust();
+  rust.doc.sections.themes = { revision: 1, value: { version: 1, revision: 'seed', selectedId: 'nord', customThemes: [] } };
+  rust.doc.revision = 1;
+  const win = rust.window(storage);
+  setUiStateClientForTests(win.client);
+  win.client.accept(rust.snapshot());
+  writes.length = 0;
   const properties = new Map();
   const element = { dataset: {}, style: { colorScheme: '', setProperty: (key, value) => properties.set(key, value), removeProperty: key => properties.delete(key) } };
   const document = Object.assign(new EventTarget(), { documentElement: element, visibilityState: 'visible' });
@@ -33,13 +42,8 @@ function environment(t) {
   }
   for (const [key, value] of Object.entries({ window, document, BroadcastChannel: Channel })) Object.defineProperty(globalThis, key, { configurable: true, value });
   const cleanup = installThemePreviewSync();
-  // These legacy editor tests run in the Settings authority document. Keep
-  // actual canonical persistence; only native registration/transport is fixture.
-  const retireAuthority = installThemeSelectionAuthority('a'.repeat(32), async () => {
-    throw new Error('Unexpected foreign selection in local preview fixture');
-  });
   t.after(() => {
-    retireAuthority();
+    setUiStateClientForTests(null);
     cleanup();
     for (const [key, descriptor] of Object.entries(old)) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
@@ -52,7 +56,7 @@ function environment(t) {
   const packet = (changes = {}) => ({ version: 1, type: 'preview', sender: 'remote-owner', owner: 'remote-owner',
     session: `session-${clock}`, startedAt: clock + 1, revision: 1, theme: structuredClone(theme), ...changes });
   const receive = value => channel.onmessage?.({ data: value });
-  return { cleanup, storage, values, writes, properties, element, document, window, channel, theme, packet, receive };
+  return { rust, cleanup, storage, values, writes, properties, element, document, window, channel, theme, packet, receive };
 }
 
 test('protocol decoder rejects malformed, unbounded, spoofed or invalid-palette packets', t => {
@@ -162,7 +166,7 @@ test('two unanswered presence probes restore saved state and permanently retire 
   assert.equal(getThemePreviewStatus().active, false);
 });
 
-test('draft clones, reset, validation failure and storage failure preserve the last valid preview', t => {
+test('draft clones, reset, validation failure and save failure preserve the last valid preview', async t => {
   const env = environment(t);
   const editor = createThemeEditor('nord');
   const original = editor.getDraft();
@@ -172,8 +176,8 @@ test('draft clones, reset, validation failure and storage failure preserve the l
   editor.update(next);
   assert.throws(() => editor.update({ ...next, palette: { ...next.palette, '--js-color-accent': 'url(bad)' } }));
   assert.deepEqual(editor.getDraft(), next);
-  env.storage.setItem = () => { throw new Error('quota'); };
-  assert.throws(() => editor.save(), /save|full|storage/i);
+  env.rust.state.failNextSave = Object.assign(new Error('quota'), { code: 'io' });
+  await assert.rejects(editor.save(), /quota/);
   assert.deepEqual(editor.getDraft(), next);
   assert.equal(currentPreviewTheme().palette['--js-color-accent'], '#123456');
   editor.reset();
@@ -185,7 +189,7 @@ test('draft clones, reset, validation failure and storage failure preserve the l
   editor.dispose();
 });
 
-test('successful save persists canonical state before end message; cancel restores latest saved selection', t => {
+test('successful save persists canonical state before end message; cancel restores latest saved selection', async t => {
   const env = environment(t);
   const editor = createThemeEditor('nord');
   const original = editor.getDraft();
@@ -193,13 +197,23 @@ test('successful save persists canonical state before end message; cancel restor
   env.channel.responder = message => {
     if (message.type === 'end') assert.equal(JSON.parse(env.values.get('jasonshell.themes.v1')).selectedId, original.id);
   };
-  const saved = editor.save();
+  const saved = await editor.save();
   assert.equal(getSavedThemeState().selectedId, saved.id);
   assert.equal(env.element.dataset.customTheme, saved.id);
   const second = createThemeEditor(saved);
   second.update({ ...saved, palette: setThemePaletteColor(saved.palette, '--js-color-accent', '#654321') });
   second.cancel();
   assert.equal(env.properties.get('--js-custom-color-accent'), '#123456');
+});
+
+test('a second Save while one is in flight joins it: exactly one write', async t => {
+  const env = environment(t);
+  const editor = createThemeEditor('nord');
+  editor.update({ ...editor.getDraft(), label: 'Once' });
+  const saves = env.rust.state.saves;
+  const [first, second] = await Promise.all([editor.save(), editor.save()]);
+  assert.equal(env.rust.state.saves, saves + 1);
+  assert.equal(first.id, second.id);
 });
 
 test('dirty local selection decline retains draft, preview and byte-identical persistence', async t => {
