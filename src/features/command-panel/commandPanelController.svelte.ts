@@ -5,17 +5,18 @@ import { hideCommandPanel, pickQuickCommandArtifactLocation } from '../../lib/co
 import {
   QUICK_COMMAND_ORDER_LEGACY,
   QUICK_COMMAND_ORDER_VERSION,
-  listQuickCommandHistory,
   loadQuickCommandsSettings,
   mergeQuickCommandRunHistoryEntries,
   nextUniqueQuickCommandId,
   openQuickCommandArtifactLocation,
+  readQuickCommandHistory,
   saveQuickCommandsSettings,
   sortQuickCommandsForLegacyMigration,
   type QuickCommandEntry,
   type QuickCommandRunHistoryEntry,
   type QuickCommandRunUpdatedEvent
 } from '../../lib/quickCommands';
+import { stateFeed } from '../../lib/stateFeed.svelte';
 import { takeQuickCommandNotificationTarget, type QuickCommandRunTarget } from '../../lib/quickCommandNotification';
 import {
   DEFAULT_LIST_WIDTH,
@@ -127,7 +128,7 @@ export class CommandPanelController {
       clearFormErrors: () => { this.formErrors = []; },
       panelElement: () => this.panelElement,
       isDisposed: () => this.#disposed,
-      pollingPaused: () => this.#targetProcessing,
+      followPaused: () => this.#targetProcessing,
       onRunStarted: (entry) => {
         this.selectCommand(entry);
         this.activeTab = 'previousRuns';
@@ -139,7 +140,20 @@ export class CommandPanelController {
   mount(): () => void {
     this.#disposed = false;
     const entriesReady = this.refreshEntries();
-    void this.history.refresh();
+    // Rust's run list follows the `quick-command-history` feed for as long as this panel lives (it keeps live runs
+    // and has no open event; Rust notifies only on run state changes, so a hidden panel costs next to nothing).
+    // The first frame is the current list: no pull, no poll timer.
+    const historyFeed = stateFeed('quick-command-history');
+    const stopHistory = historyFeed.onSnapshot((runs) => this.history.receiveFeed(runs));
+    const releaseHistory = historyFeed.start();
+    // A feed that ends (or errors) before it ever delivered is a failed first load: say so in the panel's error line.
+    const stopWatchingHistory = $effect.root(() => {
+      $effect(() => {
+        if (historyFeed.value !== undefined) return;
+        if (historyFeed.error === null && historyFeed.status !== 'error' && historyFeed.status !== 'closed') return;
+        this.panelError = 'Run history is unavailable.';
+      });
+    });
 
     let targetWake = 0;
     const pullNotificationTarget = async () => {
@@ -162,6 +176,7 @@ export class CommandPanelController {
         }
       } while (!this.#disposed && wake !== targetWake);
       this.#targetProcessing = false;
+      this.history.resumeFeed();
     };
 
     const unsubscribe = subscribeAll([
@@ -177,12 +192,14 @@ export class CommandPanelController {
     ], (error) => {
       if (!this.#disposed) console.error('Failed to register command panel listener', error);
     });
-    this.history.startPolling();
 
     return () => {
       this.#disposed = true;
       this.reorder.dispose();
       this.history.dispose();
+      stopWatchingHistory();
+      stopHistory();
+      releaseHistory();
       unsubscribe();
     };
   }
@@ -388,7 +405,7 @@ export class CommandPanelController {
     this.formErrors = [];
     this.panelError = '';
     try {
-      const latestRuns = await listQuickCommandHistory({ id });
+      const latestRuns = await readQuickCommandHistory({ id });
       if (this.#disposed) return;
       if (latestRuns.some((run) => run.running)) { this.panelError = 'Cannot delete quick command while it is running.'; return; }
       const rollback = this.currentSettingsSnapshot();
@@ -575,7 +592,7 @@ export class CommandPanelController {
     let historyRevision: number;
     do {
       historyRevision = this.history.readRevision;
-      allRuns = await listQuickCommandHistory();
+      allRuns = await readQuickCommandHistory();
       if (!isCurrent()) return;
       if (this.editor !== initialEditor || this.activeTab !== initialTab || this.#notificationNavigationBlocked()) { preserveEdit(); return; }
       // Start a fresh authoritative read if another refresh was issued after ours.

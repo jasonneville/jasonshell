@@ -5,6 +5,7 @@ import {
   type StackFolderWatchChange,
   type StackFolderWatchError
 } from '../../lib/stackPopup';
+import { trackListener } from '../../ipc/subscriptions';
 import { operationErrorMessage } from './stackBrowserHelpers';
 import type { StackGitContext } from './gitController.svelte';
 import type { StackBrowserApi } from './stackBrowserApi';
@@ -59,15 +60,15 @@ export class FolderWatchController {
         }
       }),
       this.api.listen(EVENTS.stackPopupClosed, () => this.suspend()),
-      popup.listen('tauri://destroyed', () => this.suspend())
+      trackListener(popup.listen('tauri://destroyed', () => this.suspend()))
     ];
     // Focus is only a visibility observation, never an eligibility requirement.
     if (typeof popup.onFocusChanged === 'function') {
-      registrations.push(popup.onFocusChanged((event: { payload: boolean }) => {
+      registrations.push(trackListener(popup.onFocusChanged((event: { payload: boolean }) => {
         void this.observeVisibility();
         // Recovery for an open event missed while hidden/unfocused; losing focus never pulls.
         if (event?.payload === true) void this.core.c.routing.reconcileLatestRequest();
-      }));
+      })));
     }
     const listeners = await Promise.allSettled(registrations);
     this.deliveryReady = listeners.every((registration) => registration.status === 'fulfilled');

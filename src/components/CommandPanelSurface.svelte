@@ -1,7 +1,7 @@
 <script lang="ts">
   import './CommandPanelSurface.css';
   import { onMount } from 'svelte';
-  import { Button, IconButton, InlineStatus, panelEnter, Tabs } from '../ui';
+  import { Button, IconButton, InlineStatus, panelEnter, panelExit, Tabs } from '../ui';
   import ContextMenu from './ContextMenu.svelte';
   import ContextMenuItem from './ContextMenuItem.svelte';
   import CommandEditorView from '../features/command-panel/CommandEditorView.svelte';
@@ -28,6 +28,7 @@
   bind:this={panel.panelElement}
   class="command-panel"
   {@attach panelEnter()}
+  {@attach panelExit()}
   id="command-panel"
   role="dialog"
   tabindex="-1"

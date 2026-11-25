@@ -23,7 +23,7 @@ test('settings panel is routed as an anchored auxiliary shell surface', () => {
   assert.match(appSource, /loadSurfaceComponent\(surface\)/);
   assert.match(surfaceLoaderSource, /'settings-panel': \(\) => import\('\.\.\/components\/SettingsPanelSurface\.svelte'\)/);
   assert.match(shellWindowsSource, /SETTINGS_PANEL_LABEL: &str = "settings-panel"/);
-  assert.match(shellWindowsSource, /build_settings_panel_window/);
+  assert.match(shellWindowsSource, /label: SETTINGS_PANEL_LABEL,/); // lazy: built from LAZY_SPECS on first open
   assert.match(mainSource, /settings_panel::show_settings_panel/);
   assert.match(mainSource, /SETTINGS_PANEL_LABEL[\s\S]*WindowEvent::Focused\(false\)/);
   assert.match(contractsSource, /SETTINGS_PANEL/);

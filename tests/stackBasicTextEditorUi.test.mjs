@@ -436,8 +436,8 @@ test('folder, popup-request, editor-back, and surface-close routes use dirty-dra
   assert.doesNotMatch(toggle, /await hideStackPopup\(/, 'top-bar toggle must request the popup dirty-draft guard before hiding');
   const outsideDismiss = topBar.slice(topBar.indexOf('function handleTopBarPointerDown('), topBar.indexOf('function isPinnedFolderPointerTarget('));
   assert.doesNotMatch(outsideDismiss, /toggleStackPopup\(/);
-  const nativeToggle = nativePopup.slice(nativePopup.indexOf('pub fn toggle_stack_popup('), nativePopup.indexOf('\n#[tauri::command]', nativePopup.indexOf('pub fn toggle_stack_popup(') + 1));
+  const nativeToggle = nativePopup.slice(nativePopup.indexOf('pub async fn toggle_stack_popup('), nativePopup.indexOf('\n#[tauri::command]', nativePopup.indexOf('pub async fn toggle_stack_popup(') + 1));
   assert.doesNotMatch(nativeToggle, /if popup\.is_visible\(\)[\s\S]*?hide_stack_popup_window\(app_handle\)/, 'native toggle must not bypass dirty-draft confirmation');
-  assert.match(nativeToggle, /if popup\.is_visible\(\)[\s\S]*?ipc::emit::to_label\([\s\S]*?STACK_POPUP_CLOSE_REQUESTED/, 'native visible toggle targets the popup close listener');
+  assert.match(nativeToggle, /if let Some\(popup\) = visible[\s\S]*?ipc::emit::to_label\([\s\S]*?STACK_POPUP_CLOSE_REQUESTED/, 'native visible toggle targets the popup close listener');
   assert.match(nativeToggle, /Ok\(Some\(true\)\)/, 'pending close remains visible until the guard settles');
 });

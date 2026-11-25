@@ -1,5 +1,9 @@
+:root {
+  --js-panel-plate: var(--js-surface);
+}
+
 .command-panel {
-  background: var(--js-surface);
+  background: var(--js-surface-backdrop, var(--js-surface));
   border: 1px solid var(--js-color-border-soft);
   border-radius: 0;
   box-shadow: var(--js-elevation-2), var(--js-inset-highlight);

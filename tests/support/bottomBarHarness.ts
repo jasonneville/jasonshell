@@ -3,6 +3,7 @@
 import { createMockEvents, createMockIpc, type MockEvents, type MockIpc } from './mockIpc';
 import { tauriMocks } from '../components/setup';
 import { createUiStateIpc, type UiStateIpc } from './uiStateIpc';
+import type { FakeStateFeed } from './mockStateFeed';
 
 export interface TaskWindow {
   hwnd: string; title: string; processName: string; processId: number | null; iconUrl: string;
@@ -26,26 +27,35 @@ export interface BottomBarEnv {
   uiState: UiStateIpc;
   windows: TaskWindow[];
   launchers: Launcher[];
+  /** The state-feed server (window `bottom-bar`): `settings`, `taskbar-windows`, `taskbar-launchers` and `ui-state`. */
+  feed: FakeStateFeed;
   commands(): string[];
-  snapshot(windows: TaskWindow[], sequence?: number): Promise<void>;
+  /** Rust publishes a new window list on the `taskbar-windows` feed. */
+  snapshot(windows: TaskWindow[]): Promise<void>;
 }
 
 export function installBottomBarEnv(options: { windows?: TaskWindow[]; launchers?: Launcher[]; lockHeight?: boolean } = {}): BottomBarEnv {
   const tauri = tauriMocks();
   const events = createMockEvents();
   let previewId = 0;
-  let sequence = 0;
   const settings = { ui: { lockBottomBarHeight: options.lockHeight ?? true, bottomBarHeightLogical: 32.4 }, search: {}, quickCommands: { entries: [], history: [] } };
   const env = { windows: options.windows ?? [], launchers: options.launchers ?? [] } as Pick<BottomBarEnv, 'windows' | 'launchers'>;
-  const uiState = createUiStateIpc(events);
+  const uiState = createUiStateIpc(events, 'bottom-bar');
+  const feed = uiState.feed;
+  feed.publish('taskbar-windows', { windows: env.windows });
+  feed.publish('taskbar-launchers', env.launchers);
+  // Settings are the Rust `settings` topic (no pull): the first frame of the bar's subscription.
+  feed.publish('settings', settings);
   const handlers: Record<string, (args: any) => unknown> = {
     ...uiState.handlers,
-    list_open_task_windows: () => env.windows,
-    list_pinned_taskbar_apps: () => env.launchers,
-    load_shell_settings: () => settings,
+    request_taskbar_windows_refresh: () => undefined,
     allocate_task_preview_request_id: () => ++previewId,
     resize_shell_bar: ({ request }) => request,
-    save_shell_bar_height: ({ request }) => ({ ...settings, ui: { ...settings.ui, bottomBarHeightLogical: (request as { heightLogical: number }).heightLogical } }),
+    save_shell_bar_height: ({ request }) => {
+      const saved = { ...settings, ui: { ...settings.ui, bottomBarHeightLogical: (request as { heightLogical: number }).heightLogical } };
+      feed.publish('settings', saved);
+      return saved;
+    },
     show_task_gallery: () => null
   };
   const ipc = createMockIpc(handlers as never, { strict: false });
@@ -59,12 +69,12 @@ export function installBottomBarEnv(options: { windows?: TaskWindow[]; launchers
   HTMLElement.prototype.hasPointerCapture = function (this: HTMLElement, id: number) { return captured.get(this)?.has(id) ?? false; };
   Element.prototype.scrollIntoView = () => undefined;
   return {
-    ...env, ipc, events, settings, uiState,
+    ...env, ipc, events, settings, uiState, feed,
     get windows() { return env.windows; },
-    set windows(next: TaskWindow[]) { env.windows = next; },
+    set windows(next: TaskWindow[]) { env.windows = next; feed.publish('taskbar-windows', { windows: next }); },
     get launchers() { return env.launchers; },
-    set launchers(next: Launcher[]) { env.launchers = next; },
+    set launchers(next: Launcher[]) { env.launchers = next; feed.publish('taskbar-launchers', next); },
     commands: () => ipc.calls.map((call) => call.command),
-    snapshot: (windows: TaskWindow[], seq?: number) => events.emit('taskbar:windows-snapshot', { sequence: seq ?? ++sequence + 1000, windows })
+    snapshot: async (windows: TaskWindow[]) => { env.windows = windows; feed.publish('taskbar-windows', { windows }); }
   } as BottomBarEnv;
 }

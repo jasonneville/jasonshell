@@ -62,10 +62,10 @@ pub struct TaskWindowPreviewImage {
     pub height: u32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// The `taskbar-windows` feed payload. Ordering is the feed key's job, so there is no sequence here.
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskbarWindowsSnapshot {
-    pub sequence: u64,
     pub windows: Vec<TaskbarWindow>,
 }
 
@@ -92,8 +92,6 @@ mod previews;
 mod tests;
 #[cfg(target_os = "windows")]
 mod windows;
-
-pub(crate) const TASKBAR_WINDOWS_SNAPSHOT_EVENT: &str = "taskbar:windows-snapshot";
 
 #[cfg(target_os = "windows")]
 pub(crate) fn start_notification_tracking() {
@@ -170,25 +168,27 @@ pub(crate) fn note_explorer_taskbar_reconcile(
     );
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn list_open_task_windows(
-    window: tauri::WebviewWindow,
-) -> Result<Vec<TaskbarWindow>, IpcError> {
-    crate::ipc::policy::authorize(&window, "list_open_task_windows")?;
-    (crate::ipc::blocking::run_blocking("list_open_task_windows", list_open_task_windows_blocking)
-        .await)
-        .map_err(IpcError::from)
-}
-
-fn list_open_task_windows_blocking() -> Result<Vec<TaskbarWindow>, String> {
+/// The `taskbar-windows` feed source: the newest scan (at most ~1.1 s old), or a fresh scan when none is.
+pub(crate) fn taskbar_windows_snapshot() -> Result<TaskbarWindowsSnapshot, String> {
     #[cfg(target_os = "windows")]
     {
-        windows::list_open_task_windows()
+        windows::list_open_task_windows().map(|windows| TaskbarWindowsSnapshot { windows })
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Ok(Vec::new())
+        Ok(TaskbarWindowsSnapshot {
+            windows: Vec::new(),
+        })
+    }
+}
+
+/// The `taskbar-windows` topic gained its first subscriber: the next scan must publish even if it equals
+/// the last published one (that state predates this subscriber), and one is requested now.
+pub(crate) fn feed_demand_started() {
+    #[cfg(target_os = "windows")]
+    {
+        windows::reset_publish_baseline();
+        windows::request_taskbar_snapshot_refresh();
     }
 }
 

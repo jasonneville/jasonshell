@@ -97,19 +97,8 @@ impl ToolbarDiscoverySource {
     }
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn list_system_tray_icons(
-    window: tauri::WebviewWindow,
-) -> Result<Vec<SystemTrayIconSnapshot>, IpcError> {
-    crate::ipc::policy::authorize(&window, "list_system_tray_icons")?;
-    (crate::ipc::blocking::run_blocking("list_system_tray_icons", move || {
-        list_system_tray_icons_blocking()
-    })
-    .await)
-        .map_err(IpcError::from)
-}
-
+/// The `tray-icons` feed source (and the Explorer-restart rediscovery): enumerates Explorer's
+/// notification-area toolbars. Runs only while the tray panel subscribes, plus once after an icon invoke.
 pub(crate) fn list_system_tray_icons_blocking() -> Result<Vec<SystemTrayIconSnapshot>, String> {
     let candidates = tray_toolbar_candidates();
     if candidates.is_empty() {
@@ -140,14 +129,20 @@ pub(crate) fn list_system_tray_icons_blocking() -> Result<Vec<SystemTrayIconSnap
 #[specta::specta]
 pub async fn invoke_system_tray_icon(
     window: tauri::WebviewWindow,
+    app_handle: tauri::AppHandle,
     request: InvokeSystemTrayIconRequest,
 ) -> Result<(), IpcError> {
     crate::ipc::policy::authorize(&window, "invoke_system_tray_icon")?;
-    (crate::ipc::blocking::run_blocking("invoke_system_tray_icon", move || {
+    let result = crate::ipc::blocking::run_blocking("invoke_system_tray_icon", move || {
         invoke_system_tray_icon_blocking(request)
     })
-    .await)
-        .map_err(IpcError::from)
+    .await;
+    // Today's trigger kept: the panel re-reads the icons after a successful invoke (a failed one changed
+    // nothing). The feed enumerates only while the panel is subscribed.
+    if result.is_ok() {
+        crate::state_feed::notify(&app_handle, crate::state_feed::StateTopic::TrayIcons);
+    }
+    result.map_err(IpcError::from)
 }
 
 fn invoke_system_tray_icon_blocking(request: InvokeSystemTrayIconRequest) -> Result<(), String> {

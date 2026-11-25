@@ -71,9 +71,39 @@ function salvageThemes(storage: StorageLike): { value: object; skipped: number }
   return { value: { version: 1, revision: 'migrated', selectedId, customThemes: kept }, skipped: envelope.customThemes.length - kept.length };
 }
 
+const MAX_USAGE_KEYS = 1000;
+const MAX_USAGE_KEY_CHARS = 256;
+const MAX_USAGE_COUNT = 1_000_000;
+
+/** The legacy `{key: count}` map as the versioned section: bad entries dropped, counts clamped, heaviest 1000 kept. */
+function salvageUsage(raw: unknown): { version: 1; counts: Record<string, number> } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const entries: Array<[string, number]> = [];
+  for (const [key, count] of Object.entries(raw)) {
+    if (key.length === 0 || [...key].length > MAX_USAGE_KEY_CHARS) continue;
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 1) continue;
+    entries.push([key, Math.min(count, MAX_USAGE_COUNT)]);
+  }
+  if (entries.length === 0) return null;
+  entries.sort((a, b) => b[1] - a[1]);
+  return { version: 1, counts: Object.fromEntries(entries.slice(0, MAX_USAGE_KEYS)) };
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+/** The legacy `{width, height}` rounded and clamped into the range Rust accepts. */
+function salvagePanel(raw: unknown): { version: 1; width: number; height: number } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { width, height } = raw as { width?: unknown; height?: unknown };
+  if (typeof width !== 'number' || typeof height !== 'number' || !Number.isFinite(width) || !Number.isFinite(height)) return null;
+  return { version: 1, width: clampInt(width, 420, 1200), height: clampInt(height, 320, 900) };
+}
+
 export function collectLocalMigration(storage: StorageLike | null = browserStorage()): LocalMigration | null {
   if (!storage) return null;
-  const request: LocalMigration = { preferences: null, themes: null, launcherOrder: null, controlOrder: null };
+  const request: LocalMigration = { preferences: null, themes: null, launcherOrder: null, controlOrder: null, searchUsage: null, searchPanel: null };
   let any = false;
 
   const preferences = readJson(storage, SHELL_PREFERENCES_STORAGE_KEY);
@@ -115,6 +145,16 @@ export function collectLocalMigration(storage: StorageLike | null = browserStora
   const controlsRaw = storage.getItem(FIRST_PAINT_KEYS.controlOrder);
   if (controlsRaw && stringList(readJson(storage, FIRST_PAINT_KEYS.controlOrder))) {
     request.controlOrder = normalizeTopBarControlOrder(controlsRaw);
+    any = true;
+  }
+  const usage = salvageUsage(readJson(storage, FIRST_PAINT_KEYS.searchUsage));
+  if (usage) {
+    request.searchUsage = usage;
+    any = true;
+  }
+  const panel = salvagePanel(readJson(storage, FIRST_PAINT_KEYS.searchPanel));
+  if (panel) {
+    request.searchPanel = panel;
     any = true;
   }
   return any ? request : null;

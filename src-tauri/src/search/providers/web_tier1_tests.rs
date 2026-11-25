@@ -658,6 +658,8 @@ fn every_action_variant_serializes_to_the_shared_fixture_shape() {
         "copyText",
         "openWebUrl",
         "openBookmark",
+        "clipboardEntry",
+        "windowSnap",
     ];
     assert_eq!(kinds, expected.iter().map(|s| s.to_string()).collect());
 }

@@ -1,5 +1,5 @@
 import { defaultShellSettings } from '../../../src/lib/settings';
-import { handleUiStateCommand, NOT_HANDLED } from '../support/mockRustUiState';
+import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
 import { context, processRow, snapshot } from '../../components/fixtures/system-info';
 
 type Listener = { name: string; receiver: string; target: any; handler: (event: any) => void };
@@ -10,6 +10,9 @@ export function createNative() {
     context: context(0, 0, 'processes', null, false), failSave: false, settingsFocused: true, loseFocusOnSave: false, statusUnavailableOnSave: false,
     visible: { 'settings-panel': false, 'process-manager': false },
     listeners: new Set<Listener>(), trace: [] as Array<Record<string, any>>,
+    /** Every surface's feed server registers here; changed(topic) is Rust's notify for state a test changes outside any command. */
+    changes: new Set<(topic: string) => void>(),
+    changed(topic: string) { for (const hear of [...this.changes]) hear(topic); },
     lease: null as null | { leaseId: string; revision: number; sequence: number; expiresInMs: number; registeredBindings: string[] },
     record(type: string, data: Record<string, any>) { this.trace.push({ at: Math.round(performance.now()), type, ...structuredClone(data) }); },
     emit(target: string, name: string, payload: unknown = null) {
@@ -61,21 +64,41 @@ export async function listen(name: string, handler: Listener['handler'], options
 }
 export async function emitTo(target: string | { label: string }, name: string, payload?: unknown) { native().emit(typeof target === 'string' ? target : target.label, name, payload); }
 export async function emit(name: string, payload?: unknown) { native().emit('Any', name, payload); }
-export function getCurrentWindow() {
-  return { label: label(), listen: (name: string, handler: Listener['handler']) => listen(name, handler, { target: { kind: 'Window', label: label() } }),
+export function getCurrentWindow(kind: 'Window' | 'WebviewWindow' = 'Window') {
+  return { label: label(), listen: (name: string, handler: Listener['handler']) => listen(name, handler, { target: { kind, label: label() } }),
      onFocusChanged: (handler: Listener['handler']) => listen('tauri://focus', handler, { target: { kind: 'Window', label: label() } }),
      onDragDropEvent: async (_handler: Listener['handler']) => () => {},
      onResized: async () => () => {}, scaleFactor: async () => 1 };
 }
-export function getCurrentWebviewWindow() { return getCurrentWindow(); }
+// Production WebviewWindow.listen registers a WebviewWindow-scoped target (listenHere relies on it); Window.listen does not.
+export function getCurrentWebviewWindow() { return getCurrentWindow('WebviewWindow'); }
 export function convertFileSrc(path: string) { return path; }
+/** The production state-feed store hands one of these to subscribe_state; the in-page feed server delivers frames to it. */
+export class Channel<T = unknown> { onmessage: (message: T) => void = () => undefined; }
+
+// Rust-owned state: UI state (themes, preferences, orders) is a shared in-page document, every other topic is served by
+// the in-memory feed. Settings are projected from the shared native fixture at send time, like the Rust source.
+const { feed, handle } = createBridgeFeed(label(), {
+  settings: null,
+  'speech-model': { state: 'missing', source: null, error: null },
+  updater: { state: 'idle', currentVersion: '0.1.0' },
+  'speech-status': { status: 'idle', nonce: null },
+  'stack-pins': [],
+  'taskbar-windows': { windows: [] },
+  'taskbar-launchers': [],
+  'quick-command-history': []
+});
+feed.project('settings', () => structuredClone(native().settings));
+feed.project('quick-command-history', () => structuredClone((native() as { history?: unknown[] }).history ?? []));
+const settingsChanged = () => feed.publish('settings', null);
+let changeHooked = false;
 
 export async function invoke(command: string, args: Record<string, any> = {}) {
-  const n = native(); n.record('invoke', { caller: label(), command, args });
-  // Rust-owned UI state (themes, preferences, orders): a shared in-page document, never an unexpected call.
-  const ui = handleUiStateCommand(command, args, () => undefined);
-  if (ui !== NOT_HANDLED) return ui;
-  if (command === 'load_shell_settings') return structuredClone(n.settings);
+  // A subscribe carries the live Channel (functions do not survive the trace's structured clone): record its topic only.
+  const n = native(); n.record('invoke', { caller: label(), command, args: args.channel ? { ...args, channel: '[Channel]' } : args });
+  if (!changeHooked) { changeHooked = true; n.changes.add((topic) => feed.publish(topic, null)); }
+  const served = handle(command, args);
+  if (served !== NOT_HANDLED) return served;
   if (command === 'get_standard_hotkey_status') { if (!n.settingsFocused) throw new Error('Settings must be visible and focused'); return n.status(); }
   if (command === 'begin_standard_hotkey_capture') {
     n.lease = { leaseId: `browser-lease-${++n.nextLease}`, revision: args.request.revision, sequence: 0, expiresInMs: 2000, registeredBindings: Object.values(n.settings.hotkeys) };
@@ -87,14 +110,14 @@ export async function invoke(command: string, args: Record<string, any> = {}) {
   if (command === 'save_standard_hotkeys') {
     if (args.request.revision !== n.revision) throw new Error('Shortcut status changed; refresh and retry Save');
     if (n.failSave) throw new Error('Shortcut registration failed. Previous shortcuts restored.');
-    n.settings.hotkeys = structuredClone(args.request.hotkeys); n.revision++;
+    n.settings.hotkeys = structuredClone(args.request.hotkeys); n.revision++; settingsChanged();
     if (n.loseFocusOnSave) { n.loseFocusOnSave = false; n.settingsFocused = false; }
     // Mirrors the trusted committed native snapshot, not the public status
     // command (which rejects the same observation above).
     return { committed: true, settings: structuredClone(n.settings), status: n.statusUnavailableOnSave ? null : n.status(), statusError: n.statusUnavailableOnSave ? 'Shortcuts saved; runtime status unavailable. Refresh shortcut status.' : null };
   }
-  if (command === 'save_shell_settings') { n.settings = structuredClone(args.settings); return structuredClone(n.settings); }
-  if (command === 'save_shell_bar_lock') { n.settings.ui[args.request.edge === 'top' ? 'lockTopBarHeight' : 'lockBottomBarHeight'] = args.request.locked; return structuredClone(n.settings); }
+  if (command === 'save_shell_settings') { n.settings = structuredClone(args.settings); settingsChanged(); return structuredClone(n.settings); }
+  if (command === 'save_shell_bar_lock') { n.settings.ui[args.request.edge === 'top' ? 'lockTopBarHeight' : 'lockBottomBarHeight'] = args.request.locked; settingsChanged(); return structuredClone(n.settings); }
   if (command === 'show_settings_panel') {
     if (args.request?.toggle && n.visible['settings-panel']) { n.dismiss('settings-panel'); return; }
     n.visible['settings-panel'] = true; n.settingsFocused = true; return;
@@ -112,8 +135,6 @@ export async function invoke(command: string, args: Record<string, any> = {}) {
   if (command === 'set_process_manager_tab') { n.context = { ...n.context, activeTab: args.tab, tabRevision: args.tabRevision }; return n.context; }
   if (command === 'get_system_info_snapshot') return snapshot(n.context.openGeneration, n.context.tabRevision);
   if (command === 'list_processes') return [processRow(101, 'Fixture process')];
-  if (command === 'get_speech_model_status') return { state: 'missing', source: null, error: null };
-  if (command === 'get_speech_status') return { state: 'idle' };
   if (command === 'allocate_task_preview_request_id') return ++n.nextPreview;
   if (command.startsWith('list_') || command === 'get_stack_pins') return [];
   if (command === 'search_engine') return { query: args.request?.query ?? '', sequence: args.request?.sequence ?? 0, results: [], providerTimings: [] };

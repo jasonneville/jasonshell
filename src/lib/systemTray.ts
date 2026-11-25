@@ -40,10 +40,6 @@ export function trayClickRequest(id: string, button: SystemTrayMouseButton): Inv
   return { id, button };
 }
 
-export async function listSystemTrayIcons() {
-  return normalizeTrayIcons(await invoke<SystemTrayIconSnapshot[]>(IPC_COMMANDS.listSystemTrayIcons));
-}
-
 export async function invokeSystemTrayIcon(request: InvokeSystemTrayIconRequest) {
   await invoke(IPC_COMMANDS.invokeSystemTrayIcon, { request });
 }

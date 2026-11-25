@@ -8,6 +8,7 @@ dist-p03-experiment/
 # Frontend build/test output
 dist/
 dist-tests/
+dist-release/
 .vite/
 coverage/
 playwright-report/

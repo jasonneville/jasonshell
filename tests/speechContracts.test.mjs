@@ -18,14 +18,13 @@ test('speech command and event names match Rust and TypeScript contracts', () =>
   for (const command of [
     'start_speech_capture',
     'stop_speech_capture',
-    'get_speech_history',
     'copy_speech_history_transcript'
   ]) {
     assert.match(rustContracts, new RegExp(`"${command}"`));
     assert.match(tsCommands, new RegExp(`'${command}'`));
   }
-  assert.match(rustContracts, /"speech:status-changed"/);
-  assert.match(tsEvents, /'speech:status-changed'/);
+  // Status and history are `speech-status` / `speech-history` state-feed topics: their pulls and the status event are retired.
+  assert.doesNotMatch([rustContracts.split('#[cfg(test)]')[0], tsCommands, tsEvents].join('\n'), /get_speech_history|get_speech_status|speech:status-changed/);
   assert.match(speechApi, /export function copySpeechHistoryTranscript/);
   assert.match(speechApi, /IPC_COMMANDS\.copySpeechHistoryTranscript/);
 });
@@ -49,7 +48,6 @@ test('speech history panel native and frontend contracts align', () => {
 test('speech commands and managed runtime are registered in Tauri main', () => {
   assert.match(normalizeRust(mainSource), /\.manage\(speech_runtime::SpeechRuntimeState::default\(\)\)/);
   assert.match(normalizeRust(mainSource), /speech_runtime::start_speech_capture/);
-  assert.match(normalizeRust(mainSource), /speech_runtime::get_speech_history/);
   assert.match(normalizeRust(mainSource), /speech_runtime::copy_speech_history_transcript/);
   assert.match(normalizeRust(mainSource), /speech_runtime::stop_speech_capture/);
   const exit = readFileSync(new URL('../src-tauri/src/graceful_exit.rs', import.meta.url), 'utf8');
@@ -76,7 +74,7 @@ test('speech cap finalization reason remains optional and cap-only', () => {
 test('planned speech fallback keeps current IPC names and does not expose streaming claims', () => {
   assert.match(tsCommands, /startSpeechCapture: 'start_speech_capture'/);
   assert.match(tsCommands, /stopSpeechCapture: 'stop_speech_capture'/);
-  assert.match(tsEvents, /speechStatusChanged: 'speech:status-changed'/);
+  assert.doesNotMatch(tsEvents, /speechStatusChanged/);
   assert.match(tsEvents, /nonce: SpeechSessionNonce \| null/);
   assert.doesNotMatch(speechApi, /true stateful streaming|stateful streaming/i);
 });

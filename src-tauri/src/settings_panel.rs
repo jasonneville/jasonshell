@@ -1,6 +1,7 @@
 use crate::ipc::IpcError;
+use crate::surface_hide::{request_hide, Outcome, Reason};
 use serde::Deserialize;
-use tauri::{AppHandle, Manager, PhysicalPosition};
+use tauri::{AppHandle, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 use crate::shell_windows::{SETTINGS_PANEL_LABEL, SETTINGS_PANEL_WIDTH_LOGICAL, TOP_BAR_LABEL};
 
@@ -16,22 +17,35 @@ pub struct ShowSettingsPanelRequest {
     pub toggle: bool,
 }
 
+/// Creates the panel on first use. A toggle closes it when it is open, or about to open
+/// (registry visibility: a window that does not exist yet is not open). Resolves once the panel
+/// is shown, or immediately when a hide overtook the open.
 #[tauri::command]
 #[specta::specta]
-pub fn show_settings_panel(
+pub async fn show_settings_panel(
     app_handle: AppHandle,
     request: ShowSettingsPanelRequest,
 ) -> Result<(), IpcError> {
-    let panel = app_handle
-        .get_webview_window(SETTINGS_PANEL_LABEL)
-        .ok_or_else(|| "Settings panel window is unavailable".to_string())?;
-    if request.toggle
-        && panel
-            .is_visible()
-            .map_err(|error| format!("Failed to inspect settings panel visibility: {error}"))?
-    {
-        return hide_settings_panel(app_handle);
+    // A hide that arrived after this show (IPC order) means it must not open anything.
+    let Some(intent) = crate::lazy_windows::begin_intent(&app_handle, SETTINGS_PANEL_LABEL) else {
+        return Ok(());
+    };
+    if request.toggle && crate::lazy_windows::is_open(&app_handle, SETTINGS_PANEL_LABEL) {
+        return hide_settings_panel_for(&app_handle, Reason::ToggleOff);
     }
+    crate::lazy_windows::open_for(&app_handle, intent, move |panel| {
+        place_and_show(panel, &request)
+    })
+    .await
+    .map(|_| ())
+}
+
+/// UI thread, on the live window.
+fn place_and_show(
+    panel: &WebviewWindow,
+    request: &ShowSettingsPanelRequest,
+) -> Result<(), IpcError> {
+    let app_handle = panel.app_handle();
     let top_bar = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -59,9 +73,11 @@ pub fn show_settings_panel(
     panel
         .set_position(PhysicalPosition::new(panel_x, panel_y))
         .map_err(|error| format!("Failed to position the settings panel: {error}"))?;
+    let was_visible = panel.is_visible().unwrap_or(false);
     panel
         .show()
         .map_err(|error| format!("Failed to show the settings panel: {error}"))?;
+    crate::surface_hide::announce_shown(app_handle, SETTINGS_PANEL_LABEL, was_visible);
     (panel
         .set_focus()
         .map_err(|error| format!("Failed to focus the settings panel: {error}")))
@@ -71,20 +87,25 @@ pub fn show_settings_panel(
 #[tauri::command]
 #[specta::specta]
 pub fn hide_settings_panel(app_handle: AppHandle) -> Result<(), IpcError> {
-    crate::windows_key_hook::retire_settings_capture();
-    let panel = app_handle
-        .get_webview_window(SETTINGS_PANEL_LABEL)
-        .ok_or_else(|| "Settings panel window is unavailable".to_string())?;
-    (panel
-        .hide()
-        .map_err(|error| format!("Failed to hide the settings panel: {error}")))
-    .map_err(IpcError::from)
+    hide_settings_panel_for(&app_handle, Reason::CloseButton)
 }
 
-pub(crate) fn install_capture_lifecycle(app: &AppHandle) -> Result<(), String> {
-    let panel = app
-        .get_webview_window(SETTINGS_PANEL_LABEL)
-        .ok_or("Settings panel window is unavailable")?;
+/// Hides the panel for `reason`: a dismissal plays the exit first, anything else hides at once. The
+/// hotkey capture lease is retired at the request, before any motion.
+pub(crate) fn hide_settings_panel_for(
+    app_handle: &AppHandle,
+    reason: Reason,
+) -> Result<(), IpcError> {
+    crate::windows_key_hook::retire_settings_capture();
+    match request_hide(app_handle, SETTINGS_PANEL_LABEL, reason, |_| {}, |_| {}) {
+        Outcome::Failed(error) => Err(format!("Failed to hide the settings panel: {error}").into()),
+        Outcome::Absent | Outcome::Done | Outcome::Closing => Ok(()),
+    }
+}
+
+/// Attached when the panel is created (it is lazy, so there is no startup window to hook):
+/// every way the panel can lose or end its session retires the hotkey capture lease.
+pub(crate) fn install_capture_lifecycle<R: Runtime>(panel: &WebviewWindow<R>) {
     panel.on_window_event(|event| {
         if matches!(
             event,
@@ -95,7 +116,6 @@ pub(crate) fn install_capture_lifecycle(app: &AppHandle) -> Result<(), String> {
             crate::windows_key_hook::retire_settings_capture();
         }
     });
-    Ok(())
 }
 
 fn anchored_panel_x(

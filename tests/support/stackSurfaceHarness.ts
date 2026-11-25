@@ -75,9 +75,8 @@ export const nativeDrop = (paths: string[]) => windowState.dropHandler?.({ paylo
 const defaults: Record<string, Handler> = {
   get_stack_popup_request: () => ({ path: root, requestId: `fx-${++windowState.requestId}` }),
   read_stack_folder: (args) => page(String(args.path), args),
-  load_shell_settings: () => ({ stackBrowser: { terminalProfile: 'windowsTerminal' } }),
   resolve_stack_item_icons: () => ({ items: [], cacheHits: 0, cacheMisses: 0 }),
-  suggest_stack_paths: () => [], list_pinned_stack_folders: () => meta.pins,
+  suggest_stack_paths: () => [],
   get_stack_git_context: () => null, get_stack_git_summary: () => null, get_stack_git_metadata: () => null, get_stack_git_status: () => null,
   start_stack_folder_watch: ({ path }) => ({ watchId: `watch-${++meta.watch}`, canonicalPath: String(path) }),
   stop_stack_folder_watch: () => undefined,

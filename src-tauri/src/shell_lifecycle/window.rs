@@ -232,6 +232,8 @@ fn window_thread(
     let power_handle: Option<HPOWERNOTIFY> =
         unsafe { RegisterSuspendResumeNotification(HANDLE(hwnd.0), DEVICE_NOTIFY_WINDOW_HANDLE) }
             .ok();
+    // Battery Saver changes reach the panel backdrop through the same window (no polling). Not fatal.
+    let battery_saver_notification = crate::backdrop::PowerSettingNotification::register(hwnd);
 
     let _ = ready.send(Ok(Ready {
         hwnd: hwnd.0 as isize,
@@ -248,6 +250,7 @@ fn window_thread(
         }
     }
 
+    drop(battery_saver_notification);
     if let Some(handle) = power_handle {
         // SAFETY: handle returned by RegisterSuspendResumeNotification.
         let _ = unsafe { UnregisterSuspendResumeNotification(handle) };
@@ -289,6 +292,11 @@ unsafe extern "system" fn lifecycle_proc(
     let Some(context) = (unsafe { context.as_ref() }) else {
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
+    // SAFETY: `lparam` is this message's own, which is what the filter's contract asks for.
+    if unsafe { crate::backdrop::message_affects_backdrop(message, wparam.0, lparam.0) } {
+        // A lock-free flag and an unpark: the procedure still takes no lock and does no IPC.
+        crate::backdrop::environment_changed();
+    }
     match classify(&context.ids, message, wparam.0, lparam.0) {
         Some(LifecycleEvent::EndSession) => {
             context.mailbox.post(LifecycleEvent::EndSession);

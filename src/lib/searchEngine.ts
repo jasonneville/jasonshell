@@ -1,3 +1,4 @@
+import type { SearchScopeHint } from '../ipc/bindings.js';
 import { EVENTS } from '../ipc/events.js';
 import { isIconUrl } from '../ipc/iconUrl.js';
 import { invoke } from '../ipc/invoke.js';
@@ -21,7 +22,9 @@ export const SEARCH_ENGINE_RESULT_KINDS = [
   'setting',
   'calculator',
   'web',
-  'bookmark'
+  'bookmark',
+  'clipboard',
+  'windowAction'
 ] as const;
 export type SearchResultKind = (typeof SEARCH_ENGINE_RESULT_KINDS)[number];
 
@@ -41,7 +44,9 @@ export const SEARCH_ACTION_KINDS = [
   'runControlPanel',
   'copyText',
   'openWebUrl',
-  'openBookmark'
+  'openBookmark',
+  'clipboardEntry',
+  'windowSnap'
 ] as const;
 export type SearchActionKind = (typeof SEARCH_ACTION_KINDS)[number];
 
@@ -56,6 +61,8 @@ export type SearchOpenWindowContext = {
 export type SearchQueryContext = {
   openWindows?: SearchOpenWindowContext[];
   workspaceRoots?: string[];
+  /** `clipboard` searches only the clipboard history, and an empty query lists all of it. */
+  scope?: SearchScopeHint;
 };
 
 export type SearchQueryRequest = {
@@ -76,7 +83,9 @@ export type SearchAction =
   | { kind: 'runControlPanel'; executable: 'control.exe'; args?: string[] }
   | { kind: 'copyText'; text: string }
   | { kind: 'openWebUrl'; url: string }
-  | { kind: 'openBookmark'; url: string };
+  | { kind: 'openBookmark'; url: string }
+  | { kind: 'clipboardEntry'; entryId: string }
+  | { kind: 'windowSnap'; action: string };
 
 export type SearchResult = {
   id: string;
@@ -430,6 +439,10 @@ export function isSearchAction(value: unknown): value is SearchAction {
     case 'openWebUrl':
     case 'openBookmark':
       return typeof record.url === 'string' && isSafeHttpUrl(record.url);
+    case 'clipboardEntry':
+      return typeof record.entryId === 'string' && /^[a-z0-9_-]{1,64}$/iu.test(record.entryId);
+    case 'windowSnap':
+      return typeof record.action === 'string' && record.action.length > 0;
   }
 }
 
@@ -482,7 +495,8 @@ function isSearchQueryContext(value: unknown): value is SearchQueryContext {
         (Array.isArray(record.openWindows) && record.openWindows.every(isSearchOpenWindowContext))) &&
       (record.workspaceRoots === undefined ||
         (Array.isArray(record.workspaceRoots) &&
-          record.workspaceRoots.every((root) => typeof root === 'string')))
+          record.workspaceRoots.every((root) => typeof root === 'string'))) &&
+      (record.scope === undefined || record.scope === 'clipboard')
   );
 }
 

@@ -318,15 +318,18 @@ pub enum PayloadKind {
     TerminalOutput,
     ProcessList,
     TaskOutput,
+    /// Every state-feed snapshot frame payload (all topics).
+    StateFeed,
 }
 
 impl PayloadKind {
-    pub const ALL: [PayloadKind; 5] = [
+    pub const ALL: [PayloadKind; 6] = [
         PayloadKind::TaskbarSnapshot,
         PayloadKind::SearchProgress,
         PayloadKind::TerminalOutput,
         PayloadKind::ProcessList,
         PayloadKind::TaskOutput,
+        PayloadKind::StateFeed,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -336,6 +339,7 @@ impl PayloadKind {
             PayloadKind::TerminalOutput => "terminalOutput",
             PayloadKind::ProcessList => "processList",
             PayloadKind::TaskOutput => "taskOutput",
+            PayloadKind::StateFeed => "stateFeed",
         }
     }
 
@@ -343,7 +347,7 @@ impl PayloadKind {
     /// relaxed atomic increment.
     pub const fn sample_every(self) -> u64 {
         match self {
-            PayloadKind::TaskbarSnapshot | PayloadKind::ProcessList => 4,
+            PayloadKind::TaskbarSnapshot | PayloadKind::ProcessList | PayloadKind::StateFeed => 4,
             PayloadKind::SearchProgress => 8,
             PayloadKind::TerminalOutput | PayloadKind::TaskOutput => 32,
         }

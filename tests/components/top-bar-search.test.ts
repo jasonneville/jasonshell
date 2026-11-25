@@ -19,8 +19,10 @@ async function mount(options: { open?: boolean } = {}) {
   render(TopBar);
   const button = await screen.findByRole('button', { name: 'Open search' });
   await waitFor(() => expect(env.events.listenerCount('search-panel:query')).toBe(1));
-  await waitFor(() => expect(env.commands()).toContain('load_shell_settings'));
-  await waitFor(() => expect(env.commands()).toContain('list_pinned_stack_folders'));
+  // Settings are the `settings` feed's first frame: loaded once the bar acknowledged it.
+  await waitFor(() => expect(env.feed.ackCalls.some((ack) => ack.topic === 'settings')).toBe(true));
+  await waitFor(() => expect(env.feed.subscribers('stack-pins').map((sub) => sub.label)).toEqual(['top-bar']));
+  await waitFor(() => expect(env.feed.subscribers('taskbar-windows').map((sub) => sub.label)).toEqual(['top-bar']));
   if (options.open) {
     await fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute('aria-expanded')).toBe('true'));
@@ -144,7 +146,7 @@ describe('query typing and the engine', () => {
   });
 
   it('passes the open windows known to the shell as engine context', async () => {
-    env.ipc.on('list_open_task_windows', () => [WINDOW] as never);
+    env.feed.publish('taskbar-windows', { windows: [WINDOW] });
     engineReturns([]);
     await mount({ open: true });
     await type('not', 1);
@@ -356,7 +358,7 @@ describe('activation per provider', () => {
   });
 
   it('an open window row activates that window handle', async () => {
-    env.ipc.on('list_open_task_windows', () => [WINDOW] as never);
+    env.feed.publish('taskbar-windows', { windows: [WINDOW] });
     await activateRow(searchRow('window:42', 'window', { kind: 'focusWindow', windowId: '42' }, { providerId: 'openWindows' }));
     await waitFor(() => expect(env.ipc.callsOf('activate_task_window')).toHaveLength(1));
     expect(env.ipc.argsOf('activate_task_window')[0]).toMatchObject({ hwnd: '42' });

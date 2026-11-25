@@ -47,7 +47,10 @@ export class PowerController {
   };
 }
 
-/** What the exit flow needs from the theme editor (which may hold an unsaved selection prompt). */
+/**
+ * What the exit flow needs from the theme editor (which may hold an unsaved selection prompt).
+ * Holds are counted: every `true` from `deferSelectionPrompt` is one hold, released once.
+ */
 export type ExitThemeHost = {
   deferSelectionPrompt(): boolean;
   resumeSelectionPrompt(): void;
@@ -60,6 +63,7 @@ export class ExitController {
   error = $state('');
   origin = $state.raw<HTMLElement | null>(null);
 
+  #held: ExitThemeHost | undefined;
   readonly #theme: () => ExitThemeHost | undefined;
   readonly #requestExit: () => Promise<void>;
 
@@ -73,8 +77,12 @@ export class ExitController {
 
   open = (event: MouseEvent) => {
     if (this.exiting || this.confirming) return;
-    const theme = this.#theme();
-    if (theme && !theme.deferSelectionPrompt()) return;
+    // A cancel that is still restoring focus keeps its hold; reopening reuses it.
+    if (!this.#held) {
+      const theme = this.#theme();
+      if (theme && !theme.deferSelectionPrompt()) return;
+      this.#held = theme;
+    }
     this.origin = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     this.error = '';
     this.confirming = true;
@@ -84,7 +92,9 @@ export class ExitController {
     await tick();
     if (this.confirming || this.exiting) return;
     this.origin?.focus();
-    this.#theme()?.resumeSelectionPrompt();
+    const held = this.#held;
+    this.#held = undefined;
+    held?.resumeSelectionPrompt();
   }
 
   cancel = () => {

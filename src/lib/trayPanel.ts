@@ -3,7 +3,6 @@ import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import {
   invokeSystemTrayIcon,
-  listSystemTrayIcons,
   trayClickRequest,
   type SystemTrayIconSnapshot,
   type SystemTrayMouseButton
@@ -25,10 +24,6 @@ export function showTrayPanel(request: ShowTrayPanelRequest): Promise<void> {
 
 export function hideTrayPanel(): Promise<void> {
   return invoke(IPC_COMMANDS.hideTrayPanel);
-}
-
-export async function listTrayPanelIcons(): Promise<SystemTrayIconSnapshot[]> {
-  return listSystemTrayIcons();
 }
 
 export async function invokeTrayPanelIcon(id: string, button: SystemTrayMouseButton): Promise<void> {

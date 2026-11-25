@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { subscribeAll } from '../ipc/subscriptions';
   import { reportShellSurfaceRuntimeMetrics } from '../lib/runtimeMetrics';
-  import { addShellSettingsChangeListener, loadShellSettings, type ShellSettings } from '../lib/settings';
+  import { followShellSettings, type ShellSettings } from '../lib/settings';
   import { ShellBarResizeController } from '../lib/shellBarResizeController.svelte';
   import {
     openProcessManager,
@@ -28,7 +28,8 @@
   // The controllers reference each other; every cross call happens after construction.
   const model: TaskbarModel = new TaskbarModel({
     hidePreview: () => preview.hide(),
-    updateOverflow: (afterRender) => strip.scheduleUpdate(afterRender)
+    updateOverflow: (afterRender) => strip.scheduleUpdate(afterRender),
+    windowsChanged: (groups) => gallery.syncAfterSnapshot(groups)
   });
   const strip: TaskStripController = new TaskStripController(model);
   const menus: TaskContextMenusController = new TaskContextMenusController({
@@ -94,18 +95,12 @@
     const stopListening = subscribeAll(bottomBarListeners({
       bar,
       quickLaunch,
-      onSnapshot: (payload) => {
-        const nextGroups = model.applySnapshot(payload);
-        if (nextGroups) gallery.syncAfterSnapshot(nextGroups);
-      },
       openProcessManager: () => openManager(preview.root?.querySelector('.process-manager-button') ?? null),
       isDisposed: () => disposed
     }));
-    void loadShellSettings()
-      .then(applyBarSettings)
-      .catch((error) => console.error('Failed to load bottom bar resize settings', error));
-    void Promise.all([model.loadLaunchers(), model.refreshWindows()]);
-    const stopSettings = addShellSettingsChangeListener((settings) => {
+    const stopFeeds = model.start();
+    // The first frame of the `settings` feed is the current settings; every committed write follows it.
+    const stopSettings = followShellSettings((settings) => {
       void applyBarSettings(settings).catch((error) => {
         console.error('Failed to apply bottom bar settings update', error);
       });
@@ -127,6 +122,7 @@
       window.clearTimeout(runtimeMetricsTimer);
       window.removeEventListener('resize', resizeHandler);
       stopSettings();
+      stopFeeds();
       stopListening();
     };
   });
@@ -187,7 +183,7 @@
           <TaskGroupView {group} {bar} />
         {/each}
       {:else}
-        <div class="strip-fallback">{model.message}</div>
+        <div class="strip-fallback">{model.fallbackMessage}</div>
       {/if}
       <div
         id="taskbar-overflow-status"

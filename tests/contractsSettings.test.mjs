@@ -196,7 +196,6 @@ test('settings wrapper declares versioned schema and stable command names', () =
   assert.equal(SETTINGS_SCHEMA, 'jasonshell.settings');
   assert.equal(CURRENT_SETTINGS_VERSION, 1);
   assert.deepEqual(SETTINGS_COMMANDS, {
-    load: 'load_shell_settings',
     save: 'save_shell_settings',
     saveShellBarHeight: 'save_shell_bar_height',
     saveShellBarLock: 'save_shell_bar_lock'
@@ -234,7 +233,9 @@ test('settings wrapper declares versioned schema and stable command names', () =
       processManager: 'Alt+P',
       settings: 'Alt+O',
       quickCommands: 'Alt+Q'
-    }
+    },
+    automation: { allowMutations: false, allowVoiceMutations: false },
+    customHotkeys: []
   });
 });
 

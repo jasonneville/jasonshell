@@ -12,9 +12,9 @@ import {
   shellFontOptions,
   type ShellPreferences
 } from '../../lib/shellPreferences';
+import { stateFeed } from '../../lib/stateFeed.svelte';
 import {
   defaultShellSettings,
-  loadShellSettings,
   saveShellBarLock,
   saveShellSettings,
   type ShellSettings
@@ -23,12 +23,14 @@ import { DEFAULT_SEARCH_SETTINGS, WEB_SEARCH_ENGINES, type WebSearchEngine } fro
 import { normalizeStackTerminalProfile, type StackTerminalProfile } from '../../lib/stackPopup';
 
 export type ShellSettingsApi = {
-  load: typeof loadShellSettings;
   save: typeof saveShellSettings;
   saveBarLock: typeof saveShellBarLock;
 };
 
-const defaultApi: ShellSettingsApi = { load: loadShellSettings, save: saveShellSettings, saveBarLock: saveShellBarLock };
+type SearchSettings = ShellSettings['search'];
+type SearchPatch = (search: SearchSettings) => SearchSettings;
+
+const defaultApi: ShellSettingsApi = { save: saveShellSettings, saveBarLock: saveShellBarLock };
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -45,6 +47,10 @@ export class ShellSettingsController {
   selectedWebEngine = $state<WebSearchEngine>(DEFAULT_SEARCH_SETTINGS.search.webEngine);
   loaded = $state(false);
   settingsError = $state('');
+  searchError = $state('');
+  // Switches already flipped here whose save Rust has not confirmed yet.
+  #searchPatches = $state.raw<SearchPatch[]>([]);
+  readonly search = $derived(this.#searchPatches.reduce((search, patch) => patch(search), { ...this.shellSettings.search }));
   googleFontLink = $state('');
   googleFontStatus = $state('');
   googleFontError = $state('');
@@ -58,6 +64,8 @@ export class ShellSettingsController {
   readonly timePreview = $derived(formatShellTime(this.#now, this.preferences));
 
   #mounted = false;
+  /** The Rust `settings` feed (this window's projection: custom shortcut targets included, no Quick Commands). */
+  readonly #feed = stateFeed('settings');
   #selectSaves: Promise<void> = Promise.resolve();
   readonly #api: ShellSettingsApi;
   readonly #onLoaded: (settings: ShellSettings) => void;
@@ -67,10 +75,20 @@ export class ShellSettingsController {
     this.#onLoaded = options.onLoaded ?? (() => undefined);
   }
 
-  /** Load settings; returns the disposer. */
+  /** Follow the settings feed (its first frame is the load); returns the disposer. */
   mount(): () => void {
     this.#mounted = true;
-    void this.#load();
+    const stopSnapshots = this.#feed.onSnapshot((settings) => this.#onSnapshot(settings));
+    const releaseFeed = this.#feed.start();
+    // A feed that ends before it ever delivered is a failed load.
+    const stopWatching = $effect.root(() => {
+      $effect(() => {
+        if (this.#feed.value !== undefined) return;
+        if (this.#feed.error === null && this.#feed.status !== 'error' && this.#feed.status !== 'closed') return;
+        this.loaded = false;
+        this.settingsError = 'Shell settings unavailable.';
+      });
+    });
     // Preferences saved anywhere (this panel included) arrive as one accepted change.
     const stopPreferences = addShellPreferencesChangeListener((preferences) => {
       this.preferences = this.#withUnconfirmed(preferences);
@@ -79,6 +97,9 @@ export class ShellSettingsController {
       this.#mounted = false;
       this.flushPreferences();
       stopPreferences();
+      stopWatching();
+      stopSnapshots();
+      releaseFeed();
     };
   }
 
@@ -87,23 +108,28 @@ export class ShellSettingsController {
     this.shellSettings = settings;
   }
 
-  async #load() {
-    try {
-      const settings = await this.#api.load();
-      if (!this.#mounted) return;
-      this.shellSettings = settings;
-      this.#onLoaded(settings);
-      this.selectedStackTerminalProfile = normalizeStackTerminalProfile(settings.stackBrowser?.terminalProfile);
-      this.selectedWebEngine = settings.search?.webEngine ?? DEFAULT_SEARCH_SETTINGS.search.webEngine;
-      this.loaded = true;
-      this.settingsError = '';
-    } catch (error) {
-      console.error('Failed to load shell settings', error);
-      this.selectedStackTerminalProfile = 'windowsTerminal';
-      this.selectedWebEngine = DEFAULT_SEARCH_SETTINGS.search.webEngine;
-      this.loaded = false;
-      this.settingsError = errorMessage(error, 'Shell settings unavailable.');
+  /** Shortcuts change only through their own Save; every other answer keeps the ones shown. */
+  #acceptSaved(saved: ShellSettings) {
+    const { hotkeys, customHotkeys } = this.shellSettings;
+    this.shellSettings = { ...saved, hotkeys, customHotkeys };
+  }
+
+  /**
+   * The first frame is the load: it seeds everything, selections included. Later frames (a save here or in another
+   * window, a hotkey or bar change) are accepted like a save answer: the shortcuts and the selections shown stay.
+   */
+  #onSnapshot(settings: ShellSettings) {
+    if (!this.#mounted) return;
+    if (this.loaded) {
+      this.#acceptSaved(settings);
+      return;
     }
+    this.shellSettings = settings;
+    this.#onLoaded(settings);
+    this.selectedStackTerminalProfile = normalizeStackTerminalProfile(settings.stackBrowser?.terminalProfile);
+    this.selectedWebEngine = settings.search?.webEngine ?? DEFAULT_SEARCH_SETTINGS.search.webEngine;
+    this.loaded = true;
+    this.settingsError = '';
   }
 
   /** Date-format text typed but not yet sent (debounced); shown immediately, saved shortly after. */
@@ -154,7 +180,7 @@ export class ShellSettingsController {
     };
     void this.#api.saveBarLock(edge, locked)
       .then((settings) => {
-        if (this.#mounted) this.shellSettings = { ...settings, hotkeys: this.shellSettings.hotkeys };
+        if (this.#mounted) this.#acceptSaved(settings);
       })
       .catch((error) => {
         console.error('Failed to save shell bar lock setting', error);
@@ -215,7 +241,7 @@ export class ShellSettingsController {
     try {
       const saved = await this.#saveSelectSettings();
       if (!this.#mounted) return;
-      this.shellSettings = { ...saved, hotkeys: this.shellSettings.hotkeys };
+      this.#acceptSaved(saved);
       this.settingsError = '';
     } catch (error) {
       console.error('Failed to save web search engine', error);
@@ -230,7 +256,7 @@ export class ShellSettingsController {
     try {
       const saved = await this.#saveSelectSettings();
       if (!this.#mounted) return;
-      this.shellSettings = { ...saved, hotkeys: this.shellSettings.hotkeys };
+      this.#acceptSaved(saved);
       this.settingsError = '';
     } catch (error) {
       console.error('Failed to save Stack Browser terminal profile', error);
@@ -238,17 +264,53 @@ export class ShellSettingsController {
     }
   };
 
-  // Selects save one at a time, each onto settings read just before it: bar
-  // height, locks, and hotkeys changed elsewhere meanwhile must survive.
-  #saveSelectSettings(): Promise<ShellSettings> {
-    const save = this.#selectSaves.then(async () => {
-      const current = await this.#api.load();
-      return this.#api.save({
-        ...current,
-        stackBrowser: { ...current.stackBrowser, terminalProfile: this.selectedStackTerminalProfile },
-        search: { ...current.search, webEngine: this.selectedWebEngine }
-      });
+  setClipboardHistory = (clipboardHistory: boolean) => {
+    void this.#saveSearchPatch((search) => ({ ...search, clipboardHistory }));
+  };
+
+  setPluginEnabled = (id: string, enabled: boolean) => {
+    void this.#saveSearchPatch((search) => {
+      const others = (search.enabledPlugins ?? []).filter((candidate) => candidate !== id);
+      return { ...search, enabledPlugins: enabled ? [...others, id] : others };
     });
+  };
+
+  /** Optimistic: the switch moves now and moves back if the save fails. */
+  async #saveSearchPatch(patch: SearchPatch) {
+    if (!this.loaded) return;
+    this.#searchPatches = [...this.#searchPatches, patch];
+    try {
+      const saved = await this.#saveOntoFreshSettings((current) => ({ ...current, search: patch({ ...current.search }) }));
+      if (!this.#mounted) return;
+      this.#acceptSaved(saved);
+      this.searchError = '';
+    } catch (error) {
+      console.error('Failed to save search settings', error);
+      this.searchError = errorMessage(error, 'Search settings could not be saved.');
+    } finally {
+      this.#searchPatches = this.#searchPatches.filter((pending) => pending !== patch);
+    }
+  }
+
+  #saveSelectSettings(): Promise<ShellSettings> {
+    return this.#saveOntoFreshSettings((current) => ({
+      ...current,
+      stackBrowser: { ...current.stackBrowser, terminalProfile: this.selectedStackTerminalProfile },
+      search: { ...current.search, webEngine: this.selectedWebEngine }
+    }));
+  }
+
+  /** Save one section onto fresh settings and accept the answer; rejects when the save fails. */
+  async saveSection(merge: (current: ShellSettings) => ShellSettings) {
+    const saved = await this.#saveOntoFreshSettings(merge);
+    if (this.#mounted) this.#acceptSaved(saved);
+  }
+
+  // Saves run one at a time, each onto settings read just before it: bar
+  // height, locks, and hotkeys changed elsewhere meanwhile must survive. "Read just before" is a fresh
+  // subscription (its first frame is Rust's committed state); a held feed value could lag a frame in flight.
+  #saveOntoFreshSettings(merge: (current: ShellSettings) => ShellSettings): Promise<ShellSettings> {
+    const save = this.#selectSaves.then(async () => this.#api.save(merge(await this.#feed.refresh())));
     this.#selectSaves = save.then(() => undefined, () => undefined);
     return save;
   }
@@ -265,6 +327,7 @@ export class ShellSettingsController {
       compactDensity: false,
       strongFocusRing: false,
       reducedTransparency: false,
+      backdrop: defaultShellPreferences.backdrop,
       showSearchShortcutHint: true
     };
     this.#typedDateFormat = null;

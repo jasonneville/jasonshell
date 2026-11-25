@@ -25,8 +25,8 @@ test('successful native hide retires watch and publishes closed to the popup as 
   const start = popup.indexOf('pub(crate) fn hide_stack_popup_window');
   const end = popup.indexOf('pub(crate) fn latest_stack_popup_request', start);
   const hide = popup.slice(start, end);
-  assert.match(normalizeRust(hide), /ipc::emit::to_label\(\s*&popup,\s*popup\.label\(\),\s*crate::contracts::events::STACK_POPUP_CLOSED,\s*\(\)\s*\)/, 'hidden popup must receive its own explicit WebviewWindow-targeted closed event, not only top bar');
+  assert.match(normalizeRust(hide), /ipc::emit::to_label\(\s*&app_handle,\s*STACK_POPUP_LABEL,\s*crate::contracts::events::STACK_POPUP_CLOSED,\s*\(\)\s*\)/, 'hidden popup must receive its own explicit label-targeted closed event (a no-op when the lazy popup does not exist), not only top bar');
   assert.match(normalizeRust(hide), /ipc::emit::to_label\(\s*&app_handle,\s*TOP_BAR_LABEL,\s*crate::contracts::events::STACK_POPUP_CLOSED/, 'top-bar closed publication remains intact');
-  assert.ok(hide.indexOf('.hide()') < hide.indexOf('folder_watch::retire'), 'only successful hide retires native watch');
-  assert.ok(normalizeRust(hide).indexOf('folder_watch::retire') < normalizeRust(hide).search(/ipc::emit::to_label\(\s*&popup/), 'retire before telling popup to discard its old token');
+  assert.ok(hide.indexOf('lazy_windows::hide_window(') < hide.indexOf('folder_watch::retire'), 'only successful hide retires native watch');
+  assert.ok(normalizeRust(hide).indexOf('folder_watch::retire') < normalizeRust(hide).search(/ipc::emit::to_label\(\s*&app_handle,\s*STACK_POPUP_LABEL/), 'retire before telling popup to discard its old token');
 });

@@ -25,14 +25,21 @@ const capabilities = readdirSync(capabilitiesDir).filter((name) => name.endsWith
 
 test('hidden speech-indicator webview has event, status-query and window access', () => {
   const indicator = indicatorSource();
-  assert.match(indicator, /listenSpeechStatus|listenSpeechVoiceLevel/);
-  assert.match(indicator, /getSpeechStatus\(/);
+  assert.match(indicator, /listenSpeechVoiceLevel/);
+  // Status is the Rust "speech-status" feed (first frame = the current state); the status event and pull are retired.
+  assert.match(indicator, /stateFeed\('speech-status'\)/);
   // Native code owns the window's visibility: the renderer's window show/hide is ACL-denied.
   assert.doesNotMatch(indicator, /getCurrentWindow\(\)\.(?:show|hide)\(/);
   const targets = capabilities.filter((capability) => capability.windows?.includes('speech-indicator'));
   assert.ok(targets.length, 'speech-indicator requires a declared Tauri capability target');
   assert.ok(targets.some(({ permissions }) => permissions?.includes('core:event:allow-listen') && permissions?.includes('core:event:allow-unlisten')),
     'indicator needs event listening only: native code owns its visibility');
+  for (const permission of ['allow-subscribe-state', 'allow-ack-state', 'allow-unsubscribe-state']) {
+    assert.ok(targets.some(({ permissions }) => permissions?.some((p) => typeof p === 'string' && p.endsWith(permission))),
+      'indicator must hold ' + permission + ' for its speech-status feed');
+  }
+  assert.ok(!targets.some(({ permissions }) => permissions?.some((p) => typeof p === 'string' && p.endsWith('allow-get-speech-status'))),
+    'the retired status pull must not stay allowed');
 });
 
 test('Centerline reuses the packaged top-bar mic artwork in quiet and speaking states', () => {
@@ -139,7 +146,7 @@ test('forced colors renders original mic alpha in CanvasText without relying on 
 test('Centerline has its own transparent, nonactivating, hidden native surface above bottom bar', () => {
   assert.match(windows, /SPEECH_INDICATOR_LABEL:\s*&str\s*=\s*"speech-indicator"/);
   assert.match(windows, /build_speech_indicator_window\(app\)/);
-  const builder = windows.match(/fn build_speech_indicator_window\([\s\S]*?\n\}/)?.[0] ?? '';
+  const builder = windows.match(/fn build_speech_indicator_window(?:<[^>]*>)?\([\s\S]*?\n\}/)?.[0] ?? '';
   for (const setting of [/SPEECH_INDICATOR_LABEL/, /\.always_on_top\(true\)/, /\.transparent\(true\)/, /\.focused\(false\)/, /\.skip_taskbar\(true\)/, /\.visible\(false\)/]) {
     assert.match(builder, setting);
   }
@@ -155,7 +162,7 @@ test('Centerline has its own transparent, nonactivating, hidden native surface a
 
 test('indicator tracks only matching recording nonce and hides on every nonrecording state', () => {
   const indicator = indicatorSource();
-  assert.match(indicator, /listenSpeechStatus/);
+  assert.match(indicator, /statusFeed\.onSnapshot/);
   assert.match(indicator, /status\s*===\s*'recording'/);
   assert.match(indicator, /nonce/);
   assert.match(indicator, /(?:idle|transcribing|copied|error)/);
@@ -164,7 +171,7 @@ test('indicator tracks only matching recording nonce and hides on every nonrecor
 });
 
 test('native speech lifecycle owns hidden indicator visibility, independent of its renderer', () => {
-  assert.match(windows, /fn build_speech_indicator_window\([\s\S]*?\.visible\(false\)/);
+  assert.match(windows, /fn build_speech_indicator_window(?:<[^>]*>)?\([\s\S]*?\.visible\(false\)/);
   const publisher = runtime.match(/fn emit\(app: &AppHandle, event: &SpeechStatusEvent\)[\s\S]*?\n\}/)?.[0] ?? '';
   assert.match(publisher, /get_webview_window\(\s*(?:crate::shell_windows::)?SPEECH_INDICATOR_LABEL\s*\)/,
     'native status publication must locate the indicator window by its dedicated label');
@@ -172,10 +179,12 @@ test('native speech lifecycle owns hidden indicator visibility, independent of i
     'native recording transition must show the initially hidden window');
   assert.match(publisher, /(?:SpeechStatusKind::(?:Idle|Transcribing|Copied|Error)|_)[\s\S]*?\.hide\(\)/,
     'native nonrecording transitions must hide it without waiting for Svelte listeners');
-  const directBroadcasts = [...runtime.matchAll(/ipc::emit::to_labels\(\s*app,[\s\S]*?contracts::events::SPEECH_STATUS_CHANGED,\s*event/g)];
-  assert.equal(directBroadcasts.length, 1,
-    'all status paths, including cap/timeout/error/reset, must use the native visibility publisher');
-  assert.match(publisher, /ipc::emit::to_labels\([\s\S]*?SPEECH_STATUS_CHANGED,\s*event/);
+  // The status event is retired: every status path publishes through the single emit, which applies native
+  // visibility and then notifies the speech-status feed (no other status broadcast exists).
+  assert.doesNotMatch(runtime, /SPEECH_STATUS_CHANGED|ipc::emit::to_labels/);
+  assert.match(publisher, /apply_indicator_visibility\([\s\S]*?notify_status\(app\)/);
+  assert.equal([...runtime.matchAll(/\bnotify_status\(app\)/g)].length, 3,
+    'notify_status is called only by emit and the busy-notice begin and end paths');
 });
 
 test('native visibility I/O runs outside the serialized commit gate and reports failures safely', () => {
@@ -200,7 +209,7 @@ test('native visibility I/O runs outside the serialized commit gate and reports 
 
 test('stale recording visibility plan cannot overtake a newer terminal transition', () => {
   const executor = runtime.match(/fn apply_indicator_visibility\([\s\S]*?\n\}/)?.[0] ?? '';
-  assert.match(executor, /let\s+result\s*=\s*if\s+event\.status\s*==\s*SpeechStatusKind::Recording/);
+  assert.match(executor, /let\s+result\s*=\s*if\s+busy_notice\s*\|\|\s*matches!\(\s*event\.status,\s*SpeechStatusKind::Recording\s*\|\s*SpeechStatusKind::CommandDone\s*\)/);
   const action = executor.indexOf('indicator.show()');
   assert.ok(action >= 0, 'the recording plan shows the native window');
   const afterAction = executor.slice(action);
@@ -261,35 +270,14 @@ test('reconciliation show cannot outlive a newer terminal status', () => {
     'native window operations must stay outside lifecycle commit');
 });
 
-test('indicator hydrates the current speech status after subscribing, including an already recording session', () => {
+test('indicator hydrates the current speech status from the feed snapshot, including an already recording session', () => {
   const indicator = indicatorSource();
-  assert.match(indicator, /listenSpeechStatus/);
-  // A late webview subscriber cannot recover a missed recording event from listen alone.
-  // Hydration may use an existing command wrapper or a newly wired status query, but
-  // must read authoritative native state rather than infer it from voice-level traffic.
-  assert.match(indicator, /(?:getSpeechStatus|speechStatusSnapshot|currentSpeechStatus)\s*\(/,
-    'indicator must query the authoritative current speech status on mount');
+  // A late webview subscriber recovers an already recording session from the feed's first frame (the current
+  // authoritative state), applied through the same path as every later frame.
+  assert.match(indicator, /statusFeed\.start\(\)/);
+  assert.match(indicator, /if \(statusFeed\.value\) \{[\s\S]*?applySpeechStatus\(statusFeed\.value\)/);
   assert.match(indicator, /showSpeechIndicator\(.*nonce/);
-});
-
-test('late hydration cannot replay recording after a newer status event', () => {
-  const indicator = indicatorSource();
-  const mount = indicator.match(/onMount\(\(\) => \{([\s\S]*?)\n  \}\);/)?.[1] ?? '';
-  assert.match(mount, /listenSpeechStatus\(\(event\) => \{/);
-  assert.match(mount, /getSpeechStatus\(\)/);
-  // Revision may have any local name, but the same value must be advanced by
-  // every observed event, captured before querying, and compared before apply.
-  const increment = mount.match(/\b([A-Za-z_$][\w$]*)\s*(?:\+\+|\+=\s*1)\s*;/)?.[1];
-  assert.ok(increment, 'each observed status must advance a local hydration revision');
-  const listener = mount.slice(mount.indexOf('listenSpeechStatus((event) => {'), mount.indexOf('}).then((unlisten) => {'));
-  assert.match(listener, new RegExp(`\\b${increment}\\s*(?:\\+\\+|\\+=\\s*1)\\s*;`));
-  const hydration = mount.slice(mount.indexOf('getSpeechStatus()'));
-  assert.match(mount.slice(0, mount.indexOf('getSpeechStatus()')),
-    new RegExp(`\\b(?:const|let)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*${increment}\\s*;`),
-    'snapshot the revision before requesting native status');
-  const snapshot = mount.slice(0, mount.indexOf('getSpeechStatus()')).match(new RegExp(`\\b(?:const|let)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*${increment}\\s*;`))?.[1];
-  assert.match(hydration, new RegExp(`${increment}\\s*===\\s*${snapshot}|${snapshot}\\s*===\\s*${increment}`),
-    'apply hydration only if no status event has arrived since the query began');
+  assert.doesNotMatch(indicator, /getSpeechStatus|listenSpeechStatus/);
 });
 
 test('top bar retains its primary mic action and has no fake pause or resume control', () => {

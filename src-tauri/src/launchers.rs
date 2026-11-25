@@ -1,4 +1,3 @@
-use crate::ipc::IpcError;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -11,15 +10,10 @@ pub struct PinnedTaskbarLauncher {
     pub icon_url: String,
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn list_pinned_taskbar_apps(
-    window: tauri::WebviewWindow,
-) -> Result<Vec<PinnedTaskbarLauncher>, IpcError> {
-    crate::ipc::policy::authorize(&window, "list_pinned_taskbar_apps")?;
-    (crate::ipc::blocking::run_blocking("list_pinned_taskbar_apps", imp::list_pinned_taskbar_apps)
-        .await)
-        .map_err(IpcError::from)
+/// The `taskbar-launchers` feed source: the pinned shortcut list, read on the topic's dispatcher thread
+/// (disk and a COM shortcut resolve on the STA worker).
+pub(crate) fn pinned_taskbar_launchers_snapshot() -> Result<Vec<PinnedTaskbarLauncher>, String> {
+    imp::list_pinned_taskbar_apps()
 }
 
 pub fn launch_pinned_taskbar_app_internal(shortcut_path: String) -> Result<(), String> {
@@ -28,6 +22,18 @@ pub fn launch_pinned_taskbar_app_internal(shortcut_path: String) -> Result<(), S
 
 pub fn run_pinned_taskbar_app_as_admin(shortcut_path: String) -> Result<(), String> {
     imp::run_pinned_taskbar_app_as_admin(shortcut_path)
+}
+
+/// Runs an app search result elevated through the same `runas` path pinned launchers use. The path must
+/// pass the plain app-launch checks (exists, `.exe`, `.lnk` or `.appref-ms`, no protocol); Windows still
+/// asks the user at the UAC prompt.
+pub(crate) fn run_app_as_admin(path: String) -> Result<(), String> {
+    let path = path.trim();
+    crate::shell_paths::classify_app_launch_target(path)?;
+    if !crate::shell_paths::is_audited_app_launch_path(std::path::Path::new(path)) {
+        return Err("Application path extension is not allowed".to_string());
+    }
+    imp::run_audited_app_as_admin(path.to_string())
 }
 
 pub fn handle_launch_pinned_taskbar_helper_args() -> Result<bool, String> {
@@ -118,6 +124,11 @@ mod imp {
     pub fn run_pinned_taskbar_app_as_admin(shortcut_path: String) -> Result<(), String> {
         let shortcut_path = validate_shortcut_path(&shortcut_path)?;
         launch_pinned_taskbar_app_as_admin(shortcut_path)
+    }
+
+    /// The caller has already validated the path as an audited app launch target.
+    pub fn run_audited_app_as_admin(app_path: String) -> Result<(), String> {
+        launch_pinned_taskbar_app_as_admin(PathBuf::from(app_path))
     }
 
     fn launch_pinned_taskbar_app_as_admin(shortcut_path: PathBuf) -> Result<(), String> {
@@ -971,6 +982,10 @@ mod imp {
 
     pub fn run_pinned_taskbar_app_as_admin(_shortcut_path: String) -> Result<(), String> {
         Err("Pinned taskbar launchers are only supported on Windows".to_string())
+    }
+
+    pub fn run_audited_app_as_admin(_app_path: String) -> Result<(), String> {
+        Err("Running as administrator is only supported on Windows".to_string())
     }
 
     pub fn pin_task_window_to_taskbar(_hwnd: String) -> Result<(), String> {

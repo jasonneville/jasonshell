@@ -1,5 +1,5 @@
 .process-manager-surface {
-  background: var(--js-bg-surface);
+  background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
   border: 1px solid var(--js-color-border);
   box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
   box-sizing: border-box;

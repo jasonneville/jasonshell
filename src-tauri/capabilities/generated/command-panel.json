@@ -7,10 +7,10 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
+    "allow-get-backdrop-status",
     "allow-hide-command-panel",
-    "allow-list-quick-command-history",
     "allow-load-shell-settings",
-    "allow-load-ui-state",
     "allow-open-quick-command-artifact-location",
     "allow-open-quick-command-url",
     "allow-pick-quick-command-artifact-location",
@@ -18,6 +18,10 @@
     "allow-save-quick-commands-settings",
     "allow-send-quick-command-input",
     "allow-stop-quick-command",
-    "allow-take-quick-command-notification-target"
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-surface-ready",
+    "allow-take-quick-command-notification-target",
+    "allow-unsubscribe-state"
   ]
 }

@@ -7,6 +7,7 @@ import { applyShellPreferences, defaultShellPreferences } from '../../../src/lib
 import { surfaceComponentLoaders } from '../../../src/lib/surfaceLoader';
 import { applyThemeToElement, SHELL_THEMES } from '../../../src/lib/themes';
 import { context, snapshot } from '../../components/fixtures/system-info';
+import { createFakeStateFeed } from '../../support/mockStateFeed';
 import Gallery from './Gallery.svelte';
 
 // Dev-only page. ?theme=<id> &density=compact &font=<id>; ?surface=<label> mounts a
@@ -42,27 +43,35 @@ const folder = (path: string) => ({
 });
 const calls: string[] = [];
 
+// Rust owns these lists: the surfaces follow state-feed topics instead of pulling them.
+const feed = createFakeStateFeed({
+  audio: {
+    masterVolumePercent: 42, defaultOutputDeviceId: 'desk', defaultInputDeviceId: 'mic',
+    outputDevices: [{ id: 'desk', name: 'Desk speakers' }, { id: 'usb', name: 'USB headset' }], inputDevices: [{ id: 'mic', name: 'Desk microphone' }],
+    sessions: [{ id: 'editor', name: 'Fixture editor', processId: 1, volumePercent: 35 }, { id: 'music', name: 'Music player with a long name', processId: 2, volumePercent: 80 }]
+  },
+  'tray-icons': Array.from({ length: 9 }, (_, index) => ({ id: `t${index}`, commandId: index, index, label: `Tray icon ${index + 1}`, iconUrl: icon, hasNativeIcon: true })),
+  'taskbar-windows': { windows: tasks },
+  'taskbar-launchers': pinned,
+  'stack-pins': [{ id: 'docs', name: 'Documents', path: 'C:\\Users\\fixture\\Documents' }, { id: 'dev', name: 'Projects', path: 'C:\\dev' }],
+  settings: defaultShellSettings(),
+  'quick-command-history': [],
+  'speech-model': { state: 'missing', source: null, error: null },
+  updater: { state: 'idle', currentVersion: '0.1.0' },
+  'speech-status': { status: 'idle', nonce: 1 },
+  'speech-history': [{ nonce: 1, transcript: 'Fixture transcript that is long enough to wrap onto a second line in this panel.', outcome: 'copied' }]
+});
+
 function respond(name: string, args: Record<string, unknown>): unknown {
+  if (feed.handles(name)) return feed.invoke(name, args, new URLSearchParams(location.search).get('surface') ?? 'ui-kit');
   switch (name) {
     case 'load_shell_settings':
       return { ...defaultShellSettings(), quickCommands: { orderVersion: 1, listWidth: 200, history: [], entries: [command('a', 'Build release'), command('b', 'Run component tests')] } };
-    case 'get_speech_model_status': return { state: 'missing', source: null, error: null };
-    case 'get_speech_status': return { status: 'idle', nonce: 1 };
-    case 'get_speech_history': return [{ nonce: 1, transcript: 'Fixture transcript that is long enough to wrap onto a second line in this panel.', outcome: 'copied' }];
-    case 'list_system_tray_icons': return Array.from({ length: 9 }, (_, index) => ({ id: `t${index}`, commandId: index, index, label: `Tray icon ${index + 1}`, iconUrl: icon, hasNativeIcon: true }));
-    case 'get_audio_state': return {
-      masterVolumePercent: 42, defaultOutputDeviceId: 'desk', defaultInputDeviceId: 'mic',
-      outputDevices: [{ id: 'desk', name: 'Desk speakers' }, { id: 'usb', name: 'USB headset' }], inputDevices: [{ id: 'mic', name: 'Desk microphone' }],
-      sessions: [{ id: 'editor', name: 'Fixture editor', processId: 1, volumePercent: 35 }, { id: 'music', name: 'Music player with a long name', processId: 2, volumePercent: 80 }]
-    };
     case 'list_processes': return processes;
     case 'get_process_manager_context': return manager;
     case 'set_process_manager_tab': return manager = context(1, manager.tabRevision + 1, 'system_info');
     case 'get_system_info_snapshot': return snapshot(1, manager.tabRevision);
-    case 'list_taskbar_process_windows': case 'list_workspaces': case 'list_stack_terminals': case 'list_quick_command_history': return [];
-    case 'list_open_task_windows': return tasks;
-    case 'list_pinned_taskbar_apps': return pinned;
-    case 'list_pinned_stack_folders': return [{ id: 'docs', name: 'Documents', path: 'C:\\Users\\fixture\\Documents' }, { id: 'dev', name: 'Projects', path: 'C:\\dev' }];
+    case 'list_taskbar_process_windows': case 'list_workspaces': case 'list_stack_terminals': return [];
     case 'get_search_panel_payload': return {
       query: 'fix', statusMessage: '3 results', presentation: 'centered', selectedIndex: 0,
       results: [

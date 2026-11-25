@@ -377,6 +377,17 @@ Behaviour replacements live in Rust unit tests: `src-tauri/src/ipc/workers.rs` (
 | hotkeySystem.test.mjs / overlayDismissalWiring.test.mjs / settings_owner_hotkey_save_contract.rs / quickIcons.test.mjs | renamed identifiers only (`save_unrelated_settings_locked`, `owner_raw`); intent unchanged |
 | speechIndicator.test.mjs `getCurrentWindow().show/hide` assertion | inverted: native owns the indicator's visibility, the renderer's window show/hide is ACL-denied |
 
+### search-tier3.md
+
+Search hub (Tier 3 item 3): usage ranking moved to Rust and the renderer modules `searchRanking.ts` and `searchUsage.ts` were deleted.
+
+| Old test (file: title) | Removed | Replacement / reason |
+| --- | --- | --- |
+| searchRanking.test.mjs | whole file | Module deleted. Usage scoring, caps, hashing and plain-key removal: Rust `search/usage_tier3_tests.rs`, `search/usage_tier3c_tests.rs` |
+| searchUxState.test.mjs: ranking accepts injected usage; ranking caches usage map | 2 tests | Module deleted; same Rust usage tests |
+| searchStateStorage.test.mjs: usage comes from Rust; usage reader returns a copy | 2 tests | Renderer no longer reads counts. Migration, mirror and panel-size cases are kept |
+| searchOverhaulPhase0.test.mjs: `searchRanking.ts` path and legacy-import entries | 2 assertions | The module no longer exists; the remaining import bans still hold |
+
 ### stack-popup.md
 
 # stack-popup lane (StackPopupSurface characterization)
@@ -388,6 +399,40 @@ Replacement tests: `tests/components/stack-popup-file-operations.test.ts`, `stac
 | tests/stackFileOperationProgress.test.mjs "clipboard copy/cut gives immediate item-count feedback in accessible toolbar status" | stack-popup-file-operations: "Copy and Cut report item counts and send selected paths..." plus stack-toolbar-status "clipboard ... preserves immediate singular/plural count feedback" (role=status live region). The `doesNotMatch progressbar` half was stale (determinate operations legitimately render a progressbar, asserted in the progress test). |
 
 Retained text assertions (not deleted): the other tests in the files listed in the dispatch mix Rust/top-bar/native source checks with UI intent in the same test, or assert Rust emitter/auth wiring with no Rust unit test named as replacement. UI-only intents now additionally covered by behaviour tests: operation-id scoping and stale-progress rejection, single batch delete + failure summary, dirty-editor guard on typed path / breadcrumb / open request / native close, unhandled-free hide failure, watch retire on close.
+
+### state-feed.md
+
+State feed (Tier 3 item 7, slices 1-4): the audio panel, tray panel, taskbar windows and launchers, stack pins and the UI state follow Rust-owned state-feed topics instead of events, pulls and renderer polls. Behaviour is covered by `tests/components/state-feed-store.test.ts`, `tests/components/state-feed-migration.test.ts`, `tests/components/audio-panel.test.ts`, `tests/components/tray-panel.test.ts`, the bottom-bar and top-bar component suites, `src-tauri/tests/state_feed_hub.rs` and `src-tauri/tests/state_feed_acl.rs`.
+
+| Old test (file: title) | Removed | Replacement / reason |
+| --- | --- | --- |
+| audioAutoRefresh.test.mjs | whole file (3 tests) | The debounced refresh, 2 s renderer poll and `AudioRefreshReason` are gone (Rust polls the endpoints only while the panel is subscribed). Behaviour: `audio-panel.test.ts` "never polls", `state-feed-migration.test.ts` slice 3 audio cases |
+| audioControls.test.mjs: audio panel ignores stale failed commands and reverts current failures | 1 test, 3 assertions | The `getAudioState()` re-read after a failed command no longer exists. Optimistic guard and revert: `audio-panel.test.ts` "keeps the optimistic slider value ..." and "a failed update reports the error ..." |
+| audioControls.test.mjs: audio wrapper exposes stable command constants | 1 assertion | `getState: 'get_audio_state'` removed from `AUDIO_COMMANDS` (the command is retired) |
+| persistentSurfaceLifecycle.test.mjs: audio panel stays idle on hidden persistent mount; audio refresh events do not schedule hidden-panel work | 2 tests | The refresh timers and polling they pinned are gone. A hidden panel costs Rust nothing: `state-feed-migration.test.ts` "slice 3: the audio panel shows current state on first open ..." |
+| persistentSurfaceLifecycle.test.mjs: tray panel async callbacks return when disposed | `loadTrayIcons` guard assertion | `loadTrayIcons` no longer exists (the list is the `tray-icons` feed); the `triggerTrayIcon` guard is kept |
+| shellOpenCloseEvents.test.mjs: audio panel surface listens for own close event and stops polling | adapted | Same intent: closed event releases the feed; no timers in the surface |
+| quickIcons.test.mjs: bottom bar renders only Explorer taskbar pins | 1 assertion | `listPinnedTaskbarLaunchers` retired; the launcher list is the `taskbar-launchers` feed (`bottom-bar-panels.test.ts`) |
+| trayPanelWiring.test.mjs: tray panel contracts and wrappers | 1 assertion | `listSystemTrayIcons()` retired |
+| stackBrowserPhase1Safety.test.mjs: auth matrix | 2 entries | `list_pinned_stack_folders` retired (the `stack-pins` feed) |
+| taskWindowSnapshotPipeline.test.mjs: two tests | adapted | Producer-driven and last-snapshot-fallback intent kept; the event and the sequenced payload are replaced by `state_feed::notify` and the feed key |
+| speechIndicator.test.mjs: late hydration cannot replay recording after a newer status event | 1 test | The hydration revision counter existed because the indicator raced an event listener against a `get_speech_status` pull. Both are gone: the first frame of the `speech-status` feed IS the current state and the store drops any frame whose `(epoch, version)` is not newer (`state-feed-store.test.ts`: stale, duplicate and out-of-order frames; `speech-indicator.test.ts`) |
+| speechIndicator.test.mjs: hidden speech-indicator webview ...; indicator tracks only matching recording nonce ...; indicator hydrates the current speech status ... | adapted | `listenSpeechStatus` and `getSpeechStatus()` assertions now name the feed (`stateFeed('speech-status')`, `statusFeed.onSnapshot`, the first-frame replay of `statusFeed.value`), and the retired pull and listener are asserted absent. The indicator capability additionally must hold the three feed commands and not `allow-get-speech-status` |
+| speechIndicator.test.mjs: native speech lifecycle owns hidden indicator visibility ... | 1 assertion, adapted | The single `ipc::emit::to_labels(... SPEECH_STATUS_CHANGED ...)` count is replaced by: no status event constant or `to_labels` remains in `speech_runtime.rs`, `emit` applies the indicator visibility then notifies the feed, and `notify_status` has exactly the three call sites (emit, busy notice begin and end) |
+| speechContracts.test.mjs: command and event names; managed runtime; planned fallback IPC names | 4 assertions | `get_speech_history`, `get_speech_status` and the `speech:status-changed` event / `speechStatusChanged` constant are retired: now asserted absent from Rust contracts, `commands.ts`, `events.ts` and the handler list (`contracts.rs` is cut at its test module, which still lists retired commands: reported as a production defect) |
+| speechModelImportContracts.test.mjs: registered native model commands ...; import/capture admission ... | 2 assertions | `get_speech_model_status` is retired (the `speech-model` feed, Settings only); asserted absent. The admission regex gains the `state.notify_model()` that now follows `reset_unready()` inside the same admission block (intent unchanged: admission ends before picker side effects) |
+| topBarMicControl.test.mjs: component uses lifecycle-safe listener ... | 1 assertion, adapted | The `resolvedUnlisten` guard belonged to `listenSpeechStatus`. Same intent for the feed: `disposed` guards a late frame, `stateFeed.start()` is released with the listener on unmount; the retired listener and pull are asserted absent |
+| hotkeySystem.test.mjs: startup and successful settings saves ... | 1 assertion | `addShellSettingsChangeListener` / `IPC_EVENTS.settingsChanged` are retired: `followShellSettings` over `stateFeed('settings')`, retired names asserted absent |
+| contractsSettings.test.mjs: settings wrapper declares versioned schema ... | 1 key | `SETTINGS_COMMANDS.load` removed (the `settings` feed; `load_shell_settings` stays for the command panel alone) |
+| centeredSearchSurface.test.mjs, stackBrowserTerminal.test.mjs | 1 assertion each | `loadShellSettings` in TopBar / Settings is `followShellSettings` / `stateFeed('settings')`; the retired pull is asserted absent |
+| commandPanelWiring.test.mjs: command panel surface includes compact list actions ... | 4 assertions | `listQuickCommandHistory` and its 1.1 s poll are gone: the panel follows `stateFeed('quick-command-history')` and reads a fresh list with `readQuickCommandHistory`; retired names asserted absent |
+| quickCommands.test.mjs: quick command run request validates id ... | 1 assertion, 1 import | `IPC_COMMANDS.listQuickCommandHistory` retired; the wrapper is `readQuickCommandHistory` over the feed |
+| trayPanelRetention.test.mjs, trayPanelWiring.test.mjs | 1 assertion each | The focus-loss close publishes through `tray_panel::emit_tray_panel_closed` (top bar and tray panel) instead of an inline `emit_to`; same ordering and suppression intent |
+| speech_streaming_tdt_fallback_contract.rs: start_emit_failure_rolls_back_live_capture_and_wakes_worker_for_model_return; stop_emit_failure_closes_extracted_capture_intake_before_recovery_return | 2 tests | `emit` is infallible now (`notify` is O(1), never fails), so the `if let Err(..) = emit(..)` rollback branches they pinned no longer exist. Judged against the source: stop closes the extracted intake (`first_close(Finish)`) before any later return, start has only the `workers.enter()` error after the capture is installed (shutdown only: the drain closes the intake and drops the capture under the commit gate), and `shutdown_after_commit_closes_capture_intake_before_dropping_capture` stays |
+| speech_streaming_tdt_fallback_contract.rs: terminal_reset_emit_rechecks_shutdown_generation_under_lifecycle_gate | retargeted | The body moved to `schedule_terminal_reset_after` (the two wrappers pick the delay); the generation and shutdown re-check under the commit gate is asserted there |
+| updater_machine.rs: full_happy_path_with_exact_status_shapes | adapted + 1 test | Downloading, readyToInstall and installing carry `currentVersion`; new `every_rendered_status_carries_the_running_version` pins the self-sufficient status frame |
+| tests/speech-theme-e2e/tauri-boundary.mjs | adapted | The boundary serves `subscribe_state` / `ack_state` / `unsubscribe_state` over a `Channel` stand-in for `speech-status`, `speech-model`, `updater` and `settings` instead of the retired events and pulls (manual visible-browser evidence only, not part of `npm test`) |
+| commandPanelWiring.test.mjs: command panel surface includes compact list actions ... | 1 assertion | `window.setInterval(` pinned the 1.1 s run-history poll. Inverted to "no interval timer": runs arrive on the `quick-command-history` feed (`state-feed-migration.test.ts` slice 4 asserts no further IPC as fake time advances) |
 
 ### terminal.md
 
@@ -499,28 +544,30 @@ Geometry assertions in `stackGitPanelRedContract`, `stackBrowserGitStatus`, `sta
 
 _Generated by `npm run docs:ledger`. Do not edit by hand._
 
-Total test files: 207. Total source-text assertions (ratchet metric): 3760.
+Total test files: 222. Total source-text assertions (ratchet metric): 3721.
 
 | Class | Files | Source-text assertions |
 |---|---:|---:|
-| behaviour | 73 | 0 |
-| behaviour-candidate | 107 | 3449 |
+| behaviour | 89 | 0 |
+| behaviour-candidate | 106 | 3410 |
 | invariant | 25 | 288 |
 | obsolete | 1 | 23 |
 | structured | 1 | 0 |
 
 | File | Class | Source-text assertions | Test cases | Note |
 |---|---|---:|---:|---|
-| audioAutoRefresh.test.mjs | behaviour-candidate | 12 | 3 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
-| audioControls.test.mjs | behaviour-candidate | 20 | 4 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| audioControls.test.mjs | behaviour-candidate | 17 | 3 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| backdropContrast.test.mjs | behaviour | 0 | 6 |  |
+| backdropPreference.test.mjs | behaviour | 0 | 4 |  |
 | backendBlockingLockBoundaries.test.mjs | invariant | 30 | 3 | Lock/spawn_blocking boundaries; move to clippy await_holding_* plus Rust unit tests (TST-02). |
 | backendBlockingLockBoundariesP6.test.mjs | invariant | 40 | 5 | Lock/spawn_blocking boundaries; move to clippy await_holding_* plus Rust unit tests (TST-02). |
 | bootstrapWindowsContract.test.mjs | behaviour-candidate | 29 | 1 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | browserHarness.test.mjs | behaviour | 0 | 3 |  |
+| builtinThemesParity.test.mjs | behaviour | 0 | 3 |  |
 | centeredSearchSurface.test.mjs | behaviour-candidate | 73 | 11 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | commandPanelCloseButton.test.mjs | behaviour | 0 | 0 |  |
 | commandPanelTheme.test.mjs | behaviour-candidate | 8 | 1 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
-| commandPanelWiring.test.mjs | behaviour-candidate | 182 | 13 | IPC/name wiring; replaced by the generated bindings drift check once src/ipc/bindings.ts lands. |
+| commandPanelWiring.test.mjs | behaviour-candidate | 180 | 13 | IPC/name wiring; replaced by the generated bindings drift check once src/ipc/bindings.ts lands. |
 | contextMenuOverlayAcceptance.test.mjs | behaviour-candidate | 41 | 11 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | contextMenuPosition.test.mjs | behaviour-candidate | 9 | 7 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | contextMenuSpeechAcceptance.test.mjs | behaviour-candidate | 9 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
@@ -546,12 +593,13 @@ Total test files: 207. Total source-text assertions (ratchet metric): 3760.
 | loadingSpinnerConceptsPage.test.mjs | obsolete | 23 | 2 | Asserts the content of a design-experiment concept page (public/loading-spinner-concepts.html); remove together with the experiment (BLD-10). |
 | meltMigrationWiring.test.mjs | behaviour-candidate | 80 | 6 | Pins import spelling; component tests assert role/label behaviour. |
 | missingSourceGuard.test.mjs | invariant | 1 | 3 | Safety/ownership/build invariant; keep and convert to structured parsing where possible. |
+| motionTokens.test.mjs | behaviour | 0 | 10 |  |
 | nativeLanes.test.mjs | behaviour | 0 | 3 |  |
 | overlayDismissalWiring.test.mjs | behaviour-candidate | 42 | 4 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | panelBlurActualSource.test.mjs | behaviour | 0 | 1 |  |
-| panelToggleNativeContract.test.mjs | behaviour-candidate | 24 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| panelToggleNativeContract.test.mjs | behaviour-candidate | 22 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | performanceBaselineContract.test.mjs | behaviour-candidate | 126 | 27 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
-| persistentSurfaceLifecycle.test.mjs | behaviour-candidate | 24 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| persistentSurfaceLifecycle.test.mjs | behaviour-candidate | 17 | 3 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | persistentTerminalPanel.test.mjs | behaviour-candidate | 105 | 15 | Terminal panel wiring; terminal-panel-status / terminal-retention component tests cover part of it. |
 | popupAnchorAttachment.test.mjs | behaviour-candidate | 22 | 6 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | prepareExampleDists.test.mjs | behaviour | 0 | 2 |  |
@@ -562,9 +610,19 @@ Total test files: 207. Total source-text assertions (ratchet metric): 3760.
 | processManagerUxState.test.mjs | behaviour | 0 | 12 |  |
 | processManagerWiring.test.mjs | behaviour-candidate | 55 | 1 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | quickCommands.test.mjs | behaviour-candidate | 71 | 30 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
-| quickIcons.test.mjs | behaviour-candidate | 34 | 11 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| quickIcons.test.mjs | behaviour-candidate | 33 | 11 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | quickIconsPhase3.test.mjs | behaviour-candidate | 18 | 3 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | quickLaunchReliability.test.mjs | behaviour-candidate | 15 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| releaseBuildDryRun.test.mjs | behaviour | 0 | 13 |  |
+| releaseChecksumsManifest.test.mjs | behaviour | 0 | 12 |  |
+| releaseInstallerHooks.test.mjs | behaviour | 0 | 13 |  |
+| releaseOverlay.test.mjs | behaviour | 0 | 17 |  |
+| releaseSizeReport.test.mjs | behaviour | 0 | 8 |  |
+| releaseTauriConfig.test.mjs | behaviour | 0 | 13 |  |
+| releaseUpdaterFeed.test.mjs | behaviour | 0 | 14 |  |
+| releaseVersionSync.test.mjs | behaviour | 0 | 13 |  |
+| releaseWorkflow.test.mjs | behaviour | 0 | 23 |  |
+| releaseYamlLite.test.mjs | behaviour | 0 | 5 |  |
 | runtimeSmokeHarnessContract.test.mjs | behaviour-candidate | 24 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | rustSourceHelper.test.mjs | behaviour | 0 | 3 |  |
 | rustcBuildScriptWrapper.test.mjs | behaviour-candidate | 2 | 1 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
@@ -573,20 +631,21 @@ Total test files: 207. Total source-text assertions (ratchet metric): 3760.
 | searchContracts.test.mjs | behaviour | 0 | 6 |  |
 | searchEngineContracts.test.mjs | behaviour-candidate | 4 | 12 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | searchImplicitSelection.test.mjs | behaviour | 0 | 14 |  |
-| searchOverhaulPhase0.test.mjs | behaviour-candidate | 86 | 18 | Phase-named; split by feature into search ranking/state behaviour tests when touched. |
+| searchOverhaulPhase0.test.mjs | behaviour-candidate | 85 | 18 | Phase-named; split by feature into search ranking/state behaviour tests when touched. |
 | searchOverhaulPhase6.test.mjs | behaviour-candidate | 1 | 2 | Phase-named; merge into search behaviour tests. |
+| searchPanelClipboardRows.test.mjs | behaviour | 0 | 6 |  |
 | searchPanelPlacementContract.test.mjs | behaviour-candidate | 11 | 3 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | searchPanelState.test.mjs | behaviour-candidate | 60 | 24 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | searchProvidersTier1.test.mjs | invariant | 6 | 11 | Safety/ownership/build invariant; keep and convert to structured parsing where possible. |
-| searchRanking.test.mjs | behaviour | 0 | 13 |  |
 | searchSettings.test.mjs | behaviour | 0 | 11 |  |
+| searchStateStorage.test.mjs | behaviour | 0 | 12 |  |
 | searchTypingFreezePhase1.test.mjs | behaviour-candidate | 5 | 4 | Phase-named; the controller behaviour is already covered by compiled searchUxState tests. |
-| searchUxState.test.mjs | behaviour | 0 | 27 |  |
+| searchUxState.test.mjs | behaviour | 0 | 25 |  |
 | settingsPanelWiring.test.mjs | behaviour-candidate | 33 | 6 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | settingsPowerActionsPhase5.test.mjs | behaviour-candidate | 21 | 3 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | settingsSecretGuardAcceptance.test.mjs | behaviour | 0 | 1 |  |
 | shellBarResize.test.mjs | behaviour-candidate | 24 | 8 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
-| shellOpenCloseEvents.test.mjs | behaviour-candidate | 25 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| shellOpenCloseEvents.test.mjs | behaviour-candidate | 22 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | shellPopupLayoutScrollPhase1.test.mjs | behaviour-candidate | 28 | 4 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | shellPreferences.test.mjs | behaviour-candidate | 2 | 12 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | snipSelection.test.mjs | behaviour | 0 | 4 |  |
@@ -597,12 +656,12 @@ Total test files: 207. Total source-text assertions (ratchet metric): 3760.
 | snippingProductContracts.test.mjs | behaviour | 0 | 5 |  |
 | snippingStackVisibility.test.mjs | behaviour-candidate | 6 | 2 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | sourceExtract.test.mjs | behaviour | 0 | 6 |  |
-| speechContracts.test.mjs | behaviour-candidate | 33 | 6 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| speechContracts.test.mjs | behaviour-candidate | 31 | 6 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | speechHistoryPanelUi.test.mjs | behaviour-candidate | 17 | 3 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | speechHotkeyPasteTarget.test.mjs | behaviour-candidate | 58 | 15 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
-| speechIndicator.test.mjs | behaviour-candidate | 111 | 22 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| speechIndicator.test.mjs | behaviour-candidate | 111 | 21 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | speechIndicatorMeter.test.mjs | behaviour | 0 | 4 |  |
-| speechModelImportContracts.test.mjs | behaviour-candidate | 52 | 6 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| speechModelImportContracts.test.mjs | behaviour-candidate | 51 | 6 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | stackBasicTextEditorUi.test.mjs | behaviour-candidate | 118 | 27 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | stackBasicTextFileContract.test.mjs | behaviour-candidate | 26 | 2 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | stackBrowserCloseButton.test.mjs | behaviour | 0 | 0 |  |
@@ -650,11 +709,12 @@ Total test files: 207. Total source-text assertions (ratchet metric): 3760.
 | stackTextEditorXmlStructure.test.mjs | behaviour | 0 | 3 |  |
 | stackTextEditorXmlTagEditing.test.mjs | behaviour-candidate | 5 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | surfaceCodeSplitting.test.mjs | behaviour-candidate | 8 | 2 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| surfaceVisualsSeam.test.mjs | behaviour | 0 | 2 |  |
 | svelteRunesGuard.test.mjs | behaviour | 0 | 2 |  |
 | systemInfoContract.test.mjs | behaviour-candidate | 19 | 6 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | systemTray.test.mjs | behaviour | 0 | 6 |  |
 | taskGalleryLayout.test.mjs | behaviour | 0 | 4 |  |
-| taskGalleryNativeRuntimeContract.test.mjs | behaviour-candidate | 40 | 7 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| taskGalleryNativeRuntimeContract.test.mjs | behaviour-candidate | 38 | 7 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | taskPreviewBaseline.test.mjs | behaviour-candidate | 3 | 2 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | taskPreviewRetention.test.mjs | behaviour-candidate | 32 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | taskPreviewTextPolish.test.mjs | behaviour-candidate | 21 | 4 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
@@ -668,7 +728,7 @@ Total test files: 207. Total source-text assertions (ratchet metric): 3760.
 | taskbarGroups.test.mjs | behaviour | 0 | 30 |  |
 | taskbarLauncherReliability.test.mjs | behaviour-candidate | 50 | 12 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | taskbarLauncherReorder.test.mjs | behaviour | 0 | 3 |  |
-| taskbarPreviewContract.test.mjs | behaviour-candidate | 45 | 9 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| taskbarPreviewContract.test.mjs | behaviour-candidate | 43 | 9 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | taskbarRuntimeDiagnostics.test.mjs | behaviour | 0 | 3 |  |
 | taskbarSmokeScript.test.mjs | invariant | 30 | 2 | Smoke-script argument/consent gating; keep, convert to parsing the script params. |
 | taskbarTilePointer.test.mjs | behaviour | 0 | 8 |  |
@@ -704,11 +764,11 @@ Total test files: 207. Total source-text assertions (ratchet metric): 3760.
 | topBarCalendar.test.mjs | behaviour-candidate | 30 | 14 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | topBarControlReorder.test.mjs | behaviour | 0 | 6 |  |
 | topBarFolderReorder.test.mjs | behaviour | 0 | 4 |  |
-| topBarMicControl.test.mjs | behaviour-candidate | 27 | 19 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| topBarMicControl.test.mjs | behaviour-candidate | 27 | 20 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | topBarPins.test.mjs | behaviour | 0 | 5 |  |
 | topBarTimeoutHygiene.test.mjs | invariant | 1 | 1 | Safety/ownership/build invariant; keep and convert to structured parsing where possible. |
 | trayPanelRetention.test.mjs | behaviour-candidate | 29 | 5 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
-| trayPanelWiring.test.mjs | behaviour-candidate | 40 | 4 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
+| trayPanelWiring.test.mjs | behaviour-candidate | 39 | 4 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | uiState.test.mjs | behaviour | 0 | 31 |  |
 | validationRunner.test.mjs | behaviour | 0 | 4 | Runner behaviour with injected spawn. |
 | viteWatcherContract.test.mjs | behaviour | 0 | 5 |  |

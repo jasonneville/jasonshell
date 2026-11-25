@@ -1,37 +1,47 @@
 <script lang="ts">
   import './SettingsPanelSurface.css';
   import { onMount } from 'svelte';
-  import { Button, IconButton, panelEnter } from '../ui';
+  import { Button, IconButton, panelEnter, panelExit } from '../ui';
   import ThemeEditor from './ThemeEditor.svelte';
   import { hideSettingsPanel } from '../lib/settingsPanel';
   import AppearanceSection from '../features/settings/AppearanceSection.svelte';
+  import AutomationSection from '../features/settings/AutomationSection.svelte';
   import ClockSection from '../features/settings/ClockSection.svelte';
   import ExitSection from '../features/settings/ExitSection.svelte';
   import HotkeysSection from '../features/settings/HotkeysSection.svelte';
   import JsonSettingsSection from '../features/settings/JsonSettingsSection.svelte';
   import PowerSection from '../features/settings/PowerSection.svelte';
+  import SearchSection from '../features/settings/SearchSection.svelte';
   import ShellBarsSection from '../features/settings/ShellBarsSection.svelte';
   import SpeechSection from '../features/settings/SpeechSection.svelte';
+  import { AutomationController } from '../features/settings/automationController.svelte';
+  import UpdatesSection from '../features/settings/UpdatesSection.svelte';
   import { HotkeyController } from '../features/settings/hotkeyController.svelte';
+  import { BackdropController } from '../features/settings/backdropController.svelte';
   import { ExitController, PowerController } from '../features/settings/powerExitControllers.svelte';
   import { ShellSettingsController } from '../features/settings/shellSettingsController.svelte';
   import { SpeechModelController } from '../features/settings/speechModelController.svelte';
+  import { UpdatesController } from '../features/settings/updatesController.svelte';
 
   let themeEditor = $state<ReturnType<typeof ThemeEditor>>();
 
   // Hotkeys need the loaded shell settings; the shell settings seed the hotkey draft once loaded.
-  const shell = new ShellSettingsController({ onLoaded: (settings) => hotkeys.setDraft(settings.hotkeys) });
+  const shell = new ShellSettingsController({ onLoaded: (settings) => hotkeys.setDraft(settings.hotkeys, settings.customHotkeys ?? []) });
   const hotkeys: HotkeyController = new HotkeyController({
     settingsLoaded: () => shell.loaded,
     currentHotkeys: () => shell.shellSettings.hotkeys,
+    currentCustomHotkeys: () => shell.shellSettings.customHotkeys ?? [],
     replaceSettings: (settings) => shell.replaceSettings(settings)
   });
+  const automation = new AutomationController(shell);
+  const backdrop = new BackdropController(() => shell.preferences);
   const speech = new SpeechModelController();
   const power = new PowerController();
   const exit = new ExitController(() => themeEditor);
+  const updates = new UpdatesController(() => themeEditor);
 
   onMount(() => {
-    const disposers = [hotkeys.mount(), shell.mount(), speech.mount()];
+    const disposers = [hotkeys.mount(), shell.mount(), backdrop.mount(), speech.mount(), updates.mount()];
     return () => {
       for (const dispose of disposers) dispose();
     };
@@ -43,7 +53,7 @@
   }
 
   function closePanel() {
-    if (exit.confirming || exit.exiting) return;
+    if (exit.confirming || exit.exiting || updates.closing) return;
     hotkeys.stopCapture();
     void hideSettingsPanel().catch((error) => {
       console.error('Failed to hide settings panel', error);
@@ -86,7 +96,7 @@
   onkeydowncapture={swallowRepeatedEscape}
 />
 
-<main class="settings-panel" {@attach panelEnter()} aria-labelledby="settings-panel-title">
+<main class="settings-panel" {@attach panelEnter()} {@attach panelExit()} aria-labelledby="settings-panel-title">
   <header class="settings-panel-header">
     <div>
       <p>JasonShell</p>
@@ -95,12 +105,15 @@
     <IconButton label="Close settings" icon="close" onclick={closePanel} />
   </header>
 
-  <AppearanceSection {shell} bind:themeEditor />
+  <AppearanceSection {shell} {backdrop} bind:themeEditor />
   <ClockSection {shell} />
+  <SearchSection {shell} />
+  <AutomationSection {automation} settingsLoaded={shell.loaded} />
   <JsonSettingsSection {shell} />
   <SpeechSection {speech} />
   <HotkeysSection {hotkeys} settingsLoaded={shell.loaded} />
   <ShellBarsSection {shell} />
+  <UpdatesSection {updates} />
   <PowerSection {power} />
 
   <footer class="settings-panel-footer">

@@ -11,19 +11,16 @@ import {
 } from '../ipc/commands.js';
 import {
   IPC_EVENTS,
-  type SpeechHistoryEntry,
-  type SpeechStatusEvent,
   type SpeechStatusResponse,
   type SpeechVoiceLevelEvent
 } from '../ipc/events.js';
 
-export const SPEECH_STATUS_CHANGED_EVENT = IPC_EVENTS.speechStatusChanged;
 export const SPEECH_VOICE_LEVEL_EVENT = IPC_EVENTS.speechVoiceLevel;
 export const SPEECH_HISTORY_PANEL_OPEN_EVENT = IPC_EVENTS.speechHistoryPanelOpen;
 export const SPEECH_HISTORY_PANEL_CLOSED_EVENT = IPC_EVENTS.speechHistoryPanelClosed;
 
 export interface SpeechModelStatus {
-  state: 'missing' | 'loading' | 'ready' | 'error';
+  state: 'missing' | 'unloaded' | 'loading' | 'ready' | 'error';
   source: 'installed' | 'bundled' | null;
   error: string | null;
 }
@@ -31,10 +28,6 @@ export interface SpeechModelStatus {
 export interface ImportSpeechModelResponse {
   cancelled: boolean;
   model: SpeechModelStatus;
-}
-
-export function getSpeechModelStatus(): Promise<SpeechModelStatus> {
-  return invoke<SpeechModelStatus>(IPC_COMMANDS.getSpeechModelStatus);
 }
 
 export function importSpeechModel(): Promise<ImportSpeechModelResponse> {
@@ -69,10 +62,6 @@ export function stopSpeechCapture(request: StopSpeechCaptureRequest): Promise<Sp
   );
 }
 
-export function getSpeechHistory(): Promise<SpeechHistoryEntry[]> {
-  return invoke<SpeechHistoryEntry[]>(IPC_COMMANDS.getSpeechHistory);
-}
-
 export function copySpeechHistoryTranscript(
   request: CopySpeechHistoryTranscriptRequest
 ): Promise<void> {
@@ -85,19 +74,6 @@ export function showSpeechHistoryPanel(request: ShowSpeechHistoryPanelRequest): 
 
 export function hideSpeechHistoryPanel(): Promise<void> {
   return invoke(IPC_COMMANDS.hideSpeechHistoryPanel);
-}
-
-// SpeechStatusEvent preserves legacy payloads while typing optional finalizationReason metadata.
-export function listenSpeechStatus(
-  handler: (event: SpeechStatusEvent) => void
-): Promise<UnlistenFn> {
-  return listenHere<SpeechStatusEvent>(SPEECH_STATUS_CHANGED_EVENT, (event: Event<SpeechStatusEvent>) => {
-    handler(event.payload);
-  });
-}
-
-export function getSpeechStatus(): Promise<SpeechStatusResponse> {
-  return invoke<SpeechStatusResponse>(IPC_COMMANDS.getSpeechStatus);
 }
 
 export function listenSpeechVoiceLevel(

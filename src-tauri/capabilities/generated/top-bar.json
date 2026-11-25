@@ -7,6 +7,7 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
     "allow-activate-task-window",
     "allow-begin-stack-popup-focus-loss-hold",
     "allow-capture-speech-paste-target",
@@ -19,12 +20,8 @@
     "allow-hide-terminal-panel",
     "allow-hide-tray-panel",
     "allow-launch-app-path",
-    "allow-list-open-task-windows",
-    "allow-list-pinned-stack-folders",
-    "allow-list-pinned-taskbar-apps",
-    "allow-load-shell-settings",
-    "allow-load-ui-state",
     "allow-migrate-ui-state-if-absent",
+    "allow-note-search-activation",
     "allow-open-search-url",
     "allow-open-shell-path",
     "allow-open-stack-folder-in-vscode",
@@ -36,6 +33,7 @@
     "allow-resize-shell-bar",
     "allow-run-control-panel",
     "allow-run-search-quick-command",
+    "allow-run-search-result-action",
     "allow-save-shell-bar-height",
     "allow-save-ui-state",
     "allow-search-engine",
@@ -54,7 +52,9 @@
     "allow-start-snip",
     "allow-start-speech-capture",
     "allow-stop-speech-capture",
+    "allow-subscribe-state",
     "allow-toggle-stack-popup",
-    "allow-unpin-stack-folder"
+    "allow-unpin-stack-folder",
+    "allow-unsubscribe-state"
   ]
 }

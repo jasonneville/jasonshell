@@ -285,9 +285,17 @@ export function runQuickCommand(request: RunQuickCommandRequest): Promise<QuickC
   return invoke<QuickCommandSpawnResult>(IPC_COMMANDS.runQuickCommand, { request: normalized });
 }
 
-export function listQuickCommandHistory(request: ListQuickCommandHistoryRequest = {}): Promise<QuickCommandRunHistoryEntry[]> {
-  const normalized = request.id === undefined ? undefined : { id: request.id.trim() };
-  return invoke<QuickCommandRunHistoryEntry[]>(IPC_COMMANDS.listQuickCommandHistory, { request: normalized });
+/**
+ * Rust's run list read fresh: the `quick-command-history` feed subscribes afresh and its first frame is the
+ * current list (live runs plus the saved history, newest first, bounded). The panel keeps that feed started for
+ * its lifetime; `id` filters to one command's runs on this side.
+ */
+export async function readQuickCommandHistory(request: ListQuickCommandHistoryRequest = {}): Promise<QuickCommandRunHistoryEntry[]> {
+  // Loaded on demand: the store is a Svelte rune module, which plain node tests of this file cannot import.
+  const { stateFeed } = await import('./stateFeed.svelte');
+  const runs = await stateFeed('quick-command-history').refresh();
+  const id = request.id?.trim();
+  return id ? runs.filter((run) => run.commandId === id) : runs;
 }
 
 export function sendQuickCommandInput(request: SendQuickCommandInputRequest): Promise<void> {

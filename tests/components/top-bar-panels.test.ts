@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
+import { createShellFeed } from '../support/settingsFeed';
+import type { FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
 
 // Characterization of TopBar behaviour that must survive the runes migration / decomposition: which IPC each
@@ -17,18 +19,22 @@ vi.mock('@tauri-apps/api/webviewWindow', async () => {
 
 const ALL_PANEL_HIDES = ['hide_audio_panel', 'hide_tray_panel', 'hide_command_panel', 'hide_terminal_panel', 'hide_calendar_panel'];
 
+let feed: FakeStateFeed;
+
 beforeEach(() => {
   const tauri = tauriMocks();
   tauri.listen.mockResolvedValue(vi.fn());
-  tauri.invoke.mockImplementation((command: string) => command === 'load_shell_settings'
-    ? Promise.resolve({ ui: { searchMode: 'centeredHotkey', lockTopBarHeight: true }, search: {}, quickCommands: { entries: [], history: [] } })
-    : Promise.resolve([]));
+  // Rust owns settings (and the other shared state the bar follows): the bar starts from its state feed.
+  feed = createShellFeed({ settings: { ui: { searchMode: 'centeredHotkey', lockTopBarHeight: true }, search: {}, quickCommands: { entries: [], history: [] } } });
+  tauri.invoke.mockImplementation(feed.wrap(() => Promise.resolve([]), 'top-bar'));
 });
 
 async function mount() {
   render(TopBar);
   await screen.findByRole('button', { name: 'Open search' });
-  await waitFor(() => expect(tauriMocks().invoke.mock.calls.some(([name]) => name === 'load_shell_settings')).toBe(true));
+  // Loaded once every topic the bar subscribed to delivered (and was acknowledged) its first frame.
+  await waitFor(() => expect(feed.ackCalls.some((ack) => ack.topic === 'settings')).toBe(true));
+  await waitFor(() => expect(feed.subscribeCalls.every((call) => feed.ackCalls.some((ack) => ack.topic === call.topic))).toBe(true));
   tauriMocks().invoke.mockClear();
 }
 const commands = () => tauriMocks().invoke.mock.calls.map(([name]) => name as string);

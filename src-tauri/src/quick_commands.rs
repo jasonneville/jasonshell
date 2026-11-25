@@ -786,24 +786,21 @@ pub async fn stop_quick_command(
     .map_err(IpcError::from)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn list_quick_command_history(
-    window: WebviewWindow,
-    app_handle: AppHandle,
-    request: Option<RunQuickCommandRequest>,
-) -> Result<Vec<settings::QuickCommandRunHistoryEntry>, IpcError> {
-    crate::ipc::policy::authorize(&window, "list_quick_command_history")?;
-    (crate::ipc::blocking::run_blocking("list_quick_command_history", move || {
-        list_quick_command_history_blocking(app_handle, request)
-    })
-    .await)
-        .map_err(IpcError::from)
+/// Tells the `quick-command-history` feed that a run started, prompted, was stopped or finished. Output chunks
+/// do not notify: they travel on the `quick-command:run-updated` stream, and the final state of the run
+/// arrives with its terminal notify.
+fn notify_history(app_handle: &AppHandle) {
+    crate::state_feed::notify(
+        app_handle,
+        crate::state_feed::StateTopic::QuickCommandHistory,
+    );
 }
 
-fn list_quick_command_history_blocking(
-    app_handle: AppHandle,
-    request: Option<RunQuickCommandRequest>,
+/// The `quick-command-history` feed payload: the live runs plus the saved history, newest first, bounded to
+/// `HISTORY_LIMIT` entries. Unfiltered (the panel filters by the command open in its editor). Reaps finished
+/// owned runs first, as the pull always did. Blocking (disk, process handles): call off the UI thread.
+pub(crate) fn history_feed_snapshot(
+    app_handle: &AppHandle,
 ) -> Result<Vec<settings::QuickCommandRunHistoryEntry>, String> {
     #[cfg(windows)]
     {
@@ -817,7 +814,7 @@ fn list_quick_command_history_blocking(
             let _ = reap_owned_run(&id, &run);
         }
     }
-    let settings = settings::load_shell_settings_for_app(&app_handle)?;
+    let settings = settings::load_shell_settings_for_app(app_handle)?;
     let mut history = runs()
         .lock()
         .map_err(|_| "quick command runtime state is poisoned".to_string())?
@@ -825,16 +822,58 @@ fn list_quick_command_history_blocking(
         .map(state_to_history)
         .collect::<Vec<_>>();
     history.extend(settings.quick_commands.history);
-    if let Some(r) = request.filter(|r| !r.id.trim().is_empty()) {
-        history.retain(|h| h.command_id == r.id);
-    }
     history.sort_by(|l, r| {
         r.started_at_epoch_ms
             .cmp(&l.started_at_epoch_ms)
             .then_with(|| r.finished_at_epoch_ms.cmp(&l.finished_at_epoch_ms))
     });
     history.truncate(HISTORY_LIMIT);
-    Ok(history)
+    Ok(history.into_iter().map(bound_run_for_feed).collect())
+}
+
+/// Largest serialized size of one run in the feed: the topic's 8 MiB frame cap shared by `HISTORY_LIMIT` runs, with
+/// headroom for the envelope. Output (16 KiB per stream, at worst six JSON bytes per character) always fits; the
+/// transcript (up to 256 entries) is what can outgrow it.
+const FEED_RUN_BUDGET: usize = 360 * 1024;
+
+/// Keeps one run inside `FEED_RUN_BUDGET` by dropping its OLDEST transcript entries and putting a visible
+/// `system` marker in their place, so the topic never fails as a whole because of one chatty run.
+fn bound_run_for_feed(
+    mut run: settings::QuickCommandRunHistoryEntry,
+) -> settings::QuickCommandRunHistoryEntry {
+    let entry_size = |entry: &QuickCommandTranscriptEntry| {
+        serde_json::to_vec(entry).map_or(usize::MAX, |bytes| bytes.len() + 1)
+    };
+    let transcript = std::mem::take(&mut run.transcript);
+    let fixed = serde_json::to_vec(&run).map_or(usize::MAX, |bytes| bytes.len());
+    let mut total: usize = transcript.iter().map(entry_size).sum();
+    if fixed.saturating_add(total) <= FEED_RUN_BUDGET {
+        run.transcript = transcript;
+        return run;
+    }
+    let mut kept: VecDeque<QuickCommandTranscriptEntry> = transcript.into();
+    let marker_budget = 512;
+    while fixed.saturating_add(total).saturating_add(marker_budget) > FEED_RUN_BUDGET {
+        match kept.pop_front() {
+            Some(dropped) => total = total.saturating_sub(entry_size(&dropped)),
+            None => break,
+        }
+    }
+    let first_sequence = kept.front().map_or(0, |entry| entry.sequence);
+    kept.push_front(QuickCommandTranscriptEntry {
+        kind: "system".into(),
+        body: "Earlier output is not shown here.".into(),
+        request_id: None,
+        prompt: None,
+        secret: false,
+        max_length: None,
+        redacted: false,
+        sequence: first_sequence.saturating_sub(1),
+        at_epoch_ms: run.started_at_epoch_ms,
+        pending: false,
+    });
+    run.transcript = kept.into();
+    run
 }
 
 #[tauri::command]
@@ -919,6 +958,83 @@ pub async fn run_search_quick_command(
     })
     .await)
         .map_err(IpcError::from)
+}
+
+/// The Ctrl+K "Run" action: the same launch a search activation performs, on the caller's worker.
+pub(crate) fn run_search_quick_command_for_actions(
+    app_handle: &AppHandle,
+    id: &str,
+) -> Result<SearchQuickCommandRunResult, String> {
+    run_search_quick_command_blocking(
+        app_handle.clone(),
+        RunSearchQuickCommandRequest { id: id.to_string() },
+    )
+}
+
+/// What a CLI, user-set hotkey or voice run of a Quick Command did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutomationRun {
+    Started,
+    /// The command asks for input only the panel can give; nothing was launched.
+    PanelOpenRequired,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutomationRunError {
+    /// The id is not configured (deleted since the request was made) or has no active run.
+    NotFound,
+    Busy(String),
+    Failed(String),
+}
+
+/// Automation entry for "run": re-reads settings (a stale id answers `NotFound`) and goes through exactly the
+/// launch path a Search activation uses, so validation, the already-running check and history are shared.
+pub(crate) fn run_for_automation(
+    app_handle: &AppHandle,
+    id: &str,
+) -> Result<AutomationRun, AutomationRunError> {
+    let settings =
+        settings::load_shell_settings_for_app(app_handle).map_err(AutomationRunError::Failed)?;
+    if !settings
+        .quick_commands
+        .entries
+        .iter()
+        .any(|entry| entry.id == id)
+    {
+        return Err(AutomationRunError::NotFound);
+    }
+    drop(settings);
+    match run_search_quick_command_for_actions(app_handle, id) {
+        Ok(SearchQuickCommandRunResult::Started { .. }) => Ok(AutomationRun::Started),
+        Ok(SearchQuickCommandRunResult::OpenPanel { .. }) => Ok(AutomationRun::PanelOpenRequired),
+        Err(message) if message.contains("already running") => {
+            Err(AutomationRunError::Busy(message))
+        }
+        Err(message) => Err(AutomationRunError::Failed(message)),
+    }
+}
+
+/// Automation entry for "stop": stops the active run of that command id; no active run is `NotFound`.
+pub(crate) fn stop_for_automation(
+    app_handle: &AppHandle,
+    id: &str,
+) -> Result<(), AutomationRunError> {
+    let active = runs()
+        .lock()
+        .map_err(|_| AutomationRunError::Failed("quick command runtime state is poisoned".into()))?
+        .iter()
+        .find(|(_, run)| run.command_id == id && run.running && !run.stopping)
+        .map(|(run_id, run)| (run.process_id, run_id.clone()));
+    let Some((process_id, run_id)) = active else {
+        return Err(AutomationRunError::NotFound);
+    };
+    stop_running_quick_command(app_handle, process_id, id, &run_id).map_err(|message| {
+        if message.contains("no longer running") {
+            AutomationRunError::NotFound
+        } else {
+            AutomationRunError::Failed(message)
+        }
+    })
 }
 
 fn run_search_quick_command_blocking(
@@ -1352,6 +1468,8 @@ fn spawn_quick_command_with_completion(
             .lock()
             .map_err(|_| "Command history unavailable")?
             .remove(&run_id);
+        // The run left the live table and its record is saved: the feed's next read is authoritative.
+        notify_history(&app_handle);
         if let Some((sample, target, label)) = notification {
             crate::quick_command_notification::complete(&app_handle, sample, target, label, saved);
         }
@@ -1698,6 +1816,14 @@ fn emit_run_snapshot(app_handle: &AppHandle, snapshot: &QuickCommandRunUpdatedPa
         crate::contracts::events::QUICK_COMMAND_RUN_UPDATED,
         snapshot,
     );
+    // State changes (started, prompted, input sent, stopping) refresh the history feed; output chunks do not,
+    // and a terminal run notifies once it left the live table (`notify_history` after its removal).
+    if !matches!(
+        snapshot.kind.as_str(),
+        "stdout" | "stderr" | "exit" | "stopped"
+    ) {
+        notify_history(app_handle);
+    }
 }
 fn emit_run_updated_from_transcript(
     run: &mut QuickCommandRunState,
@@ -1957,11 +2083,7 @@ fn stop_running_quick_command(
         let job = ();
         (job, snapshot)
     };
-    let _ = app_handle.emit_to(
-        surfaces::COMMAND_PANEL,
-        crate::contracts::events::QUICK_COMMAND_RUN_UPDATED,
-        &stopping_snapshot,
-    );
+    emit_run_snapshot(app_handle, &stopping_snapshot);
     let terminator = DefaultQuickCommandTerminator::new();
     if let Err(error) = terminator.terminate(process_id, started_at_filetime_100ns, job) {
         let output_snapshot = {
@@ -2004,11 +2126,7 @@ fn stop_running_quick_command(
             );
             payload
         };
-        let _ = app_handle.emit_to(
-            surfaces::COMMAND_PANEL,
-            crate::contracts::events::QUICK_COMMAND_RUN_UPDATED,
-            &output_snapshot,
-        );
+        emit_run_snapshot(app_handle, &output_snapshot);
         return Err(error);
     }
     Ok(())
@@ -2318,6 +2436,62 @@ pub(crate) fn append_quick_command_history_bounded(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn twenty_worst_case_runs_fit_the_feed_cap_with_a_marker_on_the_trimmed_transcript() {
+        let entry = |sequence: u64| QuickCommandTranscriptEntry {
+            kind: "input-submitted".into(),
+            // Quotes and control characters are the most expensive to serialize.
+            body: "\"".repeat(MAX_INPUT_LENGTH / 2),
+            request_id: Some("r".repeat(MAX_REQUEST_ID_LEN)),
+            prompt: Some("p".repeat(MAX_PROMPT_LEN)),
+            secret: false,
+            max_length: Some(MAX_INPUT_LENGTH),
+            redacted: false,
+            sequence,
+            at_epoch_ms: 1,
+            pending: false,
+        };
+        let runs: Vec<_> = (0..HISTORY_LIMIT)
+            .map(|index| settings::QuickCommandRunHistoryEntry {
+                run_id: format!("run-{index}"),
+                command_id: "cmd".into(),
+                started_at_epoch_ms: 1,
+                started_at_filetime_100ns: 1,
+                finished_at_epoch_ms: 2,
+                process_id: 1,
+                exit_code: Some(0),
+                stdout: "".repeat(OUTPUT_LIMIT),
+                stderr: "".repeat(OUTPUT_LIMIT),
+                transcript: (0..TRANSCRIPT_LIMIT as u64).map(entry).collect(),
+                stdout_truncated: true,
+                stderr_truncated: true,
+                running: false,
+            })
+            .collect();
+        let raw = serde_json::to_vec(&runs).expect("serialize").len();
+        assert!(
+            raw > 8 * 1024 * 1024,
+            "the unbounded worst case does exceed the cap ({raw})"
+        );
+        let bounded: Vec<_> = runs.into_iter().map(bound_run_for_feed).collect();
+        let size = serde_json::to_vec(&bounded).expect("serialize").len();
+        assert!(
+            size <= 8 * 1024 * 1024,
+            "bounded feed payload is {size} bytes"
+        );
+        for run in &bounded {
+            assert_eq!(run.transcript[0].kind, "system");
+            assert!(run.transcript.len() > 1, "recent output is kept");
+        }
+    }
+
+    #[test]
+    fn a_small_run_is_left_untouched_by_the_feed_bound() {
+        let state = quick_command_test_state("small");
+        let run = state_to_history(&state);
+        assert_eq!(bound_run_for_feed(run.clone()), run);
+    }
+
     use super::*;
     use crate::settings::QuickCommandRunHistoryEntry;
     const QUICK_COMMANDS_SOURCE: &str = include_str!("quick_commands.rs");
@@ -2459,7 +2633,7 @@ mod tests {
         assert_eq!(run.transcript.back().unwrap().kind, "stopping");
         let source = quick_commands_production_source();
         let mark = source.find("mark_stopping(run, sequence)").unwrap();
-        let emit = source[mark..].find("&stopping_snapshot,").unwrap() + mark;
+        let emit = source[mark..].find("&stopping_snapshot)").unwrap() + mark;
         let terminate = source[emit..].find("terminator.terminate(").unwrap() + emit;
         assert!(!source[mark..terminate].contains(".remove("));
         assert!(

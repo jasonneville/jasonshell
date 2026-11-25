@@ -5,7 +5,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
 import css from '../../src/components/TopBar.css?raw';
-import { defaultShellSettings } from '../../src/lib/settings';
+import { createShellFeed } from '../support/settingsFeed';
 import { IPC_COMMANDS } from '../../src/ipc/commands';
 import { IPC_EVENTS } from '../../src/ipc/events';
 import { tauriMocks } from './setup';
@@ -39,13 +39,13 @@ beforeEach(() => {
   tauriMocks().listen.mockImplementation(async (name, callback) => {
     listeners.set(name, callback); const unlisten = vi.fn(() => listeners.delete(name)); unlisteners.push(unlisten); return unlisten;
   });
-  tauriMocks().invoke.mockImplementation(async (command, args) => {
-    if (command === 'load_shell_settings') return defaultShellSettings();
-    if (command === 'get_speech_model_status') return { state: 'missing', source: null, error: null };
+  // Rust owns settings (and every other shared state the bar follows): the bar starts from the state feed.
+  const feed = createShellFeed();
+  tauriMocks().invoke.mockImplementation(feed.wrap(async (command, args) => {
     if (command === 'start_snip') return first;
     if (command === 'snip_bar_ready') return { ...args, accepted: true };
     return [];
-  });
+  }, 'top-bar') as never);
 });
 afterEach(() => { style.remove(); vi.unstubAllGlobals(); });
 async function bar() {

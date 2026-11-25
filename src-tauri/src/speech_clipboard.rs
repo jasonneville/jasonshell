@@ -774,6 +774,10 @@ mod windows_clipboard {
 
 #[cfg(target_os = "windows")]
 pub(crate) fn write_unicode_text(text: &str) -> Result<(), ClipboardFailure> {
+    // Every text write of the shell (dictation transcript, search copy, result actions, paste) goes
+    // through here. The guard is held before the clipboard is touched and released after the write's
+    // sequence numbers are noted (also on a panic), so clipboard history can never capture our own text.
+    let _own_write = crate::clipboard_history::OwnWriteGuard::begin();
     windows_clipboard::write_unicode_text(text)
 }
 

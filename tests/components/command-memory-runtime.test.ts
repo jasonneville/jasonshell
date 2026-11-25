@@ -3,7 +3,11 @@ import { tick } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import CommandPanelSurface from '../../src/components/CommandPanelSurface.svelte';
 import type { QuickCommandRunHistoryEntry, QuickCommandRunUpdatedEvent } from '../../src/lib/quickCommands';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createFakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
+
+const HISTORY = 'quick-command-history';
 
 // Real mounted production component; only Tauri is mocked. No Windows shell launch.
 function event(index: number, sequence: number, kind = 'stdout', commandId = 'stream'): QuickCommandRunUpdatedEvent {
@@ -18,30 +22,41 @@ function snapshot(index: number, running = false): QuickCommandRunHistoryEntry {
     transcript: Array.from({ length: 256 }, (_, i) => event(index, 346 + i, i === 255 ? 'exit' : 'stdout')) };
 }
 async function fixture() {
-  // Polls are explicitly triggered below, never wall-clock timing dependent.
+  // The run list is a feed, not a poll: the panel registers no 1.1 s history timer (the retired poll period).
+  const historyPolls: number[] = [];
   const nativeInterval = window.setInterval.bind(window);
-  vi.spyOn(window, 'setInterval').mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
-    delay === 1100 ? 0 : nativeInterval(handler, delay, ...args)) as never);
+  vi.spyOn(window, 'setInterval').mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === 1100) { historyPolls.push(delay); return 0; }
+    return nativeInterval(handler, delay, ...args);
+  }) as never);
   let deliver!: (event: { payload: QuickCommandRunUpdatedEvent }) => void;
   let history: QuickCommandRunHistoryEntry[] = [];
-  let pending: Promise<QuickCommandRunHistoryEntry[]> | null = null;
+  // Rust's run list is the `quick-command-history` feed (window `command-panel`); a read is a fresh subscription whose
+  // first frame is the list Rust holds when it answers.
+  resetStateFeedsForTests();
+  const feed = createFakeStateFeed({ [HISTORY]: [] });
+  feed.project(HISTORY, () => history);
   const tauri = tauriMocks();
   tauri.listen.mockImplementation(async (_name, callback) => { deliver = callback; return vi.fn(); });
-  tauri.invoke.mockImplementation(async (command: string) => {
+  tauri.invoke.mockImplementation(feed.wrap(async (command: string) => {
     if (command === 'load_shell_settings') return { quickCommands: { orderVersion: 1, listWidth: 180, history: [],
       entries: ['stream', 'interactive'].map(id => ({ id, label: id, mode: 'direct', targetPath: 'fixture.exe', args: [], commands: [], cwd: null })) } };
-    if (command === 'list_quick_command_history') return pending ?? history;
     return null;
-  });
+  }, 'command-panel'));
   const view = render(CommandPanelSurface);
   await fireEvent.click(await view.findByRole('button', { name: 'Edit stream' }));
   await fireEvent.click(view.getByRole('tab', { name: 'Previous runs' }));
   await waitFor(() => expect(deliver).toBeTypeOf('function'));
+  expect(historyPolls).toEqual([]);
   const flush = async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); await tick(); };
   return { view, tauri, flush, emit: (payload: QuickCommandRunUpdatedEvent) => deliver({ payload }),
     setHistory: (next: QuickCommandRunHistoryEntry[]) => { history = next; },
-    resume: () => { pending = null; },
-    delay: (promise: Promise<QuickCommandRunHistoryEntry[]>) => { pending = promise; } };
+    resume: () => { feed.release(HISTORY); },
+    // Rust answers the next read late: the first frame of the next subscription arrives when `promise` settles.
+    delay: (promise: Promise<QuickCommandRunHistoryEntry[]>) => {
+      feed.hold(HISTORY);
+      void promise.then((rows) => { history = rows; feed.release(HISTORY); });
+    }, feed };
 }
 
 it('mounted live stream bounds recent runs/rows after delayed stale poll and late retired events', async () => {

@@ -2,40 +2,67 @@
   import { onMount } from 'svelte';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { createLatest } from '../lib/latest';
+  import type { AudioState as AudioFeedState } from '../ipc/bindings.js';
+  import { stateFeed } from '../lib/stateFeed.svelte';
   import {
     AUDIO_PANEL_CLOSED_EVENT,
     AUDIO_PANEL_OPEN_EVENT,
-    getAudioState,
     hideAudioPanel,
     normalizeVolumePercent,
     setAppVolume,
     setDefaultAudioInputDevice,
     setDefaultAudioOutputDevice,
     setMasterVolume,
-    type AudioRefreshReason,
     type AudioState
   } from '../lib/audio';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
-  import { Button, InlineStatus, panelEnter, Select, Skeleton } from '../ui';
+  import { Button, InlineStatus, panelEnter, panelExit, Select, Skeleton } from '../ui';
 
-  const AUDIO_REFRESH_DEBOUNCE_MS = 150;
-  const AUDIO_REFRESH_POLL_MS = 2000;
-
-  let audioLoading = $state(false);
+  // The panel follows the Rust `audio` feed while it is visible: the first snapshot is the current state
+  // (no pull), Rust polls the endpoints only while subscribed and pushes changes, and every mutation
+  // notifies the feed. A hidden panel costs Rust nothing.
+  const audioFeed = stateFeed('audio');
+  let releaseFeed: (() => void) | null = null;
   let audioError = $state('');
   let audioState = $state.raw<AudioState | null>(null);
+  const feedFailed = $derived(audioFeed.error !== null || audioFeed.status === 'error' || audioFeed.status === 'closed');
+  const statusMessage = $derived(audioError || (feedFailed && !audioState ? 'Audio controls unavailable' : ''));
+  const audioLoading = $derived(!audioState && !feedFailed);
   const audioCommands = createLatest();
-  let audioRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-  let audioRefreshPollTimer: ReturnType<typeof setInterval> | null = null;
-  let audioPanelVisible = false;
+  // Optimistic guard: while a slider or device command is in flight the panel keeps its local value.
+  // Snapshots that arrived while commands were pending may predate their mutation, so they are never applied.
+  // When the last pending command settles the panel resubscribes: the first frame of a subscription is read by
+  // Rust after the mutation, so it is authoritative and replaces the local value. A command's own return value
+  // is never state; the feed is.
+  let pendingCommands = 0;
+  // A failed command's message survives the authoritative frame that follows it.
+  let keepErrorOnce = false;
 
-  function applyAudioState(nextAudioState: AudioState, options: { clearError?: boolean } = {}) {
+  /** An open always subscribes afresh (release, then follow), so a missed closed event cannot leave a stale state. */
+  function followAudioState() {
+    releaseFeed?.();
+    releaseFeed = audioFeed.start();
+  }
+
+  function stopFollowingAudioState() {
+    releaseFeed?.();
+    releaseFeed = null;
+  }
+
+  function receiveSnapshot(nextAudioState: AudioFeedState) {
+    if (pendingCommands > 0) return;
+    applyAudioState(nextAudioState, { clearError: !keepErrorOnce });
+    keepErrorOnce = false;
+  }
+
+  function applyAudioState(nextAudioState: AudioFeedState, options: { clearError?: boolean } = {}) {
     audioState = {
       ...nextAudioState,
-      masterVolumePercent: normalizeVolumePercent(nextAudioState.masterVolumePercent),
+      // The wire carries a non-finite level as null.
+      masterVolumePercent: normalizeVolumePercent(nextAudioState.masterVolumePercent ?? 0),
       sessions: nextAudioState.sessions.map((session) => ({
         ...session,
-        volumePercent: normalizeVolumePercent(session.volumePercent)
+        volumePercent: normalizeVolumePercent(session.volumePercent ?? 0)
       }))
     };
     if (options.clearError ?? true) {
@@ -43,60 +70,14 @@
     }
   }
 
-  async function refreshAudioState(_options: { reason?: AudioRefreshReason } = {}) {
-    audioLoading = true;
-    try {
-      applyAudioState(await getAudioState());
-    } catch (error) {
-      console.error('Failed to load audio state', error);
-      audioError = 'Audio controls unavailable';
-    } finally {
-      audioLoading = false;
-    }
-  }
-
-  function scheduleAudioRefresh(reason: AudioRefreshReason) {
-    if (!audioPanelVisible) {
-      return;
-    }
-    if (audioRefreshTimer) {
-      clearTimeout(audioRefreshTimer);
-    }
-    audioRefreshTimer = setTimeout(() => {
-      audioRefreshTimer = null;
-      void refreshAudioState({ reason });
-    }, AUDIO_REFRESH_DEBOUNCE_MS);
-  }
-
-  function startAudioRefreshPolling() {
-    if (audioRefreshPollTimer) {
-      return;
-    }
-    audioRefreshPollTimer = setInterval(() => {
-      if (audioPanelVisible) {
-        void refreshAudioState({ reason: 'session-changed' });
-      }
-    }, AUDIO_REFRESH_POLL_MS);
-  }
-
-  function stopAudioRefreshPolling() {
-    if (audioRefreshPollTimer) {
-      clearInterval(audioRefreshPollTimer);
-      audioRefreshPollTimer = null;
-    }
-  }
-
-  function stopPendingAudioRefresh() {
-    if (audioRefreshTimer) {
-      clearTimeout(audioRefreshTimer);
-      audioRefreshTimer = null;
-    }
+  /** Subscribes again: a fresh snapshot arrives (and recovers a feed that ended in an error). */
+  function refreshAudioState() {
+    stopFollowingAudioState();
+    followAudioState();
   }
 
   function closeAudioPanel() {
-    audioPanelVisible = false;
-    stopPendingAudioRefresh();
-    stopAudioRefreshPolling();
+    stopFollowingAudioState();
     void hideAudioPanel();
   }
 
@@ -137,25 +118,22 @@
       : { ...audioState, defaultOutputDeviceId: deviceId };
   }
 
-  function commitAudioCommand(command: Promise<AudioState>) {
+  function commitAudioCommand(command: Promise<unknown>) {
     const sequence = audioCommands.begin();
-    command.then((nextAudioState) => {
-      if (audioCommands.isCurrent(sequence)) {
-        applyAudioState(nextAudioState);
-      }
-    }).catch((error) => {
+    pendingCommands += 1;
+    command.catch((error) => {
       if (!audioCommands.isCurrent(sequence)) {
         return;
       }
       console.error('Failed to update audio state', error);
       audioError = 'Audio update failed';
-      getAudioState().then((nextAudioState) => {
-        if (audioCommands.isCurrent(sequence)) {
-          applyAudioState(nextAudioState, { clearError: false });
-        }
-      }).catch((refreshError) => {
-        console.error('Failed to refresh audio state after update failure', refreshError);
-      });
+      keepErrorOnce = true;
+      // Rust kept its state, so nothing is pushed: show the last state the feed delivered.
+      const lastKnown = audioFeed.value;
+      if (lastKnown) applyAudioState(lastKnown, { clearError: false });
+    }).finally(() => {
+      pendingCommands -= 1;
+      if (pendingCommands === 0) audioFeed.refresh().catch(() => undefined);
     });
   }
 
@@ -188,22 +166,14 @@
   }
 
   onMount(() => {
+    const stopSnapshots = audioFeed.onSnapshot(receiveSnapshot);
     const unsubscribe = subscribeAll([
-      () => listenHere(AUDIO_PANEL_OPEN_EVENT, () => {
-        audioPanelVisible = true;
-        void refreshAudioState();
-        startAudioRefreshPolling();
-      }),
-      () => listenHere(AUDIO_PANEL_CLOSED_EVENT, () => {
-        audioPanelVisible = false;
-        stopPendingAudioRefresh();
-        stopAudioRefreshPolling();
-      })
+      () => listenHere(AUDIO_PANEL_OPEN_EVENT, followAudioState),
+      () => listenHere(AUDIO_PANEL_CLOSED_EVENT, stopFollowingAudioState)
     ]);
     return () => {
-      stopPendingAudioRefresh();
-      audioPanelVisible = false;
-      stopAudioRefreshPolling();
+      stopFollowingAudioState();
+      stopSnapshots();
       unsubscribe();
     };
   });
@@ -211,17 +181,17 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="audio-panel surface" {@attach panelEnter()} id="audio-panel" role="dialog" aria-label="Sound controls">
+<div class="audio-panel surface" {@attach panelEnter()} {@attach panelExit()} id="audio-panel" role="dialog" aria-label="Sound controls">
   <div class="sound-panel-header">
     <strong>Sound</strong>
     <div class="sound-panel-actions">
-      <Button size="sm" class="sound-refresh" aria-label="Refresh sound devices" onclick={() => void refreshAudioState()}>Refresh</Button>
+      <Button size="sm" class="sound-refresh" aria-label="Refresh sound devices" onclick={refreshAudioState}>Refresh</Button>
       <AnchoredPanelCloseButton label="Close sound controls" onClick={closeAudioPanel} />
     </div>
   </div>
-  {#if audioError}
-    <InlineStatus tone="error" role="status">{audioError}</InlineStatus>
-  {:else if audioLoading && !audioState}
+  {#if statusMessage}
+    <InlineStatus tone="error" role="status">{statusMessage}</InlineStatus>
+  {:else if audioLoading}
     <InlineStatus tone="loading">Loading audio controls…</InlineStatus>
     <Skeleton lines={4} height="24px" />
   {:else if audioState}
@@ -276,7 +246,7 @@
 
 <style>
   .audio-panel.surface {
-    background: var(--js-bg-surface);
+    background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
     border: 1px solid var(--js-color-border);
     box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
     box-sizing: border-box;

@@ -22,7 +22,8 @@ function body(source, name) {
 }
 
 test('registered native model commands authorize Settings and accept no renderer file path', () => {
-  for (const [camel, snake] of [['getSpeechModelStatus', 'get_speech_model_status'], ['importSpeechModel', 'import_speech_model']]) {
+  // The status read is the Rust "speech-model" feed (Settings only); its pull command is retired.
+  for (const [camel, snake] of [['importSpeechModel', 'import_speech_model']]) {
     assert.match(commands, new RegExp(`${camel}: '${snake}'`));
     assert.match(main, new RegExp(`speech_runtime::${snake}`));
     assert.match(body(runtime, snake), /require_model_settings\(&window\)\?/);
@@ -47,15 +48,15 @@ test('folder import command is registered Settings-owned and renderer supplies n
   // Inventory/registration checks only; actual generated ACL is shell_app_acl.
 });
 
-test('warmup resolves app-local installation before optional bundle and uses actual model loader', () => {
+test('lazy load resolves app-local installation before optional bundle and uses actual model loader', () => {
   const resolver = body(runtime, 'resolve_model_resource');
   assert.ok(resolver.indexOf('resolve_installed_model(&data)') < resolver.indexOf('resolve(MODEL_RESOURCE'));
   assert.match(resolver, /app_local_data_dir\(\)/);
   assert.match(resolver, /return Ok\(\(path, "installed"\)\)/);
-  const warmup = body(runtime, 'spawn_warm_model_async');
-  assert.match(warmup, /resolve_model_resource\(&app\)/);
-  assert.match(warmup, /preload_parakeet_tdt\(&path\)/);
-  assert.match(body(runtime, 'preload_parakeet_tdt'), /speech_model::load_parakeet_tdt\(model_path\)/);
+  const loader = body(runtime, 'ensure_model_load');
+  assert.match(loader, /resolve_model_resource\(app\)/);
+  assert.match(loader, /load_model\(&path\)/);
+  assert.match(body(runtime, 'load_model'), /speech_model::load_parakeet_tdt\(path\)/);
 });
 
 test('import uses native filtered picker and ONNX loader callback before ready pool assignment', () => {
@@ -74,36 +75,35 @@ test('import uses native filtered picker and ONNX loader callback before ready p
   assert.match(transaction, /ModelImportKind::Folder => crate::speech_model_install::install_directory\(\s*&source, &data, limits, validate,/);
   assert.ok(transaction.indexOf('load(path)?') < transaction.indexOf('install_archive('));
   assert.ok(transaction.indexOf('install_directory(') < transaction.indexOf('loaded.ok_or_else'));
-  assert.ok(transaction.indexOf('loaded.ok_or_else') < transaction.indexOf('WarmModelState::Ready(model)'));
+  assert.ok(transaction.indexOf('loaded.ok_or_else') < transaction.indexOf('state.model_pool.install(model)'));
 });
 
-test('import/capture admission is serialized and late warmup epoch cannot publish', () => {
+test('import/capture admission is serialized and late load epoch cannot publish', () => {
   const importer = body(runtime, 'import_model_with');
   assert.match(importer, /state\.commit\.lock\(\)/);
-  for (const guard of [/operation\.importing/, /WarmModelState::InUse/, /inner\.capture\.is_some\(\)/, /SpeechStatusKind::Recording \| SpeechStatusKind::Transcribing/]) assert.match(importer, guard);
+  for (const guard of [/\|\|\s*importing/, /PoolState::InUse/, /capture_active/, /SpeechStatusKind::Recording \| SpeechStatusKind::Transcribing/]) assert.match(body(runtime, 'import_admission'), guard);
   assert.match(importer, /operation\.epoch = operation\.epoch\.wrapping_add\(1\)/);
   // Admission lexical block ends before picker and extraction side effects.
-  assert.match(importer, /operation\.epoch = [^;]+;\s*\}\s*let reservation/);
+  assert.match(importer, /operation\.epoch = [^;]+;\s*state\.model_pool\.reset_unready\(\);\s*state\.notify_model\(\);\s*\}\s*let reservation/);
   const capture = body(runtime, 'start_speech_capture_blocking');
   assert.match(capture, /state\.commit\.lock\(\)/);
   assert.ok(capture.indexOf('.importing') < capture.indexOf('create_capture_stream'));
-  const warmup = body(runtime, 'spawn_warm_model_async');
-  assert.match(warmup, /drop\(operation\);[\s\S]*spawn_blocking/);
-  assert.match(warmup, /finish_warm_model\(&state, epoch, source, missing, loaded\)/);
-  const finish = body(runtime, 'finish_warm_model');
-  assert.match(finish, /if operation\.epoch != epoch[\s\S]*operation\.importing[\s\S]*shutting_down[\s\S]*return;/);
-  assert.ok(finish.indexOf('operation.epoch != epoch') < finish.indexOf('std::mem::replace('));
+  const loader = body(runtime, 'ensure_model_load');
+  assert.match(loader, /operation\.importing[\s\S]*begin_load\(\)/);
+  assert.match(loader, /finish_model_load\(&state, ticket, epoch, Some\(source\), loaded\)/);
+  const finish = body(runtime, 'finish_model_load');
+  assert.match(finish, /operation\.epoch == operation_epoch[\s\S]*operation\.importing[\s\S]*shutting_down/);
+  assert.ok(finish.indexOf('finish_load(') < finish.indexOf('operation.epoch == operation_epoch'));
 });
 
-test('missing/unloadable status stays truthful and cancelled/failed warmup can retry without replacing ready', () => {
+test('missing/unloadable status stays truthful and cancelled/failed import resets unready loads without replacing ready', () => {
   const status = body(runtime, 'model_status');
-  assert.match(status, /WarmModelState::Failed if operation\.missing => "missing"/);
-  assert.match(status, /WarmModelState::Failed => "error"/);
-  assert.match(status, /WarmModelState::Loading => "loading"/);
+  assert.match(status, /state\.model_pool\.status\(installed\)/);
+  assert.match(status, /"loading"/);
   const importer = body(runtime, 'import_model_with');
-  assert.match(importer, /if matches!\(\*slot, WarmModelState::Loading \| WarmModelState::Failed\)\s*\{\s*\*slot = WarmModelState::NotStarted;/);
+  assert.match(importer, /state\.model_pool\.reset_unready\(\)/);
   assert.match(runtime, /struct ImportReservation[^]*state: &'a SpeechRuntimeState/);
-  assert.match(runtime, /Drop for ImportReservation[\s\S]*operation\.importing = false;[\s\S]*retry\(\)/);
-  assert.match(body(runtime, 'import_model_blocking'), /\|\| spawn_warm_model_async\(app\.clone\(\)\)/);
-  assert.match(importer, /drop\(reservation\);\s*let model = model_status\(&?state\)\?/);
+  assert.match(runtime, /Drop for ImportReservation[\s\S]*operation\.importing = false;/);
+  assert.match(body(runtime, 'import_model_blocking'), /\|\| model_on_disk\(&app\)/);
+  assert.match(importer, /drop\(reservation\);\s*let cancelled = result\?;\s*let model = model_status\(state, on_disk\(\)\)\?/);
 });

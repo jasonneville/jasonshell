@@ -89,7 +89,7 @@ fn classify_shell_open_target(path: &str) -> Result<ShellOpenTarget<'_>, String>
     Ok(ShellOpenTarget::LocalPath(path))
 }
 
-fn classify_app_launch_target(path: &str) -> Result<&str, String> {
+pub(crate) fn classify_app_launch_target(path: &str) -> Result<&str, String> {
     if path.contains("://")
         || path.to_ascii_lowercase().starts_with("file:")
         || looks_like_protocol(path)
@@ -208,7 +208,7 @@ pub async fn run_control_panel(
         .map_err(IpcError::from)
 }
 
-fn run_control_panel_blocking(args: Option<Vec<String>>) -> Result<(), String> {
+pub(crate) fn run_control_panel_blocking(args: Option<Vec<String>>) -> Result<(), String> {
     let args = args.unwrap_or_default();
     if !args.iter().all(|arg| is_safe_control_panel_arg(arg)) {
         return Err("Control Panel argument is invalid".to_string());

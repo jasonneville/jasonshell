@@ -14,17 +14,17 @@ const contractsSource = readFileSync(new URL('../src-tauri/src/contracts.rs', im
 
 test('task window snapshots are producer-driven, not permanent frontend polls', () => {
   assert.doesNotMatch(bottomBarSource, /setInterval\(\(\) => \{[\s\S]*refreshTaskbarWindows\(\)/);
-  assert.match(taskbarWindowsSource, /listOpenTaskWindows\(\): Promise<TaskbarWindow\[\]>/);
-  assert.match(bottomBarSource, /taskbar:windows-snapshot|taskbarWindowsSnapshot|TASKBAR_WINDOWS_SNAPSHOT_EVENT/);
-  assert.match(topBarSource, /taskbar:windows-snapshot|taskbarWindowsSnapshot|TASKBAR_WINDOWS_SNAPSHOT_EVENT/);
+  assert.doesNotMatch(taskbarWindowsSource, /listOpenTaskWindows/);
+  assert.doesNotMatch(bottomBarSource + topBarSource, /taskbar:windows-snapshot|TASKBAR_WINDOWS_SNAPSHOT_EVENT/);
   assert.match(taskbarWindowsSource, /requestTaskbarWindowsRefresh/);
 });
 
-test('task window snapshot stream is sequenced with last snapshot fallback', () => {
+test('task window snapshot stream notifies the state feed with last snapshot fallback', () => {
   assert.match(modSource, /TaskbarWindowsSnapshot/);
-  assert.match(modSource, /TASKBAR_WINDOWS_SNAPSHOT_EVENT/);
+  assert.doesNotMatch(modSource, /TASKBAR_WINDOWS_SNAPSHOT_EVENT/);
   assert.match(windowsSource, /TASKBAR_SNAPSHOT_SEQUENCE/);
-  assert.match(contractsSource, /LIST_OPEN_TASK_WINDOWS/);
+  assert.match(windowsSource, /state_feed::notify\(app, crate::state_feed::StateTopic::TaskbarWindows\)/);
+  assert.doesNotMatch(contractsSource, /LIST_OPEN_TASK_WINDOWS/);
 });
 
 test('notification lookup cache is bounded and negative-cached', () => {

@@ -4,7 +4,7 @@
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import type { Event, UnlistenFn } from '@tauri-apps/api/event';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
-  import { Button, EmptyState, IconButton, InlineStatus, Skeleton, Tabs } from '../ui';
+  import { Button, EmptyState, IconButton, InlineStatus, panelEnter, panelExit, Skeleton, Tabs } from '../ui';
   import MeltProgress from './melt/MeltProgress.svelte';
   import SystemInfoView from './SystemInfoView.svelte';
   import { getSystemInfoSnapshot, type SystemInfoSnapshot } from '../lib/systemInfo';
@@ -434,7 +434,7 @@
   }}
 />
 
-<main class="process-manager-surface" aria-label="Process manager">
+<main class="process-manager-surface" {@attach panelEnter()} {@attach panelExit()} aria-label="Process manager">
   <header class="process-manager-header">
     <strong class="process-manager-title">Process Manager</strong>
     {#if activeTab === 'processes'}

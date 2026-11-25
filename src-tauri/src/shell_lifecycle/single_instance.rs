@@ -78,12 +78,18 @@ pub enum ReplyStatus {
     Exiting,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// `code` and `data` are optional and skipped when absent, so an old server's reply still parses and a plain
+/// reply keeps its three keys.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Reply {
     pub v: u32,
     pub status: ReplyStatus,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 impl Reply {
@@ -92,7 +98,19 @@ impl Reply {
             v: PROTOCOL_VERSION,
             status,
             message: message.into(),
+            code: None,
+            data: None,
         }
+    }
+
+    pub fn with_code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(code.into());
+        self
+    }
+
+    pub fn with_data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
     }
 }
 
@@ -159,13 +177,13 @@ pub enum Acquire {
 }
 
 /// A security descriptor built from SDDL, freed on drop.
-struct SecurityDescriptor {
+pub(crate) struct SecurityDescriptor {
     attributes: SECURITY_ATTRIBUTES,
     descriptor: PSECURITY_DESCRIPTOR,
 }
 
 impl SecurityDescriptor {
-    fn from_sddl(sddl: &str) -> io::Result<Self> {
+    pub(crate) fn from_sddl(sddl: &str) -> io::Result<Self> {
         let sddl = wide(sddl);
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         // SAFETY: the SDDL buffer outlives the call; the result is freed in Drop.
@@ -188,7 +206,7 @@ impl SecurityDescriptor {
         })
     }
 
-    fn attributes(&self) -> *const SECURITY_ATTRIBUTES {
+    pub(crate) fn attributes(&self) -> *const SECURITY_ATTRIBUTES {
         &self.attributes
     }
 }
@@ -421,7 +439,20 @@ pub fn create_pipe_instance(name: &str, sid: &str) -> io::Result<OwnedHandle> {
     Ok(OwnedHandle(handle))
 }
 
+/// Handler that ignores who the client is; production uses [`ClientHandler`].
+#[cfg(test)]
 pub type Handler = dyn Fn(Vec<String>) -> Reply + Send + Sync + 'static;
+
+/// Facts about the pipe client that the server read from the OS, never from the payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClientInfo {
+    /// Whether the client process image is this server's own executable; `None` when that could not be established
+    /// (callers that care must treat `None` as "no").
+    pub image_matches: Option<bool>,
+}
+
+/// A handler that receives the argv and the [`ClientInfo`] of the connected client.
+pub type ClientHandler = dyn Fn(Vec<String>, ClientInfo) -> Reply + Send + Sync + 'static;
 
 #[derive(Clone, Copy)]
 pub struct ServerConfig {
@@ -444,9 +475,22 @@ pub struct PipeServer {
 }
 
 impl PipeServer {
+    #[cfg(test)]
     pub fn start(
         pipe: OwnedHandle,
         handler: Arc<Handler>,
+        config: ServerConfig,
+    ) -> io::Result<Self> {
+        Self::start_with_client_info(
+            pipe,
+            Arc::new(move |argv, _client: ClientInfo| handler(argv)),
+            config,
+        )
+    }
+
+    pub fn start_with_client_info(
+        pipe: OwnedHandle,
+        handler: Arc<ClientHandler>,
         config: ServerConfig,
     ) -> io::Result<Self> {
         let stop = Arc::new(Event::new()?);
@@ -476,7 +520,7 @@ impl PipeServer {
 
 fn serve(
     pipe: OwnedHandle,
-    handler: Arc<Handler>,
+    handler: Arc<ClientHandler>,
     config: ServerConfig,
     stop: Arc<Event>,
     stopped: Arc<AtomicBool>,
@@ -534,8 +578,11 @@ fn serve(
 const SERVE_BACKOFF_MIN: Duration = Duration::from_millis(50);
 const SERVE_BACKOFF_MAX: Duration = Duration::from_millis(500);
 
-fn serve_client(pipe: HANDLE, handler: &Handler, config: ServerConfig) {
+fn serve_client(pipe: HANDLE, handler: &ClientHandler, config: ServerConfig) {
     let deadline = Instant::now() + config.io_timeout;
+    let client = ClientInfo {
+        image_matches: win::pipe_client_is_current_image(pipe),
+    };
     let reply = match read_frame(pipe, deadline) {
         Err(FrameError::Io(_)) => return, // stalled or vanished client: drop it
         Err(FrameError::BadLength) => Reply::new(
@@ -544,7 +591,7 @@ fn serve_client(pipe: HANDLE, handler: &Handler, config: ServerConfig) {
         ),
         Ok(payload) => match parse_request(&payload) {
             Err(message) => Reply::new(ReplyStatus::Error, message),
-            Ok(request) => handler(request.argv),
+            Ok(request) => handler(request.argv, client),
         },
     };
     if let Ok(frame) = encode_frame(&reply) {
@@ -674,12 +721,8 @@ fn map_client_io(error: io::Error) -> ClientError {
 pub fn client_outcome(result: Result<Reply, ClientError>) -> (String, i32) {
     match result {
         Ok(reply) => {
-            let code = match reply.status {
-                ReplyStatus::Accepted => EXIT_ACCEPTED,
-                ReplyStatus::Rejected => EXIT_REJECTED,
-                ReplyStatus::Error | ReplyStatus::Exiting => EXIT_ERROR,
-            };
-            (sanitize_message(&reply.message), code)
+            let code = exit_code_of(reply.status);
+            (super::forward::render_client_output(&reply, false), code)
         }
         Err(ClientError::Unreachable) => (
             "JasonShell is already running but its control pipe is unreachable; not starting a second shell."
@@ -701,6 +744,38 @@ pub fn client_outcome(result: Result<Reply, ClientError>) -> (String, i32) {
             ),
             EXIT_ERROR,
         ),
+    }
+}
+
+fn exit_code_of(status: ReplyStatus) -> i32 {
+    match status {
+        ReplyStatus::Accepted => EXIT_ACCEPTED,
+        ReplyStatus::Rejected => EXIT_REJECTED,
+        ReplyStatus::Error | ReplyStatus::Exiting => EXIT_ERROR,
+    }
+}
+
+/// `client_outcome` with `--json` presentation: client-side only, the exit code never depends on it. A failure
+/// that never produced a server reply is rendered through the same one-line envelope.
+pub fn client_outcome_for(result: Result<Reply, ClientError>, json: bool) -> (String, i32) {
+    if !json {
+        return client_outcome(result);
+    }
+    match result {
+        Ok(reply) => {
+            let code = exit_code_of(reply.status);
+            (super::forward::render_client_output(&reply, true), code)
+        }
+        Err(error) => {
+            let (message, code) = client_outcome(Err(error));
+            let (status, label) = match code {
+                EXIT_REJECTED => (ReplyStatus::Rejected, "invalidArguments"),
+                EXIT_UNREACHABLE => (ReplyStatus::Error, "unreachable"),
+                _ => (ReplyStatus::Error, "failed"),
+            };
+            let reply = Reply::new(status, message).with_code(label);
+            (super::forward::render_client_output(&reply, true), code)
+        }
     }
 }
 
@@ -795,7 +870,7 @@ fn forward_or_take_over(args: &[String], names: &InstanceNames, sid: &str, sddl:
     match forward_or_take_over_core(args, names, sddl, TakeoverConfig::default()) {
         TakeoverResult::Primary(handle) => become_primary(handle, names, sid),
         TakeoverResult::Done(result) => {
-            let (message, code) = client_outcome(result);
+            let (message, code) = client_outcome_for(result, super::forward::wants_json(args));
             print_to_console(&message);
             Entry::Exit(code)
         }
@@ -894,7 +969,7 @@ pub fn forward_or_take_over_core(
 }
 
 /// Starts the forwarding server once the app handle exists.
-pub fn start_server(handler: Arc<Handler>) {
+pub fn start_server(handler: Arc<ClientHandler>) {
     let Some((pipe, _name)) = PENDING_PIPE
         .lock()
         .ok()
@@ -902,7 +977,7 @@ pub fn start_server(handler: Arc<Handler>) {
     else {
         return;
     };
-    match PipeServer::start(pipe, handler, ServerConfig::default()) {
+    match PipeServer::start_with_client_info(pipe, handler, ServerConfig::default()) {
         Ok(server) => {
             if let Ok(mut slot) = SERVER.lock() {
                 *slot = Some(server);

@@ -77,18 +77,22 @@ static AUDIO_VOLUME_LATEST: std::sync::LazyLock<crate::ipc::lane::Coalescer> =
 const AUDIO_LANE_KEY: &str = "audio";
 const MASTER_VOLUME_KEY: &str = "master";
 
-#[tauri::command]
-#[specta::specta]
-pub async fn get_audio_state(window: tauri::WebviewWindow) -> Result<AudioState, IpcError> {
-    crate::ipc::policy::authorize(&window, "get_audio_state")?;
-    (crate::ipc::blocking::run_blocking("get_audio_state", imp::get_audio_state).await)
-        .map_err(IpcError::from)
+/// The `audio` feed source: the live endpoint state, read on the topic's dispatcher thread.
+pub(crate) fn audio_state_snapshot() -> Result<AudioState, String> {
+    imp::get_audio_state()
+}
+
+/// Tells the `audio` feed that a mutation committed. Non-blocking; the returned `AudioState` of the
+/// mutation commands is a convenience for callers and is never the renderer's state source.
+fn notify_audio_changed(app_handle: &tauri::AppHandle) {
+    crate::state_feed::notify(app_handle, crate::state_feed::StateTopic::Audio);
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn set_master_volume(
     window: tauri::WebviewWindow,
+    app_handle: tauri::AppHandle,
     request: SetAudioVolumeRequest,
 ) -> Result<AudioState, IpcError> {
     crate::ipc::policy::authorize(&window, "set_master_volume")?;
@@ -103,6 +107,7 @@ pub async fn set_master_volume(
             };
             AUDIO_VOLUME_LATEST.finish(MASTER_VOLUME_KEY, claim);
             applied?;
+            notify_audio_changed(&app_handle);
             imp::get_audio_state()
         })
         .await)
@@ -113,6 +118,7 @@ pub async fn set_master_volume(
 #[specta::specta]
 pub async fn set_app_volume(
     window: tauri::WebviewWindow,
+    app_handle: tauri::AppHandle,
     request: SetAppVolumeRequest,
 ) -> Result<AudioState, IpcError> {
     crate::ipc::policy::authorize(&window, "set_app_volume")?;
@@ -128,6 +134,7 @@ pub async fn set_app_volume(
             };
             AUDIO_VOLUME_LATEST.finish(&key, claim);
             applied?;
+            notify_audio_changed(&app_handle);
             imp::get_audio_state()
         })
         .await)
@@ -138,6 +145,7 @@ pub async fn set_app_volume(
 #[specta::specta]
 pub async fn set_default_audio_input_device(
     window: tauri::WebviewWindow,
+    app_handle: tauri::AppHandle,
     request: SetAudioDeviceRequest,
 ) -> Result<AudioState, IpcError> {
     crate::ipc::policy::authorize(&window, "set_default_audio_input_device")?;
@@ -150,6 +158,7 @@ pub async fn set_default_audio_input_device(
                     device_id: request.device_id,
                     flow: "input".to_string(),
                 })?;
+                notify_audio_changed(&app_handle);
                 imp::get_audio_state()
             },
         )
@@ -161,6 +170,7 @@ pub async fn set_default_audio_input_device(
 #[specta::specta]
 pub async fn set_default_audio_output_device(
     window: tauri::WebviewWindow,
+    app_handle: tauri::AppHandle,
     request: SetAudioDeviceRequest,
 ) -> Result<AudioState, IpcError> {
     crate::ipc::policy::authorize(&window, "set_default_audio_output_device")?;
@@ -173,11 +183,42 @@ pub async fn set_default_audio_output_device(
                     device_id: request.device_id,
                     flow: "output".to_string(),
                 })?;
+                notify_audio_changed(&app_handle);
                 imp::get_audio_state()
             },
         )
         .await)
         .map_err(IpcError::from)
+}
+
+/// Automation entry (CLI, user-set hotkey, voice): sets the default output's master volume. Runs on the
+/// caller's blocking worker; the endpoint call itself goes through the shared MTA worker.
+///
+/// The wait is bounded (`AUTOMATION_AUDIO_WAIT`): the caller holds the mutation gate, so a stuck audio
+/// endpoint must not hold it for the worker's full 30 s.
+pub(crate) fn set_master_volume_percent(
+    app_handle: &tauri::AppHandle,
+    percent: u8,
+) -> Result<(), String> {
+    imp::set_master_volume_scalar_within(
+        percent_to_scalar(f32::from(percent))?,
+        Some(AUTOMATION_AUDIO_WAIT),
+    )?;
+    notify_audio_changed(app_handle);
+    Ok(())
+}
+
+/// How long one automation audio call may wait for the MTA worker (shorter than a pipe client's patience).
+const AUTOMATION_AUDIO_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Automation entry: `Some(true|false)` sets mute, `None` toggles. Returns the resulting mute state.
+pub(crate) fn set_master_mute(
+    app_handle: &tauri::AppHandle,
+    mode: Option<bool>,
+) -> Result<bool, String> {
+    let muted = imp::set_master_mute(mode, Some(AUTOMATION_AUDIO_WAIT))?;
+    notify_audio_changed(app_handle);
+    Ok(muted)
 }
 
 fn percent_to_scalar(volume_percent: f32) -> Result<f32, String> {
@@ -337,13 +378,44 @@ mod imp {
     }
 
     pub fn set_master_volume_scalar(scalar: f32) -> Result<(), String> {
-        run_in_mta(move || {
+        set_master_volume_scalar_within(scalar, None)
+    }
+
+    pub fn set_master_volume_scalar_within(
+        scalar: f32,
+        wait: Option<std::time::Duration>,
+    ) -> Result<(), String> {
+        run_in_mta_within(wait, move || {
             let enumerator = device_enumerator()?;
             let endpoint = default_endpoint_volume(&enumerator, eRender)?;
             unsafe {
                 endpoint
                     .SetMasterVolumeLevelScalar(scalar, std::ptr::null())
                     .map_err(|error| format!("Failed to set master volume: {error}"))
+            }
+        })
+    }
+
+    /// Sets the default output's mute state (`None` toggles it) and returns the new state.
+    pub fn set_master_mute(
+        mode: Option<bool>,
+        wait: Option<std::time::Duration>,
+    ) -> Result<bool, String> {
+        run_in_mta_within(wait, move || {
+            let enumerator = device_enumerator()?;
+            let endpoint = default_endpoint_volume(&enumerator, eRender)?;
+            unsafe {
+                let muted = match mode {
+                    Some(muted) => muted,
+                    None => !endpoint
+                        .GetMute()
+                        .map_err(|error| format!("Failed to read mute state: {error}"))?
+                        .as_bool(),
+                };
+                endpoint
+                    .SetMute(muted, std::ptr::null())
+                    .map_err(|error| format!("Failed to set mute: {error}"))?;
+                Ok(muted)
             }
         })
     }
@@ -373,6 +445,17 @@ mod imp {
             }
             set_default_endpoint_for_all_roles(&request.device_id)
         })
+    }
+
+    fn run_in_mta_within<T, F>(wait: Option<std::time::Duration>, operation: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, String> + Send + 'static,
+    {
+        match wait {
+            Some(wait) => crate::ipc::workers::mta().run_with_timeout(wait, operation),
+            None => run_in_mta(operation),
+        }
     }
 
     fn run_in_mta<T, F>(operation: F) -> Result<T, String>
@@ -683,6 +766,20 @@ mod imp {
     }
 
     pub fn set_master_volume_scalar(_scalar: f32) -> Result<(), String> {
+        Err("Audio controls are only supported on Windows".to_string())
+    }
+
+    pub fn set_master_volume_scalar_within(
+        _scalar: f32,
+        _wait: Option<std::time::Duration>,
+    ) -> Result<(), String> {
+        Err("Audio controls are only supported on Windows".to_string())
+    }
+
+    pub fn set_master_mute(
+        _mode: Option<bool>,
+        _wait: Option<std::time::Duration>,
+    ) -> Result<bool, String> {
         Err("Audio controls are only supported on Windows".to_string())
     }
 

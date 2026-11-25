@@ -7,6 +7,7 @@ import { uiState } from '../../src/lib/uiState';
 import { tauriMocks } from './setup';
 import { createMockEvents } from '../support/mockIpc';
 import { createUiStateIpc, type UiStateIpc } from '../support/uiStateIpc';
+import { IDLE_UPDATER, MISSING_SPEECH_MODEL } from '../support/settingsFeed';
 
 vi.mock('@tauri-apps/api/webviewWindow',()=>({getCurrentWebviewWindow:()=>({label:'settings-panel',listen:tauriMocks().listen})}));
 vi.mock('@tauri-apps/api/window',()=>({getCurrentWindow:()=>({label:'settings-panel',listen:tauriMocks().listen})}));
@@ -26,13 +27,16 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   const tauri = tauriMocks();
   const events = createMockEvents();
-  ui = createUiStateIpc(events);
+  ui = createUiStateIpc(events, 'settings-panel');
+  // Rust owns settings, speech model and updater; Settings follows them on the state feed (beside `ui-state`).
+  ui.feed.publish('settings', defaultShellSettings());
+  ui.feed.publish('speech-model', { ...MISSING_SPEECH_MODEL });
+  ui.feed.publish('updater', { ...IDLE_UPDATER });
   tauri.listen.mockImplementation(events.listen);
   tauri.invoke.mockImplementation((command: string, args?: any) => {
     if (command in ui.handlers) { try { return Promise.resolve(ui.handlers[command](args)); } catch (error) { return Promise.reject(error); } }
-    if (command === 'load_shell_settings') return Promise.resolve(defaultShellSettings());
     if (command === 'get_standard_hotkey_status') return Promise.resolve({ revision: 1, bindings: [] });
-    if (command === 'get_speech_model_status') return Promise.resolve({ state: 'missing', source: null, error: null });
+    if (command === 'list_search_plugins') return Promise.resolve({ plugins: [], loadErrors: [] });
     if (command === 'get_shell_shutdown_status') return Promise.resolve({attemptId:'',state:'blocked',phase:'running',canCancel:false,blockers:[],failedSteps:[],completedSteps:[]});
     if (command === 'register_shell_exit_participant') return Promise.resolve({registrationId:(++registrations).toString(16).padStart(32,'0')});
     if (command === 'update_shell_exit_participant' || command === 'unregister_shell_exit_participant') return Promise.resolve();

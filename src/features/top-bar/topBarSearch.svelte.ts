@@ -1,4 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
+import type { SearchActionRequest, SearchHideReason, SearchScopeHint } from '../../ipc/bindings.js';
 import {
   hideSearchPanel,
   isSearchPanelQueryPayload,
@@ -12,7 +13,7 @@ import {
 } from '../../lib/searchPanel';
 import { isAppSearchIndexRefreshedPayload, type SearchIndexRefreshedPayload } from '../../lib/searchEngine';
 import type { SearchMode } from '../../lib/searchSettings';
-import { loadShellSettings, type ShellSettings } from '../../lib/settings';
+import type { ShellSettings } from '../../lib/settings';
 import {
   searchPanelAnchorState,
   searchPanelPayloadSignature,
@@ -20,8 +21,8 @@ import {
   shouldShowSearchPanelForAnchor,
   type SearchPanelAnchorState
 } from '../../lib/systemSearchState';
-import { listPinnedTaskbarLaunchers, type PinnedTaskbarLauncher } from '../../lib/taskbarLaunchers';
-import { listOpenTaskWindows, normalizeTaskbarWindow, type TaskbarWindow } from '../../lib/taskbarWindows';
+import { stateFeed } from '../../lib/stateFeed.svelte';
+import { normalizeTaskbarWindow, type TaskbarWindow } from '../../lib/taskbarWindows';
 import {
   DEFAULT_VISIBLE_GROUP_LIMIT,
   buildVisibleSearchRows,
@@ -35,6 +36,7 @@ import {
   type SearchVisibleRowIdentity
 } from '../search/searchUxState';
 import type { TopBarRefs } from './topBarRefs';
+import { replyToSearchAction, runSearchAction } from './topBarSearchActions';
 import { SearchActivator, searchActionErrorMessage } from './topBarSearchActivation';
 import { SearchEngineRunner, type SearchEngineHost } from './topBarSearchEngine';
 
@@ -45,6 +47,8 @@ export type SearchDeps = {
   /** Close whichever of Sound, Tray, Quick Commands and Terminal is open (search takes the bar). */
   closeOtherPanels(): Promise<void>;
   revealQuickCommand(commandId: string): Promise<void>;
+  /** Open the Stack browser on a folder; it closes search itself. */
+  openStackPath(path: string): Promise<void>;
   openSettings(): Promise<void>;
 };
 
@@ -68,11 +72,14 @@ export class SearchController implements SearchEngineHost {
 
   query = '';
   resultsQuery = '';
-  status = 'Loading search catalog...';
+  /** Search that supplied `results`; Rust resolves a result action only against this one. */
+  resultsSequence = 0;
+  scope: SearchScopeHint | null = null;
+  status = 'Type to search apps, settings, and Everything';
   presentation: 'anchored' | 'centered' = 'centered';
   chosenRow: SearchPanelResult | null = null;
+  /** Open windows from the `taskbar-windows` feed (window results resolve against them). */
   openWindows: TaskbarWindow[] = [];
-  launchers: PinnedTaskbarLauncher[] = [];
   mode: SearchMode = 'centeredHotkey';
   readonly runner = new SearchEngineRunner(this);
   readonly activator: SearchActivator;
@@ -80,9 +87,9 @@ export class SearchController implements SearchEngineHost {
   #anchor: SearchPanelAnchorState | null = null;
   #lastSignature: string | null = null;
   #payloadSequence = 0;
+  #published: Pick<SearchPanelPayload, 'query' | 'phase'> | null = null;
   #lastPanelInputSequence = 0;
   #lastIndexRefreshGeneration = 0;
-  #lastSnapshotSequence = 0;
   readonly #deps: SearchDeps;
 
   constructor(deps: SearchDeps) {
@@ -91,10 +98,11 @@ export class SearchController implements SearchEngineHost {
       openWindows: () => this.openWindows,
       reportFailure: (message) => this.reportActionFailure(message),
       revealQuickCommand: (commandId) => deps.revealQuickCommand(commandId),
-      closePanel: () => this.close(),
+      openStackPath: (path) => deps.openStackPath(path),
+      closePanel: () => this.close('activation'),
       openSettings: () => deps.openSettings(),
-      loadCatalog: () => this.loadCatalog(),
-      rerunQuery: () => void this.runner.schedule(this.query)
+      rerunQuery: () => void this.runner.schedule(this.query),
+      resultsSequence: () => this.resultsSequence
     });
   }
 
@@ -125,12 +133,25 @@ export class SearchController implements SearchEngineHost {
     const signature = searchPanelPayloadSignature(payload);
     if (!shouldPublishSearchPanelPayload(this.#lastSignature, payload)) return;
     this.#lastSignature = signature;
-    const sequenced = { ...payload, sequence: payload.sequence ?? ++this.#payloadSequence };
+    const sequenced = this.#sequenced(payload);
     this.#payloadSequence = Math.max(this.#payloadSequence, sequenced.sequence ?? 0);
+    this.#published = { query: payload.query.trim(), phase: sequenced.phase };
     void publishSearchPanel(sequenced).catch((error) => {
       console.error('Failed to update search panel', error);
       this.#lastSignature = null;
     });
+  }
+
+  /**
+   * A selection or status change republishes the same search: it keeps that search's sequence, which
+   * result actions are bound to, and its phase, so later results of the search still apply.
+   */
+  #sequenced(payload: SearchPanelPayload): SearchPanelPayload {
+    if (payload.sequence !== undefined) return payload;
+    const query = payload.query.trim();
+    return (query || this.scope) && this.#published?.query === query
+      ? { ...payload, phase: payload.phase ?? this.#published.phase, sequence: this.#payloadSequence }
+      : { ...payload, sequence: ++this.#payloadSequence };
   }
 
   reportActionFailure(message: string) {
@@ -146,38 +167,21 @@ export class SearchController implements SearchEngineHost {
 
   // ---- catalog and settings ----------------------------------------------------------------
 
-  async loadCatalog() {
-    try {
-      [this.launchers, this.openWindows] = await Promise.all([listPinnedTaskbarLaunchers(), listOpenTaskWindows()]);
-      this.status = 'Type to search apps, settings, and Everything';
-    } catch (error) {
-      console.error('Failed to load search catalog', error);
-      this.launchers = [];
-      this.openWindows = [];
-      this.status = 'Everything search ready';
-    }
-  }
-
-  /** Load the search mode; `apply` also lets the bar take the rest of the settings from the same read. */
-  async loadMode(apply: (settings: ShellSettings) => Promise<void>) {
-    try {
-      const settings = await loadShellSettings();
-      await apply(settings);
-      this.mode = searchModeFromSettings(settings.ui.searchMode);
-    } catch (error) {
-      console.error('Failed to load search mode', error);
-      this.mode = 'centeredHotkey';
-    }
+  /** Follow the open-window list for as long as the bar lives; returns the release. */
+  followWindows(): () => void {
+    const feed = stateFeed('taskbar-windows');
+    const stop = feed.onSnapshot((snapshot) => {
+      this.openWindows = snapshot.windows.map(normalizeTaskbarWindow);
+    });
+    const release = feed.start();
+    return () => {
+      stop();
+      release();
+    };
   }
 
   applySettings(settings: ShellSettings) {
     this.mode = searchModeFromSettings(settings.ui.searchMode);
-  }
-
-  applyWindowsSnapshot(payload: { sequence: number; windows: TaskbarWindow[] }) {
-    if (payload.sequence <= this.#lastSnapshotSequence) return;
-    this.#lastSnapshotSequence = payload.sequence;
-    this.openWindows = payload.windows.map(normalizeTaskbarWindow);
   }
 
   // ---- open / close ------------------------------------------------------------------------
@@ -216,6 +220,12 @@ export class SearchController implements SearchEngineHost {
     void (this.mode === 'topRight' ? this.openAnchored(options) : this.openCentered(options));
   }
 
+  /** `search query <text>` (CLI) or "search for ..." (voice): opens centered Search with the text typed in. UI navigation only. */
+  prefillFromRequest = async (query: string) => {
+    await this.openCentered({ publishCurrentPayload: false });
+    this.#applyQuery(query);
+  };
+
   toggleCenteredFromHotkey = () => {
     if (this.open) {
       void this.close();
@@ -229,7 +239,8 @@ export class SearchController implements SearchEngineHost {
     void (this.open ? this.close() : this.openCentered({ publishCurrentPayload: true }));
   };
 
-  close = async () => {
+  /** Escape, the toggle and the close button play the exit; `activation` (a result or action ran) hides at once. */
+  close = async (reason?: SearchHideReason) => {
     this.#resetActiveState();
     this.#clearOpenState();
     await publishSearchPanel({
@@ -239,7 +250,7 @@ export class SearchController implements SearchEngineHost {
       statusMessage: 'Search is ready',
       sequence: ++this.#payloadSequence
     }).catch(() => undefined);
-    await hideSearchPanel().catch((error) => {
+    await hideSearchPanel(reason).catch((error) => {
       console.error('Failed to hide search panel', error);
     });
   };
@@ -252,6 +263,7 @@ export class SearchController implements SearchEngineHost {
 
   #clearOpenState() {
     this.open = false;
+    this.#published = null;
     this.#anchor = null;
     this.#lastSignature = null;
   }
@@ -261,6 +273,8 @@ export class SearchController implements SearchEngineHost {
     this.query = '';
     this.#draft = '';
     this.setResults([], '');
+    this.resultsSequence = 0;
+    this.scope = null;
     this.selectedIndex = 0;
     this.chosenRow = null;
     this.status = 'Search is ready';
@@ -288,7 +302,8 @@ export class SearchController implements SearchEngineHost {
       this.runner.resetFreshnessRetried();
       this.runner.resetProviderCacheRetry();
     }
-    this.status = request.query ? 'Searching...' : 'Search is ready';
+    const searches = Boolean(request.query || this.scope);
+    this.status = searches ? 'Searching...' : 'Search is ready';
     if (!request.query || normalizedChanged) {
       this.setResults([], '');
       this.chosenRow = null;
@@ -301,7 +316,7 @@ export class SearchController implements SearchEngineHost {
       selectedIndex: this.selectedIndex,
       statusMessage: this.status,
       presentation: this.presentation,
-      phase: request.query ? 'typing' : 'complete',
+      phase: searches ? 'typing' : 'complete',
       sequence: request.sequence
     });
     return request;
@@ -315,6 +330,7 @@ export class SearchController implements SearchEngineHost {
     if (!isSearchPanelQueryPayload(payload)) return;
     if (payload.inputSequence <= this.#lastPanelInputSequence) return;
     this.#lastPanelInputSequence = payload.inputSequence;
+    this.scope = payload.scope ?? null;
     this.#applyQuery(payload.query);
   };
 
@@ -353,6 +369,16 @@ export class SearchController implements SearchEngineHost {
     const index = resolveVisibleSearchRowResultIndex(this.results, identity);
     const intent = typeof identity === 'object' ? identity?.intent : undefined;
     void this.activator.activate(index >= 0 ? this.results[index] : undefined, intent);
+  };
+
+  /** Ctrl+K in the panel chose an action: Rust runs it, the panel gets the answer. */
+  runPanelAction = async (request: SearchActionRequest) => {
+    const response = await runSearchAction(request);
+    await replyToSearchAction(request.requestId, response);
+    if (response.outcome !== 'done') return;
+    if (response.followUp) await this.activator.followUp(response.followUp);
+    if (!response.closePanel) return;
+    await this.close('activation');
   };
 
   #moveSelection(direction: 1 | -1) {

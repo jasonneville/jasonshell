@@ -27,13 +27,14 @@ test('tray panel is routed as a dedicated auxiliary shell surface', () => {
   assert.match(shellWindowsSource, /TRAY_PANEL_LABEL: &str = "tray-panel"/);
   assert.match(shellWindowsSource, /TRAY_PANEL_WIDTH_LOGICAL: f64 = 252\.0/);
   assert.match(shellWindowsSource, /TRAY_PANEL_HEIGHT_LOGICAL: f64 = 220\.0/);
-  assert.match(shellWindowsSource, /build_tray_panel_window\(app\)/);
+  assert.match(shellWindowsSource, /label: TRAY_PANEL_LABEL,/); // lazy: built from LAZY_SPECS on first open
   assert.match(mainSource, /mod tray_panel;/);
   assert.match(mainSource, /tray_panel::show_tray_panel/);
   assert.match(mainSource, /tray_panel::hide_tray_panel/);
   assert.match(mainSource, /shell_windows::TRAY_PANEL_LABEL[\s\S]*WindowEvent::Focused\(false\)/);
-  assert.match(mainSource, /emit_to\(\s*shell_windows::TOP_BAR_LABEL,\s*tray_panel::TRAY_PANEL_CLOSED_EVENT/);
-  assert.match(trayPanelRs, /pub fn show_tray_panel/);
+  // Focus loss dismisses through the closing-motion request; the top bar hears `closed` at that request.
+  assert.match(mainSource, /tray_panel::hide_tray_panel_for\(\s*window\.app_handle\(\),\s*surface_hide::Reason::FocusLoss/);
+  assert.match(trayPanelRs, /pub async fn show_tray_panel/);
   assert.match(trayPanelRs, /pub fn hide_tray_panel/);
   assert.match(capabilitySource, /"tray-panel"/);
 });
@@ -49,7 +50,6 @@ test('tray panel contracts and wrappers use constant-backed IPC/event names', ()
   assert.match(contractsSource, /TRAY_PANEL_CLOSED/);
   assert.match(trayPanelWrapper, /invoke\(IPC_COMMANDS\.showTrayPanel/);
   assert.match(trayPanelWrapper, /export function hideTrayPanel\(\): Promise<void> \{\s*return invoke\(IPC_COMMANDS\.hideTrayPanel\);\s*\}/);
-  assert.match(trayPanelWrapper, /listSystemTrayIcons\(\)/);
   assert.match(trayPanelWrapper, /invokeSystemTrayIcon\(/);
   assert.doesNotMatch(trayPanelWrapper, /invoke\('show_tray_panel'/);
   assert.doesNotMatch(trayPanelWrapper, /invoke\('hide_tray_panel'/);
@@ -69,5 +69,5 @@ test('tray panel Rust placement anchors to right edge and clamps within top bar 
   assert.match(trayPanelRs, /clamps_tray_panel_inside_top_bar_edges/);
   assert.match(trayPanelRs, /TRAY_PANEL_EDGE_PADDING_PHYSICAL/);
   assert.match(trayPanelRs, /TRAY_PANEL_MARGIN_PHYSICAL/);
-  assert.match(trayPanelRs, /emit_to\(TOP_BAR_LABEL, TRAY_PANEL_CLOSED_EVENT/);
+  assert.match(trayPanelRs, /emit_closed_to\(app, TOP_BAR_LABEL\)[\s\S]*emit_closed_to\(app, TRAY_PANEL_LABEL\)[\s\S]*emit_to\(label, TRAY_PANEL_CLOSED_EVENT/);
 });

@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { sanitizeIconUrl } from '../ipc/iconUrl';
-  import { emitPreviewHideRequest, emitPreviewHoverEnter, emitTaskbarRefreshWindows } from '../features/task-preview/previewEmits';
+  import { emitPreviewHideRequest, emitPreviewHoverEnter } from '../features/task-preview/previewEmits';
   import MeltActionButton from './melt/MeltActionButton.svelte';
   import { IconButton } from '../ui';
   import {
@@ -12,7 +12,7 @@
     isNativeLiveTaskPreviewPayload,
     type TaskPreviewPayload
   } from '../lib/taskbarPreview';
-  import { maximizeTaskWindow } from '../lib/taskbarWindows';
+  import { maximizeTaskWindow, requestTaskbarWindowsRefresh } from '../lib/taskbarWindows';
 
   let preview = $state.raw<TaskPreviewPayload | null>(null);
   let failedIconUrl = $state('');
@@ -37,7 +37,7 @@
 
     try {
       await maximizeTaskWindow(preview.hwnd);
-      await emitTaskbarRefreshWindows();
+      await requestTaskbarWindowsRefresh();
       await requestPreviewHide('immediate');
     } catch (error) {
       console.error(`Failed to maximize task window ${preview.hwnd}`, error);
@@ -76,7 +76,7 @@
     try {
       const preserveGallery = Boolean(preview.galleryNonce);
       await closePreviewedTaskWindow(preview.hwnd, preview.galleryNonce);
-      await emitTaskbarRefreshWindows();
+      await requestTaskbarWindowsRefresh();
       await requestPreviewHide('immediate', preserveGallery);
     } catch (error) {
       console.error(`Failed to close task window ${preview.hwnd}`, error);

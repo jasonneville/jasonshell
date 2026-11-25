@@ -75,5 +75,6 @@ test('search panel has outside-dismiss and result-interaction handshake', () => 
   assert.match(main, /window\.label\(\) == shell_windows::SEARCH_PANEL_LABEL/);
   assert.match(main, /WindowEvent::Focused\(true\)/);
   assert.match(main, /search_panel::SEARCH_PANEL_INTERACTION_EVENT/);
-  assert.match(main, /search_panel::emit_search_panel_closed_to_top_bar\(window\.app_handle\(\)\)/);
+  // Focus loss dismisses through the closing-motion request; the top bar hears closed at that request.
+  assert.match(main, /search_panel::hide_search_panel_for\(\s*window\.app_handle\(\),\s*surface_hide::Reason::FocusLoss/);
 });

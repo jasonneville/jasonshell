@@ -236,7 +236,6 @@ test('phase 0 harness exists and preserves local progress on unavailable provide
 test('phase 0 legacy-remnant checklist covers old search interference files', () => {
   const paths = legacyFixture.remnants.map((entry) => entry.path);
   assert.equal(paths.includes('src/lib/searchCatalog.ts'), true);
-  assert.equal(paths.includes('src/lib/searchRanking.ts'), true);
   assert.equal(paths.includes('src-tauri/src/search_sources/index.rs'), true);
   assert.equal(paths.includes('src-tauri/src/search_sources/windows_search.rs'), true);
   assert.equal(
@@ -308,7 +307,6 @@ test('phase 6 removes TypeScript hot path legacy imports recorded by phase 0', (
   const topBar = readSource('src/components/TopBar.svelte');
   const legacyImports = [
     "../lib/searchCatalog",
-    "../lib/searchRanking",
     "../lib/systemSearch"
   ];
   for (const importPath of legacyImports) {
@@ -322,7 +320,6 @@ test('top-bar import block has no legacy catalog ranking or legacy system wrappe
   const importBlock = topBar.slice(0, importEnd);
 
   assert.doesNotMatch(importBlock, /from ['"][^'"]*searchCatalog['"]/);
-  assert.doesNotMatch(importBlock, /from ['"][^'"]*searchRanking['"]/);
   assert.doesNotMatch(importBlock, /from ['"][^'"]*systemSearch['"]/);
 });
 

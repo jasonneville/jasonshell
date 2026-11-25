@@ -7,7 +7,8 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "allow-get-speech-status",
-    "allow-load-ui-state"
+    "allow-ack-state",
+    "allow-subscribe-state",
+    "allow-unsubscribe-state"
   ]
 }

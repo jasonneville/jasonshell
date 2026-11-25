@@ -1,5 +1,5 @@
 .search-panel {
-  background: var(--js-bg-surface);
+  background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-lg);
   box-shadow: var(--js-elevation-3);
@@ -212,6 +212,59 @@
   z-index: 1;
 }
 
+.search-panel-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.search-panel-footer {
+  align-items: center;
+  border-top: 1px solid var(--js-color-border-soft);
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--js-space-2);
+  justify-content: space-between;
+  /* Clears the resize grip in the corner. */
+  padding: var(--js-space-1) var(--js-space-4) 0 var(--js-space-1);
+}
+
+.search-panel-footer-hint {
+  align-items: center;
+  color: var(--js-color-text-muted);
+  font: var(--js-type-caption);
+  display: flex;
+  gap: var(--js-space-1);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.search-panel-footer kbd,
+.result-more {
+  background: var(--js-color-surface-overlay);
+  border: 1px solid var(--js-color-border);
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text-muted);
+  font: var(--js-type-caption);
+  padding: 0 var(--js-space-1);
+  white-space: nowrap;
+}
+
+.result-more {
+  align-items: center;
+  color: var(--js-color-text);
+  display: inline-flex;
+  min-height: var(--js-target-min);
+  padding: 0 var(--js-space-1-5);
+}
+
+.result-more:hover {
+  background: var(--js-fill-hover);
+  border-color: var(--js-color-accent-border);
+}
+
 .result-list {
   align-content: start;
   display: grid;
@@ -372,6 +425,11 @@
 @media (max-width: 420px) {
   .search-panel {
     padding: var(--js-space-2);
+  }
+
+  /* Wrapped rows are taller than the minimum track, which is all a scrolling list would give them. */
+  .result-list {
+    grid-auto-rows: max-content;
   }
 
   .result-row {

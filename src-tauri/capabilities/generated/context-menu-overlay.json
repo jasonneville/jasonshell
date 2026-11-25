@@ -7,8 +7,10 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
     "allow-hide-context-menu-overlay",
-    "allow-load-ui-state",
-    "allow-relay-shell-event"
+    "allow-relay-shell-event",
+    "allow-subscribe-state",
+    "allow-unsubscribe-state"
   ]
 }

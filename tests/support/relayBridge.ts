@@ -12,7 +12,6 @@ export function relayTarget(relayed: RelayArgs['event']): string {
       return 'context-menu-overlay';
     case 'context-menu-overlay:select':
       return String((relayed.payload as { source?: string } | undefined)?.source ?? 'top-bar');
-    case 'taskbar:refresh-windows':
     case 'task-preview:hover-enter':
       return 'bottom-bar';
     case 'task-preview:hide-request':

@@ -1,9 +1,6 @@
 import { EVENTS } from '../ipc/events.js';
 import type { TaskbarWindow } from './taskbarWindows';
 
-export const TASKBAR_REFRESH_LAUNCHERS_EVENT = EVENTS.taskbarRefreshLaunchers;
-export const TASKBAR_REFRESH_WINDOWS_EVENT = EVENTS.taskbarRefreshWindows;
-export const TASKBAR_WINDOWS_SNAPSHOT_EVENT = EVENTS.taskbarWindowsSnapshot;
 export const TASK_PREVIEW_HOVER_ENTER_EVENT = EVENTS.taskPreviewHoverEnter;
 export const TASK_PREVIEW_HIDE_REQUEST_EVENT = EVENTS.taskPreviewHideRequest;
 export const TASK_PREVIEW_DELAY_MS = 180;

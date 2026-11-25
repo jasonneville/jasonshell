@@ -196,12 +196,12 @@ test('calendar panel is a dedicated top-bar anchored webview so it is not clippe
   assert.match(calendarPanelWrapper, /hideCalendarPanel/);
   assert.match(shellWindowsSource, /pub const CALENDAR_PANEL_LABEL: &str = "calendar-panel"/);
   assert.match(shellWindowsSource, /CALENDAR_PANEL_HEIGHT_LOGICAL: f64 = 430\.0/);
-  assert.match(shellWindowsSource, /build_calendar_panel_window\(app\)/);
+  assert.match(shellWindowsSource, /label: CALENDAR_PANEL_LABEL,/); // lazy: built from LAZY_SPECS on first open
   assert.match(mainRustSource, /mod calendar_panel;/);
   assert.match(mainRustSource, /calendar_panel::show_calendar_panel/);
   assert.match(mainRustSource, /calendar_panel::hide_calendar_panel/);
   assert.match(mainRustSource, /shell_windows::CALENDAR_PANEL_LABEL[\s\S]*WindowEvent::Focused\(false\)/);
-  assert.match(calendarPanelRustSource, /pub fn show_calendar_panel/);
+  assert.match(calendarPanelRustSource, /pub async fn show_calendar_panel/);
   assert.match(calendarPanelRustSource, /TOP_BAR_LABEL/);
   assert.match(calendarPanelRustSource, /emit_to\(TOP_BAR_LABEL, CALENDAR_PANEL_CLOSED_EVENT/);
 });

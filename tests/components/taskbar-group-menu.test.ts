@@ -2,6 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createFakeStateFeed, type FakeStateFeed } from '../support/mockStateFeed';
+import { EMPTY_UI_STATE } from '../support/settingsFeed';
 
 // Bounded rendered cross-surface journey. Real components and IPC wrappers; all
 // Tauri commands/events mocked. Never starts the shell or touches real HWNDs.
@@ -11,7 +14,10 @@ const bridge = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/api/core', async () => {
   const { relayAwareInvoke } = await import('../support/relayBridge');
-  return { invoke: relayAwareInvoke(bridge.invoke, (target, event, payload) => bridge.emitTo(target, event, payload)) };
+  return {
+    invoke: relayAwareInvoke(bridge.invoke, (target, event, payload) => bridge.emitTo(target, event, payload)),
+    Channel: class { onmessage = (_: unknown) => {}; }
+  };
 });
 vi.mock('@tauri-apps/api/event', () => ({
   listen: async (name: string, handler: (event: { payload: any }) => unknown) => {
@@ -40,17 +46,19 @@ async function publish(name: string, payload: unknown) {
 function calls(command: string) { return bridge.invoke.mock.calls.filter(([name]) => name === command); }
 function actions() { return calls('run_task_window_action').map(([, args]) => args.request); }
 async function settle() { await tick(); await Promise.resolve(); await tick(); }
+let feed: FakeStateFeed;
 async function snapshot(windows: TaskbarWindow[]) {
-  await publish('taskbar:windows-snapshot', { sequence: ++bridge.sequence, windows });
+  feed.publish('taskbar-windows', { windows });
+  await tick();
 }
 async function mount(windows = initial()) {
-  bridge.invoke.mockImplementation(async (name: string) => {
-    if (name === 'list_open_task_windows') return windows;
-    if (name === 'list_pinned_taskbar_apps') return [];
-    if (name === 'load_shell_settings') return { ui: { lockBottomBarHeight: true, bottomBarHeightLogical: 32.4 } };
+  resetStateFeedsForTests();
+  // Settings are the Rust `settings` topic: the bar's first frame, no pull.
+  feed = createFakeStateFeed({ 'ui-state': EMPTY_UI_STATE, settings: { ui: { lockBottomBarHeight: true, bottomBarHeightLogical: 32.4 } }, 'taskbar-windows': { windows }, 'taskbar-launchers': [] });
+  bridge.invoke.mockImplementation(feed.wrap(async (name: string) => {
     if (name === 'allocate_task_preview_request_id') return ++bridge.sequence;
     return undefined;
-  });
+  }, 'bottom-bar'));
   render(BottomBar);
   render(ContextMenuOverlaySurface);
   await waitFor(() => expect(document.querySelector('.task-capsule')).not.toBeNull());
@@ -238,8 +246,9 @@ it.each(['direct-to-group', 'group-to-direct'])('switching menu kind invalidates
   const capsule = await mount();
   const direct = document.querySelector<HTMLButtonElement>('.task-group-direct .task-button')!;
   async function openDirect() {
+    const count = calls('show_context_menu_overlay').length;
     await fireEvent.contextMenu(direct);
-    await settle();
+    await waitFor(() => expect(calls('show_context_menu_overlay')).toHaveLength(count + 1), { timeout: 200 });
     return calls('show_context_menu_overlay').at(-1)![1].request;
   }
   const old = direction === 'direct-to-group' ? await openDirect() : await openGroup(capsule);

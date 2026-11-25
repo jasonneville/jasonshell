@@ -3,45 +3,42 @@
   import { onMount } from 'svelte';
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
-  import { IconButton, InlineStatus, panelEnter } from '../ui';
+  import { IconButton, InlineStatus, panelEnter, panelExit } from '../ui';
   import {
     hideTrayPanel,
     invokeTrayPanelIcon,
-    listTrayPanelIcons,
+    TRAY_PANEL_CLOSED_EVENT,
     TRAY_PANEL_OPEN_EVENT,
     type SystemTrayIconSnapshot
   } from '../lib/trayPanel';
+  import { normalizeTrayIcons } from '../lib/systemTray';
+  import { stateFeed } from '../lib/stateFeed.svelte';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
 
-  let icons = $state.raw<SystemTrayIconSnapshot[]>([]);
-  let loading = $state(false);
-  let loadError = $state('');
+  // The icon list is the Rust `tray-icons` feed: subscribed while the panel is open (its first snapshot
+  // is the list, no pull), refreshed by Rust after every icon invoke, and not read at all while hidden.
+  const trayFeed = stateFeed('tray-icons');
+  let releaseFeed: (() => void) | null = null;
+  const icons = $derived(normalizeTrayIcons(trayFeed.value ?? []));
+  const feedFailed = $derived(trayFeed.error !== null || trayFeed.status === 'error' || trayFeed.status === 'closed');
+  const loading = $derived(!feedFailed && trayFeed.value === undefined);
+  const loadError = $derived(feedFailed ? 'Notification area is unavailable' : '');
   let invokeError = $state('');
   let activeIconId = $state<string | null>(null);
   let keyboardRelayIconId = $state<string | null>(null);
   let isInvokingTrayIcon = false;
   let disposed = false;
   let openGeneration = 0;
-  let latestRead = 0;
 
-  async function loadTrayIcons(keepGrid = false) {
-    if (disposed) return;
-    const generation = openGeneration;
-    const read = ++latestRead;
-    const isCurrent = () => !disposed && generation === openGeneration && read === latestRead;
-    loading = !keepGrid;
-    loadError = '';
-    try {
-      const nextIcons = await listTrayPanelIcons();
-      if (!isCurrent()) return;
-      icons = nextIcons;
-    } catch (error) {
-      if (!isCurrent()) return;
-      loadError = 'Notification area is unavailable';
-      console.error('Failed to load tray icons', error);
-    } finally {
-      if (isCurrent()) loading = false;
-    }
+  /** An open always subscribes afresh (release, then follow), so a missed closed event cannot leave a stale list. */
+  function followTrayIcons() {
+    releaseFeed?.();
+    releaseFeed = trayFeed.start();
+  }
+
+  function stopFollowingTrayIcons() {
+    releaseFeed?.();
+    releaseFeed = null;
   }
 
   async function triggerTrayIcon(icon: SystemTrayIconSnapshot, button: 'left' | 'right', fromFocusedKeyboard = false) {
@@ -55,10 +52,9 @@
     const generation = openGeneration;
     invokeError = '';
     try {
+      // Rust refreshes the feed after every invoke; keyed rows stay mounted, DOM and native focus are
+      // never reclaimed.
       await invokeTrayPanelIcon(icon.id, button);
-      if (disposed || generation !== openGeneration) return;
-      // Keep keyed rows mounted during keyboard refresh; never reclaim DOM or native focus.
-      await loadTrayIcons(fromFocusedKeyboard);
     } catch (error) {
       if (disposed || generation !== openGeneration) return;
       invokeError = 'Tray icon action failed. Notification area remains open.';
@@ -83,6 +79,7 @@
     if (disposed || generation !== openGeneration) return;
     openGeneration += 1;
     keyboardRelayIconId = null;
+    stopFollowingTrayIcons();
   }
 
   function handleTrayPanelKeydown(event: KeyboardEvent) {
@@ -109,7 +106,10 @@
         openGeneration += 1;
         keyboardRelayIconId = null;
         invokeError = '';
-        void loadTrayIcons();
+        followTrayIcons();
+      }),
+      () => listenHere(TRAY_PANEL_CLOSED_EVENT, () => {
+        if (!disposed) stopFollowingTrayIcons();
       })
     ], (error) => {
       if (!disposed) console.error('Failed to register tray panel listener', error);
@@ -117,6 +117,7 @@
 
     return () => {
       disposed = true;
+      stopFollowingTrayIcons();
       unsubscribe();
     };
   });
@@ -124,7 +125,7 @@
 
 <svelte:window onkeydown={handleTrayPanelKeydown} />
 
-<div class="tray-panel" {@attach panelEnter()} id="tray-panel" role="dialog" tabindex="-1" aria-label="Notification area icons">
+<div class="tray-panel" {@attach panelEnter()} {@attach panelExit()} id="tray-panel" role="dialog" tabindex="-1" aria-label="Notification area icons">
   <header class="tray-header">
     <AnchoredPanelCloseButton label="Close notification area icons" onClick={() => void closeTrayPanel()} />
   </header>

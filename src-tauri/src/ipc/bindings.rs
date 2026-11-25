@@ -24,6 +24,14 @@ pub const EVENT_PAYLOADS: &[(&str, &str)] = &[
     (events::SNIP_PREPARE_BAR, "TokenView"),
     (events::SNIP_RELEASE_BAR, "TokenView"),
     (events::SEARCH_PANEL_UPDATE, "SearchPanelPayload"),
+    (events::SEARCH_PANEL_ACTION, "SearchActionRequest"),
+    (
+        events::SEARCH_PANEL_ACTION_RESULT,
+        "SearchActionResultPayload",
+    ),
+    (events::SEARCH_PREFILL_REQUESTED, "SearchPrefillRequest"),
+    (events::THEME_SELECT_REQUESTED, "ThemeSelectRequest"),
+    (events::STACK_BROWSER_OPEN_PATH, "StackOpenPathRequest"),
 ];
 
 /// The one registration builder: commands plus the shared error and event payload types.
@@ -35,6 +43,25 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<ContextView>()
         .typ::<TokenView>()
         .typ::<crate::search_panel::SearchPanelPayload>()
+        .typ::<crate::search::actions::SearchActionRequest>()
+        .typ::<crate::search::actions::SearchActionResultPayload>()
+        .typ::<crate::search::contracts::SearchScopeHint>()
+        .typ::<crate::updater_machine::UpdaterStatus>()
+        .typ::<crate::shell_executor::SearchPrefillRequest>()
+        .typ::<crate::shell_executor::ThemeSelectRequest>()
+        .typ::<crate::shell_executor::StackOpenPathRequest>()
+        .typ::<crate::voice_command::VoiceFeedback>()
+        // Payloads of the state-feed topics (`src/lib/stateFeedTopics.ts` types each topic from these).
+        .typ::<crate::state_feed::StateFrame>()
+        .typ::<crate::ui_state::UiStateSnapshot>()
+        .typ::<crate::task_windows::TaskbarWindowsSnapshot>()
+        .typ::<crate::launchers::PinnedTaskbarLauncher>()
+        .typ::<crate::audio::AudioState>()
+        .typ::<crate::system_tray::SystemTrayIconSnapshot>()
+        .typ::<crate::settings::ShellSettings>()
+        .typ::<crate::settings::QuickCommandRunHistoryEntry>()
+        .typ::<crate::speech::SpeechHistoryEntry>()
+        .typ::<crate::speech_runtime::ModelStatus>()
         .disable_serde_phases()
 }
 

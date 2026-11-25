@@ -11,8 +11,11 @@ Status: current index. Use it to choose what to read. Do not treat every file in
 
 ## Current references
 
-- `smoke-test-windows.md`: Windows smoke guidance. Use only when live smoke is approved.
+- `smoke-test-windows.md`: Windows smoke guidance, including the pending Tier 3 live acceptance checklist. Use only when live smoke is approved.
 - Settings graceful-exit contract: [`README.md#settings-only-graceful-exit`](../README.md#settings-only-graceful-exit) and [`master_spec.md#settings-only-graceful-exit`](../master_spec.md#settings-only-graceful-exit); acceptance remains consent-gated and pending in [`smoke-test-windows.md#settings-graceful-exit-acceptance-pending--not-run`](smoke-test-windows.md#settings-graceful-exit-acceptance-pending--not-run).
+- `release.md`: release process: `npm run release:build`, environment names, GitHub `release` environment requirements, unsigned default, installer/updater behavior, and live checks still pending.
+- `search-plugins.md`: search plugin manifest schema v1, caps, matching rules, and examples.
+- `performance/2026-11-24-tier3-windows.md`: lazy-window memory and first-open latency measurements (isolated harness; evidence, not a certification).
 - `adding-svg-icons.md`: icon addition workflow.
 - `terminal-panel-prewarm-idle-policy.md`: terminal prewarm/idle policy.
 - `architecture/phase-9-multi-monitor-architecture.md`: planning reference for multi-monitor work. Current runtime remains primary-monitor unless source/tests show otherwise.
@@ -44,7 +47,7 @@ These are not current behavior. Read only when the task names the feature or iss
 - `stack-browser-*plan*.md`
 - `stack-text-editor-p*.md`
 - `search-functionality-investigation.md`
-- `search-functionality-implementation-plan.md`
+- `search-functionality-implementation-plan.md` (older plan; shipped search behavior is in `master_spec.md` and `search-plugins.md`)
 - `taskbar-*-brainstorm.md`
 - `wmux-feature-inspiration-for-jasonshell.md`
 

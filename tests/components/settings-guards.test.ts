@@ -4,31 +4,26 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
-import { defaultShellSettings } from '../../src/lib/settings';
+import { createSettingsFeed } from '../support/settingsFeed';
+import type { FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'settings-panel', listen: (name: string, handler: unknown) => tauriMocks().listen(name, handler, { target: { kind: 'WebviewWindow', label: 'settings-panel' } }) }) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'settings-panel', listen: tauriMocks().listen }) }));
 
-let pendingLoad = false;
-let releaseLoad: () => void = () => {};
+let feed: FakeStateFeed;
 let powerResult: () => Promise<unknown>;
 
 beforeEach(() => {
   localStorage.clear();
-  pendingLoad = false;
+  feed = createSettingsFeed();
   powerResult = async () => null;
   tauriMocks().listen.mockResolvedValue(vi.fn());
-  tauriMocks().invoke.mockImplementation(async (command: string) => {
-    if (command === 'load_shell_settings') {
-      if (pendingLoad) await new Promise<void>((resolve) => { releaseLoad = resolve; });
-      return structuredClone(defaultShellSettings());
-    }
+  tauriMocks().invoke.mockImplementation(feed.wrap(async (command: string) => {
     if (command === 'trigger_system_power_action') return powerResult();
-    if (command === 'get_speech_model_status') return { state: 'missing', source: null, error: null };
     if (command === 'get_standard_hotkey_status') return { revision: 1, bindings: [] };
     return null;
-  });
+  }, 'settings-panel'));
 });
 
 const powerCalls = () => tauriMocks().invoke.mock.calls.filter(([command]) => command === 'trigger_system_power_action');
@@ -73,7 +68,8 @@ describe('Settings power actions', () => {
 
 describe('Settings before the authoritative load', () => {
   it('hotkey and Stack Browser terminal controls stay disabled and nothing is saved', async () => {
-    pendingLoad = true;
+    // Rust has not produced the first `settings` snapshot yet.
+    feed.hold('settings');
     const view = render(SettingsPanelSurface);
     const reset = await screen.findByRole<HTMLButtonElement>('button', { name: 'Reset shortcuts to defaults' });
     const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save shortcuts' });
@@ -82,8 +78,8 @@ describe('Settings before the authoritative load', () => {
     expect(save.disabled).toBe(true);
     expect(terminal.matches(':disabled')).toBe(true);
     expect(tauriMocks().invoke.mock.calls.some(([command]) => command === 'save_shell_settings' || command === 'save_standard_hotkeys')).toBe(false);
-    await waitFor(() => expect(releaseLoad).toBeTypeOf('function'));
-    releaseLoad();
+    await waitFor(() => expect(feed.subscribeCalls.some((call) => call.topic === 'settings')).toBe(true));
+    feed.release('settings');
     await waitFor(() => expect(terminal.matches(':disabled')).toBe(false));
     await waitFor(() => expect(reset.disabled).toBe(false));
   });

@@ -1,5 +1,5 @@
 import { EVENTS } from '../../ipc/events.js';
-import type { SearchQueryPayload, SearchRowIdentity } from '../../ipc/bindings.js';
+import type { SearchActionRequest, SearchQueryPayload, SearchRowIdentity } from '../../ipc/bindings.js';
 import { relayShellEvent, type ShellRelayEvent } from '../../ipc/relay.js';
 import { serialInvoke } from '../../lib/ipcLane';
 
@@ -23,6 +23,9 @@ export function createSearchPanelEmitter(
     select: (payload: SearchRowIdentity) => send({ event: EVENTS.searchPanelSelect, payload }),
     interaction: () => send({ event: EVENTS.searchPanelInteraction }),
     pinFolder: (path: string) => send({ event: EVENTS.searchPanelPinFolder, payload: path }),
+    /** The caller waits for an answer, so it also learns when the request never left. */
+    action: (payload: SearchActionRequest): Promise<void> =>
+      serialInvoke('search-panel-relay', () => relayShellEvent({ event: EVENTS.searchPanelAction, payload })),
     key: (key: string) => send({ event: EVENTS.searchPanelKey, payload: key }),
     query: (payload: SearchQueryPayload) => send({ event: EVENTS.searchPanelQuery, payload })
   };

@@ -88,6 +88,8 @@ pub mod events {
         SPEECH_TOGGLE = "speech:toggle",
         SEARCH_ENGINE_PROGRESS = "search-engine:progress",
         SEARCH_INDEX_REFRESHED = "search-index:refreshed",
+        SEARCH_PANEL_ACTION = "search-panel:action",
+        SEARCH_PANEL_ACTION_RESULT = "search-panel:action-result",
         SEARCH_PANEL_ACTIVATE = "search-panel:activate",
         SEARCH_PANEL_CLOSED = "search-panel:closed",
         SEARCH_PANEL_EXPAND_GROUP = "search-panel:expand-group",
@@ -104,28 +106,28 @@ pub mod events {
         STACK_FILE_OPERATION_PROGRESS = "stack-operation:progress",
         STACK_POPUP_CLOSED = "stack-popup:closed",
         STACK_TERMINAL_CLOSED = "stack-terminal:closed",
-        STACK_PINS_UPDATED = "stack-pins:updated",
         TASK_PREVIEW_HIDE = "task-preview:hide",
         TASK_PREVIEW_HOVER_ENTER = "task-preview:hover-enter",
         TASK_PREVIEW_UPDATE = "task-preview:update",
-        TASKBAR_REFRESH_LAUNCHERS = "taskbar:refresh-launchers",
-        TASKBAR_REFRESH_WINDOWS = "taskbar:refresh-windows",
-        TASKBAR_WINDOWS_SNAPSHOT = "taskbar:windows-snapshot",
         TOP_BAR_PIN_MENU_ACTION = "top-bar:pin-menu-action",
         QUICK_COMMAND_RUN_UPDATED = "quick-command:run-updated",
         QUICK_LAUNCH_PANEL_OPEN = "quick-launch-panel:open",
         QUICK_LAUNCH_PANEL_CLOSED = "quick-launch-panel:closed",
         TASK_GALLERY_OPEN = "task-gallery:open",
         TASK_GALLERY_CLOSED = "task-gallery:closed",
-        SPEECH_STATUS_CHANGED = "speech:status-changed",
         SPEECH_VOICE_LEVEL = "speech:voice-level",
         TRAY_PANEL_CLOSED = "tray-panel:closed",
         TRAY_PANEL_OPEN = "tray-panel:open",
         PROCESS_MANAGER_OPEN_REQUESTED = "process-manager:open-requested",
         SETTINGS_OPEN_REQUESTED = "settings:open-requested",
+        SEARCH_PREFILL_REQUESTED = "search:prefill-requested",
+        THEME_SELECT_REQUESTED = "theme:select-requested",
+        STACK_BROWSER_OPEN_PATH = "stack-browser:open-path",
         STANDARD_HOTKEYS_CAPTURE = "standard-hotkeys:capture",
-        UI_STATE_CHANGED = "ui-state:changed",
-        SETTINGS_CHANGED = "settings:changed",
+        SURFACE_CLOSING = "surface:closing",
+        SURFACE_CLOSING_CANCELLED = "surface:closing-cancelled",
+        SURFACE_SHOWN = "surface:shown",
+        BACKDROP_CHANGED = "backdrop:changed",
     }
 }
 
@@ -250,20 +252,19 @@ mod tests {
         assert!(unique.contains("hide_audio_panel"));
         assert!(unique.contains("show_calendar_panel"));
         assert!(unique.contains("hide_calendar_panel"));
-        assert!(unique.contains("get_audio_state"));
+        assert!(unique.contains("subscribe_state"));
+        assert!(unique.contains("ack_state"));
+        assert!(unique.contains("unsubscribe_state"));
         assert!(unique.contains("set_master_volume"));
         assert!(unique.contains("set_app_volume"));
         assert!(unique.contains("set_default_audio_input_device"));
         assert!(unique.contains("set_default_audio_output_device"));
-        assert!(unique.contains("list_system_tray_icons"));
         assert!(unique.contains("invoke_system_tray_icon"));
         assert!(unique.contains("run_quick_command"));
         assert!(unique.contains("stop_quick_command"));
-        assert!(unique.contains("list_quick_command_history"));
         assert!(unique.contains("save_quick_commands_settings"));
         assert!(unique.contains("pick_quick_command_artifact_location"));
         assert!(unique.contains("open_quick_command_artifact_location"));
-        assert!(unique.contains("get_speech_history"));
         assert!(unique.contains("copy_speech_history_transcript"));
     }
 
@@ -311,21 +312,16 @@ mod tests {
             "stack-operation:progress",
             "stack-popup:closed",
             "stack-terminal:closed",
-            "stack-pins:updated",
             "task-preview:hide",
             "task-preview:hover-enter",
             "task-preview:hide-request",
             "task-preview:update",
-            "taskbar:refresh-launchers",
-            "taskbar:refresh-windows",
-            "taskbar:windows-snapshot",
             "top-bar:pin-menu-action",
             "quick-command:run-updated",
             "quick-launch-panel:open",
             "quick-launch-panel:closed",
             "task-gallery:open",
             "task-gallery:closed",
-            "speech:status-changed",
             "speech:voice-level",
             "tray-panel:closed",
             "tray-panel:open",
@@ -354,6 +350,15 @@ mod tests {
             "task:output",
             "task:completed",
             "calendar-panel:open",
+            // Replaced by state-feed topics (src-tauri/src/state_feed).
+            "ui-state:changed",
+            "stack-pins:updated",
+            "taskbar:windows-snapshot",
+            "taskbar:refresh-windows",
+            "taskbar:refresh-launchers",
+            "settings:changed",
+            "speech:status-changed",
+            "updater:status-changed",
         ] {
             assert!(
                 !events::ALL.contains(&removed),

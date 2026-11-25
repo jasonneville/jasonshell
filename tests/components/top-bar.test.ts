@@ -1,7 +1,11 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
+import { createShellFeed } from '../support/settingsFeed';
 import { tauriMocks } from './setup';
+
+// Rust owns the settings the bar follows: the bar starts from the state feed (window `top-bar`).
+const settings = { ui: { searchMode: 'centeredHotkey', lockTopBarHeight: true }, search: {}, quickCommands: { entries: [], history: [] } };
 
 vi.mock('@tauri-apps/api/window', async () => {
   const { tauriMocks } = await import('./setup');
@@ -21,10 +25,7 @@ vi.mock('@tauri-apps/api/webviewWindow', async () => {
 it('outside pointer closes open Search with blank publish then native hide', async () => {
   const tauri = tauriMocks();
   tauri.listen.mockResolvedValue(vi.fn());
-  tauri.invoke.mockImplementation((command: string) => {
-    if (command === 'load_shell_settings') return Promise.resolve({ ui: { searchMode: 'centeredHotkey', lockTopBarHeight: true }, search: {}, quickCommands: { entries: [], history: [] } });
-    return Promise.resolve([]);
-  });
+  tauri.invoke.mockImplementation(createShellFeed({ settings }).wrap(() => Promise.resolve([]), 'top-bar'));
   const view = render(TopBar);
   const button = await view.findByRole('button', { name: 'Open search' });
   await fireEvent.click(button);
@@ -42,9 +43,7 @@ it('native Search closed event collapses expanded control without an extra hide 
     handlers.set(name, callback);
     return vi.fn();
   });
-  tauri.invoke.mockImplementation((command: string) => command === 'load_shell_settings'
-    ? Promise.resolve({ ui: { searchMode: 'centeredHotkey', lockTopBarHeight: true }, search: {}, quickCommands: { entries: [], history: [] } })
-    : Promise.resolve([]));
+  tauri.invoke.mockImplementation(createShellFeed({ settings }).wrap(() => Promise.resolve([]), 'top-bar'));
   const view = render(TopBar);
   const button = await view.findByRole('button', { name: 'Open search' });
   await fireEvent.click(button);

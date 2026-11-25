@@ -7,15 +7,20 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
     "allow-begin-standard-hotkey-capture",
+    "allow-cancel-update",
+    "allow-check-for-update",
+    "allow-download-update",
     "allow-end-standard-hotkey-capture",
-    "allow-get-speech-model-status",
+    "allow-get-backdrop-status",
     "allow-get-standard-hotkey-status",
     "allow-hide-settings-panel",
     "allow-import-speech-model",
     "allow-import-speech-model-folder",
-    "allow-load-shell-settings",
-    "allow-load-ui-state",
+    "allow-install-update",
+    "allow-list-hotkey-action-targets",
+    "allow-list-search-plugins",
     "allow-migrate-ui-state-if-absent",
     "allow-renew-standard-hotkey-capture",
     "allow-request-shell-exit",
@@ -23,6 +28,10 @@
     "allow-save-shell-settings",
     "allow-save-standard-hotkeys",
     "allow-save-ui-state",
-    "allow-trigger-system-power-action"
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-surface-ready",
+    "allow-trigger-system-power-action",
+    "allow-unsubscribe-state"
   ]
 }

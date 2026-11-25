@@ -55,12 +55,6 @@
       "mustNotBeImportedByHotPath": true
     },
     {
-      "path": "src/lib/searchRanking.ts",
-      "currentRole": "Duplicate TypeScript visible ranking",
-      "targetDisposition": "delete-or-grouping-only-helper",
-      "mustNotBeImportedByHotPath": true
-    },
-    {
       "path": "src/lib/systemSearch.ts",
       "currentRole": "Legacy frontend wrapper for search_system",
       "targetDisposition": "deprecated-compatibility-wrapper-no-registered-command",

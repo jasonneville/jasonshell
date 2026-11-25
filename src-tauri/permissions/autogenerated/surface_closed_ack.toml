@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-surface-closed-ack"
+description = "Enables the surface_closed_ack command without any pre-configured scope."
+commands.allow = ["surface_closed_ack"]
+
+[[permission]]
+identifier = "deny-surface-closed-ack"
+description = "Denies the surface_closed_ack command without any pre-configured scope."
+commands.deny = ["surface_closed_ack"]

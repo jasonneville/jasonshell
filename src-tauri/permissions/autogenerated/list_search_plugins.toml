@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-search-plugins"
+description = "Enables the list_search_plugins command without any pre-configured scope."
+commands.allow = ["list_search_plugins"]
+
+[[permission]]
+identifier = "deny-list-search-plugins"
+description = "Denies the list_search_plugins command without any pre-configured scope."
+commands.deny = ["list_search_plugins"]

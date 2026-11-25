@@ -5,8 +5,10 @@
   "local": true,
   "windows": ["quick-command-notification"],
   "permissions": [
+    "allow-ack-state",
     "allow-act-on-quick-command-notification",
     "allow-get-quick-command-notification",
-    "allow-load-ui-state"
+    "allow-subscribe-state",
+    "allow-unsubscribe-state"
   ]
 }

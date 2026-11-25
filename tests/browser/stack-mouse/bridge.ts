@@ -87,7 +87,7 @@ export async function invoke<T>(command: string, args: Record<string, unknown> =
     case 'stack_git_stash_files': result = { repositoryRoot: child, stashRef: 'stash@{0}', files: [{ path: 'draft.txt', relativePath: 'draft.txt', status: 'M', additions: 1, deletions: 1 }] }; break;
     case 'stack_git_diff': case 'stack_git_commit_file_diff': case 'stack_git_stash_file_diff':
       result = { repositoryRoot: child, content: '@@ -1 +1 @@\n-old\n+fixture-added' }; break;
-    case 'suggest_stack_paths': case 'list_stack_terminals': case 'list_pinned_stack_folders': result = []; break;
+    case 'suggest_stack_paths': case 'list_stack_terminals': result = []; break;
     default: throw new Error(`Fixture refuses unconfigured command: ${command}`);
   }
   return result as T;

@@ -28,23 +28,27 @@ export class RoutingController {
 
   // ----- open requests -----
 
-  async startOpenRequestDelivery(unlisteners: Array<() => void>, isDisposed: () => boolean): Promise<void> {
+  /**
+   * Registers the open listener. It is one registration of the surface's synchronous `subscribeAll`
+   * batch, so the lazy window's readiness handshake waits for it (Rust sends the open event right
+   * after `surface_ready`). Requests are handled only once `after` (the folder watch delivery)
+   * has started; the latest request is also pulled then, which covers an event sent before this
+   * listener existed. The returned disposer is the listener's.
+   */
+  async listenForOpenRequests(after: Promise<void>): Promise<() => void> {
+    const watchStarted = after.catch(() => undefined);
     try {
       const unlisten = await this.api.listen<StackPopupOpenPayload>(STACK_POPUP_OPEN_EVENT, (event) => {
         // A newer event always supersedes any pull still in flight.
         this.pulls.retire();
-        void this.handleOpenRequest(event.payload);
+        void watchStarted.then(() => this.handleOpenRequest(event.payload));
       });
-      if (isDisposed()) {
-        unlisten();
-        return;
-      }
-      unlisteners.push(unlisten);
-      await this.pullRequest('Failed to load latest stack popup request');
+      void watchStarted.then(() => this.pullRequest('Failed to load latest stack popup request'));
+      return unlisten;
     } catch (error) {
-      if (isDisposed()) return;
-      console.error('Failed to initialize stack popup open listener', error);
-      await this.pullRequest('Failed to load latest stack popup request');
+      if (!this.core.disposed) console.error('Failed to initialize stack popup open listener', error);
+      void watchStarted.then(() => this.pullRequest('Failed to load latest stack popup request'));
+      throw error;
     }
   }
 

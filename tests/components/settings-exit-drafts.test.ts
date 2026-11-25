@@ -2,6 +2,8 @@ import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Settings from '../../src/components/SettingsPanelSurface.svelte';
+import { createSettingsFeed } from '../support/settingsFeed';
+import type { FakeStateFeed } from '../support/mockStateFeed';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { tauriMocks } from './setup';
 
@@ -14,16 +16,17 @@ function deferred<T>() {
 let captureBarrier: ReturnType<typeof deferred<any>> | null;
 let saveBarrier: ReturnType<typeof deferred<any>> | null;
 let committed: ReturnType<typeof defaultShellSettings>;
+let feed: FakeStateFeed;
 const calls = (name: string) => tauriMocks().invoke.mock.calls.filter(([command]) => command===name);
 beforeEach(() => {
   localStorage.clear(); captureBarrier=null; saveBarrier=null;
   committed=defaultShellSettings();
+  feed=createSettingsFeed({ settings: structuredClone(committed) });
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null);
   tauriMocks().listen.mockResolvedValue(vi.fn());
-  tauriMocks().invoke.mockImplementation(async (command: string,args?: any) => {
-    if(command==='load_shell_settings') return structuredClone(committed);
+  tauriMocks().invoke.mockImplementation(feed.wrap(async (command: string,args?: any) => {
     if(command==='get_standard_hotkey_status') return {revision:1,bindings:[]};
-    if(command==='get_speech_model_status') return {state:'missing',source:null,error:null};
+    if(command==='list_search_plugins') return {plugins:[],loadErrors:[]};
     if(command==='begin_standard_hotkey_capture') return captureBarrier ? captureBarrier.promise : captureAck(args.request.revision);
     if(command==='renew_standard_hotkey_capture') return captureAck(args.request.revision);
     if(command==='end_standard_hotkey_capture') return;
@@ -32,7 +35,7 @@ beforeEach(() => {
       throw Error('save barrier must be set by test');
     }
     throw Error(`Unexpected Settings exit-draft native action: ${command}`);
-  });
+  }, 'settings-panel'));
 });
 function captureAck(revision: number) { return {leaseId:'exit-draft-lease',revision,sequence:0,expiresInMs:2000,registeredBindings:Object.values(committed.hotkeys)}; }
 async function mount() {
@@ -80,6 +83,7 @@ describe('Settings shortcut editing during local exit confirmation',()=>{
     await cancelExit(view); expect(calls('save_standard_hotkeys')).toHaveLength(1);
     const hotkeys=(calls('save_standard_hotkeys')[0][1] as any).request.hotkeys;
     committed={...committed,hotkeys};
+    feed.publish('settings',structuredClone(committed)); // Rust announces the committed write on the feed
     saveBarrier.resolve({committed:true,settings:structuredClone(committed),status:{revision:2,bindings:[]},statusError:null});
     await waitFor(()=>expect(region.getByRole('button',{name:'Save shortcuts'})).toHaveProperty('disabled',false));
     expect(region.getByRole('button',{name:'Capture Search shortcut'}).textContent).toContain('Alt+X');

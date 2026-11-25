@@ -36,10 +36,10 @@ fn runtime_source() -> String {
         .expect("speech_runtime.rs should be readable");
     let emit_body = function_body(&source, "emit");
     assert!(
-        emit_body.contains("crate::ipc::emit::to_labels(")
-            && emit_body.contains("contracts::events::SPEECH_STATUS_CHANGED,")
+        emit_body.contains("notify_status(app)")
+            && emit_body.contains("apply_indicator_visibility(")
             && emit_body.contains("SPEECH_INDICATOR_LABEL"),
-        "shared speech emit helper must publish the canonical status event to its two windows"
+        "shared speech emit helper must publish the status to the speech-status feed (both windows) and apply the indicator visibility"
     );
     source
 }
@@ -469,21 +469,28 @@ fn start_speech_capture_does_not_load_model_synchronously_before_mic_activation(
 }
 
 #[test]
-fn tdt_model_warmup_begins_nonblocking_during_tauri_setup() {
+fn tdt_model_is_not_loaded_during_tauri_setup_and_loads_lazily_without_blocking_start() {
     let main = main_source();
     let setup = main
         .find(".setup(|app|")
         .or_else(|| main.find(".setup(move |app|"))
         .map(|index| &main[index..])
         .unwrap_or_else(|| panic!("Tauri setup closure should exist"));
+    let source = runtime_source();
+    let start = function_body(&source, "start_speech_capture_blocking");
+    let loader = function_body(&source, "ensure_model_load");
 
     assert!(
-        setup.contains("speech")
-            && (setup.contains("spawn") || setup.contains("spawn_blocking"))
-            && (setup.contains("preload_parakeet_tdt")
-                || setup.contains("load_parakeet_tdt")
-                || setup.contains("warm")),
-        "Tauri setup must begin nonblocking process-lifetime Parakeet TDT warmup; start_speech_capture must not pay first-load latency"
+        !setup.contains("warm_model") && !setup.contains("load_parakeet_tdt"),
+        "Tauri setup must not load the Parakeet TDT model: it loads lazily on first use"
+    );
+    assert!(
+        start.contains("ensure_model_load(&app)") && !start.contains("load_model("),
+        "start_speech_capture must only trigger the lazy load, never run the loader inline"
+    );
+    assert!(
+        loader.contains("spawn_blocking"),
+        "the lazy model load must run on its own blocking task so the press is never blocked"
     );
 }
 
@@ -516,22 +523,14 @@ fn model_checkout_cannot_escape_when_controller_start_fails() {
     let source = runtime_source();
     let start = function_body(&source, "start_speech_capture_blocking");
 
-    let take_model = index_of(start, "take_model()");
+    // The model is leased by the worker, never checked out by start: a failed
+    // controller.start() must not have begun a load, and no checkout can escape.
+    let model_load = index_of(start, "ensure_model_load(");
     let controller_start = index_of(start, "controller.start");
 
-    if controller_start < take_model {
-        return;
-    }
-
-    let controller_start_statement = &start[controller_start
-        ..start[controller_start..]
-            .find(';')
-            .map(|index| controller_start + index + 1)
-            .unwrap_or(start.len())];
-
     assert!(
-        !controller_start_statement.contains('?') && controller_start_statement.contains("return_model"),
-        "model checkout must not escape after failed controller.start(); start_source position take_model={take_model} controller.start={controller_start}. Move controller.start before take_model, or handle controller.start failure after checkout with visible return_model before returning"
+        !start.contains("take_model()") && controller_start < model_load,
+        "the lazy model load must begin only after controller.start() succeeded; controller.start={controller_start} ensure_model_load={model_load}"
     );
 }
 
@@ -547,13 +546,13 @@ fn start_speech_capture_rejects_shutdown_before_model_checkout_and_capture_publi
                 "start_speech_capture must visibly reject when shutting_down is already true before model checkout/capture setup; missing state.shutting_down.load guard"
             )
         });
-    let take_model = index_of(start, "take_model()");
+    let model_load = index_of(start, "ensure_model_load(");
     let intake_install = index_of(start, "intake_slot.set");
     let capture_publish = index_of(start, "inner.capture = Some");
 
     assert!(
-        shutdown_guard < take_model,
-        "shutdown gate must run before process-warmed model checkout so post-shutdown start cannot steal a model; shutdown_guard={shutdown_guard} take_model={take_model}"
+        shutdown_guard < model_load,
+        "shutdown gate must run before the lazy model load begins so post-shutdown start cannot begin a load; shutdown_guard={shutdown_guard} ensure_model_load={model_load}"
     );
     assert!(
         shutdown_guard < intake_install && shutdown_guard < capture_publish,
@@ -667,48 +666,6 @@ fn deadline_crossing_callback_keeps_pre_cap_prefix_and_refuses_post_cap_suffix()
 }
 
 #[test]
-fn start_emit_failure_rolls_back_live_capture_and_wakes_worker_for_model_return() {
-    let source = runtime_source();
-    let start = function_body(&source, "start_speech_capture_blocking");
-
-    let emit = index_of(start, "emit(&app, &event)");
-    let schedule_limit = index_of(start, "schedule_recording_limit");
-    let after_emit = &start[emit..schedule_limit];
-
-    assert!(
-        !after_emit.contains("emit(&app, &event)?"),
-        "start_speech_capture must not use bare `emit(&app, &event)?` after capture install/worker spawn; emit failure must run rollback so capture/controller/worker do not stay live and model can return"
-    );
-    assert!(
-        after_emit.contains("if let Err(error) = emit(&app, &event)")
-            || after_emit.contains("match emit(&app, &event)")
-            || after_emit.contains("rollback")
-            || after_emit.contains("recover_failed_start"),
-        "start_speech_capture emit failure branch must be visible after worker spawn; handle error explicitly instead of propagating with `?`"
-    );
-    assert!(
-        after_emit.contains("capture.take") || after_emit.contains("inner.capture.take"),
-        "start emit failure rollback must remove live Capture from runtime state before returning error"
-    );
-    assert!(
-        after_emit.contains("first_close(InputCloseReason::Shutdown)")
-            || after_emit.contains("first_close(InputCloseReason::SafeFailure)")
-            || after_emit.contains("first_close(InputCloseReason::Cancel)"),
-        "start emit failure rollback must seal BoundedIntake so recv_until_closed wakes and worker can return model"
-    );
-    assert!(
-        after_emit.contains("drop(capture)") || after_emit.contains("drop(capture.intake)"),
-        "start emit failure rollback must drop/remove capture resources after sealing intake"
-    );
-    assert!(
-        after_emit.contains("recover_failed_stop")
-            || after_emit.contains("complete_error")
-            || after_emit.contains("state.invalidate"),
-        "start emit failure rollback must invalidate/complete controller before returning error"
-    );
-}
-
-#[test]
 fn start_recording_emit_is_inside_commit_guard_after_shutdown_recheck_and_capture_publish() {
     let source = runtime_source();
     let start = function_body(&source, "start_speech_capture_blocking");
@@ -750,14 +707,12 @@ fn worker_returns_model_to_available_pool_before_terminal_event_emit() {
     let terminal_emit = terminal_status_emit(worker).unwrap_or_else(|| {
         panic!("run_streaming_worker must emit terminal speech event through SPEECH_STATUS_CHANGED")
     });
-    let explicit_return_before_emit = worker[..terminal_emit].contains("return_model")
-        || worker[..terminal_emit].contains("put_model")
-        || worker[..terminal_emit].contains("available_model")
+    let explicit_return_before_emit = worker[..terminal_emit].contains("model.release()")
         || worker[..terminal_emit].contains("drop(model)");
 
     assert!(
         explicit_return_before_emit,
-        "run_streaming_worker must return/drop WorkerModel before terminal event emit so immediate restart observes model Ready instead of InUse; terminal_emit={terminal_emit}"
+        "run_streaming_worker must release the model lease before terminal event emit so immediate restart observes model Ready instead of InUse; terminal_emit={terminal_emit}"
     );
 }
 
@@ -770,36 +725,6 @@ fn worker_completion_terminal_emit_rechecks_shutdown_generation_under_lifecycle_
     assert_deferred_terminal_emit_has_lifecycle_gate(
         terminal_emit_scope,
         "worker completion deferred terminal emit",
-    );
-}
-
-#[test]
-fn stop_emit_failure_closes_extracted_capture_intake_before_recovery_return() {
-    let source = runtime_source();
-    let stop = function_body(&source, "stop_speech_capture_blocking");
-
-    let capture_take = index_of(stop, "inner.capture.take");
-    let emit_failure = index_of(stop, "if let Err(error) = emit(&app, &event)");
-    let recover = index_of(stop, "recover_failed_stop(&app, &state, request.nonce)");
-    let return_error = index_of(stop, "return Err(error)");
-    let success_destructure = index_of(stop, "let Capture");
-    let failure_branch = &stop[emit_failure..success_destructure];
-    let first_close = failure_branch
-        .find("capture.intake.first_close(InputCloseReason::SafeFailure)")
-        .map(|index| emit_failure + index)
-        .unwrap_or_else(|| {
-            panic!(
-                "stop emitter leak: stop_speech_capture must first-close the already extracted Capture intake with InputCloseReason::SafeFailure before recover_failed_stop/return; dropping CPAL stream alone can leave worker-owned sender and recv_until_closed alive, preventing warmed model return"
-            )
-        });
-
-    assert!(
-        capture_take < emit_failure,
-        "stop emitter leak test requires emit-error branch after Capture extraction; capture.take={capture_take} emit_failure={emit_failure}"
-    );
-    assert!(
-        emit_failure < first_close && first_close < recover && recover < return_error,
-        "stop emitter leak: order must be emit failure -> capture.intake.first_close(InputCloseReason::SafeFailure) -> recover_failed_stop -> return Err; order emit_failure={emit_failure} first_close={first_close} recover={recover} return_error={return_error}"
     );
 }
 
@@ -827,7 +752,7 @@ fn shutdown_after_commit_closes_capture_intake_before_dropping_capture() {
 #[test]
 fn terminal_reset_emit_rechecks_shutdown_generation_under_lifecycle_gate() {
     let source = runtime_source();
-    let terminal_reset = function_body(&source, "schedule_terminal_reset");
+    let terminal_reset = function_body(&source, "schedule_terminal_reset_after");
     let terminal_emit_scope = block_starting_at(
         terminal_reset,
         "if let Some(event) = reset_terminal_if_current",

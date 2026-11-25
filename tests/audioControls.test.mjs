@@ -22,7 +22,6 @@ test('audio wrapper exposes stable command constants and clamps slider values', 
   assert.deepEqual(AUDIO_COMMANDS, {
     showPanel: 'show_audio_panel',
     hidePanel: 'hide_audio_panel',
-    getState: 'get_audio_state',
     setMasterVolume: 'set_master_volume',
     setAppVolume: 'set_app_volume',
     setDefaultInputDevice: 'set_default_audio_input_device',
@@ -45,24 +44,15 @@ test('top bar adds sound control left of time with immediate audio command calls
   assert.doesNotMatch(topBarCss, /linear-gradient|radial-gradient|conic-gradient/);
 });
 
-test('audio panel ignores stale failed commands and reverts current failures', () => {
-  assert.match(audioPanelSource, /getAudioState\(\)\.then\(\(nextAudioState\) => \{/);
-  assert.match(audioPanelSource, /applyAudioState\(nextAudioState, \{ clearError: false \}\)/);
-  assert.doesNotMatch(
-    audioPanelSource,
-    /\.catch\(\(error\) => \{\s*console\.error\('Failed to update audio state'/
-  );
-});
-
 test('audio panel is a dedicated top-bar anchored webview so controls are not clipped by the compact top bar', () => {
   assert.match(shellWindowsSource, /pub const AUDIO_PANEL_LABEL: &str = "audio-panel"/);
   assert.match(shellWindowsSource, /AUDIO_PANEL_HEIGHT_LOGICAL: f64 = 430\.0/);
-  assert.match(shellWindowsSource, /build_audio_panel_window\(app\)/);
+  assert.match(shellWindowsSource, /label: AUDIO_PANEL_LABEL,/); // lazy: built from LAZY_SPECS on first open
   assert.match(mainRustSource, /mod audio_panel;/);
   assert.match(mainRustSource, /audio_panel::show_audio_panel/);
   assert.match(mainRustSource, /audio_panel::hide_audio_panel/);
   assert.match(mainRustSource, /shell_windows::AUDIO_PANEL_LABEL[\s\S]*WindowEvent::Focused\(false\)/);
-  assert.match(audioPanelRustSource, /pub fn show_audio_panel/);
+  assert.match(audioPanelRustSource, /pub async fn show_audio_panel/);
   assert.match(audioPanelRustSource, /TOP_BAR_LABEL/);
   assert.match(audioPanelRustSource, /emit_to\(TOP_BAR_LABEL, AUDIO_PANEL_CLOSED_EVENT/);
 });

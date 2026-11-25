@@ -5,6 +5,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import CommandPanelSurface from '../../src/components/CommandPanelSurface.svelte';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createFakeStateFeed, type FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
 
 type Entry = { id: string; label: string; mode: string; targetPath: string; args: string[]; commands: string[]; cwd: string | null; artifactLocation: string | null };
@@ -16,6 +18,10 @@ let runs: any[];
 let calls: { command: string; args: any }[];
 let listeners: Map<string, (event: { payload: unknown }) => void>;
 let overrides: Record<string, (args: any) => unknown>;
+// Rust's run list is the `quick-command-history` feed (window `command-panel`); `runs` is what it holds.
+let feed: FakeStateFeed;
+let failNextSave: Error | null;
+const historyReads = () => feed.subscribeCalls.filter((call) => call.topic === 'quick-command-history').length;
 
 const of = (command: string) => calls.filter((call) => call.command === command).map((call) => call.args);
 const saves = () => calls.filter((call) => /quick_commands_settings/.test(call.command) && call.command.startsWith('save')).map((call) => call.args);
@@ -37,21 +43,25 @@ beforeEach(() => {
   runs = [];
   calls = [];
   overrides = {};
+  failNextSave = null;
   listeners = new Map();
+  resetStateFeedsForTests();
+  feed = createFakeStateFeed({ 'quick-command-history': [] });
+  feed.project('quick-command-history', () => structuredClone(runs));
   const tauri = tauriMocks();
   tauri.listen.mockImplementation(async (name: string, callback: any) => { listeners.set(name, callback); return () => listeners.delete(name); });
-  tauri.invoke.mockImplementation(async (command: string, args: any) => {
+  tauri.invoke.mockImplementation(feed.wrap(async (command: string, args: any) => {
     calls.push({ command, args });
+    if (failNextSave && command.startsWith('save') && /quick_commands_settings/.test(command)) { const error = failNextSave; failNextSave = null; throw error; }
     if (overrides[command]) return overrides[command](args);
     if (command === 'load_shell_settings') return { quickCommands: { entries, history: [], orderVersion, listWidth: 180 } };
     if (command.startsWith('save') && /quick_commands_settings/.test(command)) {
       const payload = args.request ?? args.settings ?? args.quickCommands ?? args;
       return payload.quickCommands ?? payload;
     }
-    if (command === 'list_quick_command_history') return runs;
     if (command === 'run_quick_command') return { runId: 'new-run', processId: 77 };
     return null;
-  });
+  }, 'command-panel'));
 });
 
 async function open() {
@@ -92,7 +102,7 @@ describe('order', () => {
 
   it('a failed reorder save restores the previous order and reports it', async () => {
     await open();
-    tauriMocks().invoke.mockImplementationOnce(async (command: string, args: any) => { calls.push({ command, args }); throw new Error('disk full'); });
+    failNextSave = new Error('disk full');
     await fireEvent.keyDown(screen.getByRole('button', { name: 'Edit Gamma' }), { key: 'Home', altKey: true });
     await waitFor(() => expect(labels()).toEqual(['Alpha', 'Beta', 'Gamma']));
     expect(await screen.findByText(/disk full/)).toBeTruthy();
@@ -244,7 +254,7 @@ describe('editing', () => {
     const label = screen.getByRole<HTMLInputElement>('textbox', { name: 'Label' });
     await user.clear(label);
     await user.type(label, 'Renamed');
-    tauriMocks().invoke.mockImplementationOnce(async (command: string, args: any) => { calls.push({ command, args }); throw new Error('read-only'); });
+    failNextSave = new Error('read-only');
     await user.click(screen.getByRole('button', { name: 'Save command' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('read-only'));
     expect(label.value).toBe('Renamed');
@@ -258,11 +268,11 @@ describe('editing', () => {
     await user.click(screen.getByRole('button', { name: 'Edit Alpha' }));
     await user.click(screen.getByRole('tab', { name: 'Previous runs' }));
     expect(await screen.findByText('No runs yet.')).toBeTruthy();
-    const before = of('list_quick_command_history').length;
+    const before = historyReads();
     await user.click(screen.getByRole('button', { name: 'Edit Beta' }));
     expect(screen.getByRole('tab', { name: 'Previous runs', selected: true })).toBeTruthy();
     expect(await screen.findByText('beta output')).toBeTruthy();
-    expect(of('list_quick_command_history').length).toBe(before + 1);
+    expect(historyReads()).toBe(before + 1);
   });
 
   it('context actions: history opens Previous runs, Edit returns to Configuration, Duplicate prefills an unsaved copy', async () => {

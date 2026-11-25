@@ -198,6 +198,57 @@ Rollout note: builds before this one have no instance mutex, no marker owner and
 - [ ] Settings > Exit JasonShell: the process ends within 3 s, the taskbar returns, the marker is gone, and the watchdog exits without acting.
 - [ ] Kill the shell, immediately start JasonShell again: the new shell hides the taskbar and the old watchdog does not show it (marker owner differs).
 
+## Tier 3 Live Acceptance Checklist (Pending / Not Run)
+
+Status: automated evidence only (unit, mock-runtime, hidden-window and isolated-harness tests; `docs/performance/2026-11-24-tier3-windows.md` for memory and first-open timing). Nothing below has been run live. These steps change or depend on Windows shell state (AppBars, foreground windows, the installed app), so get explicit human consent first, use a production-like build, and record logs and the Windows build number. Keep a way to restore Explorer ready, and run the installer checks on a disposable user profile or VM when possible.
+
+### Lazy windows
+
+- [ ] Fresh start: `Get-Process msedgewebview2` count and total private memory stay near the startup set (six windows) until a panel is opened; record both.
+- [ ] Open each of the 12 lazy panels once from its real trigger (task preview, Stack Browser, Process Manager, Quick Launch, task gallery, Settings, tray, terminal, command panel, audio, speech history, calendar). For each: first open shows the panel (first open is expected to take roughly 160-250 ms), keyboard focus lands in it, it comes to the foreground, and no white flash appears before content. Repeat the open and confirm it is instant and shows the same content.
+- [ ] Open a panel from a hotkey and from the CLI before it ever existed: the first open payload is not lost (Process Manager PID request, Quick Commands run, Settings tab).
+- [ ] Idle teardown: leave audio, calendar, tray, speech history, Quick Launch, gallery and preview hidden for 10 minutes; their `msedgewebview2` processes go away and the next open re-creates them correctly. Terminal, Stack, Settings, command panel and Process Manager windows are not destroyed.
+- [ ] Terminal: open the panel for the first time, wait 5 s hidden, reopen: the backend session attaches without duplicating; closing the app during first creation does not hang.
+- [ ] Exit while a lazy window is being created: the process still ends within 3 s and no window appears after exit starts.
+
+### Speech
+
+- [ ] Cold press: after a fresh start, press the speech hotkey: recording starts at once (indicator visible) while the model loads; speak, release: text is transcribed and pasted. Record the delay compared with a warm press.
+- [ ] Idle unload: after 5 minutes without speech, memory drops (the model is unloaded) and Settings shows the model as installed/loads on first use, not as an error; a press after that still works.
+- [ ] Remove or rename one model file, press the hotkey: a safe failure is shown, nothing hangs; restore the file and the next press loads it.
+
+### Search
+
+- [ ] `Ctrl+K` on an app, folder, file, window, Quick Command, calculator, bookmark, setting and clipboard row: the action list opens, arrows/type-to-filter/Enter work from the keyboard, Esc closes only the list, focus returns to the query box, and the selection stays on the same row while results stream in.
+- [ ] Close-window and clipboard-delete actions require the second confirmation, and the confirmation expires after 10 s. Closing a window sends one close request only (an app with unsaved work shows its own prompt).
+- [ ] Clipboard history: with the setting off, copy text and confirm `clip ` shows nothing. Turn it on, copy several texts (including over 16 KiB, empty and duplicate text): newest first, deduped, over-size skipped. Copy a password from a password manager: it is not captured. Copy using JasonShell's own copy actions (calculator result): not captured. Lock the session (Win+L), unlock: history is empty. Turn the setting off: history is empty. Exit and restart: empty. Confirm nothing about the text appears in `%LOCALAPPDATA%\JasonShell\logs`.
+- [ ] Paste to previous window pastes into the window that was in front before Search opened.
+- [ ] Snap on real windows: `snap left`, `snap right`, quarters, thirds, `maximize`, `center`, `restore` on Notepad, a browser and Explorer; tiles meet without gaps or overlap, the bars stay clear, and a window on a second monitor (if present) snaps within its own monitor. An elevated window, a hung window and JasonShell's own window are refused with a message.
+- [ ] Plugins: place the example manifest from `docs/search-plugins.md` in `%LOCALAPPDATA%\JasonShell\search-plugins\`; it is listed in Settings > Search but silent until enabled; after enabling, each entry type works (URL, template, folder, file, Quick Command). A broken manifest is listed as an error with the file name only.
+- [ ] Usage ranking and the centered panel size survive a restart.
+
+### Hotkeys, CLI and voice
+
+- [ ] Custom shortcuts: add several in Settings > Keyboard shortcuts, Save, and press each in another app; a conflicting chord is rejected with a reason; a chord owned by another app is reported on that row only and the others work; Cancel restores the saved bindings. Without the automation switch on, a custom shortcut that runs a Quick Command or changes volume still works.
+- [ ] CLI mutations: with **Allow automation to make changes** off, each changing verb (`quick-command run`, `audio volume`, `audio mute`, `theme set`, `window left`, `speech toggle`, `stack open`, `voice`) is rejected with exit 2. Turn it on: each works from PowerShell, `--json` prints one line, a sixth change inside 10 s is rate limited, and the log has verb and outcome without arguments. `workspace activate main` is still rejected.
+- [ ] Voice: with the Voice command shortcut set, press, say "open settings", press again: Settings opens. Say an unknown phrase: nothing happens and the indicator says so. "run <a Quick Command label>" and "set volume to 30" are refused until **Allow voice commands to make changes** is on, then work. Confirm no transcript text in speech history, the clipboard or logs.
+
+### Installer, upgrade, uninstall and updates
+
+- [ ] Fresh install of the unsigned installer on a profile with no JasonShell: no administrator prompt, installs under `%LOCALAPPDATA%\JasonShell`, does not start the shell on its own, adds no startup entry (check `Run` keys and Startup folder), launches only from the finish-page box.
+- [ ] Upgrade with a running shell (interactive): Setup asks first; **No** leaves the shell running and Setup stops with nothing changed; **Yes** makes the shell exit like Settings > Exit (taskbar and work area restored first), then Setup continues. Nothing is force-killed (watch Task Manager).
+- [ ] `Setup.exe /S` and `/P` with a running shell: refuse with the explanatory message, shell untouched. With no shell running, silent install succeeds.
+- [ ] Uninstall with a running shell: same ask-then-graceful-exit behavior; afterwards settings, state and the speech model folder still exist.
+- [ ] Update flow (only with a build configured with a public key and https endpoint; otherwise confirm Settings says updates are not configured and check/download do nothing): check, download, confirm the exact version, shell exits gracefully, the installer runs passively and the new version starts; cancel before confirmation drops the staged file; a lower version is refused.
+- [ ] Record the signing state shown by Windows (SmartScreen, file properties) and that `release-manifest.json` says `signed: false` for an unsigned build.
+
+### Closing motion and panel backdrop
+
+- [ ] Closing motion: Escape, the close button, toggling off with the hotkey and focus loss play a short exit on search, audio, calendar, tray, Quick Launch, speech history, command panel, Settings and Process Manager; reopening during the exit cancels it without flicker; menus, gallery, preview, the speech indicator and the bars still hide at once. With Windows animations off, panels hide without motion. Activating a search result hides Search at once and the started program gets the foreground. A dismissed panel does not act while its exit plays (for example Process Manager actions).
+- [ ] Slow press: with Settings, Process Manager, Quick Commands and an audio/tray flyout each open, press and hold their launcher button for about a second, then release: the panel closes once and does not reopen; a quick press toggles it once.
+- [ ] Snip capture while a participating panel is open hides it at once and the capture is clean.
+- [ ] Backdrop: Windows 11 22H2+ shows the acrylic/mica effect on the panels with readable text in light and dark themes and a high-contrast theme falls back to opaque; transparency effects off, battery saver and a remote session also fall back. On Windows 10, `auto` stays opaque and `on` (experimental) either shows the blur or falls back to opaque without a resize lag or a white flash. Text stays readable on translucent built-in themes over bright and dark wallpapers. Switching the preference live: turning off is immediate; turning on shows a new flyout on its next open, and Settings reports that it applies after restart.
+
 ## Notes
 
 - Stack Browser Phase 1 manual Windows smoke status: pending/not run in this docs pass.

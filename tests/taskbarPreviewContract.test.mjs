@@ -39,11 +39,11 @@ test('regular task previews allocate freshness ids from shared native state', ()
 });
 
 test('task preview native window has no rectangular shadow behind rounded surface', () => {
-  const previewBuilder = extractRustFunction(shellWindowsSource, 'build_preview_window');
-  assert.match(previewBuilder, /WebviewWindowBuilder::new\(\s*app,\s*TASK_PREVIEW_LABEL,/);
-  assert.match(previewBuilder, /\.transparent\(true\)/);
-  assert.match(previewBuilder, /\.decorations\(false\)/);
-  assert.match(previewBuilder, /\.shadow\(false\)/);
+  // The preview is lazy: its settings are its `LazySpec` entry plus the shared lazy builder.
+  const previewSpec = shellWindowsSource.match(/LazySpec \{\s*label: TASK_PREVIEW_LABEL,[^]*?\n    \},/)?.[0] ?? '';
+  assert.match(previewSpec, /shadow: false,\s*transparent: true,/);
+  const previewBuilder = extractRustFunction(shellWindowsSource, 'build_lazy_window');
+  assert.match(previewBuilder, /WebviewWindowBuilder::new\(app, spec\.label,[^]*\.decorations\(false\)[^]*\.shadow\(spec\.shadow\)[^]*\.transparent\(spec\.transparent\)/);
   assert.match(resolveDesignTokens(taskPreviewCssSource), /\.preview-surface\s*\{[^}]*border-radius:\s*8px;[^}]*overflow:\s*hidden;/);
 });
 
@@ -159,8 +159,9 @@ test('task preview hide path releases the runtime mutex before touching the wind
     /let mut state = state[\s\S]*?begin_task_preview_hide\(&mut state, request_id\)[\s\S]*?\}\s*;\s*if !should_hide[\s\S]*?let preview_window = app_handle/,
     'hide_task_window_preview should close the runtime state lock scope before reading/using the preview window'
   );
-  assert.match(hideFunction, /if !ensure_preview_request_is_current\(&state, request_id\)\? \{[\s\S]*?return Ok\(\(\)\);[\s\S]*?\}\s*crate::ipc::emit::to_label\(\s*&preview_window/);
-  assert.match(hideFunction, /if !ensure_preview_request_is_current\(&state, request_id\)\? \{[\s\S]*?return Ok\(\(\)\);[\s\S]*?\}\s*(?:let hidden = )?\(?preview_window\s*\.\s*hide\(/);
+  // The preview is lazy: an absent window has nothing to clear, so the emit is conditional on it existing.
+  assert.match(hideFunction, /if !ensure_preview_request_is_current\(&state, request_id\)\? \{[\s\S]*?return Ok\(\(\)\);[\s\S]*?\}\s*if let Some\(preview_window\) = &preview_window \{\s*crate::ipc::emit::to_label\(\s*preview_window/);
+  assert.match(hideFunction, /if !ensure_preview_request_is_current\(&state, request_id\)\? \{[\s\S]*?return Ok\(\(\)\);[\s\S]*?\}\s*\}\s*(?:\/\/[^\n]*\s*)*let hidden = crate::lazy_windows::hide_window\(&app_handle, TASK_PREVIEW_LABEL\)/);
   assert.match(taskPreviewRustSource, /fn begin_task_preview_hide\([\s\S]*?clear_active_live_thumbnail\(state\);/);
 });
 

@@ -7,12 +7,16 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
     "allow-activate-task-gallery-window",
     "allow-close-task-gallery-window",
     "allow-hide-task-gallery",
     "allow-hide-task-gallery-on-focus-loss",
-    "allow-load-ui-state",
     "allow-relay-shell-event",
-    "allow-sync-task-gallery-thumbnails"
+    "allow-request-taskbar-windows-refresh",
+    "allow-subscribe-state",
+    "allow-surface-ready",
+    "allow-sync-task-gallery-thumbnails",
+    "allow-unsubscribe-state"
   ]
 }

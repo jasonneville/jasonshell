@@ -7,9 +7,13 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
+    "allow-get-backdrop-status",
     "allow-hide-tray-panel",
     "allow-invoke-system-tray-icon",
-    "allow-list-system-tray-icons",
-    "allow-load-ui-state"
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-surface-ready",
+    "allow-unsubscribe-state"
   ]
 }

@@ -61,6 +61,16 @@ pub(crate) fn focus_loss_held(
         && source.token.is_none()
         && destination.token.as_ref() == Some(token)
 }
+/// Runs right before the screen freezes for a capture (`snip:prepare_bar`). The shell registers the
+/// settling of panels that are mid-closing; this module is also built standalone, where nothing is set.
+static PREPARE_HOOK: std::sync::OnceLock<fn(&AppHandle)> = std::sync::OnceLock::new();
+
+/// Registers the hook run before a capture freezes the screen. Once; later calls are ignored.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn set_prepare_hook(hook: fn(&AppHandle)) {
+    let _ = PREPARE_HOOK.set(hook);
+}
+
 /// Narrow native boundaries shared by production and cfg(test) runtime fixtures.
 /// Implementations must fail closed; runtime owns all token/ack/reservation state.
 pub(crate) trait RuntimeEdges: Send + Sync {
@@ -127,6 +137,11 @@ impl RuntimeEdges for NativeEdges {
     }
     fn emit(&self, event: &str, token: &Token) -> Result<(), SnipError> {
         let window = self.window()?;
+        if event == "snip:prepare_bar" {
+            if let Some(settle) = PREPARE_HOOK.get() {
+                settle(window.app_handle());
+            }
+        }
         window
             .emit_to(
                 EventTarget::WebviewWindow {

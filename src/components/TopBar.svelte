@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { subscribeAll } from '../ipc/subscriptions';
   import { reportShellSurfaceRuntimeMetrics } from '../lib/runtimeMetrics';
-  import { addShellSettingsChangeListener, type ShellSettings } from '../lib/settings';
+  import { followShellSettings, type ShellSettings } from '../lib/settings';
   import { ShellBarResizeController } from '../lib/shellBarResizeController.svelte';
   import { ControlOrderController } from '../features/top-bar/topBarControlOrder.svelte';
   import { topBarListeners, type SpeechHotkeyActivation } from '../features/top-bar/topBarEvents';
@@ -40,6 +40,7 @@
       }
     },
     revealQuickCommand: (commandId) => panels.revealQuickCommand(commandId),
+    openStackPath: (path) => panels.openStackPath(path, document.querySelector('.stack-browser-button')),
     openSettings: () => panels.openSettings(document.querySelector('.shell-home-button'))
   });
   const pins: PinsController = new PinsController({
@@ -73,10 +74,9 @@
         console.error('Top bar runtime metrics failed', error);
       });
     }, 250);
-    void search.loadCatalog();
-    void search.loadMode(applyBarSettings);
-    void pins.load();
-    const stopSettings = addShellSettingsChangeListener((settings) => {
+    const stopWindows = search.followWindows();
+    // The first frame of the `settings` feed is the current settings; every committed write follows it.
+    const stopSettings = followShellSettings((settings) => {
       void applyBarSettings(settings).catch((error) => {
         console.error('Failed to apply top bar settings update', error);
       });
@@ -86,6 +86,7 @@
       panels.disposed = true;
       snip.dispose();
       window.clearTimeout(runtimeMetricsTimer);
+      stopWindows();
       search.dispose();
       pins.dispose();
       controlOrder.dispose();

@@ -34,6 +34,16 @@ pub(crate) struct SearchQueryContext {
     pub workspace_roots: Option<Vec<String>>,
     #[serde(default)]
     pub open_windows: Vec<SearchOpenWindowContext>,
+    /// A narrowed search scope picked in the panel; `None` searches everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SearchScopeHint>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SearchScopeHint {
+    /// Search the clipboard history without the `clip ` prefix.
+    Clipboard,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
@@ -110,7 +120,7 @@ pub(crate) enum SearchProgressPhase {
     Error,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, specta::Type)]
+#[derive(Clone, PartialEq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchResult {
     pub id: String,
@@ -139,6 +149,32 @@ pub(crate) struct SearchResult {
     pub subtitle_highlight_data: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
+}
+
+impl std::fmt::Debug for SearchResult {
+    /// A clipboard row's title is a preview of what was copied: it never reaches a log line or an assertion
+    /// message. Icons are large data URLs and are left out of every row.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut shown = f.debug_struct("SearchResult");
+        shown
+            .field("id", &self.id)
+            .field("provider_id", &self.provider_id)
+            .field("kind", &self.kind);
+        if self.kind == SearchResultKind::Clipboard
+            || self.provider_id == SearchProviderId::Clipboard
+        {
+            return shown.field("text", &"<redacted>").finish_non_exhaustive();
+        }
+        shown
+            .field("title", &self.title)
+            .field("subtitle", &self.subtitle)
+            .field("path", &self.path)
+            .field("action", &self.action)
+            .field("score", &self.score)
+            .field("match_reason", &self.match_reason)
+            .field("record_key", &self.record_key)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -181,6 +217,14 @@ pub(crate) enum SearchResultAction {
     OpenBookmark {
         url: String,
     },
+    /// A clipboard-history row. The renderer only ever holds the opaque id; Rust resolves the text.
+    ClipboardEntry {
+        entry_id: String,
+    },
+    /// A snap action for the previous foreground window.
+    WindowSnap {
+        action: crate::window_snap::SnapAction,
+    },
 }
 
 impl SearchResultAction {
@@ -213,6 +257,14 @@ impl SearchResultAction {
             Self::OpenWebUrl { url } | Self::OpenBookmark { url } => {
                 crate::search::providers::web::validate_search_open_url(url).is_ok()
             }
+            Self::ClipboardEntry { entry_id } => {
+                !entry_id.is_empty()
+                    && entry_id.len() <= 64
+                    && entry_id
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+            }
+            Self::WindowSnap { .. } => true,
         }
     }
 }
@@ -237,6 +289,8 @@ pub(crate) enum SearchResultKind {
     Calculator,
     Web,
     Bookmark,
+    Clipboard,
+    WindowAction,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
@@ -252,6 +306,9 @@ pub(crate) enum SearchProviderId {
     Bookmarks,
     LocalFolders,
     Diagnostics,
+    Clipboard,
+    WindowActions,
+    Plugins,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, specta::Type)]

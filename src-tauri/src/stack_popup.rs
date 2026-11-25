@@ -269,36 +269,24 @@ pub(crate) fn suppress_stack_popup_focus_loss(app_handle: &AppHandle) -> bool {
     popup_window::suppress_stack_popup_focus_loss(app_handle)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn list_pinned_stack_folders(
-    window: tauri::WebviewWindow,
-    app_handle: AppHandle,
-) -> Result<Vec<PinnedStackFolder>, IpcError> {
-    crate::ipc::policy::authorize(&window, "list_pinned_stack_folders")?;
-    (PINS_LANE
-        .run(PINS_LANE_KEY, "list_pinned_stack_folders", move || {
-            list_pinned_stack_folders_blocking(app_handle)
-        })
-        .await)
-        .map_err(IpcError::from)
-}
-
-fn list_pinned_stack_folders_blocking(
-    app_handle: AppHandle,
+/// The `stack-pins` feed source: the pin list as the top-bar rail renders it. Read inside the pins lane,
+/// so it follows every earlier pin, unpin and reorder in invocation order. Called from a dispatcher
+/// worker thread (never an async or main thread), so it waits for the lane.
+pub(crate) fn pinned_folders_snapshot(
+    app_handle: &AppHandle,
 ) -> Result<Vec<PinnedStackFolder>, String> {
-    pins::load_pins_with_defaults(&app_handle)
+    let app_handle = app_handle.clone();
+    tauri::async_runtime::block_on(
+        PINS_LANE.run(PINS_LANE_KEY, "stack_pins_snapshot", move || {
+            pins::load_pins_with_defaults(&app_handle)
+        }),
+    )
 }
 
-/// The top bar renders the pin rail: every committed pin change is pushed to it from
-/// here (the renderer has no emit permission and no longer broadcasts the list).
-fn publish_pins_updated(app_handle: &AppHandle, pins: &[PinnedStackFolder]) {
-    let _ = crate::ipc::emit::to_label(
-        app_handle,
-        crate::shell_windows::TOP_BAR_LABEL,
-        crate::contracts::events::STACK_PINS_UPDATED,
-        pins.to_vec(),
-    );
+/// The top bar renders the pin rail from the `stack-pins` feed: every committed pin change notifies it.
+/// Non-blocking, so it is safe inside the pins lane.
+fn publish_pins_updated(app_handle: &AppHandle) {
+    crate::state_feed::notify(app_handle, crate::state_feed::StateTopic::StackPins);
 }
 
 #[tauri::command]
@@ -319,12 +307,33 @@ pub async fn pin_stack_folder(
         .map_err(IpcError::from)
 }
 
+/// Pins a folder for search actions: the same write, serialized with the other pin commands. Called
+/// from a blocking worker, so it waits for the lane.
+pub(crate) fn pin_folder_for_search(app_handle: &AppHandle, path: String) -> Result<(), String> {
+    let app = app_handle.clone();
+    let admission = crate::graceful_exit::admit_mutation(app_handle)?;
+    tauri::async_runtime::block_on(PINS_LANE.run(PINS_LANE_KEY, "pin_stack_folder", move || {
+        let _admission = admission;
+        pin_stack_folder_blocking(app, path).map(|_| ())
+    }))
+}
+
+/// "Open in terminal" for a search result folder.
+pub(crate) fn open_terminal_here_for_search(path: String) -> Result<(), String> {
+    file_ops::open_terminal_here_path(path)
+}
+
+/// "Open file location" for a search result.
+pub(crate) fn reveal_path_for_search(path: String) -> Result<(), String> {
+    file_ops::reveal_stack_item_path(path)
+}
+
 fn pin_stack_folder_blocking(
     app_handle: AppHandle,
     path: String,
 ) -> Result<Vec<PinnedStackFolder>, String> {
     let pins = pins::pin_folder(&app_handle, &path)?;
-    publish_pins_updated(&app_handle, &pins);
+    publish_pins_updated(&app_handle);
     Ok(pins)
 }
 
@@ -351,7 +360,7 @@ fn unpin_stack_folder_blocking(
     path: String,
 ) -> Result<Vec<PinnedStackFolder>, String> {
     let pins = pins::unpin_folder(&app_handle, &path)?;
-    publish_pins_updated(&app_handle, &pins);
+    publish_pins_updated(&app_handle);
     Ok(pins)
 }
 
@@ -378,20 +387,28 @@ fn reorder_pinned_stack_folders_blocking(
     ordered_paths: Vec<String>,
 ) -> Result<Vec<PinnedStackFolder>, String> {
     let pins = pins::reorder_pinned_folders(&app_handle, &ordered_paths)?;
-    publish_pins_updated(&app_handle, &pins);
+    publish_pins_updated(&app_handle);
     Ok(pins)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn show_stack_popup(
+pub async fn show_stack_popup(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
     request: ShowStackPopupRequest,
 ) -> Result<(), IpcError> {
+    // The arrival ticket is claimed first, so no outcome leaves it behind, and the intent is
+    // registered before the folder is normalized: a hide that arrives after this show (IPC order),
+    // even during that slow step, means nothing opens.
+    let intent =
+        crate::lazy_windows::begin_intent(&app_handle, crate::shell_windows::STACK_POPUP_LABEL);
     crate::ipc::policy::authorize(&window, "show_stack_popup")?;
-    (popup_window::show_stack_popup_window(app_handle, state, request)).map_err(IpcError::from)
+    let Some(intent) = intent else {
+        return Ok(());
+    };
+    (popup_window::show_stack_popup_window(app_handle, request, intent).await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -402,17 +419,21 @@ pub fn hide_stack_popup(app_handle: AppHandle) -> Result<(), IpcError> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn toggle_stack_popup(
+pub async fn toggle_stack_popup(
     window: WebviewWindow,
     app_handle: AppHandle,
     state: State<'_, Mutex<StackPopupRuntimeState>>,
     close_only: Option<bool>,
 ) -> Result<Option<bool>, IpcError> {
+    // The arrival ticket is claimed first and every branch consumes it (only the reopen uses it).
+    let intent =
+        crate::lazy_windows::begin_intent(&app_handle, crate::shell_windows::STACK_POPUP_LABEL);
     crate::ipc::policy::authorize(&window, "toggle_stack_popup")?;
-    let popup = app_handle
+    // A popup that was never created is not visible. It is created by the reopen below.
+    let visible = app_handle
         .get_webview_window(crate::shell_windows::STACK_POPUP_LABEL)
-        .ok_or_else(|| "Stack popup window is unavailable".to_string())?;
-    if popup.is_visible().unwrap_or(false) {
+        .filter(|popup| popup.is_visible().unwrap_or(false));
+    if let Some(popup) = visible {
         crate::ipc::emit::to_label(
             &popup,
             popup.label(),
@@ -427,8 +448,11 @@ pub fn toggle_stack_popup(
         // Outside dismissal must never reopen a popup hidden since the caller's
         // last visibility event. Visible requests still use the dirty-editor guard.
         Ok(Some(false))
-    } else if popup_window::latest_stack_popup_request(state.clone()).is_some() {
-        popup_window::reopen_stack_popup_window(app_handle, state)?;
+    } else if popup_window::latest_stack_popup_request(state).is_some() {
+        let Some(intent) = intent else {
+            return Ok(Some(false));
+        };
+        popup_window::reopen_stack_popup_window(app_handle, intent).await?;
         Ok(Some(true))
     } else {
         Ok(None)

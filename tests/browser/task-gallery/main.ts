@@ -3,7 +3,7 @@ import { mount, unmount, tick } from 'svelte';
 import TaskGallerySurface from '../../../src/components/TaskGallerySurface.svelte';
 import BottomBar from '../../../src/components/BottomBar.svelte';
 import ContextMenuOverlaySurface from '../../../src/components/ContextMenuOverlaySurface.svelte';
-import { handlers, ledger, pending, pendingSync, publish, state, openNative, syncResult, capturedTestImage } from './bridge';
+import { feed, handlers, ledger, pending, pendingSync, publish, state, openNative, syncResult, capturedTestImage } from './bridge';
 const icon = 'http://icon.localhost/00000000000000000000000000000000';
 const rows = ['Alpha', 'Beta', 'Gamma — exceptionally long document title that must truncate without moving Close'].map((title, index) => ({
   hwnd: String(101 + index), title, processName: 'Fixture Editor', processId: 42, iconUrl: icon,
@@ -16,7 +16,6 @@ const manyRows = Array.from({ length: 30 }, (_, index) => ({
 }));
 let mounted: ReturnType<typeof mount> | null = null;
 let generation = 0;
-let snapshotSequence = 100;
 let nonce = '';
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 state.onLayout = (layout) => {
@@ -44,7 +43,7 @@ async function open(reset = false, windows = rows) {
 }
 async function bottomSnapshot(windows = rows) {
   state.rows = windows;
-  await publish('taskbar:windows-snapshot', { sequence: ++snapshotSequence, windows });
+  feed.publish('taskbar-windows', { windows });
   await tick();
 }
 function configure(width = 960, height = 600, theme = 'dark') {

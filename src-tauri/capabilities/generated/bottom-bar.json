@@ -7,15 +7,12 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
     "allow-activate-task-window",
     "allow-allocate-task-preview-request-id",
     "allow-hide-quick-launch-panel",
     "allow-hide-task-gallery",
     "allow-hide-task-window-preview",
-    "allow-list-open-task-windows",
-    "allow-list-pinned-taskbar-apps",
-    "allow-load-shell-settings",
-    "allow-load-ui-state",
     "allow-migrate-ui-state-if-absent",
     "allow-relay-shell-event",
     "allow-report-shell-surface-runtime-metrics",
@@ -28,6 +25,8 @@
     "allow-show-process-manager",
     "allow-show-quick-launch-panel",
     "allow-show-task-gallery",
-    "allow-show-task-window-preview"
+    "allow-show-task-window-preview",
+    "allow-subscribe-state",
+    "allow-unsubscribe-state"
   ]
 }

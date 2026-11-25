@@ -24,7 +24,7 @@ import {
   normalizeQuickCommandOrderVersion,
   sameQuickCommandOrder,
   sortQuickCommandsForLegacyMigration,
-  listQuickCommandHistory,
+  readQuickCommandHistory,
   stopQuickCommand,
   saveQuickCommandsSettings
 } from '../dist-tests/lib/quickCommands.js';
@@ -175,10 +175,10 @@ test('quick command run request validates id and wrapper uses IPC constants', ()
   assert.deepEqual(request, { id: 'git-status' });
   assert.throws(() => quickCommandRunRequest('   '), /must not be empty/);
   assert.match(source, /IPC_COMMANDS\.runQuickCommand/);
-  assert.match(source, /IPC_COMMANDS\.listQuickCommandHistory/);
+  assert.match(source, /stateFeed\('quick-command-history'\)/);
   assert.match(source, /IPC_COMMANDS\.saveQuickCommandsSettings/);
   assert.match(source, /IPC_COMMANDS\.sendQuickCommandInput/);
-  assert.equal(typeof listQuickCommandHistory, 'function');
+  assert.equal(typeof readQuickCommandHistory, 'function');
   assert.equal(typeof saveQuickCommandsSettings, 'function');
   assert.equal(typeof stopQuickCommand, 'function');
   assert.doesNotMatch(source, /invoke\('run_quick_command'/);

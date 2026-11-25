@@ -3,6 +3,8 @@ import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
 import { defaultShellSettings } from '../../src/lib/settings';
+import { createSettingsFeed } from '../support/settingsFeed';
+import type { FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
 import { hotkeyDraftError } from '../../src/lib/standardHotkeys';
 
@@ -12,6 +14,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'se
 // Production-mounted Settings; only the agreed native boundary is replaced.
 const actions = ['search', 'terminal', 'stackBrowser', 'speechTranscription', 'snipping', 'processManager', 'settings', 'quickCommands'];
 let committed: ReturnType<typeof defaultShellSettings>;
+let feed: FakeStateFeed;
 let failSave: boolean;
 let failRenew: boolean;
 let leaseCounter: number;
@@ -57,6 +60,9 @@ function runtimeStatus() {
 beforeEach(() => {
   localStorage.clear();
   committed = defaultShellSettings();
+  // Rust owns the settings: every frame is projected from what it has committed, and each commit announces itself.
+  feed = createSettingsFeed();
+  feed.project('settings', () => structuredClone(committed));
   failSave = false;
   failRenew = false; leaseCounter = 0; lease = null; begin = null; end = null; renew = null; statusOverride = null; statusUnavailableOnSave = false; runtimeRevision = 1; handlers.clear();
   tauriMocks().listen.mockImplementation(async (name, handler, options) => {
@@ -65,9 +71,7 @@ beforeEach(() => {
     const entry = { handler, target: options?.target }; entries.add(entry);
     return () => entries.delete(entry);
   });
-  tauriMocks().invoke.mockImplementation(async (command: string, args?: Record<string, any>) => {
-    if (command === 'load_shell_settings') return structuredClone(committed);
-    if (command === 'get_speech_model_status') return { state: 'missing', source: null, error: null };
+  tauriMocks().invoke.mockImplementation(feed.wrap(async (command: string, args?: Record<string, any>) => {
     if (command === 'get_standard_hotkey_status') return statusOverride ?? runtimeStatus();
     if (command === 'begin_standard_hotkey_capture') {
       lease = captureAck(Number(args?.request?.revision));
@@ -89,16 +93,18 @@ beforeEach(() => {
       if (failSave) throw new Error('Shortcut registration failed. Previous shortcuts restored.');
       committed = { ...committed, hotkeys: structuredClone(args?.request?.hotkeys ?? args?.hotkeys) };
       runtimeRevision += 1;
+      feed.publish('settings', null);
       return { committed: true, settings: structuredClone(committed), status: statusUnavailableOnSave ? null : runtimeStatus(), statusError: statusUnavailableOnSave ? 'Shortcuts saved; runtime status unavailable. Refresh shortcut status.' : null };
     }
     if (command === 'save_shell_settings') {
       committed = structuredClone(args?.settings);
+      feed.publish('settings', null);
       return committed;
     }
     if (command === 'hide_settings_panel') return null;
     if (command === 'save_shell_bar_lock') return { ...committed, ui: { ...committed.ui, lockTopBarHeight: args?.request?.locked } };
     throw new Error(`Unexpected Settings hotkey IPC: ${command}`);
-  });
+  }, 'settings-panel'));
 });
 
 async function mount() {
@@ -117,6 +123,8 @@ async function capture(region: ReturnType<typeof within>, name: string, letter: 
   button.focus();
   await fireEvent.click(button);
   await waitFor(() => expect(tauriMocks().invoke.mock.calls.some(([command]) => command === 'begin_standard_hotkey_capture')).toBe(true));
+  // The lease is held once the section reports it is listening (the begin reply has landed).
+  await waitFor(() => expect(region.getByRole('status').textContent).toContain('Listening for'));
   await tick();
   await fireEvent.keyDown(button, { key: letter.toLowerCase(), code: `Key${letter}`, altKey: true });
   await waitFor(() => expect(button.textContent).toContain(`Alt+${letter}`));
@@ -128,7 +136,7 @@ describe('seven-action shortcut draft acceptance', () => {
     const names = ['Search', 'Terminal', 'Stack Browser', 'Speech transcription', 'Screen snipping', 'Process Manager', 'Settings', 'Quick Commands'];
     const chords = ['Ctrl+Space', 'Alt+Backquote', 'Alt+1', 'Ctrl+D', 'Alt+S', 'Alt+P', 'Alt+O', 'Alt+Q'];
     names.forEach((name, index) => expect(region.getByRole('button', { name: `Capture ${name} shortcut` }).textContent).toContain(chords[index]));
-    expect(region.getAllByRole('button', { name: /^Capture .* shortcut$/ })).toHaveLength(8);
+    expect(region.getAllByRole('button', { name: /^Capture .* shortcut$/ }).filter((button) => !/custom|Voice command/.test(button.getAttribute('aria-label') ?? ''))).toHaveLength(8);
     expect(new Set(chords).size).toBe(8);
     expect(writes()).toHaveLength(0);
   });
@@ -247,12 +255,12 @@ describe('seven-action shortcut draft acceptance', () => {
   it('temporary duplicate draft permits a two-way swap, but cannot Save an unresolved duplicate', async () => {
     const { region } = await mount();
     const search = region.getByRole('button', { name: 'Capture Search shortcut' });
-    search.focus(); await fireEvent.click(search); await tick(); nativeCapture('Alt+P'); await tick();
+    search.focus(); await fireEvent.click(search); await waitFor(() => expect(region.getByRole('status').textContent).toContain('Listening for Search')); await tick(); nativeCapture('Alt+P'); await tick();
     expect(search.textContent).toContain('Alt+P');
     const save = region.getByRole('button', { name: /^save(?: shortcuts)?$/i }) as HTMLButtonElement;
     await fireEvent.click(save); expect(writes()).toHaveLength(0);
     const process = region.getByRole('button', { name: 'Capture Process Manager shortcut' });
-    process.focus(); await fireEvent.click(process); await tick(); nativeCapture('Ctrl+Space', { action: 'search' }); await tick();
+    process.focus(); await fireEvent.click(process); await waitFor(() => expect(region.getAllByRole('status').map((node) => node.textContent).join(' ')).toContain('Listening for Process')); await tick(); nativeCapture('Ctrl+Space', { action: 'search' }); await tick();
     expect(process.textContent).toContain('Ctrl+Space');
     await fireEvent.click(save);
     await waitFor(() => expect(writes()).toHaveLength(1));

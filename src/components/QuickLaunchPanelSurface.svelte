@@ -5,7 +5,7 @@
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { onMount, tick } from 'svelte';
   import { hideQuickLaunchPanel, runQuickLaunchPanelAsAdmin } from '../lib/quickLaunchPanel';
-  import { EmptyState, Menu, MenuItem, panelEnter } from '../ui';
+  import { EmptyState, Menu, MenuItem, panelEnter, panelExit } from '../ui';
   import { type PinnedTaskbarLauncher } from '../lib/taskbarLaunchers';
 
   const QUICK_LAUNCH_OPEN_EVENT = EVENTS.quickLaunchPanelOpen;
@@ -170,7 +170,7 @@
 
 <svelte:window onkeydown={handleKeydown} onblur={handleWindowBlur} />
 
-<div class="quick-launch-panel surface" {@attach panelEnter('bottom')} aria-labelledby="quick-launch-title" aria-describedby="quick-launch-desc" role="dialog" aria-modal="true" tabindex="-1">
+<div class="quick-launch-panel surface" {@attach panelEnter('bottom')} {@attach panelExit('bottom')} aria-labelledby="quick-launch-title" aria-describedby="quick-launch-desc" role="dialog" aria-modal="true" tabindex="-1">
   <header class="quick-launch-panel-header">
     <div class="quick-launch-panel-copy">
       <span id="quick-launch-title">Quick Launch</span>
@@ -235,7 +235,7 @@
 
 <style>
   .quick-launch-panel {
-    background: var(--js-bg-surface);
+    background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
     border: 1px solid var(--js-color-border);
     box-sizing: border-box;
     color: var(--js-color-text);

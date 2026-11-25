@@ -81,10 +81,10 @@ fn settings_panel_explicit_hotkeys_reach_registration_aware_persistence_while_un
         .next()
         .unwrap();
     assert!(explicit.contains("settings_hotkey_worker(window, app_handle"));
-    assert!(explicit.contains("save_standard_hotkeys_transaction("));
+    assert!(explicit.contains("save_hotkey_settings_transaction("));
     assert!(contains_squashed(
         explicit,
-        "register_standard_hotkeys(caller.clone(), hotkeys.clone(), request.revision)"
+        "register_standard_hotkeys(caller.clone(), hotkeys.clone(), custom.to_vec(), request.revision)"
     ));
     assert!(
         explicit.contains("persist_settings_to_path(path, settings, MissingHotkeys::default())")
@@ -94,14 +94,14 @@ fn settings_panel_explicit_hotkeys_reach_registration_aware_persistence_while_un
         "rollback must restore verified slots, not configured legacy wishes"
     );
     let transaction = source
-        .split("fn save_standard_hotkeys_transaction<Snapshot>(")
+        .split("fn save_hotkey_settings_transaction<Snapshot>(")
         .nth(1)
         .expect("save transaction")
         .split("pub async fn begin_standard_hotkey_capture(")
         .next()
         .unwrap();
     assert!(
-        transaction.contains("register(&settings.hotkeys)?")
+        transaction.contains("register(&settings.hotkeys, &settings.custom_hotkeys)?")
             && transaction.contains("persist(path, settings)")
             && transaction.contains("restore(previous)"),
         "registration rejection must not write; disk failure must restore previous bindings"
@@ -150,7 +150,7 @@ fn committed_shortcut_save_uses_trusted_status_without_postcommit_focus_reauthor
     assert!(
         contains_squashed(
             explicit,
-            "register_standard_hotkeys(caller.clone(), hotkeys.clone(), request.revision)"
+            "register_standard_hotkeys(caller.clone(), hotkeys.clone(), custom.to_vec(), request.revision)"
         ),
         "registration admission must remain authorized"
     );

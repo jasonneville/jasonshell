@@ -21,6 +21,9 @@ pub enum SpeechStatusKind {
     Recording,
     Transcribing,
     Copied,
+    /// A voice command finished (or was refused); `SpeechStatusEvent.command` says which.
+    #[serde(rename = "commandDone")]
+    CommandDone,
     Error,
 }
 
@@ -39,6 +42,9 @@ pub struct SpeechStatusEvent {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finalization_reason: Option<FinalizationReason>,
+    /// Voice command feedback: a closed shape carrying at most a grammar label, never what was heard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<crate::voice_command::VoiceFeedback>,
 }
 
 /// A privacy-preserving, normalized capture meter for the active speech session.
@@ -68,6 +74,9 @@ pub struct StopSpeechCaptureRequest {
 pub struct StartSpeechCaptureRequest {
     #[specta(type = specta_typescript::Number)]
     pub reservation_id: u64,
+    /// Defaults to dictation on the wire; `command` routes the transcript to the voice command matcher.
+    #[serde(default)]
+    pub intent: crate::voice_command::SpeechIntent,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -76,6 +85,7 @@ pub enum SpeechHotkeyActivation {
     Start {
         #[serde(rename = "reservationId")]
         reservation_id: u64,
+        intent: crate::voice_command::SpeechIntent,
     },
     Stop {
         nonce: SpeechSessionNonce,
@@ -269,6 +279,38 @@ impl SpeechController {
         self.complete(nonce, now, SpeechStatusKind::Error, Some(code))
     }
 
+    /// Finishes a voice command session: the terminal state is `CommandDone` carrying the feedback.
+    pub fn complete_command(
+        &mut self,
+        nonce: SpeechSessionNonce,
+        now: Duration,
+        feedback: crate::voice_command::VoiceFeedback,
+    ) -> Option<SpeechStatusEvent> {
+        let mut event = self.complete(nonce, now, SpeechStatusKind::CommandDone, None)?;
+        if event.status == SpeechStatusKind::CommandDone {
+            event.command = Some(feedback);
+        }
+        Some(event)
+    }
+
+    /// A voice command session that failed ends as `CommandDone` (its feedback line says what happened) instead
+    /// of an error state; dictation errors are unchanged. True when the terminal error was converted.
+    pub fn mark_command_done(&mut self, nonce: SpeechSessionNonce) -> bool {
+        match self.phase {
+            Phase::Terminal {
+                nonce: current,
+                status: SpeechStatusKind::Error,
+            } if current == nonce => {
+                self.phase = Phase::Terminal {
+                    nonce,
+                    status: SpeechStatusKind::CommandDone,
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn reset(&mut self, nonce: SpeechSessionNonce) -> Option<SpeechStatusEvent> {
         if !matches!(self.phase, Phase::Terminal { nonce: current, .. } if current == nonce) {
             return None;
@@ -366,6 +408,7 @@ impl SpeechController {
             nonce,
             error: error.map(str::to_owned),
             finalization_reason: None,
+            command: None,
         }
     }
 }

@@ -8,10 +8,10 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-ack-stack-terminal-output",
+    "allow-ack-state",
     "allow-attach-stack-terminal-session",
     "allow-detach-stack-terminal-session",
     "allow-list-stack-terminals",
-    "allow-load-ui-state",
     "allow-open-stack-folder-in-vscode",
     "allow-open-stack-item",
     "allow-open-stack-terminal-here",
@@ -22,6 +22,9 @@
     "allow-start-persistent-terminal",
     "allow-start-stack-terminal",
     "allow-stop-stack-terminal",
+    "allow-subscribe-state",
+    "allow-surface-ready",
+    "allow-unsubscribe-state",
     "allow-write-stack-terminal"
   ]
 }

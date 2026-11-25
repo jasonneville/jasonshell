@@ -1,182 +1,281 @@
 //! Gate and dispatcher for argv forwarded by a second launch.
 //!
-//! The existing `automation` parser and validator are the gate: forwarded argv
-//! must parse, must be allowed over forwarding (read-only and UI-navigation
-//! verbs only) and must pass `validate_request` (explicit local opt-in). A
-//! passing request is dispatched through the same event/panel paths the global
-//! hotkeys use; nothing from argv is ever executed or interpreted as a command.
+//! Gate order (contract B): parse -> workspace/destructive refusal -> `authorize` (flag, then the persisted
+//! setting) -> (mutations only) `MutationGate::admit` -> `ShellExecutor::execute` -> audit. Denials happen before
+//! the gate, so a rejected request never spends the rate limit. Nothing from argv is ever executed or
+//! interpreted as a command: a verb is a `ShellAction` whose target was validated at parse time.
 
-use super::single_instance::{Handler, Reply, ReplyStatus};
-use crate::automation::{self, AutomationActionKind, AutomationSecurityLevel, AutomationSource};
+use super::single_instance::{ClientHandler, ClientInfo, Reply, ReplyStatus};
+use crate::automation::{self, CliCommand};
+use crate::graceful_exit::ExitRequest;
+use crate::installer_exit::{self, RejectReason, ServerContext, ServerDecision};
+use crate::shell_action::{FailureCode, Governed, Governor};
 use std::sync::Arc;
 
 pub const HELP_TEXT: &str =
     "JasonShell is a Windows shell companion. Run with no arguments to start it.\n\
 When JasonShell is already running, extra arguments are forwarded to it:\n\
-  jason-shell --allow-local-automation <command>\n\
-Commands (read-only and UI navigation):\n\
-  search            toggle centered Search\n\
-  providers [list]  list built-in search providers\n\
-  terminal          toggle the terminal panel\n\
-  stack             toggle the Stack Browser\n\
-  quick-commands    toggle the Quick Commands panel\n\
-  settings          open Settings\n\
-  process-manager   open the Process Manager\n\
-  snip              start a screen snip\n\
+  jason-shell --allow-local-automation [--json] <command>\n\
+Read-only and UI navigation (the flag is enough):\n\
+  status                      running state as JSON (version, switches, speech)\n\
+  quick-commands list         ids and labels of the Quick Commands\n\
+  themes list                 ids and labels of the themes\n\
+  providers [list]            list built-in search providers\n\
+  search                      toggle centered Search\n\
+  search query <text>         open Search with the text typed in (quote the text)\n\
+  terminal                    toggle the terminal panel\n\
+  stack                       toggle the Stack Browser\n\
+  quick-commands              toggle the Quick Commands panel\n\
+  settings                    open Settings\n\
+  process-manager             open the Process Manager\n\
+  snip                        start a screen snip\n\
+Changes (the flag AND 'Allow automation to make changes' in Settings > Automation, off by default):\n\
+  quick-command run <id>      run a saved Quick Command (input prompts open the panel)\n\
+  quick-command stop <id>     stop its active run\n\
+  audio volume <0-100>        set the master volume\n\
+  audio mute <on|off|toggle>  mute or unmute\n\
+  theme set <id>              switch theme\n\
+  window <layout>             arrange the foreground window: left, right, top, bottom, top-left,\n\
+                              top-right, bottom-left, bottom-right, left-third, center-third,\n\
+                              right-third, left-two-thirds, right-two-thirds, maximize, center, restore\n\
+                              (from a terminal that is the terminal running this command)\n\
+  speech toggle               start or stop dictation (pastes into the foreground window)\n\
+  stack open <folder>         show an existing local folder in the Stack Browser\n\
+  voice                       start or stop voice command mode\n\
+At most 5 changes per 10 seconds, one at a time. --json prints one JSON line:\n\
+  {\"v\":1,\"ok\":true,\"status\":\"accepted\",\"code\":\"ok\",\"message\":\"...\",\"data\":...}\n\
 Workspace activation and deletion are not accepted over forwarding.\n\
 Exit codes: 0 accepted, 2 rejected, 3 error or timeout, 4 running instance unreachable.";
 
-const BUILTIN_PROVIDERS: &str =
-    "apps, bookmarks, calculator, everything, files, open-windows, quick-commands, settings, web";
+const MAX_REJECTION_CHARS: usize = 300;
 
-/// The side effects a validated action may have. Production routes to Tauri
-/// events and panels; tests record the calls.
-pub trait ActionSink {
-    fn run(&self, kind: &AutomationActionKind) -> Result<String, String>;
+/// Everything one forwarded request needs; tests inject a fake executor, a clock and an audit sink.
+pub type ForwardEnv<'a> = Governor<'a>;
+
+fn rejected(code: &str, message: impl AsRef<str>) -> Reply {
+    Reply::new(
+        ReplyStatus::Rejected,
+        message
+            .as_ref()
+            .chars()
+            .take(MAX_REJECTION_CHARS)
+            .collect::<String>(),
+    )
+    .with_code(code)
 }
 
-pub fn handle_argv(sink: &dyn ActionSink, argv: Vec<String>) -> Reply {
+pub fn handle_cli_argv(env: &ForwardEnv<'_>, argv: Vec<String>) -> Reply {
     if argv.is_empty() {
         // A bare second launch: nothing to dispatch. Benign no-op, logged.
         eprintln!("second launch without arguments ignored; JasonShell is already running");
-        return Reply::new(ReplyStatus::Accepted, "JasonShell is already running.");
+        return Reply::new(ReplyStatus::Accepted, "JasonShell is already running.").with_code("ok");
     }
-    let mut request = match automation::parse_cli_args(&argv) {
-        Ok(request) => request,
-        Err(message) => return Reply::new(ReplyStatus::Rejected, message),
+    let invocation = match automation::parse_cli_invocation(&argv) {
+        Ok(invocation) => invocation,
+        Err(message) => return rejected("invalidArguments", message),
     };
-    let level = automation::security_level_of(&request.action.kind);
-    if !automation::is_forwardable(&level) {
-        return Reply::new(
-            ReplyStatus::Rejected,
-            format!(
-                "rejected: {} actions are not accepted over single-instance forwarding; use the JasonShell interface",
-                level_name(&level)
+    let action = match invocation.command {
+        CliCommand::Help => return Reply::new(ReplyStatus::Accepted, HELP_TEXT).with_code("ok"),
+        CliCommand::Workspace(workspace) => {
+            let level = automation::security_level_of(&workspace.kind);
+            return rejected(
+                "notForwardable",
+                format!(
+                    "rejected: {} actions are not accepted over single-instance forwarding; use the JasonShell interface",
+                    level_name(&level)
+                ),
+            );
+        }
+        CliCommand::Shell(action) => action,
+    };
+    match env.run(
+        crate::shell_action::Invoker::Cli,
+        &action,
+        invocation.flags.allow_local_automation,
+    ) {
+        Governed::Denied(denial) => rejected(denial.code(), denial.message()),
+        Governed::Gated(gate) => match gate {
+            crate::shell_action::GateDenial::Busy => rejected(
+                gate.code(),
+                "another automation change is still running; try again in a moment",
             ),
-        );
-    }
-    request.source = AutomationSource::SingleInstanceForward;
-    if let Err(message) = automation::validate_request(&request) {
-        return Reply::new(ReplyStatus::Rejected, message);
-    }
-    match sink.run(&request.action.kind) {
-        Ok(message) => Reply::new(ReplyStatus::Accepted, message),
-        Err(message) => Reply::new(ReplyStatus::Error, message),
+            crate::shell_action::GateDenial::RateLimited { retry_after } => rejected(
+                gate.code(),
+                format!(
+                    "too many automation changes; retry in {} s",
+                    retry_after.as_secs() + 1
+                ),
+            ),
+        },
+        Governed::Executed(Ok(output)) => {
+            let reply = Reply::new(ReplyStatus::Accepted, output.message).with_code("ok");
+            match output.data {
+                Some(data) => reply.with_data(data),
+                None => reply,
+            }
+        }
+        Governed::Executed(Err(failure)) => {
+            let status = match failure.code {
+                FailureCode::NotFound | FailureCode::InvalidTarget => ReplyStatus::Rejected,
+                FailureCode::Exiting => ReplyStatus::Exiting,
+                FailureCode::Unavailable | FailureCode::Busy | FailureCode::Failed => {
+                    ReplyStatus::Error
+                }
+            };
+            Reply::new(status, failure.message).with_code(failure.code.code())
+        }
     }
 }
 
-fn level_name(level: &AutomationSecurityLevel) -> &'static str {
+fn level_name(level: &automation::AutomationSecurityLevel) -> &'static str {
+    use automation::AutomationSecurityLevel;
     match level {
-        AutomationSecurityLevel::ReadOnly => "read-only",
-        AutomationSecurityLevel::UiNavigation => "UI-navigation",
         AutomationSecurityLevel::Mutating => "mutating",
         AutomationSecurityLevel::Destructive => "destructive",
     }
 }
 
-/// Production sink: the same events and native entry points the hotkeys use.
-pub struct AppSink(pub tauri::AppHandle);
-
-impl ActionSink for AppSink {
-    fn run(&self, kind: &AutomationActionKind) -> Result<String, String> {
-        use crate::contracts::events;
-        use crate::shell_windows::{BOTTOM_BAR_LABEL, TOP_BAR_LABEL};
-        use tauri::Emitter;
-
-        let app = &self.0;
-        let _admission = crate::graceful_exit::admit_mutation(app)?;
-        let emit = |label: &str, event: &str, done: &str| -> Result<String, String> {
-            app.emit_to(label, event, ())
-                .map(|_| done.to_string())
-                .map_err(|error| error.to_string())
-        };
-        match kind {
-            AutomationActionKind::Help => Ok(HELP_TEXT.to_string()),
-            AutomationActionKind::ListProviders => Ok(BUILTIN_PROVIDERS.to_string()),
-            AutomationActionKind::ShowSearch => emit(
-                TOP_BAR_LABEL,
-                events::SEARCH_TOGGLE_CENTERED,
-                "search toggled",
-            ),
-            AutomationActionKind::ToggleTerminal => emit(
-                TOP_BAR_LABEL,
-                events::TERMINAL_TOGGLE_PANEL,
-                "terminal toggled",
-            ),
-            AutomationActionKind::ToggleStackBrowser => emit(
-                TOP_BAR_LABEL,
-                events::STACK_BROWSER_TOGGLE,
-                "stack browser toggled",
-            ),
-            AutomationActionKind::ToggleQuickCommands => emit(
-                TOP_BAR_LABEL,
-                events::QUICK_COMMANDS_TOGGLE,
-                "quick commands toggled",
-            ),
-            AutomationActionKind::ShowSettings => emit(
-                TOP_BAR_LABEL,
-                events::SETTINGS_OPEN_REQUESTED,
-                "settings requested",
-            ),
-            AutomationActionKind::ShowProcessManager => emit(
-                BOTTOM_BAR_LABEL,
-                events::PROCESS_MANAGER_OPEN_REQUESTED,
-                "process manager requested",
-            ),
-            AutomationActionKind::StartSnip => {
-                use tauri::Manager;
-                let runtime = app
-                    .try_state::<std::sync::Arc<crate::snipping::runtime::SnipRuntime>>()
-                    .ok_or_else(|| "snipping is not ready".to_string())?
-                    .inner()
-                    .clone();
-                let ticket = runtime
-                    .reserve_native_start()
-                    .map_err(|_| "a snip is already starting".to_string())?;
-                tauri::async_runtime::spawn_blocking(move || {
-                    let _ = runtime.run_native_start(ticket);
-                });
-                Ok("snip requested".to_string())
-            }
-            AutomationActionKind::ActivateWorkspace | AutomationActionKind::DeleteWorkspace => {
-                Err("workspace actions are not accepted over forwarding".to_string())
-            }
-        }
-    }
-}
-
-/// Once exit is accepted the instance answers `Exiting` instead of dispatching,
-/// so a relaunch waits for the instance mutex and becomes the primary itself.
-pub fn handle_argv_unless_exiting(
+/// Once exit is accepted the instance answers `Exiting` instead of dispatching, so a relaunch waits for the
+/// instance mutex and becomes the primary itself. Nothing runs, is audited or spends the rate limit.
+pub fn handle_cli_argv_unless_exiting(
     exiting: bool,
-    sink: &dyn ActionSink,
+    env: &ForwardEnv<'_>,
     argv: Vec<String>,
 ) -> Reply {
     if exiting {
-        return Reply::new(ReplyStatus::Exiting, "JasonShell is exiting.");
+        return Reply::new(ReplyStatus::Exiting, "JasonShell is exiting.").with_code("exiting");
     }
-    handle_argv(sink, argv)
+    handle_cli_argv(env, argv)
 }
 
-pub fn app_handler(app: tauri::AppHandle) -> Arc<Handler> {
-    let sink = AppSink(app.clone());
-    Arc::new(move |argv| {
-        handle_argv_unless_exiting(crate::graceful_exit::is_exit_accepted(&app), &sink, argv)
+/// Client-side presentation of a reply: one JSON line with the fixed envelope, or the sanitized message (and the
+/// compact data on the next line). The server's decision never depends on it, and the text is untrusted.
+pub fn render_client_output(reply: &Reply, json: bool) -> String {
+    if json {
+        let code = reply.code.clone().unwrap_or_else(|| {
+            match reply.status {
+                ReplyStatus::Accepted => "ok",
+                ReplyStatus::Rejected => "rejected",
+                ReplyStatus::Error => "error",
+                ReplyStatus::Exiting => "exiting",
+            }
+            .to_string()
+        });
+        let status = match reply.status {
+            ReplyStatus::Accepted => "accepted",
+            ReplyStatus::Rejected => "rejected",
+            ReplyStatus::Error => "error",
+            ReplyStatus::Exiting => "exiting",
+        };
+        return serde_json::json!({
+            "v": 1,
+            "ok": reply.status == ReplyStatus::Accepted,
+            "status": status,
+            "code": code,
+            "message": reply.message,
+            "data": reply.data,
+        })
+        .to_string();
+    }
+    let mut text = super::single_instance::sanitize_message(&reply.message);
+    if let Some(data) = &reply.data {
+        if !data.is_null() {
+            text.push('\n');
+            text.push_str(&data.to_string());
+        }
+    }
+    text
+}
+
+/// Whether the invocation asked for `--json`: the exact flag only.
+pub fn wants_json(argv: &[String]) -> bool {
+    argv.iter().any(|arg| arg == "--json")
+}
+
+/// The installer's confirmed exit request (`installer_exit`), decided from the shape of the request and from the
+/// client identity the pipe server read from the OS. It is its own security level, outside the automation taxonomy:
+/// it can only end the shell through the graceful exit, and it never reaches `handle_cli_argv`.
+pub fn handle_installer_exit_request(
+    argv: &[String],
+    client: ClientInfo,
+    exit_in_progress: bool,
+    begin_exit: impl FnOnce() -> Result<ExitRequest, String>,
+) -> Reply {
+    let context = ServerContext {
+        exit_in_progress,
+        client_is_same_image: client.image_matches,
+    };
+    match installer_exit::decide_server(argv, &context) {
+        ServerDecision::BeginGracefulExit => match begin_exit() {
+            Ok(ExitRequest::Accepted) => {
+                Reply::new(ReplyStatus::Accepted, "JasonShell is exiting.")
+            }
+            Ok(ExitRequest::AlreadyAccepted) => {
+                Reply::new(ReplyStatus::Exiting, "JasonShell is already exiting.")
+            }
+            Err(_) => Reply::new(ReplyStatus::Error, "the exit request could not be started"),
+        },
+        ServerDecision::AlreadyExiting => {
+            Reply::new(ReplyStatus::Exiting, "JasonShell is already exiting.")
+        }
+        ServerDecision::Reject(reason) => Reply::new(
+            ReplyStatus::Rejected,
+            match reason {
+                RejectReason::BadShape => "rejected: malformed installer exit request",
+                RejectReason::NotConfirmed => {
+                    "rejected: the installer exit request was not confirmed"
+                }
+                RejectReason::ClientUnknown => {
+                    "rejected: the requesting process could not be identified"
+                }
+                RejectReason::ForeignClient => {
+                    "rejected: the requesting process is not this JasonShell"
+                }
+            },
+        ),
+    }
+}
+
+pub fn app_handler(app: tauri::AppHandle) -> Arc<ClientHandler> {
+    let executor = crate::shell_executor::AppExecutor::new(app.clone());
+    Arc::new(move |argv, client| {
+        let exiting = crate::graceful_exit::is_exit_accepted(&app);
+        if installer_exit::is_wire_request(&argv) {
+            return handle_installer_exit_request(&argv, client, exiting, || {
+                crate::graceful_exit::request_exit_for_installer(&app)
+            });
+        }
+        let policy = || crate::shell_executor::current_policy(&app);
+        let now = std::time::Instant::now;
+        let audit = |line: &str| crate::shell_executor::audit(line);
+        let env = ForwardEnv {
+            executor: &executor,
+            policy: &policy,
+            gate: crate::shell_executor::gate(),
+            now: &now,
+            audit: &audit,
+        };
+        handle_cli_argv_unless_exiting(exiting, &env, argv)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell_action::{
+        ActionFailure, ActionOutput, AutomationPolicy, MutationGate, ShellAction, ShellActionKind,
+        ShellExecutor, MUTATION_RATE_LIMIT, MUTATION_RATE_WINDOW,
+    };
     use std::sync::Mutex;
+    use std::time::Instant;
 
     #[derive(Default)]
-    struct Recorder(Mutex<Vec<AutomationActionKind>>);
+    struct Recorder(Mutex<Vec<ShellActionKind>>);
 
-    impl ActionSink for Recorder {
-        fn run(&self, kind: &AutomationActionKind) -> Result<String, String> {
-            self.0.lock().unwrap().push(kind.clone());
-            Ok(format!("ran {kind:?}"))
+    impl ShellExecutor for Recorder {
+        fn execute(&self, action: &ShellAction) -> Result<ActionOutput, ActionFailure> {
+            self.0.lock().unwrap().push(action.kind);
+            Ok(ActionOutput::message(format!("ran {:?}", action.kind)))
         }
     }
 
@@ -186,21 +285,36 @@ mod tests {
 
     const OPT_IN: &str = automation::LOCAL_AUTOMATION_OPT_IN_FLAG;
 
+    fn run(sink: &dyn ShellExecutor, exiting: bool, argv: Vec<String>) -> Reply {
+        let gate = MutationGate::new(MUTATION_RATE_LIMIT, MUTATION_RATE_WINDOW);
+        let policy = AutomationPolicy::default;
+        let now = Instant::now;
+        let audit = |_: &str| {};
+        let env = ForwardEnv {
+            executor: sink,
+            policy: &policy,
+            gate: &gate,
+            now: &now,
+            audit: &audit,
+        };
+        handle_cli_argv_unless_exiting(exiting, &env, argv)
+    }
+
     #[test]
     fn every_ui_navigation_verb_is_dispatched_with_opt_in() {
         let cases = [
-            ("search", AutomationActionKind::ShowSearch),
-            ("providers", AutomationActionKind::ListProviders),
-            ("terminal", AutomationActionKind::ToggleTerminal),
-            ("stack", AutomationActionKind::ToggleStackBrowser),
-            ("quick-commands", AutomationActionKind::ToggleQuickCommands),
-            ("settings", AutomationActionKind::ShowSettings),
-            ("process-manager", AutomationActionKind::ShowProcessManager),
-            ("snip", AutomationActionKind::StartSnip),
+            ("search", ShellActionKind::ShowSearch),
+            ("providers", ShellActionKind::Providers),
+            ("terminal", ShellActionKind::ToggleTerminal),
+            ("stack", ShellActionKind::ToggleStackBrowser),
+            ("quick-commands", ShellActionKind::ToggleQuickCommands),
+            ("settings", ShellActionKind::ShowSettings),
+            ("process-manager", ShellActionKind::ShowProcessManager),
+            ("snip", ShellActionKind::StartSnip),
         ];
         for (verb, expected) in cases {
             let sink = Recorder::default();
-            let reply = handle_argv(&sink, argv(&[OPT_IN, verb]));
+            let reply = run(&sink, false, argv(&[OPT_IN, verb]));
             assert_eq!(
                 reply.status,
                 ReplyStatus::Accepted,
@@ -214,7 +328,7 @@ mod tests {
     #[test]
     fn flag_position_does_not_matter_for_the_opt_in() {
         let sink = Recorder::default();
-        let reply = handle_argv(&sink, argv(&["terminal", OPT_IN]));
+        let reply = run(&sink, false, argv(&["terminal", OPT_IN]));
         assert_eq!(reply.status, ReplyStatus::Accepted);
     }
 
@@ -222,7 +336,7 @@ mod tests {
     fn without_the_explicit_opt_in_nothing_is_dispatched() {
         for verb in ["search", "terminal", "snip", "settings"] {
             let sink = Recorder::default();
-            let reply = handle_argv(&sink, argv(&[verb]));
+            let reply = run(&sink, false, argv(&[verb]));
             assert_eq!(reply.status, ReplyStatus::Rejected, "{verb}");
             assert!(
                 reply.message.contains("explicitly enabled"),
@@ -250,7 +364,7 @@ mod tests {
             ]),
         ] {
             let sink = Recorder::default();
-            let reply = handle_argv(&sink, args.clone());
+            let reply = run(&sink, false, args.clone());
             assert_eq!(reply.status, ReplyStatus::Rejected, "{args:?}");
             assert!(
                 reply
@@ -273,7 +387,7 @@ mod tests {
             argv(&[OPT_IN]),
         ] {
             let sink = Recorder::default();
-            let reply = handle_argv(&sink, args.clone());
+            let reply = run(&sink, false, args.clone());
             assert_eq!(reply.status, ReplyStatus::Rejected, "{args:?}");
             assert!(sink.0.lock().unwrap().is_empty());
         }
@@ -282,41 +396,39 @@ mod tests {
     #[test]
     fn an_exiting_instance_answers_exiting_and_dispatches_nothing() {
         let sink = Recorder::default();
-        let reply = handle_argv_unless_exiting(true, &sink, argv(&[OPT_IN, "search"]));
+        let reply = run(&sink, true, argv(&[OPT_IN, "search"]));
         assert_eq!(reply.status, ReplyStatus::Exiting);
         assert!(sink.0.lock().unwrap().is_empty());
-        let live = handle_argv_unless_exiting(false, &sink, argv(&[OPT_IN, "search"]));
+        let live = run(&sink, false, argv(&[OPT_IN, "search"]));
         assert_eq!(live.status, ReplyStatus::Accepted);
     }
 
     #[test]
     fn bare_second_launch_is_an_accepted_noop() {
         let sink = Recorder::default();
-        let reply = handle_argv(&sink, Vec::new());
+        let reply = run(&sink, false, Vec::new());
         assert_eq!(reply.status, ReplyStatus::Accepted);
         assert!(reply.message.contains("already running"));
         assert!(sink.0.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn sink_failure_is_reported_as_an_error_not_a_rejection() {
+    fn executor_failure_is_reported_as_an_error_not_a_rejection() {
         struct Failing;
-        impl ActionSink for Failing {
-            fn run(&self, _: &AutomationActionKind) -> Result<String, String> {
-                Err("JasonShell is exiting".into())
+        impl ShellExecutor for Failing {
+            fn execute(&self, _: &ShellAction) -> Result<ActionOutput, ActionFailure> {
+                Err(ActionFailure::new(
+                    FailureCode::Failed,
+                    "JasonShell is exiting",
+                ))
             }
         }
-        let reply = handle_argv(&Failing, argv(&[OPT_IN, "search"]));
+        let reply = run(&Failing, false, argv(&[OPT_IN, "search"]));
         assert_eq!(reply.status, ReplyStatus::Error);
         assert_eq!(reply.message, "JasonShell is exiting");
     }
-
-    #[test]
-    fn forwarded_requests_are_marked_as_single_instance_forwards() {
-        // The gate must not leave a forwarded request labelled as a local CLI one.
-        let mut request = automation::parse_cli_args(&argv(&[OPT_IN, "search"])).unwrap();
-        assert_eq!(request.source, AutomationSource::LocalCli);
-        request.source = AutomationSource::SingleInstanceForward;
-        assert!(automation::validate_request(&request).is_ok());
-    }
 }
+
+#[cfg(test)]
+#[path = "forward_tier3_tests.rs"]
+mod tier3_tests;

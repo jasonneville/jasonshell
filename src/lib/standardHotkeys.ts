@@ -1,5 +1,6 @@
 import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
+import type { CustomHotkey } from '../ipc/bindings.js';
 import { type ShellSettings, type StandardHotkeyAction, type StandardHotkeySettings } from './settings';
 
 export const HOTKEY_ACTION_NAMES: Record<StandardHotkeyAction, string> = {
@@ -9,9 +10,12 @@ export const HOTKEY_ACTION_NAMES: Record<StandardHotkeyAction, string> = {
 };
 export const HOTKEY_ACTIONS = Object.keys(HOTKEY_ACTION_NAMES) as StandardHotkeyAction[];
 
+/** A standard action, or `custom:<id>` for a user-set shortcut. */
+export type HotkeyOwner = StandardHotkeyAction | `custom:${string}`;
+
 export interface StandardHotkeyStatus {
   revision: number;
-  bindings: { action: StandardHotkeyAction; id: number; binding: string; active: boolean; reason: string | null; state: 'active' | 'inactive' | 'capturePaused' }[];
+  bindings: { action: HotkeyOwner; id: number; binding: string; active: boolean; reason: string | null; state: 'active' | 'inactive' | 'capturePaused' }[];
 }
 export interface SaveStandardHotkeysResponse {
   committed: true;
@@ -30,8 +34,11 @@ export interface HotkeyCaptureEvent {
   leaseId: string;
   revision: number;
   sequence: number;
-  action: StandardHotkeyAction;
+  action: HotkeyOwner;
   binding: string;
+}
+export function isStandardHotkeyAction(action: string): action is StandardHotkeyAction {
+  return (HOTKEY_ACTIONS as string[]).includes(action);
 }
 export function isCanonicalHotkey(binding: unknown): binding is string {
   // `$` may match before a final newline; require the match to consume the value.
@@ -48,9 +55,9 @@ export function hotkeyDraftError(hotkeys: StandardHotkeySettings): string {
 export function getStandardHotkeyStatus(): Promise<StandardHotkeyStatus> {
   return invoke(IPC_COMMANDS.getStandardHotkeyStatus);
 }
-export async function saveStandardHotkeys(hotkeys: StandardHotkeySettings, revision: number) {
+export async function saveStandardHotkeys(hotkeys: StandardHotkeySettings, customHotkeys: CustomHotkey[], revision: number) {
   // Rust announces the committed settings (`settings:changed`); nothing to broadcast here.
-  return invoke<SaveStandardHotkeysResponse>(IPC_COMMANDS.saveStandardHotkeys, { request: { hotkeys, revision } });
+  return invoke<SaveStandardHotkeysResponse>(IPC_COMMANDS.saveStandardHotkeys, { request: { hotkeys, customHotkeys, revision } });
 }
 export function beginStandardHotkeyCapture(revision: number): Promise<HotkeyCaptureLease> {
   return invoke(IPC_COMMANDS.beginStandardHotkeyCapture, { request: { revision } });

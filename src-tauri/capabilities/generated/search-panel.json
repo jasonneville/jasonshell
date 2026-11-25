@@ -7,10 +7,15 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
+    "allow-get-backdrop-status",
     "allow-get-search-panel-payload",
     "allow-hide-search-panel",
-    "allow-load-ui-state",
+    "allow-list-search-result-actions",
     "allow-relay-shell-event",
-    "allow-resize-search-panel"
+    "allow-resize-search-panel",
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-unsubscribe-state"
   ]
 }

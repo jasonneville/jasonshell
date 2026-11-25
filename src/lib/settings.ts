@@ -1,5 +1,5 @@
 import { invoke } from '../ipc/invoke.js';
-import { IPC_EVENTS } from '../ipc/events.js';
+import type { AutomationSettings as GeneratedAutomationSettings, CustomHotkey } from '../ipc/bindings.js';
 import { serialInvoke } from './ipcLane.js';
 import type { WorkspaceProfile } from './workspaces';
 import { defaultSearchSettings } from './searchSettings.js';
@@ -53,6 +53,9 @@ export interface StackBrowserSettings {
   terminalProfile: StackTerminalProfile;
 }
 
+/** Both switches are off unless the user turned them on in Settings. */
+export type AutomationSettings = Required<GeneratedAutomationSettings>;
+
 export interface ShellSettings {
   schema: typeof SETTINGS_SCHEMA;
   version: typeof CURRENT_SETTINGS_VERSION;
@@ -63,10 +66,11 @@ export interface ShellSettings {
   quickCommands: QuickCommandsSettings;
   stackBrowser: StackBrowserSettings;
   hotkeys: StandardHotkeySettings;
+  automation: AutomationSettings;
+  customHotkeys: CustomHotkey[];
 }
 
 export const SETTINGS_COMMANDS = {
-  load: 'load_shell_settings',
   save: 'save_shell_settings',
   saveShellBarHeight: 'save_shell_bar_height',
   saveShellBarLock: 'save_shell_bar_lock'
@@ -91,7 +95,9 @@ export function defaultShellSettings(): ShellSettings {
     taskHistory: [],
     quickCommands: defaultQuickCommandsSettings(),
     stackBrowser: defaultStackBrowserSettings(),
-    hotkeys: defaultStandardHotkeySettings()
+    hotkeys: defaultStandardHotkeySettings(),
+    automation: { allowMutations: false, allowVoiceMutations: false },
+    customHotkeys: []
   };
 }
 
@@ -129,10 +135,6 @@ export function assertNoSecretSettingKeys(value: unknown, path: string[] = []): 
   }
 }
 
-export async function loadShellSettings(): Promise<ShellSettings> {
-  return invoke<ShellSettings>(SETTINGS_COMMANDS.load);
-}
-
 export async function saveShellSettings(settings: ShellSettings): Promise<ShellSettings> {
   assertNoSecretSettingKeys(settings);
   const saved = await serialInvoke('settings', () =>
@@ -166,27 +168,32 @@ export async function saveShellBarLock(
 }
 
 /**
- * Follow shell settings saved anywhere, by anyone: Rust sends `settings:changed`
- * (redacted settings plus a `sequence`) to the surfaces that render settings after
- * every committed write, including its own (hotkeys, bar geometry). A saving
- * window gets the same single event, so each listener fires once per change;
- * deliveries not newer than the last one seen are dropped.
+ * Follow shell settings saved anywhere, by anyone. Rust owns them: the `settings` state feed delivers the
+ * committed settings (projected for this window: no Quick Commands, no custom shortcut targets for the bars) as
+ * the first frame of the subscription and again after every committed write, including its own (hotkeys, bar
+ * geometry). A saving window gets the same single stream, so each listener fires once per change; the feed's
+ * `(epoch, version)` key drops stale and duplicate frames.
  */
-export function addShellSettingsChangeListener(listener: (settings: ShellSettings) => void): () => void {
-  let lastSequence = 0;
+export function followShellSettings(listener: (settings: ShellSettings) => void): () => void {
   let disposed = false;
-  let unlisten: (() => void) | null = null;
-  void import('../ipc/subscriptions.js')
-    .then(({ listenHere }) => listenHere<{ sequence: number; settings: ShellSettings }>(
-      IPC_EVENTS.settingsChanged,
-      (event) => {
-        const { sequence, settings } = event.payload;
-        if (disposed || !settings || sequence <= lastSequence) return;
-        lastSequence = sequence;
-        listener(settings);
-      }
-    ))
-    .then((dispose) => { if (disposed) dispose(); else unlisten = dispose; })
-    .catch((error) => console.error('[jasonshell] settings listener registration failed', error));
-  return () => { disposed = true; unlisten?.(); unlisten = null; };
+  let stop: (() => void) | null = null;
+  let release: (() => void) | null = null;
+  // Loaded on demand: the store is a Svelte rune module, which plain node tests of this file cannot import.
+  void import('./stateFeed.svelte.js')
+    .then(({ stateFeed }) => {
+      if (disposed) return;
+      const feed = stateFeed('settings');
+      stop = feed.onSnapshot((settings) => {
+        if (!disposed) listener(settings);
+      });
+      release = feed.start();
+    })
+    .catch((error) => console.error('[jasonshell] settings feed registration failed', error));
+  return () => {
+    disposed = true;
+    stop?.();
+    release?.();
+    stop = null;
+    release = null;
+  };
 }

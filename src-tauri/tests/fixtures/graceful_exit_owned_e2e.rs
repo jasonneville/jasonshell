@@ -437,3 +437,106 @@ fn actual_exit_drains_owned_trees_with_stalled_cleanup() {
     }
     assert!(independent.0.try_wait().unwrap().is_none());
 }
+
+// ---- coordinator contract behind `request_exit_for_update` / `request_exit_for_installer` (no AppHandle needed) ----
+
+type Log = std::sync::Arc<Mutex<Vec<(&'static str, Duration)>>>;
+
+fn lane(log: &Log, name: &'static str, started: Instant) -> impl FnOnce() + Send + 'static {
+    let log = log.clone();
+    move || log.lock().unwrap().push((name, started.elapsed()))
+}
+
+fn wait_for(log: &Log, name: &'static str) -> Option<Duration> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        if let Some((_, at)) = log.lock().unwrap().iter().find(|(entry, _)| *entry == name) {
+            return Some(*at);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+#[test]
+fn the_final_lane_runs_once_after_restore_and_never_before_the_deadline() {
+    let coordinator = ExitCoordinator::default();
+    let log: Log = Default::default();
+    let started = Instant::now();
+    let restore = lane(&log, "restore", started);
+    let cleanup_log = log.clone();
+    let outcome = coordinator.request_outcome(
+        || Ok(()),
+        restore,
+        move |_| {
+            cleanup_log
+                .lock()
+                .unwrap()
+                .push(("cleanup", started.elapsed()))
+        },
+        lane(&log, "final", started),
+    );
+    assert_eq!(outcome, Ok(ExitRequest::Accepted));
+    // A second requester (Settings, the installer, a second update install) while the first is pending.
+    let again = coordinator.request_outcome(
+        || Ok(()),
+        lane(&log, "restore-duplicate", started),
+        |_| panic!("a duplicate request must not run cleanup"),
+        lane(&log, "final-duplicate", started),
+    );
+    assert_eq!(
+        again,
+        Ok(ExitRequest::AlreadyAccepted),
+        "duplicates are reported, not run"
+    );
+
+    let final_at = wait_for(&log, "final").expect("the final lane ran");
+    let restore_at = wait_for(&log, "restore").expect("the restore lane ran");
+    assert!(
+        restore_at <= final_at,
+        "restore {restore_at:?} before the final lane {final_at:?}"
+    );
+    assert!(
+        final_at >= DEADLINE - Duration::from_millis(100),
+        "the final lane waits for the whole cleanup budget, ran at {final_at:?}"
+    );
+    thread::sleep(Duration::from_millis(200));
+    let names: Vec<_> = log.lock().unwrap().iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names.iter().filter(|name| **name == "final").count(),
+        1,
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name.ends_with("duplicate")),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn a_refused_request_arms_nothing_and_loses_nothing() {
+    let coordinator = ExitCoordinator::default();
+    let log: Log = Default::default();
+    let started = Instant::now();
+    let refused = coordinator.request_outcome(
+        || Err("Unauthorized Settings instance".to_string()),
+        lane(&log, "restore", started),
+        |_| panic!("cleanup must not run for a refused request"),
+        lane(&log, "final", started),
+    );
+    assert_eq!(refused, Err("Unauthorized Settings instance".to_string()));
+    assert!(
+        coordinator.while_running(|| ()).is_ok(),
+        "a refused request does not start the exit"
+    );
+    thread::sleep(Duration::from_millis(150));
+    assert!(log.lock().unwrap().is_empty(), "no lane ran");
+
+    // The next, valid request is still accepted (the refusal consumed nothing).
+    let accepted = coordinator.request_outcome(|| Ok(()), || {}, |_| {}, || {});
+    assert_eq!(accepted, Ok(ExitRequest::Accepted));
+    assert!(
+        coordinator.while_running(|| ()).is_err(),
+        "new mutations are refused once accepted"
+    );
+}

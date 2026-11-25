@@ -10,17 +10,24 @@ import Terminal from '../../../src/components/TerminalPanelSurface.svelte';
 import { encodeTerminalFrame } from '../../../src/features/terminal/terminalFrames';
 import { applyThemeToElement } from '../../../src/lib/themes';
 import { createCustomTheme } from '../../../src/lib/themePalette';
+import { createFakeStateFeed } from '../../support/mockStateFeed';
 
 const panels = { calendar: Calendar, audio: Audio, tray: Tray, speech: Speech };
 const query = new URLSearchParams(location.search);
 const panel = query.get('panel') ?? 'calendar';
 const ledger: string[] = [];
 const session = { sessionId: 'close-fixture', cwd: 'C:\\fixture', profile: 'powershell', title: 'PowerShell', running: true };
+// The audio, tray and speech-history panels follow state-feed topics; this fixture serves them as the panel under test.
+const windowLabel = panel === 'speech' ? 'speech-history-panel' : `${panel}-panel`;
+const feed = createFakeStateFeed({
+  audio: { masterVolumePercent: 42, inputDevices: [], outputDevices: [], sessions: [] },
+  'tray-icons': [],
+  'speech-history': []
+});
 mockIPC((command, payload) => {
   ledger.push(command);
+  if (feed.handles(command)) return feed.invoke(command, payload as Record<string, unknown>, windowLabel);
   switch (command) {
-    case 'get_audio_state': return { masterVolumePercent: 42, inputDevices: [], outputDevices: [], sessions: [] };
-    case 'get_speech_history': case 'list_system_tray_icons': return [];
     case 'hide_audio_panel': case 'hide_calendar_panel': case 'hide_tray_panel': case 'hide_speech_history_panel': return;
     case 'list_stack_terminals': return [];
     case 'start_persistent_terminal': case 'start_stack_terminal': return session;

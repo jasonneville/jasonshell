@@ -7,12 +7,16 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "allow-get-audio-state",
+    "allow-ack-state",
+    "allow-get-backdrop-status",
     "allow-hide-audio-panel",
-    "allow-load-ui-state",
     "allow-set-app-volume",
     "allow-set-default-audio-input-device",
     "allow-set-default-audio-output-device",
-    "allow-set-master-volume"
+    "allow-set-master-volume",
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-surface-ready",
+    "allow-unsubscribe-state"
   ]
 }

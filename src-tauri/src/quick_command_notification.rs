@@ -77,13 +77,6 @@ pub(crate) struct CompletionSample {
 
 pub(crate) fn install(app: &AppHandle) {
     let runtime = app.state::<Runtime>();
-    let Some(hwnd) = app
-        .get_webview_window(COMMAND_PANEL_LABEL)
-        .and_then(|panel| panel.hwnd().ok())
-    else {
-        return;
-    };
-    runtime.panel_hwnd.store(hwnd.0 as isize, Ordering::Release);
     if crate::shell_windows::build_quick_command_notification_window(app).is_ok() {
         runtime.overlay_available.store(true, Ordering::Release);
         if let Ok(mut audio) = runtime.audio.lock() {
@@ -92,24 +85,44 @@ pub(crate) fn install(app: &AppHandle) {
     }
 }
 
+/// The command panel is lazy: it is created on first open, so its HWND is recorded here at
+/// creation instead of at startup. Until then there is no panel and nothing covers a banner.
+pub(crate) fn panel_created(panel: &WebviewWindow) {
+    if let Ok(hwnd) = panel.hwnd() {
+        panel
+            .app_handle()
+            .state::<Runtime>()
+            .panel_hwnd
+            .store(hwnd.0 as isize, Ordering::Release);
+    }
+}
+
 pub(crate) fn retire_window(app: &AppHandle, label: &str) {
     let runtime = app.state::<Runtime>();
     if label == QUICK_COMMAND_NOTIFICATION_LABEL {
         runtime.overlay_available.store(false, Ordering::Release);
     } else {
-        runtime.panel_hwnd.store(0, Ordering::Release);
+        runtime.panel_hwnd.store(PANEL_RETIRED, Ordering::Release);
     }
     shutdown(app);
 }
 
+/// `panel_hwnd` before the lazy panel exists: nothing is covering a banner.
+const PANEL_ABSENT: isize = 0;
+/// `panel_hwnd` after the panel's window was destroyed: not a window, so never "hidden".
+const PANEL_RETIRED: isize = -1;
+
 fn panel_hidden(runtime: &Runtime) -> bool {
-    let hwnd = HWND(runtime.panel_hwnd.load(Ordering::Acquire) as *mut _);
-    // SAFETY: these are read-only Win32 queries; the panel is a startup-owned HWND.
-    !hwnd.0.is_null()
-        && unsafe {
-            IsWindow(Some(hwnd)).as_bool()
-                && (!IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool())
-        }
+    let raw = runtime.panel_hwnd.load(Ordering::Acquire);
+    if raw == PANEL_ABSENT {
+        return true;
+    }
+    let hwnd = HWND(raw as *mut _);
+    // SAFETY: these are read-only Win32 queries on the panel's own HWND (re-checked with IsWindow).
+    unsafe {
+        IsWindow(Some(hwnd)).as_bool()
+            && (!IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool())
+    }
 }
 
 pub(crate) fn sample_completion(

@@ -1,3 +1,4 @@
+use crate::custom_hotkeys::CustomHotkey;
 use crate::ipc::IpcError;
 use crate::workspaces::{normalize_workspace, WorkspaceProfile};
 use serde::{Deserialize, Serialize};
@@ -184,43 +185,12 @@ fn note_cached(app_handle: &AppHandle, path: &Path, settings: &ShellSettings) {
 
 fn note_saved(app_handle: &AppHandle, path: &Path, saved: &ShellSettings) {
     note_cached(app_handle, path, saved);
-    emit_settings_changed(app_handle, saved);
-}
-
-/// Surfaces that render settings and must follow a change made anywhere,
-/// including by Rust itself (hotkeys, bar geometry).
-const SETTINGS_CHANGE_LISTENERS: &[&str] = &[
-    crate::contracts::surfaces::TOP_BAR,
-    crate::contracts::surfaces::BOTTOM_BAR,
-    crate::contracts::surfaces::SETTINGS_PANEL,
-];
-
-/// `settings:changed` payload. `sequence` orders deliveries (it only grows while
-/// the process runs); the settings are the non-Quick-Commands view.
-#[derive(Clone, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SettingsChanged {
-    pub sequence: u32,
-    pub settings: ShellSettings,
-}
-
-/// Sent while the write lock is still held, so the sequence matches commit order.
-fn emit_settings_changed(app_handle: &AppHandle, saved: &ShellSettings) {
-    static SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let payload = SettingsChanged {
-        sequence: SEQUENCE
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            .wrapping_add(1),
-        settings: settings_for_caller(saved.clone(), ""),
-    };
-    if let Err(error) = crate::ipc::emit::to_labels(
-        app_handle,
-        SETTINGS_CHANGE_LISTENERS,
-        crate::contracts::events::SETTINGS_CHANGED,
-        payload,
-    ) {
-        tracing::debug!(%error, "settings:changed delivery failed for a surface");
-    }
+    // Clipboard history starts and stops with its setting; the worker never blocks this write lock.
+    crate::clipboard_history::request_setting(app_handle, saved.search.clipboard_history);
+    // Called while the write lock is still held, so the feed's version order is the commit order. The
+    // `settings` topic reads the cached settings at send time and projects them per window
+    // (`settings_for_caller`): the Settings window gets custom shortcut targets, the bars get none.
+    crate::state_feed::notify(app_handle, crate::state_feed::StateTopic::Settings);
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, specta::Type)]
@@ -243,6 +213,45 @@ pub struct ShellSettings {
     pub quick_commands: QuickCommandsSettings,
     #[serde(default = "default_standard_hotkeys")]
     pub hotkeys: StandardHotkeySettings,
+    /// Edited only by the Settings window; every other writer preserves it from disk.
+    #[serde(default)]
+    pub automation: AutomationSettings,
+    /// Written only by the hotkey transaction. Entries that fail to parse are dropped at load.
+    #[serde(default, deserialize_with = "deserialize_lenient_custom_hotkeys")]
+    #[specta(type = Vec<CustomHotkey>)]
+    pub custom_hotkeys: Vec<CustomHotkey>,
+}
+
+/// The persisted automation switches (both off by default). No automation verb, hotkey or voice phrase can write
+/// them: only the Settings window can, through `save_shell_settings`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct AutomationSettings {
+    pub allow_mutations: bool,
+    pub allow_voice_mutations: bool,
+}
+
+impl AutomationSettings {
+    pub fn policy(self) -> crate::shell_action::AutomationPolicy {
+        crate::shell_action::AutomationPolicy {
+            allow_mutations: self.allow_mutations,
+            allow_voice_mutations: self.allow_voice_mutations,
+        }
+    }
+}
+
+/// A downgraded or hand-edited file may hold entries this build cannot parse (an unknown future action, an extra
+/// field): they are dropped one by one instead of failing the whole settings load.
+fn deserialize_lenient_custom_hotkeys<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<CustomHotkey>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Array(items) => items
+            .into_iter()
+            .filter_map(|item| serde_json::from_value(item).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash, specta::Type)]
@@ -364,6 +373,12 @@ pub struct SearchSettings {
     pub everything: EverythingSearchSettings,
     #[serde(default)]
     pub web_engine: WebSearchEngine,
+    /// Text-only, memory-only clipboard history for the `clip ` search. Off by default.
+    #[serde(default)]
+    pub clipboard_history: bool,
+    /// Ids of search plugins the user switched on. Plugins are off until listed here.
+    #[serde(default)]
+    pub enabled_plugins: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
@@ -549,6 +564,8 @@ impl Default for ShellSettings {
             task_history: Vec::new(),
             quick_commands: QuickCommandsSettings::default(),
             hotkeys: default_standard_hotkeys(),
+            automation: AutomationSettings::default(),
+            custom_hotkeys: Vec::new(),
         }
     }
 }
@@ -575,6 +592,8 @@ impl Default for SearchSettings {
             result_limit: default_search_result_limit(),
             everything: EverythingSearchSettings::default(),
             web_engine: WebSearchEngine::default(),
+            clipboard_history: false,
+            enabled_plugins: Vec::new(),
         }
     }
 }
@@ -671,20 +690,40 @@ pub async fn save_shell_settings(
             let _admission = admission;
             if label == crate::contracts::surfaces::COMMAND_PANEL {
                 save_shell_settings_for_app(&app_handle, settings)
-            } else {
-                // The owner-only data is read and merged under the same write lock as
-                // native hotkey registration and persistence; never return it here.
+                    .map(|saved| settings_for_caller(saved, &label))
+            } else if label == crate::contracts::surfaces::SETTINGS_PANEL {
+                // Only this branch may change the automation switches. The owner-only data is read and
+                // merged under the same write lock as native hotkey registration and persistence; never
+                // return it here.
                 save_settings_panel_for_app(&app_handle, settings)
                     .map(|saved| settings_for_caller(saved, &label))
+            } else {
+                Err("this window cannot save shell settings".to_string())
             }
         })
         .await)
         .map_err(IpcError::from)
 }
 
+/// The `settings` feed payload for one window: the committed settings projected like every other settings
+/// answer (no Quick Commands, no custom shortcut targets except for the Settings window). Reads the cache
+/// (a stat, and a read after an outside change): call it off the UI thread.
+pub(crate) fn settings_feed_snapshot(
+    app_handle: &AppHandle,
+    label: &str,
+) -> Result<ShellSettings, String> {
+    load_shell_settings_for_app(app_handle).map(|settings| settings_for_caller(settings, label))
+}
+
 fn settings_for_caller(mut settings: ShellSettings, caller: &str) -> ShellSettings {
     if caller != crate::contracts::surfaces::COMMAND_PANEL {
         settings.quick_commands = QuickCommandsSettings::default();
+    }
+    if caller != crate::contracts::surfaces::SETTINGS_PANEL {
+        // Only the Settings window edits custom shortcut targets (folders, ids): nobody else receives them.
+        for hotkey in &mut settings.custom_hotkeys {
+            hotkey.target = None;
+        }
     }
     settings
 }
@@ -755,6 +794,18 @@ pub(crate) fn load_shell_settings_for_app(app_handle: &AppHandle) -> Result<Shel
         None => load_settings_from_path(&path),
     }
 }
+/// The automation switches as they are on disk right now (the validated cache while the file is unchanged),
+/// without cloning the settings. Read for every automation request so turning a switch off takes effect at once.
+/// Does a file stat: call off the UI thread.
+pub(crate) fn automation_settings_for_app(
+    app_handle: &AppHandle,
+) -> Result<AutomationSettings, String> {
+    let path = settings_path(app_handle)?;
+    match app_handle.try_state::<SettingsStore>() {
+        Some(store) => store.load_fresh(&path).map(|settings| settings.automation),
+        None => load_settings_from_path(&path).map(|settings| settings.automation),
+    }
+}
 /// Identity of one settings-file revision. Equal stamps mean an unchanged file (including absent).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SettingsFileStamp {
@@ -789,6 +840,8 @@ pub struct SaveStandardHotkeysRequest {
     #[serde(deserialize_with = "deserialize_explicit_hotkeys")]
     #[specta(type = StandardHotkeySettings)]
     pub hotkeys: StandardHotkeySettings,
+    /// Explicit and required: an old-shaped request must not silently delete the user's bindings.
+    pub custom_hotkeys: Vec<CustomHotkey>,
     #[specta(type = specta_typescript::Number)]
     pub revision: u64,
 }
@@ -828,6 +881,30 @@ pub struct StandardHotkeyCaptureRequest {
     pub lease_id: String,
     #[specta(type = specta_typescript::Number)]
     pub revision: u64,
+}
+
+/// Choices for the custom-hotkey target pickers. Settings never receives Quick Command bodies, so ids and labels
+/// come from here; built-in themes and snap layouts come from Rust so the renderer holds no duplicate list.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyActionTargets {
+    pub quick_commands: Vec<crate::shell_action::ListEntry>,
+    pub themes: Vec<crate::shell_action::ThemeEntry>,
+    pub snap_actions: Vec<crate::shell_action::ListEntry>,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_hotkey_action_targets(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+) -> Result<HotkeyActionTargets, IpcError> {
+    crate::ipc::policy::authorize(&window, "list_hotkey_action_targets")?;
+    (crate::ipc::blocking::run_blocking("list_hotkey_action_targets", move || {
+        crate::shell_executor::hotkey_action_targets(&app_handle)
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[cfg(windows)]
@@ -932,13 +1009,15 @@ pub async fn save_standard_hotkeys(
         let path = settings_path(&app)?;
         standard_hotkey_save_response(
             || {
-                save_standard_hotkeys_transaction(
+                save_hotkey_settings_transaction(
                     &path,
                     request.hotkeys,
-                    |hotkeys| {
+                    request.custom_hotkeys,
+                    |hotkeys, custom| {
                         crate::windows_key_hook::register_standard_hotkeys(
                             caller.clone(),
                             hotkeys.clone(),
+                            custom.to_vec(),
                             request.revision,
                         )
                     },
@@ -981,13 +1060,16 @@ fn standard_hotkey_save_response(
     }))
 }
 
-// The explicit shortcut Save path. Its snapshot is supplied by the native
-// owner and may contain vacant upgrade slots; disk settings are not rollback
-// authority. The lock serializes all settings owners through publication.
-fn save_standard_hotkeys_transaction<Snapshot>(
+// The explicit shortcut Save path: the eight standard bindings and up to sixteen custom ones, all or
+// nothing. Its snapshot is supplied by the native owner and may contain vacant upgrade slots; disk
+// settings are not rollback authority. The lock serializes all settings owners through publication.
+// Both lists are validated before anything is registered; only `hotkeys` and `custom_hotkeys` are
+// replaced, so the automation switches always come from the fresh file.
+fn save_hotkey_settings_transaction<Snapshot>(
     path: &Path,
     hotkeys: StandardHotkeySettings,
-    register: impl FnOnce(&StandardHotkeySettings) -> Result<Snapshot, String>,
+    custom: Vec<CustomHotkey>,
+    register: impl FnOnce(&StandardHotkeySettings, &[CustomHotkey]) -> Result<Snapshot, String>,
     persist: impl FnOnce(&Path, ShellSettings) -> Result<ShellSettings, String>,
     restore: impl FnOnce(Snapshot) -> Result<(), String>,
 ) -> Result<ShellSettings, String> {
@@ -995,9 +1077,12 @@ fn save_standard_hotkeys_transaction<Snapshot>(
         .lock()
         .map_err(|_| "settings write lock is poisoned")?;
     let hotkeys = validate_standard_hotkey_settings(hotkeys)?;
+    let custom = crate::custom_hotkeys::validate_custom_hotkeys(custom, &hotkeys)
+        .map_err(|error| error.to_string())?;
     let mut settings = load_settings_from_path(path)?;
     settings.hotkeys = hotkeys;
-    let previous = register(&settings.hotkeys)?;
+    settings.custom_hotkeys = custom;
+    let previous = register(&settings.hotkeys, &settings.custom_hotkeys)?;
     match persist(path, settings) {
         Ok(saved) => Ok(saved),
         Err(error) => match restore(previous) {
@@ -1131,8 +1216,13 @@ fn save_unrelated_settings_locked(
 ) -> Result<ShellSettings, String> {
     let previous = load_settings_from_path(path)?;
     settings.hotkeys = previous.hotkeys;
+    // Custom shortcuts are only ever written by the hotkey transaction.
+    settings.custom_hotkeys = previous.custom_hotkeys;
     if panel {
         settings.quick_commands = previous.quick_commands;
+    } else {
+        // Only the Settings window can change the automation switches.
+        settings.automation = previous.automation;
     }
     save_settings_to_path(path, settings)
 }
@@ -1202,8 +1292,12 @@ fn try_update_settings_to_path<T>(
     let mut settings = load_settings_from_path(path)?;
     let previous_quick_commands = settings.quick_commands.clone();
     let previous_hotkeys = settings.hotkeys.clone();
+    let previous_custom = settings.custom_hotkeys.clone();
+    let previous_automation = settings.automation;
     let output = update(&mut settings)?;
     settings.hotkeys = previous_hotkeys;
+    settings.custom_hotkeys = previous_custom;
+    settings.automation = previous_automation;
     if settings.quick_commands.entries != previous_quick_commands.entries
         || settings.quick_commands.list_width != previous_quick_commands.list_width
     {
@@ -1332,6 +1426,8 @@ fn load_settings_from_path(path: &Path) -> Result<ShellSettings, String> {
             return Ok(ShellSettings::default());
         }
     };
+    let mut value = value;
+    drop_unreadable_automation(&mut value);
     let missing = MissingHotkeys::from_value(&value);
     let settings = migrate_settings_value(value)?;
     reject_secret_setting_keys(
@@ -1339,7 +1435,29 @@ fn load_settings_from_path(path: &Path) -> Result<ShellSettings, String> {
             .map_err(|error| format!("failed to inspect shell settings: {error}"))?,
         &[],
     )?;
-    validate_settings_with_missing(settings, missing)
+    let mut settings = validate_settings_with_missing(settings, missing)?;
+    settings.custom_hotkeys = crate::custom_hotkeys::sanitize_loaded(
+        std::mem::take(&mut settings.custom_hotkeys),
+        &settings.hotkeys,
+    );
+    Ok(settings)
+}
+
+/// A damaged or hand-edited `automation` section must never stop the file from loading, and must never turn a
+/// switch on: any error means both switches off. Requests stay strict (`ShellSettings` itself still rejects it).
+fn drop_unreadable_automation(value: &mut Value) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    // A JSON array would also deserialize into the struct (as a sequence), so only an object is readable.
+    let unreadable = object.get("automation").is_some_and(|section| {
+        !section.is_object()
+            || serde_json::from_value::<AutomationSettings>(section.clone()).is_err()
+    });
+    if unreadable {
+        object.remove("automation");
+        tracing::warn!("the saved automation section was unreadable; both switches are off");
+    }
 }
 
 fn save_settings_to_path(path: &Path, settings: ShellSettings) -> Result<ShellSettings, String> {
@@ -1417,6 +1535,8 @@ fn validate_settings_with_missing(
     if settings.search.everything.content_search_enabled {
         settings.search.everything.content_search_enabled = false;
     }
+    settings.search.enabled_plugins =
+        validate_enabled_plugin_ids(std::mem::take(&mut settings.search.enabled_plugins))?;
 
     let mut workspaces = Vec::with_capacity(settings.workspaces.len());
     for workspace in settings.workspaces {
@@ -1426,6 +1546,28 @@ fn validate_settings_with_missing(
     settings.quick_commands = validate_quick_commands_settings(settings.quick_commands)?;
     settings.hotkeys = validate_hotkeys_with_missing(settings.hotkeys, missing)?;
     Ok(settings)
+}
+
+/// Duplicates collapse keeping first order; a malformed id or too many plugins is refused so the
+/// stored list can never name a path-like or unbounded value.
+fn validate_enabled_plugin_ids(ids: Vec<String>) -> Result<Vec<String>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut unique = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !crate::search_plugins::is_valid_plugin_id(&id) {
+            return Err("search plugin ids use lowercase letters, digits, '.', '_' and '-'".into());
+        }
+        if seen.insert(id.clone()) {
+            unique.push(id);
+        }
+    }
+    if unique.len() > crate::search_plugins::MAX_ENABLED_PLUGINS {
+        return Err(format!(
+            "at most {} search plugins can be enabled",
+            crate::search_plugins::MAX_ENABLED_PLUGINS
+        ));
+    }
+    Ok(unique)
 }
 
 const MAX_HOTKEY_BINDING_LENGTH: usize = 32;
@@ -1825,7 +1967,7 @@ fn normalize_optional_absolute_dir(
     Ok(Some(value.to_string()))
 }
 
-fn is_slug_safe_id(value: &str) -> bool {
+pub(crate) fn is_slug_safe_id(value: &str) -> bool {
     if value.is_empty() {
         return false;
     }
@@ -3042,10 +3184,11 @@ mod tests {
         let mut hotkeys = ShellSettings::default().hotkeys;
         hotkeys.search = CanonicalHotkeyBinding("Alt+K".into());
         let lock_was_held = std::cell::Cell::new(false);
-        let saved = save_standard_hotkeys_transaction(
+        let saved = save_hotkey_settings_transaction(
             &path,
             hotkeys,
-            |_| Ok(()),
+            Vec::new(),
+            |_, _| Ok(()),
             |path, settings| {
                 let saved = persist_settings_to_path(path, settings, MissingHotkeys::default())?;
                 store.note_persisted(path, &saved);
@@ -3106,6 +3249,13 @@ mod tests {
         assert!(error.contains("unsupported quick command order version"));
     }
 }
+#[cfg(test)]
+#[path = "settings_search_tier3_tests.rs"]
+mod search_tier3_tests;
 #[cfg(all(test, windows))]
 #[path = "../tests/fixtures/graceful_exit_settings_probe.rs"]
 pub(crate) mod shutdown_test_probe;
+
+#[cfg(test)]
+#[path = "settings_automation_tier3_tests.rs"]
+mod automation_tier3_tests;

@@ -1,6 +1,5 @@
 .speech-history-panel {
-  animation: speech-history-enter var(--js-duration-fast) var(--js-ease-decelerate);
-  background: var(--js-bg-surface);
+  background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
   border: 1px solid var(--js-color-border-soft);
   border-radius: var(--js-radius-md);
   box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
@@ -37,8 +36,6 @@
 .speech-history-content li span.copied { color: var(--js-color-accent); }
 .speech-history-state { align-items: center; color: var(--js-color-text-muted); display: flex; font-size: var(--js-text-caption); height: 100%; justify-content: center; margin: 0; padding: var(--js-space-4); text-align: center; }
 
-@keyframes speech-history-enter { from { opacity: 0; transform: translateY(calc(-1 * var(--js-space-1))); } }
-@media (prefers-reduced-motion: reduce) { .speech-history-panel { animation: none; } }
 @media (forced-colors: active) {
   .speech-history-panel, .speech-history-header, .speech-history-content li, .speech-history-copy { border-color: CanvasText; }
   .speech-history-content li span.copied { color: LinkText; }

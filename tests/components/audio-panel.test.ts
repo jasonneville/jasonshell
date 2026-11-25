@@ -1,11 +1,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createFakeStateFeed, type FakeStateFeed } from '../support/mockStateFeed';
 import { createMockEvents, createMockIpc } from '../support/mockIpc';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
 import { tauriMocks } from './setup';
 import AudioPanelSurface from '../../src/components/AudioPanelSurface.svelte';
 
-const state = () => ({
-  masterVolumePercent: 40,
+// The panel follows the Rust `audio` feed while it is open (no pull command, no poll timer); mutation
+// commands keep returning an AudioState that the panel must never use as state.
+const state = (masterVolumePercent = 40) => ({
+  masterVolumePercent,
   outputDevices: [{ id: 'out-1', name: 'Speakers' }, { id: 'out-2', name: 'Headset' }],
   inputDevices: [{ id: 'in-1', name: 'Built-in mic' }],
   defaultOutputDeviceId: 'out-1',
@@ -14,22 +18,29 @@ const state = () => ({
 });
 let ipc = createMockIpc();
 let events = createMockEvents();
+let server: FakeStateFeed;
 
 beforeEach(() => {
+  resetStateFeedsForTests();
+  server = createFakeStateFeed({ audio: state() });
   ipc = createMockIpc({
-    get_audio_state: state,
-    set_master_volume: ({ request }) => ({ ...state(), masterVolumePercent: (request as { volumePercent: number }).volumePercent }),
+    set_master_volume: ({ request }) => state((request as { volumePercent: number }).volumePercent),
     set_app_volume: () => state(),
     set_default_audio_output_device: () => state(),
     set_default_audio_input_device: () => state(),
     hide_audio_panel: () => undefined,
-  });
+  }, { strict: false });
   events = createMockEvents();
   const tauri = tauriMocks();
-  tauri.invoke.mockImplementation(ipc.invoke);
+  tauri.invoke.mockImplementation(server.wrap(ipc.invoke as never, 'audio-panel'));
   tauri.listen.mockImplementation(events.listen);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  resetStateFeedsForTests();
+});
+
+const master = () => screen.getByRole('slider', { name: 'Master volume' }) as HTMLInputElement;
 
 async function open() {
   render(AudioPanelSurface);
@@ -38,10 +49,10 @@ async function open() {
   await screen.findByRole('slider', { name: 'Master volume' });
 }
 
-it('does not read audio state until the panel is opened, then shows master, devices and per-app sliders', async () => {
+it('does not subscribe until the panel is opened, then shows master, devices and per-app sliders', async () => {
   render(AudioPanelSurface);
   await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
-  expect(ipc.callsOf('get_audio_state')).toHaveLength(0);
+  expect(server.subscribeCalls).toHaveLength(0);
   expect(screen.getByRole('dialog', { name: 'Sound controls' })).toBeTruthy();
   await events.emit('audio-panel:open');
   expect((await screen.findByRole('slider', { name: 'Master volume' }) as HTMLInputElement).value).toBe('40');
@@ -51,9 +62,9 @@ it('does not read audio state until the panel is opened, then shows master, devi
   expect(screen.getByRole('slider', { name: 'Player volume' })).toBeTruthy();
 });
 
-it('shows a status message instead of controls when the audio state cannot be read', async () => {
+it('shows a status message instead of controls when the audio feed reports a failure', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  ipc.on('get_audio_state', () => { throw new Error('mmdevice'); });
+  server.fail('audio', 'failed');
   render(AudioPanelSurface);
   await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
   await events.emit('audio-panel:open');
@@ -63,7 +74,7 @@ it('shows a status message instead of controls when the audio state cannot be re
 
 it('master slider sends a normalised volume request', async () => {
   await open();
-  await fireEvent.input(screen.getByRole('slider', { name: 'Master volume' }), { target: { value: '63' } });
+  await fireEvent.input(master(), { target: { value: '63' } });
   await waitFor(() => expect(ipc.callsOf('set_master_volume')).toHaveLength(1));
   expect(ipc.argsOf('set_master_volume')).toEqual([{ request: { volumePercent: 63 } }]);
 });
@@ -83,34 +94,132 @@ it('choosing default devices sends the device id for the right direction', async
   expect(ipc.callsOf('set_default_audio_input_device')).toHaveLength(0);
 });
 
-it('a failed update reports the error and re-reads the authoritative state', async () => {
+it('changes pushed by Rust reach the open panel', async () => {
+  await open();
+  server.publish('audio', state(55));
+  await waitFor(() => expect(master().value).toBe('55'));
+});
+
+it('a command result is never state: the slider follows the feed, not the mutation return value', async () => {
+  await open();
+  let settle!: () => void;
+  const gate = new Promise<void>((resolve) => { settle = resolve; });
+  // Rust committed 62 (it clamped the request) and replies with an unrelated AudioState the panel must never use.
+  ipc.on('set_master_volume', async () => { await gate; server.project('audio', () => state(62)); return state(99); });
+  await fireEvent.input(master(), { target: { value: '63' } });
+  await waitFor(() => expect(ipc.callsOf('set_master_volume')).toHaveLength(1));
+  expect(master().value).toBe('63');
+  settle();
+  await waitFor(() => expect(master().value).toBe('62'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(master().value).toBe('62');
+  server.project('audio', () => state(61));
+  server.publish('audio', state(61));
+  await waitFor(() => expect(master().value).toBe('61'));
+});
+
+it('keeps the optimistic slider value while a command is in flight and applies the newest feed snapshot after it settles', async () => {
+  await open();
+  let settle!: () => void;
+  const gate = new Promise<void>((resolve) => { settle = resolve; });
+  ipc.on('set_master_volume', async () => { await gate; return state(63); });
+  await fireEvent.input(master(), { target: { value: '63' } });
+  await waitFor(() => expect(ipc.callsOf('set_master_volume')).toHaveLength(1));
+  server.publish('audio', state(41)); // a poll frame produced before the command committed
+  await waitFor(() => expect(server.ackCalls.length).toBeGreaterThanOrEqual(2));
+  expect(master().value).toBe('63');
+  server.publish('audio', state(63)); // the post-commit frame
+  settle();
+  await waitFor(() => expect(master().value).toBe('63'));
+  expect(ipc.callsOf('set_master_volume')).toHaveLength(1);
+});
+
+it('a failed update reports the error; the next feed snapshot restores the controls with Rust\'s real value', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await open();
   ipc.on('set_master_volume', () => { throw new Error('denied'); });
-  const before = ipc.callsOf('get_audio_state').length;
-  await fireEvent.input(screen.getByRole('slider', { name: 'Master volume' }), { target: { value: '10' } });
+  await fireEvent.input(master(), { target: { value: '10' } });
   expect(await screen.findByText('Audio update failed')).toBeTruthy();
-  await waitFor(() => expect(ipc.callsOf('get_audio_state').length).toBeGreaterThan(before));
+  expect(ipc.calls.filter((call) => call.command.startsWith('get_'))).toHaveLength(0); // no pull to re-read
+  server.publish('audio', state(40));
+  await waitFor(() => expect(screen.queryByText('Audio update failed')).toBeNull());
+  expect(master().value).toBe('40');
 });
 
-it('refresh button re-reads state; Escape and the close button hide the panel', async () => {
+it('refresh subscribes again; Escape and the close button hide the panel and release the feed', async () => {
   await open();
   await fireEvent.click(screen.getByRole('button', { name: 'Refresh sound devices' }));
-  await waitFor(() => expect(ipc.callsOf('get_audio_state')).toHaveLength(2));
+  await waitFor(() => expect(server.subscribeCalls).toHaveLength(2));
+  expect(server.subscribeCalls[1].owner).toBeGreaterThan(server.subscribeCalls[0].owner);
   await fireEvent.keyDown(window, { key: 'Escape' });
   await waitFor(() => expect(ipc.callsOf('hide_audio_panel')).toHaveLength(1));
+  await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
   await fireEvent.click(screen.getByRole('button', { name: 'Close sound controls' }));
   await waitFor(() => expect(ipc.callsOf('hide_audio_panel')).toHaveLength(2));
 });
 
-it('polls while visible and stops polling once the panel closes', async () => {
+it('never polls: a minute of fake time adds no IPC except feed acknowledgements', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   await open();
-  const base = ipc.callsOf('get_audio_state').length;
-  await vi.advanceTimersByTimeAsync(2100);
-  expect(ipc.callsOf('get_audio_state').length).toBeGreaterThan(base);
-  const polled = ipc.callsOf('get_audio_state').length;
+  const before = ipc.calls.length;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(ipc.calls.length).toBe(before);
   await events.emit('audio-panel:closed');
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(ipc.callsOf('get_audio_state').length).toBe(polled);
+  await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
+});
+
+it('an older command that fails after a newer one was issued is ignored: no error, the slider stays on the newest value', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await open();
+  let failFirst!: () => void;
+  const firstFails = new Promise<void>((_, reject) => { failFirst = () => reject(new Error('denied')); });
+  let call = 0;
+  ipc.on('set_master_volume', async () => { call += 1; if (call === 1) await firstFails; return state(70); });
+  server.project('audio', () => state(70)); // what Rust holds once the newer command committed
+  await fireEvent.input(master(), { target: { value: '60' } });
+  await fireEvent.input(master(), { target: { value: '70' } });
+  await waitFor(() => expect(ipc.callsOf('set_master_volume').length).toBeGreaterThanOrEqual(1));
+  failFirst();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(screen.queryByText('Audio update failed')).toBeNull();
+  expect(master().value).toBe('70');
+});
+
+it('the dead cross-window refresh event contract stays gone', async () => {
+  const { IPC_EVENTS } = await import('../../src/ipc/events');
+  expect(Object.values(IPC_EVENTS) as string[]).not.toContain('audio:refresh');
+});
+
+it('a frame that arrives before the command resolves is held; the first frame of the refresh after it wins', async () => {
+  await open();
+  let settle!: () => void;
+  const gate = new Promise<void>((resolve) => { settle = resolve; });
+  ipc.on('set_master_volume', async () => { await gate; return state(99); });
+  await fireEvent.input(master(), { target: { value: '63' } });
+  await waitFor(() => expect(ipc.callsOf('set_master_volume')).toHaveLength(1));
+  server.project('audio', () => state(64));
+  server.publish('audio', state(64)); // post-commit frame, still before the reply
+  await waitFor(() => expect(server.ackCalls.length).toBeGreaterThanOrEqual(2));
+  expect(master().value).toBe('63');
+  settle();
+  await waitFor(() => expect(master().value).toBe('64'));
+});
+
+it('frames held back while a command is pending are dropped; once it settles the panel shows what Rust holds then', async () => {
+  await open();
+  let settle!: () => void;
+  const gate = new Promise<void>((resolve) => { settle = resolve; });
+  ipc.on('set_master_volume', async () => { await gate; return state(63); });
+  await fireEvent.input(master(), { target: { value: '63' } });
+  await waitFor(() => expect(ipc.callsOf('set_master_volume')).toHaveLength(1));
+  server.publish('audio', state(41)); // produced before the command committed: never applied
+  await waitFor(() => expect(server.ackCalls.length).toBeGreaterThanOrEqual(2));
+  expect(master().value).toBe('63');
+  // Rust settled on a value the optimistic slider could not know (it clamped the request); no further frame follows.
+  server.project('audio', () => state(70));
+  settle();
+  await waitFor(() => expect(master().value).toBe('70'));
+  // The authoritative value came from a fresh subscription (the first frame is read after the mutation).
+  expect(server.subscribeCalls).toHaveLength(2);
+  expect(server.subscribeCalls[1].owner).toBeGreaterThan(server.subscribeCalls[0].owner);
 });

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-note-search-activation"
+description = "Enables the note_search_activation command without any pre-configured scope."
+commands.allow = ["note_search_activation"]
+
+[[permission]]
+identifier = "deny-note-search-activation"
+description = "Denies the note_search_activation command without any pre-configured scope."
+commands.deny = ["note_search_activation"]

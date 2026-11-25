@@ -34,14 +34,15 @@ test('command panel is routed as a dedicated auxiliary shell surface', () => {
   assert.match(shellWindowsSource, /COMMAND_PANEL_LABEL: &str = "command-panel"/);
   assert.match(shellWindowsSource, /COMMAND_PANEL_WIDTH_LOGICAL: f64 = 460\.0/);
   assert.match(shellWindowsSource, /COMMAND_PANEL_HEIGHT_LOGICAL: f64 = 420\.0/);
-  assert.match(shellWindowsSource, /build_command_panel_window\(app\)/);
-  assert.match(shellWindowsSource, /fn build_command_panel_window\(app: &App\)[\s\S]*?\.resizable\(true\)/);
+  assert.match(shellWindowsSource, /label: COMMAND_PANEL_LABEL,/); // lazy: built from LAZY_SPECS on first open
+  assert.match(shellWindowsSource, /label: COMMAND_PANEL_LABEL,[\s\S]*?resizable: true/);
   assert.match(mainSource, /mod command_panel;/);
   assert.match(mainSource, /command_panel::show_command_panel/);
   assert.match(mainSource, /command_panel::hide_command_panel/);
   assert.match(mainSource, /shell_windows::COMMAND_PANEL_LABEL[\s\S]*WindowEvent::Focused\(false\)/);
-  assert.match(mainSource, /emit_to\(\s*shell_windows::TOP_BAR_LABEL,\s*command_panel::COMMAND_PANEL_CLOSED_EVENT/);
-  assert.match(commandPanelRs, /pub fn show_command_panel/);
+  // Focus loss dismisses through the closing-motion request; the top bar hears `closed` at that request.
+  assert.match(mainSource, /command_panel::hide_command_panel_for\(\s*&app_handle,\s*surface_hide::Reason::FocusLoss/);
+  assert.match(commandPanelRs, /pub async fn show_command_panel/);
   assert.match(commandPanelRs, /pub fn hide_command_panel/);
   assert.match(commandPanelRs, /pub fn save_command_panel_size/);
   assert.match(capabilitySource, /"command-panel"/);
@@ -104,9 +105,8 @@ test('command panel surface includes compact list actions, resize controls, and 
   assert.match(commandPanelSource, /runQuickCommand/);
   assert.match(commandPanelSource, /quickCommandRunRequest/);
   assert.match(commandPanelSource, /stopQuickCommand/);
-  assert.match(commandPanelSource, /listQuickCommandHistory/);
-  assert.match(commandPanelSource, /listQuickCommandHistory\(\)/);
-  assert.match(commandPanelSource, /const allRuns = await listQuickCommandHistory\(\);/);
+  assert.match(commandPanelSource, /stateFeed\('quick-command-history'\)/);
+  assert.match(commandPanelSource, /const allRuns = await readQuickCommandHistory\(\);/);
   assert.match(commandPanelSource, /Configuration/);
   assert.match(commandPanelSource, /Previous runs/);
   assert.doesNotMatch(commandPanelSource, /history\.slice\(0, 12\)/);
@@ -173,11 +173,12 @@ test('command panel surface includes compact list actions, resize controls, and 
   assert.match(commandPanelSource, /Confirm Delete/);
   assert.match(commandPanelSource, /focusDeleteConfirmation\(\)/);
   assert.match(commandPanelSource, /restoreDeleteTriggerFocus\(\)/);
-  assert.match(commandPanelSource, /const latestRuns = await listQuickCommandHistory\(\{ id \}\);/);
+  assert.match(commandPanelSource, /const latestRuns = await readQuickCommandHistory\(\{ id \}\);/);
   assert.match(commandPanelSource, /if \(latestRuns\.some\(\(run\) => run\.running\)\) \{[\s\S]*Cannot delete quick command while it is running\./);
   assert.match(commandPanelSource, /event\.key === 'Escape'/);
   assert.match(commandPanelSource, /event\.key !== 'Tab'/);
-  assert.match(commandPanelSource, /window\.setInterval\(/);
+  // The 1.1 s history poll is retired: runs arrive on the quick-command-history feed, so the panel owns no interval timer.
+  assert.doesNotMatch(commandPanelSource, /setInterval\(/);
   assert.match(commandPanelCss, /grid-template-columns: minmax\(8rem, var\(--command-list-width\)\)/);
   assert.match(commandPanelSource, /<Spinner label=/);
   assert.match(commandPanelSource, /hideCommandPanel/);
@@ -214,7 +215,6 @@ test('command panel Rust placement clamps inside monitor work area and shrinks o
   assert.match(commandPanelRs, /current_monitor\(\)[\s\S]*?work_area\(\)/);
   assert.match(commandPanelRs, /let target_size = PhysicalSize::new\(panel_width as u32, panel_height as u32\)/);
   assert.match(commandPanelRs, /set_size\(target_size\)/);
-  assert.match(commandPanelRs, /emit_to\(TOP_BAR_LABEL, COMMAND_PANEL_CLOSED_EVENT/);
 });
 
 test('command panel close lifecycle avoids resize and minimize/maximize disappearance', () => {

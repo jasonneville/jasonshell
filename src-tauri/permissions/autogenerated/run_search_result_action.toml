@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-search-result-action"
+description = "Enables the run_search_result_action command without any pre-configured scope."
+commands.allow = ["run_search_result_action"]
+
+[[permission]]
+identifier = "deny-run-search-result-action"
+description = "Denies the run_search_result_action command without any pre-configured scope."
+commands.deny = ["run_search_result_action"]

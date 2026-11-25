@@ -1,34 +1,39 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
-import { defaultShellSettings } from '../../src/lib/settings';
+import { createSettingsFeed, isFeedCommand } from '../support/settingsFeed';
+import type { FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'settings-panel', listen: tauriMocks().listen }) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'settings-panel', listen: tauriMocks().listen }) }));
 
+let feed: FakeStateFeed;
+
 beforeEach(() => {
   localStorage.clear();
+  feed = createSettingsFeed();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   tauriMocks().listen.mockResolvedValue(vi.fn());
-  tauriMocks().invoke.mockImplementation(async (command: string) => {
-    if (command === 'load_shell_settings') return defaultShellSettings();
+  tauriMocks().invoke.mockImplementation(feed.wrap(async (command: string) => {
     if (command === 'get_standard_hotkey_status') return { revision: 1, bindings: [] };
-    if (command === 'get_speech_model_status') return { state: 'missing', source: null, error: null };
+    if (command === 'get_backdrop_status') return { active: 'opaque', reason: 'osUnsupported' };
+    if (command === 'list_search_plugins') return { plugins: [], loadErrors: [] };
     if (command === 'request_shell_exit') return;
     if (command === 'hide_settings_panel' || command === 'trigger_system_power_action') return;
     throw new Error(`Unexpected native side effect before exit confirmation: ${command}`);
-  });
+  }, 'settings-panel'));
 });
 
 function sideEffects() {
-  const reads = new Set(['load_shell_settings', 'get_standard_hotkey_status', 'get_speech_model_status']);
-  return tauriMocks().invoke.mock.calls.filter(([command]) => !reads.has(String(command)));
+  const reads = new Set(['get_standard_hotkey_status', 'get_backdrop_status', 'list_search_plugins']);
+  return tauriMocks().invoke.mock.calls.filter(([command]) => !reads.has(String(command)) && !isFeedCommand(command));
 }
 
 async function openConfirmation() {
   const view = render(SettingsPanelSurface);
-  await waitFor(() => expect(tauriMocks().invoke.mock.calls.some(([command]) => command === 'load_shell_settings')).toBe(true));
+  // Settings are the feed's first frame: the surface has loaded once it acknowledged the `settings` snapshot.
+  await waitFor(() => expect(feed.ackCalls.some((ack) => ack.topic === 'settings')).toBe(true));
   const trigger = view.getByRole('button', { name: 'Exit JasonShell', });
   trigger.focus();
   await fireEvent.click(trigger);

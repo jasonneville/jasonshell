@@ -1,6 +1,6 @@
 use crate::ipc::IpcError;
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 use crate::shell_windows::{TERMINAL_PANEL_LABEL, TERMINAL_PANEL_WIDTH_LOGICAL, TOP_BAR_LABEL};
 
@@ -16,15 +16,32 @@ pub struct ShowTerminalPanelRequest {
     pub anchor_width: f64,
 }
 
+/// Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
+/// hide overtook the open. Terminal sessions are owned by Rust and outlive the window: a
+/// window created later lists and reattaches them when it mounts.
 #[tauri::command]
 #[specta::specta]
-pub fn show_terminal_panel(
+pub async fn show_terminal_panel(
     app_handle: AppHandle,
     request: ShowTerminalPanelRequest,
 ) -> Result<(), IpcError> {
-    let panel = app_handle
-        .get_webview_window(TERMINAL_PANEL_LABEL)
-        .ok_or_else(|| "Terminal panel window is unavailable".to_string())?;
+    // A hide that arrived after this show (IPC order) means it must not open anything.
+    let Some(intent) = crate::lazy_windows::begin_intent(&app_handle, TERMINAL_PANEL_LABEL) else {
+        return Ok(());
+    };
+    crate::lazy_windows::open_for(&app_handle, intent, move |panel| {
+        place_and_show(panel, &request)
+    })
+    .await
+    .map(|_| ())
+}
+
+/// UI thread, on the live window.
+fn place_and_show(
+    panel: &WebviewWindow,
+    request: &ShowTerminalPanelRequest,
+) -> Result<(), IpcError> {
+    let app_handle = panel.app_handle();
     let top_bar = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -78,11 +95,7 @@ pub fn show_terminal_panel(
 #[tauri::command]
 #[specta::specta]
 pub fn hide_terminal_panel(app_handle: AppHandle) -> Result<(), IpcError> {
-    let panel = app_handle
-        .get_webview_window(TERMINAL_PANEL_LABEL)
-        .ok_or_else(|| "Terminal panel window is unavailable".to_string())?;
-    panel
-        .hide()
+    crate::lazy_windows::hide_window(&app_handle, TERMINAL_PANEL_LABEL)
         .map_err(|error| format!("Failed to hide the terminal panel: {error}"))?;
     (app_handle
         .emit_to(TOP_BAR_LABEL, TERMINAL_PANEL_CLOSED_EVENT, ())

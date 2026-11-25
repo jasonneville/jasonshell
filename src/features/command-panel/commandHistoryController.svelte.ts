@@ -4,10 +4,10 @@ import { createLatest } from '../../lib/latest';
 import {
   deriveQuickCommandPendingInputRequest,
   isQuickCommandRunEventRetired,
-  listQuickCommandHistory,
   mergeQuickCommandRunHistoryEntries,
   openQuickCommandUrl,
   quickCommandRunRequest,
+  readQuickCommandHistory,
   runQuickCommand,
   sendQuickCommandInput,
   stopQuickCommand,
@@ -27,7 +27,6 @@ import {
   type TranscriptSegment
 } from './transcript';
 
-const HISTORY_POLL_MS = 1100;
 const DEFAULT_INPUT_MAX_LENGTH = 4096;
 
 export type HistoryHost = {
@@ -38,8 +37,8 @@ export type HistoryHost = {
   clearFormErrors(): void;
   panelElement(): HTMLElement | undefined;
   isDisposed(): boolean;
-  /** Notification target processing pauses the background poll. */
-  pollingPaused(): boolean;
+  /** Notification target processing holds back pushed history frames (it reads authoritatively itself). */
+  followPaused(): boolean;
   /** A run was started from `entry`: select it and show its runs. */
   onRunStarted(entry: QuickCommandEntry): void;
 };
@@ -87,12 +86,12 @@ export class CommandHistoryController {
 
   #reads = createLatest();
   #readCount = 0;
-  #pollTimer: number | null = null;
+  /** The newest feed frame received while following was paused; applied on resume. */
+  #heldRuns: QuickCommandRunHistoryEntry[] | null = null;
   #updateFrame: number | null = null;
   #updateQueued = false;
   #tailFrame: number | null = null;
   #tailPending = false;
-  readonly #liveUpdateAt = new Map<string, number>();
   readonly #tailAttached = new WeakMap<HTMLElement, boolean>();
   readonly #scrollIntent = new WeakSet<HTMLElement>();
   #pointerScrollShell: HTMLElement | null = null;
@@ -114,14 +113,27 @@ export class CommandHistoryController {
     this.#reads.retire();
   }
 
-  startPolling() {
-    this.#pollTimer = window.setInterval(() => {
-      if (!this.#host.pollingPaused() && this.#shouldPoll()) void this.refresh();
-    }, HISTORY_POLL_MS);
+  /**
+   * A frame of the `quick-command-history` feed: Rust pushes it when a run starts, prompts, is stopped or finishes
+   * (output chunks travel on the run-updated stream). There is no polling.
+   */
+  receiveFeed(runs: QuickCommandRunHistoryEntry[]) {
+    if (this.#host.isDisposed()) return;
+    if (this.#host.followPaused()) {
+      this.#heldRuns = runs;
+      return;
+    }
+    this.applySnapshot(mergeQuickCommandRunHistoryEntries(this.allHistory, runs));
+  }
+
+  /** Notification target processing ended: apply the newest frame it held back. */
+  resumeFeed() {
+    const held = this.#heldRuns;
+    this.#heldRuns = null;
+    if (held) this.receiveFeed(held);
   }
 
   dispose() {
-    if (this.#pollTimer !== null) window.clearInterval(this.#pollTimer);
     if (this.#updateFrame !== null) window.cancelAnimationFrame(this.#updateFrame);
     if (this.#tailFrame !== null) window.cancelAnimationFrame(this.#tailFrame);
     this.#updateQueued = false;
@@ -145,7 +157,7 @@ export class CommandHistoryController {
     this.loading = true;
     const isCurrent = () => this.#reads.isCurrent(token) && this.#host.editorId() === selectedId;
     try {
-      const allRuns = await listQuickCommandHistory();
+      const allRuns = await readQuickCommandHistory();
       if (this.#host.isDisposed()) return;
       if (!isCurrent()) return;
       this.applySnapshot(mergeQuickCommandRunHistoryEntries(this.allHistory, allRuns));
@@ -165,7 +177,6 @@ export class CommandHistoryController {
     replaceMembers(this.activeRunIds, running.map((run) => run.runId));
     replaceMembers(this.activeCommandIds, running.map((run) => run.commandId));
     replaceMembers(this.stoppingRunIds, [...this.stoppingRunIds].filter((id) => this.activeRunIds.has(id)));
-    this.#pruneLiveUpdateTimes();
     const known = new Set(snapshot.map(historyRunKey));
     const nextExpanded = new Set([...this.expandedRunIds].filter((id) => known.has(id)));
     for (const run of this.history) if (run.running) nextExpanded.add(historyRunKey(run));
@@ -254,23 +265,6 @@ export class CommandHistoryController {
     }
   };
 
-  #shouldPoll(): boolean {
-    if (this.pendingRequest !== null) return true;
-    if (this.activeRunIds.size === 0) return false;
-    const now = Date.now();
-    for (const runId of this.activeRunIds) {
-      const lastLiveAt = this.#liveUpdateAt.get(runId);
-      if (lastLiveAt === undefined || now - lastLiveAt >= HISTORY_POLL_MS) return true;
-    }
-    return false;
-  }
-
-  #pruneLiveUpdateTimes() {
-    if (!this.#liveUpdateAt.size) return;
-    const activeIds = new Set(this.allHistory.filter((run) => run.running).map((run) => run.runId));
-    for (const runId of this.#liveUpdateAt.keys()) if (!activeIds.has(runId)) this.#liveUpdateAt.delete(runId);
-  }
-
   handleRunUpdated(payload: QuickCommandRunUpdatedEvent) {
     if (this.#host.isDisposed()) return;
     const existing = this.allHistory.find((run) => run.runId === payload.runId) ?? null;
@@ -303,8 +297,6 @@ export class CommandHistoryController {
       this.activeRunIds.delete(payload.runId);
       replaceMembers(this.activeCommandIds, this.allHistory.filter((run) => run.running).map((run) => run.commandId));
     }
-    this.#liveUpdateAt.set(payload.runId, Date.now());
-    this.#pruneLiveUpdateTimes();
     if (this.#updateFrame !== null) return;
     this.#updateQueued = true;
     this.#updateFrame = window.requestAnimationFrame(() => {

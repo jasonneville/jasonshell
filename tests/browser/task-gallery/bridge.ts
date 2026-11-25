@@ -1,5 +1,9 @@
 import { taskGalleryLayout, type TaskGalleryLayout } from '../../../src/lib/taskGalleryLayout';
+import { createFakeStateFeed } from '../../support/mockStateFeed';
 type Handler = (event: { payload: unknown }) => unknown;
+/** The bottom bar's window and launcher lists are Rust-owned feeds; the fixture serves them as window `bottom-bar`. */
+export const feed = createFakeStateFeed({ 'taskbar-windows': { windows: [] }, 'taskbar-launchers': [] });
+export class Channel<T = unknown> { onmessage: (message: T) => void = () => undefined; }
 type Row = { hwnd: string; title: string; isMinimized?: boolean; [key: string]: unknown };
 type SyncArgs = { nonce: string; revision: number; requestId: number; frames: { hwnd: string; bounds: unknown }[]; viewport: unknown };
 export const handlers = new Map<string, Set<Handler>>();
@@ -60,13 +64,24 @@ export function syncResult(args: SyncArgs) {
       : index % 3 === 1 ? { hwnd, source: 'captured', imageUrl: capturedTestImage(), error: null }
       : { hwnd, source: 'unavailable', imageUrl: null, error: 'Mock capture unavailable' }) };
 }
+/** The bar's settings: a locked 24px bottom bar. Imported on demand because this module is the aliased Tauri core (a static import would be circular). */
+async function gallerySettings() {
+  const { defaultShellSettings } = await import('../../../src/lib/settings');
+  const settings = defaultShellSettings();
+  settings.ui.lockBottomBarHeight = true;
+  settings.ui.bottomBarHeightLogical = 24;
+  return settings;
+}
 export async function invoke<T>(name: string, args: Record<string, any> = {}): Promise<T> {
   record('command', name, args);
   switch (name) {
     case 'allocate_task_preview_request_id': return ++sequence as T;
-    case 'list_open_task_windows': return state.rows as T;
-    case 'list_pinned_taskbar_apps': return [] as T;
-    case 'load_shell_settings': return { ui: { lockBottomBarHeight: true, bottomBarHeightLogical: 24 } } as T;
+    case 'subscribe_state':
+      // The window list is whatever the fixture holds at the moment the bar subscribes.
+      if (args.topic === 'taskbar-windows') feed.publish('taskbar-windows', { windows: state.rows });
+      if (args.topic === 'settings') feed.publish('settings', await gallerySettings());
+      return feed.invoke(name, args, 'bottom-bar') as T;
+    case 'ack_state': case 'unsubscribe_state': return feed.invoke(name, args, 'bottom-bar') as T;
     case 'show_task_gallery': return await openNative(args.args) as T;
     case 'sync_task_gallery_thumbnails': {
       const request = args.args as SyncArgs;

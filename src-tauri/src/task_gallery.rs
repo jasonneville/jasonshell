@@ -258,7 +258,12 @@ fn request_gallery_close_with(
     dispatch(snapshot()?)
 }
 
-fn hide_task_gallery_window(gallery: &WebviewWindow) {
+/// Retires the gallery's open intent (cancelling an open that has not run yet) and hides the
+/// window if it exists. A gallery that was never created is already hidden.
+fn hide_task_gallery_window(app_handle: &AppHandle) {
+    let Some(gallery) = crate::lazy_windows::hide(app_handle, TASK_GALLERY_LABEL) else {
+        return;
+    };
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = gallery.hwnd() {
         unsafe {
@@ -270,9 +275,7 @@ fn hide_task_gallery_window(gallery: &WebviewWindow) {
 }
 
 fn hide_gallery_and_reset(app_handle: &AppHandle) {
-    if let Some(gallery) = app_handle.get_webview_window(TASK_GALLERY_LABEL) {
-        hide_task_gallery_window(&gallery);
-    }
+    hide_task_gallery_window(app_handle);
     let nonce = {
         let mut state = state().lock().unwrap();
         let nonce = state.nonce.take();
@@ -339,6 +342,10 @@ pub async fn show_task_gallery(
     }
     // Pin the generation at receipt, not after waiting for native work.
     let expected_revision = state().lock().unwrap().revision;
+    // First use creates the window. That wait (creation plus the renderer's readiness) must not
+    // happen under the native lane, which every hide and sync of the gallery queues behind, so the
+    // window is prepared here and the lane then finds it ready.
+    crate::lazy_windows::prepare(&app_handle, TASK_GALLERY_LABEL).await?;
     (tauri::async_runtime::spawn_blocking(move || {
         let _lane = native_lane()
             .lock()
@@ -382,9 +389,6 @@ fn show_gallery(
     {
         return Err("Invalid task gallery show arguments".into());
     }
-    let gallery = app_handle
-        .get_webview_window(TASK_GALLERY_LABEL)
-        .ok_or("Task gallery window is unavailable")?;
     let bottom_bar = app_handle
         .get_webview_window(BOTTOM_BAR_LABEL)
         .ok_or("Bottom bar window is unavailable")?;
@@ -485,53 +489,65 @@ fn show_gallery(
         + ((args.anchor_left + args.anchor_width / 2.0) * scale_factor).round() as i32;
     let x = (anchor - width as i32 / 2).clamp(min_x, max_x.max(min_x));
     let y = (bottom_position.y - padding - height as i32).max(min_y);
-    let result = (|| {
-        validate_nonce(&args.nonce)?;
-        gallery
-            .set_size(PhysicalSize::new(width, height))
-            .map_err(|e| e.to_string())?;
-        validate_nonce(&args.nonce)?;
-        gallery
-            .set_position(PhysicalPosition::new(x, y))
-            .map_err(|e| e.to_string())?;
-        validate_nonce(&args.nonce)?;
-        if !same_session {
-            show_task_gallery_window(&gallery, args.focus_gallery)?;
+    let nonce = args.nonce.clone();
+    let focus_gallery = args.focus_gallery;
+    let payload = TaskGalleryOpenPayload {
+        nonce: args.nonce,
+        group_key: args.group_key,
+        label: args.label,
+        focus_gallery,
+        windows: args.windows,
+        revision,
+        layout: layout.clone(),
+    };
+    // The window is created on first use. Placement, show and the open event run on the UI
+    // thread once its renderer is ready; every step re-validates the session nonce, so a hide
+    // that lands while the window is still being created cancels the show.
+    let job_nonce = nonce.clone();
+    let result =
+        crate::lazy_windows::open_blocking(app_handle, TASK_GALLERY_LABEL, move |gallery| {
+            (|| -> Result<(), String> {
+                validate_nonce(&job_nonce)?;
+                gallery
+                    .set_size(PhysicalSize::new(width, height))
+                    .map_err(|e| e.to_string())?;
+                validate_nonce(&job_nonce)?;
+                gallery
+                    .set_position(PhysicalPosition::new(x, y))
+                    .map_err(|e| e.to_string())?;
+                validate_nonce(&job_nonce)?;
+                if !same_session {
+                    show_task_gallery_window(gallery, focus_gallery)?;
+                }
+                validate_nonce(&job_nonce)?;
+                if focus_gallery && !same_session {
+                    gallery.set_focus().map_err(|e| e.to_string())?;
+                }
+                validate_nonce(&job_nonce)?;
+                gallery
+                    .app_handle()
+                    .emit_to(TASK_GALLERY_LABEL, TASK_GALLERY_OPEN_EVENT, payload.clone())
+                    .map_err(|e| e.to_string())
+            })()
+            .map_err(IpcError::from)
+        });
+    match result {
+        Ok(Some(())) => Ok(Some(layout)),
+        // A hide overtook the show before it ran; it resets the session itself.
+        Ok(None) => Ok(None),
+        Err(error) => {
+            let cancelled = state().lock().unwrap().cancelled_nonces.contains(&nonce);
+            record_cancelled_nonce(&mut state().lock().unwrap(), nonce.clone());
+            hide_task_gallery_window(app_handle);
+            reset_state();
+            emit_closed_event(app_handle, Some(nonce));
+            if cancelled {
+                Ok(None)
+            } else {
+                Err(String::from(error))
+            }
         }
-        validate_nonce(&args.nonce)?;
-        if args.focus_gallery && !same_session {
-            gallery.set_focus().map_err(|e| e.to_string())?;
-        }
-        validate_nonce(&args.nonce)?;
-        app_handle
-            .emit_to(
-                TASK_GALLERY_LABEL,
-                TASK_GALLERY_OPEN_EVENT,
-                TaskGalleryOpenPayload {
-                    nonce: args.nonce.clone(),
-                    group_key: args.group_key,
-                    label: args.label,
-                    focus_gallery: args.focus_gallery,
-                    windows: args.windows,
-                    revision,
-                    layout: layout.clone(),
-                },
-            )
-            .map_err(|e| e.to_string())
-    })();
-    if let Err(error) = result {
-        let cancelled = state()
-            .lock()
-            .unwrap()
-            .cancelled_nonces
-            .contains(&args.nonce);
-        record_cancelled_nonce(&mut state().lock().unwrap(), args.nonce.clone());
-        hide_task_gallery_window(&gallery);
-        reset_state();
-        emit_closed_event(app_handle, Some(args.nonce));
-        return if cancelled { Ok(None) } else { Err(error) };
     }
-    Ok(Some(layout))
 }
 
 #[tauri::command]

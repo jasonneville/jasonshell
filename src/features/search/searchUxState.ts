@@ -274,13 +274,22 @@ export function searchResultActionHints(result: SearchPanelResult): SearchResult
   if (result.kind === 'setting') {
     return { primary: 'Open', secondary: null };
   }
-  if (result.kind === 'calculator') {
+  if (result.kind === 'calculator' || result.kind === 'clipboard') {
     return { primary: 'Copy', secondary: null };
+  }
+  if (result.kind === 'windowAction') {
+    return { primary: 'Apply', secondary: null };
   }
   if (result.kind === 'web' || result.kind === 'bookmark') {
     return { primary: 'Open', secondary: null };
   }
   return { primary: 'Run', secondary: null };
+}
+
+/** The short kind text at the end of a row. */
+export function searchResultKindLabel(result: Pick<SearchPanelResult, 'kind' | 'providerId'>): string {
+  if (result.providerId === 'plugins') return 'plugin';
+  return result.kind === 'windowAction' ? 'window action' : result.kind;
 }
 
 export function searchResultGroupId(result: SearchPanelResult): SearchResultGroupId {
@@ -295,7 +304,9 @@ export function searchResultGroupId(result: SearchPanelResult): SearchResultGrou
     result.kind === 'setting' ||
     result.kind === 'calculator' ||
     result.kind === 'web' ||
-    result.kind === 'bookmark'
+    result.kind === 'bookmark' ||
+    result.kind === 'clipboard' ||
+    result.kind === 'windowAction'
   ) {
     return 'commands';
   }

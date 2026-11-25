@@ -76,10 +76,11 @@ export function createStackPopup(api: StackBrowserApi = defaultStackBrowserApi):
 
   function start(): () => void {
     const unlisteners: Array<() => void> = [];
-    void controllers.watch.startDelivery(unlisteners, () => core.disposed).then(() => {
-      if (!core.disposed) void controllers.routing.startOpenRequestDelivery(unlisteners, () => core.disposed);
-    });
+    const watchStarted = controllers.watch.startDelivery(unlisteners, () => core.disposed);
     const stopListening = subscribeAll([
+      // Registered in this synchronous batch (not chained after the watch): the lazy window reports
+      // ready only after every listener of the batch is live.
+      () => controllers.routing.listenForOpenRequests(watchStarted),
       () => api.listen(STACK_POPUP_CLOSE_REQUESTED_EVENT, () => controllers.exit.closePopup()),
       () => api.listen<StackFileOperationProgress>(IPC_EVENTS.stackFileOperationProgress, ({ payload }) => controllers.ops.handleProgress(payload)),
       () => api.currentWindow().onDragDropEvent((event) => {

@@ -10,7 +10,25 @@
     "frontendDist": "../dist"
   },
   "bundle": {
-    "resources": ["resources/quick-command-complete.wav"]
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "jnev1",
+    "copyright": "Copyright (c) 2026 jnev1",
+    "category": "Utility",
+    "shortDescription": "Windows shell companion with top and bottom bars",
+    "longDescription": "JasonShell is a Windows shell companion: top and bottom bars, search, a task gallery, quick commands, a stack browser and a terminal. It reserves screen edges with AppBars and restores the Windows taskbar when it exits.",
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": ["resources/quick-command-complete.wav"],
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "compression": "lzma"
+      }
+    }
   },
   "app": {
     "security": {

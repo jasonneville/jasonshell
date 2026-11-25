@@ -263,7 +263,7 @@ test('stack terminal profile uses JSON shell settings from settings panel, not S
   assert.doesNotMatch(stackPopupSurface, /class="stack-terminal-profile"/);
   assert.doesNotMatch(stackPopupSurface, /aria-label="Terminal profile"/);
   assert.match(settingsPanelSurface, /STACK_TERMINAL_PROFILE_OPTIONS/);
-  assert.match(settingsPanelSurface, /loadShellSettings/);
+  assert.match(settingsPanelSurface, /stateFeed\('settings'\)/);
   assert.match(settingsPanelSurface, /saveShellSettings/);
   assert.match(settingsPanelSurface, /normalizeStackTerminalProfile\(settings\.stackBrowser\?\.terminalProfile\)/);
   assert.match(settingsPanelSurface, /label="Stack Browser terminal"/);

@@ -21,6 +21,7 @@
 
 pub mod events;
 pub mod forward;
+pub mod installer_helper;
 pub mod marker;
 pub mod planner;
 pub mod pollers;

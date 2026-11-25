@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-backdrop-status"
+description = "Enables the get_backdrop_status command without any pre-configured scope."
+commands.allow = ["get_backdrop_status"]
+
+[[permission]]
+identifier = "deny-get-backdrop-status"
+description = "Denies the get_backdrop_status command without any pre-configured scope."
+commands.deny = ["get_backdrop_status"]

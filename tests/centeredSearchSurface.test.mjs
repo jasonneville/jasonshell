@@ -15,7 +15,7 @@ test('centered search command is registered in the frontend IPC map', () => {
 
 test('top bar opens configured centered search from focus and typing without Ctrl+K reliance', () => {
   const source = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
-  assert.match(source, /loadShellSettings/);
+  assert.match(source, /followShellSettings/);
   assert.match(source, /searchModeFromSettings\(settings\.ui\.searchMode\)/);
   assert.doesNotMatch(source, /function handleSearchFocus\(\)/);
   assert.doesNotMatch(source, /on:focus=\{handleSearchFocus\}/);

@@ -9,6 +9,7 @@ import { createCustomTheme } from '../../../src/lib/themePalette';
 import type { AudioState } from '../../../src/lib/audio';
 import type { SpeechHistoryEntry } from '../../../src/ipc/events';
 import type { SystemTrayIconSnapshot } from '../../../src/lib/systemTray';
+import { createFakeStateFeed } from '../../support/mockStateFeed';
 
 const query = new URLSearchParams(location.search);
 const label = query.get('surface') as keyof typeof surfaceComponentLoaders;
@@ -21,25 +22,33 @@ let audio: AudioState = { masterVolumePercent: 42, inputDevices: [], outputDevic
 if (populated) audio = { ...audio, outputDevices: [{ id: 'desk', name: 'Desk speakers' }, { id: 'headset', name: 'USB headset' }], inputDevices: [{ id: 'mic', name: 'Desk microphone' }], defaultOutputDeviceId: 'desk', defaultInputDeviceId: 'mic', sessions: [{ id: 'editor', name: 'Fixture editor', processId: 101, volumePercent: 35 }] };
 const icons: SystemTrayIconSnapshot[] = ['Fixture sync', 'Fixture battery'].map((name, index) => ({ id: `icon-${index}`, commandId: index + 1, index, label: name, iconUrl: 'http://icon.localhost/00000000000000000000000000000000' }));
 const history: SpeechHistoryEntry[] = [{ nonce: 1, transcript: 'Fixture transcript: the selected microphone picks up this sentence. A second sentence exercises wrapping at narrow widths.', outcome: 'copied' }];
+// Rust owns this state: the surfaces follow state-feed topics, served here as the window under audit. Only the command
+// panel still reads settings by command (it alone sees Quick Commands).
+const feed = createFakeStateFeed({
+  audio, 'tray-icons': populated ? icons : [], 'taskbar-windows': { windows: [] }, 'taskbar-launchers': [], 'stack-pins': [],
+  settings: defaultShellSettings(), 'speech-history': populated ? history : [], 'quick-command-history': [],
+  'speech-model': { state: 'missing', source: null, error: null }, updater: { state: 'idle', currentVersion: '0.1.0' },
+  'speech-status': { status: 'idle', nonce: null }
+});
 mockWindows(label);
 mockIPC((command, args) => {
   calls.push(command);
   requests.push({ command, args });
+  if (feed.handles(command)) return feed.invoke(command, args as Record<string, unknown>, label);
   switch (command) {
     case 'load_shell_settings': return query.has('commands') ? { ...defaultShellSettings(), quickCommands: { orderVersion: 1, listWidth: 180, history: [], entries: [{ id: 'interactive', label: 'Interactive fixture', mode: 'direct', targetPath: 'C:/fixture/mock.exe', args: [], commands: [], cwd: null }] } } : defaultShellSettings();
-    case 'get_speech_history': return populated ? history : [];
-    case 'list_system_tray_icons': return populated ? icons : [];
-    case 'list_quick_command_history':
-    case 'list_processes': case 'list_open_task_windows': case 'list_pinned_taskbar_apps':
-    case 'list_pinned_stack_folders': case 'list_workspaces': case 'list_stack_terminals': return [];
-    case 'get_audio_state': return audio;
+    case 'list_processes': case 'list_workspaces': case 'list_stack_terminals': return [];
     case 'set_default_audio_output_device': {
       const { deviceId } = (args as { request: { deviceId: string } }).request;
-      return audio = { ...audio, defaultOutputDeviceId: deviceId };
+      audio = { ...audio, defaultOutputDeviceId: deviceId };
+      feed.publish('audio', audio);
+      return audio;
     }
     case 'set_master_volume': {
       const { volumePercent } = (args as { request: { volumePercent: number } }).request;
-      return audio = { ...audio, masterVolumePercent: volumePercent };
+      audio = { ...audio, masterVolumePercent: volumePercent };
+      feed.publish('audio', audio);
+      return audio;
     }
     case 'hide_command_panel': case 'hide_calendar_panel': case 'report_shell_surface_runtime_metrics': return;
     case 'hide_context_menu_overlay': case 'resize_shell_bar': case 'hide_task_gallery_on_focus_loss':

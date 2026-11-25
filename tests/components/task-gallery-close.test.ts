@@ -21,7 +21,6 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import TaskGallerySurface from '../../src/components/TaskGallerySurface.svelte';
-import { TASKBAR_REFRESH_WINDOWS_EVENT } from '../../src/lib/taskbarUi';
 import { taskGalleryLayout } from '../../src/lib/taskGalleryLayout';
 let revision = 0;
 
@@ -113,10 +112,10 @@ it('Tab moves selected activation to X; arrows/Home/End retain roving navigation
   await waitFor(() => expect(document.activeElement).toBe(activation('Alpha')));
 });
 
-it('resolved close emits refresh but keeps all three tiles and gallery until authoritative removal', async () => {
+it('resolved close requests a refresh but keeps all three tiles and gallery until authoritative removal', async () => {
   await open();
   await fireEvent.click(close('Beta'));
-  await waitFor(() => expect(bridge.emit).toHaveBeenCalledWith(TASKBAR_REFRESH_WINDOWS_EVENT));
+  await waitFor(() => expect(calls('request_taskbar_windows_refresh')).toHaveLength(1));
   expect(screen.getAllByRole('button', { name: /^Close / })).toHaveLength(3);
   expect(calls('hide_task_gallery')).toHaveLength(0);
   expect(calls('hide_task_gallery_window_preview')).toHaveLength(0);
@@ -141,7 +140,7 @@ it('pending duplicate suppression is per target; rejection leaves rows and allow
   pending.reject(new Error('WM_CLOSE access denied'));
   await waitFor(() => expect(close('Alpha').getAttribute('aria-busy')).toBe('false'));
   expect(screen.getByRole('status').textContent).toMatch(/could not|failed|error|denied/i);
-  expect(bridge.emit.mock.calls.filter(([name]) => name === TASKBAR_REFRESH_WINDOWS_EVENT)).toHaveLength(0);
+  expect(calls('request_taskbar_windows_refresh')).toHaveLength(0);
   expect(screen.getAllByRole('button', { name: /^Close / })).toHaveLength(3);
   bridge.invoke.mockImplementation(async (name: string, request: any) => mockResult(name, request));
   await fireEvent.click(close('Alpha'));
@@ -202,8 +201,7 @@ it.each(['replacement', 'closed', 'Escape hide', 'unmount'] as const)('late sett
   // In replacement mode both sessions shared this promise: only current B may emit.
   pending.resolve();
   await tick(); await Promise.resolve(); await tick();
-  const refreshes = bridge.emit.mock.calls.filter(([name]) => name === TASKBAR_REFRESH_WINDOWS_EVENT);
-  expect(refreshes).toHaveLength(boundary === 'replacement' ? 1 : 0);
+  expect(calls('request_taskbar_windows_refresh')).toHaveLength(boundary === 'replacement' ? 1 : 0);
   expect(calls('activate_task_gallery_window')).toHaveLength(0);
 });
 
@@ -220,7 +218,7 @@ it('late rejection after replacement cannot report old error or disturb a new se
   expect(screen.queryByRole('status')?.textContent ?? '').toBe('');
   expect(close('Alpha').getAttribute('aria-busy')).toBe('false');
   expect(close('Alpha').disabled).toBe(false);
-  expect(bridge.emit.mock.calls.filter(([name]) => name === TASKBAR_REFRESH_WINDOWS_EVENT)).toHaveLength(0);
+  expect(calls('request_taskbar_windows_refresh')).toHaveLength(0);
 });
 
 it.each(['Enter', ' '] as const)('activation %s retains active-window minimize intent, not close', async (key) => {

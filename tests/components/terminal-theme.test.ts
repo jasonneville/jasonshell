@@ -58,7 +58,7 @@ const luminanceOf = (hex: string) => {
 };
 
 let ui: UiStateIpc;
-/** Another window selects a theme: Rust stores it and pushes `ui-state:changed`; this window paints it. */
+/** Another window selects a theme: Rust stores it and pushes a `ui-state` feed snapshot; this window paints it. */
 async function setShellTheme(id: string) {
   ui.seed('themes', { version: 1, revision: 'x', selectedId: id, customThemes: [] });
   await settle();

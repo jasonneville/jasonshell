@@ -1,3 +1,7 @@
+use crate::custom_hotkeys::{
+    capture_action_name, native_id, slot_for_native_id, CustomHotkey, HotkeyOs, Plan, Slot,
+    SlotFailure,
+};
 use crate::settings::{MissingHotkeys, StandardHotkeySettings};
 
 #[cfg(windows)]
@@ -405,6 +409,10 @@ pub struct StandardHotkeyRegistry {
     bindings: [Option<RegistryBinding>; 8],
     settings: StandardHotkeySettings,
     inferred: [bool; 8],
+    /// The configured user-set shortcuts, in display order (native id = 101 + position).
+    custom: Vec<CustomHotkey>,
+    /// Only meaningful in a rollback snapshot: the custom slots that were verified active when it was taken.
+    custom_active: Vec<Slot>,
 }
 
 impl StandardHotkeyRegistry {
@@ -489,6 +497,8 @@ impl StandardHotkeyRegistry {
             bindings,
             settings,
             inferred,
+            custom: Vec::new(),
+            custom_active: Vec::new(),
         })
     }
 }
@@ -579,6 +589,9 @@ struct CaptureLease {
 #[cfg(windows)]
 struct NativeState {
     current: ActiveBindings,
+    /// Verified-active custom slots (native id 101..=116) and why an inactive one is not.
+    custom_active: Vec<Slot>,
+    custom_reasons: std::collections::BTreeMap<i32, String>,
     registry: StandardHotkeyRegistry,
     revision: u64,
     capture: Option<CaptureLease>,
@@ -595,6 +608,8 @@ enum HotkeyRoute {
     Discard,
     Capture(serde_json::Value),
     Dispatch(i32),
+    /// A user-set shortcut: the position in the custom list.
+    DispatchCustom(usize),
 }
 
 /// A native observation, never IPC data. The registry comparison is exact
@@ -620,6 +635,8 @@ impl NativeState {
     fn new(registry: StandardHotkeyRegistry, current: ActiveBindings) -> Self {
         Self {
             current,
+            custom_active: Vec::new(),
+            custom_reasons: std::collections::BTreeMap::new(),
             registry,
             revision: 1,
             capture: None,
@@ -652,12 +669,28 @@ impl NativeState {
             &hotkeys.settings,
             &hotkeys.quick_commands,
         ];
-        serde_json::json!({"revision": self.revision, "bindings": names.iter().enumerate().map(|(i, action)| {
+        let mut entries = names.iter().enumerate().map(|(i, action)| {
             let active = self.current[i].is_some();
             serde_json::json!({"action": action, "id": HOTKEY_IDS[i], "binding": bindings[i].0, "active": active,
                 "state": if self.capture.is_some() { "capturePaused" } else if active { "active" } else { "inactive" },
-                "reason": if active { None } else { Some("Shortcut unavailable; repair conflicts and Save shortcuts") }})
-        }).collect::<Vec<_>>()})
+                "reason": if active { None } else { Some("Shortcut unavailable; repair conflicts and Save shortcuts".to_string()) }})
+        }).collect::<Vec<_>>();
+        for (slot, custom) in self.registry.custom.iter().enumerate() {
+            let id = native_id(slot);
+            let active = self
+                .custom_active
+                .iter()
+                .any(|active| active.native_id == id);
+            let reason = (!active).then(|| {
+                self.custom_reasons.get(&id).cloned().unwrap_or_else(|| {
+                    "Shortcut unavailable; repair conflicts and Save shortcuts".to_string()
+                })
+            });
+            entries.push(serde_json::json!({"action": capture_action_name(&custom.id), "id": id, "binding": custom.binding.0, "active": active,
+                "state": if self.capture.is_some() { "capturePaused" } else if active { "active" } else { "inactive" },
+                "reason": reason}));
+        }
+        serde_json::json!({"revision": self.revision, "bindings": entries})
     }
     fn fence(&mut self) {
         pause_search_dispatch();
@@ -720,7 +753,8 @@ impl NativeState {
         ];
         serde_json::json!({"leaseId": lease.id, "revision": lease.revision, "sequence": lease.sequence,
             "expiresInMs": lease.deadline.saturating_duration_since(now).as_millis() as u64,
-            "registeredBindings": bindings.iter().enumerate().filter(|(i,_)| self.current[*i].is_some()).map(|(_, binding)| binding.0.clone()).collect::<Vec<_>>()})
+            "registeredBindings": bindings.iter().enumerate().filter(|(i,_)| self.current[*i].is_some()).map(|(_, binding)| binding.0.clone())
+                .chain(self.custom_active.iter().map(|slot| slot.binding.clone())).collect::<Vec<_>>()})
     }
     // Production reducer: injected monotonic time and native eligibility make
     // every lease transition exercisable without a window or OS registration.
@@ -794,6 +828,38 @@ impl NativeState {
             _ => Err("Invalid capture operation".into()),
         }
     }
+    /// A user-set shortcut: dispatched, or (during a capture lease) reported as the owner of its chord so the
+    /// editor can stage it. No custom action runs during a capture.
+    fn route_custom(&mut self, slot: usize, id: i32, packed: u32) -> HotkeyRoute {
+        let Some(active) = self
+            .custom_active
+            .iter()
+            .find(|active| active.native_id == id)
+        else {
+            return HotkeyRoute::Discard;
+        };
+        let Some(custom) = self.registry.custom.get(slot) else {
+            return HotkeyRoute::Discard;
+        };
+        let Ok(binding) = registry_binding(&active.binding, ConfiguredHotkeyAction::Search) else {
+            return HotkeyRoute::Discard;
+        };
+        let modifier = match binding.modifier {
+            HotkeyModifier::Ctrl => MOD_CONTROL.0,
+            HotkeyModifier::Alt => MOD_ALT.0,
+        };
+        if packed >> 16 != binding.key || packed & 0xffff != modifier {
+            return HotkeyRoute::Discard;
+        }
+        let Some(lease) = self.capture.as_mut() else {
+            return HotkeyRoute::DispatchCustom(slot);
+        };
+        lease.sequence += 1;
+        HotkeyRoute::Capture(
+            serde_json::json!({"leaseId": lease.id, "revision": lease.revision, "sequence": lease.sequence, "action": capture_action_name(&custom.id), "binding": active.binding}),
+        )
+    }
+
     fn route_hotkey_observed(
         &mut self,
         id: i32,
@@ -811,6 +877,9 @@ impl NativeState {
             || (fence_current && (message_time.wrapping_sub(self.fence) as i32) <= 0)
         {
             return HotkeyRoute::Discard;
+        }
+        if let Some(slot) = slot_for_native_id(id) {
+            return self.route_custom(slot, id, packed);
         }
         let Some(index) = HOTKEY_IDS.iter().position(|candidate| *candidate == id) else {
             return HotkeyRoute::Discard;
@@ -863,6 +932,11 @@ fn registered_settings_window(
 ) -> Result<tauri::WebviewWindow, String> {
     if caller.label != crate::contracts::surfaces::SETTINGS_PANEL {
         return Err("Unauthorized Settings instance".into());
+    }
+    // A dismissed Settings panel may still be on screen for its exit motion, visible and focused: it
+    // takes no new capture, update or exit request.
+    if crate::lazy_windows::is_dismissed(app, crate::contracts::surfaces::SETTINGS_PANEL) {
+        return Err("Settings must be visible and focused".into());
     }
     let runtime = app
         .try_state::<std::sync::Arc<crate::snipping::runtime::SnipRuntime>>()
@@ -985,6 +1059,79 @@ fn register_binding(index: usize, binding: RegistryBinding) -> Result<(), String
 #[cfg(windows)]
 fn unregister_binding(index: usize) {
     let _ = unsafe { UnregisterHotKey(None, HOTKEY_IDS[index]) };
+}
+
+/// The Win32 side of the shared registration planner: user-set shortcuts register on the same message thread
+/// as the standard ones, under native ids outside the standard range.
+#[cfg(windows)]
+struct Win32HotkeyOs;
+
+#[cfg(windows)]
+impl HotkeyOs for Win32HotkeyOs {
+    fn register(&mut self, native_id: i32, binding: &str) -> Result<(), String> {
+        let binding = registry_binding(binding, ConfiguredHotkeyAction::Search)?;
+        unsafe { RegisterHotKey(None, native_id, modifiers(binding), binding.key) }.map_err(
+            |error| {
+                if error.code()
+                    == windows::core::HRESULT::from_win32(
+                        windows::Win32::Foundation::ERROR_HOTKEY_ALREADY_REGISTERED.0,
+                    )
+                {
+                    "already in use by another application".to_string()
+                } else {
+                    error.to_string()
+                }
+            },
+        )
+    }
+
+    fn unregister(&mut self, native_id: i32) {
+        let _ = unsafe { UnregisterHotKey(None, native_id) };
+    }
+}
+
+#[cfg(windows)]
+fn custom_slots(custom: &[CustomHotkey]) -> Vec<Slot> {
+    custom
+        .iter()
+        .enumerate()
+        .map(|(position, hotkey)| Slot {
+            native_id: native_id(position),
+            binding: hotkey.binding.0.clone(),
+        })
+        .collect()
+}
+
+/// The previous slots minus those a rollback could not bring back.
+#[cfg(windows)]
+fn surviving(previous: &[Slot], lost: &[SlotFailure]) -> Vec<Slot> {
+    previous
+        .iter()
+        .filter(|slot| {
+            !lost
+                .iter()
+                .any(|failure| failure.native_id == slot.native_id)
+        })
+        .cloned()
+        .collect()
+}
+
+#[cfg(windows)]
+fn describe_lost(lost: &[SlotFailure]) -> String {
+    lost.iter()
+        .map(|failure| failure.binding.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Best-effort: puts the custom slots back to `previous` (a rollback snapshot) and reports what stayed vacant.
+#[cfg(windows)]
+fn restore_custom_slots(state: &mut NativeState, previous: &[Slot]) -> Vec<SlotFailure> {
+    let mut os = Win32HotkeyOs;
+    let mut plan = Plan::release(&mut os, &state.custom_active, previous);
+    let failed = plan.register(&mut os);
+    state.custom_active = surviving(previous, &failed);
+    failed
 }
 
 // All OS registrations and their rollback live on the owning message thread.
@@ -1141,9 +1288,11 @@ pub(crate) fn committed_standard_hotkey_status() -> Result<serde_json::Value, St
 pub(crate) fn register_standard_hotkeys(
     caller: crate::snipping::coordinator::Caller,
     hotkeys: StandardHotkeySettings,
+    custom: Vec<CustomHotkey>,
     revision: u64,
 ) -> Result<StandardHotkeyRegistry, String> {
-    let next = StandardHotkeyRegistry::from_settings(&hotkeys)?;
+    let mut next = StandardHotkeyRegistry::from_settings(&hotkeys)?;
+    next.custom = custom;
     native_request(move |state, app| {
         registered_settings_window(app, &caller)?;
         state.expire(app);
@@ -1155,18 +1304,56 @@ pub(crate) fn register_standard_hotkeys(
         }
         let mut previous = state.registry.clone();
         previous.bindings = state.current;
+        previous.custom_active = state.custom_active.clone();
         state.fence();
-        let result = replace_registrations(
+        // One transaction on this thread: release the custom slots that change (so chords can swap between
+        // standard and custom bindings), replace the standard slots, then register the new custom ones.
+        // Any failure rolls every phase back and reports each failing binding.
+        let desired = custom_slots(&next.custom);
+        let mut os = Win32HotkeyOs;
+        let mut plan = Plan::release(&mut os, &state.custom_active, &desired);
+        let standard = replace_registrations(
             &mut state.current,
             next.clone(),
             register_binding,
             unregister_binding,
         );
         state.revision += 1;
-        if result.is_ok() {
-            state.registry = next;
+        if let Err(error) = standard {
+            let lost = plan.rollback(&mut os);
+            state.custom_active = surviving(&previous.custom_active, &lost);
+            return Err(if lost.is_empty() {
+                error
+            } else {
+                format!(
+                    "{error}; could not restore custom shortcut {}; refresh shortcut status",
+                    describe_lost(&lost)
+                )
+            });
         }
-        result.map(|_| previous)
+        let failed = plan.register(&mut os);
+        if !failed.is_empty() {
+            let rollback_failed = plan.rollback(&mut os);
+            state.custom_active = surviving(&previous.custom_active, &rollback_failed);
+            let restored = restore_registrations(
+                &mut state.current,
+                &previous,
+                register_binding,
+                unregister_binding,
+            );
+            let failure = crate::custom_hotkeys::RegistrationFailure {
+                failed,
+                rollback_failed,
+            };
+            return Err(match restored {
+                Ok(()) => failure.message(),
+                Err(error) => format!("{} {error}; refresh shortcut status", failure.message()),
+            });
+        }
+        state.custom_active = plan.active();
+        state.custom_reasons.clear();
+        state.registry = next;
+        Ok(previous)
     })
 }
 
@@ -1183,9 +1370,20 @@ pub(crate) fn restore_standard_hotkey_snapshot(
             register_binding,
             unregister_binding,
         );
+        let lost = restore_custom_slots(state, &previous.custom_active);
         state.registry = previous;
         state.revision += 1;
-        result
+        match (result, lost.is_empty()) {
+            (result, true) => result,
+            (Ok(()), false) => Err(format!(
+                "previous custom shortcuts only partially restored: {}",
+                describe_lost(&lost)
+            )),
+            (Err(error), false) => Err(format!(
+                "{error}; custom shortcuts only partially restored: {}",
+                describe_lost(&lost)
+            )),
+        }
     })
 }
 
@@ -1237,8 +1435,6 @@ pub(crate) fn retire_settings_capture() {
 }
 
 #[cfg(windows)]
-use crate::speech_runtime::SpeechRuntimeState;
-#[cfg(windows)]
 use tauri::Manager;
 
 #[cfg(windows)]
@@ -1269,18 +1465,7 @@ fn dispatch_hotkey(app_handle: &AppHandle, id: i32, registry: &ActiveBindings) {
         }
         ConfiguredHotkeyAction::Speech => {
             // Capture on the hotkey message thread, before UI delivery can change focus.
-            let Some(reservation) = app_handle
-                .state::<SpeechRuntimeState>()
-                .prepare_speech_paste_target() else { return; };
-            if app_handle.emit_to(
-                crate::shell_windows::TOP_BAR_LABEL,
-                crate::contracts::events::SPEECH_TOGGLE,
-                reservation,
-            ).is_err() {
-                if let crate::speech::SpeechHotkeyActivation::Start { reservation_id } = reservation {
-                    app_handle.state::<SpeechRuntimeState>().cancel_speech_preparation(reservation_id);
-                }
-            }
+            let _ = crate::speech_runtime::toggle_dictation_from_native(app_handle);
         }
         ConfiguredHotkeyAction::Snipping => {
             // Bind foreground intent on the WM_HOTKEY thread, before scheduling
@@ -1449,6 +1634,17 @@ fn run_hotkey_thread(
                         HotkeyRoute::Dispatch(id) => {
                             dispatch_hotkey(&app_handle, id, &state.current)
                         }
+                        HotkeyRoute::DispatchCustom(slot) => {
+                            // The press is handed to a blocking worker; the message thread never waits. The
+                            // executor takes the exit admission itself.
+                            if let Some(custom) = state.registry.custom.get(slot) {
+                                crate::shell_executor::spawn_hotkey_action(
+                                    app_handle.clone(),
+                                    custom.action,
+                                    custom.target.clone(),
+                                );
+                            }
+                        }
                     }
                     refresh_search_state(&state);
                 }
@@ -1489,6 +1685,9 @@ fn run_hotkey_thread(
         thread::sleep(std::time::Duration::from_millis(25));
     }
     SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
+    for slot in std::mem::take(&mut state.custom_active) {
+        Win32HotkeyOs.unregister(slot.native_id);
+    }
     for (index, binding) in state.current.iter().enumerate() {
         if binding.is_some() {
             loop {
@@ -1522,6 +1721,8 @@ fn request_replacement(
     request_on_thread(thread, move |state, _| {
         state.retire();
         state.fence();
+        let mut registry = registry;
+        registry.custom = state.registry.custom.clone();
         let result = replace_registrations(
             &mut state.current,
             registry.clone(),
@@ -1587,18 +1788,20 @@ pub fn install_windows_key_hook(
     app_handle: AppHandle,
     hotkeys: StandardHotkeySettings,
 ) -> Result<(), String> {
-    install_loaded_windows_key_hook(app_handle, hotkeys, MissingHotkeys::default())
+    install_loaded_windows_key_hook(app_handle, hotkeys, MissingHotkeys::default(), Vec::new())
 }
 #[cfg(windows)]
 pub(crate) fn install_loaded_windows_key_hook(
     app_handle: AppHandle,
     hotkeys: StandardHotkeySettings,
     missing: MissingHotkeys,
+    custom: Vec<CustomHotkey>,
 ) -> Result<(), String> {
     if EXIT_RETIRED.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Hotkeys are retired for shutdown".into());
     }
-    let registry = StandardHotkeyRegistry::from_migration(&hotkeys, missing)?;
+    let mut registry = StandardHotkeyRegistry::from_migration(&hotkeys, missing)?;
+    registry.custom = custom;
     let mut guard = hotkey_access()?;
     reap_finished_thread(&mut guard)?;
     if let Some(state) = guard.as_ref() {
@@ -1637,6 +1840,19 @@ pub(crate) fn install_loaded_windows_key_hook(
             register_binding,
             unregister_binding,
         );
+        if result.is_ok() {
+            // At startup a chord another application owns leaves that one shortcut inactive with a reason;
+            // only an explicit Save is all-or-nothing.
+            let mut os = Win32HotkeyOs;
+            for slot in custom_slots(&registry.custom) {
+                match os.register(slot.native_id, &slot.binding) {
+                    Ok(()) => state.custom_active.push(slot),
+                    Err(reason) => {
+                        state.custom_reasons.insert(slot.native_id, reason);
+                    }
+                }
+            }
+        }
         state.registry = registry;
         state.fence();
         state.revision += 1;
@@ -1713,6 +1929,9 @@ include!("../tests/fixtures/seven_hotkey_registry_acceptance.rs");
 
 #[cfg(test)]
 include!("../tests/fixtures/search_hotkey_ownership.rs");
+
+#[cfg(test)]
+include!("../tests/fixtures/custom_hotkey_registry_acceptance.rs");
 
 #[cfg(not(windows))]
 pub fn configure_standard_hotkeys(

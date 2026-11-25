@@ -18,8 +18,11 @@ async function mount(options: Parameters<typeof installTopBarEnv>[0] = undefined
   render(TopBar);
   await screen.findByRole('button', { name: 'Open search' });
   await waitFor(() => expect(env.events.listenerCount('stack-popup:closed')).toBe(1));
-  await waitFor(() => expect(env.commands()).toContain('list_pinned_stack_folders'));
-  await waitFor(() => expect(env.commands()).toContain('load_shell_settings'));
+  await waitFor(() => expect(env.feed.subscribers('stack-pins').map((sub) => sub.label)).toEqual(['top-bar']));
+  // Settings are the `settings` feed's first frame: loaded once the bar acknowledged it.
+  // A bounded wait on real timers: a few tests below fake `setInterval`, which `waitFor` polls with.
+  for (let attempt = 0; attempt < 200 && !env.feed.ackCalls.some((ack) => ack.topic === 'settings'); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(env.feed.ackCalls.some((ack) => ack.topic === 'settings')).toBe(true);
   await waitFor(() => expect(env.commands()).toContain('resize_shell_bar'));
   await new Promise((resolve) => setTimeout(resolve, 30));
   env.ipc.reset();
@@ -459,7 +462,7 @@ describe('clock and calendar', () => {
     vi.setSystemTime(new Date(2026, 10, 23, 15, 7, 9));
     await mount();
     expect(label()).toContain('3:07');
-    // Another window saves preferences; Rust pushes the one `ui-state:changed` event.
+    // Another window saves preferences; Rust announces the committed UI state on the `ui-state` feed.
     env.uiState.handlers.save_ui_state({ request: { section: 'preferences', expectedRevision: env.uiState.revision('preferences'), value: { use24HourTime: true, showSeconds: true } } });
     await waitFor(() => expect(label()).toContain('15:07:09'));
   });

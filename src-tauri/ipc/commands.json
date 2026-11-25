@@ -10,6 +10,33 @@
     "note": "rustGuard wider than callers: stack-popup."
   },
   {
+    "name": "ack_state",
+    "path": "state_feed::ack_state",
+    "windows": [
+      "audio-panel",
+      "bottom-bar",
+      "calendar-panel",
+      "command-panel",
+      "context-menu-overlay",
+      "process-manager",
+      "quick-command-notification",
+      "quick-launch-panel",
+      "search-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "speech-indicator",
+      "stack-popup",
+      "task-gallery",
+      "task-preview",
+      "terminal-panel",
+      "top-bar",
+      "tray-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "State feed: cumulative acknowledgement; the hub also checks the window against its topic table."
+  },
+  {
     "name": "act_on_quick_command_notification",
     "path": "quick_command_notification::act_on_quick_command_notification",
     "windows": [
@@ -86,6 +113,16 @@
     "note": "Rust also verifies the exact registered window instance."
   },
   {
+    "name": "cancel_update",
+    "path": "updater::cancel_update",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process updater state only; no I/O, no waits",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
     "name": "capture_speech_paste_target",
     "path": "speech_runtime::capture_speech_paste_target",
     "windows": [
@@ -93,6 +130,15 @@
     ],
     "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "check_for_update",
+    "path": "updater::check_for_update",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
   },
   {
     "name": "close_task_gallery_previewed_window",
@@ -208,6 +254,15 @@
     "note": "Rust also verifies the exact registered window instance."
   },
   {
+    "name": "download_update",
+    "path": "updater::download_update",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
     "name": "end_stack_popup_focus_loss_hold",
     "path": "stack_popup::end_stack_popup_focus_loss_hold",
     "windows": [
@@ -246,13 +301,22 @@
     "blocking_exempt": "Planning stats the archive and the extractor path before the extraction itself runs under spawn_blocking; the long work is off the runtime thread."
   },
   {
-    "name": "get_audio_state",
-    "path": "audio::get_audio_state",
+    "name": "get_backdrop_status",
+    "path": "backdrop::get_backdrop_status",
     "windows": [
-      "audio-panel"
+      "audio-panel",
+      "calendar-panel",
+      "command-panel",
+      "process-manager",
+      "quick-launch-panel",
+      "search-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "tray-panel"
     ],
-    "thread": "async",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "Window-scoped: reports the calling panel's own applied backdrop."
   },
   {
     "name": "get_process_manager_context",
@@ -303,34 +367,6 @@
     "thread": "async",
     "raw_response": "binary PNG bytes via tauri::ipc::Response; tauri 2.10 has no specta Type for it, so it is registered in the handler but typed by hand in src/ipc/rawCommands.ts",
     "note": "Rust also verifies the exact registered window instance."
-  },
-  {
-    "name": "get_speech_history",
-    "path": "speech_runtime::get_speech_history",
-    "windows": [
-      "speech-history-panel"
-    ],
-    "thread": "main",
-    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
-  },
-  {
-    "name": "get_speech_model_status",
-    "path": "speech_runtime::get_speech_model_status",
-    "windows": [
-      "settings-panel"
-    ],
-    "thread": "async"
-  },
-  {
-    "name": "get_speech_status",
-    "path": "speech_runtime::get_speech_status",
-    "windows": [
-      "speech-indicator"
-    ],
-    "thread": "main",
-    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
     "name": "get_stack_git_context",
@@ -598,6 +634,16 @@
     "thread": "async"
   },
   {
+    "name": "install_update",
+    "path": "updater::install_update",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "main",
+    "reason": "timing-critical: exclusive graceful-exit admission must stay ordered with the main-thread exit coordinator",
+    "note": "Rust also verifies the exact registered window instance."
+  },
+  {
     "name": "invoke_system_tray_icon",
     "path": "system_tray::invoke_system_tray_icon",
     "windows": [
@@ -625,33 +671,13 @@
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
-    "name": "list_open_task_windows",
-    "path": "task_windows::list_open_task_windows",
+    "name": "list_hotkey_action_targets",
+    "path": "settings::list_hotkey_action_targets",
     "windows": [
-      "bottom-bar",
-      "top-bar"
+      "settings-panel"
     ],
     "thread": "async",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
-  },
-  {
-    "name": "list_pinned_stack_folders",
-    "path": "stack_popup::list_pinned_stack_folders",
-    "windows": [
-      "top-bar"
-    ],
-    "thread": "async",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
-  },
-  {
-    "name": "list_pinned_taskbar_apps",
-    "path": "launchers::list_pinned_taskbar_apps",
-    "windows": [
-      "bottom-bar",
-      "top-bar"
-    ],
-    "thread": "async",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
+    "note": "Ids and labels only; Settings never receives Quick Command bodies."
   },
   {
     "name": "list_processes",
@@ -663,10 +689,18 @@
     "note": "Rust also verifies the exact registered window instance."
   },
   {
-    "name": "list_quick_command_history",
-    "path": "quick_commands::list_quick_command_history",
+    "name": "list_search_plugins",
+    "path": "search_plugins::list_search_plugins",
     "windows": [
-      "command-panel"
+      "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "list_search_result_actions",
+    "path": "search::actions::list_search_result_actions",
+    "windows": [
+      "search-panel"
     ],
     "thread": "async"
   },
@@ -690,15 +724,6 @@
     "note": "rustGuard wider than callers: stack-popup."
   },
   {
-    "name": "list_system_tray_icons",
-    "path": "system_tray::list_system_tray_icons",
-    "windows": [
-      "tray-panel"
-    ],
-    "thread": "async",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
-  },
-  {
     "name": "list_taskbar_process_windows",
     "path": "task_windows::list_taskbar_process_windows",
     "windows": [
@@ -711,39 +736,10 @@
     "name": "load_shell_settings",
     "path": "settings::load_shell_settings",
     "windows": [
-      "bottom-bar",
-      "command-panel",
-      "settings-panel",
-      "top-bar"
+      "command-panel"
     ],
     "thread": "async",
-    "note": "Rust redacts quickCommands for callers other than command-panel. rustGuard wider than callers: stack-popup."
-  },
-  {
-    "name": "load_ui_state",
-    "path": "ui_state::load_ui_state",
-    "windows": [
-      "audio-panel",
-      "bottom-bar",
-      "calendar-panel",
-      "command-panel",
-      "context-menu-overlay",
-      "process-manager",
-      "quick-command-notification",
-      "quick-launch-panel",
-      "search-panel",
-      "settings-panel",
-      "speech-history-panel",
-      "speech-indicator",
-      "stack-popup",
-      "task-gallery",
-      "task-preview",
-      "terminal-panel",
-      "top-bar",
-      "tray-panel"
-    ],
-    "thread": "async",
-    "note": "Every surface reads the Rust-owned UI state (themes, preferences, orders); snip windows keep their first-paint cache."
+    "note": "Only the Command panel still reads settings by command (its Quick Commands are not in the `settings` feed topic); the bars and Settings follow the topic. Rust redacts quickCommands for callers other than command-panel. rustGuard wider than callers: stack-popup."
   },
   {
     "name": "maximize_task_window",
@@ -782,6 +778,14 @@
     ],
     "thread": "async",
     "note": "rustGuard wider than callers: terminal-panel."
+  },
+  {
+    "name": "note_search_activation",
+    "path": "search::actions::note_search_activation",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
   },
   {
     "name": "open_quick_command_artifact_location",
@@ -1017,7 +1021,9 @@
     "name": "request_taskbar_windows_refresh",
     "path": "task_windows::request_taskbar_windows_refresh",
     "windows": [
-      "bottom-bar"
+      "bottom-bar",
+      "task-gallery",
+      "task-preview"
     ],
     "thread": "main",
     "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
@@ -1117,6 +1123,14 @@
     "note": "tauri::command(async) on a sync fn."
   },
   {
+    "name": "run_search_result_action",
+    "path": "search::actions::run_search_result_action",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "run_task_window_action",
     "path": "taskbar_menu::run_task_window_action",
     "windows": [
@@ -1201,7 +1215,7 @@
       "top-bar"
     ],
     "thread": "async",
-    "note": "Compare-and-swap per section; Rust emits ui-state:changed after the commit."
+    "note": "Compare-and-swap per section; Rust notifies the ui-state feed after the commit."
   },
   {
     "name": "search_engine",
@@ -1280,8 +1294,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
@@ -1290,8 +1303,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
@@ -1310,8 +1322,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+    "thread": "async"
   },
   {
     "name": "show_context_menu_overlay",
@@ -1329,8 +1340,7 @@
     "windows": [
       "bottom-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "thread": "async",
     "note": "Rust also verifies the exact registered window instance."
   },
   {
@@ -1357,8 +1367,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
@@ -1367,8 +1376,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
@@ -1385,9 +1393,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
-    "blocking_exempt": "Reads the saved popup size (one small file) and canonicalizes the target folder before the popup is sized and shown in the same UI turn; both are single local stats, and splitting them would let a hide interleave with a half-positioned popup.",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
@@ -1421,8 +1427,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
@@ -1440,8 +1445,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
@@ -1757,6 +1761,33 @@
     "note": "unused"
   },
   {
+    "name": "subscribe_state",
+    "path": "state_feed::subscribe_state",
+    "windows": [
+      "audio-panel",
+      "bottom-bar",
+      "calendar-panel",
+      "command-panel",
+      "context-menu-overlay",
+      "process-manager",
+      "quick-command-notification",
+      "quick-launch-panel",
+      "search-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "speech-indicator",
+      "stack-popup",
+      "task-gallery",
+      "task-preview",
+      "terminal-panel",
+      "top-bar",
+      "tray-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "State feed: the hub authorizes the window per topic again (src-tauri/src/state_feed/topics.rs)."
+  },
+  {
     "name": "suggest_stack_paths",
     "path": "stack_popup::suggest_stack_paths",
     "windows": [
@@ -1764,6 +1795,42 @@
     ],
     "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "surface_closed_ack",
+    "path": "surface_hide::surface_closed_ack",
+    "windows": [
+      "audio-panel",
+      "calendar-panel",
+      "command-panel",
+      "process-manager",
+      "quick-launch-panel",
+      "search-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "tray-panel"
+    ],
+    "thread": "async",
+    "note": "Window-scoped: the nonce must belong to the calling webview's label, else a stale no-op."
+  },
+  {
+    "name": "surface_ready",
+    "path": "lazy_windows::surface_ready",
+    "windows": [
+      "audio-panel",
+      "calendar-panel",
+      "command-panel",
+      "process-manager",
+      "quick-launch-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "stack-popup",
+      "task-gallery",
+      "task-preview",
+      "terminal-panel",
+      "tray-panel"
+    ],
+    "thread": "async"
   },
   {
     "name": "sync_task_gallery_thumbnails",
@@ -1788,9 +1855,7 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
-    "blocking_exempt": "Same single-file size read and folder canonicalize as show_stack_popup, in the same UI turn as the show/hide decision it feeds."
+    "thread": "async"
   },
   {
     "name": "trigger_system_power_action",
@@ -1816,6 +1881,33 @@
     ],
     "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "unsubscribe_state",
+    "path": "state_feed::unsubscribe_state",
+    "windows": [
+      "audio-panel",
+      "bottom-bar",
+      "calendar-panel",
+      "command-panel",
+      "context-menu-overlay",
+      "process-manager",
+      "quick-command-notification",
+      "quick-launch-panel",
+      "search-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "speech-indicator",
+      "stack-popup",
+      "task-gallery",
+      "task-preview",
+      "terminal-panel",
+      "top-bar",
+      "tray-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "note": "State feed: only the matching owner removes a subscription."
   },
   {
     "name": "write_stack_terminal",

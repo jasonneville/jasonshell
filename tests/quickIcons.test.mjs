@@ -135,7 +135,8 @@ test('quick launch protocol source contracts keep camelCase payloads and scoped 
   assert.match(quickLaunchRustSource, /allowed_shortcuts\.contains\(&canonical_shortcut_path\)/);
   assert.match(quickLaunchRustSource, /launch_pinned_taskbar_app_internal\(\s*shortcut_path\.to_string_lossy\(\)\.into_owned\(\),?\s*\)\s*\}\)/);
   assert.match(quickLaunchRustSource, /let result = crate::launchers::run_pinned_taskbar_app_as_admin\(\s*shortcut_path\.to_string_lossy\(\)\.into_owned\(\),?\s*\);\s+result\s+\}\)/);
-  assert.match(quickLaunchRustSource, /panel\s*\.hide\(\)\s*\.map_err\(\|error\| format!\("Failed to hide quick launch panel: \{error\}"\)\)/);
+  // The session ends at the request: the bottom bar hears the nonce there, the panel's own copy after the native hide.
+  assert.match(quickLaunchRustSource, /request_hide\(\s*app_handle,\s*QUICK_LAUNCH_PANEL_LABEL,\s*reason,\s*move \|app\| \{\s*let _ = emit_closed_to_bottom_bar\(app, &nonce\);\s*\},\s*move \|app\| \{\s*let _ = emit_closed_to_panel\(app, &panel_nonce\);/);
   // Every hide advances the tombstone generation before any window call.
   assert.match(quickLaunchRustSource, /fn take_hide\(&mut self\) -> Option<String> \{\s+self\.generation \+= 1;/);
   assert.match(quickLaunchRustSource, /emit_to\(\s*QUICK_LAUNCH_PANEL_LABEL,\s*QUICK_LAUNCH_PANEL_CLOSED_EVENT/);
@@ -147,7 +148,6 @@ test('quick launch protocol source contracts keep camelCase payloads and scoped 
 });
 
 test('bottom bar renders only Explorer taskbar pins before open windows', () => {
-  assert.match(bottomBarSource, /listPinnedTaskbarLaunchers/);
   assert.match(bottomBarSource, /Pinned Explorer taskbar apps/);
   assert.doesNotMatch(bottomBarSource, /listQuickIcons|launchQuickIcon|showQuickIconContextMenu/);
   assert.doesNotMatch(bottomBarSource, /quickIcons|quick-icon|Pinned quick icons|launcher-strip-launchers/);

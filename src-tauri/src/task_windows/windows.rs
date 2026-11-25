@@ -2,7 +2,7 @@ use super::{
     actions, attention,
     icons::{window_icon_url, NO_ICON_URL},
     notifications, TaskbarProcessWindow, TaskbarWindow, TaskbarWindowActivityState,
-    TaskbarWindowsSnapshot, TASKBAR_WINDOWS_SNAPSHOT_EVENT,
+    TaskbarWindowsSnapshot,
 };
 use std::collections::HashMap;
 use std::mem::size_of;
@@ -179,13 +179,20 @@ pub(super) fn ensure_taskbar_snapshot_worker_started(app: AppHandle) {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 }
-                // Watchdog ticks skip the broadcast when nothing changed; refreshes that
-                // were requested (native hook / renderer) always broadcast.
-                let _ = if request_driven {
-                    refresh_taskbar_snapshot_now(Some(&app))
-                } else {
-                    refresh_taskbar_snapshot_heartbeat(Some(&app))
-                };
+                // Watchdog ticks skip the notification when nothing changed; refreshes that
+                // were requested (native hook / manual) always notify. With nobody subscribed to
+                // the feed nothing is enumerated: the first subscriber's snapshot pulls a fresh
+                // scan and its demand start requests one.
+                if crate::state_feed::has_subscribers(
+                    &app,
+                    crate::state_feed::StateTopic::TaskbarWindows,
+                ) {
+                    let _ = if request_driven {
+                        refresh_taskbar_snapshot_now(Some(&app))
+                    } else {
+                        refresh_taskbar_snapshot_heartbeat(Some(&app))
+                    };
+                }
                 if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
                     .get_or_init(|| Mutex::new(TaskbarRefreshDiagnostics::default()))
                     .lock()
@@ -311,6 +318,8 @@ struct SnapshotPublisher {
 }
 
 struct PublishOutcome {
+    /// Count of published snapshots (diagnostics only; the feed key orders what renderers see).
+    sequence: u64,
     snapshot: TaskbarWindowsSnapshot,
     emit: bool,
 }
@@ -338,20 +347,24 @@ impl SnapshotPublisher {
             self.last_emitted = Some(windows.clone());
         }
         PublishOutcome {
-            snapshot: TaskbarWindowsSnapshot {
-                sequence: self.sequence,
-                windows,
-            },
+            sequence: self.sequence,
+            snapshot: TaskbarWindowsSnapshot { windows },
             emit,
         }
     }
 
-    /// Pull-path snapshot (no renderer receives it): does not move the emitted baseline.
-    fn observe(&self, windows: Vec<TaskbarWindow>) -> TaskbarWindowsSnapshot {
-        TaskbarWindowsSnapshot {
+    /// Pull-path snapshot (no renderer is notified): does not move the emitted baseline.
+    fn observe(&self, windows: Vec<TaskbarWindow>) -> PublishOutcome {
+        PublishOutcome {
             sequence: self.sequence,
-            windows,
+            snapshot: TaskbarWindowsSnapshot { windows },
+            emit: false,
         }
+    }
+
+    /// Forgets what was last published, so the next scan publishes even if it is unchanged.
+    fn forget_baseline(&mut self) {
+        self.last_emitted = None;
     }
 }
 
@@ -537,23 +550,22 @@ fn publish_taskbar_snapshot(
     } else {
         state.last_ticket = ticket;
     }
-    let (snapshot, emit) = if app.is_some() {
+    let outcome = if app.is_some() {
         let force = force_emit || heartbeat_must_emit(state.last_emit_at, Instant::now());
         let outcome = state.publisher.publish_with(windows, force);
         if outcome.emit {
             state.last_emit_at = Some(Instant::now());
         }
-        (outcome.snapshot, outcome.emit)
+        outcome
     } else {
-        (state.publisher.observe(windows), false)
+        state.publisher.observe(windows)
     };
-    TASKBAR_SNAPSHOT_SEQUENCE.store(snapshot.sequence, Ordering::SeqCst);
-    let payload = emit.then(|| snapshot.clone());
+    TASKBAR_SNAPSHOT_SEQUENCE.store(outcome.sequence, Ordering::SeqCst);
     if let Ok(mut last) = LAST_TASKBAR_SNAPSHOT
         .get_or_init(|| Mutex::new(None))
         .lock()
     {
-        *last = Some(snapshot);
+        *last = Some(outcome.snapshot);
     }
     if let Ok(mut snapshot_at) = LAST_TASKBAR_SNAPSHOT_AT
         .get_or_init(|| Mutex::new(None))
@@ -561,24 +573,23 @@ fn publish_taskbar_snapshot(
     {
         *snapshot_at = Some(Instant::now());
     }
-    if let (Some(app), Some(payload)) = (app, payload) {
-        // Top bar and bottom bar consume it; each gets its own targeted delivery. Emitting
-        // while the publisher lock is held keeps emit order equal to sequence order.
-        crate::observability::record_payload(
-            crate::observability::stats::PayloadKind::TaskbarSnapshot,
-            &payload,
-        );
-        let _ = crate::ipc::emit::to_labels(
-            app,
-            &[
-                crate::shell_windows::TOP_BAR_LABEL,
-                crate::shell_windows::BOTTOM_BAR_LABEL,
-            ],
-            TASKBAR_WINDOWS_SNAPSHOT_EVENT,
-            payload,
-        );
+    if let (Some(app), true) = (app, outcome.emit) {
+        // The top bar and the bottom bar follow the `taskbar-windows` feed, which reads the stored
+        // snapshot at send time. Notifying while the publisher lock is held (it never blocks) keeps
+        // notify order equal to publish order.
+        crate::state_feed::notify(app, crate::state_feed::StateTopic::TaskbarWindows);
     }
     Ok(())
+}
+
+/// Makes the next scan publish even when it equals the last published one.
+pub(super) fn reset_publish_baseline() {
+    if let Some(state) = PUBLISH_STATE.get() {
+        if let Ok(mut state) = state.lock() {
+            state.publisher.forget_baseline();
+            state.last_emit_at = None;
+        }
+    }
 }
 
 pub(super) fn stop_and_drain_snapshots() -> Result<(), String> {

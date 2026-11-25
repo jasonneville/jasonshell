@@ -1,20 +1,22 @@
 import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createFakeStateFeed, type FakeStateFeed } from '../support/mockStateFeed';
+import { tauriMocks } from './setup';
 import SpeechIndicatorSurface from '../../src/components/SpeechIndicatorSurface.svelte';
 import micArtwork from '../../src/assets/icons/mic_24dp_E3E3E3_FILL1_wght300_GRAD0_opsz24.svg?raw';
 import * as orbRenderer from '../../src/lib/speechIndicatorOrb';
 import { createSpeechIndicatorFill } from '../../src/lib/speechIndicatorFill';
-import type { SpeechStatusEvent, SpeechStatusResponse, SpeechVoiceLevelEvent } from '../../src/ipc/events';
+import type { SpeechStatusEvent, SpeechVoiceLevelEvent } from '../../src/ipc/events';
 
-// Local mocks: the shared setup deliberately has no speech or show/hide API.
+// Local mocks: the shared setup deliberately has no speech or show/hide API. The session status is not mocked at the
+// module: it is the Rust `speech-status` feed, served by a fake state-feed server below (window `speech-indicator`).
 const mocks = vi.hoisted(() => ({
-  status: vi.fn(), level: vi.fn(), query: vi.fn(), show: vi.fn(), hide: vi.fn()
+  level: vi.fn(), show: vi.fn(), hide: vi.fn()
 }));
 vi.mock('../../src/lib/speech', () => ({
-  listenSpeechStatus: mocks.status,
-  listenSpeechVoiceLevel: mocks.level,
-  getSpeechStatus: mocks.query
+  listenSpeechVoiceLevel: mocks.level
 }));
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ label: 'speech-indicator', show: mocks.show, hide: mocks.hide })
@@ -27,9 +29,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-let statusHandler: (event: SpeechStatusEvent) => void;
+let feed: FakeStateFeed;
 let levelHandler: (event: SpeechVoiceLevelEvent) => void;
-let statusUnlisten: ReturnType<typeof vi.fn<() => void>>;
 let levelUnlisten: ReturnType<typeof vi.fn<() => void>>;
 
 // Flush promise registration, query/compensation and Svelte DOM updates without
@@ -41,9 +42,21 @@ async function advance(ms: number) {
   await vi.advanceTimersByTimeAsync(ms);
   await settle();
 }
-async function status(kind: SpeechStatusEvent['status'], nonce: number | null = 7) {
-  statusHandler({ status: kind, nonce });
+/** Rust announces a status transition on the `speech-status` feed; the frame is delivered and applied. */
+async function announce(event: SpeechStatusEvent | Record<string, unknown>) {
+  feed.publish('speech-status', event);
   await settle();
+}
+async function status(kind: SpeechStatusEvent['status'], nonce: number | null = 7) {
+  await announce({ status: kind, nonce });
+}
+/** Times the window's `speech-status` subscription was released (the last reference unsubscribed). */
+const statusReleases = () => feed.unsubscribeCalls.filter((call) => call.topic === 'speech-status' && call.removed).length;
+/** Rust has this state when the window subscribes (the first frame of the subscription). */
+function startFrom(event: SpeechStatusEvent) { feed.publish('speech-status', event); }
+/** An older frame (the first state Rust held, epoch 1 version 0) delivered late. */
+function staleFrame(payload: unknown, kind: 'snapshot' | 'error' = 'snapshot') {
+  feed.pushRaw('speech-status', (kind === 'snapshot' ? { kind, epoch: 1, version: 0, payload } : { kind, epoch: 1, version: 0, code: 'failed' }) as never, 'speech-indicator');
 }
 async function voice(level: number, nonce = 7) {
   levelHandler({ level, nonce });
@@ -90,17 +103,14 @@ beforeEach(() => {
     addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn()
   })));
   Object.values(mocks).forEach((mock) => mock.mockReset());
-  statusUnlisten = vi.fn();
+  resetStateFeedsForTests();
+  feed = createFakeStateFeed({ 'speech-status': { status: 'idle', nonce: null } });
+  tauriMocks().invoke.mockImplementation(feed.wrap(async () => undefined, 'speech-indicator'));
   levelUnlisten = vi.fn();
-  mocks.status.mockImplementation((handler: typeof statusHandler) => {
-    statusHandler = handler;
-    return Promise.resolve(statusUnlisten);
-  });
   mocks.level.mockImplementation((handler: typeof levelHandler) => {
     levelHandler = handler;
     return Promise.resolve(levelUnlisten);
   });
-  mocks.query.mockResolvedValue({ status: 'idle', nonce: null });
   mocks.show.mockResolvedValue(undefined);
   mocks.hide.mockResolvedValue(undefined);
 });
@@ -443,7 +453,7 @@ describe('rendered mic fill smoothing (meter threshold and hold remain unchanged
     await advance(500);
     expect(glyph.style.getPropertyValue('--mic-level')).toBe(detached);
     expect(vi.getTimerCount()).toBe(0);
-    expect(statusUnlisten).toHaveBeenCalledOnce();
+    expect(statusReleases()).toBe(1);
     expect(levelUnlisten).toHaveBeenCalledOnce();
   });
 });
@@ -668,68 +678,79 @@ describe('nonce-scoped 300ms speaking hold', () => {
   });
 });
 
-describe('hydration and async lifecycle', () => {
-  it('subscribes before querying and restores an already-recording session quietly', async () => {
-    mocks.query.mockResolvedValue({ status: 'recording', nonce: 42 });
+describe('first frame and async lifecycle', () => {
+  it('restores an already-recording session quietly from the first frame, and reads nothing by command', async () => {
+    startFrom({ status: 'recording', nonce: 42 });
     const view = await mount();
-    expect(mocks.status.mock.invocationCallOrder[0]).toBeLessThan(mocks.query.mock.invocationCallOrder[0]);
     expect(mocks.show).not.toHaveBeenCalled(); // native owns visibility
     expect(speaking(view)).toBe(false);
     await voice(0.5, 7);
     expect(speaking(view)).toBe(false);
     await voice(0.5, 42);
     expect(speaking(view)).toBe(true);
+    expect(feed.subscribeCalls.filter((call) => call.topic === 'speech-status')).toHaveLength(1);
+    expect(tauriMocks().invoke.mock.calls.map(([command]) => command).filter((command) => !['subscribe_state', 'ack_state', 'unsubscribe_state'].includes(String(command)))).toEqual([]);
   });
 
-  it.each(['idle', 'transcribing', 'copied', 'error'] as const)('hydrated %s stays hidden', async (kind) => {
-    mocks.query.mockResolvedValue({ status: kind, nonce: 42 });
+  it.each(['idle', 'transcribing', 'copied', 'error'] as const)('a first frame of %s stays hidden', async (kind) => {
+    startFrom({ status: kind, nonce: 42 });
     const view = await mount();
     expect(mocks.show).not.toHaveBeenCalled();
     expect(mocks.hide).not.toHaveBeenCalled(); // native owns visibility
     expect(speaking(view)).toBe(false);
   });
 
-  it('new terminal event supersedes a deferred recording snapshot', async () => {
-    const query = deferred<SpeechStatusResponse>();
-    mocks.query.mockReturnValue(query.promise);
+  it('a new terminal frame supersedes an older recording snapshot that arrives after it', async () => {
+    startFrom({ status: 'recording', nonce: 7 });
     const view = await mount();
+    await voice(0.5, 7);
+    expect(speaking(view)).toBe(true);
     await status('idle', 99);
-    query.resolve({ status: 'recording', nonce: 7 });
+    expect(speaking(view)).toBe(false);
+    staleFrame({ status: 'recording', nonce: 7 });
     await settle();
     expect(mocks.show).not.toHaveBeenCalled();
     expect(speaking(view)).toBe(false);
+    await voice(1, 7);
+    expect(speaking(view)).toBe(false);
   });
 
-  it('new recording event supersedes a deferred terminal snapshot', async () => {
-    const query = deferred<SpeechStatusResponse>();
-    mocks.query.mockReturnValue(query.promise);
+  it('a new recording frame supersedes an older terminal snapshot that arrives after it', async () => {
     const view = await mount();
     await status('recording', 8);
     await voice(0.5, 8);
-    query.resolve({ status: 'idle', nonce: null });
+    staleFrame({ status: 'idle', nonce: null });
     await settle();
     expect(mocks.hide).not.toHaveBeenCalled();
     expect(speaking(view)).toBe(true);
   });
 
-  it('query failure without a newer event fails closed', async () => {
-    const query = deferred<SpeechStatusResponse>();
-    mocks.query.mockReturnValue(query.promise);
+  it('a first frame that is an error frame fails closed', async () => {
+    feed.fail('speech-status', 'unavailable');
     const view = await mount();
-    query.reject(new Error('query unavailable'));
-    await settle();
+    await voice(0.5, 7);
     expect(mocks.hide).not.toHaveBeenCalled(); // native owns visibility
     expect(mocks.show).not.toHaveBeenCalled();
     expect(speaking(view)).toBe(false);
   });
 
-  it('query failure cannot hide a newer recording event', async () => {
-    const query = deferred<SpeechStatusResponse>();
-    mocks.query.mockReturnValue(query.promise);
+  it('a refused subscription fails closed and cannot hide anything', async () => {
+    tauriMocks().invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'subscribe_state') throw Object.assign(new Error('Unauthorized caller'), { code: 'unauthorized' });
+      return feed.wrap(async () => undefined, 'speech-indicator')(command, args);
+    });
+    const view = await mount();
+    await voice(0.5, 7);
+    expect(mocks.hide).not.toHaveBeenCalled();
+    expect(mocks.show).not.toHaveBeenCalled();
+    expect(speaking(view)).toBe(false);
+  });
+
+  it('an older error frame cannot hide a newer recording frame', async () => {
     const view = await mount();
     await status('recording');
     await voice(0.5);
-    query.reject(new Error('stale query unavailable'));
+    staleFrame(undefined, 'error');
     await settle();
     expect(mocks.hide).not.toHaveBeenCalled();
     expect(speaking(view)).toBe(true);
@@ -745,45 +766,164 @@ describe('hydration and async lifecycle', () => {
     expect(mocks.hide).not.toHaveBeenCalled();
   });
 
-  it('unmount removes both listeners and cancels the active release timer', async () => {
+  it('unmount releases the feed and the level listener, and cancels the active release timer', async () => {
     const view = await mount();
     await status('recording');
     await voice(0.5);
     expect(vi.getTimerCount()).toBe(1);
     view.unmount();
-    expect(statusUnlisten).toHaveBeenCalledOnce();
+    await settle();
+    expect(statusReleases()).toBe(1);
     expect(levelUnlisten).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
     await voice(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('deferred listener registrations clean up when they resolve after unmount', async () => {
-    const registration = deferred<() => void>();
+  it('a deferred feed subscription and level registration clean up when they land after unmount', async () => {
     const levels = deferred<() => void>();
-    mocks.status.mockImplementation((handler: typeof statusHandler) => { statusHandler = handler; return registration.promise; });
+    const landing = deferred<void>();
+    const server = feed.wrap(async () => undefined, 'speech-indicator');
+    tauriMocks().invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'subscribe_state') await landing.promise;
+      return server(command, args);
+    });
     mocks.level.mockImplementation((handler: typeof levelHandler) => { levelHandler = handler; return levels.promise; });
     const view = await mount();
-    expect(mocks.query).not.toHaveBeenCalled();
     view.unmount();
-    registration.resolve(statusUnlisten);
+    landing.resolve();
     levels.resolve(levelUnlisten);
     await settle();
-    expect(statusUnlisten).toHaveBeenCalledOnce();
+    // The late subscription is undone the moment it lands: nobody stays subscribed, nothing was applied.
+    expect(feed.subscribers('speech-status')).toEqual([]);
+    expect(statusReleases()).toBe(1);
     expect(levelUnlisten).toHaveBeenCalledOnce();
-    expect(mocks.query).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each(['resolve', 'reject'] as const)('hydration settling via %s after unmount cannot show or hide the window', async (outcome) => {
-    const query = deferred<SpeechStatusResponse>();
-    mocks.query.mockReturnValue(query.promise);
+  it.each(['snapshot', 'error frame'] as const)('a first %s that settles after unmount cannot show or hide the window', async (outcome) => {
+    feed.hold('speech-status');
     const view = await mount();
     view.unmount();
-    if (outcome === 'resolve') query.resolve({ status: 'recording', nonce: 7 });
-    else query.reject(new Error('disposed query unavailable'));
+    await settle();
+    const acks = feed.ackCalls.length;
+    if (outcome === 'snapshot') startFrom({ status: 'recording', nonce: 7 });
+    else feed.fail('speech-status', 'failed');
+    feed.release('speech-status');
     await settle();
     expect(mocks.show).not.toHaveBeenCalled();
     expect(mocks.hide).not.toHaveBeenCalled();
+    expect(feed.ackCalls.length, 'nothing was applied, so nothing was acknowledged').toBe(acks);
+  });
+});
+
+describe('voice command feedback line', () => {
+  const line = (view: { container: HTMLElement }) => view.container.querySelector<HTMLElement>('.command-feedback');
+  const text = (view: { container: HTMLElement }) => line(view)?.textContent?.trim() ?? '';
+  async function commandDone(command: SpeechStatusEvent['command'], nonce: number | null = 7) {
+    await announce({ status: 'commandDone', nonce, command });
+  }
+
+  it('shows nothing until a command finishes', async () => {
+    const view = await mount();
+    expect(text(view)).toBe('');
+    await status('recording');
+    await status('transcribing');
+    expect(text(view)).toBe('');
+  });
+
+  it('shows the outcome for 2.5 seconds, then clears it', async () => {
+    const view = await mount();
+    await status('recording');
+    await commandDone({ kind: 'ran', label: 'Run Build' });
+    expect(text(view)).toBe('Ran Run Build');
+    await advance(2499);
+    expect(text(view)).toBe('Ran Run Build');
+    await advance(2);
+    expect(text(view)).toBe('');
+  });
+
+  it('survives the idle status that follows a finished command', async () => {
+    const view = await mount();
+    await commandDone({ kind: 'noMatch' });
+    await status('idle', null);
+    await status('idle', 7);
+    expect(text(view)).toBe("Didn't match a command");
+    await advance(2501);
+    expect(text(view)).toBe('');
+  });
+
+  it('is replaced at once by any other status and its timer does not clear the replacement', async () => {
+    for (const next of ['recording', 'transcribing', 'copied', 'error'] as const) {
+      feed.publish('speech-status', { status: 'idle', nonce: null });
+      const view = await mount();
+      await commandDone({ kind: 'ambiguous' });
+      expect(text(view)).not.toBe('');
+      await status(next, 8);
+      expect(text(view), next).toBe('');
+      await advance(3000);
+      expect(text(view), next).toBe('');
+      cleanup();
+    }
+    const view = await mount();
+    await commandDone({ kind: 'ambiguous' });
+    await advance(2000);
+    await commandDone({ kind: 'ran', label: 'Mute' });
+    await advance(1000);
+    expect(text(view), 'the first timer must not cut the second line short').toBe('Ran Mute');
+    await advance(1501);
+    expect(text(view)).toBe('');
+  });
+
+  it('uses the fixed wording for denied, ambiguous, no match, busy, timeout and error', async () => {
+    const view = await mount();
+    const expected: Array<[NonNullable<SpeechStatusEvent['command']>, RegExp]> = [
+      [{ kind: 'denied', label: 'Run Build' }, /Voice changes are off.*Settings > Automation/],
+      [{ kind: 'ambiguous' }, /ambiguous/i],
+      [{ kind: 'noMatch' }, /Didn't match a command/],
+      [{ kind: 'busy' }, /busy/i],
+      [{ kind: 'timeout' }, /timed out/i],
+      [{ kind: 'error' }, /didn't run/i]
+    ];
+    for (const [command, pattern] of expected) {
+      await commandDone(command);
+      expect(text(view), command.kind).toMatch(pattern);
+    }
+  });
+
+  it('never shows transcript text, even if one is smuggled into an event', async () => {
+    const view = await mount();
+    const secret = 'hunter2 my bank password';
+    for (const command of [
+      { kind: 'noMatch', transcript: secret, heard: secret, text: secret },
+      { kind: 'ambiguous', transcript: secret },
+      { kind: 'denied', transcript: secret },
+      { kind: 'bogus', label: secret }
+    ]) {
+      await announce({ status: 'commandDone', nonce: 7, command, transcript: secret });
+      expect(view.container.textContent, JSON.stringify(command)).not.toContain('hunter2');
+      expect(view.container.innerHTML).not.toContain('hunter2');
+    }
+  });
+
+  it('ignores a commandDone without a command or with an unknown kind', async () => {
+    const view = await mount();
+    await commandDone(undefined);
+    expect(text(view)).toBe('');
+    await commandDone({ kind: 'bogus' } as never);
+    expect(text(view)).toBe('');
+  });
+
+  it('is a polite status region and the decorative mic stays hidden from assistive tech', async () => {
+    const view = await mount();
+    expect(line(view)?.getAttribute('role')).toBe('status');
+    expect(view.container.querySelector('main.speech-indicator')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('stops its timer when unmounted', async () => {
+    const view = await mount();
+    await commandDone({ kind: 'noMatch' });
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

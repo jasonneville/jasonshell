@@ -7,6 +7,8 @@ import type { InvokeOptions, Channel } from "./invoke.js";
 export const commands = {
 	/**  The renderer received every output byte before `offset`. */
 	ackStackTerminalOutput: (sessionId: string, offset: SafeU64, owner: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("ack_stack_terminal_output", { sessionId, offset, owner }, options),
+	/**  Cumulative acknowledgement of every frame up to `(epoch, version)`. */
+	ackState: (topic: StateTopic, owner: SafeU64, epoch: SafeU64, version: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("ack_state", { topic, owner, epoch, version }, options),
 	actOnQuickCommandNotification: (id: string, action: BannerAction, options?: InvokeOptions) => __TAURI_INVOKE<void>("act_on_quick_command_notification", { id, action }, options),
 	activateTaskGalleryWindow: (args: TaskGalleryActivateArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("activate_task_gallery_window", { args }, options),
 	activateTaskWindow: (hwnd: string, minimizeIfActive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("activate_task_window", { hwnd, minimizeIfActive }, options),
@@ -19,7 +21,9 @@ export const commands = {
 	beginStackPopupFocusLossHold: (options?: InvokeOptions) => __TAURI_INVOKE<void>("begin_stack_popup_focus_loss_hold", undefined, options),
 	beginStandardHotkeyCapture: (request: BeginStandardHotkeyCaptureRequest, options?: InvokeOptions) => __TAURI_INVOKE<HotkeyCaptureLease>("begin_standard_hotkey_capture", { request }, options),
 	cancelSnip: (generation: string, captureId: string, options?: InvokeOptions) => __TAURI_INVOKE<TokenView>("cancel_snip", { generation, captureId }, options),
+	cancelUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("cancel_update", undefined, options),
 	captureSpeechPasteTarget: (capture: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<SafeU64>("capture_speech_paste_target", { capture }, options),
+	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("check_for_update", undefined, options),
 	closeTaskGalleryPreviewedWindow: (args: TaskGalleryClosePreviewedWindowArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_task_gallery_previewed_window", { args }, options),
 	closeTaskGalleryWindow: (args: TaskGalleryCloseWindowArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_task_gallery_window", { args }, options),
 	closeTaskWindow: (hwnd: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_task_window", { hwnd }, options),
@@ -34,18 +38,17 @@ export const commands = {
 	/**  Stops delivery to the attached channel; output keeps accumulating in the replay ring. */
 	detachStackTerminalSession: (sessionId: string, owner: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("detach_stack_terminal_session", { sessionId, owner }, options),
 	dismissSnip: (generation: string, captureId: string, options?: InvokeOptions) => __TAURI_INVOKE<TokenView>("dismiss_snip", { generation, captureId }, options),
+	downloadUpdate: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("download_update", { version }, options),
 	endStackPopupFocusLossHold: (options?: InvokeOptions) => __TAURI_INVOKE<void>("end_stack_popup_focus_loss_hold", undefined, options),
 	endStandardHotkeyCapture: (request: StandardHotkeyCaptureRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("end_standard_hotkey_capture", { request }, options),
 	exportDiagnostics: (options?: InvokeOptions) => __TAURI_INVOKE<DiagnosticExport>("export_diagnostics", undefined, options),
 	extractStackArchive: (archivePath: string, destinationMode: ArchiveDestinationMode, extractor: ArchiveExtractor, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("extract_stack_archive", { archivePath, destinationMode, extractor, operationId }, options),
-	getAudioState: (options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("get_audio_state", undefined, options),
+	/**  The calling panel's own backdrop. Window-scoped: each of the nine panels reads only itself. */
+	getBackdropStatus: (options?: InvokeOptions) => __TAURI_INVOKE<BackdropStatus>("get_backdrop_status", undefined, options),
 	getProcessManagerContext: (options?: InvokeOptions) => __TAURI_INVOKE<ProcessManagerContext>("get_process_manager_context", undefined, options),
 	getQuickCommandNotification: (channel: string | null, renderedId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Banner | null>("get_quick_command_notification", { channel, renderedId }, options),
 	getSearchPanelPayload: (options?: InvokeOptions) => __TAURI_INVOKE<SearchPanelPayload | null>("get_search_panel_payload", undefined, options),
 	getSnipContext: (options?: InvokeOptions) => __TAURI_INVOKE<ContextView>("get_snip_context", undefined, options),
-	getSpeechHistory: (options?: InvokeOptions) => __TAURI_INVOKE<SpeechHistoryEntry[]>("get_speech_history", undefined, options),
-	getSpeechModelStatus: (options?: InvokeOptions) => __TAURI_INVOKE<ModelStatus>("get_speech_model_status", undefined, options),
-	getSpeechStatus: (options?: InvokeOptions) => __TAURI_INVOKE<SpeechStatusResponse>("get_speech_status", undefined, options),
 	getStackGitContext: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StackGitContext | null>("get_stack_git_context", { path }, options),
 	getStackGitMetadata: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StackGitMetadata | null>("get_stack_git_metadata", { path }, options),
 	getStackGitStatus: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StackGitStatus | null>("get_stack_git_status", { path }, options),
@@ -55,6 +58,7 @@ export const commands = {
 	getStandardHotkeyStatus: (options?: InvokeOptions) => __TAURI_INVOKE<StandardHotkeyStatus>("get_standard_hotkey_status", undefined, options),
 	getSystemInfoSnapshot: (openGeneration: SafeU64, tabRevision: SafeU64, afterRevision: SafeU64 | null, options?: InvokeOptions) => __TAURI_INVOKE<SystemInfoSnapshot | null>("get_system_info_snapshot", { openGeneration, tabRevision, afterRevision }, options),
 	getTaskbarRuntimeDiagnostics: (options?: InvokeOptions) => __TAURI_INVOKE<TaskbarRuntimeDiagnostics>("get_taskbar_runtime_diagnostics", undefined, options),
+	/**  A panel that was never created is already hidden: still tells the top bar it is closed. */
 	hideAudioPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_audio_panel", undefined, options),
 	hideCalendarPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_calendar_panel", undefined, options),
 	hideCommandPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_command_panel", undefined, options),
@@ -67,7 +71,7 @@ export const commands = {
 	 */
 	hideQuickLaunchPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_quick_launch_panel", undefined, options),
 	hideQuickLaunchPanelOnFocusLoss: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_quick_launch_panel_on_focus_loss", undefined, options),
-	hideSearchPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_search_panel", undefined, options),
+	hideSearchPanel: (reason: SearchHideReason | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_search_panel", { reason }, options),
 	hideSettingsPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_settings_panel", undefined, options),
 	hideSpeechHistoryPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_speech_history_panel", undefined, options),
 	hideStackPopup: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_stack_popup", undefined, options),
@@ -79,24 +83,28 @@ export const commands = {
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_tray_panel", undefined, options),
 	importSpeechModel: (options?: InvokeOptions) => __TAURI_INVOKE<ImportModelResponse>("import_speech_model", undefined, options),
 	importSpeechModelFolder: (options?: InvokeOptions) => __TAURI_INVOKE<ImportModelResponse>("import_speech_model_folder", undefined, options),
+	installUpdate: (confirmedVersion: string, options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("install_update", { confirmedVersion }, options),
 	invokeSystemTrayIcon: (request: InvokeSystemTrayIconRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("invoke_system_tray_icon", { request }, options),
 	killProcess: (pid: number, confirmation: ProcessKillConfirmation | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("kill_process", { pid, confirmation }, options),
 	launchAppPath: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("launch_app_path", { path }, options),
-	listOpenTaskWindows: (options?: InvokeOptions) => __TAURI_INVOKE<TaskbarWindow[]>("list_open_task_windows", undefined, options),
-	listPinnedStackFolders: (options?: InvokeOptions) => __TAURI_INVOKE<PinnedStackFolder[]>("list_pinned_stack_folders", undefined, options),
-	listPinnedTaskbarApps: (options?: InvokeOptions) => __TAURI_INVOKE<PinnedTaskbarLauncher[]>("list_pinned_taskbar_apps", undefined, options),
+	listHotkeyActionTargets: (options?: InvokeOptions) => __TAURI_INVOKE<HotkeyActionTargets>("list_hotkey_action_targets", undefined, options),
 	listProcesses: (options?: InvokeOptions) => __TAURI_INVOKE<ProcessInfo[]>("list_processes", undefined, options),
-	listQuickCommandHistory: (request: RunQuickCommandRequest | null, options?: InvokeOptions) => __TAURI_INVOKE<QuickCommandRunHistoryEntry[]>("list_quick_command_history", { request }, options),
+	/**  The plugin list for Settings: what loaded, what is switched on, and what failed to load. */
+	listSearchPlugins: (request: ListSearchPluginsRequest, options?: InvokeOptions) => __TAURI_INVOKE<ListSearchPluginsResponse>("list_search_plugins", { request }, options),
+	listSearchResultActions: (request: ListSearchResultActionsRequest, options?: InvokeOptions) => __TAURI_INVOKE<ResultActionDescriptor[]>("list_search_result_actions", { request }, options),
 	listStackOpenWithCandidates: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StackOpenWithCandidate[]>("list_stack_open_with_candidates", { path }, options),
 	listStackTerminals: (targetLabel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StackTerminalSessionSnapshot[]>("list_stack_terminals", { targetLabel }, options),
-	listSystemTrayIcons: (options?: InvokeOptions) => __TAURI_INVOKE<SystemTrayIconSnapshot[]>("list_system_tray_icons", undefined, options),
 	listTaskbarProcessWindows: (options?: InvokeOptions) => __TAURI_INVOKE<TaskbarProcessWindow[]>("list_taskbar_process_windows", undefined, options),
 	loadShellSettings: (options?: InvokeOptions) => __TAURI_INVOKE<ShellSettings>("load_shell_settings", undefined, options),
-	loadUiState: (options?: InvokeOptions) => __TAURI_INVOKE<UiStateSnapshot>("load_ui_state", undefined, options),
 	maximizeTaskWindow: (hwnd: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("maximize_task_window", { hwnd }, options),
 	migrateUiStateIfAbsent: (request: MigrateUiStateRequest, options?: InvokeOptions) => __TAURI_INVOKE<MigrateUiStateResponse>("migrate_ui_state_if_absent", { request }, options),
 	newStackFolder: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_folder", { parent, name }, options),
 	newStackTextFile: (parent: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_text_file", { parent }, options),
+	/**
+	 *  The default Enter activation of a row counts as one use of it. Top bar only: the row is resolved in
+	 *  the registry, so the renderer can name a row but never a usage key.
+	 */
+	noteSearchActivation: (request: NoteSearchActivationRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("note_search_activation", { request }, options),
 	openQuickCommandArtifactLocation: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("open_quick_command_artifact_location", { id }, options),
 	openQuickCommandUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("open_quick_command_url", { url }, options),
 	openSearchUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("open_search_url", { url }, options),
@@ -123,7 +131,7 @@ export const commands = {
 	reportShellSurfaceRuntimeMetrics: (metrics: FrontendSurfaceMetrics, options?: InvokeOptions) => __TAURI_INVOKE<ShellSurfaceRuntimeMetrics>("report_shell_surface_runtime_metrics", { metrics }, options),
 	requestShellExit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("request_shell_exit", undefined, options),
 	requestTaskbarWindowsRefresh: (options?: InvokeOptions) => __TAURI_INVOKE<void>("request_taskbar_windows_refresh", undefined, options),
-	resizeSearchPanel: (request: CenteredSearchPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_search_panel", { request }, options),
+	resizeSearchPanel: (request: ResizeSearchPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_search_panel", { request }, options),
 	resizeShellBar: (request: ResizeShellBarRequest, options?: InvokeOptions) => __TAURI_INVOKE<ResizeShellBarResponse>("resize_shell_bar", { request }, options),
 	resizeStackPopup: (width: number | null, height: number | null, persist: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StackPopupLogicalSize>("resize_stack_popup", { width, height, persist }, options),
 	resizeStackTerminal: (sessionId: string, cols: number, rows: number, pixelWidth: number | null, pixelHeight: number | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_stack_terminal", { sessionId, cols, rows, pixelWidth, pixelHeight }, options),
@@ -134,6 +142,7 @@ export const commands = {
 	runQuickLaunchPanelAsAdmin: (args: QuickLaunchPanelRunAsAdminArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("run_quick_launch_panel_as_admin", { args }, options),
 	/**  Runs off the UI thread: settings I/O and process creation can block. */
 	runSearchQuickCommand: (request: RunSearchQuickCommandRequest, options?: InvokeOptions) => __TAURI_INVOKE<SearchQuickCommandRunResult>("run_search_quick_command", { request }, options),
+	runSearchResultAction: (request: SearchActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<RunSearchResultActionResponse>("run_search_result_action", { request }, options),
 	runTaskWindowAction: (request: RunTaskWindowActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("run_task_window_action", { request }, options),
 	saveCommandPanelSize: (widthPhysical: number, heightPhysical: number, options?: InvokeOptions) => __TAURI_INVOKE<ShellSettings>("save_command_panel_size", { widthPhysical, heightPhysical }, options),
 	saveQuickCommandsSettings: (quickCommands: QuickCommandsSettings, options?: InvokeOptions) => __TAURI_INVOKE<QuickCommandsSettings>("save_quick_commands_settings", { quickCommands }, options),
@@ -152,11 +161,28 @@ export const commands = {
 	setDefaultAudioOutputDevice: (request: SetAudioDeviceRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_default_audio_output_device", { request }, options),
 	setMasterVolume: (request: SetAudioVolumeRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_master_volume", { request }, options),
 	setProcessManagerTab: (openGeneration: SafeU64, tabRevision: SafeU64, tab: ProcessManagerTab, options?: InvokeOptions) => __TAURI_INVOKE<ProcessManagerContext>("set_process_manager_tab", { openGeneration, tabRevision, tab }, options),
+	/**
+	 *  Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
+	 *  hide overtook the open.
+	 */
 	showAudioPanel: (request: ShowAudioPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_audio_panel", { request }, options),
+	/**
+	 *  Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
+	 *  hide overtook the open.
+	 */
 	showCalendarPanel: (request: ShowCalendarPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_calendar_panel", { request }, options),
 	showCenteredSearchPanel: (request: CenteredSearchPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_centered_search_panel", { request }, options),
+	/**
+	 *  Creates the panel on first use. The notification or saved-command claim is made first, at
+	 *  dispatch, so a refused claim never creates a window. Resolves once the panel is shown, or
+	 *  when a hide overtook the open (the banner queue is then released again).
+	 */
 	showCommandPanel: (request: ShowCommandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_command_panel", { request }, options),
 	showContextMenuOverlay: (request: ContextMenuOverlayShowRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_context_menu_overlay", { request }, options),
+	/**
+	 *  Creates the process manager on first use. A toggle closes it when it is open or about to
+	 *  open (registry visibility: a window that does not exist yet is not open).
+	 */
 	showProcessManager: (request: ShowProcessManagerRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_process_manager", { request }, options),
 	/**
 	 *  Canonicalizing every row touches the filesystem, so it runs on a pool thread.
@@ -166,7 +192,16 @@ export const commands = {
 	 */
 	showQuickLaunchPanel: (args: QuickLaunchPanelShowArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_quick_launch_panel", { args }, options),
 	showSearchPanel: (request: ShowSearchPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_search_panel", { request }, options),
+	/**
+	 *  Creates the panel on first use. A toggle closes it when it is open, or about to open
+	 *  (registry visibility: a window that does not exist yet is not open). Resolves once the panel
+	 *  is shown, or immediately when a hide overtook the open.
+	 */
 	showSettingsPanel: (request: ShowSettingsPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_settings_panel", { request }, options),
+	/**
+	 *  Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
+	 *  hide overtook the open.
+	 */
 	showSpeechHistoryPanel: (request: ShowSpeechHistoryPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_speech_history_panel", { request }, options),
 	showStackItemProperties: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_stack_item_properties", { path }, options),
 	showStackPopup: (request: ShowStackPopupRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_stack_popup", { request }, options),
@@ -186,8 +221,17 @@ export const commands = {
 	 *  dropped under the state mutex, which is never held across a window call.
 	 */
 	showTaskWindowPreview: (request: ShowTaskPreviewRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_task_window_preview", { request }, options),
+	/**
+	 *  Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
+	 *  hide overtook the open. Terminal sessions are owned by Rust and outlive the window: a
+	 *  window created later lists and reattaches them when it mounts.
+	 */
 	showTerminalPanel: (request: ShowTerminalPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_terminal_panel", { request }, options),
 	showTopBarPinContextMenu: (request: ShowTopBarPinContextMenuRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_top_bar_pin_context_menu", { request }, options),
+	/**
+	 *  Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
+	 *  hide overtook the open.
+	 */
 	showTrayPanel: (request: ShowTrayPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_tray_panel", { request }, options),
 	snipBarReady: (generation: string, captureId: string, options?: InvokeOptions) => __TAURI_INVOKE<AckView>("snip_bar_ready", { generation, captureId }, options),
 	snipBeginSelection: (generation: string, captureId: string, monitorId: string, options?: InvokeOptions) => __TAURI_INVOKE<AckView>("snip_begin_selection", { generation, captureId, monitorId }, options),
@@ -227,13 +271,30 @@ export const commands = {
 	stopStackFolderWatch: (watchId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_stack_folder_watch", { watchId }, options),
 	stopStackTerminal: (sessionId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_stack_terminal", { sessionId }, options),
 	stopTerminalPanelSessions: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_terminal_panel_sessions", undefined, options),
+	/**
+	 *  Subscribes the calling window to `topic`. The caller label comes from the webview, never from a
+	 *  payload. The first snapshot follows on `channel` without any event.
+	 */
+	subscribeState: (topic: StateTopic, owner: SafeU64, channel: Channel<StateFrame>, options?: InvokeOptions) => __TAURI_INVOKE<StateSubscribed>("subscribe_state", { topic, owner, channel }, options),
 	suggestStackPaths: (parentPath: string, segment: string, limit: SafeUsize | null, options?: InvokeOptions) => __TAURI_INVOKE<StackPathSuggestion[]>("suggest_stack_paths", { parentPath, segment, limit }, options),
+	/**
+	 *  The renderer finished the exit it was asked to play. Window-scoped: a nonce that does not belong to
+	 *  the calling webview's label is a stale no-op, never an error.
+	 */
+	surfaceClosedAck: (nonce: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("surface_closed_ack", { nonce }, options),
+	/**
+	 *  Renderer readiness handshake. The window is the webview that calls; its instance id comes
+	 *  from the initialization script the registry injected when it created that window.
+	 */
+	surfaceReady: (instanceId: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("surface_ready", { instanceId }, options),
 	syncTaskGalleryThumbnails: (args: SyncArgs, options?: InvokeOptions) => __TAURI_INVOKE<SyncResponse>("sync_task_gallery_thumbnails", { args }, options),
 	takeQuickCommandNotificationTarget: (options?: InvokeOptions) => __TAURI_INVOKE<RunTarget | null>("take_quick_command_notification_target", undefined, options),
 	toggleStackPopup: (closeOnly: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean | null>("toggle_stack_popup", { closeOnly }, options),
 	triggerSystemPowerAction: (request: SystemPowerActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("trigger_system_power_action", { request }, options),
 	undoStackMove: (undoMoveId: string, options?: InvokeOptions) => __TAURI_INVOKE<StackUndoMoveResult>("undo_stack_move", { undoMoveId }, options),
 	unpinStackFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PinnedStackFolder[]>("unpin_stack_folder", { path }, options),
+	/**  Ends the subscription of `owner` (a stale owner cannot remove a newer subscription). */
+	unsubscribeState: (topic: StateTopic, owner: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("unsubscribe_state", { topic, owner }, options),
 	writeStackTerminal: (sessionId: string, input: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("write_stack_terminal", { sessionId, input }, options),
 };
 
@@ -245,6 +306,17 @@ export type AckView = {
 	ready?: boolean | null,
 	accepted?: boolean | null,
 };
+
+/**  Work only the top bar's own UI can do, because it is anchored to top-bar controls. */
+export type ActionFollowUp = 
+/**  Show the Quick Commands panel on this saved command. */
+{ kind: "revealQuickCommand"; commandId: string } | 
+/**  Open the Stack browser on this folder. */
+{ kind: "openInStack"; path: string } | 
+/**  Run a built-in command row (`command:open-settings`, ...) the top bar owns. */
+{ kind: "builtinCommand"; commandId: string };
+
+export type ActionRefusalCode = "resultGone" | "staleSequence" | "notOffered" | "identityChanged" | "windowUnavailable" | "elevated" | "hung" | "ownWindow" | "confirmationInvalid" | "shuttingDown" | "failed";
 
 export type ArchiveDestinationMode = "here" | "folder";
 
@@ -278,6 +350,31 @@ export type AudioState = {
 	defaultOutputDeviceId: string | null,
 	defaultInputDeviceId: string | null,
 	sessions: AudioSessionInfo[],
+};
+
+/**
+ *  The persisted automation switches (both off by default). No automation verb, hotkey or voice phrase can write
+ *  them: only the Settings window can, through `save_shell_settings`.
+ */
+export type AutomationSettings = {
+	allowMutations?: boolean,
+	allowVoiceMutations?: boolean,
+};
+
+export type BackdropActive = "acrylic" | "mica" | "blurFallback" | "opaque";
+
+export type BackdropReason = "userOff" | "osUnsupported" | "transparencyOff" | "highContrast" | "batterySaver" | "remoteSession" | "effectFailed";
+
+/**  The calling window's own effect, as applied right now. */
+export type BackdropStatus = {
+	active: BackdropActive,
+	/**  Why the window is opaque; null while it has an effect or only waits for a rebuild. */
+	reason: BackdropReason | null,
+	/**
+	 *  The environment now allows a backdrop but this window was built opaque and holds state that a
+	 *  rebuild would lose (or is the eager search panel): it applies after the shell restarts.
+	 */
+	appliesAfterRestart: boolean,
 };
 
 export type Banner = {
@@ -372,6 +469,14 @@ export type CopySpeechHistoryTranscriptRequest = {
 
 export type CopyStatus = "committed" | "committed-warning" | "rejected" | "publication-unknown";
 
+export type CustomHotkey = {
+	id: string,
+	binding: CanonicalHotkeyBinding,
+	action: ShellActionKind,
+	/**  Serialized as `null`, never omitted. */
+	target: string | null,
+};
+
 export type DiagnosticEntry = {
 	timestampEpochMs: number,
 	level: DiagnosticLevel,
@@ -388,6 +493,12 @@ export type DiagnosticExport = {
 };
 
 export type DiagnosticLevel = "debug" | "info" | "warn" | "error";
+
+export type DisabledReason = "not-configured" | "missing-public-key" | "missing-endpoint" | "invalid-public-key" | "insecure-endpoint" | "invalid-endpoint" | "invalid-current-version";
+
+export type ErrorCode = "network" | "verification-failed" | "invalid-version" | "downgrade-refused" | "prerelease-refused" | "insecure-download-url" | "too-large" | "size-mismatch" | 
+/**  The previous start left an install-attempt marker but the version did not change. */
+"install-incomplete" | "failed";
 
 export type EverythingInstallMode = "ask" | "disabled" | "managed";
 
@@ -448,6 +559,16 @@ export type HistogramSnapshot = {
 	p95Us: number,
 	/**  Per-bucket counts, aligned with `bucketUpperBoundsUs` plus one overflow bucket. */
 	buckets: number[],
+};
+
+/**
+ *  Choices for the custom-hotkey target pickers. Settings never receives Quick Command bodies, so ids and labels
+ *  come from here; built-in themes and snap layouts come from Rust so the renderer holds no duplicate list.
+ */
+export type HotkeyActionTargets = {
+	quickCommands: ListEntry[],
+	themes: ThemeEntry[],
+	snapActions: ListEntry[],
 };
 
 export type HotkeyBindingState = "active" | "inactive" | "capturePaused";
@@ -537,6 +658,27 @@ export type IpcErrorCode =
 /**  Anything not classified more precisely. */
 "internal";
 
+export type ListEntry = {
+	id: string,
+	label: string,
+};
+
+export type ListSearchPluginsRequest = {
+	/**  Force a rescan of the plugin directory instead of the stamp check. */
+	reload: boolean,
+};
+
+export type ListSearchPluginsResponse = {
+	plugins: PluginStatus[],
+	loadErrors: PluginLoadErrorView[],
+};
+
+export type ListSearchResultActionsRequest = {
+	resultId: string,
+	recordKey: string,
+	sequence: number,
+};
+
 export type Live = {
 	state: SampleState,
 	sampledAtMs: number | null,
@@ -566,6 +708,8 @@ export type MigrateUiStateRequest = {
 	themes?: unknown | null,
 	launcherOrder?: unknown | null,
 	controlOrder?: unknown | null,
+	searchUsage?: unknown | null,
+	searchPanel?: unknown | null,
 };
 
 /**  Result of a migration attempt: the store afterwards and the sections that were not accepted. */
@@ -607,6 +751,12 @@ export type NetworkAdapter = {
 	linkTransmitBitsPerSecond: Sample<number>,
 	receiveBytesPerSecond: Sample<number | null>,
 	transmitBytesPerSecond: Sample<number | null>,
+};
+
+export type NoteSearchActivationRequest = {
+	sequence: number,
+	rowId: string,
+	recordKey: string,
 };
 
 export type PackageIdentityStatus = {
@@ -655,6 +805,21 @@ export type PinnedTaskbarLauncher = {
 	shortcutPath: string,
 	targetPath: string | null,
 	iconUrl: string,
+};
+
+export type PluginLoadErrorView = {
+	/**  File name only, never a path. */
+	file: string,
+	message: string,
+};
+
+export type PluginStatus = {
+	id: string,
+	name: string,
+	description: string | null,
+	entryCount: number,
+	enabled: boolean,
+	errors: string[],
 };
 
 export type PreparedStackLocalDrop = {
@@ -815,6 +980,16 @@ export type RedactedDiagnosticEvent = {
 	timestampMs: number,
 };
 
+export type ResizeSearchPanelRequest = {
+	width: number | null,
+	height: number | null,
+	/**
+	 *  True once, at pointer up, with the final size: Rust then saves it as the remembered panel size.
+	 *  Intermediate drag sizes resize the window only.
+	 */
+	commit?: boolean,
+};
+
 export type ResizeShellBarRequest = {
 	edge: ShellBarResizeEdge,
 	heightLogical: number | null,
@@ -825,6 +1000,15 @@ export type ResizeShellBarResponse = {
 	heightLogical: number | null,
 };
 
+export type ResultActionDescriptor = {
+	id: ResultActionId,
+	label: string,
+	shortcutHint: string | null,
+	danger: boolean,
+};
+
+export type ResultActionId = "open" | "openFileLocation" | "copyPath" | "copyName" | "runAsAdministrator" | "pinFolder" | "openInTerminal" | "openInStack" | "focus" | "minimize" | "maximize" | "restore" | "center" | "snapLeft" | "snapRight" | "snapTop" | "snapBottom" | "snapTopLeft" | "snapTopRight" | "snapBottomLeft" | "snapBottomRight" | "snapLeftThird" | "snapCenterThird" | "snapRightThird" | "snapLeftTwoThirds" | "snapRightTwoThirds" | "requestClose" | "run" | "openInPanel" | "copyLabel" | "copyResult" | "copyExpression" | "copyUrl" | "copy" | "pasteToPreviousWindow" | "delete";
+
 export type RunQuickCommandRequest = {
 	id: string,
 };
@@ -832,6 +1016,8 @@ export type RunQuickCommandRequest = {
 export type RunSearchQuickCommandRequest = {
 	id: string,
 };
+
+export type RunSearchResultActionResponse = { outcome: "done"; message: string | null; closePanel: boolean; followUp?: ActionFollowUp | null } | { outcome: "needsConfirmation"; token: string; prompt: string } | { outcome: "refused"; code: ActionRefusalCode; message: string };
 
 export type RunTarget = {
 	commandId: string,
@@ -885,6 +1071,8 @@ export type SaveShellBarLockRequest = {
 
 export type SaveStandardHotkeysRequest = {
 	hotkeys: StandardHotkeySettings,
+	/**  Explicit and required: an old-shaped request must not silently delete the user's bindings. */
+	customHotkeys: CustomHotkey[],
 	revision: number,
 };
 
@@ -904,6 +1092,22 @@ export type SaveUiStateRequest = {
 	value: unknown,
 };
 
+export type SearchActionRequest = {
+	/**  Renderer-made, 1..=64 characters, echoed back so the panel can match the reply. */
+	requestId: string,
+	resultId: string,
+	recordKey: string,
+	sequence: number,
+	actionId: ResultActionId,
+	confirmationToken?: string | null,
+};
+
+/**  `search-panel:action-result`: the reply the panel matches by `requestId`. */
+export type SearchActionResultPayload = {
+	requestId: string,
+	response: RunSearchResultActionResponse,
+};
+
 export type SearchDiagnostics = {
 	coordinator: string,
 	legacyHotPathUsed: boolean,
@@ -919,6 +1123,12 @@ export type SearchEngineResponse = {
 	generatedAt: string,
 	diagnostics?: SearchDiagnostics | null,
 };
+
+/**
+ *  Why the renderer closes the search panel. Escape, the close button and the toggle play the exit;
+ *  activating a result (or an action that closes the panel) hides at once.
+ */
+export type SearchHideReason = "closeButton" | "activation";
 
 export type SearchMode = "topRight" | "centeredHotkey";
 
@@ -972,6 +1182,11 @@ export type SearchPanelResult = {
 	providerHealth: string | null,
 };
 
+/**  Payload of `search:prefill-requested`. */
+export type SearchPrefillRequest = {
+	query: string,
+};
+
 export type SearchPresentation = "anchored" | "centered";
 
 export type SearchProviderCacheState = "hit" | "miss" | "refresh" | "indexing" | "disabled";
@@ -985,7 +1200,7 @@ export type SearchProviderHealth = {
 
 export type SearchProviderHealthState = "ready" | "degraded" | "unavailable" | "indexing" | "disabled";
 
-export type SearchProviderId = "apps" | "openWindows" | "everything" | "settings" | "commands" | "calculator" | "web" | "bookmarks" | "localFolders" | "diagnostics";
+export type SearchProviderId = "apps" | "openWindows" | "everything" | "settings" | "commands" | "calculator" | "web" | "bookmarks" | "localFolders" | "diagnostics" | "clipboard" | "windowActions" | "plugins";
 
 export type SearchProviderReasonCode = "notInitialized" | "sdkMissing" | "ipcUnavailable" | "emptyDataset" | "providerError";
 
@@ -1004,12 +1219,16 @@ export type SearchProviderTiming = {
 export type SearchQueryContext = {
 	workspaceRoots?: string[] | null,
 	openWindows?: SearchOpenWindowContext[],
+	/**  A narrowed search scope picked in the panel; `None` searches everything. */
+	scope?: SearchScopeHint | null,
 };
 
 export type SearchQueryPayload = {
 	query: string,
 	/**  Input counter: a safe integer, so it travels as a JS number. */
 	inputSequence: number,
+	/**  A narrowed scope picked in the panel (`clipboard`); the top bar forwards it into the search request. */
+	scope?: SearchScopeHint | null,
 };
 
 export type SearchQueryRequest = {
@@ -1042,9 +1261,13 @@ export type SearchResult = {
 	iconUrl?: string | null,
 };
 
-export type SearchResultAction = { kind: "openApp"; path: string } | { kind: "focusWindow"; windowId: string } | { kind: "openFile"; path: string } | { kind: "openFolder"; path: string } | { kind: "runCommand"; commandId: string } | { kind: "openSetting"; uri: string } | { kind: "runControlPanel"; executable: string; args?: string[] | null } | { kind: "copyText"; text: string } | { kind: "openWebUrl"; url: string } | { kind: "openBookmark"; url: string };
+export type SearchResultAction = { kind: "openApp"; path: string } | { kind: "focusWindow"; windowId: string } | { kind: "openFile"; path: string } | { kind: "openFolder"; path: string } | { kind: "runCommand"; commandId: string } | { kind: "openSetting"; uri: string } | { kind: "runControlPanel"; executable: string; args?: string[] | null } | { kind: "copyText"; text: string } | { kind: "openWebUrl"; url: string } | { kind: "openBookmark"; url: string } | 
+/**  A clipboard-history row. The renderer only ever holds the opaque id; Rust resolves the text. */
+{ kind: "clipboardEntry"; entryId: string } | 
+/**  A snap action for the previous foreground window. */
+{ kind: "windowSnap"; action: SnapAction };
 
-export type SearchResultKind = "app" | "window" | "folder" | "file" | "command" | "setting" | "calculator" | "web" | "bookmark";
+export type SearchResultKind = "app" | "window" | "folder" | "file" | "command" | "setting" | "calculator" | "web" | "bookmark" | "clipboard" | "windowAction";
 
 export type SearchRowIdentity = {
 	id: string,
@@ -1056,10 +1279,18 @@ export type SearchRowIdentity = {
 
 export type SearchRowIntent = "reveal";
 
+export type SearchScopeHint = 
+/**  Search the clipboard history without the `clip ` prefix. */
+"clipboard";
+
 export type SearchSettings = {
 	resultLimit?: number,
 	everything?: EverythingSearchSettings,
 	webEngine?: WebSearchEngine,
+	/**  Text-only, memory-only clipboard history for the `clip ` search. Off by default. */
+	clipboardHistory?: boolean,
+	/**  Ids of search plugins the user switched on. Plugins are off until listed here. */
+	enabledPlugins?: string[],
 };
 
 export type SendQuickCommandInputRequest = {
@@ -1088,12 +1319,23 @@ export type SetAudioVolumeRequest = {
 	volumePercent: number | null,
 };
 
+export type ShellActionKind = "status" | "listQuickCommands" | "listThemes" | "providers" | "showSearch" | "toggleTerminal" | "toggleStackBrowser" | "toggleQuickCommands" | 
+/**
+ *  Opens the Settings window. The wire name avoids the word "settings" on purpose: no registry
+ *  name may suggest that an action can write settings.
+ */
+"showPreferences" | "showProcessManager" | "startSnip" | "searchQuery" | "runQuickCommand" | "stopQuickCommand" | "setVolume" | "setMute" | "setTheme" | "snapWindow" | "toggleSpeech" | "openStack" | "toggleVoiceCommand";
+
 export type ShellBarResizeEdge = "top" | "bottom";
 
 export type ShellBarSettingsResponse = ShellSettings;
 
 /**  Every event a renderer may ask Rust to deliver to another window. */
-export type ShellRelayEvent = { event: "context-menu-overlay:open"; payload: ContextMenuOpen } | { event: "context-menu-overlay:select"; payload: ContextMenuSelect } | { event: "taskbar:refresh-windows" } | { event: "task-preview:hover-enter"; payload: HoverEnter } | { event: "task-preview:hide-request"; payload: HideRequest } | { event: "search-panel:activate"; payload: SearchRowIdentity } | { event: "search-panel:select"; payload: SearchRowIdentity } | { event: "search-panel:key"; payload: string } | { event: "search-panel:interaction" } | { event: "search-panel:pin-folder"; payload: string } | { event: "search-panel:query"; payload: SearchQueryPayload } | { event: "terminal-panel:activity"; payload: TerminalActivity };
+export type ShellRelayEvent = { event: "context-menu-overlay:open"; payload: ContextMenuOpen } | { event: "context-menu-overlay:select"; payload: ContextMenuSelect } | { event: "task-preview:hover-enter"; payload: HoverEnter } | { event: "task-preview:hide-request"; payload: HideRequest } | 
+/**  A Ctrl+K action chosen in the panel; the top bar runs it (the panel only lists actions). */
+{ event: "search-panel:action"; payload: SearchActionRequest } | 
+/**  The top bar's answer to a `search-panel:action`, delivered to the panel that asked. */
+{ event: "search-panel:action-result"; payload: SearchActionResultPayload } | { event: "search-panel:activate"; payload: SearchRowIdentity } | { event: "search-panel:select"; payload: SearchRowIdentity } | { event: "search-panel:key"; payload: string } | { event: "search-panel:interaction" } | { event: "search-panel:pin-folder"; payload: string } | { event: "search-panel:query"; payload: SearchQueryPayload } | { event: "terminal-panel:activity"; payload: TerminalActivity };
 
 export type ShellSettings = {
 	schema: string,
@@ -1105,6 +1347,10 @@ export type ShellSettings = {
 	taskHistory?: unknown[],
 	quickCommands?: QuickCommandsSettings,
 	hotkeys?: StandardHotkeySettings,
+	/**  Edited only by the Settings window; every other writer preserves it from disk. */
+	automation?: AutomationSettings,
+	/**  Written only by the hotkey transaction. Entries that fail to parse are dropped at load. */
+	customHotkeys?: CustomHotkey[],
 };
 
 export type ShellSurfaceRuntimeMetrics = {
@@ -1205,6 +1451,8 @@ export type ShowTrayPanelRequest = {
 	anchorWidth: number | null,
 };
 
+export type SnapAction = "left" | "right" | "top" | "bottom" | "topLeft" | "topRight" | "bottomLeft" | "bottomRight" | "leftThird" | "centerThird" | "rightThird" | "leftTwoThirds" | "rightTwoThirds" | "maximize" | "center" | "restore";
+
 export type SnapshotPipelineDiagnosticsSnapshot = {
 	sequence: number,
 	refreshReason: string,
@@ -1218,9 +1466,14 @@ export type SpeechHistoryEntry = {
 	outcome: string,
 };
 
+/**  What a capture is for. The wire default is dictation so every existing caller is unchanged. */
+export type SpeechIntent = "dictation" | "command";
+
 export type SpeechSessionNonce = number;
 
-export type SpeechStatusKind = "idle" | "recording" | "transcribing" | "copied" | "error";
+export type SpeechStatusKind = "idle" | "recording" | "transcribing" | "copied" | 
+/**  A voice command finished (or was refused); `SpeechStatusEvent.command` says which. */
+"commandDone" | "error";
 
 export type SpeechStatusResponse = {
 	status: SpeechStatusKind,
@@ -1564,6 +1817,11 @@ export type StackNativeDragOutcome = {
 	message: string | null,
 };
 
+/**  Payload of `stack-browser:open-path`: shows the folder, never pins it. */
+export type StackOpenPathRequest = {
+	path: string,
+};
+
 export type StackOpenWithCandidate = {
 	id: string,
 	label: string,
@@ -1650,12 +1908,30 @@ export type StandardHotkeyStatus = {
 
 export type StartSpeechCaptureRequest = {
 	reservationId: number,
+	/**  Defaults to dictation on the wire; `command` routes the transcript to the voice command matcher. */
+	intent?: SpeechIntent,
 };
 
 export type StartSpeechCaptureResponse = {
 	nonce: SpeechSessionNonce,
 	status: SpeechStatusKind,
 };
+
+export type StateCloseReason = "superseded" | "stalled" | "revoked" | "shutdown";
+
+export type StateErrorCode = "unavailable" | "too_large" | "failed";
+
+/**  One Channel message. `kind` tells the renderer which body follows; keys order frames of one owner. */
+export type StateFrame = { kind: "snapshot"; topic: StateTopic; owner: SafeU64; epoch: SafeU64; version: SafeU64; payload: unknown } | { kind: "error"; topic: StateTopic; owner: SafeU64; epoch: SafeU64; version: SafeU64; code: StateErrorCode } | { kind: "closed"; topic: StateTopic; owner: SafeU64; epoch: SafeU64; version: SafeU64; reason: StateCloseReason };
+
+/**  The key a subscription started at (the first snapshot follows on the channel). */
+export type StateSubscribed = {
+	epoch: SafeU64,
+	version: SafeU64,
+};
+
+/**  Every feed topic that has shipped. Mirrors [`topics::TOPICS`] exactly (unit test below). */
+export type StateTopic = "settings" | "ui-state" | "stack-pins" | "taskbar-windows" | "taskbar-launchers" | "audio" | "tray-icons" | "quick-command-history" | "speech-status" | "speech-history" | "speech-model" | "updater";
 
 export type StopQuickCommandRequest = {
 	id: string,
@@ -1845,6 +2121,11 @@ export type TaskbarWindowActivityState = "idle" | "busy";
 
 export type TaskbarWindowAttentionState = "idle" | "requested";
 
+/**  The `taskbar-windows` feed payload. Ordering is the feed key's job, so there is no sequence here. */
+export type TaskbarWindowsSnapshot = {
+	windows: TaskbarWindow[],
+};
+
 export type TerminalActivity = {
 	sessionId: string,
 	active: boolean,
@@ -1858,6 +2139,20 @@ export type TerminalActivity = {
 export type TerminalFrame = number[];
 
 export type TerminalProfile = "windowsTerminal" | "gitBash" | "powershell";
+
+export type ThemeEntry = {
+	id: string,
+	label: string,
+	custom: boolean,
+};
+
+/**
+ *  Payload of `theme:select-requested`. The renderer calls `requestShellThemeSelection`; Rust never writes the
+ *  themes section itself, so the renderer stays the theme authority (CAS and the unsaved-draft guard apply).
+ */
+export type ThemeSelectRequest = {
+	id: string,
+};
 
 export type Thumbnail = {
 	hwnd: string,
@@ -1886,11 +2181,11 @@ export type UiStateSection = {
 	value?: unknown | null,
 };
 
-export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder";
+export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel";
 
 /**  What every renderer sees: the sections plus how trustworthy they are. */
 export type UiStateSnapshot = {
-	/**  Orders `ui-state:changed` events; bumps on every committed change. */
+	/**  Orders snapshots of the `ui-state` feed and save results; bumps on every committed change. */
 	revision: number,
 	/**  A newer schema owns the file: reads are empty, writes are refused. */
 	readOnly: boolean,
@@ -1901,7 +2196,14 @@ export type UiStateSnapshot = {
 	themes: UiStateSection,
 	launcherOrder: UiStateSection,
 	controlOrder: UiStateSection,
+	searchUsage: UiStateSection,
+	searchPanel: UiStateSection,
 };
+
+export type UpdaterStatus = { state: "disabled"; currentVersion: string; reason: DisabledReason; message: string } | { state: "idle"; currentVersion: string } | { state: "checking" } | { state: "upToDate"; currentVersion: string } | { state: "available"; currentVersion: string; version: string; notes: string | null; sizeBytes: number | null } | { state: "downloading"; currentVersion: string; version: string; downloadedBytes: number; totalBytes: number | null } | { state: "readyToInstall"; currentVersion: string; version: string } | { state: "installing"; currentVersion: string; version: string } | { state: "error"; currentVersion: string; code: ErrorCode; message: string };
+
+/**  `{"kind": listening|ran|denied|ambiguous|noMatch|busy|timeout|error, "label"?: string}`. */
+export type VoiceFeedback = { kind: "listening" } | { kind: "ran"; label: string } | { kind: "denied"; label: string } | { kind: "ambiguous" } | { kind: "noMatch" } | { kind: "busy" } | { kind: "timeout" } | { kind: "error" };
 
 export type WebSearchEngine = "google" | "duckduckgo" | "bing" | "brave";
 
@@ -1985,6 +2287,7 @@ export type WorkspaceToolDefaults = {
 /* Command inventory (src-tauri/ipc/commands.json) */
 export const COMMAND_NAMES = {
 	ackStackTerminalOutput: "ack_stack_terminal_output",
+	ackState: "ack_state",
 	actOnQuickCommandNotification: "act_on_quick_command_notification",
 	activateTaskGalleryWindow: "activate_task_gallery_window",
 	activateTaskWindow: "activate_task_window",
@@ -1993,7 +2296,9 @@ export const COMMAND_NAMES = {
 	beginStackPopupFocusLossHold: "begin_stack_popup_focus_loss_hold",
 	beginStandardHotkeyCapture: "begin_standard_hotkey_capture",
 	cancelSnip: "cancel_snip",
+	cancelUpdate: "cancel_update",
 	captureSpeechPasteTarget: "capture_speech_paste_target",
+	checkForUpdate: "check_for_update",
 	closeTaskGalleryPreviewedWindow: "close_task_gallery_previewed_window",
 	closeTaskGalleryWindow: "close_task_gallery_window",
 	closeTaskWindow: "close_task_window",
@@ -2007,19 +2312,17 @@ export const COMMAND_NAMES = {
 	deleteStackItems: "delete_stack_items",
 	detachStackTerminalSession: "detach_stack_terminal_session",
 	dismissSnip: "dismiss_snip",
+	downloadUpdate: "download_update",
 	endStackPopupFocusLossHold: "end_stack_popup_focus_loss_hold",
 	endStandardHotkeyCapture: "end_standard_hotkey_capture",
 	exportDiagnostics: "export_diagnostics",
 	extractStackArchive: "extract_stack_archive",
-	getAudioState: "get_audio_state",
+	getBackdropStatus: "get_backdrop_status",
 	getProcessManagerContext: "get_process_manager_context",
 	getQuickCommandNotification: "get_quick_command_notification",
 	getSearchPanelPayload: "get_search_panel_payload",
 	getSnipContext: "get_snip_context",
 	getSnipImage: "get_snip_image",
-	getSpeechHistory: "get_speech_history",
-	getSpeechModelStatus: "get_speech_model_status",
-	getSpeechStatus: "get_speech_status",
 	getStackGitContext: "get_stack_git_context",
 	getStackGitMetadata: "get_stack_git_metadata",
 	getStackGitStatus: "get_stack_git_status",
@@ -2048,24 +2351,23 @@ export const COMMAND_NAMES = {
 	hideTrayPanel: "hide_tray_panel",
 	importSpeechModel: "import_speech_model",
 	importSpeechModelFolder: "import_speech_model_folder",
+	installUpdate: "install_update",
 	invokeSystemTrayIcon: "invoke_system_tray_icon",
 	killProcess: "kill_process",
 	launchAppPath: "launch_app_path",
-	listOpenTaskWindows: "list_open_task_windows",
-	listPinnedStackFolders: "list_pinned_stack_folders",
-	listPinnedTaskbarApps: "list_pinned_taskbar_apps",
+	listHotkeyActionTargets: "list_hotkey_action_targets",
 	listProcesses: "list_processes",
-	listQuickCommandHistory: "list_quick_command_history",
+	listSearchPlugins: "list_search_plugins",
+	listSearchResultActions: "list_search_result_actions",
 	listStackOpenWithCandidates: "list_stack_open_with_candidates",
 	listStackTerminals: "list_stack_terminals",
-	listSystemTrayIcons: "list_system_tray_icons",
 	listTaskbarProcessWindows: "list_taskbar_process_windows",
 	loadShellSettings: "load_shell_settings",
-	loadUiState: "load_ui_state",
 	maximizeTaskWindow: "maximize_task_window",
 	migrateUiStateIfAbsent: "migrate_ui_state_if_absent",
 	newStackFolder: "new_stack_folder",
 	newStackTextFile: "new_stack_text_file",
+	noteSearchActivation: "note_search_activation",
 	openQuickCommandArtifactLocation: "open_quick_command_artifact_location",
 	openQuickCommandUrl: "open_quick_command_url",
 	openSearchUrl: "open_search_url",
@@ -2102,6 +2404,7 @@ export const COMMAND_NAMES = {
 	runQuickCommand: "run_quick_command",
 	runQuickLaunchPanelAsAdmin: "run_quick_launch_panel_as_admin",
 	runSearchQuickCommand: "run_search_quick_command",
+	runSearchResultAction: "run_search_result_action",
 	runTaskWindowAction: "run_task_window_action",
 	saveCommandPanelSize: "save_command_panel_size",
 	saveQuickCommandsSettings: "save_quick_commands_settings",
@@ -2176,13 +2479,17 @@ export const COMMAND_NAMES = {
 	stopStackFolderWatch: "stop_stack_folder_watch",
 	stopStackTerminal: "stop_stack_terminal",
 	stopTerminalPanelSessions: "stop_terminal_panel_sessions",
+	subscribeState: "subscribe_state",
 	suggestStackPaths: "suggest_stack_paths",
+	surfaceClosedAck: "surface_closed_ack",
+	surfaceReady: "surface_ready",
 	syncTaskGalleryThumbnails: "sync_task_gallery_thumbnails",
 	takeQuickCommandNotificationTarget: "take_quick_command_notification_target",
 	toggleStackPopup: "toggle_stack_popup",
 	triggerSystemPowerAction: "trigger_system_power_action",
 	undoStackMove: "undo_stack_move",
 	unpinStackFolder: "unpin_stack_folder",
+	unsubscribeState: "unsubscribe_state",
 	writeStackTerminal: "write_stack_terminal",
 } as const;
 
@@ -2191,6 +2498,7 @@ export type CommandName = (typeof COMMAND_NAMES)[keyof typeof COMMAND_NAMES];
 /** Window labels (or `prefix*` globs) allowed to call each command. */
 export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"ack_stack_terminal_output": ["terminal-panel"],
+	"ack_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"act_on_quick_command_notification": ["quick-command-notification"],
 	"activate_task_gallery_window": ["task-gallery"],
 	"activate_task_window": ["bottom-bar", "top-bar"],
@@ -2199,7 +2507,9 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"begin_stack_popup_focus_loss_hold": ["stack-popup", "top-bar"],
 	"begin_standard_hotkey_capture": ["settings-panel"],
 	"cancel_snip": ["snip-overlay-*"],
+	"cancel_update": ["settings-panel"],
 	"capture_speech_paste_target": ["top-bar"],
+	"check_for_update": ["settings-panel"],
 	"close_task_gallery_previewed_window": ["task-preview"],
 	"close_task_gallery_window": ["task-gallery"],
 	"close_task_window": ["task-preview"],
@@ -2213,19 +2523,17 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"delete_stack_items": ["stack-popup"],
 	"detach_stack_terminal_session": ["terminal-panel"],
 	"dismiss_snip": ["snip-preview-*"],
+	"download_update": ["settings-panel"],
 	"end_stack_popup_focus_loss_hold": ["stack-popup", "top-bar"],
 	"end_standard_hotkey_capture": ["settings-panel"],
 	"export_diagnostics": [],
 	"extract_stack_archive": ["stack-popup"],
-	"get_audio_state": ["audio-panel"],
+	"get_backdrop_status": ["audio-panel", "calendar-panel", "command-panel", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
 	"get_process_manager_context": ["process-manager"],
 	"get_quick_command_notification": ["quick-command-notification"],
 	"get_search_panel_payload": ["search-panel"],
 	"get_snip_context": ["snip-overlay-*", "snip-preview-*"],
 	"get_snip_image": ["snip-overlay-*", "snip-preview-*"],
-	"get_speech_history": ["speech-history-panel"],
-	"get_speech_model_status": ["settings-panel"],
-	"get_speech_status": ["speech-indicator"],
 	"get_stack_git_context": ["stack-popup"],
 	"get_stack_git_metadata": ["stack-popup"],
 	"get_stack_git_status": ["stack-popup"],
@@ -2254,24 +2562,23 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"hide_tray_panel": ["top-bar", "tray-panel"],
 	"import_speech_model": ["settings-panel"],
 	"import_speech_model_folder": ["settings-panel"],
+	"install_update": ["settings-panel"],
 	"invoke_system_tray_icon": ["tray-panel"],
 	"kill_process": ["process-manager"],
 	"launch_app_path": ["top-bar"],
-	"list_open_task_windows": ["bottom-bar", "top-bar"],
-	"list_pinned_stack_folders": ["top-bar"],
-	"list_pinned_taskbar_apps": ["bottom-bar", "top-bar"],
+	"list_hotkey_action_targets": ["settings-panel"],
 	"list_processes": ["process-manager"],
-	"list_quick_command_history": ["command-panel"],
+	"list_search_plugins": ["settings-panel"],
+	"list_search_result_actions": ["search-panel"],
 	"list_stack_open_with_candidates": ["stack-popup"],
 	"list_stack_terminals": ["terminal-panel"],
-	"list_system_tray_icons": ["tray-panel"],
 	"list_taskbar_process_windows": ["process-manager"],
-	"load_shell_settings": ["bottom-bar", "command-panel", "settings-panel", "top-bar"],
-	"load_ui_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"load_shell_settings": ["command-panel"],
 	"maximize_task_window": ["task-preview"],
 	"migrate_ui_state_if_absent": ["bottom-bar", "settings-panel", "top-bar"],
 	"new_stack_folder": ["stack-popup"],
 	"new_stack_text_file": ["stack-popup"],
+	"note_search_activation": ["top-bar"],
 	"open_quick_command_artifact_location": ["command-panel"],
 	"open_quick_command_url": ["command-panel"],
 	"open_search_url": ["top-bar"],
@@ -2297,7 +2604,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"reorder_pinned_stack_folders": ["top-bar"],
 	"report_shell_surface_runtime_metrics": ["bottom-bar", "top-bar"],
 	"request_shell_exit": ["settings-panel"],
-	"request_taskbar_windows_refresh": ["bottom-bar"],
+	"request_taskbar_windows_refresh": ["bottom-bar", "task-gallery", "task-preview"],
 	"resize_search_panel": ["search-panel"],
 	"resize_shell_bar": ["bottom-bar", "top-bar"],
 	"resize_stack_popup": ["stack-popup"],
@@ -2308,6 +2615,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"run_quick_command": ["command-panel"],
 	"run_quick_launch_panel_as_admin": ["quick-launch-panel"],
 	"run_search_quick_command": ["top-bar"],
+	"run_search_result_action": ["top-bar"],
 	"run_task_window_action": ["bottom-bar"],
 	"save_command_panel_size": [],
 	"save_quick_commands_settings": ["command-panel"],
@@ -2382,13 +2690,17 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"stop_stack_folder_watch": ["stack-popup"],
 	"stop_stack_terminal": ["terminal-panel"],
 	"stop_terminal_panel_sessions": [],
+	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"suggest_stack_paths": ["stack-popup"],
+	"surface_closed_ack": ["audio-panel", "calendar-panel", "command-panel", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
+	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
 	"sync_task_gallery_thumbnails": ["task-gallery"],
 	"take_quick_command_notification_target": ["command-panel"],
 	"toggle_stack_popup": ["top-bar"],
 	"trigger_system_power_action": ["settings-panel"],
 	"undo_stack_move": ["stack-popup"],
 	"unpin_stack_folder": ["top-bar"],
+	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"write_stack_terminal": ["terminal-panel"],
 };
 
@@ -2422,6 +2734,8 @@ export const EVENTS = {
 	speechToggle: "speech:toggle",
 	searchEngineProgress: "search-engine:progress",
 	searchIndexRefreshed: "search-index:refreshed",
+	searchPanelAction: "search-panel:action",
+	searchPanelActionResult: "search-panel:action-result",
 	searchPanelActivate: "search-panel:activate",
 	searchPanelClosed: "search-panel:closed",
 	searchPanelExpandGroup: "search-panel:expand-group",
@@ -2438,28 +2752,28 @@ export const EVENTS = {
 	stackFileOperationProgress: "stack-operation:progress",
 	stackPopupClosed: "stack-popup:closed",
 	stackTerminalClosed: "stack-terminal:closed",
-	stackPinsUpdated: "stack-pins:updated",
 	taskPreviewHide: "task-preview:hide",
 	taskPreviewHoverEnter: "task-preview:hover-enter",
 	taskPreviewUpdate: "task-preview:update",
-	taskbarRefreshLaunchers: "taskbar:refresh-launchers",
-	taskbarRefreshWindows: "taskbar:refresh-windows",
-	taskbarWindowsSnapshot: "taskbar:windows-snapshot",
 	topBarPinMenuAction: "top-bar:pin-menu-action",
 	quickCommandRunUpdated: "quick-command:run-updated",
 	quickLaunchPanelOpen: "quick-launch-panel:open",
 	quickLaunchPanelClosed: "quick-launch-panel:closed",
 	taskGalleryOpen: "task-gallery:open",
 	taskGalleryClosed: "task-gallery:closed",
-	speechStatusChanged: "speech:status-changed",
 	speechVoiceLevel: "speech:voice-level",
 	trayPanelClosed: "tray-panel:closed",
 	trayPanelOpen: "tray-panel:open",
 	processManagerOpenRequested: "process-manager:open-requested",
 	settingsOpenRequested: "settings:open-requested",
+	searchPrefillRequested: "search:prefill-requested",
+	themeSelectRequested: "theme:select-requested",
+	stackBrowserOpenPath: "stack-browser:open-path",
 	standardHotkeysCapture: "standard-hotkeys:capture",
-	uiStateChanged: "ui-state:changed",
-	settingsChanged: "settings:changed",
+	surfaceClosing: "surface:closing",
+	surfaceClosingCancelled: "surface:closing-cancelled",
+	surfaceShown: "surface:shown",
+	backdropChanged: "backdrop:changed",
 } as const;
 
 export type EventName = (typeof EVENTS)[keyof typeof EVENTS];
@@ -2471,4 +2785,9 @@ export interface EventPayloads {
 	"snip:prepare_bar": TokenView;
 	"snip:release_bar": TokenView;
 	"search-panel:update": SearchPanelPayload;
+	"search-panel:action": SearchActionRequest;
+	"search-panel:action-result": SearchActionResultPayload;
+	"search:prefill-requested": SearchPrefillRequest;
+	"theme:select-requested": ThemeSelectRequest;
+	"stack-browser:open-path": StackOpenPathRequest;
 }

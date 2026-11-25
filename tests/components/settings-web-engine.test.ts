@@ -4,6 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
 import { defaultShellSettings } from '../../src/lib/settings';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createSettingsFeed } from '../support/settingsFeed';
+import type { FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'settings-panel', listen: (name: string, handler: unknown) => tauriMocks().listen(name, handler, { target: { kind: 'WebviewWindow', label: 'settings-panel' } }) }) }));
@@ -12,7 +15,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'se
 // Production Settings with only the native boundary mocked.
 let stored: any;
 let loadMode: 'ok' | 'fail' | 'missing' | 'pending';
-let releaseLoad: () => void;
+let feed: FakeStateFeed;
 let saves: any[];
 let saveHook: ((settings: any) => Promise<any>) | null;
 
@@ -20,28 +23,28 @@ beforeEach(() => {
   localStorage.clear();
   saves = []; saveHook = null; loadMode = 'ok';
   stored = defaultShellSettings();
+  // Rust owns the settings: a frame (the first one, or the fresh one a save merges onto) is projected from what it holds now.
+  feed = createSettingsFeed();
+  feed.project('settings', () => {
+    const copy = structuredClone(stored);
+    if (loadMode === 'missing') delete copy.search;
+    return copy;
+  });
   tauriMocks().listen.mockResolvedValue(vi.fn());
-  tauriMocks().invoke.mockImplementation(async (command: string, args?: any) => {
-    if (command === 'load_shell_settings') {
-      if (loadMode === 'fail') throw new Error('load boom');
-      if (loadMode === 'pending') await new Promise<void>((resolve) => { releaseLoad = resolve; });
-      const copy = structuredClone(stored);
-      if (loadMode === 'missing') delete copy.search;
-      return copy;
-    }
+  tauriMocks().invoke.mockImplementation(feed.wrap(async (command: string, args?: any) => {
     if (command === 'save_shell_settings') {
       const settings = structuredClone(args.settings);
       saves.push(settings);
       if (saveHook) return saveHook(settings);
       stored = settings;
+      feed.publish('settings', null);
       return structuredClone(settings);
     }
-    if (command === 'get_speech_model_status') return { state: 'missing', source: null, error: null };
     if (command === 'get_standard_hotkey_status') return { revision: 1, bindings: [] };
     if (command === 'get_shell_shutdown_status') return { attemptId: '', state: 'blocked', phase: 'running', canCancel: false, blockers: [], failedSteps: [], completedSteps: [] };
     if (command === 'hide_settings_panel') return null;
     return null;
-  });
+  }, 'settings-panel'));
 });
 
 const trigger = (view: RenderResult<any>, label: string) => view.container.querySelector<HTMLButtonElement>(`button.melt-select-trigger[aria-label="${label}"]`)!;
@@ -60,23 +63,29 @@ describe('Settings "Web search engine"', () => {
 
   it.each(['missing', 'fail'] as const)('shows Google when settings are %s', async (mode) => {
     loadMode = mode;
+    // The first frame of a failing source is an error frame, not a snapshot.
+    if (mode === 'fail') feed.fail('settings', 'unavailable');
     const view = render(SettingsPanelSurface);
     await waitFor(() => expect(trigger(view, 'Web search engine').textContent).toContain('Google'));
   });
 
   it('is disabled until settings load, then enabled; stays disabled after a failed load', async () => {
     loadMode = 'pending';
+    feed.hold('settings');
     const view = render(SettingsPanelSurface);
     await waitFor(() => expect(trigger(view, 'Web search engine')).toBeTruthy());
     expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(true);
-    await waitFor(() => expect(releaseLoad).toBeTypeOf('function'));
-    releaseLoad();
+    await waitFor(() => expect(feed.subscribeCalls.some((call) => call.topic === 'settings')).toBe(true));
+    feed.release('settings');
     await waitFor(() => expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(false));
 
     view.unmount();
+    // A reloaded Settings window: its store holds nothing, and Rust cannot produce the settings.
+    resetStateFeedsForTests();
     loadMode = 'fail';
+    feed.fail('settings', 'unavailable');
     const failed = render(SettingsPanelSurface);
-    await waitFor(() => expect(failed.getByRole('alert').textContent).toContain('load boom'));
+    await waitFor(() => expect(failed.getByRole('alert').textContent).toContain('Shell settings unavailable'));
     expect(trigger(failed, 'Web search engine').matches(':disabled')).toBe(true);
   });
 

@@ -99,7 +99,7 @@ mod seven_hotkey_acceptance {
             assert!(missing_hotkeys_at(&file.0).quick_commands);
             let mut repaired = restarted.hotkeys; repaired.quick_commands.0 = "Alt+X".into();
             let before = fs::read(&file.0).unwrap();
-            save_standard_hotkeys_transaction(&file.0, repaired.clone(), |_| { assert_eq!(fs::read(&file.0).unwrap(), before); Ok(()) },
+            save_hotkey_settings_transaction(&file.0, repaired.clone(), Vec::new(), |_, _| { assert_eq!(fs::read(&file.0).unwrap(), before); Ok(()) },
                 |path, settings| persist_settings_to_path(path, settings, MissingHotkeys::default()), |_| panic!("successful repair cannot roll back")).unwrap();
             assert_eq!(file.disk()["hotkeys"]["quickCommands"], "Alt+X");
             assert!(!missing_hotkeys_at(&file.0).quick_commands);
@@ -222,7 +222,7 @@ mod seven_hotkey_acceptance {
         let before = fs::read(&file.0).unwrap(); let effects = RefCell::new(Vec::new());
         let mut repaired = load_settings_from_path(&file.0).unwrap().hotkeys;
         repaired.process_manager.0 = "Alt+X".into();
-        save_standard_hotkeys_transaction(&file.0, repaired.clone(), |hotkeys| {
+        save_hotkey_settings_transaction(&file.0, repaired.clone(), Vec::new(), |hotkeys, _| {
             assert_eq!(hotkeys, &repaired); assert_eq!(fs::read(&file.0).unwrap(), before);
             effects.borrow_mut().push("register"); Ok(())
         }, |path, settings| {
@@ -241,8 +241,9 @@ mod seven_hotkey_acceptance {
             let file = Fixture::new(legacy("Alt+P", true)); let before = fs::read(&file.0).unwrap();
             let mut candidate = StandardHotkeySettings::default();
             if failure == "validate" { candidate.process_manager.0 = candidate.search.0.clone(); }
-            let result = save_standard_hotkeys_transaction(&file.0, candidate,
-                |_| -> Result<(), String> { assert_eq!(failure, "register"); Err("OS rejected candidate".into()) },
+            let result = save_hotkey_settings_transaction(&file.0, candidate,
+                Vec::new(),
+                |_, _| -> Result<(), String> { assert_eq!(failure, "register"); Err("OS rejected candidate".into()) },
                 |_, _| panic!("invalid or unregistered bindings must not reach disk"),
                 |_| panic!("a failed registration owns its own rollback, not persistence rollback"));
             assert!(result.is_err()); assert_eq!(fs::read(&file.0).unwrap(), before);
@@ -258,8 +259,9 @@ mod seven_hotkey_acceptance {
             // transaction must pass it through, not reconstruct disk wishes.
             let snapshot = vec![Some("Alt+P"), Some("Alt+Backquote"), Some("Alt+1"), Some("Ctrl+D"), None, None, Some("Alt+O")];
             let trace = RefCell::new(Vec::new()); let expected = snapshot.clone();
-            let result = save_standard_hotkeys_transaction(&file.0, StandardHotkeySettings::default(),
-                |_| { trace.borrow_mut().push("register"); Ok(snapshot) },
+            let result = save_hotkey_settings_transaction(&file.0, StandardHotkeySettings::default(),
+                Vec::new(),
+                |_, _| { trace.borrow_mut().push("register"); Ok(snapshot) },
                 |_, _| { trace.borrow_mut().push("persist"); Err("disk write failed".into()) },
                 |actual| { trace.borrow_mut().push("restore"); assert_eq!(actual, expected);
                     if partial { Err("previous hotkeys only partially restored: Search unavailable".into()) } else { Ok(()) }
@@ -275,7 +277,7 @@ mod seven_hotkey_acceptance {
     #[test]
     fn seven_hotkeys_explicit_save_request_requires_all_seven_fields_instead_of_disk_migration_defaults() {
         let hotkeys = serde_json::to_value(StandardHotkeySettings::default()).unwrap();
-        let valid = serde_json::json!({"hotkeys": hotkeys, "revision": 1});
+        let valid = serde_json::json!({"hotkeys": hotkeys, "customHotkeys": [], "revision": 1});
         assert!(serde_json::from_value::<SaveStandardHotkeysRequest>(valid.clone()).is_ok());
         for key in ["search", "terminal", "stackBrowser", "speechTranscription", "snipping", "processManager", "settings", "quickCommands"] {
             let mut value = valid.clone(); value["hotkeys"].as_object_mut().unwrap().remove(key);
@@ -301,7 +303,7 @@ mod seven_hotkey_acceptance {
         let saved = save_unrelated_settings(&file.0, redacted, true).unwrap();
         assert_eq!(saved.quick_commands, previous.quick_commands);
         let mut repaired = saved.hotkeys; repaired.process_manager.0 = "Alt+X".into();
-        let saved = save_standard_hotkeys_transaction(&file.0, repaired, |_| Ok(()),
+        let saved = save_hotkey_settings_transaction(&file.0, repaired, Vec::new(), |_, _| Ok(()),
             |path, settings| persist_settings_to_path(path, settings, MissingHotkeys::default()), |_| Ok(())).unwrap();
         assert_eq!(saved.quick_commands, previous.quick_commands);
         let visible = settings_for_caller(saved, "settings-panel");
@@ -313,13 +315,15 @@ mod seven_hotkey_acceptance {
     fn seven_hotkeys_committed_transaction_survives_focus_loss_while_unauthorized_admission_has_no_disk_effect() {
         use std::cell::Cell;
         let file = Fixture::new(legacy("Alt+P", true)); let before = fs::read(&file.0).unwrap();
-        let denied = save_standard_hotkeys_transaction(&file.0, StandardHotkeySettings::default(),
-            |_| -> Result<(), String> { Err("Unauthorized Settings instance".into()) },
+        let denied = save_hotkey_settings_transaction(&file.0, StandardHotkeySettings::default(),
+            Vec::new(),
+            |_, _| -> Result<(), String> { Err("Unauthorized Settings instance".into()) },
             |_, _| panic!("unauthorized admission must not persist"), |_| panic!("unauthorized admission cannot own a rollback snapshot"));
         assert!(denied.unwrap_err().contains("Unauthorized")); assert_eq!(fs::read(&file.0).unwrap(), before);
         let focused = Cell::new(true);
-        let saved = save_standard_hotkeys_transaction(&file.0, StandardHotkeySettings::default(),
-            |_| { assert!(focused.get()); Ok(()) },
+        let saved = save_hotkey_settings_transaction(&file.0, StandardHotkeySettings::default(),
+            Vec::new(),
+            |_, _| { assert!(focused.get()); Ok(()) },
             |path, settings| { let saved = persist_settings_to_path(path, settings, MissingHotkeys::default())?; focused.set(false); Ok(saved) },
             |_| panic!("focus loss after successful persistence cannot cause rollback")).unwrap();
         assert!(!focused.get()); assert_eq!(load_settings_from_path(&file.0).unwrap().hotkeys, saved.hotkeys);
@@ -334,8 +338,9 @@ mod seven_hotkey_acceptance {
             value["quickCommands"]["listWidth"] = serde_json::json!(321);
             let file = Fixture::new(value);
             let response = standard_hotkey_save_response(
-                || save_standard_hotkeys_transaction(&file.0, StandardHotkeySettings::default(),
-                    |_| Ok(()), |path, settings| persist_settings_to_path(path, settings, MissingHotkeys::default()),
+                || save_hotkey_settings_transaction(&file.0, StandardHotkeySettings::default(),
+                    Vec::new(),
+                    |_, _| Ok(()), |path, settings| persist_settings_to_path(path, settings, MissingHotkeys::default()),
                     |_| panic!("successful publication cannot trigger rollback")),
                 || {
                     assert_eq!(file.disk()["hotkeys"].as_object().unwrap().len(), 8, "observation must follow real disk commit");
@@ -361,8 +366,9 @@ mod seven_hotkey_acceptance {
         for failure in ["register", "persist"] {
             let file = Fixture::new(legacy("Alt+P", true)); let before = fs::read(&file.0).unwrap();
             let response = standard_hotkey_save_response(
-                || save_standard_hotkeys_transaction(&file.0, StandardHotkeySettings::default(),
-                    |_| if failure == "register" { Err("Unauthorized Settings instance".into()) } else { Ok(()) },
+                || save_hotkey_settings_transaction(&file.0, StandardHotkeySettings::default(),
+                    Vec::new(),
+                    |_, _| if failure == "register" { Err("Unauthorized Settings instance".into()) } else { Ok(()) },
                     |_, _| Err("disk write failed".into()), |_| Ok(())),
                 || panic!("precommit failure must never enter response observation"));
             assert!(response.is_err());

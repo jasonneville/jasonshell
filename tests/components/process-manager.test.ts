@@ -31,7 +31,7 @@ it('closing an open process manager cancels polling while a refresh is unresolve
 it('late process snapshot cannot repopulate closed surface; unmount releases registered listeners', async () => {
   const tauri = tauriMocks();
   const handlers = new Map<string, (event: { payload: unknown }) => void>();
-  const releases = [vi.fn(), vi.fn()];
+  const releases = [vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn()];
   tauri.listen.mockImplementation(async (name: string, callback: (event: { payload: unknown }) => void) => {
     handlers.set(name, callback);
     return releases[handlers.size - 1];
@@ -40,7 +40,7 @@ it('late process snapshot cannot repopulate closed surface; unmount releases reg
   tauri.invoke.mockImplementation((command: string) => command === 'list_processes'
     ? new Promise((resolve) => { resolveProcesses = resolve; }) : Promise.resolve(command === 'get_process_manager_context' ? context(0, 0, 'processes', null, false) : []));
   const view = render(ProcessManagerSurface);
-  await waitFor(() => expect(handlers.size).toBe(2));
+  await waitFor(() => expect(handlers.size).toBe(5));
   handlers.get('process-manager:open')?.(openEvent);
   await waitFor(() => expect(tauri.invoke.mock.calls.some((args) => args[0] === 'list_processes')).toBe(true));
   handlers.get('process-manager:closed')?.(closedEvent);
@@ -63,12 +63,12 @@ it('unmount directly stops active polling even without a close event', async () 
   tauri.invoke.mockImplementation(() => new Promise(() => {}));
   const clear = vi.spyOn(window, 'clearInterval');
   const view = render(ProcessManagerSurface);
-  await waitFor(() => expect(handlers.size).toBe(2));
+  await waitFor(() => expect(handlers.size).toBe(5));
   handlers.get('process-manager:open')?.(openEvent);
   await waitFor(() => expect(tauri.invoke).toHaveBeenCalled());
   view.unmount();
   expect(clear).toHaveBeenCalled();
-  expect(unlisten).toHaveBeenCalledTimes(2);
+  expect(unlisten).toHaveBeenCalledTimes(5);
   clear.mockRestore();
 });
 
@@ -83,7 +83,7 @@ it('accessible close control requests native hide and stops pending refresh poll
     ? new Promise(() => {}) : Promise.resolve(command === 'get_process_manager_context' ? context(0, 0, 'processes', null, false) : []));
   const clear = vi.spyOn(window, 'clearInterval');
   const view = render(ProcessManagerSurface);
-  await waitFor(() => expect(handlers.size).toBe(2));
+  await waitFor(() => expect(handlers.size).toBe(5));
   handlers.get('process-manager:open')?.(openEvent);
   await waitFor(() => expect(tauri.invoke.mock.calls.some(([command]) => command === 'list_processes')).toBe(true));
   await fireEvent.click(view.getByRole('button', { name: 'Close process manager' }));

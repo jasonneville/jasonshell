@@ -5,16 +5,41 @@
 mod audio;
 mod audio_panel;
 mod automation;
+#[cfg(test)]
+#[path = "automation_tier3_tests.rs"]
+mod automation_tier3_tests;
+mod backdrop;
 mod calendar_panel;
+mod clipboard_history;
+#[cfg(test)]
+#[path = "clipboard_history_tier3_tests.rs"]
+mod clipboard_history_tier3_tests;
+#[cfg(test)]
+#[path = "clipboard_history_tier3b_tests.rs"]
+mod clipboard_history_tier3b_tests;
+#[cfg(test)]
+#[path = "clipboard_history_tier3c_tests.rs"]
+mod clipboard_history_tier3c_tests;
+#[cfg(target_os = "windows")]
+mod clipboard_listener;
 mod command_panel;
 mod context_menu_overlay;
 mod contracts;
+mod custom_hotkeys;
+#[cfg(test)]
+#[path = "custom_hotkeys_tier3_tests.rs"]
+mod custom_hotkeys_tier3_tests;
 mod diagnostics;
+#[cfg(test)]
+#[path = "governor_tier3_tests.rs"]
+mod governor_tier3_tests;
 mod graceful_exit;
 mod icon_store;
+mod installer_exit;
 mod ipc;
 mod launchers;
 mod layout;
+mod lazy_windows;
 mod observability;
 mod process_flags;
 mod process_manager;
@@ -28,9 +53,18 @@ mod quick_commands;
 mod quick_launch_panel;
 mod search;
 mod search_panel;
+mod search_plugins;
+#[cfg(test)]
+#[path = "search_plugins_tier3_tests.rs"]
+mod search_plugins_tier3_tests;
 mod search_sources;
 mod settings;
 mod settings_panel;
+mod shell_action;
+#[cfg(test)]
+#[path = "shell_action_tier3_tests.rs"]
+mod shell_action_tier3_tests;
+mod shell_executor;
 mod shell_paths;
 mod shell_windows;
 mod shutdown_workers;
@@ -40,18 +74,36 @@ mod speech_clipboard;
 mod speech_history_panel;
 mod speech_model;
 mod speech_model_install;
+mod speech_model_pool;
 mod speech_runtime;
 mod speech_streaming;
 mod speech_target;
 mod stack_popup;
+mod state_feed;
+mod surface_hide;
 mod system_power;
 mod task_gallery;
 mod task_preview;
 mod task_windows;
 mod taskbar_menu;
 mod terminal_panel;
+mod theme_catalog;
 mod tray_panel;
 mod ui_state;
+mod updater;
+mod updater_machine;
+mod updater_stage;
+mod voice_command;
+#[cfg(test)]
+#[path = "voice_command_tier3_tests.rs"]
+mod voice_command_tier3_tests;
+mod window_snap;
+#[cfg(test)]
+#[path = "window_snap_tier3_tests.rs"]
+mod window_snap_tier3_tests;
+#[cfg(test)]
+#[path = "window_snap_tier3c_tests.rs"]
+mod window_snap_tier3c_tests;
 mod windows_key_hook;
 mod workspaces;
 
@@ -150,6 +202,11 @@ fn main() {
     if shell_lifecycle::watchdog::is_watchdog_invocation(&args) {
         std::process::exit(shell_lifecycle::watchdog::run(&args));
     }
+    // The installer's "ask the running shell to exit" helper (NSIS hooks). A process mode of its own: no instance
+    // mutex, no logging, no watchdog, no windows. A malformed invocation exits 2 and never falls into shell startup.
+    if installer_exit::is_invocation(&args) {
+        std::process::exit(shell_lifecycle::installer_helper::run(&args));
+    }
     // Single instance, before any shell mutation: a second launch forwards its
     // argv to the running shell and exits; it never creates AppBars, hides the
     // taskbar or installs hooks. The isolated text probe is a test harness.
@@ -185,6 +242,8 @@ fn main() {
     }));
     let isolated_text_probe = cfg!(all(debug_assertions, feature = "text-document-feasibility"))
         && std::env::var_os("P02_NATIVE_PROBE_ROOT").is_some();
+    // Every show command is counted in IPC order before its async body is spawned (lazy_windows::ordered).
+    let base_handler = observability::instrument_handler(ipc::bindings::builder().invoke_handler());
     let builder = icon_store::protocol::register(tauri::Builder::default())
         // No raw DeviceEvent consumers: unregister Tao raw input so the global
         // Escape hook also receives keys while our own WebView has focus.
@@ -204,11 +263,18 @@ fn main() {
         .manage(speech_runtime::SpeechRuntimeState::default())
         .manage(process_manager::SystemInfoRuntime::default())
         .manage(ipc::relay::RelayState::default())
-        .invoke_handler(observability::instrument_handler(ipc::bindings::builder().invoke_handler()))
+        .invoke_handler(lazy_windows::ordered(base_handler))
         .on_menu_event(|app_handle, event| {
             taskbar_menu::handle_taskbar_menu_event(app_handle, event);
         })
         .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                // Eager windows subscribe as instance 0; a lazy window drops its own instance from
+                // its creation hook, so a late destroy of an old window never ends a new one's feed.
+                state_feed::drop_window(window.app_handle(), window.label(), 0);
+                // A closing that was waiting for this window ends; its panel-facing cleanup still runs.
+                surface_hide::window_destroyed(window.app_handle(), window.label());
+            }
             if window.label() == shell_windows::SETTINGS_PANEL_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -299,8 +365,10 @@ fn main() {
             if window.label() == shell_windows::SEARCH_PANEL_LABEL
                 && matches!(event, WindowEvent::Focused(false))
             {
-                let _ = search_panel::emit_search_panel_closed_to_top_bar(window.app_handle());
-                let _ = window.hide();
+                let _ = search_panel::hide_search_panel_for(
+                    window.app_handle(),
+                    surface_hide::Reason::FocusLoss,
+                );
                 return;
             }
 
@@ -334,6 +402,10 @@ fn main() {
                             {
                                 return;
                             }
+                            // Already dismissed (still on screen for its exit): nothing more to do.
+                            if lazy_windows::is_dismissed(panel.app_handle(), panel.label()) {
+                                return;
+                            }
                             if panel
                                 .app_handle()
                                 .try_state::<std::sync::Arc<snipping::runtime::SnipRuntime>>()
@@ -345,11 +417,27 @@ fn main() {
                             {
                                 return;
                             }
-                            if panel.hide().is_ok()
-                                && panel.label() == shell_windows::PROCESS_MANAGER_LABEL
-                            {
-                                let _ = process_manager::retire_system_info(panel.app_handle());
-                            }
+                            // The request and its guards share this UI turn; the dismissal takes effect
+                            // at once (the manager's context retires with it) and the native hide
+                            // follows the exit motion.
+                            let retire_on_dismissal =
+                                panel.label() == shell_windows::PROCESS_MANAGER_LABEL;
+                            let _ = surface_hide::request_hide(
+                                panel.app_handle(),
+                                panel.label(),
+                                surface_hide::Reason::FocusLoss,
+                                move |app| {
+                                    if retire_on_dismissal {
+                                        let _ = process_manager::retire_system_info(app);
+                                    }
+                                },
+                                move |app| {
+                                    // Idempotent: the rows release once the window is really gone.
+                                    if retire_on_dismissal {
+                                        let _ = process_manager::retire_system_info(app);
+                                    }
+                                },
+                            );
                         });
                     });
                     return;
@@ -379,24 +467,30 @@ fn main() {
             if window.label() == shell_windows::AUDIO_PANEL_LABEL
                 && matches!(event, WindowEvent::Focused(false))
             {
-                let _ = audio_panel::emit_audio_panel_closed(window.app_handle());
-                let _ = window.hide();
+                let _ = audio_panel::hide_audio_panel_for(
+                    window.app_handle(),
+                    surface_hide::Reason::FocusLoss,
+                );
                 return;
             }
 
             if window.label() == shell_windows::CALENDAR_PANEL_LABEL
                 && matches!(event, WindowEvent::Focused(false))
             {
-                let _ = calendar_panel::emit_calendar_panel_closed(window.app_handle());
-                let _ = window.hide();
+                let _ = calendar_panel::hide_calendar_panel_for(
+                    window.app_handle(),
+                    surface_hide::Reason::FocusLoss,
+                );
                 return;
             }
 
             if window.label() == shell_windows::SPEECH_HISTORY_PANEL_LABEL
                 && matches!(event, WindowEvent::Focused(false))
             {
-                let _ = speech_history_panel::emit_speech_history_panel_closed(window.app_handle());
-                let _ = window.hide();
+                let _ = speech_history_panel::hide_speech_history_panel_for(
+                    window.app_handle(),
+                    surface_hide::Reason::FocusLoss,
+                );
                 return;
             }
 
@@ -408,12 +502,10 @@ fn main() {
                     // dismiss it through the top-bar tray toggle or another mutually exclusive popup.
                     return;
                 }
-                let _ = window.app_handle().emit_to(
-                    shell_windows::TOP_BAR_LABEL,
-                    tray_panel::TRAY_PANEL_CLOSED_EVENT,
-                    (),
+                let _ = tray_panel::hide_tray_panel_for(
+                    window.app_handle(),
+                    surface_hide::Reason::FocusLoss,
                 );
-                let _ = window.hide();
                 return;
             }
 
@@ -474,15 +566,17 @@ fn main() {
                         {
                             return;
                         }
-                        command_panel::request_command_panel_size_flush();
-                        if panel.hide().is_ok() {
-                            quick_command_notification::panel_hidden_clear_target(&app_handle);
-                            let _ = app_handle.emit_to(
-                                shell_windows::TOP_BAR_LABEL,
-                                command_panel::COMMAND_PANEL_CLOSED_EVENT,
-                                (),
-                            );
+                        // Already dismissed (still on screen for its exit): nothing more to do.
+                        if lazy_windows::is_dismissed(&app_handle, shell_windows::COMMAND_PANEL_LABEL)
+                        {
+                            return;
                         }
+                        // Size flush, notification target and the closed event all follow the native
+                        // hide, which a focus-loss dismissal defers for its exit motion.
+                        let _ = command_panel::hide_command_panel_for(
+                            &app_handle,
+                            surface_hide::Reason::FocusLoss,
+                        );
                     });
                 });
                 return;
@@ -512,7 +606,16 @@ fn main() {
             }
         })
         .setup(move |app| {
-            speech_runtime::spawn_warm_model_async(app.handle().clone());
+            // Clipboard history is off unless the saved setting says otherwise.
+            let clipboard_app = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(settings) = settings::load_shell_settings_for_app(&clipboard_app) {
+                    clipboard_history::request_setting(
+                        &clipboard_app,
+                        settings.search.clipboard_history,
+                    );
+                }
+            });
             #[cfg(all(
                 target_os = "windows",
                 debug_assertions,
@@ -540,7 +643,34 @@ fn main() {
                 stack_popup::text_document::feasibility::install_native_probe(app.handle());
                 return Ok(());
             }
+            updater::install(app.handle());
+            // Before any window can subscribe: the state feed hub and its (initially idle) workers.
+            state_feed::install(app);
+            speech_runtime::bind_feed(app.handle());
+            // Before any window exists: twelve surfaces are created on first use from here.
+            lazy_windows::install(app.handle(), lazy_windows::Hooks::shell())?;
+            let theme_app = app.handle().clone();
+            app.manage(lazy_windows::Background(Box::new(move || {
+                ui_state::initial_surface_color(&theme_app)
+                    .map(|[red, green, blue]| tauri::window::Color(red, green, blue, 255))
+            })));
+            // Closing motion and panel backdrops: both are decided per window, before the first panel is
+            // built (the search panel is eager and keeps its startup build for the whole run).
+            surface_hide::install(app.handle(), surface_hide::Config::PRODUCT);
+            // A capture freezes the screen: no panel may be mid-closing when it does.
+            snipping::runtime::set_prepare_hook(|app| {
+                surface_hide::settle(app, surface_hide::Reason::SnippingCapture);
+            });
+            backdrop::install(app.handle(), backdrop::shell_source(app.handle().clone()))?;
+            let search_effect =
+                backdrop::decision_for(app.handle(), shell_windows::SEARCH_PANEL_LABEL);
+            app.manage(shell_windows::SearchPanelBackdrop(backdrop::panel_build(
+                search_effect,
+            )));
             let windows = shell_windows::create_shell_windows(app)?;
+            if let Some(search) = app.get_webview_window(shell_windows::SEARCH_PANEL_LABEL) {
+                backdrop::window_created(&search, search_effect);
+            }
             quick_command_notification::install(app.handle());
             let snip_runtime =
                 snipping::runtime::SnipRuntime::install(app.handle().clone(), windows.top.clone())
@@ -551,7 +681,6 @@ fn main() {
                     .map(|admission| Box::new(admission) as Box<dyn Send>)
             }))?;
             app.manage(snip_runtime);
-            settings_panel::install_capture_lifecycle(app.handle())?;
             let (shell_settings, missing_snipping) =
                 settings::load_hotkey_startup_settings(app.handle())?;
             search::providers::apps::initialize_app_index_cache(app.handle());
@@ -560,6 +689,7 @@ fn main() {
                 app.handle().clone(),
                 shell_settings.hotkeys,
                 missing_snipping,
+                shell_settings.custom_hotkeys,
             )
             .map_err(|error| format!("search hotkey hook is required: {error}"))?;
 

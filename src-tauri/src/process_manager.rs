@@ -1,4 +1,5 @@
 use crate::ipc::IpcError;
+use crate::surface_hide::{request_hide, Outcome, Reason};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -101,6 +102,10 @@ pub fn set_process_manager_tab(
     let (open_generation, tab_revision) = (open_generation.0, tab_revision.0);
     authorize_process_manager(&window)?;
     let _admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
+    // A dismissed manager may still be on screen for its exit motion: it must not take new work.
+    if crate::lazy_windows::is_dismissed(window.app_handle(), PROCESS_MANAGER_LABEL) {
+        return Err(IpcError::stale("inactive context"));
+    }
     let visible = window.is_visible().unwrap_or(false);
     let focused = window.is_focused().unwrap_or(false);
     let runtime = window.state::<SystemInfoRuntime>();
@@ -130,7 +135,10 @@ pub fn get_system_info_snapshot(
     let (open_generation, tab_revision) = (open_generation.0, tab_revision.0);
     let after_revision = after_revision.map(|revision| revision.0);
     authorize_process_manager(&window)?;
-    if !window.is_visible().unwrap_or(false) || !window.is_focused().unwrap_or(false) {
+    if crate::lazy_windows::is_dismissed(window.app_handle(), PROCESS_MANAGER_LABEL)
+        || !window.is_visible().unwrap_or(false)
+        || !window.is_focused().unwrap_or(false)
+    {
         return Err(IpcError::stale("inactive context"));
     }
     let runtime = window.state::<SystemInfoRuntime>();
@@ -274,37 +282,48 @@ impl Drop for EnumerationPermit {
     }
 }
 
+/// Creates the process manager on first use. A toggle closes it when it is open or about to
+/// open (registry visibility: a window that does not exist yet is not open).
 #[tauri::command]
 #[specta::specta]
-pub fn show_process_manager(
+pub async fn show_process_manager(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: ShowProcessManagerRequest,
 ) -> Result<(), IpcError> {
+    // The arrival ticket is claimed before anything can fail, so no outcome leaves it behind.
+    let intent = crate::lazy_windows::begin_intent(&app_handle, PROCESS_MANAGER_LABEL);
     if window.label() != BOTTOM_BAR_LABEL || !same_registered_instance(&window, BOTTOM_BAR_LABEL) {
         return Err(IpcError::unauthorized(
             "Unauthorized caller for show_process_manager",
         ));
     }
-    if request.toggle && request.focus_pid.is_none() {
-        let popup = app_handle
-            .get_webview_window(PROCESS_MANAGER_LABEL)
-            .ok_or_else(|| "Process manager window is unavailable".to_string())?;
-        if popup
-            .is_visible()
-            .map_err(|error| format!("Failed to inspect process manager visibility: {error}"))?
-        {
-            return (hide_process_manager_native(app_handle)).map_err(IpcError::from);
-        }
+    // A hide that arrived after this show (IPC order) means it must not open anything.
+    let Some(intent) = intent else {
+        return Ok(());
+    };
+    if request.toggle
+        && request.focus_pid.is_none()
+        && crate::lazy_windows::is_open(&app_handle, PROCESS_MANAGER_LABEL)
+    {
+        return (hide_process_manager_for(&app_handle, Reason::ToggleOff)).map_err(IpcError::from);
     }
-    (show_process_manager_native(app_handle, request)).map_err(IpcError::from)
+    open_process_manager(app_handle, request, Some(intent)).await
 }
 
 /// Trusted native menu dispatcher; never registered as renderer IPC.
-pub(crate) fn show_process_manager_native(
+pub(crate) async fn show_process_manager_native(
     app_handle: AppHandle,
     request: ShowProcessManagerRequest,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
+    open_process_manager(app_handle, request, None).await
+}
+
+async fn open_process_manager(
+    app_handle: AppHandle,
+    request: ShowProcessManagerRequest,
+    intent: Option<crate::lazy_windows::Intent>,
+) -> Result<(), IpcError> {
     if !request.anchor_left.is_finite()
         || !request.anchor_width.is_finite()
         || request.anchor_left.abs() > 1_000_000.0
@@ -313,9 +332,20 @@ pub(crate) fn show_process_manager_native(
     {
         return Err("invalid request".into());
     }
-    let popup = app_handle
-        .get_webview_window(PROCESS_MANAGER_LABEL)
-        .ok_or_else(|| "Process manager window is unavailable".to_string())?;
+    let place = move |popup: &WebviewWindow| place_and_show(popup, &request);
+    match intent {
+        Some(intent) => crate::lazy_windows::open_for(&app_handle, intent, place).await,
+        None => crate::lazy_windows::open(&app_handle, PROCESS_MANAGER_LABEL, place).await,
+    }
+    .map(|_| ())
+}
+
+/// UI thread, on the live window.
+fn place_and_show(
+    popup: &WebviewWindow,
+    request: &ShowProcessManagerRequest,
+) -> Result<(), IpcError> {
+    let app_handle = popup.app_handle();
     let bottom_bar = app_handle
         .get_webview_window(BOTTOM_BAR_LABEL)
         .ok_or_else(|| "Bottom bar window is unavailable".to_string())?;
@@ -362,12 +392,21 @@ pub(crate) fn show_process_manager_native(
     popup
         .set_position(PhysicalPosition::new(x, y))
         .map_err(|error| format!("Failed to position the process manager: {error}"))?;
+    let was_visible = popup.is_visible().unwrap_or(false);
     popup
         .show()
         .map_err(|error| format!("Failed to show the process manager: {error}"))?;
+    crate::surface_hide::announce_shown(app_handle, PROCESS_MANAGER_LABEL, was_visible);
     popup.set_focus().map_err(|error| {
-        let _ = retire_system_info(&app_handle);
-        let _ = popup.hide();
+        let _ = retire_system_info(app_handle);
+        // The open failed: nothing may linger, so no exit motion.
+        let _ = crate::surface_hide::request_hide(
+            app_handle,
+            PROCESS_MANAGER_LABEL,
+            crate::surface_hide::Reason::SynchronousContract,
+            |_| {},
+            |_| {},
+        );
         format!("Failed to focus the process manager: {error}")
     })?;
     let context = {
@@ -386,7 +425,7 @@ pub(crate) fn show_process_manager_native(
         context: ProcessManagerContext,
     }
     crate::ipc::emit::to_label(
-        &popup,
+        popup,
         popup.label(),
         PROCESS_MANAGER_OPEN_EVENT,
         OpenPayload {
@@ -395,23 +434,42 @@ pub(crate) fn show_process_manager_native(
         },
     )
     .map_err(|error| format!("Failed to publish process manager open event: {error}"))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn hide_process_manager(window: WebviewWindow, app_handle: AppHandle) -> Result<(), IpcError> {
     authorize_process_manager(&window)?;
-    (hide_process_manager_native(app_handle)).map_err(IpcError::from)
+    let reason = if window.label() == PROCESS_MANAGER_LABEL {
+        Reason::CloseButton
+    } else {
+        Reason::ToggleOff
+    };
+    (hide_process_manager_for(&app_handle, reason)).map_err(IpcError::from)
 }
 
-fn hide_process_manager_native(app_handle: AppHandle) -> Result<(), String> {
-    retire_system_info(&app_handle)?;
-    let popup = app_handle
-        .get_webview_window(PROCESS_MANAGER_LABEL)
-        .ok_or_else(|| "Process manager window is unavailable".to_string())?;
-    popup
-        .hide()
-        .map_err(|error| format!("Failed to hide the process manager: {error}"))
+/// Hides the manager for `reason`: telemetry work is retired at the request, a dismissal then plays its
+/// exit before the native hide and anything else hides at once.
+pub(crate) fn hide_process_manager_for(
+    app_handle: &AppHandle,
+    reason: Reason,
+) -> Result<(), String> {
+    retire_system_info(app_handle)?;
+    // A manager that was never created is already hidden; this also cancels an open in flight.
+    // Idempotent: the rows release again once the window is really gone.
+    match request_hide(
+        app_handle,
+        PROCESS_MANAGER_LABEL,
+        reason,
+        |_| {},
+        |app| {
+            let _ = retire_system_info(app);
+        },
+    ) {
+        Outcome::Failed(error) => Err(format!("Failed to hide the process manager: {error}")),
+        Outcome::Absent | Outcome::Done | Outcome::Closing => Ok(()),
+    }
 }
 
 #[tauri::command]

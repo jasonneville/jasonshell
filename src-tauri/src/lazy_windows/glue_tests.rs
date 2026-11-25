@@ -1,0 +1,824 @@
+//! Mock-runtime tests of the lazy window registry glue (`lazy_windows.rs`): real `AppHandle`,
+//! real windows of the mock runtime, the real timer thread, the real `open`/`hide`/`on_ready`
+//! entry points. Only the clock thresholds are shortened (the registry is installed with a
+//! test `Config`) and the creation/teardown hooks are test doubles driven through app state.
+//!
+//! Complements the pure policy tests (`tests/lazy_windows_policy.rs`) and the in-module tests of
+//! `lazy_windows.rs`: these pin the glue's concurrency and lifecycle promises.
+use super::*;
+use crate::shell_windows::{self, LAZY_SPECS};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tauri::{
+    ipc::{CallbackFn, InvokeBody},
+    test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY},
+    webview::InvokeRequest,
+};
+
+const AUDIO: &str = "audio-panel";
+const TASK_PREVIEW: &str = "task-preview";
+const SETTINGS: &str = "settings-panel";
+const FALLBACK_MS: u64 = 4_000;
+const IDLE_MS: u64 = 250;
+
+/// Per-app doubles for the hooks (the hooks are plain `fn` pointers, so they reach their
+/// controls through app state, which also keeps parallel tests independent).
+#[derive(Default)]
+struct Controls {
+    created: AtomicUsize,
+    veto_teardown: AtomicBool,
+    veto_checks: AtomicUsize,
+    /// Creation parks here while the gate is closed (simulates a slow WebView2 build).
+    gate: Mutex<bool>,
+    gate_opened: Condvar,
+}
+
+impl Controls {
+    fn close_gate(&self) {
+        *self.gate.lock().expect("gate") = true;
+    }
+    fn open_gate(&self) {
+        *self.gate.lock().expect("gate") = false;
+        self.gate_opened.notify_all();
+    }
+    fn wait_gate(&self) {
+        let mut closed = self.gate.lock().expect("gate");
+        while *closed {
+            closed = self.gate_opened.wait(closed).expect("gate");
+        }
+    }
+}
+
+fn controls(app: &AppHandle<MockRuntime>) -> tauri::State<'_, Controls> {
+    app.state::<Controls>()
+}
+
+/// Installs the registry like `install`, but with test thresholds.
+fn app_with(fallback_ms: u64, idle_ms: u64) -> tauri::App<MockRuntime> {
+    app_with_timer(fallback_ms, idle_ms, true)
+}
+
+fn app_with_timer(fallback_ms: u64, idle_ms: u64, timer: bool) -> tauri::App<MockRuntime> {
+    let app = mock_builder()
+        .invoke_handler(ordered(test_commands))
+        .build(mock_context(noop_assets()))
+        .expect("mock app");
+    app.manage(Controls::default());
+    let hooks = Hooks {
+        after_create: |window: &WebviewWindow<MockRuntime>| {
+            let state = window.app_handle().state::<Controls>();
+            state.created.fetch_add(1, Ordering::SeqCst);
+            state.wait_gate();
+            Ok(())
+        },
+        teardown_blocked: |app: &AppHandle<MockRuntime>, _label: &str| {
+            let state = app.state::<Controls>();
+            state.veto_checks.fetch_add(1, Ordering::SeqCst);
+            state.veto_teardown.load(Ordering::SeqCst)
+        },
+    };
+    let shared = Arc::new(Shared {
+        registry: Mutex::new(Registry::new(policy::Config {
+            ready_fallback_ms: fallback_ms,
+            idle_teardown_ms: idle_ms,
+        })),
+        timer: Condvar::new(),
+        settled: Condvar::new(),
+        origin: Instant::now(),
+        hooks,
+    });
+    if timer {
+        let timer_app = app.handle().clone();
+        let timer_shared = shared.clone();
+        std::thread::spawn(move || timer_loop(&timer_app, &timer_shared));
+    }
+    assert!(app.manage(LazyWindows(shared)));
+    app
+}
+
+/// Stand-ins for the show/hide commands. Like the real ones, a show body starts later than its
+/// arrival (the gate), claims its arrival ticket first, and a hide runs synchronously at arrival.
+fn test_commands(invoke: tauri::ipc::Invoke<MockRuntime>) -> bool {
+    let app = invoke.message.webview_ref().app_handle().clone();
+    match invoke.message.command() {
+        "show_audio_panel" | "show_settings_panel" => {
+            let label = if invoke.message.command() == "show_audio_panel" {
+                AUDIO
+            } else {
+                SETTINGS
+            };
+            let reject = label == SETTINGS;
+            let resolver = invoke.resolver;
+            std::thread::spawn(move || {
+                controls(&app).wait_gate();
+                let claimed = begin_intent(&app, label);
+                if reject {
+                    resolver.reject("rejected after claiming");
+                } else {
+                    resolver.resolve(claimed.is_some());
+                }
+            });
+            true
+        }
+        "hide_audio_panel" => {
+            hide(&app, AUDIO);
+            invoke.resolver.resolve(());
+            true
+        }
+        _ => false,
+    }
+}
+
+fn ipc(webview: &tauri::WebviewWindow<MockRuntime>, command: &str) -> Result<bool, String> {
+    let request = InvokeRequest {
+        cmd: command.into(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: "http://tauri.localhost".parse().expect("url"),
+        body: InvokeBody::default(),
+        headers: Default::default(),
+        invoke_key: INVOKE_KEY.to_string(),
+    };
+    get_ipc_response(webview, request)
+        .map(
+            |body| matches!(body, tauri::ipc::InvokeResponseBody::Json(ref json) if json == "true"),
+        )
+        .map_err(|error| error.to_string())
+}
+
+fn caller(app: &tauri::App<MockRuntime>) -> tauri::WebviewWindow<MockRuntime> {
+    tauri::WebviewWindowBuilder::new(app, "main", Default::default())
+        .build()
+        .expect("caller window")
+}
+
+fn app() -> tauri::App<MockRuntime> {
+    app_with(FALLBACK_MS, 600_000)
+}
+
+fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn instance_of(app: &AppHandle<MockRuntime>, label: &str) -> InstanceId {
+    shared(app)
+        .expect("registry")
+        .lock()
+        .query(label)
+        .instance
+        .expect("window exists")
+}
+
+fn report_ready(app: &AppHandle<MockRuntime>, label: &str) {
+    on_ready(app, label, instance_of(app, label));
+}
+
+/// An open whose closure records `(label, run order)`; resolves to the closure's value.
+fn spawn_open(
+    app: &AppHandle<MockRuntime>,
+    label: &'static str,
+    tag: usize,
+    order: Arc<Mutex<Vec<usize>>>,
+) -> std::thread::JoinHandle<Result<Option<usize>, IpcError>> {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        open_blocking(&app, label, move |window| {
+            assert_eq!(window.label(), label, "the closure receives its own window");
+            order.lock().expect("order").push(tag);
+            Ok(tag)
+        })
+    })
+}
+
+// ------------------------------------------------------------------ startup
+
+#[test]
+fn every_lazy_window_is_built_by_its_label_and_unknown_labels_are_refused() {
+    let app = app();
+    for (index, spec) in LAZY_SPECS.iter().enumerate() {
+        let window =
+            shell_windows::build_lazy_window(app.handle(), spec.label, index as u64 + 1, None)
+                .unwrap_or_else(|error| panic!("{}: {error}", spec.label));
+        assert_eq!(window.label(), spec.label);
+    }
+    assert!(
+        shell_windows::build_lazy_window::<MockRuntime, _>(app.handle(), "top-bar", 1, None)
+            .is_err()
+    );
+}
+
+// ------------------------------------------------------------------ first open of every panel
+
+#[test]
+fn first_open_of_every_lazy_panel_runs_once_and_only_after_its_renderer_is_ready() {
+    for spec in &LAZY_SPECS {
+        let app = app();
+        let handle = app.handle().clone();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let opener = spawn_open(&handle, spec.label, 1, order.clone());
+        wait_until("window", || handle.get_webview_window(spec.label).is_some());
+        assert!(
+            order.lock().expect("order").is_empty(),
+            "{}: ran before ready",
+            spec.label
+        );
+        report_ready(&handle, spec.label);
+        assert_eq!(
+            opener.join().expect("opener").expect("open"),
+            Some(1),
+            "{}",
+            spec.label
+        );
+        report_ready(&handle, spec.label);
+        assert_eq!(
+            *order.lock().expect("order"),
+            vec![1],
+            "{}: exactly once",
+            spec.label
+        );
+        assert_eq!(controls(&handle).created.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn an_open_on_a_ready_window_runs_without_recreating_it() {
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let first = spawn_open(&handle, AUDIO, 1, order.clone());
+    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    report_ready(&handle, AUDIO);
+    first.join().expect("first").expect("open");
+    let second = spawn_open(&handle, AUDIO, 2, order.clone());
+    assert_eq!(second.join().expect("second").expect("open"), Some(2));
+    assert_eq!(*order.lock().expect("order"), vec![1, 2]);
+    assert_eq!(
+        controls(&handle).created.load(Ordering::SeqCst),
+        1,
+        "window reused"
+    );
+}
+
+// ------------------------------------------------------------------ concurrency
+
+#[test]
+fn concurrent_first_opens_create_one_window_and_resolve_every_caller() {
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let openers: Vec<_> = (0..8)
+        .map(|tag| spawn_open(&handle, TASK_PREVIEW, tag, order.clone()))
+        .collect();
+    wait_until("window", || {
+        handle.get_webview_window(TASK_PREVIEW).is_some()
+    });
+    // Let every opener reach the registry before the renderer reports ready.
+    std::thread::sleep(Duration::from_millis(150));
+    report_ready(&handle, TASK_PREVIEW);
+    let outcomes: Vec<_> = openers
+        .into_iter()
+        .map(|opener| opener.join().expect("opener").expect("no caller errors"))
+        .collect();
+    let ran = order.lock().expect("order").clone();
+    assert_eq!(
+        controls(&handle).created.load(Ordering::SeqCst),
+        1,
+        "single flight"
+    );
+    assert!(!ran.is_empty(), "the newest open ran");
+    assert_eq!(
+        outcomes.iter().filter(|outcome| outcome.is_some()).count(),
+        ran.len(),
+        "every closure that ran resolved its caller; every superseded caller got None"
+    );
+    for tag in &ran {
+        assert!(outcomes[*tag] == Some(*tag));
+    }
+}
+
+#[test]
+fn a_newer_open_supersedes_an_older_pending_one() {
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let older = spawn_open(&handle, SETTINGS, 1, order.clone());
+    wait_until("window", || handle.get_webview_window(SETTINGS).is_some());
+    let newer = spawn_open(&handle, SETTINGS, 2, order.clone());
+    // The older caller is released as soon as it is superseded (its closure is dropped).
+    assert_eq!(older.join().expect("older").expect("open"), None);
+    report_ready(&handle, SETTINGS);
+    assert_eq!(newer.join().expect("newer").expect("open"), Some(2));
+    assert_eq!(*order.lock().expect("order"), vec![2]);
+}
+
+// ------------------------------------------------------------------ hide / exit during creation
+
+#[test]
+fn hide_during_creation_cancels_the_open_and_the_window_stays_hidden() {
+    let app = app();
+    let handle = app.handle().clone();
+    controls(&handle).close_gate();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let opener = spawn_open(&handle, AUDIO, 1, order.clone());
+    wait_until("creation started", || {
+        controls(&handle).created.load(Ordering::SeqCst) == 1
+    });
+    // Mid-creation: nothing to hide yet, but the intent is retired.
+    hide(&handle, AUDIO);
+    assert!(!is_open(&handle, AUDIO), "hidden intent wins");
+    controls(&handle).open_gate();
+    assert_eq!(
+        opener.join().expect("opener").expect("open"),
+        None,
+        "cancelled open completes with None"
+    );
+    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    report_ready(&handle, AUDIO);
+    assert!(order.lock().expect("order").is_empty(), "never revealed");
+    assert_eq!(
+        controls(&handle).created.load(Ordering::SeqCst),
+        1,
+        "hide never recreated it"
+    );
+}
+
+#[test]
+fn hide_and_queries_never_create_a_window() {
+    let app = app();
+    let handle = app.handle().clone();
+    for spec in &LAZY_SPECS {
+        assert!(hide(&handle, spec.label).is_none(), "{}", spec.label);
+        hide_window(&handle, spec.label).expect("absent window is already hidden");
+        assert!(!is_open(&handle, spec.label), "{}", spec.label);
+        assert!(
+            handle.get_webview_window(spec.label).is_none(),
+            "{}",
+            spec.label
+        );
+    }
+    assert_eq!(controls(&handle).created.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn exit_during_creation_destroys_the_new_window_and_creates_nothing_afterwards() {
+    let app = app();
+    let handle = app.handle().clone();
+    controls(&handle).close_gate();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let opener = spawn_open(&handle, AUDIO, 1, order.clone());
+    wait_until("creation started", || {
+        controls(&handle).created.load(Ordering::SeqCst) == 1
+    });
+    begin_exit(&handle);
+    controls(&handle).open_gate();
+    // The creation notices exit admission and destroys the window it just built. The mock runtime
+    // never delivers the resulting Destroyed event, so deliver it like the real one would.
+    wait_until("window registered", || {
+        shared(&handle)
+            .expect("registry")
+            .lock()
+            .query(AUDIO)
+            .exists
+    });
+    let instance = instance_of(&handle, AUDIO);
+    shared(&handle)
+        .expect("registry")
+        .update(|registry, _| registry.destroyed(AUDIO, instance));
+    // The caller is released (its pending open was dropped with the window) and nothing ran.
+    let outcome = opener.join().expect("opener");
+    assert!(matches!(outcome, Ok(None)), "{outcome:?}");
+    assert!(order.lock().expect("order").is_empty());
+    let late = open_blocking(&handle, SETTINGS, |_| Ok(()));
+    assert!(late.is_err(), "admission is closed");
+    assert!(handle.get_webview_window(SETTINGS).is_none());
+    assert_eq!(controls(&handle).created.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_failed_window_build_is_reported_and_the_slot_stays_retryable() {
+    let app = app();
+    let handle = app.handle().clone();
+    // The mock manager already owns this label, so the registry's own build is refused.
+    let squatter =
+        shell_windows::build_lazy_window(app.handle(), AUDIO, 999, None).expect("squatter");
+    assert_eq!(squatter.label(), AUDIO);
+    for attempt in 1..=2 {
+        let outcome = open_blocking(&handle, AUDIO, |_| Ok(()));
+        assert!(
+            outcome.is_err(),
+            "attempt {attempt}: the build failure reaches the caller"
+        );
+        assert!(
+            !shared(&handle)
+                .expect("registry")
+                .lock()
+                .query(AUDIO)
+                .exists,
+            "attempt {attempt}: the slot is not stuck creating"
+        );
+    }
+    assert_eq!(
+        controls(&handle).created.load(Ordering::SeqCst),
+        0,
+        "after_create never ran for a failed build"
+    );
+}
+
+// ------------------------------------------------------------------ destroy and re-create
+
+#[test]
+fn a_stale_destroyed_event_or_ready_of_an_old_instance_cannot_touch_the_live_window() {
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let first = spawn_open(&handle, AUDIO, 1, order.clone());
+    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    report_ready(&handle, AUDIO);
+    first.join().expect("first").expect("open");
+    let live = instance_of(&handle, AUDIO);
+    let registry = shared(&handle).expect("registry");
+    // Events of an earlier life of this label arrive late.
+    assert!(!registry.update(|registry, _| registry.destroyed(AUDIO, live + 1000)));
+    assert!(!registry.update(|registry, _| registry.destroyed(AUDIO, live.saturating_sub(1))));
+    on_ready(&handle, AUDIO, live + 1000);
+    assert_eq!(instance_of(&handle, AUDIO), live);
+    assert!(registry.lock().query(AUDIO).ready);
+    // The window still serves opens.
+    let second = spawn_open(&handle, AUDIO, 2, order.clone());
+    assert_eq!(second.join().expect("second").expect("open"), Some(2));
+}
+
+// ------------------------------------------------------------------ idle teardown
+
+/// Opens, readies and hides a stateless flyout so its idle clock starts.
+fn shown_then_hidden(handle: &AppHandle<MockRuntime>, label: &'static str) {
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let opener = spawn_open(handle, label, 1, order);
+    wait_until("window", || handle.get_webview_window(label).is_some());
+    report_ready(handle, label);
+    opener.join().expect("opener").expect("open");
+    hide_window(handle, label).expect("hide");
+}
+
+// The mock runtime reports every window as visible, so the timer's UI-thread re-check always
+// vetoes there. The destroy half of teardown is therefore driven through the registry steps the
+// timer would take (the real-WebView2 example covers the OS-level teardown end to end).
+fn start_teardown(handle: &AppHandle<MockRuntime>, label: &'static str) -> InstanceId {
+    let instance = instance_of(handle, label);
+    wait_until("idle threshold", || {
+        shared(handle)
+            .expect("registry")
+            .lock()
+            .idle_due(u64::MAX)
+            .iter()
+            .any(|due| *due == (label, instance))
+    });
+    std::thread::sleep(Duration::from_millis(IDLE_MS + 20));
+    let started = shared(handle)
+        .expect("registry")
+        .update(|registry, now| registry.begin_teardown(label, instance, now));
+    assert!(started, "{label} is idle and eligible");
+    instance
+}
+
+#[test]
+fn an_open_that_races_a_teardown_waits_and_is_released_when_the_window_is_gone() {
+    let app = app_with_timer(FALLBACK_MS, IDLE_MS, false);
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, AUDIO);
+    let old = start_teardown(&handle, AUDIO);
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let started = Instant::now();
+    let opener = spawn_open(&handle, AUDIO, 2, order.clone());
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        !opener.is_finished(),
+        "the open waits while the old window is dying"
+    );
+    assert_eq!(
+        controls(&handle).created.load(Ordering::SeqCst),
+        1,
+        "no second window for a live label"
+    );
+    // The Destroyed event (not delivered by the mock runtime) completes the teardown.
+    shared(&handle)
+        .expect("registry")
+        .update(|registry, _| registry.destroyed(AUDIO, old));
+    let _ = opener.join().expect("opener");
+    assert!(
+        started.elapsed() < DESTROY_WAIT + Duration::from_millis(500),
+        "released by the destroy notification, not by the wait timeout: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_teardown_that_never_finishes_fails_the_open_instead_of_hanging() {
+    let app = app_with_timer(FALLBACK_MS, IDLE_MS, false);
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, AUDIO);
+    start_teardown(&handle, AUDIO);
+    let started = Instant::now();
+    let outcome = open_blocking(&handle, AUDIO, |_| Ok(()));
+    assert!(outcome.is_err(), "the window never finished closing");
+    assert!(
+        started.elapsed() < Duration::from_secs(OPEN_ATTEMPTS as u64 * 2 + 4),
+        "bounded: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_vetoed_teardown_keeps_the_window_and_restarts_the_idle_clock() {
+    let app = app_with(FALLBACK_MS, IDLE_MS);
+    let handle = app.handle().clone();
+    controls(&handle)
+        .veto_teardown
+        .store(true, Ordering::SeqCst);
+    shown_then_hidden(&handle, AUDIO);
+    // Several idle periods pass: the window is never destroyed and the registry still says hidden
+    // (the veto re-hides, which restarts the clock instead of leaving the slot permanently due).
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 6));
+    assert!(handle.get_webview_window(AUDIO).is_some());
+    assert!(!is_open(&handle, AUDIO));
+    assert!(
+        shared(&handle)
+            .expect("registry")
+            .lock()
+            .query(AUDIO)
+            .exists
+    );
+    // Lifting the veto does not matter in the mock (visible is always true) but must not crash the timer.
+    controls(&handle)
+        .veto_teardown
+        .store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 3));
+    assert!(handle.get_webview_window(AUDIO).is_some());
+}
+
+#[test]
+fn showing_again_cancels_the_pending_teardown() {
+    let app = app_with(FALLBACK_MS, IDLE_MS);
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, AUDIO);
+    // Re-open before the idle period elapses and keep it shown across several periods.
+    let order = Arc::new(Mutex::new(Vec::new()));
+    spawn_open(&handle, AUDIO, 2, order)
+        .join()
+        .expect("open")
+        .expect("open");
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 3));
+    assert!(
+        handle.get_webview_window(AUDIO).is_some(),
+        "an open window is never torn down"
+    );
+    assert!(is_open(&handle, AUDIO));
+}
+
+#[test]
+fn stateful_windows_are_never_torn_down_by_the_idle_clock() {
+    let app = app_with(FALLBACK_MS, IDLE_MS);
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, "terminal-panel");
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 4));
+    assert!(handle.get_webview_window("terminal-panel").is_some());
+    assert_eq!(
+        controls(&handle).veto_checks.load(Ordering::SeqCst),
+        0,
+        "not even asked"
+    );
+}
+
+#[test]
+fn graceful_exit_stops_the_timer_so_no_teardown_runs_afterwards() {
+    let app = app_with(FALLBACK_MS, IDLE_MS);
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, AUDIO);
+    begin_exit(&handle);
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 4));
+    assert!(
+        handle.get_webview_window(AUDIO).is_some(),
+        "exit owns window teardown, not the idle clock"
+    );
+}
+
+// ------------------------------------------------------------------ show/hide ordering
+
+#[test]
+fn a_hide_overtaking_a_show_at_arrival_cancels_the_show_before_its_body_starts() {
+    let app = app();
+    let handle = app.handle().clone();
+    let webview = caller(&app);
+    controls(&handle).close_gate();
+    let show = {
+        let webview = webview.clone();
+        std::thread::spawn(move || ipc(&webview, "show_audio_panel"))
+    };
+    // The show has arrived (ticket counted) but its body is still parked.
+    wait_until("show arrival", || is_opening(&handle, AUDIO));
+    assert!(
+        !is_open(&handle, AUDIO),
+        "no visible intent yet, only an unstarted show"
+    );
+    ipc(&webview, "hide_audio_panel").expect("hide");
+    assert!(!is_opening(&handle, AUDIO), "the hide cleared the ticket");
+    controls(&handle).open_gate();
+    assert_eq!(
+        show.join().expect("show").expect("response"),
+        false,
+        "the overtaken body must find no ticket and open nothing"
+    );
+    assert!(
+        handle.get_webview_window(AUDIO).is_none(),
+        "nothing was created for it"
+    );
+}
+
+#[test]
+fn a_show_arriving_after_a_hide_still_opens() {
+    let app = app();
+    let handle = app.handle().clone();
+    let webview = caller(&app);
+    ipc(&webview, "hide_audio_panel").expect("hide");
+    controls(&handle).close_gate();
+    let show = {
+        let webview = webview.clone();
+        std::thread::spawn(move || ipc(&webview, "show_audio_panel"))
+    };
+    wait_until("show arrival", || is_opening(&handle, AUDIO));
+    controls(&handle).open_gate();
+    assert!(show.join().expect("show").expect("response"));
+}
+
+#[test]
+fn a_rejected_show_command_does_not_leak_its_ticket() {
+    let app = app();
+    let handle = app.handle().clone();
+    let webview = caller(&app);
+    let outcome = ipc(&webview, "show_settings_panel");
+    assert!(outcome.is_err(), "the command was rejected: {outcome:?}");
+    assert!(
+        !is_opening(&handle, SETTINGS),
+        "a body claims its ticket before anything that can fail, so a rejection leaves none behind"
+    );
+}
+
+#[test]
+fn an_open_started_from_a_stale_intent_is_refused_and_creates_nothing() {
+    let app = app();
+    let handle = app.handle().clone();
+    shared(&handle)
+        .expect("registry")
+        .update(|registry, _| registry.note_show_arrival(AUDIO));
+    let intent = begin_intent(&handle, AUDIO).expect("the show was not overtaken");
+    assert!(intent.is_current(&handle));
+    hide(&handle, AUDIO); // a hide lands during the show's slow steps
+    assert!(!intent.is_current(&handle));
+    let outcome = tauri::async_runtime::block_on(open_for(&handle, intent, |_| Ok(())));
+    assert_eq!(outcome.expect("open_for"), None);
+    assert!(handle.get_webview_window(AUDIO).is_none());
+    assert_eq!(controls(&handle).created.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_job_taken_by_ready_is_cancelled_when_a_hide_lands_before_its_ui_turn() {
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let opener = spawn_open(&handle, AUDIO, 1, order.clone());
+    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    let instance = instance_of(&handle, AUDIO);
+    let registry = shared(&handle).expect("registry");
+    // Take the job exactly as `on_ready` would, then hide before dispatching it.
+    let ReadyStep::Ready { pending: Some(job) } =
+        registry.update(|registry, now| registry.ready(AUDIO, instance, now))
+    else {
+        panic!("a pending open");
+    };
+    hide(&handle, AUDIO);
+    dispatch(&handle, AUDIO, job);
+    assert_eq!(opener.join().expect("opener").expect("open"), None);
+    assert!(
+        order.lock().expect("order").is_empty(),
+        "the cancelled job never ran"
+    );
+    assert!(!is_open(&handle, AUDIO));
+}
+
+#[test]
+fn a_failed_open_leaves_no_visible_intent_so_the_next_toggle_opens() {
+    let app = app();
+    let handle = app.handle().clone();
+    let failing = std::thread::spawn({
+        let handle = handle.clone();
+        move || {
+            open_blocking(&handle, SETTINGS, |_| -> Result<(), IpcError> {
+                Err(IpcError::internal("show failed"))
+            })
+        }
+    });
+    wait_until("window", || handle.get_webview_window(SETTINGS).is_some());
+    report_ready(&handle, SETTINGS);
+    assert!(failing.join().expect("failing").is_err());
+    assert!(
+        !is_open(&handle, SETTINGS),
+        "a toggle after a failed open must open, not try to hide something never shown"
+    );
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let retry = spawn_open(&handle, SETTINGS, 7, order);
+    assert_eq!(retry.join().expect("retry").expect("open"), Some(7));
+    assert!(is_open(&handle, SETTINGS));
+}
+
+#[test]
+fn prepare_from_a_blocking_thread_survives_a_concurrent_hide_and_creates_one_window() {
+    let app = app();
+    let handle = app.handle().clone();
+    let preparing = std::thread::spawn({
+        let handle = handle.clone();
+        move || tauri::async_runtime::block_on(prepare(&handle, "task-gallery"))
+    });
+    wait_until("window", || {
+        handle.get_webview_window("task-gallery").is_some()
+    });
+    // A hide of the gallery while its window is being prepared must neither deadlock nor create.
+    hide(&handle, "task-gallery");
+    assert!(
+        !preparing.is_finished(),
+        "waiting for the renderer, not for the hide"
+    );
+    report_ready(&handle, "task-gallery");
+    assert!(preparing.join().expect("prepare").is_ok());
+    assert_eq!(controls(&handle).created.load(Ordering::SeqCst), 1);
+    // The prepared window now delivers an open at once.
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let opened = spawn_open(&handle, "task-gallery", 3, order);
+    assert_eq!(opened.join().expect("open").expect("open"), Some(3));
+    assert_eq!(controls(&handle).created.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn prepare_is_bounded_when_the_renderer_never_reports_ready() {
+    let app = app_with(300, 600_000);
+    let handle = app.handle().clone();
+    let started = Instant::now();
+    let outcome = tauri::async_runtime::block_on(prepare(&handle, "task-gallery"));
+    assert!(outcome.is_ok());
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+// ------------------------------------------------------------------ dismissed panels
+
+#[test]
+fn a_dismissed_window_is_reported_dismissed_while_it_is_still_on_screen_and_open_again_after_a_new_open(
+) {
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let opener = spawn_open(&handle, AUDIO, 1, order);
+    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    report_ready(&handle, AUDIO);
+    assert_eq!(opener.join().expect("opener").expect("open"), Some(1));
+    assert!(is_open(&handle, AUDIO));
+    assert!(
+        !is_dismissed(&handle, AUDIO),
+        "an open panel is not dismissed"
+    );
+
+    // The dismissal retires the visible intent at the request. The window itself is untouched (it stays on
+    // screen for its exit motion): admission checks must still refuse it.
+    hide(&handle, AUDIO);
+    let window = handle.get_webview_window(AUDIO).expect("window stays");
+    assert!(window.is_visible().unwrap_or(true), "still on screen");
+    assert!(is_dismissed(&handle, AUDIO), "dismissed at the request");
+    assert!(!is_open(&handle, AUDIO));
+
+    let order = Arc::new(Mutex::new(Vec::new()));
+    spawn_open(&handle, AUDIO, 2, order)
+        .join()
+        .expect("opener")
+        .expect("reopen");
+    assert!(
+        !is_dismissed(&handle, AUDIO),
+        "a newer open supersedes the dismissal"
+    );
+}
+
+#[test]
+fn a_label_that_was_never_opened_and_one_without_a_registry_are_not_acting_panels() {
+    let app = app();
+    // Never opened: nothing is open, so everything that asks "may this panel act" is told no.
+    assert!(is_dismissed(app.handle(), SETTINGS));
+    let bare = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("bare app");
+    // A harness without the registry has no dismissals at all.
+    assert!(!is_dismissed(bare.handle(), SETTINGS));
+}

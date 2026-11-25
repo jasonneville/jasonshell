@@ -4,7 +4,7 @@
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
-  import { emitGalleryHoverEnter, emitTaskbarRefreshWindows } from '../features/task-gallery/galleryEmits';
+  import { emitGalleryHoverEnter } from '../features/task-gallery/galleryEmits';
   import {
     activateTaskGalleryWindow,
     closeTaskGalleryWindow,
@@ -22,7 +22,7 @@
   import ContextMenuItem from './ContextMenuItem.svelte';
   import MaterialSymbolIcon from './icons/MaterialSymbolIcon.svelte';
   import OverflowTicker from './OverflowTicker.svelte';
-  import type { TaskbarWindow } from '../lib/taskbarWindows';
+  import { requestTaskbarWindowsRefresh, type TaskbarWindow } from '../lib/taskbarWindows';
   import {
     TASK_PREVIEW_HIDE_DELAY_MS,
     TASK_PREVIEW_HIDE_REQUEST_EVENT,
@@ -87,7 +87,7 @@
     try {
       await closeTaskGalleryWindow(hwnd, nonce);
       // Accepted WM_CLOSE is not proof of destruction: only snapshots remove cards.
-      if (isCurrent()) await emitTaskbarRefreshWindows();
+      if (isCurrent()) await requestTaskbarWindowsRefresh();
     } catch (error) {
       if (isCurrent()) {
         closeDiagnostic = `Could not request close for ${item.title}. Try Close again.`;

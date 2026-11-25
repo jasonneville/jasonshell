@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     INITIAL_MIC_CONTROL_MODEL,
     MIC_CONTROL_PRESENTATION,
@@ -15,15 +15,15 @@
     type MicControlModel
   } from '../features/top-bar/micControlState';
   import {
-    listenSpeechStatus,
     captureSpeechPasteTarget,
     showSpeechHistoryPanel,
     startSpeechCapture,
     stopSpeechCapture
   } from '../lib/speech';
   import MeltActionButton from './melt/MeltActionButton.svelte';
+  import { stateFeed } from '../lib/stateFeed.svelte';
 
-  type SpeechHotkeyActivation = {kind: 'start'; reservationId: number} | {kind: 'stop'; nonce: number};
+  import type { SpeechHotkeyActivation } from '../ipc/events.js';
 
   const micIconUrl = new URL(
     '../assets/icons/mic_24dp_E3E3E3_FILL1_wght300_GRAD0_opsz24.svg',
@@ -37,22 +37,34 @@
   const micPresentation = $derived(MIC_CONTROL_PRESENTATION[micModel.state]);
   const micLabel = $derived(speechControlLabel(micModel));
 
+  // The session state follows the Rust `speech-status` feed (the latest transition; the busy notice is not part of
+  // this window's payload). A frame that repeats the payload already applied changes nothing here.
+  const statusFeed = stateFeed('speech-status');
+  let lastApplied = '';
+
+  $effect(() => {
+    if (statusFeed.status !== 'error') return;
+    untrack(() => {
+      if (!disposed) micModel = failSpeechCommand(micModel);
+    });
+  });
+
   onMount(() => {
     disposed = false;
-    let unlisten: (() => void) | null = null;
-    listenSpeechStatus((event) => {
-      if (!disposed) micModel = reduceSpeechEvent(micModel, event);
-    }).then((resolvedUnlisten) => {
-      if (disposed) resolvedUnlisten();
-      else unlisten = resolvedUnlisten;
-    }).catch(() => {
+    lastApplied = '';
+    const stop = statusFeed.onSnapshot((event) => {
       if (disposed) return;
-      micModel = failSpeechCommand(micModel);
+      const key = JSON.stringify(event);
+      if (key === lastApplied) return;
+      lastApplied = key;
+      micModel = reduceSpeechEvent(micModel, event);
     });
+    const release = statusFeed.start();
     return () => {
       disposed = true;
       pendingStopNonce = null;
-      unlisten?.();
+      stop();
+      release();
     };
   });
 
@@ -69,7 +81,7 @@
       const targetCapture = activation?.kind === 'start' ? Promise.resolve(activation.reservationId) : (pasteTargetCapture ?? captureSpeechPasteTarget(false));
       pasteTargetCapture = null;
       await settleSpeechCommand(
-        targetCapture.then((reservationId) => startSpeechCapture({ reservationId })),
+        targetCapture.then((reservationId) => startSpeechCapture(activation?.kind === 'start' ? { reservationId, intent: activation.intent } : { reservationId })),
         () => disposed,
         (response) => {
           micModel = acceptSpeechStart(micModel, response);

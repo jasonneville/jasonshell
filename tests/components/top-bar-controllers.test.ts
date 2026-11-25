@@ -47,6 +47,7 @@ describe('SearchController selection (FE-17)', () => {
     refs: new TopBarRefs(),
     closeOtherPanels: async () => undefined,
     revealQuickCommand: async () => undefined,
+    openStackPath: async () => undefined,
     openSettings: async () => undefined
   });
   const row = (id: string) => ({ id }) as never;

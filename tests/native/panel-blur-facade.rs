@@ -11,6 +11,20 @@ mod shell_windows { pub const PROCESS_MANAGER_LABEL: &str = "process-manager"; p
 // retention is covered by the dedicated actual coordinator/window fixture.
 mod ipc { pub mod emit { pub fn to_label<T>(window: &super::super::Window, _label: &str, event: &str, payload: T) -> Result<(), ()> { window.emit(event, payload) } } }
 mod graceful_exit { pub fn holds_settings(_: &super::Window) -> bool { false } }
+// The lazy registry's hide: the facade's single window is the process manager, so hiding it is hiding the window.
+mod lazy_windows { pub fn hide_window(app: &super::Window, _label: &str) -> Result<(), ()> { app.hide() } pub fn is_dismissed(_: &super::Window, _label: &str) -> bool { false } }
+// The closing-motion hide: the facade's window has no renderer to acknowledge an exit, so a request hides it at once
+// (the immediate order: hide, `on_dismissed`, `after_hide`).
+mod surface_hide {
+    pub enum Reason { FocusLoss }
+    pub enum Outcome { Done, Failed }
+    pub fn request_hide(app: &super::Window, label: &str, _reason: Reason, on_dismissed: impl FnOnce(&super::Window), after_hide: impl FnOnce(&super::Window)) -> Outcome {
+        let hidden = super::lazy_windows::hide_window(app, label).is_ok();
+        on_dismissed(app);
+        after_hide(app);
+        if hidden { Outcome::Done } else { Outcome::Failed }
+    }
+}
 enum WindowEvent { Focused(bool), Destroyed }
 struct SystemInfoRuntime { inner: Mutex<RuntimeInner> }
 type Callback = Box<dyn FnOnce() + Send>;

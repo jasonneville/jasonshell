@@ -1,6 +1,8 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultShellSettings } from '../../src/lib/settings';
+import { createShellFeed } from '../support/settingsFeed';
+import type { FakeStateFeed } from '../support/mockStateFeed';
 import quickCommandsTrashAssetUrl from '../../src/assets/icons/delete_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg?url';
 import { tauriMocks } from './setup';
 
@@ -36,6 +38,7 @@ let imageResponse: () => Promise<Uint8Array>;
 type TokenPair = Pick<Context, 'generation' | 'captureId'>;
 const handlers = new Map<string, (event: { payload: Context | TokenPair }) => void>();
 let autoArm: boolean;
+let feed: FakeStateFeed;
 const token = () => ({ generation: context.generation, captureId: context.captureId });
 const calls = (name: string) => tauriMocks().invoke.mock.calls.filter(([command]) => command === name);
 function deferred<T>() {
@@ -66,11 +69,12 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, 'releasePointerCapture', { configurable: true, value: vi.fn() });
   Object.defineProperty(Element.prototype, 'hasPointerCapture', { configurable: true, value: vi.fn(() => true) });
   tauriMocks().listen.mockImplementation(async (name, callback) => { handlers.set(name, callback); return vi.fn(); });
-  tauriMocks().invoke.mockImplementation(async (command: string) => {
+  // Rust owns settings and the rest of the shared state: each window follows its feed, as the window under test.
+  feed = createShellFeed();
+  tauriMocks().invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    if (feed.handles(command)) return feed.invoke(command, args ?? {}, native.label);
     switch (command) {
-      case 'load_shell_settings': return defaultShellSettings();
       case 'get_standard_hotkey_status': return { revision: 1, bindings: [] };
-      case 'get_speech_model_status': return { state: 'missing', source: null, error: null };
       case 'get_shell_shutdown_status': return { attemptId: '', state: 'blocked', phase: 'running', canCancel: false, blockers: [], failedSteps: [], completedSteps: [] };
       case 'register_shell_exit_participant': return { registrationId: (++exitRegistrations).toString(16).padStart(32, '0') };
       case 'update_shell_exit_participant': case 'unregister_shell_exit_participant': return;
@@ -564,9 +568,9 @@ it('Settings exposes Alt+S and reports legacy duplicate conflict without silentl
   native.label = 'settings-panel'; const view = render(await component('SettingsPanelSurface'));
   const snip = await view.findByRole('button', { name: 'Capture Screen snipping shortcut' });
   expect(snip.textContent).toContain('Alt+S');
+  // Rust now holds legacy settings where Terminal already uses Alt+S: the next Settings window follows that.
   const settings = defaultShellSettings(); settings.hotkeys.terminal = 'Alt+S';
-  const invoke = tauriMocks().invoke.getMockImplementation()!;
-  tauriMocks().invoke.mockImplementation((command, args) => command === 'load_shell_settings' ? Promise.resolve(settings) : invoke(command, args));
+  feed.publish('settings', settings);
   view.unmount(); const legacy = render(await component('SettingsPanelSurface'));
   await waitFor(() => expect(legacy.container.textContent).toMatch(/conflict|already assigned|duplicate/i));
    expect(legacy.container.textContent).toMatch(/Duplicate shortcut: Alt\+S is assigned to Terminal and Screen snipping\. Change either shortcut before saving\./);

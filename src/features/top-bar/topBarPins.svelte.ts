@@ -2,10 +2,10 @@ import { tick } from 'svelte';
 import { folderPathsFromTransfer, hasFolderDragPayload, normalizeDroppedPath } from '../../lib/folderDrag';
 import { showContextMenuOverlay, type ContextMenuOverlaySelection } from '../../lib/contextMenuOverlay';
 import { PointerReorderDrag, type ReorderRect } from '../../lib/pointerReorderDrag.svelte';
+import { stateFeed } from '../../lib/stateFeed.svelte';
 import {
   beginStackPopupFocusLossHold,
   endStackPopupFocusLossHold,
-  listStackPins,
   openStackFolderInVscode,
   pinStackFolder,
   reorderStackPins,
@@ -30,7 +30,11 @@ export type PinsDeps = {
   openStackPath(path: string, target: EventTarget | null): Promise<void>;
 };
 
-/** Pinned-folder rail: pin list, drag reorder, folder drop, rail scrolling, keyboard focus and the pin menu. */
+/**
+ * Pinned-folder rail: pin list, drag reorder, folder drop, rail scrolling, keyboard focus and the pin menu.
+ * The list follows the Rust `stack-pins` feed only: pin, unpin and reorder commands change it in Rust, and
+ * what they return is never used as state.
+ */
 export class PinsController {
   stackPins = $state.raw<StackPin[]>([]);
   railHover = $state(false);
@@ -44,6 +48,8 @@ export class PinsController {
     orderFromDisplacement: taskbarGroupOrderFromDisplacement
   });
   previewOrder = $derived.by(() => this.drag.previewOrder(this.stackPins.map((pin) => pin.path)));
+  readonly #feed = stateFeed('stack-pins');
+  #stopFeed: (() => void) | null = null;
   #loaded = false;
   #pendingVisiblePath: string | null = null;
   #contextMenu: { pin: StackPin; token: string } | null = null;
@@ -62,10 +68,22 @@ export class PinsController {
 
   mount() {
     this.#disposed = false;
+    if (this.#stopFeed) return;
+    // The first snapshot is the current list (no pull, no event); later ones follow every pin change.
+    const stopListening = this.#feed.onSnapshot((pins) => {
+      void this.apply(pins).catch((error) => console.error('Failed to apply stack pins update', error));
+    });
+    const release = this.#feed.start();
+    this.#stopFeed = () => {
+      stopListening();
+      release();
+    };
   }
 
   dispose() {
     this.#disposed = true;
+    this.#stopFeed?.();
+    this.#stopFeed = null;
     if (this.#railScrollTimer !== null) {
       window.clearTimeout(this.#railScrollTimer);
       this.#railScrollTimer = null;
@@ -74,19 +92,10 @@ export class PinsController {
     this.#releaseFocusHold();
   }
 
-  async load() {
-    try {
-      await this.apply(await listStackPins(), false);
-      this.#loaded = true;
-    } catch (error) {
-      console.error('Failed to load stack pins', error);
-      this.stackPins = [];
-      this.#loaded = true;
-    }
-  }
-
-  async apply(nextPins: StackPin[], allowDetectedAdd = this.#loaded) {
-    const addedPinPath = stackPinRevealPath(this.stackPins, nextPins, this.#pendingVisiblePath, allowDetectedAdd);
+  /** Applies a feed snapshot. A pin that appears after the first one is revealed in the rail. */
+  async apply(nextPins: StackPin[]) {
+    const addedPinPath = stackPinRevealPath(this.stackPins, nextPins, this.#pendingVisiblePath, this.#loaded);
+    this.#loaded = true;
     this.stackPins = nextPins;
     this.#pendingVisiblePath = null;
     if (addedPinPath) {
@@ -98,8 +107,14 @@ export class PinsController {
   }
 
   async pinSearchFolder(folderPath: string) {
+    // The rail reveals the new pin when the feed delivers it.
     this.#pendingVisiblePath = folderPath;
-    await this.apply(await pinStackFolder(folderPath));
+    try {
+      await pinStackFolder(folderPath);
+    } catch (error) {
+      this.#pendingVisiblePath = null;
+      throw error;
+    }
   }
 
   isPinTarget = (target: Node | null) => {
@@ -226,12 +241,14 @@ export class PinsController {
   async #persistReorder(sourcePath: string, targetIndex: number) {
     const nextPins = reorderPinnedFolders(this.stackPins, sourcePath, targetIndex);
     if (nextPins === this.stackPins) return;
+    // Optimistic order until the feed delivers Rust's committed list.
     this.stackPins = nextPins;
     try {
-      await this.apply(await reorderStackPins(nextPins.map((pin) => pin.path)));
+      await reorderStackPins(nextPins.map((pin) => pin.path));
     } catch (error) {
       console.error('Failed to reorder stack pins', error);
-      await this.load();
+      // Rust kept the old order: show the last list the feed delivered.
+      if (this.#feed.value) this.stackPins = this.#feed.value;
     }
   }
 

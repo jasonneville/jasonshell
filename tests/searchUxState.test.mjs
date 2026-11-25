@@ -22,12 +22,6 @@ import {
   shouldApplySearchResultRefresh,
   shouldContinueSearchPanelFallbackPolling
 } from '../dist-tests/features/search/searchUxState.js';
-import {
-  rankSearchResults,
-  rankSearchResultsWithUsage,
-  recordSearchUsage,
-  setSearchUsageForTest
-} from '../dist-tests/lib/searchRanking.js';
 
 const results = [
   { id: 'command:refresh-search', kind: 'command', title: 'Refresh', subtitle: 'Reload', terms: 'refresh', priority: 40 },
@@ -469,45 +463,6 @@ test('top-bar keyboard traversal can map visible-row movement back to backend re
   assert.equal(selectedVisibleIndex, 7);
   assert.equal(visibleRows[selectedVisibleIndex].result.title, 'Sound Settings');
   assert.equal(selectedIndex, 8);
-});
-
-test('ranking accepts injected usage so frequent results can outrank equal matches', () => {
-  const ranked = rankSearchResultsWithUsage([
-    { id: 'app:alpha', kind: 'app', title: 'Alpha Tool', subtitle: 'App', terms: 'tool', priority: 100 },
-    { id: 'app:beta', kind: 'app', title: 'Beta Tool', subtitle: 'App', terms: 'tool', priority: 100 }
-  ], 'tool', { 'app:beta': 24 });
-
-  assert.deepEqual(ranked.map((result) => result.id), ['app:beta', 'app:alpha']);
-});
-
-test('ranking caches usage map instead of reading storage for every rank', () => {
-  let reads = 0;
-  let writes = [];
-  global.window = {
-    localStorage: {
-      getItem() {
-        reads += 1;
-        return JSON.stringify({ 'app:beta': 24 });
-      },
-      setItem(_key, value) {
-        writes.push(value);
-      }
-    }
-  };
-  setSearchUsageForTest(null);
-
-  const sample = [
-    { id: 'app:alpha', kind: 'app', title: 'Alpha Tool', subtitle: 'App', terms: 'tool', priority: 100 },
-    { id: 'app:beta', kind: 'app', title: 'Beta Tool', subtitle: 'App', terms: 'tool', priority: 100 }
-  ];
-  assert.equal(rankSearchResults(sample, 'tool')[0].id, 'app:beta');
-  assert.equal(rankSearchResults(sample, 'tool')[0].id, 'app:beta');
-  assert.equal(reads, 1);
-
-  recordSearchUsage('app:alpha');
-  assert.equal(writes.length, 1);
-  delete global.window;
-  setSearchUsageForTest(null);
 });
 
 test('search panel fallback polling is bounded with backoff', () => {

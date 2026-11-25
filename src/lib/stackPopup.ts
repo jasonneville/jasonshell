@@ -21,7 +21,6 @@ export function startStackFolderWatch(path: string): Promise<StackFolderWatch> {
 export function stopStackFolderWatch(watchId: string): Promise<void> {
   return invoke(IPC_COMMANDS.stopStackFolderWatch, { watchId });
 }
-export const STACK_PINS_UPDATED_EVENT = EVENTS.stackPinsUpdated;
 export type { StackFileOperationProgress };
 
 export type StackPin = {
@@ -527,10 +526,6 @@ export async function listStackFolder(
   //   hasMore: false
   // });
   return { path: responsePath, entries, total, warnings };
-}
-
-export function listStackPins(): Promise<StackPin[]> {
-  return invoke(IPC_COMMANDS.listPinnedStackFolders);
 }
 
 export async function pinStackFolder(folderPath: string): Promise<StackPin[]> {

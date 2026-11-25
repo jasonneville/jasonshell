@@ -8,6 +8,7 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-is-visible",
+    "allow-ack-state",
     "allow-begin-stack-popup-focus-loss-hold",
     "allow-commit-stack-local-drop",
     "allow-copy-stack-items",
@@ -22,7 +23,6 @@
     "allow-get-stack-popup-request",
     "allow-hide-stack-popup",
     "allow-list-stack-open-with-candidates",
-    "allow-load-ui-state",
     "allow-new-stack-folder",
     "allow-new-stack-text-file",
     "allow-open-stack-folder-in-vscode",
@@ -68,7 +68,10 @@
     "allow-start-stack-file-drag",
     "allow-start-stack-folder-watch",
     "allow-stop-stack-folder-watch",
+    "allow-subscribe-state",
     "allow-suggest-stack-paths",
-    "allow-undo-stack-move"
+    "allow-surface-ready",
+    "allow-undo-stack-move",
+    "allow-unsubscribe-state"
   ]
 }

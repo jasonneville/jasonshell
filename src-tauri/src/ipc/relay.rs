@@ -143,6 +143,9 @@ pub struct SearchQueryPayload {
     /// Input counter: a safe integer, so it travels as a JS number.
     #[specta(type = specta_typescript::Number)]
     pub input_sequence: u64,
+    /// A narrowed scope picked in the panel (`clipboard`); the top bar forwards it into the search request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<crate::search::contracts::SearchScopeHint>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
@@ -161,12 +164,16 @@ pub enum ShellRelayEvent {
     ContextMenuOpen(ContextMenuOpen),
     #[serde(rename = "context-menu-overlay:select")]
     ContextMenuSelect(ContextMenuSelect),
-    #[serde(rename = "taskbar:refresh-windows")]
-    TaskbarRefreshWindows,
     #[serde(rename = "task-preview:hover-enter")]
     TaskPreviewHoverEnter(HoverEnter),
     #[serde(rename = "task-preview:hide-request")]
     TaskPreviewHideRequest(HideRequest),
+    /// A Ctrl+K action chosen in the panel; the top bar runs it (the panel only lists actions).
+    #[serde(rename = "search-panel:action")]
+    SearchPanelAction(crate::search::actions::SearchActionRequest),
+    /// The top bar's answer to a `search-panel:action`, delivered to the panel that asked.
+    #[serde(rename = "search-panel:action-result")]
+    SearchPanelActionResult(crate::search::actions::SearchActionResultPayload),
     #[serde(rename = "search-panel:activate")]
     SearchPanelActivate(SearchRowIdentity),
     #[serde(rename = "search-panel:select")]
@@ -347,18 +354,6 @@ pub fn route(
                 payload: to_json(&select)?,
             })
         }
-        ShellRelayEvent::TaskbarRefreshWindows => {
-            require_source(
-                caller,
-                &[TASK_GALLERY, TASK_PREVIEW],
-                names::TASKBAR_REFRESH_WINDOWS,
-            )?;
-            Ok(Delivery {
-                event: names::TASKBAR_REFRESH_WINDOWS,
-                targets: &[BOTTOM_BAR],
-                payload: serde_json::Value::Null,
-            })
-        }
         ShellRelayEvent::TaskPreviewHoverEnter(hover) => {
             require_source(
                 caller,
@@ -399,6 +394,33 @@ pub fn route(
                 event: names::TASK_PREVIEW_HIDE_REQUEST,
                 targets: &[BOTTOM_BAR, TASK_GALLERY],
                 payload: to_json(&request)?,
+            })
+        }
+        ShellRelayEvent::SearchPanelAction(request) => {
+            require_source(caller, &[SEARCH_PANEL], names::SEARCH_PANEL_ACTION)?;
+            if request.request_id.is_empty() || request.request_id.chars().count() > 64 {
+                return Err(IpcError::invalid("Action request id is invalid"));
+            }
+            bounded(&request.result_id, MAX_ID_CHARS, "Search row id")?;
+            bounded(&request.record_key, MAX_ID_CHARS, "Search row key")?;
+            if let Some(token) = &request.confirmation_token {
+                bounded(token, 64, "Confirmation token")?;
+            }
+            Ok(Delivery {
+                event: names::SEARCH_PANEL_ACTION,
+                targets: &[TOP_BAR],
+                payload: to_json(&request)?,
+            })
+        }
+        ShellRelayEvent::SearchPanelActionResult(result) => {
+            require_source(caller, &[TOP_BAR], names::SEARCH_PANEL_ACTION_RESULT)?;
+            if result.request_id.is_empty() || result.request_id.chars().count() > 64 {
+                return Err(IpcError::invalid("Action request id is invalid"));
+            }
+            Ok(Delivery {
+                event: names::SEARCH_PANEL_ACTION_RESULT,
+                targets: &[SEARCH_PANEL],
+                payload: to_json(&result)?,
             })
         }
         ShellRelayEvent::SearchPanelActivate(row) => {
@@ -611,12 +633,6 @@ mod tests {
     #[test]
     fn taskbar_and_preview_events_have_fixed_targets() {
         let state = RelayState::default();
-        for caller in [TASK_GALLERY, TASK_PREVIEW] {
-            let refresh =
-                route(caller, ShellRelayEvent::TaskbarRefreshWindows, &state).expect("refresh");
-            assert_eq!(refresh.targets, &[BOTTOM_BAR]);
-        }
-        assert!(route(TOP_BAR, ShellRelayEvent::TaskbarRefreshWindows, &state).is_err());
         let hide = route(
             TASK_PREVIEW,
             ShellRelayEvent::TaskPreviewHideRequest(HideRequest {
@@ -711,6 +727,7 @@ mod tests {
         let long_query = SearchQueryPayload {
             query: "q".repeat(MAX_QUERY_CHARS + 1),
             input_sequence: 1,
+            scope: None,
         };
         assert!(route(
             SEARCH_PANEL,
@@ -762,9 +779,10 @@ mod tests {
             }))
             .is_err()
         );
+        // The refresh request is a command now (`request_taskbar_windows_refresh`), not a relayed event.
         assert!(serde_json::from_value::<ShellRelayEvent>(
             serde_json::json!({"event": "taskbar:refresh-windows"})
         )
-        .is_ok());
+        .is_err());
     }
 }

@@ -21,7 +21,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 import TaskPreviewSurface from '../../src/components/TaskPreviewSurface.svelte';
 import type { TaskPreviewPayload } from '../../src/lib/taskbarPreview';
-import { TASK_PREVIEW_HIDE_REQUEST_EVENT, TASK_PREVIEW_HOVER_ENTER_EVENT, TASKBAR_REFRESH_WINDOWS_EVENT } from '../../src/lib/taskbarUi';
+import { TASK_PREVIEW_HIDE_REQUEST_EVENT, TASK_PREVIEW_HOVER_ENTER_EVENT } from '../../src/lib/taskbarUi';
 
 const base: TaskPreviewPayload = {
   hwnd: '1234', title: 'JasonShell — Editor', processName: 'editor.exe',
@@ -100,9 +100,9 @@ it.each(['click', 'Enter', ' '] as const)('%s activates exact HWND then refreshe
   else await fireEvent.keyDown(activation(), { key: gesture });
   await waitFor(() => expect(calls('maximize_task_window')).toEqual([['maximize_task_window', { hwnd: base.hwnd }]]));
   await waitFor(() => expect(bridge.emit.mock.calls).toEqual([
-    [TASKBAR_REFRESH_WINDOWS_EVENT],
     [TASK_PREVIEW_HIDE_REQUEST_EVENT, { mode: 'immediate', preserveGallery: false }]
   ]));
+  expect(calls('request_taskbar_windows_refresh')).toHaveLength(1);
   expect(screen.queryByRole('button', { name: /^Activate / })).toBeNull();
   expect(calls('close_task_window')).toHaveLength(0);
 });
@@ -114,12 +114,13 @@ it.each([null, 'gallery-session'] as const)('close preserves gallery only for no
   await fireEvent.click(close);
   const command = galleryNonce ? 'close_task_gallery_previewed_window' : 'close_task_window';
   await waitFor(() => expect(bridge.invoke.mock.calls).toEqual([
-    [command, galleryNonce ? { args: { nonce: galleryNonce, hwnd: base.hwnd } } : { hwnd: base.hwnd }]
+    [command, galleryNonce ? { args: { nonce: galleryNonce, hwnd: base.hwnd } } : { hwnd: base.hwnd }],
+    ['request_taskbar_windows_refresh']
   ]));
   await waitFor(() => expect(bridge.emit.mock.calls).toEqual([
-    [TASKBAR_REFRESH_WINDOWS_EVENT],
     [TASK_PREVIEW_HIDE_REQUEST_EVENT, { mode: 'immediate', preserveGallery: Boolean(galleryNonce) }]
   ]));
+  expect(calls('request_taskbar_windows_refresh')).toHaveLength(1);
   expect(calls('maximize_task_window')).toHaveLength(0);
   expect(calls('hide_task_gallery')).toHaveLength(0);
 });

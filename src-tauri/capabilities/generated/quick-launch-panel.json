@@ -7,10 +7,15 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
+    "allow-get-backdrop-status",
     "allow-hide-quick-launch-panel",
     "allow-hide-quick-launch-panel-on-focus-loss",
-    "allow-load-ui-state",
     "allow-run-quick-launch-panel-as-admin",
-    "allow-select-quick-launch-panel"
+    "allow-select-quick-launch-panel",
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-surface-ready",
+    "allow-unsubscribe-state"
   ]
 }

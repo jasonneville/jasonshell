@@ -21,7 +21,7 @@ Current shell surfaces:
 
 Core shell rule: the top and bottom bars reserve primary-monitor AppBar work area.
 
-Current truth boundary: workspace restoration is reserved and not implemented; startup commands are not executed automatically; automation forwarding is wired for read-only and UI-navigation verbs only, with mutating verbs rejected; multi-monitor support is planning-only, with live shell ownership remaining a single-monitor runtime.
+Current truth boundary: workspace restoration is reserved and not implemented; startup commands are not executed automatically; automation forwarding accepts read-only and UI-navigation verbs, plus a fixed set of mutating verbs only when you switch on **Allow automation to make changes** in Settings (off by default); workspace and destructive verbs are always rejected; multi-monitor support is planning-only, with live shell ownership remaining a single-monitor runtime. Installers and updates are unsigned by default and have not been smoke-tested live (see [Install, updates and releases](#install-updates-and-releases)).
 
 Screen snipping is implemented as a scoped native flow, but its native Windows journey is not yet certified. The crop control is appended after Sound in the existing top-bar order; its configurable fifth hotkey defaults to `Alt+S`. A legacy `Alt+S` assigned to Search is preserved and reported as an actionable conflict rather than silently remapped (for example: “Legacy Alt+S on Search preserved; snipping inactive until shortcut conflict repaired”). The original five hotkeys and control order remain unchanged; Process Manager adds `Alt+P`, Settings adds `Alt+O`, and Quick Commands adds `Alt+Q` as the sixth, seventh, and eighth global shortcuts.
 
@@ -66,7 +66,7 @@ Fresh bootstrap and native builds do not require a model in the repository. Impo
 
 Alternatively choose **Import speech model folder** and select a trusted extracted folder containing `encoder-model.int8.onnx`, `decoder_joint-model.int8.onnx`, and `vocab.txt` directly at its root. Only these three regular, nonempty files are copied; extras such as `config.json` and `nemo128.onnx` are ignored. Linked/junction roots and required files are rejected. The folder is not modified or retained as an external model pointer; after successful import it is no longer needed.
 
-The installed model is kept in JasonShell's per-user local application data, is ready for the current session, and is reused after restart and app updates. You can delete the original archive after a successful import; it is not needed again. Installed files remain until the app's local data is deleted (for example, by an uninstall or profile cleanup). Audio and transcripts are not newly persisted by this setup.
+The installed model is kept in JasonShell's per-user local application data, is ready for the current session, and is reused after restart and app updates. You can delete the original archive after a successful import; it is not needed again. Installed files remain until the app's local data is deleted by you; the JasonShell uninstaller does not delete them. The model is not loaded at startup: it loads the first time you press the speech hotkey or microphone (recording starts immediately and the model loads in the background), and it is unloaded again after 5 minutes without use to free memory. Settings shows an installed but unloaded model as ready to load on first use. Audio and transcripts are not newly persisted by this setup.
 
 Optional download source: [Handy's v0.6.0 model registry](https://github.com/cjpais/Handy/blob/v0.6.0/src-tauri/src/managers/model.rs) lists [the Parakeet v2 int8 archive](https://blob.handy.computer/parakeet-v2-int8.tar.gz). Use only an archive you trust. The registry link is provenance guidance, not a pinned hash or a license clearance; archive contents, revision, compatibility, and applicable usage terms have not been independently verified.
 
@@ -141,7 +141,7 @@ npm run tauri dev
 
 1. Use the centered search surface.
 2. Search apps, windows, settings, folders, commands, or Everything results when available. Type a calculation (`12*7`, `=2026-11-23`) to copy its result, a URL to open it, or a saved Quick Command's label to run it (Shift+Enter shows it in Quick Commands instead). Chrome and Edge bookmarks are included, and a last-place row searches the web with the engine chosen in Settings.
-3. Open the result directly.
+3. Open the result directly, or press `Ctrl+K` on a result for its actions (open file location, copy path, run as administrator, window snap and close, and more).
 
 ## Feature overview
 
@@ -161,7 +161,14 @@ The Control Plane window is gone: it had no working actions. The search row that
 
 After acceptance, the native JasonShell process exits within three seconds. This hard exit is independent of Tauri and cleanup completion. JasonShell-owned Quick Command job trees are verified when possible; verification may fail without blocking exit, and the kernel kill-on-close fallback is not a verified-drained result. AppBar and Explorer work is best effort and early, and never blocks exit. Only preaccept rejection is reported in the UI; there is no postaccept status, recovery screen, retry, or retained/reportable failure state. This is JasonShell exit, not an OS shutdown or whole-PC restart operation; no OS power action is performed. Live Windows/AppBar acceptance remains consent-gated and is not claimed here.
 
+Two other confirmed actions end the shell through this same graceful path rather than by killing it: installing an update you confirmed in **Settings → Updates**, and the installer's "close JasonShell" step after you answer Yes in Setup. Neither runs unattended.
+
 Quick Command launch requires Windows job assignment at process creation, available on Windows 10 and later. If Windows cannot assign the job atomically, JasonShell refuses the launch rather than starting an untracked process.
+
+### Panel motion and backdrop
+
+- Search, audio, calendar, tray, Quick Launch, speech history, Quick Commands, Settings and Process Manager play a short (at most 140 ms) exit when you dismiss them with Escape, the close button, their launcher or by clicking away; the bars, menus, task gallery/preview, Stack Browser, terminal and speech indicator hide at once. Reduced motion or Windows animations off hide panels without motion.
+- **Settings → Appearance → Panel backdrop** (`Auto`, `On (experimental on Windows 10)`, `Off`): on Windows 11 22H2 or later, `Auto` shows an acrylic or mica backdrop behind those panels; on Windows 10 only `On` tries a blur and falls back to opaque on failure. High contrast, transparency effects off, battery saver, remote sessions and `Off` always give opaque panels, and only themes whose text keeps its contrast (about half of the built-ins) become translucent. Settings, Quick Commands, Process Manager and Search that were built opaque pick up a newly allowed backdrop after the shell restarts; Settings says so.
 
 ### Top bar
 
@@ -236,6 +243,26 @@ Quick Command launch requires Windows job assignment at process creation, availa
 - Everything results when available
 - The configured Search shortcut (default `Ctrl+Space`) now uses native trigger-cycle ownership: one immediate queued toggle, with its trigger repeats/release consumed even after Search hides or the modifier is released. Other shortcuts retain OS registration dispatch; ordinary Space and unrelated chords pass through. Hook/dispatcher startup failure is explicit; busy dispatch fails open for the whole gesture. Injected events pass unchanged and cannot end physical ownership.
 - Cross-process Windows acceptance remains unverified: closing Search over playing YouTube must still be checked with consent, along with ordinary Space behavior. The original leak event/root cause is not proven. Orderly shutdown drains owned releases for at most 250ms; abrupt exit, hook timeout/removal, and desktop transitions cannot guarantee suppression. See `docs/evidence/search-shortcut-native-acceptance.md`.
+- **Result actions (`Ctrl+K`)**: opens an action list for the selected row (the **Ctrl+K** button does the same with the mouse). Type to filter, arrows and Enter to run, Esc closes only the list. Apps: open, run as administrator, open file location, copy path or name. Folders: open, open in terminal or Stack Browser, pin, copy. Windows: focus, minimize, maximize, restore, snap, center, request close. Quick Commands: run, open in panel, copy label. Calculator: copy result or expression. Web and bookmarks: open, copy URL. Clipboard rows: copy, paste to the previous window, delete. Closing a window and deleting a clipboard entry ask for a second confirmation and expire after 10 seconds.
+- **Clipboard history**: off by default; enable it in **Settings → Search**. It keeps the last 25 text copies (each up to 16 KiB) in memory only, never on disk, and clears when you turn it off, lock the session or exit. Copies from password managers and other apps that mark their clipboard data as private, and JasonShell's own copies, are skipped. Type `clip ` followed by optional text, or pick the **Clipboard** scope, to list entries as single-line previews.
+- **Window snap**: type `snap left`, `snap right`, `snap top left`, `snap left third`, `maximize`, `center` or `restore` to arrange the window that was in front before Search opened, or use the window row actions. Tiles fit the monitor work area (so the bars stay clear) of the window's current monitor. JasonShell's own windows, windows running as administrator, hung and hidden windows are refused with a message.
+- **Plugins**: drop a declarative JSON manifest into `%LOCALAPPDATA%\JasonShell\search-plugins\` and enable it in **Settings → Search**; plugins are off until you enable them, load no code, and can only open an http(s) URL, open an existing local file or folder, or run an existing saved Quick Command. Example (`work.json`):
+
+  ```json
+  {
+    "schemaVersion": 1,
+    "id": "work",
+    "name": "Work shortcuts",
+    "entries": [
+      { "kind": "static", "id": "wiki", "title": "Team wiki", "keywords": ["wiki"], "action": { "type": "openUrl", "url": "https://wiki.example.com/" } },
+      { "kind": "template", "id": "docs", "title": "Search docs", "keyword": "docs", "action": { "type": "openUrl", "url": "https://docs.example.com/search?q={query}" } },
+      { "kind": "static", "id": "proj", "title": "Project folder", "action": { "type": "openPath", "path": "C:\\Work\\Project" } }
+    ]
+  }
+  ```
+
+  Type `docs rust lifetimes` to run the template. Schema, limits and every error are in [docs/search-plugins.md](docs/search-plugins.md).
+- Search usage ranking and the centered panel size are stored by the shell (not in browser storage) and survive restarts.
 
 ### Screen snipping
 
@@ -260,6 +287,7 @@ Snipping has no annotations, spanning mode, autosave, capture history, upload, o
 - upgrade inference is conservative: an omitted new field keeps its default only when available; if its chord is owned by an existing binding (including a prior `Alt+Q` owner), the existing owner remains active and the newcomer is inactive until repaired. Omitted new fields remain omitted through unrelated settings writes and restart until a successful strict eight-field Save
 - the five shortcut IPC commands are Settings-only and require the exact registered, visible, focused Settings instance. Capture retains OS registrations, redirects acknowledged events to Settings without executing actions, and retires on lifecycle loss or lease expiry. Process Manager permissions are unchanged
 - failed registration or persistence uses the exact prior verified native snapshot for restoration; partial rollback is reported truthfully rather than claiming inactive slots were restored
+- **Custom shortcuts**: **Settings → Keyboard shortcuts → Custom shortcuts** lets you bind up to 16 more chords to actions: toggle or open Search, Terminal, Stack Browser, Quick Commands, Settings, Process Manager, start a snip, run or stop a saved Quick Command, set volume, mute, switch theme, snap the foreground window, open a folder in the Stack Browser, or start voice commands. They use the same capture, Save and Cancel transaction as the eight standard shortcuts and are rejected when they conflict with a standard chord, `Ctrl+A/C/V/X/Y/Z` or `Alt+Space`; a binding that fails to register is reported per row. Pressing a custom shortcut is you acting, so it does not need the automation switch below.
 
 ### Process manager
 
@@ -283,7 +311,11 @@ Snipping has no annotations, spanning mode, autosave, capture history, upload, o
 - workspace activation returns a plan; it does not restore windows or run startup commands
 - startup commands are not executed automatically
 - automation parsing and validation exist for safe first-party intents
-- automation forwarding is wired for read-only and UI-navigation verbs only, with mutating verbs rejected; forwarded payloads are never executed, only validated argv is dispatched through the existing hotkey/event paths
+- automation forwarding accepts read-only and UI-navigation verbs, and a fixed set of mutating verbs only when **Settings → Automation → Allow automation to make changes** is on (default off); forwarded payloads are never executed, only validated argv is dispatched through the shared verb registry (see the CLI table below)
+
+### Voice commands
+
+Voice command mode reuses the speech model but matches what you say against a fixed list instead of pasting text. Start it with the **Voice command** shortcut in **Settings → Keyboard shortcuts** (it counts as one of the 16 custom shortcuts) or `jason-shell.exe --allow-local-automation --json voice` with automation changes allowed; press again to finish. Listening stops after 10 seconds. Only exact whole phrases match: `open search|terminal|stack|quick commands|settings|process manager`, `start snip`, `mute`, `unmute`, `toggle mute`, `snap left|right|top|bottom|top left|...`, `maximize window`, `center window`, `restore window`, `search for <text>`, `set volume to <number>`, `run <Quick Command label>`, `stop <Quick Command label>`, and `switch theme to <theme name>`. An ambiguous or unknown phrase does nothing and says so. What was said stays in memory: it is not saved to speech history, the clipboard or logs. Opening panels always works; running or stopping a Quick Command, volume, mute, theme and snap by voice also need **Allow voice commands to make changes** in Settings (off by default).
 
 ### Single instance, CLI forwarding, and shell lifecycle
 
@@ -298,10 +330,29 @@ jason-shell.exe --allow-local-automation settings          # open Settings
 jason-shell.exe --allow-local-automation process-manager   # open the Process Manager
 jason-shell.exe --allow-local-automation snip              # start a screen snip
 jason-shell.exe --allow-local-automation providers list    # list built-in search providers
+jason-shell.exe --allow-local-automation --json status     # running state as one JSON line
+jason-shell.exe --allow-local-automation quick-commands list   # ids and labels of saved Quick Commands
+jason-shell.exe --allow-local-automation themes list       # ids and labels of themes
+jason-shell.exe --allow-local-automation search query "text"   # open Search with text typed in
 jason-shell.exe --help                                     # print help (no shell started)
 ```
 
-- Transport: `\\.\pipe\JasonShell-<session>-<SID-hash>`, current-user DACL only, remote clients rejected, 16 KiB frames, 2 s I/O deadlines. The local opt-in flag is required; workspace activation/deletion and other mutating verbs are rejected over forwarding.
+These changing verbs also need **Settings → Automation → Allow automation to make changes** (off by default; only the Settings window can turn it on):
+
+```powershell
+jason-shell.exe --allow-local-automation quick-command run <id>    # run a saved Quick Command (input prompts open the panel)
+jason-shell.exe --allow-local-automation quick-command stop <id>   # stop its active run
+jason-shell.exe --allow-local-automation audio volume 40           # master volume 0-100
+jason-shell.exe --allow-local-automation audio mute toggle         # on | off | toggle
+jason-shell.exe --allow-local-automation theme set <id>            # switch theme
+jason-shell.exe --allow-local-automation window left               # arrange the foreground window (left, right, top, bottom, quarters, thirds, maximize, center, restore)
+jason-shell.exe --allow-local-automation speech toggle             # start or stop dictation
+jason-shell.exe --allow-local-automation stack open C:\Work        # show an existing folder in the Stack Browser
+jason-shell.exe --allow-local-automation voice                     # start or stop voice command mode
+```
+
+- Security gates: every verb needs `--allow-local-automation`; changing verbs also need the Settings switch. Changes run one at a time, at most 5 per 10 seconds, and only verb and outcome (never arguments) are audit-logged. `--json` prints one line `{"v":1,"ok":...,"status":...,"code":...,"message":...,"data":...}`. Workspace and destructive verbs are always rejected. `window <layout>` acts on the foreground window, which from a terminal is that terminal.
+- Transport: `\\.\pipe\JasonShell-<session>-<SID-hash>`, current-user DACL only, remote clients rejected, 16 KiB frames, 2 s I/O deadlines. The local opt-in flag is required; workspace activation/deletion are rejected over forwarding.
 - Exit codes: `0` accepted (a bare second launch is a benign no-op), `2` rejected or unsupported, `3` error or timeout from the running shell, `4` a shell holds the instance mutex but its pipe is unreachable (no second shell is started).
 - Output goes to the attached console even though the executable is GUI-subsystem; debug builds may set `JASONSHELL_ALLOW_MULTIPLE_INSTANCES=1` to disable enforcement.
 - Explorer restart (`TaskbarCreated`), display/DPI/work-area changes, session lock/disconnect and sleep/resume, AppBar `ABN_*` notifications and `WM_ENDSESSION` are handled by one hidden lifecycle window feeding a debounced, idempotent worker. Fullscreen detection keeps its foreground check but is woken by `ABN_FULLSCREENAPP` and polls at 1 s (250 ms if callback registration failed).
@@ -313,6 +364,19 @@ jason-shell.exe --help                                     # print help (no shel
 - calendar
 - settings
 - tray
+
+## Install, updates and releases
+
+Build an installer with `npm run release:build` (add `-- --dry-run` to print the plan without building; `-- --out <dir>` changes the output folder, default `dist-release/`). It checks that `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and `Cargo.lock` carry one version, builds a per-user NSIS installer (no administrator rights; WebView2 is fetched silently if missing), and writes `SHA256SUMS.txt`, `size-report.txt` and `release-manifest.json` next to it. See [docs/release.md](docs/release.md) for environment variables, the GitHub workflow and what is still unverified.
+
+- **Unsigned by default.** Without a code-signing certificate configured at build time the installer is unsigned, Windows SmartScreen will warn, and the build log and `release-manifest.json` say so. No signing key or certificate is generated or stored in this repository, and no signed release has been published.
+- **Install and uninstall never kill the shell.** If JasonShell is running, Setup asks first and then has the shell exit the same way **Exit JasonShell** does (taskbar restored); silent installs refuse instead. Setup does not add JasonShell to Windows startup and does not start it on its own. Uninstall keeps your settings, state and speech models.
+- **Updates are opt-in and Settings-only.** **Settings → Updates** can check for, download and install an update, but only when the build was configured with an update public key and https endpoint; otherwise it says updates are not configured. Nothing downloads or installs automatically, the package signature is verified, downgrades are refused, and installing needs your confirmation of the exact version, after which the shell exits gracefully and the installer runs.
+- Live installer, upgrade, uninstall and update-flow behavior has not been smoke-tested; the consent-gated checklist is in `docs/smoke-test-windows.md`.
+
+Other tooling: `npm run motion:check` verifies the generated spring-motion tokens in `src/ui/tokens.css` against `scripts/generate-motion-tokens.mjs` (`npm run motion:generate` rewrites them; `npm run check` runs the check).
+
+Startup memory: only six of the eighteen shell windows are created at startup; the rest are created on first use (first open is about 160-250 ms) and the stateless flyouts are destroyed after 10 minutes hidden. In an isolated measurement 17 hidden windows used about 1060 MiB against about 479 MiB for the startup set ([details](docs/performance/2026-11-24-tier3-windows.md)).
 
 ## Project layout
 
@@ -345,6 +409,10 @@ npm run bindings:generate
 npm run bindings:check
 npm run themes:generate
 npm run themes:check
+npm run motion:generate
+npm run motion:check
+npm run release:verify-versions
+npm run release:build
 npm run test:node
 npm run test:component
 npm run test
@@ -390,7 +458,9 @@ Validation note:
 - multi-monitor support is planning-only; live shell ownership remains a single-monitor runtime until implemented and live-tested
 - workspace restoration is reserved and not implemented
 - workspace startup commands are not executed automatically
-- automation forwarding is wired for read-only and UI-navigation verbs only, with mutating verbs rejected
+- mutating automation verbs need the Settings switch (off by default); workspace and destructive verbs are always rejected
+- installer, update flow, lazy-window first open, speech idle unload, clipboard history, window snap, custom hotkeys and voice commands have automated evidence only; live Windows smoke is pending and consent-gated
+- builds are unsigned unless a certificate is configured; the updater is disabled unless a key and endpoint are configured
 - lifecycle handling (Explorer restart, display/DPI, session/power, end-session, watchdog) is covered by unit and hidden-window tests only; live behavior needs consent-gated smoke
 - tray behavior needs caution
 - native Windows behaviors require manual smoke

@@ -3,8 +3,8 @@ use crate::layout::build_shell_preview_rects;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::error::Error;
 use tauri::{
-    App, AppHandle, Manager, PhysicalPosition, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    App, AppHandle, Manager, PhysicalPosition, Runtime, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Wry,
 };
 #[cfg(windows)]
 use windows::Win32::Foundation::{GetLastError, SetLastError, ERROR_SUCCESS, HWND, WIN32_ERROR};
@@ -102,12 +102,15 @@ const DISABLE_NATIVE_CONTEXT_MENU_SCRIPT: &str =
 
 pub type AppResult<T> = Result<T, Box<dyn Error>>;
 
-pub struct CreatedShellWindows {
-    pub top: WebviewWindow,
-    pub bottom: WebviewWindow,
+pub struct CreatedShellWindows<R: Runtime = Wry> {
+    pub top: WebviewWindow<R>,
+    pub bottom: WebviewWindow<R>,
 }
 
-pub fn create_shell_windows(app: &mut App) -> AppResult<CreatedShellWindows> {
+/// Creates the eager windows: both bars, plus the search panel (hotkey latency), the
+/// context-menu overlay and the speech indicator. Every other surface is lazy and
+/// created on first use by `lazy_windows` from [`LAZY_SPECS`].
+pub fn create_shell_windows<R: Runtime>(app: &mut App<R>) -> AppResult<CreatedShellWindows<R>> {
     let primary_monitor = app
         .primary_monitor()?
         .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
@@ -139,26 +142,14 @@ pub fn create_shell_windows(app: &mut App) -> AppResult<CreatedShellWindows> {
         f64::from(preview_rects.bottom.height()) / scale_factor,
     )?;
 
-    let _preview = build_preview_window(app)?;
     let _search = build_search_panel_window(app)?;
-    let _stack = build_stack_popup_window(app)?;
-    let _process_manager = build_process_manager_window(app)?;
-    let _quick_launch_panel = build_quick_launch_panel_window(app)?;
-    let _task_gallery = build_task_gallery_window(app)?;
-    let _settings_panel = build_settings_panel_window(app)?;
-    let _tray_panel = build_tray_panel_window(app)?;
-    let _terminal_panel = build_terminal_panel_window(app)?;
-    let _command_panel = build_command_panel_window(app)?;
-    let _audio_panel = build_audio_panel_window(app)?;
-    let _speech_history_panel = build_speech_history_panel_window(app)?;
-    let _calendar_panel = build_calendar_panel_window(app)?;
     let _context_menu_overlay = build_context_menu_overlay_window(app)?;
     let _speech_indicator = build_speech_indicator_window(app)?;
 
     Ok(CreatedShellWindows { top, bottom })
 }
 
-fn build_speech_indicator_window(app: &mut App) -> AppResult<WebviewWindow> {
+fn build_speech_indicator_window<R: Runtime>(app: &mut App<R>) -> AppResult<WebviewWindow<R>> {
     let primary_monitor = app
         .primary_monitor()?
         .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
@@ -214,7 +205,7 @@ pub(crate) fn reposition_speech_indicator(app: &AppHandle, bottom_top: i32) -> A
     Ok(())
 }
 
-fn build_context_menu_overlay_window(app: &mut App) -> AppResult<WebviewWindow> {
+fn build_context_menu_overlay_window<R: Runtime>(app: &mut App<R>) -> AppResult<WebviewWindow<R>> {
     Ok(WebviewWindowBuilder::new(
         app,
         CONTEXT_MENU_OVERLAY_LABEL,
@@ -241,64 +232,234 @@ fn build_context_menu_overlay_window(app: &mut App) -> AppResult<WebviewWindow> 
     .build()?)
 }
 
-fn build_quick_launch_panel_window(app: &mut App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        QUICK_LAUNCH_PANEL_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(
-        QUICK_LAUNCH_PANEL_WIDTH_LOGICAL,
-        QUICK_LAUNCH_PANEL_HEIGHT_LOGICAL,
-    )
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(true)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Quick Launch")
-    .visible(false)
-    .build()?)
+/// One lazy window's builder settings. Every lazy window is an always-on-top, undecorated,
+/// non-activating-on-create, taskbar-less, dark-themed popup; only these fields differ.
+#[derive(Clone, Copy)]
+pub(crate) struct LazySpec {
+    pub label: &'static str,
+    title: &'static str,
+    width: f64,
+    height: f64,
+    resizable: bool,
+    shadow: bool,
+    transparent: bool,
 }
 
-fn build_task_gallery_window(app: &mut App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        TASK_GALLERY_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(TASK_GALLERY_WIDTH_LOGICAL, TASK_GALLERY_HEIGHT_LOGICAL)
-    .transparent(true)
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    // CSS owns rounded chrome; Windows native shadow adds a rectangular 1px border.
-    .shadow(false)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Task Gallery")
-    .visible(false)
-    .build()?)
+/// The twelve lazy windows, with exactly the settings they had when they were built eagerly.
+/// `lazy_windows::policy::LAZY_LABELS` is the same set (a unit test pins it).
+pub(crate) const LAZY_SPECS: [LazySpec; 12] = [
+    LazySpec {
+        label: TASK_PREVIEW_LABEL,
+        title: "JasonShell Task Preview",
+        width: TASK_PREVIEW_WIDTH_LOGICAL,
+        height: TASK_PREVIEW_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: false,
+        transparent: true,
+    },
+    LazySpec {
+        label: STACK_POPUP_LABEL,
+        title: "JasonShell Stack",
+        width: STACK_POPUP_WIDTH_LOGICAL,
+        height: STACK_POPUP_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: PROCESS_MANAGER_LABEL,
+        title: "JasonShell Process Manager",
+        width: PROCESS_MANAGER_WIDTH_LOGICAL,
+        height: PROCESS_MANAGER_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: QUICK_LAUNCH_PANEL_LABEL,
+        title: "JasonShell Quick Launch",
+        width: QUICK_LAUNCH_PANEL_WIDTH_LOGICAL,
+        height: QUICK_LAUNCH_PANEL_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    // CSS owns the gallery's rounded chrome; the Windows native shadow adds a rectangular 1px border.
+    LazySpec {
+        label: TASK_GALLERY_LABEL,
+        title: "JasonShell Task Gallery",
+        width: TASK_GALLERY_WIDTH_LOGICAL,
+        height: TASK_GALLERY_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: false,
+        transparent: true,
+    },
+    LazySpec {
+        label: SETTINGS_PANEL_LABEL,
+        title: "JasonShell Settings",
+        width: SETTINGS_PANEL_WIDTH_LOGICAL,
+        height: SETTINGS_PANEL_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: TRAY_PANEL_LABEL,
+        title: "JasonShell Tray",
+        width: TRAY_PANEL_WIDTH_LOGICAL,
+        height: TRAY_PANEL_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: TERMINAL_PANEL_LABEL,
+        title: "JasonShell Terminal",
+        width: TERMINAL_PANEL_WIDTH_LOGICAL,
+        height: TERMINAL_PANEL_HEIGHT_LOGICAL,
+        resizable: true,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: COMMAND_PANEL_LABEL,
+        title: "JasonShell Commands",
+        width: COMMAND_PANEL_WIDTH_LOGICAL,
+        height: COMMAND_PANEL_HEIGHT_LOGICAL,
+        resizable: true,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: AUDIO_PANEL_LABEL,
+        title: "JasonShell Sound",
+        width: AUDIO_PANEL_WIDTH_LOGICAL,
+        height: AUDIO_PANEL_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: SPEECH_HISTORY_PANEL_LABEL,
+        title: "JasonShell Speech History",
+        width: SPEECH_HISTORY_PANEL_WIDTH_LOGICAL,
+        height: SPEECH_HISTORY_PANEL_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: CALENDAR_PANEL_LABEL,
+        title: "JasonShell Calendar",
+        width: CALENDAR_PANEL_WIDTH_LOGICAL,
+        height: CALENDAR_PANEL_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+];
+
+/// How a panel window that may sit on a system backdrop is built (decided by the `backdrop` module,
+/// which also applies the effect after the build). `OPAQUE` is exactly the build a window always had.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PanelBackdrop {
+    /// Built transparent-capable so an effect can show through.
+    pub transparent: bool,
+    /// Tells the renderer its window was built with a backdrop (`__JASONSHELL_BACKDROP__`).
+    pub init_script: Option<String>,
 }
 
-fn build_shell_window(
-    app: &App,
+impl PanelBackdrop {
+    pub(crate) const OPAQUE: Self = Self {
+        transparent: false,
+        init_script: None,
+    };
+}
+
+/// How the eager search panel is built, managed by the shell before its windows are created. It is
+/// never rebuilt, so this startup decision is the build it keeps for the whole run. Absent (a harness)
+/// means opaque.
+pub(crate) struct SearchPanelBackdrop(pub PanelBackdrop);
+
+/// What a lazy window is built with besides its spec: the initial surface color of an opaque window and
+/// whether it may sit on a system backdrop. A bare `Option<Color>` is the opaque build.
+pub(crate) struct LazyBuild {
+    pub background: Option<tauri::window::Color>,
+    pub backdrop: PanelBackdrop,
+}
+
+impl From<Option<tauri::window::Color>> for LazyBuild {
+    fn from(background: Option<tauri::window::Color>) -> Self {
+        Self {
+            background,
+            backdrop: PanelBackdrop::OPAQUE,
+        }
+    }
+}
+
+/// Builds one lazy window, hidden. `instance` is the registry's per-creation id, handed to the
+/// renderer through an initialization script (`__JASONSHELL_SURFACE_INSTANCE__`) so its
+/// `surface_ready` handshake names the exact window it belongs to. `build.background` is the initial
+/// surface color of an opaque window (see `ui_state::initial_surface_color`). A window that gets a
+/// backdrop is built transparent-capable (the effect is applied by `backdrop::window_created` before the
+/// first show) and told so through an initialization script; every other window is built exactly as its
+/// spec says.
+pub(crate) fn build_lazy_window<R: Runtime, M: Manager<R>>(
+    app: &M,
+    label: &str,
+    instance: u64,
+    build: impl Into<LazyBuild>,
+) -> AppResult<WebviewWindow<R>> {
+    let LazyBuild {
+        background,
+        backdrop,
+    } = build.into();
+    let spec = LAZY_SPECS
+        .iter()
+        .find(|spec| spec.label == label)
+        .ok_or_else(|| format!("{label} is not a lazy window"))?;
+    let spec = &LazySpec {
+        transparent: spec.transparent || backdrop.transparent,
+        ..*spec
+    };
+    let mut builder =
+        WebviewWindowBuilder::new(app, spec.label, WebviewUrl::App("index.html".into()))
+            .always_on_top(true)
+            .devtools(false)
+            .decorations(false)
+            .focused(false)
+            .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
+            .initialization_script(format!(
+                "globalThis.__JASONSHELL_SURFACE_INSTANCE__ = {instance};"
+            ))
+            .inner_size(spec.width, spec.height)
+            .maximizable(false)
+            .minimizable(false)
+            .resizable(spec.resizable)
+            .shadow(spec.shadow)
+            .skip_taskbar(true)
+            .theme(Some(Theme::Dark))
+            .title(spec.title)
+            .transparent(spec.transparent)
+            .visible(false);
+    if let Some(script) = &backdrop.init_script {
+        builder = builder.initialization_script(script);
+    }
+    // Opaque windows only: a transparent window must stay transparent.
+    let builder = match background {
+        Some(color) if !spec.transparent => builder.background_color(color),
+        _ => builder,
+    };
+    Ok(builder.build()?)
+}
+
+fn build_shell_window<R: Runtime>(
+    app: &App<R>,
     label: &str,
     title: &str,
     logical_width: f64,
     logical_height: f64,
-) -> AppResult<WebviewWindow> {
+) -> AppResult<WebviewWindow<R>> {
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .always_on_top(true)
         .devtools(false)
@@ -321,32 +482,13 @@ fn build_shell_window(
     Ok(window)
 }
 
-fn build_preview_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        TASK_PREVIEW_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(TASK_PREVIEW_WIDTH_LOGICAL, TASK_PREVIEW_HEIGHT_LOGICAL)
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(false)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Task Preview")
-    .transparent(true)
-    .visible(false)
-    .build()?)
-}
-
-fn build_search_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
+/// The eager search panel, built as [`SearchPanelBackdrop`] says (a later change that needs a different
+/// build applies after a restart).
+fn build_search_panel_window<R: Runtime>(app: &App<R>) -> AppResult<WebviewWindow<R>> {
+    let backdrop = app
+        .try_state::<SearchPanelBackdrop>()
+        .map_or(PanelBackdrop::OPAQUE, |state| state.0.clone());
+    let mut builder = WebviewWindowBuilder::new(
         app,
         SEARCH_PANEL_LABEL,
         WebviewUrl::App("index.html".into()),
@@ -364,215 +506,12 @@ fn build_search_panel_window(app: &App) -> AppResult<WebviewWindow> {
     .skip_taskbar(true)
     .theme(Some(Theme::Dark))
     .title("JasonShell Search")
-    .visible(false)
-    .build()?)
-}
-
-fn build_stack_popup_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(
-        WebviewWindowBuilder::new(app, STACK_POPUP_LABEL, WebviewUrl::App("index.html".into()))
-            .always_on_top(true)
-            .devtools(false)
-            .decorations(false)
-            .focused(false)
-            .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-            .inner_size(STACK_POPUP_WIDTH_LOGICAL, STACK_POPUP_HEIGHT_LOGICAL)
-            .maximizable(false)
-            .minimizable(false)
-            .resizable(false)
-            .shadow(true)
-            .skip_taskbar(true)
-            .theme(Some(Theme::Dark))
-            .title("JasonShell Stack")
-            .visible(false)
-            .build()?,
-    )
-}
-
-fn build_terminal_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        TERMINAL_PANEL_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(TERMINAL_PANEL_WIDTH_LOGICAL, TERMINAL_PANEL_HEIGHT_LOGICAL)
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(true)
-    .shadow(true)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Terminal")
-    .visible(false)
-    .build()?)
-}
-
-fn build_process_manager_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        PROCESS_MANAGER_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(
-        PROCESS_MANAGER_WIDTH_LOGICAL,
-        PROCESS_MANAGER_HEIGHT_LOGICAL,
-    )
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(true)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Process Manager")
-    .visible(false)
-    .build()?)
-}
-
-fn build_settings_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        SETTINGS_PANEL_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(SETTINGS_PANEL_WIDTH_LOGICAL, SETTINGS_PANEL_HEIGHT_LOGICAL)
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(true)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Settings")
-    .visible(false)
-    .build()?)
-}
-
-fn build_audio_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(
-        WebviewWindowBuilder::new(app, AUDIO_PANEL_LABEL, WebviewUrl::App("index.html".into()))
-            .always_on_top(true)
-            .devtools(false)
-            .decorations(false)
-            .focused(false)
-            .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-            .inner_size(AUDIO_PANEL_WIDTH_LOGICAL, AUDIO_PANEL_HEIGHT_LOGICAL)
-            .maximizable(false)
-            .minimizable(false)
-            .resizable(false)
-            .shadow(true)
-            .skip_taskbar(true)
-            .theme(Some(Theme::Dark))
-            .title("JasonShell Sound")
-            .visible(false)
-            .build()?,
-    )
-}
-
-fn build_calendar_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        CALENDAR_PANEL_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(CALENDAR_PANEL_WIDTH_LOGICAL, CALENDAR_PANEL_HEIGHT_LOGICAL)
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(true)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Calendar")
-    .visible(false)
-    .build()?)
-}
-
-fn build_speech_history_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        SPEECH_HISTORY_PANEL_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(
-        SPEECH_HISTORY_PANEL_WIDTH_LOGICAL,
-        SPEECH_HISTORY_PANEL_HEIGHT_LOGICAL,
-    )
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(true)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Speech History")
-    .visible(false)
-    .build()?)
-}
-
-fn build_tray_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(
-        WebviewWindowBuilder::new(app, TRAY_PANEL_LABEL, WebviewUrl::App("index.html".into()))
-            .always_on_top(true)
-            .devtools(false)
-            .decorations(false)
-            .focused(false)
-            .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-            .inner_size(TRAY_PANEL_WIDTH_LOGICAL, TRAY_PANEL_HEIGHT_LOGICAL)
-            .maximizable(false)
-            .minimizable(false)
-            .resizable(false)
-            .shadow(true)
-            .skip_taskbar(true)
-            .theme(Some(Theme::Dark))
-            .title("JasonShell Tray")
-            .visible(false)
-            .build()?,
-    )
-}
-
-fn build_command_panel_window(app: &App) -> AppResult<WebviewWindow> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        COMMAND_PANEL_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(COMMAND_PANEL_WIDTH_LOGICAL, COMMAND_PANEL_HEIGHT_LOGICAL)
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(true)
-    .shadow(true)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Commands")
-    .visible(false)
-    .build()?)
+    .transparent(backdrop.transparent)
+    .visible(false);
+    if let Some(script) = backdrop.init_script {
+        builder = builder.initialization_script(script);
+    }
+    Ok(builder.build()?)
 }
 
 #[cfg(windows)]
@@ -617,13 +556,13 @@ pub fn to_physical_height(logical_height: f64, scale_factor: f64) -> i32 {
 }
 
 #[cfg(windows)]
-fn apply_no_alt_tab_shell_style(window: &WebviewWindow) -> AppResult<()> {
+fn apply_no_alt_tab_shell_style<R: Runtime>(window: &WebviewWindow<R>) -> AppResult<()> {
     let hwnd = hwnd_from_tauri_window(window)?;
     apply_no_alt_tab_shell_style_to_hwnd(hwnd, window.label())
 }
 
 #[cfg(windows)]
-fn apply_nonactivating_indicator_style(window: &WebviewWindow) -> AppResult<()> {
+fn apply_nonactivating_indicator_style<R: Runtime>(window: &WebviewWindow<R>) -> AppResult<()> {
     let hwnd = hwnd_from_tauri_window(window)?;
     // SAFETY: HWND is owned by the supplied window.
     let current_style = unsafe {
@@ -657,7 +596,7 @@ fn apply_nonactivating_indicator_style(window: &WebviewWindow) -> AppResult<()> 
 }
 
 #[cfg(not(windows))]
-fn apply_nonactivating_indicator_style(_window: &WebviewWindow) -> AppResult<()> {
+fn apply_nonactivating_indicator_style<R: Runtime>(_window: &WebviewWindow<R>) -> AppResult<()> {
     Ok(())
 }
 
@@ -698,12 +637,12 @@ pub(crate) fn apply_no_alt_tab_shell_style_to_hwnd(hwnd: HWND, context: &str) ->
 }
 
 #[cfg(not(windows))]
-fn apply_no_alt_tab_shell_style(_window: &WebviewWindow) -> AppResult<()> {
+fn apply_no_alt_tab_shell_style<R: Runtime>(_window: &WebviewWindow<R>) -> AppResult<()> {
     Ok(())
 }
 
 #[cfg(windows)]
-fn hwnd_from_tauri_window(window: &WebviewWindow) -> AppResult<HWND> {
+pub(crate) fn hwnd_from_tauri_window<R: Runtime>(window: &WebviewWindow<R>) -> AppResult<HWND> {
     let handle = window.window_handle()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(handle) => Ok(HWND(handle.hwnd.get() as *mut _)),

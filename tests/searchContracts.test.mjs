@@ -26,7 +26,9 @@ test('search result kind union expands without breaking current result callers',
     'setting',
     'calculator',
     'web',
-    'bookmark'
+    'bookmark',
+    'clipboard',
+    'windowAction'
   ]);
 
   const legacy = {
@@ -53,7 +55,10 @@ test('provider health contract reports safe Everything setup states', () => {
     'commands',
     'calculator',
     'web',
-    'bookmarks'
+    'bookmarks',
+    'clipboard',
+    'windowActions',
+    'plugins'
   ]);
   assert.deepEqual(SEARCH_PROVIDER_HEALTH_STATES, [
     'ready',
@@ -146,7 +151,9 @@ test('activation contract covers Flow-like result actions', () => {
     'runControlPanel',
     'copyCalculatorResult',
     'openWebUrl',
-    'openBookmark'
+    'openBookmark',
+    'clipboardEntry',
+    'windowSnap'
   ]);
   assert.equal(
     isSearchActivationRequest({

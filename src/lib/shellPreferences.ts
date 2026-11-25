@@ -7,6 +7,9 @@ export type BuiltInShellFontId = 'shell-default' | 'open-sans' | 'google-sans' |
 export type ShellFontId = BuiltInShellFontId | string;
 export type StackEditorFontId = 'google-sans-code' | 'cascadia-code' | 'cascadia-mono' | 'consolas' | 'monospace';
 
+/** System backdrop behind panels: `on` also tries the experimental Windows 10 blur. */
+export type ShellBackdropPreference = 'auto' | 'on' | 'off';
+
 export interface ShellFontOption {
   id: ShellFontId;
   label: string;
@@ -30,6 +33,7 @@ export interface ShellPreferences {
   compactDensity: boolean;
   strongFocusRing: boolean;
   reducedTransparency: boolean;
+  backdrop: ShellBackdropPreference;
   showSearchShortcutHint: boolean;
 }
 
@@ -114,6 +118,7 @@ export const defaultShellPreferences: ShellPreferences = {
   compactDensity: false,
   strongFocusRing: false,
   reducedTransparency: false,
+  backdrop: 'auto',
   showSearchShortcutHint: true
 };
 
@@ -286,6 +291,7 @@ export function normalizeShellPreferences(value: unknown): ShellPreferences {
     compactDensity: Boolean(input.compactDensity),
     strongFocusRing: Boolean(input.strongFocusRing),
     reducedTransparency: Boolean(input.reducedTransparency),
+    backdrop: input.backdrop === 'on' || input.backdrop === 'off' ? input.backdrop : defaultShellPreferences.backdrop,
     showSearchShortcutHint: input.showSearchShortcutHint === undefined
       ? defaultShellPreferences.showSearchShortcutHint
       : Boolean(input.showSearchShortcutHint)
@@ -326,6 +332,8 @@ export function applyShellPreferences(
     documentElement.dataset.shellDensity = preferences.compactDensity ? 'compact' : undefined;
     documentElement.dataset.shellFocus = preferences.strongFocusRing ? 'strong' : undefined;
     documentElement.dataset.shellTransparency = preferences.reducedTransparency ? 'reduced' : undefined;
+    if (preferences.backdrop === 'auto') delete documentElement.dataset.shellBackdrop;
+    else documentElement.dataset.shellBackdrop = preferences.backdrop;
   }
 
   injectCustomFontStylesheets(preferences.customFonts);

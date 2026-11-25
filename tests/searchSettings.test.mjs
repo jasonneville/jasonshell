@@ -21,6 +21,8 @@ test('search settings defaults match JSON-owned Everything safe defaults', () =>
     search: {
       resultLimit: 50,
       webEngine: 'google',
+      clipboardHistory: false,
+      enabledPlugins: [],
       everything: {
         enabled: true,
         installMode: 'ask',

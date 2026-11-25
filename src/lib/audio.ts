@@ -3,12 +3,6 @@ import { latestInvoke, serialInvoke } from './ipcLane.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import { IPC_EVENTS } from '../ipc/events.js';
 
-export type AudioRefreshReason =
-  | 'device-added'
-  | 'device-removed'
-  | 'default-changed'
-  | 'session-changed';
-
 export type AudioDevice = {
   id: string;
   name: string;
@@ -54,7 +48,6 @@ export const AUDIO_PANEL_CLOSED_EVENT = IPC_EVENTS.audioPanelClosed;
 export const AUDIO_COMMANDS = {
   showPanel: IPC_COMMANDS.showAudioPanel,
   hidePanel: IPC_COMMANDS.hideAudioPanel,
-  getState: IPC_COMMANDS.getAudioState,
   setMasterVolume: IPC_COMMANDS.setMasterVolume,
   setAppVolume: IPC_COMMANDS.setAppVolume,
   setDefaultInputDevice: IPC_COMMANDS.setDefaultAudioInputDevice,
@@ -66,10 +59,6 @@ export function normalizeVolumePercent(value: number): number {
     return 0;
   }
   return Math.max(0, Math.min(100, Math.round(value)));
-}
-
-export function getAudioState(): Promise<AudioState> {
-  return invoke<AudioState>(AUDIO_COMMANDS.getState);
 }
 
 export function showAudioPanel(request: ShowAudioPanelRequest): Promise<void> {

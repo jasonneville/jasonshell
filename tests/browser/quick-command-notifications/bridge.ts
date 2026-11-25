@@ -21,6 +21,8 @@ export function createFixture() {
         transcript: [{ kind: 'stdout', body: `${runId} output sentinel`, requestId: null, prompt: null,
           secret: false, redacted: false, sequence: 1, atEpochMs: time + 100, pending: false }],
       });
+      // `changed` comes from createNative(); object-literal methods only see their own literal as `this`.
+      (this as unknown as { changed(topic: string): void }).changed('quick-command-history');
       if (announce) this.announce(runId, status);
     },
     announce(runId: string, status: Banner['status'] = 'success') {
@@ -41,7 +43,6 @@ export async function invoke(command: string, args: Record<string, any> = {}) {
   const request = args.request ?? args;
   switch (command) {
     case 'load_shell_settings': return structuredClone(n.settings);
-    case 'list_quick_command_history': return structuredClone(n.history.filter(run => !request.id || run.commandId === request.id));
     case 'get_quick_command_notification':
       if (caller !== overlay) throw new Error('Unexpected banner reader');
       if (request.channel) n.channel = request.channel;

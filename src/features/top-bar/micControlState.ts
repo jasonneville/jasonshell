@@ -1,4 +1,4 @@
-import type { SpeechSessionNonce, SpeechStatusEvent, SpeechStatusKind } from '../../ipc/events.js';
+import type { SpeechSessionNonce, SpeechStatusEvent, SpeechStatusKind, VoiceFeedback } from '../../ipc/events.js';
 
 export type MicControlState =
   | 'idle'
@@ -158,7 +158,23 @@ export async function settleSpeechCommand<T>(
   }
 }
 
+/** Outcome only: the feedback shape never carries what was heard. */
+function voiceCommandAnnouncement(command: VoiceFeedback | undefined): string {
+  switch (command?.kind) {
+    case 'ran': return command.label ? `Voice command ran: ${command.label}` : 'Voice command ran';
+    case 'denied': return 'Voice command not allowed. Voice changes are off in Settings.';
+    case 'ambiguous': return 'Voice command not understood: it matches more than one command';
+    case 'noMatch': return 'Voice command not understood';
+    case 'busy': return 'Voice command did not run: busy';
+    case 'timeout': return 'Voice command timed out';
+    case 'error': return 'Voice command failed';
+    default: return 'Voice command ended';
+  }
+}
+
 export function reduceSpeechEvent(model: MicControlModel, event: SpeechStatusEvent): MicControlModel {
+  // A refused shortcut repeats the current status only so the indicator can say "busy".
+  if (event.command?.kind === 'busy' && event.status !== 'commandDone') return model;
   if (event.status === 'idle') {
     return (model.state === 'copied' || model.state === 'error') && event.nonce === model.nonce
       ? INITIAL_MIC_CONTROL_MODEL
@@ -180,6 +196,9 @@ export function reduceSpeechEvent(model: MicControlModel, event: SpeechStatusEve
   }
   if (event.status === 'copied') {
     return { ...model, state: 'copied', announcement: 'Speech pasted into original target', errorCode: null };
+  }
+  if (event.status === 'commandDone') {
+    return { ...INITIAL_MIC_CONTROL_MODEL, announcement: voiceCommandAnnouncement(event.command) };
   }
   return speechFailureModel(model.nonce, normalizeSpeechErrorCode(event.error));
 }

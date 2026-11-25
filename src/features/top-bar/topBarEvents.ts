@@ -1,6 +1,8 @@
 // Every event the top bar listens to, in one place. Listeners are window-scoped (listenHere) and
 // registered through subscribeAll so a late registration after unmount is released immediately.
 import { EVENTS } from '../../ipc/events.js';
+import type { SearchActionRequest, SearchPrefillRequest, StackOpenPathRequest, ThemeSelectRequest } from '../../ipc/bindings.js';
+import { requestShellThemeSelection } from '../../lib/themes';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { IPC_EVENTS } from '../../ipc/events.js';
 import { listenHere, type ListenerRegistration } from '../../ipc/subscriptions';
@@ -21,8 +23,6 @@ import {
   SEARCH_PANEL_SELECT_EVENT,
   type SearchPanelQueryPayload
 } from '../../lib/searchPanel';
-import { STACK_PINS_UPDATED_EVENT, type StackPin } from '../../lib/stackPopup';
-import type { TaskbarWindow } from '../../lib/taskbarWindows';
 import type { SearchExpandableGroupId, SearchVisibleRowIdentity } from '../search/searchUxState';
 import type { AnchoredPanelKind, PanelsController } from './topBarPanels.svelte';
 import type { PinsController } from './topBarPins.svelte';
@@ -36,9 +36,9 @@ const STACK_BROWSER_HOTKEY_TOGGLE_STACK_BROWSER_EVENT = EVENTS.stackBrowserToggl
 const SPEECH_HOTKEY_TOGGLE_EVENT = EVENTS.speechToggle;
 const STACK_POPUP_CLOSED_EVENT = EVENTS.stackPopupClosed;
 const TOP_BAR_TERMINAL_ACTIVITY_EVENT = EVENTS.terminalPanelActivity;
-const TASKBAR_WINDOWS_SNAPSHOT_EVENT = EVENTS.taskbarWindowsSnapshot;
 
-export type SpeechHotkeyActivation = { kind: 'start'; reservationId: number } | { kind: 'stop'; nonce: number };
+export type { SpeechHotkeyActivation } from '../../ipc/events.js';
+import type { SpeechHotkeyActivation } from '../../ipc/events.js';
 
 export type TopBarEventTargets = {
   search: SearchController;
@@ -67,6 +67,20 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
         void panels.queueTransition(() => panels.openCommand(command(), payload.id));
       }
     }),
+    // Automation (CLI, voice) navigation. None of these activates a search result or writes anything itself:
+    // theme selection still goes through the renderer's compare-and-swap and its unsaved-draft guard.
+    () => listenHere<ThemeSelectRequest>(IPC_EVENTS.themeSelectRequested, ({ payload }) => {
+      if (target.isDisposed() || typeof payload?.id !== 'string' || !payload.id) return;
+      void requestShellThemeSelection(payload.id).catch((error) => console.error('Failed to select theme', error));
+    }),
+    () => listenHere<SearchPrefillRequest>(IPC_EVENTS.searchPrefillRequested, ({ payload }) => {
+      if (target.isDisposed() || typeof payload?.query !== 'string') return;
+      void search.prefillFromRequest(payload.query);
+    }),
+    () => listenHere<StackOpenPathRequest>(IPC_EVENTS.stackBrowserOpenPath, ({ payload }) => {
+      if (target.isDisposed() || typeof payload?.path !== 'string' || !payload.path) return;
+      void panels.openStackPath(payload.path, document.querySelector('.stack-browser-button'));
+    }),
     // Snip handshake with the capture overlay.
     () => listenHere<unknown>(IPC_EVENTS.snipPrepareBar, (event) => { void snip.prepareBar(event.payload); }),
     () => listenHere<unknown>(IPC_EVENTS.snipReleaseBar, (event) => snip.releaseBar(event.payload)),
@@ -87,10 +101,10 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
         console.error('Failed to pin stack folder', error);
       });
     }),
+    () => listenHere<SearchActionRequest>(EVENTS.searchPanelAction, (event) => { void search.runPanelAction(event.payload); }),
     () => listenHere(SEARCH_PANEL_CLOSED_EVENT, () => search.handleNativeClosed()),
     () => listenHere<SearchProgressPayload>(SEARCH_ENGINE_PROGRESS_EVENT, (event) => search.runner.applyProgress(event.payload)),
     () => listenHere<SearchIndexRefreshedPayload>(SEARCH_INDEX_REFRESHED_EVENT, (event) => search.handleIndexRefreshed(event.payload)),
-    () => listenHere<{ sequence: number; windows: TaskbarWindow[] }>(TASKBAR_WINDOWS_SNAPSHOT_EVENT, (event) => search.applyWindowsSnapshot(event.payload)),
     // Panels and popups closing themselves.
     () => listenHere(STACK_POPUP_CLOSED_EVENT, () => { panels.stackBrowserOpen = false; }),
     ...ANCHORED_PANELS.map((kind): ListenerRegistration => () => listenHere(panels.closedEvent(kind), () => panels.markClosed(kind))),
@@ -100,9 +114,6 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
       void pins.handleContextMenuSelection(event.payload).catch((error) => {
         console.error('Failed to apply top bar context menu action', error);
       });
-    }),
-    () => listenHere<StackPin[]>(STACK_PINS_UPDATED_EVENT, (event) => {
-      void pins.apply(event.payload).catch((error) => console.error('Failed to apply stack pins update', error));
     }),
     () => getCurrentWindow().onDragDropEvent((event) => {
       if (event.payload.type === 'drop') void pins.pinAndOpenDroppedFolders(event.payload.paths, target.refs.pinRail);

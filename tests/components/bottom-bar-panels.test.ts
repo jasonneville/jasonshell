@@ -14,9 +14,8 @@ beforeEach(() => { env = installBottomBarEnv({ windows: EDITOR, launchers: [laun
 async function mount(options: Parameters<typeof installBottomBarEnv>[0] = undefined) {
   if (options) env = installBottomBarEnv(options);
   render(BottomBar);
-  await waitFor(() => expect(env.events.listenerCount('taskbar:windows-snapshot')).toBe(1));
-  await waitFor(() => expect(env.commands()).toContain('list_open_task_windows'));
-  await waitFor(() => expect(env.commands()).toContain('list_pinned_taskbar_apps'));
+  await waitFor(() => expect(env.feed.subscribers('taskbar-windows').map((sub) => sub.label)).toEqual(['bottom-bar']));
+  await waitFor(() => expect(env.feed.subscribers('taskbar-launchers').map((sub) => sub.label)).toEqual(['bottom-bar']));
   await waitFor(() => expect(env.commands()).toContain('resize_shell_bar'));
   await new Promise((resolve) => setTimeout(resolve, 20));
   env.ipc.reset();
@@ -275,23 +274,22 @@ describe('Quick Launch', () => {
     expect(shows()[1].nonce).not.toBe(shows()[0].nonce);
   });
 
-  it('the launcher refresh event reloads the pinned shortcuts shown by the next open', async () => {
+  it('a launcher change published on the feed is what the next open shows', async () => {
     await mount();
     env.launchers = [launcher('Mid')];
-    await env.events.emit('taskbar:refresh-launchers');
-    await waitFor(() => expect(count('list_pinned_taskbar_apps')).toBe(1));
     await settle();
     await fireEvent.click(button());
     await waitFor(() => expect(shows()).toHaveLength(1));
     expect(shows()[0].rows.map((row) => row.name)).toEqual(['Mid']);
+    expect(env.commands()).not.toContain('list_pinned_taskbar_apps');
   });
 
   it('a failing shortcut load yields an empty list rather than breaking the bar', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     env = installBottomBarEnv({ windows: EDITOR });
-    env.ipc.on('list_pinned_taskbar_apps', () => { throw new Error('explorer db locked'); });
+    env.feed.fail('taskbar-launchers', 'failed');
     render(BottomBar);
-    await waitFor(() => expect(env.commands()).toContain('list_pinned_taskbar_apps'));
+    await waitFor(() => expect(env.feed.subscribers('taskbar-launchers').map((sub) => sub.label)).toEqual(['bottom-bar']));
     await settle();
     await fireEvent.click(button());
     await waitFor(() => expect(shows()).toHaveLength(1));
@@ -304,7 +302,7 @@ describe('Quick Launch', () => {
     // Rust holds the saved order; the renderer reconciles it with the live launchers and writes it back.
     env.uiState.seed('launcherOrder', ['C:\\Taskbar\\B.lnk', 'C:\\Taskbar\\A.lnk']);
     render(BottomBar);
-    await waitFor(() => expect(env.commands()).toContain('list_pinned_taskbar_apps'));
+    await waitFor(() => expect(env.feed.subscribers('taskbar-launchers').map((sub) => sub.label)).toEqual(['bottom-bar']));
     await waitFor(() => expect(env.uiState.value('launcherOrder')).toEqual(['C:\\Taskbar\\B.lnk', 'C:\\Taskbar\\A.lnk', 'C:\\Taskbar\\C.lnk']));
   });
 });

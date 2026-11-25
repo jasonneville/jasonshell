@@ -28,16 +28,16 @@ fn marker(window: &WebviewWindow, state: &Markers, command: &str) -> String {
 // Deliberately share registered production NAMES, NOT production implementation.
 // No activation/file/menu/capture method is reachable from these terminals.
 #[tauri::command]
-fn list_open_task_windows(window: WebviewWindow, state: tauri::State<Markers>) -> String {
-    marker(&window, &state, "list_open_task_windows")
+fn request_taskbar_windows_refresh(window: WebviewWindow, state: tauri::State<Markers>) -> String {
+    marker(&window, &state, "request_taskbar_windows_refresh")
 }
 #[tauri::command]
 fn activate_task_window(window: WebviewWindow, state: tauri::State<Markers>) -> String {
     marker(&window, &state, "activate_task_window")
 }
 #[tauri::command]
-fn list_pinned_taskbar_apps(window: WebviewWindow, state: tauri::State<Markers>) -> String {
-    marker(&window, &state, "list_pinned_taskbar_apps")
+fn unpin_stack_folder(window: WebviewWindow, state: tauri::State<Markers>) -> String {
+    marker(&window, &state, "unpin_stack_folder")
 }
 #[tauri::command]
 fn show_top_bar_pin_context_menu(window: WebviewWindow, state: tauri::State<Markers>) -> String {
@@ -288,17 +288,17 @@ fn native_crosssurface_ipc_reaches_only_authorized_harmless_terminals() {
     let app=tauri::Builder::default().any_thread().manage(Markers::default())
         .register_uri_scheme_protocol("acl-fixture",|_,_|tauri::http::Response::builder()
             .header("Content-Type","text/html").body(b"<!doctype html><html><head><title>harmless ACL fixture</title></head><body></body></html>".to_vec()).unwrap())
-        .invoke_handler(tauri::generate_handler![list_open_task_windows,activate_task_window,list_pinned_taskbar_apps,show_top_bar_pin_context_menu,start_snip,copy_snip,import_speech_model_folder])
+        .invoke_handler(tauri::generate_handler![request_taskbar_windows_refresh,activate_task_window,unpin_stack_folder,show_top_bar_pin_context_menu,start_snip,copy_snip,import_speech_model_folder])
         .setup(move|app| {
             let cases=if folder {vec![
                 ("settings-panel",false,vec![("import_speech_model_folder",true),("start_snip",false)]),
                 ("acl-unknown",false,vec![("import_speech_model_folder",false)]),
                 ("snip-preview-7",false,vec![("import_speech_model_folder",false)]),
             ]} else {vec![
-                ("top-bar",false,vec![("list_pinned_taskbar_apps",true),("show_top_bar_pin_context_menu",true)]),
-                ("bottom-bar",false,vec![("list_open_task_windows",true),("activate_task_window",true),("start_snip",false)]),
-                ("acl-unknown",false,vec![("list_open_task_windows",false),("start_snip",false)]),
-                ("quick-launch-panel",true,vec![("list_open_task_windows",false),("start_snip",false)]),
+                ("top-bar",false,vec![("unpin_stack_folder",true),("show_top_bar_pin_context_menu",true)]),
+                ("bottom-bar",false,vec![("request_taskbar_windows_refresh",true),("activate_task_window",true),("start_snip",false)]),
+                ("acl-unknown",false,vec![("request_taskbar_windows_refresh",false),("start_snip",false)]),
+                ("quick-launch-panel",true,vec![("request_taskbar_windows_refresh",false),("start_snip",false)]),
                 ("snip-preview-7",true,vec![("copy_snip",false),("start_snip",false)]),
             ]};
             for (label,is_remote,cases) in cases {
@@ -354,10 +354,10 @@ fn native_crosssurface_ipc_reaches_only_authorized_harmless_terminals() {
                     (label.as_str(), command),
                     (
                         "top-bar",
-                        "list_pinned_taskbar_apps" | "show_top_bar_pin_context_menu"
+                        "unpin_stack_folder" | "show_top_bar_pin_context_menu"
                     ) | (
                         "bottom-bar",
-                        "list_open_task_windows" | "activate_task_window"
+                        "request_taskbar_windows_refresh" | "activate_task_window"
                     )
                 )
             };

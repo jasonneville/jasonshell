@@ -7,9 +7,9 @@
 //!
 //! * every section has its own revision; a save names the revision it was made
 //!   against and loses with [`IpcErrorCode::Stale`] if another window won;
-//! * one document revision orders `ui-state:changed` events, which are sent to
-//!   every shell surface after the commit, so listeners drop anything older than
-//!   what they already hold;
+//! * one document revision orders the snapshots of the `ui-state` state feed, which
+//!   every subscribed shell surface receives after the commit (and once on subscribe),
+//!   so listeners drop anything older than what they already hold;
 //! * writes are atomic (temp file + rename), a corrupt file is moved aside to a
 //!   `.corrupt-<secs>.bak` and replaced by an empty store, and a file written by a
 //!   newer schema is never touched: the store reads as empty and refuses writes;
@@ -44,6 +44,14 @@ const MAX_LAUNCHER_KEY_CHARS: usize = 1024;
 const MAX_CONTROL_ORDER_ENTRIES: usize = 64;
 const MAX_CONTROL_KEY_CHARS: usize = 64;
 const MAX_THEME_ID_CHARS: usize = 160;
+const MAX_SEARCH_USAGE_ENTRIES: usize = 1000;
+const MAX_SEARCH_USAGE_KEY_CHARS: usize = 256;
+const MAX_SEARCH_USAGE_COUNT: u64 = 1_000_000;
+const MAX_SEARCH_USAGE_BYTES: usize = 256 * 1024;
+const SEARCH_PANEL_MIN_WIDTH: u64 = 420;
+const SEARCH_PANEL_MAX_WIDTH: u64 = 1_200;
+const SEARCH_PANEL_MIN_HEIGHT: u64 = 320;
+const SEARCH_PANEL_MAX_HEIGHT: u64 = 900;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +60,8 @@ pub enum UiStateSectionName {
     Themes,
     LauncherOrder,
     ControlOrder,
+    SearchUsage,
+    SearchPanel,
 }
 
 impl UiStateSectionName {
@@ -61,6 +71,8 @@ impl UiStateSectionName {
             Self::Themes => "themes",
             Self::LauncherOrder => "launcher order",
             Self::ControlOrder => "control order",
+            Self::SearchUsage => "search usage",
+            Self::SearchPanel => "search panel",
         }
     }
 }
@@ -88,6 +100,10 @@ struct Document {
     launcher_order: UiStateSection,
     #[serde(default)]
     control_order: UiStateSection,
+    #[serde(default)]
+    search_usage: UiStateSection,
+    #[serde(default)]
+    search_panel: UiStateSection,
 }
 
 impl Document {
@@ -97,6 +113,8 @@ impl Document {
             UiStateSectionName::Themes => &self.themes,
             UiStateSectionName::LauncherOrder => &self.launcher_order,
             UiStateSectionName::ControlOrder => &self.control_order,
+            UiStateSectionName::SearchUsage => &self.search_usage,
+            UiStateSectionName::SearchPanel => &self.search_panel,
         }
     }
 
@@ -106,6 +124,8 @@ impl Document {
             UiStateSectionName::Themes => &mut self.themes,
             UiStateSectionName::LauncherOrder => &mut self.launcher_order,
             UiStateSectionName::ControlOrder => &mut self.control_order,
+            UiStateSectionName::SearchUsage => &mut self.search_usage,
+            UiStateSectionName::SearchPanel => &mut self.search_panel,
         }
     }
 }
@@ -114,7 +134,7 @@ impl Document {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UiStateSnapshot {
-    /// Orders `ui-state:changed` events; bumps on every committed change.
+    /// Orders snapshots of the `ui-state` feed and save results; bumps on every committed change.
     pub revision: u32,
     /// A newer schema owns the file: reads are empty, writes are refused.
     pub read_only: bool,
@@ -125,6 +145,8 @@ pub struct UiStateSnapshot {
     pub themes: UiStateSection,
     pub launcher_order: UiStateSection,
     pub control_order: UiStateSection,
+    pub search_usage: UiStateSection,
+    pub search_panel: UiStateSection,
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -160,6 +182,12 @@ pub struct MigrateUiStateRequest {
     #[serde(default)]
     #[specta(type = Option<specta_typescript::Unknown>)]
     pub control_order: Option<Value>,
+    #[serde(default)]
+    #[specta(type = Option<specta_typescript::Unknown>)]
+    pub search_usage: Option<Value>,
+    #[serde(default)]
+    #[specta(type = Option<specta_typescript::Unknown>)]
+    pub search_panel: Option<Value>,
 }
 
 struct Inner {
@@ -204,6 +232,23 @@ impl UiStateStore {
         Ok(snapshot_of(&*self.lock()?))
     }
 
+    /// The revision alone: no value is cloned, so it is cheap on every search.
+    pub fn section_revision(&self, name: UiStateSectionName) -> Result<u32, IpcError> {
+        Ok(self.lock()?.document.section(name).revision)
+    }
+
+    /// One section only: cheaper than the whole snapshot.
+    pub fn section(&self, name: UiStateSectionName) -> Result<UiStateSection, IpcError> {
+        Ok(self.lock()?.document.section(name).clone())
+    }
+
+    /// The snapshot only if the file was already loaded (by any earlier load or save): never reads
+    /// the disk, so it is safe on the UI thread.
+    pub fn cached_snapshot(&self) -> Option<UiStateSnapshot> {
+        let inner = self.inner.lock().ok()?;
+        inner.loaded.then(|| snapshot_of(&inner))
+    }
+
     /// Compare-and-swap one section. A stale `expected_revision` changes nothing.
     pub fn save(&self, request: SaveUiStateRequest) -> Result<UiStateSnapshot, IpcError> {
         let mut inner = self.lock()?;
@@ -215,6 +260,11 @@ impl UiStateStore {
                 "Saved {} changed in another window; reload and retry",
                 request.section.label()
             )));
+        }
+        // Saving what is already stored changes nothing: no revision bump, no write, no notification. A writer
+        // that reacts to the change frame of its own value therefore ends after one round.
+        if inner.document.section(request.section).value.as_ref() == Some(&request.value) {
+            return Ok(snapshot_of(&inner));
         }
         let mut next = inner.document.clone();
         commit_section(&mut next, request.section, request.value)?;
@@ -241,6 +291,8 @@ impl UiStateStore {
             (UiStateSectionName::Themes, request.themes),
             (UiStateSectionName::LauncherOrder, request.launcher_order),
             (UiStateSectionName::ControlOrder, request.control_order),
+            (UiStateSectionName::SearchUsage, request.search_usage),
+            (UiStateSectionName::SearchPanel, request.search_panel),
         ] {
             let Some(value) = value else { continue };
             if next.section(name).revision != 0 {
@@ -298,6 +350,8 @@ fn snapshot_of(inner: &Inner) -> UiStateSnapshot {
         themes: document.themes.clone(),
         launcher_order: document.launcher_order.clone(),
         control_order: document.control_order.clone(),
+        search_usage: document.search_usage.clone(),
+        search_panel: document.search_panel.clone(),
     }
 }
 
@@ -381,8 +435,119 @@ fn validate_themes(value: &Value) -> Result<(), IpcError> {
     Ok(())
 }
 
+fn validate_search_usage(value: &Value) -> Result<(), IpcError> {
+    let Some(object) = value.as_object() else {
+        return Err(IpcError::invalid("Search usage must be an object"));
+    };
+    if object.len() != 2 || object.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(IpcError::invalid("Unsupported search usage schema"));
+    }
+    let Some(counts) = object.get("counts").and_then(Value::as_object) else {
+        return Err(IpcError::invalid("Search usage needs a counts object"));
+    };
+    if counts.len() > MAX_SEARCH_USAGE_ENTRIES {
+        return Err(IpcError::invalid(format!(
+            "Search usage holds at most {MAX_SEARCH_USAGE_ENTRIES} entries"
+        )));
+    }
+    for (key, count) in counts {
+        let key_chars = key.chars().count();
+        if key_chars == 0 || key_chars > MAX_SEARCH_USAGE_KEY_CHARS {
+            return Err(IpcError::invalid(
+                "Search usage keys must be 1 to 256 characters",
+            ));
+        }
+        match count.as_u64() {
+            Some(count) if (1..=MAX_SEARCH_USAGE_COUNT).contains(&count) => {}
+            _ => {
+                return Err(IpcError::invalid(
+                    "Search usage counts must be whole numbers from 1 to 1000000",
+                ))
+            }
+        }
+    }
+    if serialized_len(value) > MAX_SEARCH_USAGE_BYTES {
+        return Err(IpcError::invalid("Search usage exceeds 256KiB"));
+    }
+    Ok(())
+}
+
+fn validate_search_panel(value: &Value) -> Result<(), IpcError> {
+    let Some(object) = value.as_object() else {
+        return Err(IpcError::invalid("Search panel size must be an object"));
+    };
+    if object.len() != 3 || object.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(IpcError::invalid("Unsupported search panel schema"));
+    }
+    let within = |key: &str, min: u64, max: u64| {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .is_some_and(|size| (min..=max).contains(&size))
+    };
+    if !within("width", SEARCH_PANEL_MIN_WIDTH, SEARCH_PANEL_MAX_WIDTH)
+        || !within("height", SEARCH_PANEL_MIN_HEIGHT, SEARCH_PANEL_MAX_HEIGHT)
+    {
+        return Err(IpcError::invalid(
+            "Search panel size is outside the supported range",
+        ));
+    }
+    Ok(())
+}
+
+/// Commits the centered search panel size from Rust, so the panel window needs no save grant.
+/// A lost compare-and-swap race is retried against the freshly read revision.
+pub(crate) fn commit_search_panel_size(
+    app_handle: &tauri::AppHandle,
+    width: u32,
+    height: u32,
+) -> Result<(), IpcError> {
+    let value = serde_json::json!({ "version": 1, "width": width, "height": height });
+    update_section_with_retry(app_handle, UiStateSectionName::SearchPanel, |current| {
+        (current.value.as_ref() != Some(&value)).then(|| value.clone())
+    })
+}
+
+/// Read-modify-write of one section with compare-and-swap. `next` sees the freshly read section and
+/// returns the replacement, or `None` when nothing needs writing. A lost race is retried against
+/// the newer revision.
+pub(crate) fn update_section_with_retry(
+    app_handle: &tauri::AppHandle,
+    name: UiStateSectionName,
+    mut next: impl FnMut(&UiStateSection) -> Option<Value>,
+) -> Result<(), IpcError> {
+    let store = store_for_app(app_handle)?;
+    for _ in 0..3 {
+        let current = store.section(name)?;
+        let Some(value) = next(&current) else {
+            return Ok(());
+        };
+        let request = SaveUiStateRequest {
+            section: name,
+            expected_revision: current.revision,
+            value,
+        };
+        match store.save(request) {
+            Ok(_) => {
+                if store.section_revision(name)? != current.revision {
+                    notify_changed(app_handle);
+                }
+                return Ok(());
+            }
+            Err(error) if error.code == IpcErrorCode::Stale => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(IpcError::stale(format!(
+        "Saved {} changed repeatedly; try again",
+        name.label()
+    )))
+}
+
 fn validate_section(name: UiStateSectionName, value: &Value) -> Result<(), IpcError> {
     match name {
+        UiStateSectionName::SearchUsage => validate_search_usage(value),
+        UiStateSectionName::SearchPanel => validate_search_panel(value),
         UiStateSectionName::Preferences => {
             if !value.is_object() {
                 return Err(IpcError::invalid("UI preferences must be an object"));
@@ -462,11 +627,6 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&temp_path, path)
 }
 
-/// Every shell surface renders themes and preferences, so every one hears changes.
-pub fn change_listener_labels() -> &'static [&'static str] {
-    crate::contracts::surfaces::ALL
-}
-
 /// The process-wide store for the app's local data directory.
 pub fn store_for_app(app_handle: &tauri::AppHandle) -> Result<&'static UiStateStore, IpcError> {
     use tauri::Manager;
@@ -481,30 +641,65 @@ pub fn store_for_app(app_handle: &tauri::AppHandle) -> Result<&'static UiStateSt
     Ok(STORE.get_or_init(|| UiStateStore::new(dir.join(UI_STATE_FILE))))
 }
 
-fn emit_changed(app_handle: &tauri::AppHandle, snapshot: &UiStateSnapshot) {
-    // The commit is already durable; a listener that is gone just misses the push
-    // and reconciles on its next load.
-    if let Err(error) = crate::ipc::emit::to_labels(
-        app_handle,
-        change_listener_labels(),
-        crate::contracts::events::UI_STATE_CHANGED,
-        snapshot.clone(),
-    ) {
-        tracing::debug!(%error, "ui-state:changed delivery failed for a surface");
+/// Built-in themes whose surfaces are light (everything else is dark).
+const LIGHT_BUILTIN_THEMES: &[&str] = &[
+    "base-light",
+    "atom-one-light",
+    "solarized-light",
+    "github-light",
+    "gruvbox-light",
+];
+const DARK_SURFACE: [u8; 3] = [0x0d, 0x11, 0x1b];
+const LIGHT_SURFACE: [u8; 3] = [0xf4, 0xf6, 0xfb];
+
+/// The mode of the saved selected theme: a custom theme inherits its built-in base.
+pub(crate) fn selected_theme_is_light(themes: &Value) -> bool {
+    let Some(selected) = themes.get("selectedId").and_then(Value::as_str) else {
+        return false;
+    };
+    let base = themes
+        .get("customThemes")
+        .and_then(Value::as_array)
+        .and_then(|custom| {
+            custom
+                .iter()
+                .find(|theme| theme.get("id").and_then(Value::as_str) == Some(selected))
+        })
+        .and_then(|theme| theme.get("baseBuiltinId").and_then(Value::as_str))
+        .unwrap_or(selected);
+    LIGHT_BUILTIN_THEMES.contains(&base)
+}
+
+/// The surface color of a theme mode: what a window falls back to when no theme is saved.
+pub(crate) fn mode_surface_color(light: bool) -> [u8; 3] {
+    if light {
+        LIGHT_SURFACE
+    } else {
+        DARK_SURFACE
     }
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn load_ui_state(
-    window: tauri::WebviewWindow,
-    app_handle: tauri::AppHandle,
-) -> Result<UiStateSnapshot, IpcError> {
-    crate::ipc::policy::authorize(&window, "load_ui_state")?;
-    crate::ipc::blocking::run_blocking_ipc("load_ui_state", move || {
-        store_for_app(&app_handle)?.snapshot()
+/// Initial background of a window that is about to be created: the surface color of the saved
+/// theme's mode, so a first frame before the page paints is never WebView2's default white.
+/// `None` when the state is not loaded yet or nothing is saved (the renderer's first-paint cache
+/// then still applies, only the unpainted frame is white as before). Never reads the disk.
+pub fn initial_surface_color(app_handle: &tauri::AppHandle) -> Option<[u8; 3]> {
+    let snapshot = store_for_app(app_handle).ok()?.cached_snapshot()?;
+    let themes = snapshot.themes.value?;
+    Some(if selected_theme_is_light(&themes) {
+        LIGHT_SURFACE
+    } else {
+        DARK_SURFACE
     })
-    .await
+}
+
+/// Every shell surface renders themes and preferences, so every subscriber of the `ui-state` feed hears a
+/// commit. The commit is already durable; the feed reads the store at send time (latest wins), so a
+/// subscriber that is slow or absent reconciles on its next snapshot.
+fn notify_changed(app_handle: &tauri::AppHandle) {
+    crate::state_feed::notify(app_handle, crate::state_feed::StateTopic::UiState);
+    // The panel backdrop follows the saved preference and the theme mode: re-evaluated off this thread.
+    crate::backdrop::preferences_changed();
 }
 
 #[tauri::command]
@@ -516,13 +711,19 @@ pub async fn save_ui_state(
 ) -> Result<UiStateSnapshot, IpcError> {
     crate::ipc::policy::authorize(&window, "save_ui_state")?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    let emitter = app_handle.clone();
-    let snapshot = crate::ipc::blocking::run_blocking_ipc("save_ui_state", move || {
+    let notifier = app_handle.clone();
+    let (snapshot, changed) = crate::ipc::blocking::run_blocking_ipc("save_ui_state", move || {
         let _admission = admission;
-        store_for_app(&app_handle)?.save(request)
+        let store = store_for_app(&app_handle)?;
+        let section = request.section;
+        let before = store.section_revision(section)?;
+        let snapshot = store.save(request)?;
+        Ok((snapshot, store.section_revision(section)? != before))
     })
     .await?;
-    emit_changed(&emitter, &snapshot);
+    if changed {
+        notify_changed(&notifier);
+    }
     Ok(snapshot)
 }
 
@@ -535,7 +736,7 @@ pub async fn migrate_ui_state_if_absent(
 ) -> Result<MigrateUiStateResponse, IpcError> {
     crate::ipc::policy::authorize(&window, "migrate_ui_state_if_absent")?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    let emitter = app_handle.clone();
+    let notifier = app_handle.clone();
     let (snapshot, changed, skipped) =
         crate::ipc::blocking::run_blocking_ipc("migrate_ui_state_if_absent", move || {
             let _admission = admission;
@@ -543,7 +744,7 @@ pub async fn migrate_ui_state_if_absent(
         })
         .await?;
     if changed {
-        emit_changed(&emitter, &snapshot);
+        notify_changed(&notifier);
     }
     Ok(MigrateUiStateResponse { snapshot, skipped })
 }
@@ -553,6 +754,42 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::Arc;
+
+    /// `LIGHT_BUILTIN_THEMES` is the set of generated built-in palettes whose `--js-color-bg` is
+    /// light, so a new or changed built-in theme cannot silently get the wrong initial background.
+    #[test]
+    fn light_builtin_theme_list_matches_the_generated_palettes() {
+        let generated = include_str!("../../src/lib/builtinThemePalettes.generated.ts");
+        let mut light = Vec::new();
+        let mut current: Option<&str> = None;
+        let mut seen = 0;
+        for line in generated.lines() {
+            let line = line.trim_end();
+            if let Some(id) = line
+                .strip_prefix("  \"")
+                .and_then(|rest| rest.strip_suffix("\": {"))
+            {
+                current = Some(id);
+            } else if let (Some(id), Some(value)) =
+                (current, line.trim().strip_prefix("\"--js-color-bg\": \"#"))
+            {
+                let hex = value.trim_end_matches("\",");
+                assert_eq!(hex.len(), 6, "{id} background is a #rrggbb color");
+                let channel = |at: usize| u32::from_str_radix(&hex[at..at + 2], 16).expect("hex");
+                let luminance = (channel(0) * 299 + channel(2) * 587 + channel(4) * 114) / 1000;
+                seen += 1;
+                if luminance > 127 {
+                    light.push(id);
+                }
+                current = None;
+            }
+        }
+        assert!(seen >= 20, "parsed every built-in palette ({seen})");
+        light.sort_unstable();
+        let mut listed = LIGHT_BUILTIN_THEMES.to_vec();
+        listed.sort_unstable();
+        assert_eq!(listed, light);
+    }
 
     struct TempDir(PathBuf);
 
@@ -656,6 +893,29 @@ mod tests {
     }
 
     #[test]
+    fn saving_the_stored_value_again_changes_no_revision() {
+        let dir = TempDir::new("identical");
+        let store = UiStateStore::new(dir.file());
+        let first = store
+            .save(save(UiStateSectionName::Themes, 0, themes("nord", &[])))
+            .unwrap();
+        assert_eq!(first.revision, 1);
+        let again = store
+            .save(save(UiStateSectionName::Themes, 1, themes("nord", &[])))
+            .unwrap();
+        assert_eq!(again.revision, 1, "an identical save is a no-op");
+        assert_eq!(again.themes.revision, 1);
+        let stale = store
+            .save(save(UiStateSectionName::Themes, 0, themes("nord", &[])))
+            .unwrap_err();
+        assert_eq!(
+            stale.code,
+            IpcErrorCode::Stale,
+            "CAS still rejects a stale revision first"
+        );
+    }
+
+    #[test]
     fn sections_do_not_conflict_with_each_other() {
         let dir = TempDir::new("independent");
         let store = UiStateStore::new(dir.file());
@@ -734,6 +994,7 @@ mod tests {
             themes: Some(json!({ "version": 2 })),
             launcher_order: Some(json!(["x".repeat(MAX_LAUNCHER_KEY_CHARS + 1)])),
             control_order: Some(json!(["terminal"])),
+            ..Default::default()
         };
         let (snapshot, changed, skipped) = store.migrate_if_absent(request).unwrap();
         assert!(changed);
@@ -889,3 +1150,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "ui_state_search_tier3_tests.rs"]
+mod search_tier3_tests;

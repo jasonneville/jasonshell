@@ -1,5 +1,5 @@
 .settings-panel {
-  background: var(--js-bg-surface);
+  background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-lg);
   box-shadow: var(--js-elevation-3), var(--js-inset-highlight);
@@ -79,6 +79,89 @@
 
 .settings-help {
   margin: calc(-1 * var(--js-space-1)) 0 0;
+}
+
+.search-plugins {
+  border-top: 1px solid var(--js-color-border-soft);
+  display: grid;
+  gap: var(--js-space-2);
+  min-width: 0;
+  padding-top: var(--js-space-2);
+}
+
+.search-plugins-header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--js-space-2);
+  justify-content: space-between;
+}
+
+.search-plugins-header h3 {
+  color: var(--js-color-text-strong);
+  font: var(--js-type-body-strong);
+  margin: 0;
+}
+
+.search-plugins code {
+  color: var(--js-color-text);
+  font-family: var(--js-font-mono);
+  font-size: var(--js-text-caption);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.search-plugin-list,
+.search-plugin-load-errors ul {
+  display: grid;
+  gap: var(--js-space-1-5);
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.search-plugin {
+  background: var(--js-color-surface-sunken);
+  border: 1px solid var(--js-color-border-soft);
+  border-radius: var(--js-radius-sm);
+  display: grid;
+  min-width: 0;
+  padding: var(--js-space-1) var(--js-space-2) var(--js-space-1-5);
+}
+
+.search-plugin-name {
+  color: var(--js-color-text-strong);
+}
+
+/* Lines up with the switch label: padding, track, gap. */
+.search-plugin-details {
+  padding-left: calc(var(--js-space-1) + 32px + var(--js-space-2));
+}
+
+.search-plugin-details p,
+.search-plugin-load-errors {
+  color: var(--js-color-text-muted);
+  font: var(--js-type-caption);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.search-plugin-details .settings-error {
+  color: var(--js-fg-danger);
+}
+
+.search-plugin-load-errors {
+  border-left: 2px solid var(--js-stroke-danger);
+  display: grid;
+  gap: var(--js-space-1);
+  padding-left: var(--js-space-2);
+}
+
+.search-plugin-load-errors p {
+  color: var(--js-fg-danger);
+  font-weight: var(--js-weight-semibold);
+  margin: 0;
 }
 
 .google-font-installer {
@@ -264,6 +347,93 @@
   font-size: var(--js-text-caption);
   font-weight: var(--js-weight-semibold);
   margin: 0;
+}
+
+.updates-header {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--js-space-1) var(--js-space-2);
+  justify-content: space-between;
+}
+
+.updates-header span,
+.updates-status p,
+.updates-detail,
+.updates-progress {
+  color: var(--js-color-text-muted);
+  font: var(--js-type-caption);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.updates-status {
+  display: grid;
+  gap: var(--js-space-0-5);
+  min-width: 0;
+}
+
+.updates-status .updates-title {
+  color: var(--js-color-text);
+  font: var(--js-type-body);
+}
+
+.updates-status[data-phase='upToDate'] .updates-title {
+  color: var(--js-fg-success);
+}
+
+.updates-status:is([data-phase='error'], [data-phase='unreadable']) .updates-title {
+  color: var(--js-fg-danger);
+}
+
+.updates-notes {
+  background: var(--js-color-surface-sunken);
+  border: 1px solid var(--js-color-border-soft);
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text);
+  font: var(--js-type-caption);
+  max-height: 10rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--js-space-2);
+  scrollbar-color: var(--js-scrollbar-thumb) var(--js-scrollbar-track);
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.updates-progress {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+  gap: var(--js-space-1);
+}
+
+/* No platform indeterminate motion: an unknown size is a dashed empty track, and the busy button shows activity. */
+.updates-progress progress {
+  appearance: none;
+  background: var(--js-color-surface-sunken);
+  border: 1px solid var(--js-stroke);
+  border-radius: var(--js-radius-full);
+  height: var(--js-space-2);
+  overflow: hidden;
+  width: 100%;
+}
+
+.updates-progress progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.updates-progress progress::-webkit-progress-value {
+  background: var(--js-fill-accent);
+}
+
+.updates-progress progress:indeterminate {
+  border-style: dashed;
+}
+
+.updates-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--js-space-1-5);
 }
 
 .settings-panel-footer {

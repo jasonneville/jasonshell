@@ -2,6 +2,8 @@ import { EVENTS } from '../ipc/events.js';
 import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import { isEverythingSetupConsentAllowed } from './searchSettings.js';
+import type { SearchHideReason, SearchScopeHint } from '../ipc/bindings.js';
+import { FIRST_PAINT_KEYS, uiState, type UiStateClient } from './uiState.js';
 import type { EverythingSetupConsentRequest, EverythingSetupResult } from './searchSettings';
 
 export const SEARCH_PANEL_LABEL = 'search-panel';
@@ -24,7 +26,9 @@ export const SEARCH_RESULT_KINDS = [
   'setting',
   'calculator',
   'web',
-  'bookmark'
+  'bookmark',
+  'clipboard',
+  'windowAction'
 ] as const;
 export type SearchPanelResultKind = (typeof SEARCH_RESULT_KINDS)[number];
 
@@ -39,7 +43,10 @@ export const SEARCH_PROVIDER_IDS = [
   'commands',
   'calculator',
   'web',
-  'bookmarks'
+  'bookmarks',
+  'clipboard',
+  'windowActions',
+  'plugins'
 ] as const;
 export type SearchProviderId = (typeof SEARCH_PROVIDER_IDS)[number];
 
@@ -76,7 +83,9 @@ export const SEARCH_ACTIVATION_KINDS = [
   'runControlPanel',
   'copyCalculatorResult',
   'openWebUrl',
-  'openBookmark'
+  'openBookmark',
+  'clipboardEntry',
+  'windowSnap'
 ] as const;
 export type SearchActivationKind = (typeof SEARCH_ACTIVATION_KINDS)[number];
 
@@ -167,6 +176,8 @@ export type SearchPanelPayload = {
 export type SearchPanelQueryPayload = {
   query: string;
   inputSequence: number;
+  /** A narrowed scope picked in the panel; Rust searches only the clipboard history for `clipboard`. */
+  scope?: SearchScopeHint;
 };
 
 export type ShowSearchPanelRequest = {
@@ -189,12 +200,14 @@ export function showCenteredSearchPanel(request: ShowCenteredSearchPanelRequest)
   return invoke(IPC_COMMANDS.showCenteredSearchPanel, { request });
 }
 
-export function resizeSearchPanel(request: CenteredSearchPanelSize): Promise<void> {
+/** `commit: true` is sent once, with the final size, when a drag ends: Rust then remembers it. */
+export function resizeSearchPanel(request: CenteredSearchPanelSize & { commit?: boolean }): Promise<void> {
   return invoke(IPC_COMMANDS.resizeSearchPanel, { request });
 }
 
-export function hideSearchPanel(): Promise<void> {
-  return invoke(IPC_COMMANDS.hideSearchPanel);
+/** `activation`: a result or action ran and the program it starts needs the foreground, so no exit motion. */
+export function hideSearchPanel(reason?: SearchHideReason): Promise<void> {
+  return invoke(IPC_COMMANDS.hideSearchPanel, reason ? { reason } : undefined);
 }
 
 export function publishSearchPanel(payload: SearchPanelPayload): Promise<void> {
@@ -257,6 +270,10 @@ export function searchResultActionId(result: Pick<SearchPanelResult, 'actionId' 
       return 'openBookmark';
     case 'command':
       return 'runCommand';
+    case 'clipboard':
+      return 'clipboardEntry';
+    case 'windowAction':
+      return 'windowSnap';
   }
 }
 
@@ -321,13 +338,13 @@ export function isSearchPanelQueryPayload(value: unknown): value is SearchPanelQ
       typeof record.query === 'string' &&
       typeof inputSequence === 'number' &&
       Number.isSafeInteger(inputSequence) &&
-      inputSequence >= 0
+      inputSequence >= 0 &&
+      (record.scope === undefined || record.scope === 'clipboard')
   );
 }
 
 export { isEverythingSetupConsentAllowed };
 
-export const CENTERED_SEARCH_PANEL_SIZE_STORAGE_KEY = 'jasonshell.search.centeredPanelSize';
 export const DEFAULT_CENTERED_SEARCH_PANEL_SIZE: CenteredSearchPanelSize = {
   width: 720,
   height: 560
@@ -344,38 +361,30 @@ export function clampCenteredSearchPanelSize(size: CenteredSearchPanelSize): Cen
   };
 }
 
-export function readCenteredSearchPanelSize(): CenteredSearchPanelSize {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return DEFAULT_CENTERED_SEARCH_PANEL_SIZE;
+/** Rust's confirmed size, else the first-paint cache (legacy `{width, height}`), else the default. Always clamped. */
+export function readCenteredSearchPanelSize(client: UiStateClient = uiState()): CenteredSearchPanelSize {
+  const confirmed = asRecord(client.section('searchPanel')?.value);
+  let record = confirmed;
+  if (!record) {
+    try {
+      const raw = client.firstPaintStorage()?.getItem(FIRST_PAINT_KEYS.searchPanel);
+      record = raw ? asRecord(JSON.parse(raw)) : null;
+    } catch {
+      record = null;
     }
-    const raw = window.localStorage.getItem(CENTERED_SEARCH_PANEL_SIZE_STORAGE_KEY);
-    if (!raw) {
-      return DEFAULT_CENTERED_SEARCH_PANEL_SIZE;
-    }
-    const record = asRecord(JSON.parse(raw));
-    if (typeof record?.width !== 'number' || typeof record?.height !== 'number') {
-      return DEFAULT_CENTERED_SEARCH_PANEL_SIZE;
-    }
-    return clampCenteredSearchPanelSize({
-      width: record.width,
-      height: record.height
-    });
-  } catch (_error) {
+  }
+  if (typeof record?.width !== 'number' || typeof record?.height !== 'number') {
     return DEFAULT_CENTERED_SEARCH_PANEL_SIZE;
   }
+  return clampCenteredSearchPanelSize({ width: record.width, height: record.height });
 }
 
+/**
+ * The size to apply and later commit. Persistence is Rust's (`resizeSearchPanel({ commit: true })`): this window
+ * has no UI-state save grant, so nothing is written here.
+ */
 export function writeCenteredSearchPanelSize(size: CenteredSearchPanelSize): CenteredSearchPanelSize {
-  const clamped = clampCenteredSearchPanelSize(size);
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(CENTERED_SEARCH_PANEL_SIZE_STORAGE_KEY, JSON.stringify(clamped));
-    }
-  } catch (_error) {
-    // Best-effort UI geometry preference; search keeps working without storage.
-  }
-  return clamped;
+  return clampCenteredSearchPanelSize(size);
 }
 
 function enumValue<const T extends readonly string[]>(values: T, value: unknown): value is T[number] {

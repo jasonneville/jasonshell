@@ -15,10 +15,10 @@ afterEach(() => restoreRects());
 async function mount(windows?: TaskWindow[]) {
   if (windows) env = installBottomBarEnv({ windows });
   render(BottomBar);
-  await waitFor(() => expect(env.events.listenerCount('taskbar:windows-snapshot')).toBe(1));
-  await waitFor(() => expect(env.commands()).toContain('list_open_task_windows'));
-  await waitFor(() => expect(env.commands()).toContain('list_pinned_taskbar_apps'));
-  await waitFor(() => expect(env.commands()).toContain('load_shell_settings'));
+  await waitFor(() => expect(env.feed.subscribers('taskbar-windows').map((sub) => sub.label)).toEqual(['bottom-bar']));
+  await waitFor(() => expect(env.feed.subscribers('taskbar-launchers').map((sub) => sub.label)).toEqual(['bottom-bar']));
+  // Settings are the `settings` feed's first frame: loaded once the bar acknowledged it.
+  await waitFor(() => expect(env.feed.ackCalls.some((ack) => ack.topic === 'settings')).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, 20));
   env.ipc.reset();
 }
@@ -46,21 +46,21 @@ describe('rendering from backend and snapshots', () => {
     expect(await screen.findByText('No open task windows')).toBeTruthy();
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     env = installBottomBarEnv();
-    env.ipc.on('list_open_task_windows', () => { throw new Error('unavailable'); });
+    env.feed.fail('taskbar-windows', 'unavailable');
     render(BottomBar);
     expect(await screen.findAllByText('Open windows unavailable')).not.toHaveLength(0);
     errors.mockRestore();
   });
 
-  it('a newer snapshot replaces the strip; an equal or older sequence is ignored', async () => {
+  it('a newer snapshot replaces the strip; a frame with an older key is ignored', async () => {
     await mount();
-    await env.snapshot([win('3', { processName: 'Gamma', title: 'Doc C' })], 10);
+    await env.snapshot([win('3', { processName: 'Gamma', title: 'Doc C' })]);
     await waitFor(() => expect(groupLabels()).toEqual(['Gamma, 1 window']));
-    await env.snapshot([win('1', { processName: 'Alpha' })], 10);
-    await env.snapshot([win('1', { processName: 'Alpha' })], 9);
+    const stale = { kind: 'snapshot' as const, epoch: 1, version: 0, payload: { windows: [win('1', { processName: 'Alpha' })] } };
+    env.feed.pushRaw('taskbar-windows', stale, 'bottom-bar');
     await settle();
     expect(groupLabels()).toEqual(['Gamma, 1 window']);
-    await env.snapshot([win('1', { processName: 'Alpha', title: 'Doc A' })], 11);
+    await env.snapshot([win('1', { processName: 'Alpha', title: 'Doc A' })]);
     await waitFor(() => expect(groupLabels()).toEqual(['Alpha, 1 window']));
   });
 
@@ -90,12 +90,6 @@ describe('rendering from backend and snapshots', () => {
   it('an active window never shows needs-attention even with a pending toast', async () => {
     await mount([win('1', { processName: 'Chat', isActive: true, toastCount: 3, attentionState: 'requested' })]);
     expect(groupLabels()).toEqual(['Chat, 1 window, active']);
-  });
-
-  it('the refresh-windows event asks the shell to re-publish the windows', async () => {
-    await mount();
-    await env.events.emit('taskbar:refresh-windows');
-    await waitFor(() => expect(count('request_taskbar_windows_refresh')).toBe(1));
   });
 
   it('a window without a title falls back to its process name', async () => {
@@ -142,13 +136,13 @@ describe('activate and minimize', () => {
     await waitFor(() => expect(count('request_taskbar_windows_refresh')).toBe(1));
   });
 
-  it('a failed activation reloads the real window list instead of pretending it worked', async () => {
+  it('a failed activation asks Rust to republish the real window list instead of pretending it worked', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await mount();
     env.ipc.on('activate_task_window', () => { throw new Error('access denied'); });
     await fireEvent.click(tile('Doc A'));
-    await waitFor(() => expect(count('list_open_task_windows')).toBe(1));
-    expect(count('request_taskbar_windows_refresh')).toBe(0);
+    await waitFor(() => expect(count('request_taskbar_windows_refresh')).toBe(1));
+    expect(env.commands()).not.toContain('list_open_task_windows'); // retired pull: the window list is the `taskbar-windows` feed
     errors.mockRestore();
   });
 

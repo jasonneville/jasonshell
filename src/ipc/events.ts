@@ -32,15 +32,22 @@ export interface StackFileOperationProgress {
   error?: string;
 }
 
-export type { SpeechSessionNonce, SpeechStatusKind } from './bindings.js';
-import type { SpeechSessionNonce, SpeechStatusKind } from './bindings.js';
+export type { SpeechIntent, SpeechSessionNonce, SpeechStatusKind, VoiceFeedback } from './bindings.js';
+import type { SpeechIntent, SpeechSessionNonce, SpeechStatusKind, VoiceFeedback } from './bindings.js';
 
 export interface SpeechStatusEvent {
   status: SpeechStatusKind;
   nonce: SpeechSessionNonce | null;
   error?: string;
   finalizationReason?: 'recording_cap';
+  /** Voice command feedback: a closed shape that carries at most a grammar label, never what was heard. */
+  command?: VoiceFeedback;
 }
+
+/** The payload of `speech:toggle`: a start carries the reservation and what the capture is for. */
+export type SpeechHotkeyActivation =
+  | { kind: 'start'; reservationId: number; intent: SpeechIntent }
+  | { kind: 'stop'; nonce: number };
 
 export interface SpeechVoiceLevelEvent {
   nonce: SpeechSessionNonce;

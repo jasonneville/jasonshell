@@ -3,9 +3,10 @@
  * launcher order, top-bar control order). Rust is the authority
  * (`src-tauri/src/ui_state.rs`); this module only caches, orders and fans out.
  *
- * - **One native event.** Rust sends `ui-state:changed` (the full snapshot) after
+ * - **One feed.** Rust pushes the full snapshot over the `ui-state` state feed
+ *   (`src/lib/stateFeed.svelte.ts`): the current one on subscribe, then one after
  *   every commit. Every change reaches each listener exactly once, in the window
- *   that saved too: the save result and the event carry the same document
+ *   that saved too: the save result and the feed carry the same document
  *   `revision`, and anything not newer than what we hold is dropped.
  * - **Compare-and-swap writes.** A save names the section revision it was derived
  *   from; a loser gets an `IpcError` with code `stale` and is expected to
@@ -29,7 +30,7 @@ import type {
 
 export type { UiStateSection, UiStateSectionName, UiStateSnapshot };
 
-export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder'] as const satisfies readonly UiStateSectionName[];
+export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel'] as const satisfies readonly UiStateSectionName[];
 
 /** localStorage keys of the first-paint cache (also the migration source). */
 export const FIRST_PAINT_KEYS = {
@@ -37,7 +38,11 @@ export const FIRST_PAINT_KEYS = {
   themes: 'jasonshell.themes.v1',
   themeId: 'jasonshell.theme',
   launcherOrder: 'jasonshell:bottom-bar:launcher-order:v1',
-  controlOrder: 'jasonshell:top-bar:control-order:v1'
+  controlOrder: 'jasonshell:top-bar:control-order:v1',
+  /** Mirrored in the legacy shape (`{key: count}`) so an older build still reads it. */
+  searchUsage: 'jasonshell.search.usage',
+  /** Mirrored in the legacy shape (`{width, height}`). */
+  searchPanel: 'jasonshell.search.centeredPanelSize'
 } as const;
 
 export interface StorageLike {
@@ -46,10 +51,14 @@ export interface StorageLike {
 }
 
 export interface UiStateTransport {
-  load(): Promise<UiStateSnapshot>;
+  /**
+   * The newest snapshot Rust has: the feed's current one, or, when `newerThan` (the revision the caller
+   * already holds) is given, the next one that is newer. Rejects when the feed cannot deliver.
+   */
+  load(newerThan?: number): Promise<UiStateSnapshot>;
   save(request: SaveUiStateRequest): Promise<UiStateSnapshot>;
   migrate(request: MigrateUiStateRequest): Promise<MigrateUiStateResponse>;
-  /** Subscribe to pushed snapshots; resolves to the disposer. */
+  /** Follow the feed: every snapshot reaches `handler`, the current one first; resolves to the disposer. */
   listen(handler: (snapshot: UiStateSnapshot) => void): Promise<() => void>;
 }
 
@@ -138,6 +147,12 @@ export function mirrorToFirstPaintCache(
   }
   if (changed.has('launcherOrder') && snapshot.launcherOrder.value != null) put(FIRST_PAINT_KEYS.launcherOrder, snapshot.launcherOrder.value);
   if (changed.has('controlOrder') && snapshot.controlOrder.value != null) put(FIRST_PAINT_KEYS.controlOrder, snapshot.controlOrder.value);
+  const usage = snapshot.searchUsage.value as { counts?: unknown } | null;
+  if (changed.has('searchUsage') && usage?.counts && typeof usage.counts === 'object') put(FIRST_PAINT_KEYS.searchUsage, usage.counts);
+  const panel = snapshot.searchPanel.value as { width?: unknown; height?: unknown } | null;
+  if (changed.has('searchPanel') && panel && typeof panel.width === 'number' && typeof panel.height === 'number') {
+    put(FIRST_PAINT_KEYS.searchPanel, { width: panel.width, height: panel.height });
+  }
 }
 
 /**
@@ -253,7 +268,7 @@ export class UiStateClient {
 
   /** Single-flight load; a failure leaves the cached/first-paint values in use. */
   load(): Promise<UiStateSnapshot> {
-    this.#loading ??= this.#transport.load()
+    this.#loading ??= this.#transport.load(this.#snapshot?.revision)
       .then((snapshot) => { this.accept(snapshot); return this.#snapshot ?? snapshot; })
       .finally(() => { this.#loading = null; });
     return this.#loading;
@@ -272,11 +287,10 @@ export class UiStateClient {
   }
 
   /**
-   * Start following Rust: listen first (so nothing between load and listen is
-   * missed), load (retried with bounded backoff), then offer every section that
-   * is still absent in Rust and present locally to `migrate_ui_state_if_absent`.
-   * The migration is per section and runs on every writer boot, whether or not the
-   * store as a whole is empty. Returns a synchronous disposer.
+   * Start following Rust: subscribe to the feed (its first frame is the current snapshot, so there is
+   * no pull and no gap between a read and a listener), then offer every section that is still absent
+   * in Rust and present locally to `migrate_ui_state_if_absent`. The migration is per section and runs
+   * on every writer boot, whether or not the store as a whole is empty. Returns a synchronous disposer.
    */
   start(localMigration?: LocalMigrationSource): () => void {
     let disposed = false;
@@ -286,15 +300,15 @@ export class UiStateClient {
       timer.unref?.();
     });
     void this.#transport.listen((snapshot) => { this.accept(snapshot); })
-      .then(async (dispose) => {
-        if (disposed) { dispose(); return; }
-        unlisten = dispose;
-        // A change committed between the first load's snapshot and this registration was
-        // pushed to nobody; one more read closes that gap (a no-op when nothing changed).
-        this.accept(await this.#transport.load());
+      .then((dispose) => {
+        if (disposed) dispose();
+        else unlisten = dispose;
       })
       .catch((error) => console.error('[jasonshell] ui-state listener registration failed', error));
     this.#settled = (async () => {
+      // The first snapshot is bounded (an error frame or a slow subscribe rejects the load) and retried with
+      // backoff; then the window keeps its first-paint values and the migration below still starts. A window
+      // that cannot subscribe (a snip window, or Rust gone) has writers that fail with the IPC error.
       for (let attempt = 0; !disposed; attempt += 1) {
         try { await this.load(); break; } catch (error) {
           const delay = this.#retryDelaysMs[attempt];
@@ -325,7 +339,7 @@ export class UiStateClient {
 
   /** Only the sections Rust does not have yet (all of them when Rust is unreachable). */
   #absentOnly(request: LocalMigration): MigrateUiStateRequest | null {
-    const offered: MigrateUiStateRequest = { preferences: null, themes: null, launcherOrder: null, controlOrder: null };
+    const offered: MigrateUiStateRequest = { preferences: null, themes: null, launcherOrder: null, controlOrder: null, searchUsage: null, searchPanel: null };
     let any = false;
     for (const name of UI_STATE_SECTIONS) {
       const value = request[name];
@@ -347,18 +361,58 @@ export function sectionRevision(client: UiStateClient, name: UiStateSectionName)
 let shared: UiStateClient | null = null;
 
 /** The window's client, bound to the real IPC transport on first use. */
+/** How long a reload after a lost compare-and-swap waits for the newer snapshot Rust already notified. */
+const NEWER_SNAPSHOT_WAIT_MS = 2_000;
+/** How long one attempt at the first snapshot waits before it fails and the client retries. */
+const FIRST_SNAPSHOT_WAIT_MS = 2_000;
+
 export async function createIpcTransport(): Promise<UiStateTransport> {
-  const [{ invoke }, { IPC_COMMANDS }, { IPC_EVENTS }, { listenHere }] = await Promise.all([
+  const [{ invoke }, { IPC_COMMANDS }, { stateFeed }] = await Promise.all([
     import('../ipc/invoke.js'),
     import('../ipc/commands.js'),
-    import('../ipc/events.js'),
-    import('../ipc/subscriptions.js')
+    import('./stateFeed.svelte.js')
   ]);
+  const feed = stateFeed('ui-state');
+  /** The feed's current snapshot, or the next newer than `newerThan`; `feed.next()` rejects once the feed is terminal. */
+  const newest = async (newerThan: number | undefined): Promise<UiStateSnapshot> => {
+    const release = feed.start();
+    try {
+      const isNewer = (snapshot: UiStateSnapshot | undefined): snapshot is UiStateSnapshot =>
+        snapshot !== undefined && (newerThan === undefined || snapshot.revision > newerThan);
+      // A stale value (the feed is reconnecting, or an error frame is outstanding) is not "newest".
+      if (!feed.stale && isNewer(feed.value)) return feed.value;
+      const deadline = Date.now() + NEWER_SNAPSHOT_WAIT_MS;
+      for (;;) {
+        const waitLeft = newerThan === undefined ? FIRST_SNAPSHOT_WAIT_MS : deadline - Date.now();
+        // Every wait is bounded: an unreachable feed rejects the load (the client retries with backoff)
+        // instead of hanging every writer behind it.
+        const next = await Promise.race([
+          feed.next(),
+          new Promise<undefined>((resolve) => setTimeout(resolve, Math.min(Math.max(waitLeft, 0), FIRST_SNAPSHOT_WAIT_MS)))
+        ]);
+        if (isNewer(next)) return next;
+        // Nothing newer arrived in time: hand back what the feed holds (the caller's own revision).
+        if (next === undefined && feed.value) return feed.value;
+        if (next === undefined) throw new Error('UI state feed has no snapshot yet');
+      }
+    } finally {
+      release();
+    }
+  };
   return {
-    load: () => invoke<UiStateSnapshot>(IPC_COMMANDS.loadUiState),
+    load: newest,
     save: (request) => invoke<UiStateSnapshot>(IPC_COMMANDS.saveUiState, { request }),
     migrate: (request) => invoke<MigrateUiStateResponse>(IPC_COMMANDS.migrateUiStateIfAbsent, { request }),
-    listen: (handler) => listenHere<UiStateSnapshot>(IPC_EVENTS.uiStateChanged, (event) => handler(event.payload))
+    listen: async (handler) => {
+      const stop = feed.onSnapshot(handler);
+      const release = feed.start();
+      // A feed another listener already filled replays its newest value to this one.
+      if (feed.value) handler(feed.value);
+      return () => {
+        stop();
+        release();
+      };
+    }
   };
 }
 
@@ -419,6 +473,23 @@ export function saveStringList(
   client: UiStateClient = uiState(),
   options: { skipWhenAbsentAndEqualTo?: readonly string[] } = {}
 ): Promise<void> {
+  return reconcileStringList(name, () => [...list], client, options);
+}
+
+/**
+ * Persist the order list `reconcile` derives from what Rust holds AT WRITE TIME (the stored list, or the first-paint
+ * copy while the section is absent). Deriving the list when the write runs, not when it was requested, is what stops
+ * writers that react to the order's own change frame from overwriting each other: a request queued behind a newer
+ * save recomputes from that save, finds nothing to change and writes nothing, so two windows with conflicting
+ * orders converge on the stored one instead of alternating. Same rules as `saveStringList`: no write when equal,
+ * nothing written into an absent section before this window's migration settled.
+ */
+export function reconcileStringList(
+  name: 'launcherOrder' | 'controlOrder',
+  reconcile: (current: string[]) => string[],
+  client: UiStateClient = uiState(),
+  options: { skipWhenAbsentAndEqualTo?: readonly string[] } = {}
+): Promise<void> {
   // One write at a time per section, and never before this window's migration attempt settled:
   // a default list saved first would claim the section and strand the user's local copy.
   return client.serial(name, async () => {
@@ -426,6 +497,7 @@ export function saveStringList(
     if (!client.snapshot) await client.load();
     for (let attempt = 0; ; attempt += 1) {
       const stored = client.section(name);
+      const list = reconcile(readStringList(name, client));
       if (Array.isArray(stored?.value) && sameList(stored.value as string[], list)) return;
       const absent = !stored || stored.revision === 0 || stored.value == null;
       if (absent && options.skipWhenAbsentAndEqualTo && sameList(options.skipWhenAbsentAndEqualTo, list)) return;

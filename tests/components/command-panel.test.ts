@@ -2,7 +2,11 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import CommandPanelSurface from '../../src/components/CommandPanelSurface.svelte';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createFakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
+
+const HISTORY = 'quick-command-history';
 
 function notificationTargetFixture(runId?: string) {
   const tauri = tauriMocks();
@@ -16,33 +20,33 @@ function notificationTargetFixture(runId?: string) {
   let target = runId ? { commandId: 'build', runId } : null;
   const listeners = new Map<string, (event: { payload: unknown }) => void>();
   tauri.listen.mockImplementation(async (name, callback) => { listeners.set(name, callback); return vi.fn(); });
-  let nextHistory: Promise<typeof runs> | null = null;
-  tauri.invoke.mockImplementation(async (command: string) => {
+  // Rust's run list is the `quick-command-history` feed (window `command-panel`); `served` is what its next frame carries.
+  resetStateFeedsForTests();
+  let served: typeof runs = runs;
+  const feed = createFakeStateFeed({ [HISTORY]: runs });
+  feed.project(HISTORY, () => served);
+  tauri.invoke.mockImplementation(feed.wrap(async (command: string) => {
     if (command === 'load_shell_settings') return { quickCommands: {
       entries: [{ id: 'build', label: 'Build', mode: 'direct', targetPath: 'fixture.exe', args: [], commands: [], cwd: null, artifactLocation: null }],
       history: [], orderVersion: 1, listWidth: 180,
     } };
-    if (command === 'list_quick_command_history') {
-      const response = nextHistory ?? runs;
-      nextHistory = null;
-      return response;
-    }
     if (command === 'take_quick_command_notification_target') {
       const next = target;
       target = null;
       return next;
     }
     return null;
-  });
+  }, 'command-panel'));
   const view = render(CommandPanelSurface);
   return Object.assign(view, {
     wake(runId: string) { target = { commandId: 'build', runId }; listeners.get('command-panel:notification-target')!({ payload: null }); },
+    /** Rust is slow to produce the next history read: its first frame arrives only when the returned function runs. */
     deferHistory() {
-      let resolve!: (rows: typeof runs) => void;
-      nextHistory = new Promise(done => { resolve = done; });
-      return (retain = true) => resolve(retain ? runs : []);
+      feed.hold(HISTORY);
+      return (retain = true) => { served = retain ? runs : []; feed.release(HISTORY); };
     },
-    historyCalls: () => tauri.invoke.mock.calls.filter(([cmd]) => cmd === 'list_quick_command_history').length,
+    historyCalls: () => feed.subscribeCalls.filter((call) => call.topic === HISTORY).length,
+    feed,
   });
 }
 
@@ -107,22 +111,27 @@ it('disposes late listener registration exactly once after unmount', async () =>
 it('ignores deferred settings/history response after unmount without follow-up invoke or output', async () => {
   const tauri = tauriMocks();
   let resolveSettings!: (value: unknown) => void;
-  let resolveHistory!: (value: unknown) => void;
-  tauri.invoke.mockImplementation((command: string) => {
+  resetStateFeedsForTests();
+  const feed = createFakeStateFeed({ [HISTORY]: [] });
+  // Rust has not produced the first history frame yet.
+  feed.hold(HISTORY);
+  tauri.invoke.mockImplementation(feed.wrap((command: string) => {
     if (command === 'load_shell_settings') return new Promise((resolve) => { resolveSettings = resolve; });
-    if (command === 'list_quick_command_history') return new Promise((resolve) => { resolveHistory = resolve; });
     return Promise.resolve(null);
-  });
+  }, 'command-panel'));
   tauri.listen.mockResolvedValue(vi.fn());
   const view = render(CommandPanelSurface);
   await waitFor(() => expect(tauri.invoke.mock.calls.some((args) => args[0] === 'load_shell_settings')).toBe(true));
-  await waitFor(() => expect(tauri.invoke.mock.calls.some((args) => args[0] === 'list_quick_command_history')).toBe(true));
-  const callsBeforeUnmount = tauri.invoke.mock.calls.length;
+  await waitFor(() => expect(feed.subscribeCalls.some((call) => call.topic === HISTORY)).toBe(true));
   view.unmount();
+  // Closing releases the feed (the last panel reference unsubscribes)...
+  await waitFor(() => expect(feed.unsubscribeCalls.some((call) => call.topic === HISTORY && call.removed)).toBe(true));
+  const callsAfterUnmount = tauri.invoke.mock.calls.length;
+  // ...and nothing that completes later reaches the disposed panel.
   resolveSettings({ entries: [], history: [], orderVersion: 1, listWidth: 180 });
-  resolveHistory([]);
+  feed.release(HISTORY);
   await Promise.resolve();
-  expect(tauri.invoke).toHaveBeenCalledTimes(callsBeforeUnmount);
+  expect(tauri.invoke).toHaveBeenCalledTimes(callsAfterUnmount);
   expect(view.container.textContent).toBe('');
 });
 
@@ -130,11 +139,13 @@ it('ignores a late registered run event after unmount without requesting history
   const tauri = tauriMocks();
   let deliver!: (event: { payload: unknown }) => void;
   tauri.listen.mockImplementation(async (_: string, callback: typeof deliver) => { deliver = callback; return vi.fn(); });
-  tauri.invoke.mockImplementation((command: string) => command === 'list_quick_command_history'
-    ? Promise.resolve([]) : Promise.resolve({ entries: [], history: [], orderVersion: 1, listWidth: 180 }));
+  resetStateFeedsForTests();
+  const feed = createFakeStateFeed({ [HISTORY]: [] });
+  tauri.invoke.mockImplementation(feed.wrap(() => Promise.resolve({ entries: [], history: [], orderVersion: 1, listWidth: 180 }), 'command-panel'));
   const view = render(CommandPanelSurface);
   await waitFor(() => expect(deliver).toBeTypeOf('function'));
   view.unmount();
+  await waitFor(() => expect(feed.unsubscribeCalls.some((call) => call.topic === HISTORY && call.removed)).toBe(true));
   const before = tauri.invoke.mock.calls.length;
   deliver({ payload: { kind: 'finished', commandId: 'cmd', runId: 'late-run' } });
   await Promise.resolve();
@@ -145,21 +156,23 @@ it('ignores a late registered run event after unmount without requesting history
 it('close request followed by surface disposal rejects late settings and history completions', async () => {
   const tauri = tauriMocks();
   let resolveSettings!: (value: unknown) => void;
-  let resolveHistory!: (value: unknown) => void;
   tauri.listen.mockResolvedValue(vi.fn());
-  tauri.invoke.mockImplementation((command: string) => {
+  resetStateFeedsForTests();
+  const feed = createFakeStateFeed({ [HISTORY]: [] });
+  feed.hold(HISTORY);
+  tauri.invoke.mockImplementation(feed.wrap((command: string) => {
     if (command === 'load_shell_settings') return new Promise((resolve) => { resolveSettings = resolve; });
-    if (command === 'list_quick_command_history') return new Promise((resolve) => { resolveHistory = resolve; });
     return Promise.resolve(null);
-  });
+  }, 'command-panel'));
   const view = render(CommandPanelSurface);
-  await waitFor(() => expect(tauri.invoke.mock.calls.some((args) => args[0] === 'list_quick_command_history')).toBe(true));
+  await waitFor(() => expect(feed.subscribeCalls.some((call) => call.topic === HISTORY)).toBe(true));
   await fireEvent.click(view.getByRole('button', { name: 'Close quick commands' }));
   expect(tauri.invoke.mock.calls.some((args) => args[0] === 'hide_command_panel')).toBe(true);
   view.unmount(); // Tauri closes the surface; component disposal is the observable lifecycle boundary.
+  await waitFor(() => expect(feed.unsubscribeCalls.some((call) => call.topic === HISTORY && call.removed)).toBe(true));
   const before = tauri.invoke.mock.calls.length;
   resolveSettings({ entries: [], history: [], orderVersion: 1, listWidth: 180 });
-  resolveHistory([]);
+  feed.release(HISTORY);
   await Promise.resolve();
   expect(tauri.invoke).toHaveBeenCalledTimes(before);
   expect(view.container.textContent).toBe('');
@@ -208,4 +221,16 @@ it('transcript zoom: Ctrl+wheel and Ctrl+plus/minus change only the transcript f
   await fireEvent.keyDown(shell, { key: '-', ctrlKey: true });
   expect(Number(size())).toBe(smallest);
   expect(smallest).toBeLessThan(start);
+});
+
+it('a history feed that fails before its first frame says so in the panel error line', async () => {
+  const tauri = tauriMocks();
+  tauri.listen.mockResolvedValue(vi.fn());
+  resetStateFeedsForTests();
+  const feed = createFakeStateFeed({ [HISTORY]: [] });
+  feed.fail(HISTORY, 'unavailable');
+  tauri.invoke.mockImplementation(feed.wrap(async (command: string) => command === 'load_shell_settings'
+    ? { quickCommands: { entries: [], history: [], orderVersion: 1, listWidth: 180 } } : null, 'command-panel'));
+  const view = render(CommandPanelSurface);
+  await waitFor(() => expect(view.getByRole('alert').textContent).toContain('Run history is unavailable.'));
 });

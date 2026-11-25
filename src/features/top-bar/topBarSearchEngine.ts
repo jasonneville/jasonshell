@@ -6,6 +6,7 @@ import {
   type SearchProgressPayload,
   type SearchProviderTiming
 } from '../../lib/searchEngine';
+import type { SearchScopeHint } from '../../ipc/bindings.js';
 import type { SearchPanelPayload, SearchPanelResult } from '../../lib/searchPanel';
 import type { TaskbarWindow } from '../../lib/taskbarWindows';
 import {
@@ -30,6 +31,8 @@ export interface SearchEngineHost {
   query: string;
   results: SearchPanelResult[];
   resultsQuery: string;
+  resultsSequence: number;
+  readonly scope: SearchScopeHint | null;
   status: string;
   selectedIndex: number;
   presentation: 'anchored' | 'centered';
@@ -119,7 +122,7 @@ export class SearchEngineRunner {
   schedule(query: string, existingRequest?: Request | null) {
     const host = this.#host;
     this.cancelEngineTimer();
-    if (!query.trim()) {
+    if (!query.trim() && !host.scope) {
       host.setResults([], '');
       host.status = 'Search is ready';
       host.queuePublish();
@@ -138,7 +141,8 @@ export class SearchEngineRunner {
   startImmediate(request: SearchEngineQueryRequestState) {
     const host = this.#host;
     if (!shouldApplySearchEngineResponse(request, host.query, this.queries.currentSequence())) return;
-    if (!request.query) {
+    // An empty query still lists a scope of its own (the whole clipboard history).
+    if (!request.query && !host.scope) {
       this.cancelFreshnessRetry();
       this.resetProviderCacheRetry();
       return;
@@ -214,6 +218,7 @@ export class SearchEngineRunner {
       { query: payload.query, phase: payload.phase, results: nextPayload.results }
     );
     host.setResults(nextResultSet.results, nextResultSet.query);
+    if (payload.phase !== 'typing') host.resultsSequence = payload.sequence;
     this.applyStreamedSelection(payload.phase !== 'complete');
     host.status = nextPayload.statusMessage;
     host.queuePublish({ ...nextPayload, results: host.results, selectedIndex: host.selectedIndex });
@@ -234,7 +239,8 @@ export class SearchEngineRunner {
             title: window.title,
             appName: window.processName,
             iconUrl: window.iconUrl
-          }))
+          })),
+          ...(host.scope ? { scope: host.scope } : {})
         }
       });
       if (!shouldApplySearchEngineResponse(
@@ -246,6 +252,7 @@ export class SearchEngineRunner {
       }
       const payload = searchEngineResponseToPanelPayload(response, host.selectedIndex, host.presentation);
       host.setResults(payload.results, response.query);
+      host.resultsSequence = response.sequence;
       this.applyStreamedSelection(false);
       host.status = payload.statusMessage;
       host.queuePublish({ ...payload, selectedIndex: host.selectedIndex, phase: 'complete', sequence: response.sequence });

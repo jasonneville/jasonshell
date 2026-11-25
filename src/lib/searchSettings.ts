@@ -31,6 +31,10 @@ export type SearchSettingsContract = {
   search: {
     resultLimit: number;
     webEngine: WebSearchEngine;
+    /** Text-only, memory-only clipboard history for the `clip ` search. Off by default. */
+    clipboardHistory: boolean;
+    /** Ids of the declarative search plugins the user switched on. */
+    enabledPlugins: string[];
     everything: {
       enabled: boolean;
       installMode: EverythingInstallMode;
@@ -70,6 +74,8 @@ export const DEFAULT_SEARCH_SETTINGS: SearchSettingsContract = {
     search: {
     resultLimit: 50,
     webEngine: 'google',
+    clipboardHistory: false,
+    enabledPlugins: [],
     everything: {
       enabled: true,
       installMode: 'ask',
@@ -110,6 +116,8 @@ export function coerceSearchSettings(value: unknown): SearchSettingsContract {
         defaults.search.resultLimit
       ),
       webEngine: enumValue(WEB_SEARCH_ENGINES, search?.webEngine, defaults.search.webEngine),
+      clipboardHistory: booleanValue(search?.clipboardHistory, defaults.search.clipboardHistory),
+      enabledPlugins: pluginIds(search?.enabledPlugins),
       everything: {
         enabled: booleanValue(everything?.enabled, defaults.search.everything.enabled),
         installMode: enumValue(
@@ -171,6 +179,8 @@ function cloneSearchSettings(settings: SearchSettingsContract): SearchSettingsCo
     search: {
       resultLimit: settings.search.resultLimit,
       webEngine: settings.search.webEngine,
+      clipboardHistory: settings.search.clipboardHistory,
+      enabledPlugins: [...settings.search.enabledPlugins],
       everything: { ...settings.search.everything }
     }
   };
@@ -178,6 +188,13 @@ function cloneSearchSettings(settings: SearchSettingsContract): SearchSettingsCo
 
 function enumValue<const T extends readonly string[]>(values: T, value: unknown, fallback: T[number]): T[number] {
   return typeof value === 'string' && values.includes(value) ? value : fallback;
+}
+
+/** Plugin ids as Rust accepts them; anything else is dropped, duplicates collapse, at most 64. */
+function pluginIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = value.filter((id): id is string => typeof id === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/u.test(id));
+  return [...new Set(ids)].slice(0, 64);
 }
 
 function booleanValue(value: unknown, fallback: boolean): boolean {

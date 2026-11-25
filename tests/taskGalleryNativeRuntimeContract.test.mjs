@@ -58,7 +58,7 @@ test('native monitor placement converts layout once, clamps above live bottom ba
   assert.match(native, /\.clamp\(min_x, max_x\.max\(min_x\)\)/);
   assert.match(native, /bottom_position\.y - padding - height as i32/);
   assert.match(native, /ShowWindow\(hwnd, SW_SHOWNOACTIVATE\)/);
-  assert.match(native, /if args\.focus_gallery && !same_session/);
+  assert.match(native, /if focus_gallery && !same_session/);
 });
 
 test('same-session snapshot must not unconditionally clear all committed native registrations', () => {
@@ -73,13 +73,14 @@ test('same-session snapshot must not unconditionally clear all committed native 
 // Tauri's Windows shadow(true) gives undecorated windows a 1px white native
 // border. CSS already owns the rounded bevel; native frame must not paint past
 // that curve. These builder guards do not certify actual DWM pixels.
-for (const [surface, builder] of [['gallery', 'build_task_gallery_window'], ['single preview', 'build_preview_window']]) {
+// Both windows are lazy now: their builder settings are the `LazySpec` entry plus the one shared builder.
+for (const [surface, label] of [['gallery', 'TASK_GALLERY_LABEL'], ['single preview', 'TASK_PREVIEW_LABEL']]) {
   test(`${surface} builder disables native shadow while retaining transparent undecorated chrome`, () => {
-    const body = shellWindows.match(new RegExp(`fn ${builder}\\([^]*?\\n\\}`))?.[0];
-    assert.ok(body, `${builder} must exist`);
-    assert.match(body, /\.decorations\(false\)/, `${surface} remains undecorated`);
-    assert.match(body, /\.transparent\(true\)/, `${surface} retains transparent rounded corners`);
-    assert.match(body, /\.shadow\(false\)/, `${surface} must disable the Windows native 1px border/shadow`);
-    assert.doesNotMatch(body, /\.shadow\(true\)/, `${surface} must not re-enable native shadow`);
+    const spec = shellWindows.match(new RegExp(`LazySpec \\{\\s*label: ${label},[^]*?\\n    \\},`))?.[0];
+    assert.ok(spec, `${label} must have a lazy window spec`);
+    assert.match(spec, /shadow: false,\s*transparent: true,/, `${surface} disables the Windows native 1px border/shadow and keeps transparent rounded corners`);
+    const builder = shellWindows.match(/fn build_lazy_window<[^]*?\n\}/)?.[0];
+    assert.ok(builder, 'the shared lazy builder must exist');
+    assert.match(builder, /\.decorations\(false\)[^]*\.shadow\(spec\.shadow\)[^]*\.transparent\(spec\.transparent\)/, `${surface} stays undecorated and takes shadow and transparency from its spec`);
   });
 }

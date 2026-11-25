@@ -7,9 +7,13 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
     "allow-copy-speech-history-transcript",
-    "allow-get-speech-history",
+    "allow-get-backdrop-status",
     "allow-hide-speech-history-panel",
-    "allow-load-ui-state"
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-surface-ready",
+    "allow-unsubscribe-state"
   ]
 }

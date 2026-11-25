@@ -11,12 +11,14 @@
     "dev": "vite",
     "build": "npm run themes:check && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "npm run themes:check && npm run bindings:check && svelte-check --tsconfig ./tsconfig.tests.json",
+    "check": "npm run themes:check && npm run motion:check && npm run bindings:check && svelte-check --tsconfig ./tsconfig.tests.json",
     "bindings:generate": "node scripts/bindings.mjs generate",
     "bindings:check": "node scripts/bindings.mjs check",
     "check:src": "svelte-check --tsconfig ./tsconfig.json",
     "themes:generate": "node scripts/generate-theme-palettes.mjs",
     "themes:check": "node scripts/generate-theme-palettes.mjs --check",
+    "motion:generate": "node scripts/generate-motion-tokens.mjs",
+    "motion:check": "node scripts/generate-motion-tokens.mjs --check",
     "test:node": "node scripts/clean-dist-tests.mjs && tsc -p tsconfig.test.json && node --import ./tests/helpers/expandMainRs.mjs --import ./tests/helpers/expandSurfaces.mjs --test tests/*.test.mjs",
     "test:component": "node scripts/run-component-tests.mjs",
     "test": "npm run test:node && npm run test:component",
@@ -44,7 +46,9 @@
     "pretauri": "node scripts/prepare-rustc-wrapper.mjs",
     "tauri": "tauri",
     "validate:fast": "node scripts/run-validation.mjs --fast",
-    "hooks:install": "node scripts/install-git-hooks.mjs"
+    "hooks:install": "node scripts/install-git-hooks.mjs",
+    "release:verify-versions": "node scripts/release/version.mjs",
+    "release:build": "node scripts/release/build.mjs"
   },
   "dependencies": {
     "@fontsource-variable/google-sans": "5.3.2",

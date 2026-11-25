@@ -44,19 +44,20 @@ describe('rendering and opening', () => {
     expect(names()).toEqual(['Alpha', 'Beta', 'Gamma']);
   });
 
-  it('hydration lists the pins from the backend exactly once', async () => {
+  it('hydration shows the pins from the first feed frame, with no pull command', async () => {
     render(TopBar);
     await screen.findByRole('button', { name: 'Open pinned folder Alpha' });
     await settle(50);
-    expect(env.ipc.callsOf('list_pinned_stack_folders')).toHaveLength(1);
+    expect(env.feed.subscribeCalls.filter((call) => call.topic === 'stack-pins')).toHaveLength(1);
+    expect(env.commands()).not.toContain('list_pinned_stack_folders');
   });
 
   it('a backend failure leaves an empty rail instead of crashing the bar', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    env.ipc.on('list_pinned_stack_folders', () => { throw new Error('store locked'); });
+    env.feed.fail('stack-pins', 'failed');
     render(TopBar);
     await screen.findByRole('button', { name: 'Open search' });
-    await waitFor(() => expect(env.commands()).toContain('list_pinned_stack_folders'));
+    await waitFor(() => expect(env.feed.subscribers('stack-pins').map((sub) => sub.label)).toEqual(['top-bar']));
     await settle();
     expect(names()).toEqual([]);
     errors.mockRestore();
@@ -96,9 +97,9 @@ describe('rendering and opening', () => {
     errors.mockRestore();
   });
 
-  it('the stack-pins update event replaces the rail, including removals and additions', async () => {
+  it('a stack-pins feed snapshot replaces the rail, including removals and additions', async () => {
     await mount();
-    await env.events.emit('stack-pins:updated', [PINS[2], { id: 'd', name: 'Delta', path: 'C:\\work\\delta' }]);
+    env.feed.publish('stack-pins', [PINS[2], { id: 'd', name: 'Delta', path: 'C:\\work\\delta' }]);
     await waitFor(() => expect(names()).toEqual(['Gamma', 'Delta']));
   });
 });
@@ -245,7 +246,7 @@ describe('pointer press and reorder', () => {
     expect(env.commands()).not.toContain('begin_stack_popup_focus_loss_hold');
   });
 
-  it('a rejected reorder reloads the real order from the backend', async () => {
+  it('a rejected reorder shows the last order the feed delivered', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     env.ipc.on('reorder_pinned_stack_folders', () => { throw new Error('write failed'); });
     await mount();
@@ -253,8 +254,9 @@ describe('pointer press and reorder', () => {
     await press(button, 10);
     await move(button, 200);
     await release(button, 200);
-    await waitFor(() => expect(env.commands().filter((name) => name === 'list_pinned_stack_folders')).toHaveLength(1));
+    await waitFor(() => expect(env.commands()).toContain('reorder_pinned_stack_folders'));
     await waitFor(() => expect(names()).toEqual(['Alpha', 'Beta', 'Gamma']));
+    expect(env.commands()).not.toContain('list_pinned_stack_folders');
     errors.mockRestore();
   });
 });

@@ -192,7 +192,8 @@ test('typed Tauri wrapper owns canonical invoke and listen contracts', () => {
 });
 
 test('component uses lifecycle-safe listener and accessible native-driven presentation', () => {
-  assert.match(micSource, /let disposed = false;[\s\S]*onMount\(\(\) => \{[\s\S]*if \(disposed\) resolvedUnlisten\(\)/);
+  // The feed subscription is released on unmount and a frame that lands after disposal is ignored.
+  assert.match(micSource, /let disposed = false;[\s\S]*onMount\(\(\) => \{[\s\S]*if \(disposed\) return;[\s\S]*const release = statusFeed\.start\(\);[\s\S]*disposed = true;[\s\S]*stop\(\);\s*release\(\);/);
   assert.match(micSource, /role="status" aria-live="polite"/);
   assert.equal(MIC_CONTROL_PRESENTATION.idle.label, 'Start recording and transcribe');
   assert.equal(MIC_CONTROL_PRESENTATION.recording.label, 'Stop recording and transcribe');
@@ -315,4 +316,19 @@ test('cap finalization event announces finishing without countdown or cancellati
     recording
   );
   assert.doesNotMatch(micSource, /countdown|seconds remaining|cancelled|discarded/i);
+});
+
+test('a finished voice command returns the control to idle for the matching nonce only', () => {
+  for (const state of ['recording', 'transcribing']) {
+    const active = { state, nonce: 9, announcement: 'x' };
+    const done = reduceSpeechEvent(active, { nonce: 9, status: 'commandDone', command: { kind: 'ran', label: 'Run Build' } });
+    assert.equal(done.state, 'idle');
+    assert.equal(done.nonce, null);
+    assert.equal(done.errorCode ?? null, null);
+    assert.equal(MIC_CONTROL_PRESENTATION[done.state].disabled, false);
+    // A stale session's result cannot end a newer session.
+    assert.strictEqual(reduceSpeechEvent(active, { nonce: 8, status: 'commandDone', command: { kind: 'noMatch' } }), active);
+  }
+  // With no active session nothing changes.
+  assert.strictEqual(reduceSpeechEvent(INITIAL_MIC_CONTROL_MODEL, { nonce: 9, status: 'commandDone' }), INITIAL_MIC_CONTROL_MODEL);
 });

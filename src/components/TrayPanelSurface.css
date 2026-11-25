@@ -1,5 +1,5 @@
 .tray-panel {
-  background: var(--js-bg-surface);
+  background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
   border: 1px solid var(--js-color-border-soft);
   border-radius: var(--js-radius-md);
   box-shadow: var(--js-elevation-2);

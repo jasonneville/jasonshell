@@ -36,7 +36,7 @@ test('persistent terminal is its own shell surface and uses delayed first-open s
   assert.match(shellSurface, /\| 'terminal-panel'/);
   assert.match(ipcSurfaces, /terminalPanel: 'terminal-panel'/);
   assert.match(shellWindows, /TERMINAL_PANEL_LABEL: &str = "terminal-panel"/);
-  assert.match(shellWindows, /build_terminal_panel_window/);
+  assert.match(shellWindows, /label: TERMINAL_PANEL_LABEL,/); // lazy: built from LAZY_SPECS on first open
   assert.match(main, /terminal_panel::show_terminal_panel/);
   assert.match(main, /terminal_panel::hide_terminal_panel/);
   assert.match(main, /stack_popup::start_persistent_terminal/);

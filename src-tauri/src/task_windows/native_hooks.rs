@@ -669,7 +669,11 @@ unsafe extern "system" fn win_event_proc(
         EVENT_OBJECT_SHOW => NativeTaskbarLifecycleEvent::Show,
         EVENT_OBJECT_HIDE => NativeTaskbarLifecycleEvent::Hide,
         EVENT_OBJECT_NAMECHANGE => NativeTaskbarLifecycleEvent::NameChange,
-        EVENT_SYSTEM_FOREGROUND => NativeTaskbarLifecycleEvent::Foreground,
+        EVENT_SYSTEM_FOREGROUND => {
+            // Lock-free and I/O-free: search remembers the last external foreground window.
+            crate::window_snap::note_foreground_window(hwnd.0 as isize);
+            NativeTaskbarLifecycleEvent::Foreground
+        }
         EVENT_SYSTEM_MINIMIZESTART => NativeTaskbarLifecycleEvent::MinimizeStart,
         EVENT_SYSTEM_MINIMIZEEND => NativeTaskbarLifecycleEvent::MinimizeEnd,
         _ => return,

@@ -2,8 +2,10 @@ use crate::ipc::IpcError;
 use crate::shell_windows::{
     SEARCH_PANEL_HEIGHT_LOGICAL, SEARCH_PANEL_LABEL, SEARCH_PANEL_WIDTH_LOGICAL, TOP_BAR_LABEL,
 };
+use crate::surface_hide::{request_hide, Outcome, Reason};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::fmt;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
@@ -33,13 +35,153 @@ pub struct CenteredSearchPanelRequest {
     pub height: f64,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeSearchPanelRequest {
+    pub width: f64,
+    pub height: f64,
+    /// True once, at pointer up, with the final size: Rust then saves it as the remembered panel size.
+    /// Intermediate drag sizes resize the window only.
+    #[serde(default)]
+    pub commit: bool,
+}
+
+/// The panel is gone (hidden or focus lost): the rows, the pending confirmation and the remembered
+/// previous window all end with it, so nothing can be resolved against a closed panel. Clipboard rows do
+/// not stay in the stored payload a reopened panel would fetch.
+pub fn search_panel_hidden(app_handle: &AppHandle) {
+    crate::search::actions::retire_registry_for_hide();
+    drop_clipboard_payload(app_handle);
+    #[cfg(target_os = "windows")]
+    crate::window_snap::clear_previous_window();
+}
+
+/// Clipboard history just lost its data (disabled, session lock, exit): the previews it produced go too.
+/// The stored payload loses them, the panel receives an empty update and, when it showed any, is hidden
+/// and the top bar told so its own copy of the rows is dropped as well.
+pub(crate) fn purge_clipboard_rows(app_handle: &AppHandle) {
+    let Some(state) = app_handle.try_state::<Mutex<SearchPanelRuntimeState>>() else {
+        return;
+    };
+    let stored = take_clipboard_rows(&state);
+    let panel = app_handle.get_webview_window(SEARCH_PANEL_LABEL);
+    let visible = panel
+        .as_ref()
+        .is_some_and(|panel| panel.is_visible().unwrap_or(false));
+    // A visible panel may show clipboard rows even when the stored payload no longer has them (a later
+    // publish replaced it): it is emptied and hidden regardless.
+    let emptied = stored.or_else(|| {
+        let guard = state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        visible
+            .then(|| emptied_payload(guard.latest_payload.as_ref()?))
+            .flatten()
+    });
+    if emptied.is_none() && !visible {
+        return;
+    }
+    if let Some(emptied) = emptied {
+        // The panel may be gone already: the stored payload above is what matters then.
+        let _ = app_handle.emit_to(SEARCH_PANEL_LABEL, SEARCH_PANEL_UPDATE_EVENT, emptied);
+    }
+    // No exit motion: the rows must be gone from the screen when this returns. The dismissal's own
+    // cleanup runs even when the window cannot be hidden, as it always did.
+    let _ = request_hide(
+        app_handle,
+        SEARCH_PANEL_LABEL,
+        Reason::SessionLock,
+        |app| {
+            let _ = search_panel_closed(app);
+        },
+        |_| {},
+    );
+}
+
+/// Exit: the stored payload loses its clipboard rows. Nothing is emitted or shown at this point.
+pub(crate) fn drop_clipboard_payload(app_handle: &AppHandle) {
+    if let Some(state) = app_handle.try_state::<Mutex<SearchPanelRuntimeState>>() {
+        let _ = take_clipboard_rows(&state);
+    }
+}
+
+/// Removes clipboard rows whose entry is gone (history cleared, disabled or exiting) from a payload about to
+/// be published, so a search that started before a purge cannot show previews afterwards. Nothing is
+/// selected when a row was removed.
+fn drop_dead_clipboard_rows(payload: &mut Value, is_live: impl Fn(&str) -> bool) {
+    let Some(rows) = payload.get_mut("results").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let before = rows.len();
+    rows.retain(|row| {
+        let clipboard = row.get("kind").and_then(Value::as_str) == Some("clipboard")
+            || row.get("providerId").and_then(Value::as_str) == Some("clipboard");
+        !clipboard || row.get("id").and_then(Value::as_str).is_some_and(&is_live)
+    });
+    if rows.len() != before {
+        if let Some(fields) = payload.as_object_mut() {
+            fields.insert("selectedIndex".into(), Value::from(-1));
+        }
+    }
+}
+
+/// The same payload with no rows, or `None` when it holds no clipboard row. Everything but the rows and
+/// what describes them (selection, status, phase) is kept, so the panel accepts it as the final state of
+/// the search it already shows.
+fn payload_without_clipboard_rows(payload: &Value) -> Option<Value> {
+    let is_clipboard = |row: &Value| {
+        row.get("kind").and_then(Value::as_str) == Some("clipboard")
+            || row.get("providerId").and_then(Value::as_str) == Some("clipboard")
+    };
+    if !payload.get("results")?.as_array()?.iter().any(is_clipboard) {
+        return None;
+    }
+    emptied_payload(payload)
+}
+
+/// The payload with no rows and nothing selected.
+fn emptied_payload(payload: &Value) -> Option<Value> {
+    let mut emptied = payload.clone();
+    let fields = emptied.as_object_mut()?;
+    fields.insert("results".into(), Value::Array(Vec::new()));
+    fields.insert("selectedIndex".into(), Value::from(-1));
+    fields.insert(
+        "statusMessage".into(),
+        Value::from("Clipboard history was cleared"),
+    );
+    fields.insert("phase".into(), Value::from("complete"));
+    Some(emptied)
+}
+
+/// Replaces the stored payload with its emptied form when it holds clipboard rows, and returns it.
+fn take_clipboard_rows(state: &Mutex<SearchPanelRuntimeState>) -> Option<Value> {
+    let mut guard = state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let emptied = payload_without_clipboard_rows(guard.latest_payload.as_ref()?)?;
+    guard.latest_payload = Some(emptied.clone());
+    Some(emptied)
+}
+
+/// Remembers the foreground window before the panel takes focus, unless the panel is already open and
+/// still holds one. A dismissal clears the remembered window at the request, so a reopen during the exit
+/// motion (the panel is still natively visible) captures again. Our own windows are never captured.
+fn remember_previous_window(panel: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if !panel.is_visible().unwrap_or(false) || crate::window_snap::previous_window().is_none() {
+        crate::window_snap::capture_previous_window();
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = panel;
+}
+
 /// Maximum results in one published payload (the renderer shows at most 100).
 const MAX_PANEL_RESULTS: usize = 200;
 /// Hard cap for one serialized payload (result icons are data URLs).
 const MAX_PANEL_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PANEL_TEXT_CHARS: usize = 4096;
 
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SearchPanelResult {
     pub id: String,
@@ -64,6 +206,34 @@ pub struct SearchPanelResult {
     pub run_count: Option<f64>,
     pub top_most: Option<bool>,
     pub provider_health: Option<String>,
+}
+
+impl SearchPanelResult {
+    fn is_clipboard(&self) -> bool {
+        self.kind == "clipboard" || self.provider_id.as_deref() == Some("clipboard")
+    }
+}
+
+impl fmt::Debug for SearchPanelResult {
+    /// A clipboard row's title is a preview of what was copied: it never reaches a log line or an assertion
+    /// message. Icons are large data URLs and are left out of every row.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = f.debug_struct("SearchPanelResult");
+        shown
+            .field("id", &self.id)
+            .field("provider_id", &self.provider_id)
+            .field("kind", &self.kind);
+        if self.is_clipboard() {
+            return shown.field("text", &"<redacted>").finish_non_exhaustive();
+        }
+        shown
+            .field("title", &self.title)
+            .field("subtitle", &self.subtitle)
+            .field("path", &self.path)
+            .field("url", &self.url)
+            .field("record_key", &self.record_key)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -140,6 +310,8 @@ pub fn show_search_panel(
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
+    // A newer show supersedes an exit that is still playing.
+    crate::surface_hide::cancel(&app_handle, SEARCH_PANEL_LABEL);
     let top_bar = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -165,16 +337,19 @@ pub fn show_search_panel(
     );
     let panel_y = top_position.y + top_size.height as i32 + SEARCH_PANEL_MARGIN_PHYSICAL;
 
+    remember_previous_window(&panel);
     panel
         .set_size(PhysicalSize::new(panel_width as u32, panel_height))
         .map_err(|error| format!("Failed to size the search panel: {error}"))?;
     panel
         .set_position(PhysicalPosition::new(panel_x, panel_y))
         .map_err(|error| format!("Failed to position the search panel: {error}"))?;
-    (panel
+    let was_visible = panel.is_visible().unwrap_or(false);
+    panel
         .show()
-        .map_err(|error| format!("Failed to show the search panel: {error}")))
-    .map_err(IpcError::from)
+        .map_err(|error| format!("Failed to show the search panel: {error}"))?;
+    crate::surface_hide::announce_shown(&app_handle, SEARCH_PANEL_LABEL, was_visible);
+    Ok(())
 }
 
 #[tauri::command]
@@ -186,6 +361,8 @@ pub fn show_centered_search_panel(
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
+    // A newer show supersedes an exit that is still playing.
+    crate::surface_hide::cancel(&app_handle, SEARCH_PANEL_LABEL);
     let top_bar = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -210,15 +387,18 @@ pub fn show_centered_search_panel(
         height,
     );
 
+    remember_previous_window(&panel);
     panel
         .set_size(PhysicalSize::new(width, height))
         .map_err(|error| format!("Failed to size centered search panel: {error}"))?;
     panel
         .set_position(PhysicalPosition::new(x, y))
         .map_err(|error| format!("Failed to position centered search panel: {error}"))?;
+    let was_visible = panel.is_visible().unwrap_or(false);
     panel
         .show()
         .map_err(|error| format!("Failed to show centered search panel: {error}"))?;
+    crate::surface_hide::announce_shown(&app_handle, SEARCH_PANEL_LABEL, was_visible);
     (panel
         .set_focus()
         .map_err(|error| format!("Failed to focus centered search panel: {error}")))
@@ -229,7 +409,7 @@ pub fn show_centered_search_panel(
 #[specta::specta]
 pub fn resize_search_panel(
     app_handle: AppHandle,
-    request: CenteredSearchPanelRequest,
+    request: ResizeSearchPanelRequest,
 ) -> Result<(), IpcError> {
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
@@ -237,26 +417,91 @@ pub fn resize_search_panel(
     let scale_factor = panel
         .scale_factor()
         .map_err(|error| format!("Failed to read the search panel scale factor: {error}"))?;
+    let commit = request.commit;
+    let request = CenteredSearchPanelRequest {
+        width: request.width,
+        height: request.height,
+    };
     let logical_size = bounded_centered_search_size(request);
-    (panel
+    panel
         .set_size(PhysicalSize::new(
             (logical_size.width * scale_factor).round() as u32,
             (logical_size.height * scale_factor).round() as u32,
         ))
-        .map_err(|error| format!("Failed to resize search panel: {error}")))
-    .map_err(IpcError::from)
+        .map_err(|error| format!("Failed to resize search panel: {error}"))?;
+    if commit {
+        commit_panel_size(&app_handle, logical_size)?;
+    }
+    Ok(())
+}
+
+/// The panel cannot save UI state itself (no grant), so Rust saves the final size: off the UI thread,
+/// admitted like any mutation, and compare-and-swap retried by the store helper.
+fn commit_panel_size(
+    app_handle: &AppHandle,
+    size: CenteredSearchPanelRequest,
+) -> Result<(), IpcError> {
+    let admission = crate::graceful_exit::admit_mutation(app_handle)?;
+    let app = app_handle.clone();
+    // `bounded_centered_search_size` already limited both to the saved range.
+    let (width, height) = (size.width.round() as u32, size.height.round() as u32);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _admission = admission;
+        // A failed save only means the next open uses the previous remembered size.
+        let _ = crate::ui_state::commit_search_panel_size(&app, width, height);
+    });
+    Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn hide_search_panel(app_handle: AppHandle) -> Result<(), IpcError> {
-    let panel = app_handle
-        .get_webview_window(SEARCH_PANEL_LABEL)
-        .ok_or_else(|| "Search panel window is unavailable".to_string())?;
-    panel
-        .hide()
-        .map_err(|error| format!("Failed to hide the search panel: {error}"))?;
-    (emit_search_panel_closed_to_top_bar(&app_handle)).map_err(IpcError::from)
+pub fn hide_search_panel(
+    app_handle: AppHandle,
+    reason: Option<SearchHideReason>,
+) -> Result<(), IpcError> {
+    let reason = match reason.unwrap_or_default() {
+        SearchHideReason::CloseButton => Reason::CloseButton,
+        // A result was activated: the program it starts needs the foreground now, so no exit motion.
+        SearchHideReason::Activation => Reason::Activation,
+    };
+    hide_search_panel_for(&app_handle, reason)
+}
+
+/// Why the renderer closes the search panel. Escape, the close button and the toggle play the exit;
+/// activating a result (or an action that closes the panel) hides at once.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchHideReason {
+    #[default]
+    CloseButton,
+    Activation,
+}
+
+/// What a dismissal of the search panel does for the rest of the shell: its rows, confirmation and
+/// remembered window end, then the top bar hears `closed`.
+fn search_panel_closed(app_handle: &AppHandle) -> Result<(), String> {
+    search_panel_hidden(app_handle);
+    emit_search_panel_closed_to_top_bar(app_handle)
+}
+
+/// Hides the panel for `reason`: a dismissal plays the exit first, anything else hides at once.
+pub(crate) fn hide_search_panel_for(
+    app_handle: &AppHandle,
+    reason: Reason,
+) -> Result<(), IpcError> {
+    match request_hide(
+        app_handle,
+        SEARCH_PANEL_LABEL,
+        reason,
+        |app| {
+            let _ = search_panel_closed(app);
+        },
+        |_| {},
+    ) {
+        Outcome::Absent => Err("Search panel window is unavailable".to_string().into()),
+        Outcome::Done | Outcome::Closing => Ok(()),
+        Outcome::Failed(error) => Err(format!("Failed to hide the search panel: {error}").into()),
+    }
 }
 
 pub fn emit_search_panel_closed_to_top_bar(app_handle: &AppHandle) -> Result<(), String> {
@@ -275,8 +520,9 @@ pub fn publish_search_panel(
 ) -> Result<(), IpcError> {
     crate::ipc::policy::authorize(&window, "publish_search_panel")?;
     payload.validate()?;
-    let payload = serde_json::to_value(&payload)
+    let mut payload = serde_json::to_value(&payload)
         .map_err(|_| IpcError::invalid("Search payload is not serializable"))?;
+    drop_dead_clipboard_rows(&mut payload, crate::clipboard_history::row_is_live);
     if !store_search_panel_payload(&state, payload.clone()) {
         return Ok(());
     }
@@ -346,6 +592,11 @@ pub async fn open_search_url(window: WebviewWindow, url: String) -> Result<(), I
     })
     .await)
         .map_err(IpcError::from)
+}
+
+/// The same launch `open_search_url` performs, for a caller that already runs on a blocking worker.
+pub(crate) fn open_search_url_blocking(url: String) -> Result<(), String> {
+    crate::ipc::workers::run_interactive_blocking("open_search_url", move || open_url_native(&url))
 }
 
 #[cfg(target_os = "windows")]
@@ -862,3 +1113,7 @@ mod tests {
         assert_eq!(stored["statusMessage"], "Showing search results");
     }
 }
+
+#[cfg(test)]
+#[path = "search_panel_tier3c_tests.rs"]
+mod tier3c_tests;

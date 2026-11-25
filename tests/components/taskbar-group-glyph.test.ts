@@ -2,13 +2,24 @@ import { render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { tauriMocks } from './setup';
 import BottomBar from '../../src/components/BottomBar.svelte';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createFakeStateFeed } from '../support/mockStateFeed';
+import { EMPTY_UI_STATE } from '../support/settingsFeed';
 
 // Real BottomBar and shared button; mocked IPC only. jsdom proves DOM contracts,
 // not CSS layout. Browser cell geometry lives in bottom-bar-alignment-checks.js.
 const bridge = tauriMocks();
 const icon = 'http://icon.localhost/66666666666666666666666666666666';
 
+/** Routes the feed commands to a fake Rust feed that publishes `windows`; everything else answers like a quiet shell. */
+function serveFeed(windows: unknown[]) {
+  // Settings are the Rust `settings` topic: the bar's first frame, no pull.
+  const server = createFakeStateFeed({ 'ui-state': EMPTY_UI_STATE, settings: { ui: { lockBottomBarHeight: true, bottomBarHeightLogical: 32.4 } }, 'taskbar-windows': { windows }, 'taskbar-launchers': [] });
+  bridge.invoke.mockImplementation(server.wrap(async () => undefined, 'bottom-bar'));
+}
+
 beforeEach(() => {
+  resetStateFeedsForTests();
   bridge.listen.mockResolvedValue(() => {});
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
 });
@@ -19,12 +30,7 @@ async function mountCapsule(count = 4) {
     processId: 100 + index, iconUrl: icon, isActive: false, isMinimized: false,
     activityState: 'idle', attentionState: 'idle', toastCount: 0
   }));
-  bridge.invoke.mockImplementation(async (name: string) => {
-    if (name === 'list_open_task_windows') return windows;
-    if (name === 'list_pinned_taskbar_apps') return [];
-    if (name === 'load_shell_settings') return { ui: { lockBottomBarHeight: true, bottomBarHeightLogical: 32.4 } };
-    return undefined;
-  });
+  serveFeed(windows);
   const mounted = render(BottomBar);
   const capsule = await waitFor(() => {
     const button = document.querySelector<HTMLButtonElement>('.task-capsule');
@@ -120,12 +126,7 @@ it('windows without an icon (empty URL) or with a stale data: URL render no imag
     { hwnd: '1', title: 'Blank', processName: 'Blank', processId: 1, iconUrl: '', isActive: false, isMinimized: false, activityState: 'idle', attentionState: 'idle', toastCount: 0 },
     { hwnd: '2', title: 'Stale', processName: 'Stale', processId: 2, iconUrl: 'data:image/png;base64,AAAA', isActive: false, isMinimized: false, activityState: 'idle', attentionState: 'idle', toastCount: 0 }
   ];
-  bridge.invoke.mockImplementation(async (name: string) => {
-    if (name === 'list_open_task_windows') return windows;
-    if (name === 'list_pinned_taskbar_apps') return [];
-    if (name === 'load_shell_settings') return { ui: { lockBottomBarHeight: true, bottomBarHeightLogical: 32.4 } };
-    return undefined;
-  });
+  serveFeed(windows);
   render(BottomBar);
   await waitFor(() => expect(document.querySelectorAll('.task-icon').length).toBeGreaterThanOrEqual(2));
   for (const image of document.querySelectorAll('.task-icon')) expect(image.hasAttribute('src')).toBe(false);

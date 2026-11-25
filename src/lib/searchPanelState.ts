@@ -50,6 +50,19 @@ export function applySearchPanelPayload(
   };
 }
 
+/**
+ * The state without any clipboard row. Clipboard rows are previews of copied text that exist only while
+ * the history does; the panel drops them whenever it is hidden, so they cannot show again from this
+ * webview's memory after the history was cleared.
+ */
+export function withoutClipboardRows(current: SearchPanelViewState): SearchPanelViewState {
+  const isClipboard = (result: SearchPanelResult) => result.kind === 'clipboard' || result.providerId === 'clipboard';
+  if (!current.results.some(isClipboard)) {
+    return current;
+  }
+  return { ...current, results: [], selectedIndex: -1 };
+}
+
 export function shouldRevealSelectedResult(selectedIndex: number, resultCount: number) {
   return selectedIndex >= 0 && selectedIndex < resultCount;
 }

@@ -5,8 +5,12 @@ use crate::search::matcher::{
     best_match, full_highlight, query_tokens as match_query_tokens, MatchField, MatchTier,
 };
 use crate::search::providers::bookmarks::BookmarkMatch;
+use crate::search::providers::clipboard::CLIPBOARD_MATCH_REASON;
+use crate::search::providers::plugins::PLUGIN_TEMPLATE_REASON;
 use crate::search::providers::quick_commands::QuickCommandMatch;
 use crate::search::providers::web::{WEB_BARE_DOMAIN_REASON, WEB_SEARCH_ID, WEB_URL_REASON};
+use crate::search::providers::window_actions::WINDOW_ACTION_MATCH_REASON;
+use crate::search::usage::{usage_key, UsageBook};
 use std::collections::HashMap;
 
 /// Above every attainable match, kind, provider and intent total.
@@ -15,6 +19,11 @@ const CALCULATOR_SCORE: i32 = 20_000;
 const EXPLICIT_URL_SCORE: i32 = 15_000;
 /// `logo.ai` is also a filename: just below the weakest exact or prefix file match (1650 + 200 + 80).
 const BARE_DOMAIN_SCORE: i32 = 1_900;
+/// Rows the user asked for by prefix or scope (`clip `, `snap left`, `gh text`): their provider decided the
+/// match, and its own order (`provider_signal`, newest or best first) is kept.
+const CLIPBOARD_SCORE: i32 = 12_000;
+const WINDOW_ACTION_SCORE: i32 = 11_000;
+const PLUGIN_TEMPLATE_SCORE: i32 = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MatchQuality {
@@ -47,6 +56,17 @@ pub(crate) fn rank_visible_results(
     rows: Vec<SearchResult>,
     limit: usize,
 ) -> Vec<SearchResult> {
+    rank_visible_results_with_usage(query, rows, limit, &UsageBook::default())
+}
+
+/// [`rank_visible_results`] with the saved usage book: a row the user has opened before earns a small,
+/// capped boost, far below the gap between match tiers.
+pub(crate) fn rank_visible_results_with_usage(
+    query: &str,
+    rows: Vec<SearchResult>,
+    limit: usize,
+    usage: &UsageBook,
+) -> Vec<SearchResult> {
     if query.trim().is_empty() {
         return Vec::new();
     }
@@ -65,7 +85,8 @@ pub(crate) fn rank_visible_results(
         let Some(score) = score_row(&row, &query_text, &tokens, intent) else {
             continue;
         };
-        row.score = score.score;
+        let boost = usage_key(&row).map_or(0, |key| usage.boost(&key));
+        row.score = score.score + boost;
         row.match_reason = score.reason.to_string();
         row.title_highlight_data = score.title_highlight_data;
         row.subtitle_highlight_data = score.subtitle_highlight_data;
@@ -127,6 +148,21 @@ fn provider_owned_score(
             WEB_BARE_DOMAIN_REASON,
         ),
         SearchProviderId::Web => (MatchQuality::Exact, EXPLICIT_URL_SCORE, WEB_URL_REASON),
+        SearchProviderId::Clipboard => (
+            MatchQuality::Exact,
+            CLIPBOARD_SCORE + row.provider_signal,
+            CLIPBOARD_MATCH_REASON,
+        ),
+        SearchProviderId::WindowActions => (
+            MatchQuality::Exact,
+            WINDOW_ACTION_SCORE + row.provider_signal,
+            WINDOW_ACTION_MATCH_REASON,
+        ),
+        SearchProviderId::Plugins if row.match_reason == PLUGIN_TEMPLATE_REASON => (
+            MatchQuality::Exact,
+            PLUGIN_TEMPLATE_SCORE,
+            PLUGIN_TEMPLATE_REASON,
+        ),
         SearchProviderId::Commands => {
             let tier = QuickCommandMatch::of_row(row)?;
             let bases = kind_base(row.kind)
@@ -370,6 +406,8 @@ fn kind_base(kind: SearchResultKind) -> i32 {
         SearchResultKind::File => 200,
         SearchResultKind::Calculator => 180,
         SearchResultKind::Bookmark | SearchResultKind::Web => 120,
+        // Scored by their providers (see `provider_owned_score`), never by this table.
+        SearchResultKind::Clipboard | SearchResultKind::WindowAction => 0,
     }
 }
 
@@ -382,7 +420,12 @@ fn provider_base(provider_id: SearchProviderId) -> i32 {
         SearchProviderId::OpenWindows => 120,
         SearchProviderId::Everything => 80,
         SearchProviderId::Calculator => 40,
-        SearchProviderId::Bookmarks | SearchProviderId::Web | SearchProviderId::Diagnostics => 0,
+        SearchProviderId::Plugins => 100,
+        SearchProviderId::Bookmarks
+        | SearchProviderId::Web
+        | SearchProviderId::Diagnostics
+        | SearchProviderId::Clipboard
+        | SearchProviderId::WindowActions => 0,
     }
 }
 
@@ -445,6 +488,9 @@ fn provider_order(provider_id: SearchProviderId) -> usize {
         SearchProviderId::Web => 7,
         SearchProviderId::Bookmarks => 8,
         SearchProviderId::Diagnostics => 9,
+        SearchProviderId::Clipboard => 10,
+        SearchProviderId::WindowActions => 11,
+        SearchProviderId::Plugins => 12,
     }
 }
 

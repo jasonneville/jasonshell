@@ -36,7 +36,8 @@
   >(null);
   let draftOrigin: { element: HTMLElement; label: string | null; text: string } | null = null;
   let selectionAnswer: ((answer: boolean) => void) | null = null;
-  let selectionPromptDeferred = false;
+  /** Dialogs that currently defer the selection prompt; each hold is released exactly once. */
+  let selectionPromptHolds = 0;
   let settleDeferredSelection: ((resume: boolean) => void) | null = null;
   const core = [
     ['--js-color-bg', 'Background'], ['--js-color-surface', 'Surface'],
@@ -80,17 +81,18 @@
 
   export function deferSelectionPrompt(): boolean {
     if (confirmation) return false;
-    selectionPromptDeferred = true;
+    selectionPromptHolds += 1;
     return true;
   }
 
   export function resumeSelectionPrompt() {
-    selectionPromptDeferred = false;
-    settleDeferredSelection?.(true);
+    if (selectionPromptHolds === 0) return;
+    selectionPromptHolds -= 1;
+    if (selectionPromptHolds === 0) settleDeferredSelection?.(true);
   }
 
   async function selectionRequested(id: string, expiresAt?: number): Promise<boolean> {
-    if (selectionPromptDeferred) {
+    if (selectionPromptHolds > 0) {
       const resume = await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => settleDeferredSelection?.(false), Math.max(0, (expiresAt ?? Date.now()) - Date.now()));
         settleDeferredSelection = (allowed) => {

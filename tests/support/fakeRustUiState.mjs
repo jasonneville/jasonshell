@@ -4,7 +4,7 @@
 // reaches every attached "window" (UiStateClient) the way `ui-state:changed` does.
 import { UiStateClient } from '../../dist-tests/lib/uiState.js';
 
-const SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder'];
+const SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel'];
 
 export function memoryStorage(entries = []) {
   const values = new Map(entries);
@@ -31,6 +31,15 @@ function validate(section, value) {
     if (typeof value.selectedId !== 'string' || !value.selectedId) bad('Saved themes need a selected theme id');
     if (!Array.isArray(value.customThemes) || value.customThemes.length > 100) bad('At most 100 custom themes are supported');
     if (new Set(value.customThemes.map((theme) => theme.id)).size !== value.customThemes.length) bad('Duplicate custom theme IDs');
+  } else if (section === 'searchUsage') {
+    // Mirrors src-tauri/src/ui_state.rs (Tier 3 item 3 R5): versioned counts, <= 1000 keys of <= 256 chars, counts 1..=1_000_000, <= 256 KiB.
+    if (!value || typeof value !== 'object' || value.version !== 1 || Object.keys(value).sort().join() !== 'counts,version') bad('Unsupported search usage schema');
+    const entries = value.counts && typeof value.counts === 'object' && !Array.isArray(value.counts) ? Object.entries(value.counts) : bad('Search usage counts must be an object');
+    if (entries.length > 1000 || JSON.stringify(value).length > 256 * 1024) bad('Search usage exceeds its caps');
+    if (entries.some(([key, count]) => !key || [...key].length > 256 || !Number.isInteger(count) || count < 1 || count > 1_000_000)) bad('Invalid search usage entry');
+  } else if (section === 'searchPanel') {
+    const inRange = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
+    if (!value || value.version !== 1 || Object.keys(value).sort().join() !== 'height,version,width' || !inRange(value.width, 420, 1200) || !inRange(value.height, 320, 900)) bad('Invalid search panel size');
   } else if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item)) {
     bad('Order lists hold non-empty strings');
   }

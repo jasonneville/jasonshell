@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unsubscribe-state"
+description = "Enables the unsubscribe_state command without any pre-configured scope."
+commands.allow = ["unsubscribe_state"]
+
+[[permission]]
+identifier = "deny-unsubscribe-state"
+description = "Denies the unsubscribe_state command without any pre-configured scope."
+commands.deny = ["unsubscribe_state"]

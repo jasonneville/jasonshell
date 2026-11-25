@@ -1,7 +1,7 @@
 import '../../../src/app.css';
 import { mount, tick } from 'svelte';
 import BottomBar from '../../../src/components/BottomBar.svelte';
-import { ledger, rows, settings, publish, control } from './edge-bridge';
+import { feed, ledger, rows, settings, publish, control } from './edge-bridge';
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') === 'light' ? 'base-light' : 'base-dark';
 document.getElementById('host')!.style.height = `${settings.ui.bottomBarHeightLogical}px`;
 mount(BottomBar, { target: document.getElementById('host')! });
@@ -17,5 +17,5 @@ Object.assign(window, { edgeFixture: { ledger, rows, settings, publish, control,
     return [name, { face: rect(button), children: [...button.children].map(rect), disabled: button.disabled,
       edgeHit: document.elementFromPoint((rect(button).left + rect(button).right) / 2, innerHeight - 1)?.closest('button') === button }];
   })),
-  snapshot: async (windows = rows) => { await publish('taskbar:windows-snapshot', { sequence: Date.now(), windows }); await tick(); }
+  snapshot: async (windows = rows) => { feed.publish('taskbar-windows', { windows }); await tick(); }
 } });

@@ -182,7 +182,7 @@ impl BoundedIntake {
         }
     }
 
-    fn reason(&self) -> Option<InputCloseReason> {
+    pub(crate) fn reason(&self) -> Option<InputCloseReason> {
         code_reason(self.close_state.load(Ordering::Acquire))
     }
 }

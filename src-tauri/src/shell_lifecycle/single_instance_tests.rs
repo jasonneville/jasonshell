@@ -2,6 +2,7 @@
 
 use super::*;
 use std::sync::atomic::AtomicUsize;
+use std::sync::Mutex;
 
 fn unique(tag: &str) -> String {
     format!(
@@ -484,4 +485,187 @@ fn reply_text_is_stripped_of_terminal_control_sequences() {
 fn forwarding_status_is_unavailable_until_a_server_runs() {
     // Unit tests never call start_server, so the global must read unavailable.
     assert_eq!(forwarding_status(), "unavailable");
+}
+
+// ---------------------------------------------------- client identity (installer exit verb)
+
+type Seen = Arc<Mutex<Vec<(Vec<String>, ClientInfo)>>>;
+
+fn start_recording(name: &str) -> (PipeServer, Seen) {
+    let seen: Seen = Arc::default();
+    let sink = seen.clone();
+    let pipe = create_pipe_instance(name, &sid()).expect("pipe");
+    let server = PipeServer::start_with_client_info(
+        pipe,
+        Arc::new(move |argv, client| {
+            sink.lock().unwrap().push((argv, client));
+            Reply::new(ReplyStatus::Accepted, "recorded")
+        }),
+        ServerConfig {
+            io_timeout: Duration::from_secs(2),
+        },
+    )
+    .expect("server");
+    (server, seen)
+}
+
+#[test]
+fn the_server_reads_the_client_image_from_the_os_not_from_the_payload() {
+    let name = test_pipe_name("client-info");
+    let (server, seen) = start_recording(&name);
+    // This test process IS the server's executable image, so the OS-derived answer is a proven "yes".
+    forward(&name, &argv(&["x"]), fast_client()).expect("reply");
+    let recorded = seen.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].0, argv(&["x"]));
+    assert_eq!(recorded[0].1.image_matches, Some(true));
+    server.stop();
+}
+
+#[test]
+fn a_client_running_a_different_image_is_reported_as_not_matching() {
+    const POWERSHELL: &str = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    if !std::path::Path::new(POWERSHELL).exists() {
+        return;
+    }
+    let name = test_pipe_name("foreign-client");
+    let short = name.trim_start_matches("\\\\.\\pipe\\").to_string();
+    let (server, seen) = start_recording(&name);
+    let script = std::env::temp_dir().join(format!("{}.ps1", unique("foreign")));
+    std::fs::write(
+        &script,
+        format!(
+            "$c = New-Object System.IO.Pipes.NamedPipeClientStream('.', '{short}', [System.IO.Pipes.PipeDirection]::InOut)\n\
+             $c.Connect(5000)\n\
+             $b = [Text.Encoding]::UTF8.GetBytes('{{\"v\":1,\"argv\":[\"--internal-installer-exit-request\",\"--confirmed\"]}}')\n\
+             $l = [BitConverter]::GetBytes([uint32]$b.Length)\n\
+             $c.Write($l, 0, 4); $c.Write($b, 0, $b.Length); $c.Flush()\n\
+             $r = New-Object byte[] 4096; [void]$c.Read($r, 0, 4096)\n"
+        ),
+    )
+    .expect("script");
+    let status = std::process::Command::new(POWERSHELL)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&script)
+        .status();
+    let _ = std::fs::remove_file(&script);
+    server.stop();
+    assert!(status.expect("powershell runs").success());
+    let recorded = seen.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1, "the foreign client reached the handler");
+    assert_eq!(recorded[0].0, crate::installer_exit::wire_argv());
+    assert_eq!(
+        recorded[0].1.image_matches,
+        Some(false),
+        "a foreign process sending the exact wire verb is still identified as foreign"
+    );
+    // ...and the production decision refuses it.
+    let reply = crate::shell_lifecycle::forward::handle_installer_exit_request(
+        &recorded[0].0,
+        recorded[0].1,
+        false,
+        || panic!("a foreign client must never start the exit"),
+    );
+    assert_eq!(reply.status, ReplyStatus::Rejected);
+}
+
+// ------------------------------------------- forward::handle_installer_exit_request
+
+mod installer_exit_reply {
+    use super::*;
+    use crate::graceful_exit::ExitRequest;
+    use crate::installer_exit::wire_argv;
+    use crate::shell_lifecycle::forward::handle_installer_exit_request;
+    use std::cell::Cell;
+
+    const SAME: ClientInfo = ClientInfo {
+        image_matches: Some(true),
+    };
+    const FOREIGN: ClientInfo = ClientInfo {
+        image_matches: Some(false),
+    };
+    const UNKNOWN: ClientInfo = ClientInfo {
+        image_matches: None,
+    };
+
+    fn run(
+        argv: &[String],
+        client: ClientInfo,
+        exiting: bool,
+        outcome: Result<ExitRequest, String>,
+    ) -> (Reply, usize) {
+        let started = Cell::new(0);
+        let reply = handle_installer_exit_request(argv, client, exiting, || {
+            started.set(started.get() + 1);
+            outcome
+        });
+        (reply, started.get())
+    }
+
+    #[test]
+    fn a_confirmed_request_from_the_same_image_starts_the_graceful_exit_once() {
+        let (reply, started) = run(&wire_argv(), SAME, false, Ok(ExitRequest::Accepted));
+        assert_eq!((reply.status, started), (ReplyStatus::Accepted, 1));
+    }
+
+    #[test]
+    fn an_exit_that_was_accepted_meanwhile_answers_exiting_not_a_second_exit() {
+        let (reply, started) = run(&wire_argv(), SAME, false, Ok(ExitRequest::AlreadyAccepted));
+        assert_eq!((reply.status, started), (ReplyStatus::Exiting, 1));
+        let (reply, started) = run(&wire_argv(), SAME, true, Ok(ExitRequest::Accepted));
+        assert_eq!((reply.status, started), (ReplyStatus::Exiting, 0));
+    }
+
+    #[test]
+    fn a_coordinator_failure_is_an_error_reply_without_internal_detail() {
+        let (reply, started) = run(
+            &wire_argv(),
+            SAME,
+            false,
+            Err("C:\\secret\\path failed".into()),
+        );
+        assert_eq!((reply.status, started), (ReplyStatus::Error, 1));
+        assert!(!reply.message.contains("secret"));
+    }
+
+    #[test]
+    fn everything_else_fails_closed_and_never_starts_an_exit() {
+        let unconfirmed = argv(&["--internal-installer-exit-request"]);
+        let extra = argv(&["--internal-installer-exit-request", "--confirmed", "x"]);
+        let cases = [
+            (wire_argv(), FOREIGN, false),
+            (wire_argv(), UNKNOWN, false),
+            (wire_argv(), FOREIGN, true),
+            (wire_argv(), UNKNOWN, true),
+            (unconfirmed, SAME, false),
+            (extra, SAME, false),
+            (argv(&[]), SAME, false),
+        ];
+        for (args, client, exiting) in cases {
+            let (reply, started) = run(&args, client, exiting, Ok(ExitRequest::Accepted));
+            assert_eq!(
+                reply.status,
+                ReplyStatus::Rejected,
+                "{args:?} {client:?} {exiting}"
+            );
+            assert_eq!(started, 0, "{args:?} {client:?} {exiting}");
+        }
+    }
+
+    #[test]
+    fn rejection_messages_are_fixed_texts_that_do_not_echo_the_request() {
+        let (reply, _) = run(
+            &argv(&["--internal-installer-exit-request", "C:\\leak"]),
+            SAME,
+            false,
+            Ok(ExitRequest::Accepted),
+        );
+        assert!(!reply.message.contains("leak"));
+    }
 }

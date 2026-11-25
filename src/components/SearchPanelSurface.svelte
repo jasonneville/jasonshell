@@ -4,7 +4,9 @@
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { createLatest } from '../lib/latest';
-  import { IconButton, panelEnter, Select } from '../ui';
+  import { EVENTS } from '../ipc/events.js';
+  import type { RunSearchResultActionResponse, SearchActionRequest } from '../ipc/bindings.js';
+  import { Button, IconButton, panelEnter, panelExit, Select } from '../ui';
   import {
     getSearchPanelPayload,
     hideSearchPanel,
@@ -12,14 +14,19 @@
     resizeSearchPanel,
     SEARCH_PANEL_UPDATE_EVENT,
     writeCenteredSearchPanelSize,
+    type CenteredSearchPanelSize,
     type SearchPanelPayload,
     type SearchPanelResult
   } from '../lib/searchPanel';
   import {
     applySearchPanelPayload,
     defaultSearchPanelViewState,
-    shouldRevealSelectedResult
+    shouldRevealSelectedResult,
+    withoutClipboardRows
   } from '../lib/searchPanelState';
+  import type { ActionPanelTarget } from '../features/search/actionPanel.svelte';
+  import SearchActionPanel from '../features/search/SearchActionPanel.svelte';
+  import SearchResultGlyph from '../features/search/SearchResultGlyph.svelte';
   import { createSearchPanelEmitter } from '../features/search/searchPanelEmits';
   import { setFolderDragPayload } from '../lib/folderDrag';
   import {
@@ -31,6 +38,7 @@
     selectedVisibleRowIndex,
     searchVisibleRowIdentity,
     searchResultActionHints,
+    searchResultKindLabel,
     type SearchVisibleRow,
     shouldContinueSearchPanelFallbackPolling
   } from '../features/search/searchUxState';
@@ -46,6 +54,7 @@
     { value: 'setting', label: 'Settings' },
     { value: 'folder', label: 'Folders' },
     { value: 'command', label: 'Commands' },
+    { value: 'clipboard', label: 'Clipboard' },
     { value: 'everything', label: 'Everything' }
   ];
   let searchScope = $state('all');
@@ -62,7 +71,17 @@
     startY: number;
     startWidth: number;
     startHeight: number;
+    last: CenteredSearchPanelSize | null;
   } | null = null;
+  let actionTarget = $state.raw<ActionPanelTarget | null>(null);
+  // An interim payload may omit the bound row for a moment; nothing runs until it is back.
+  let actionTargetPresent = $state(true);
+  let actionNotice = $state('');
+  // Sequence of the search that supplied the rows on screen: a typing payload keeps the older rows.
+  let resultSequence = $state(0);
+  // An action the top bar never answers (it closed, the relay dropped) must not leave the panel busy forever.
+  const ACTION_ANSWER_TIMEOUT_MS = 15_000;
+  const pendingActions = new Map<string, { settle: (response: RunSearchResultActionResponse) => void; timer: number }>();
   const query = $derived(panelState.query);
   const displayedQuery = $derived(optimisticQueryDraft ?? query);
   const results = $derived(panelState.results);
@@ -82,7 +101,7 @@
   const selectedRowIndex = $derived(presentation === 'centered' && underlyingSelectedRowIndex < 0 && visibleRows.length
     ? implicitSearchSelectionIndex(selectableResults, interim) : underlyingSelectedRowIndex);
   const selectedRow = $derived(selectedRowIndex >= 0 ? visibleRows[selectedRowIndex] : null);
-  const visibleStatusMessage = $derived(searchPanelStatusMessage(statusMessage, results.length));
+  const visibleStatusMessage = $derived(actionNotice || searchPanelStatusMessage(statusMessage, results.length));
   const emitToTopBar = createSearchPanelEmitter();
 
   // Reveal only when the selected row or row count changes; the reveal itself reads other state untracked.
@@ -93,7 +112,12 @@
   });
 
   function applyPayload(payload: SearchPanelPayload | null) {
+    const previousQuery = panelState.query.trim();
     panelState = applySearchPanelPayload(panelState, payload);
+    if (panelState.phase !== 'typing') {
+      resultSequence = panelState.sequence;
+    }
+    syncActionPanel(panelState.query.trim() !== previousQuery);
     if (panelState.query === '' || optimisticQueryDraft === panelState.query) {
       optimisticQueryDraft = null;
     }
@@ -105,6 +129,13 @@
 
   onMount(() => {
     const unsubscribe = subscribeAll([
+      () => listenHere<{ requestId: string; response: RunSearchResultActionResponse }>(EVENTS.searchPanelActionResult, ({ payload }) => {
+        const pending = pendingActions.get(payload.requestId);
+        if (!pending) return;
+        window.clearTimeout(pending.timer);
+        pendingActions.delete(payload.requestId);
+        pending.settle(payload.response);
+      }),
       () => listenHere<SearchPanelPayload>(SEARCH_PANEL_UPDATE_EVENT, (event) => {
         restartFallbackToken();
         stopFallbackPolling();
@@ -117,8 +148,15 @@
       })
     ]);
     scheduleFallbackPoll(0);
+    // The shell hides this window the moment it loses focus: clipboard previews do not stay in memory.
+    const dropClipboardRows = () => {
+      panelState = withoutClipboardRows(panelState);
+    };
+    window.addEventListener('blur', dropClipboardRows);
 
     return () => {
+      window.removeEventListener('blur', dropClipboardRows);
+      dropPendingActions();
       fallbackPolls.retire();
       stopFallbackPolling();
       unsubscribe();
@@ -191,7 +229,13 @@
   }
 
   function updateQuery(event: Event) {
-    const value = (event.currentTarget as HTMLInputElement).value;
+    const input = event.currentTarget as HTMLInputElement;
+    if (actionTarget) {
+      input.value = displayedQuery;
+      return;
+    }
+    const value = input.value;
+    actionNotice = '';
     optimisticQueryDraft = value;
     announcePanelInteraction();
     queueQueryEmit(value);
@@ -205,7 +249,104 @@
     queryInput?.focus({ preventScroll: true });
   }
 
+  // ---- Ctrl+K action panel -----------------------------------------------------------------
+
+  function handleActionHotkey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.key.toLowerCase() !== 'k') return;
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (!event.repeat) toggleActions(focusedRow(event.target) ?? selectedRow);
+  }
+
+  function focusedRow(target: EventTarget | null): SearchVisibleRow | null {
+    const id = target instanceof Element ? target.closest('.result-row')?.id : undefined;
+    return visibleRows.find((row) => row.domId === id) ?? null;
+  }
+
+  function toggleActions(row: SearchVisibleRow | null) {
+    if (actionTarget) {
+      closeActions();
+      return;
+    }
+    const recordKey = row?.result.recordKey;
+    if (!row || !recordKey) return;
+    actionNotice = '';
+    actionTargetPresent = true;
+    actionTarget = { resultId: row.id, recordKey, resultIndex: row.resultIndex, title: row.result.title };
+    announcePanelInteraction();
+  }
+
+  function closeActions(message?: string | null) {
+    const target = actionTarget;
+    if (!target) return;
+    actionTarget = null;
+    dropPendingActions();
+    actionNotice = message ?? '';
+    void restoreFocusAfterActions(target);
+  }
+
+  async function restoreFocusAfterActions(target: ActionPanelTarget) {
+    await tick();
+    if (queryInput) queryInput.focus({ preventScroll: true });
+    else resultRows[visibleRows.findIndex((row) => isActionTarget(row.result, target))]?.focus({ preventScroll: true });
+  }
+
+  function isActionTarget(result: SearchPanelResult, target: ActionPanelTarget) {
+    return result.id === target.resultId && result.recordKey === target.recordKey;
+  }
+
+  /** Follow the bound row by identity through streaming payloads; another query or a lost row ends the panel. */
+  function syncActionPanel(queryChanged: boolean) {
+    if (queryChanged) actionNotice = '';
+    const target = actionTarget;
+    if (!target) return;
+    if (queryChanged) {
+      closeActions();
+      return;
+    }
+    actionTargetPresent = panelState.results.some((result) => isActionTarget(result, target));
+    if (!actionTargetPresent && panelState.phase === 'complete') {
+      closeActions('Result is no longer available');
+    }
+  }
+
+  function dropPendingActions() {
+    for (const pending of pendingActions.values()) window.clearTimeout(pending.timer);
+    pendingActions.clear();
+  }
+
+  function runAction(request: SearchActionRequest): Promise<RunSearchResultActionResponse> {
+    return new Promise((resolve, reject) => {
+      const forget = () => {
+        const pending = pendingActions.get(request.requestId);
+        if (pending) window.clearTimeout(pending.timer);
+        pendingActions.delete(request.requestId);
+      };
+      const timer = window.setTimeout(() => {
+        pendingActions.delete(request.requestId);
+        reject(new Error('The action did not answer in time'));
+      }, ACTION_ANSWER_TIMEOUT_MS);
+      pendingActions.set(request.requestId, { settle: resolve, timer });
+      emitToTopBar.action(request).catch((error) => {
+        forget();
+        reject(error);
+      });
+    });
+  }
+
   function handleQueryKeydown(event: KeyboardEvent) {
+    if (actionTarget) {
+      if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) {
+        event.preventDefault();
+        if (event.key === 'Escape' && !event.repeat) closeActions();
+      }
+      return;
+    }
+    // Held down since dismissing the action panel: that press is spent.
+    if (event.key === 'Escape' && event.repeat) {
+      event.preventDefault();
+      return;
+    }
     if (isCtrlEnterHotkey(event)) {
       event.preventDefault();
       pinSelectedFolder();
@@ -338,7 +479,19 @@
 
   function queueQueryEmit(value: string) {
     queryInputSequence += 1;
-    emitToTopBar.query({ query: value, inputSequence: queryInputSequence });
+    emitToTopBar.query({
+      query: value,
+      inputSequence: queryInputSequence,
+      ...(searchScope === 'clipboard' ? { scope: 'clipboard' as const } : {})
+    });
+  }
+
+  function changeScope(value: string) {
+    // Every other scope filters the rows already here; clipboard history is only searched on request.
+    const requery = (value === 'clipboard') !== (searchScope === 'clipboard');
+    searchScope = value;
+    announcePanelInteraction();
+    if (requery) queueQueryEmit(displayedQuery);
   }
 
   function beginResize(event: PointerEvent) {
@@ -352,7 +505,8 @@
       startX: event.clientX,
       startY: event.clientY,
       startWidth: size.width,
-      startHeight: size.height
+      startHeight: size.height,
+      last: null
     };
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   }
@@ -365,15 +519,18 @@
       width: resizeDrag.startWidth + event.clientX - resizeDrag.startX,
       height: resizeDrag.startHeight + event.clientY - resizeDrag.startY
     });
+    resizeDrag.last = size;
     void resizeSearchPanel(size).catch(() => undefined);
   }
 
+  /** Rust owns the stored size: commit what the user last saw, once, and only if the drag moved. */
   function endResize(event: PointerEvent) {
     if (!resizeDrag || resizeDrag.pointerId !== event.pointerId) {
       return;
     }
-    updateResize(event);
+    const size = resizeDrag.last;
     resizeDrag = null;
+    if (size) void resizeSearchPanel({ ...size, commit: true }).catch(() => undefined);
   }
 
   function highlightParts(text: string, indexes?: number[]) {
@@ -403,11 +560,12 @@
   }
 </script>
 
-<svelte:window onmousedown={markPanelInteraction} />
+<svelte:window onmousedown={markPanelInteraction} onkeydown={handleActionHotkey} />
 
 <section
   class="search-panel"
   {@attach panelEnter()}
+  {@attach panelExit()}
   aria-label="Search results"
   tabindex="-1"
 >
@@ -424,10 +582,7 @@
           value={searchScope}
           options={searchScopes}
           restoreFocusOnClose={false}
-          onchange={(value) => {
-            searchScope = value;
-            announcePanelInteraction();
-          }}
+          onchange={changeScope}
         />
       </div>
       <input
@@ -473,67 +628,113 @@
     {visibleStatusMessage}
   </div>
 
-  <div
-    id="search-results"
-    class="result-list"
-    role="listbox"
-    tabindex="-1"
-    aria-label="Search results"
-  >
-    {#if visibleRows.length}
-      {#each visibleRows as row, index (row.rowKey)}
-        {@const result = row.result}
-        {@const hints = searchResultActionHints(result)}
-        <div
-          id={row.domId}
-          class:result-selected={index === selectedRowIndex}
-          class="result-row"
-          role="option"
-          tabindex="-1"
-          draggable={result.kind === 'folder' && !!result.path}
-          aria-selected={index === selectedRowIndex}
-          {@attach trackVisibleRow(index)}
-          onclick={() => selectRow(row)}
-          ondblclick={() => activateRow(row)}
-          onkeydown={(event) => handleOptionKeydown(event, row)}
-          ondragstart={(event) => startFolderDrag(event, result)}
-        >
-          <span class="result-icon" aria-hidden="true">
-            {#if iconSrc(result.iconUrl)}
-              <img src={iconSrc(result.iconUrl)} alt="" draggable="false" onerror={() => markIconFailed(result.iconUrl ?? '')} />
-            {:else}
-              {result.kind.slice(0, 1).toUpperCase()}
-            {/if}
-          </span>
-          <span class="result-copy">
-            <strong>
-              {#each highlightParts(result.title, result.titleHighlightData) as part, partIndex (partIndex)}
-                <span class:result-highlight={part.highlighted}>{part.character}</span>
-              {/each}
-            </strong>
-            <small>
-              {#each highlightParts(result.subtitle, result.subtitleHighlightData) as part, partIndex (partIndex)}
-                <span class:result-highlight={part.highlighted}>{part.character}</span>
-              {/each}
-            </small>
-          </span>
-          <span class="result-actions">
-            <span class="result-action-primary">{hints.primary}</span>
-            {#if hints.secondary === 'Pin' && result.kind === 'folder' && result.path}
-              <span class="pin-folder" aria-hidden="true">Pin</span>
-              <span class="pin-folder-shortcut">Ctrl+Enter</span>
-            {:else if hints.secondary}
-              <span class="result-kind">{hints.secondary}</span>
-            {:else}
-              <span class="result-kind">{result.kind}</span>
-            {/if}
-          </span>
-        </div>
-      {/each}
-    {:else if visibleStatusMessage === ''}
-      <div class="empty-state surface-state info">No search results matched</div>
+  <div class="search-panel-body">
+    <div
+      id="search-results"
+      class="result-list"
+      role="listbox"
+      tabindex="-1"
+      aria-label="Search results"
+    >
+      {#if visibleRows.length}
+        {#each visibleRows as row, index (row.rowKey)}
+          {@const result = row.result}
+          {@const hints = searchResultActionHints(result)}
+          <div
+            id={row.domId}
+            class:result-selected={index === selectedRowIndex}
+            class="result-row"
+            role="option"
+            tabindex="-1"
+            draggable={result.kind === 'folder' && !!result.path}
+            aria-selected={index === selectedRowIndex}
+            {@attach trackVisibleRow(index)}
+            onclick={() => selectRow(row)}
+            ondblclick={() => activateRow(row)}
+            onkeydown={(event) => handleOptionKeydown(event, row)}
+            ondragstart={(event) => startFolderDrag(event, result)}
+          >
+            <span class="result-icon" aria-hidden="true">
+              {#if iconSrc(result.iconUrl)}
+                <img src={iconSrc(result.iconUrl)} alt="" draggable="false" onerror={() => markIconFailed(result.iconUrl ?? '')} />
+              {:else}
+                <SearchResultGlyph {result} />
+              {/if}
+            </span>
+            <span class="result-copy">
+              <strong>
+                {#each highlightParts(result.title, result.titleHighlightData) as part, partIndex (partIndex)}
+                  <span class:result-highlight={part.highlighted}>{part.character}</span>
+                {/each}
+              </strong>
+              <small>
+                {#each highlightParts(result.subtitle, result.subtitleHighlightData) as part, partIndex (partIndex)}
+                  <span class:result-highlight={part.highlighted}>{part.character}</span>
+                {/each}
+              </small>
+            </span>
+            <span class="result-actions">
+              <span class="result-action-primary">{hints.primary}</span>
+              {#if hints.secondary === 'Pin' && result.kind === 'folder' && result.path}
+                <span class="pin-folder" aria-hidden="true">Pin</span>
+                <span class="pin-folder-shortcut">Ctrl+Enter</span>
+              {:else if hints.secondary}
+                <span class="result-kind">{hints.secondary}</span>
+              {:else}
+                <span class="result-kind">{searchResultKindLabel(result)}</span>
+              {/if}
+              {#if presentation === 'anchored' && index === selectedRowIndex && result.recordKey}
+                <!-- Mouse affordance only: keyboard users press Ctrl+K itself, so it stays out of the tab order and the tree. -->
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class="result-more"
+                  data-search-actions-trigger
+                  tabindex={-1}
+                  aria-hidden="true"
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    toggleActions(row);
+                  }}
+                >Ctrl+K</Button>
+              {/if}
+            </span>
+          </div>
+        {/each}
+      {:else if visibleStatusMessage === ''}
+        <div class="empty-state surface-state info">No search results matched</div>
+      {/if}
+    </div>
+    {#if actionTarget}
+      {#key actionTarget}
+        <SearchActionPanel
+          target={actionTarget}
+          sequence={resultSequence}
+          available={actionTargetPresent}
+          onclose={closeActions}
+          onrun={runAction}
+        />
+      {/key}
     {/if}
   </div>
+  {#if presentation === 'centered' && visibleRows.length}
+    <footer class="search-panel-footer">
+      <span class="search-panel-footer-hint">
+        {#if selectedRow}{searchResultActionHints(selectedRow.result).primary}<kbd>Enter</kbd>{/if}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        data-search-actions-trigger
+        aria-haspopup="dialog"
+        aria-expanded={actionTarget !== null}
+        disabled={!selectedRow?.result.recordKey && !actionTarget}
+        onclick={() => toggleActions(selectedRow)}
+      >
+        Actions <kbd>Ctrl+K</kbd>
+      </Button>
+    </footer>
+  {/if}
   {#if presentation === 'centered'}
     <button
       type="button"

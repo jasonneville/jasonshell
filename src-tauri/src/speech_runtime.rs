@@ -8,9 +8,17 @@ use crate::speech::{
     StartSpeechCaptureResponse, StopSpeechCaptureRequest, MAX_RECORDING_DURATION,
     MAX_SPEECH_HISTORY_ENTRIES, MAX_SPEECH_HISTORY_TRANSCRIPT_BYTES,
 };
+use crate::speech_model_pool::{
+    AcquireError, AcquireWait, FailureKind, IdleStep, Lease, LoadDecision, LoadTicket, ModelPool,
+    PoolState, SystemClock,
+};
 use crate::speech_streaming::{
     merge_tdt_window, BoundedIntake, InputCloseReason, IntakeResult, WorkerMessage,
     FINALIZATION_TIMEOUT, OVERLAP_SEGMENTS, SEGMENT_SAMPLES, WINDOW_SEGMENTS,
+};
+use crate::voice_command::{
+    route_transcript, SpeechIntent, Transcript, TranscriptSinks, VoiceCommandMachine,
+    VoiceFeedback, VoiceState,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
@@ -28,6 +36,13 @@ const MODEL_RESOURCE: &str = "resources/speech-models/parakeet-tdt-0.6b-v2-int8"
 const GENERIC_ERROR: &str = "Speech operation failed";
 const TERMINAL_RESET_DELAY: Duration = Duration::from_millis(1500);
 const MIN_CAPTURE_SAMPLES: usize = 1_600;
+/// Unused time after which a ready model is dropped to return its memory.
+const MODEL_IDLE_UNLOAD: Duration = Duration::from_secs(300);
+/// While the model loads, the worker drains captured audio at least this often.
+const MODEL_POLL_SLICE: Duration = Duration::from_millis(25);
+/// Pre-model audio cap: a full recording plus the bounded tail segments.
+const MAX_BUFFERED_SAMPLES: usize =
+    MAX_RECORDING_DURATION.as_secs() as usize * TARGET_RATE as usize + 2 * SEGMENT_SAMPLES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SpeechFailure {
@@ -91,6 +106,20 @@ struct Capture {
     meter: Arc<AtomicU32>,
 }
 
+/// Runs `work` under the gate native dictation delivery uses, so two key injections never interleave
+/// and shutdown waits for it. `Err` when the shell is already shutting down.
+pub(crate) fn run_under_delivery_gate<T>(
+    app: &AppHandle,
+    work: impl FnOnce() -> T,
+) -> Result<T, ()> {
+    let state = app.state::<SpeechRuntimeState>();
+    let _delivery = state.delivery.lock().map_err(|_| ())?;
+    if state.shutting_down.load(Ordering::Acquire) {
+        return Err(());
+    }
+    Ok(work())
+}
+
 pub(crate) struct SpeechRuntimeState {
     workers: Arc<crate::shutdown_workers::WorkerGroup>,
     inner: Mutex<RuntimeInner>,
@@ -106,8 +135,14 @@ pub(crate) struct SpeechRuntimeState {
     shutting_down: AtomicBool,
     epoch: Instant,
     history: Mutex<VecDeque<SpeechHistoryEntry>>,
-    model_pool: Mutex<WarmModelState>,
+    /// Lazily loaded model; nothing is loaded until the first capture or import.
+    model_pool: Arc<ModelPool<parakeet_rs::ParakeetTDT>>,
+    /// Set once the single idle-unload task has been spawned.
+    idle_task_started: AtomicBool,
     model_operation: Mutex<ModelOperation>,
+    /// Bound once at startup: lifecycle transitions that happen where no window handle is at hand (the idle
+    /// unload, an import's reservation) tell the `speech-model` feed through it.
+    feed_app: OnceLock<AppHandle>,
 }
 
 #[derive(Default)]
@@ -127,21 +162,14 @@ impl Drop for FocusLease<'_> {
     }
 }
 
-enum WarmModelState {
-    NotStarted,
-    Loading,
-    Ready(parakeet_rs::ParakeetTDT),
-    InUse,
-    Failed,
-}
-
+/// Import reservation and the last published model source/error. `epoch` is bumped by import
+/// admission and exit so a late load never publishes stale details.
 #[derive(Default)]
 struct ModelOperation {
     importing: bool,
     epoch: u64,
     source: Option<&'static str>,
     error: Option<String>,
-    missing: bool,
 }
 
 #[derive(Clone, serde::Serialize, specta::Type)]
@@ -163,12 +191,19 @@ struct RuntimeInner {
     paste_target: Option<SessionPasteTarget>,
     prepared: Option<PreparedPasteTarget>,
     next_reservation: u64,
+    /// Voice command mode. It shares this lock with the controller so dictation and command mode exclude each
+    /// other atomically (one capture at a time).
+    voice: VoiceCommandMachine,
+    /// What the latest session was started for; decides where its transcript goes.
+    session_intent: SpeechIntent,
 }
 
 struct PreparedPasteTarget {
     reservation_id: u64,
     target: Option<crate::speech_target::SpeechPasteTarget>,
     prepared_at: Instant,
+    /// Only the native side creates a command reservation; the renderer cannot switch a reservation's intent.
+    intent: SpeechIntent,
 }
 
 struct SessionPasteTarget {
@@ -180,8 +215,35 @@ impl RuntimeInner {
     fn matches_prepared_request(&self, request: StartSpeechCaptureRequest) -> bool {
         self.prepared.as_ref().is_some_and(|prepared| {
             prepared.reservation_id == request.reservation_id
+                && prepared.intent == request.intent
                 && prepared.prepared_at.elapsed() < Duration::from_secs(2)
         })
+    }
+
+    /// Ends a voice command session that failed or was cancelled and tags the terminal event so the indicator
+    /// can say what happened. A no-op for dictation.
+    fn tag_command_failure(&mut self, event: &mut SpeechStatusEvent) {
+        if self.session_intent != SpeechIntent::Command || event.status != SpeechStatusKind::Error {
+            return;
+        }
+        let Some(nonce) = event.nonce else {
+            return;
+        };
+        // A failed command ends as `commandDone` with its feedback, so the indicator shows it like any other
+        // command outcome; dictation errors keep their error status. The voice machine is only failed when this
+        // event really is the terminal state of the current session (a stale event must not end a newer one).
+        if !self.controller.mark_command_done(nonce) {
+            return;
+        }
+        self.voice.fail();
+        let timed_out = event.error.as_deref() == Some(crate::speech::SPEECH_TIMEOUT_CODE);
+        event.status = SpeechStatusKind::CommandDone;
+        event.error = None;
+        event.command = Some(if timed_out {
+            VoiceFeedback::Timeout
+        } else {
+            VoiceFeedback::Error
+        });
     }
 
     fn take_session_target(&mut self, nonce: SpeechSessionNonce) -> Option<SessionPasteTarget> {
@@ -207,6 +269,8 @@ impl Default for SpeechRuntimeState {
                 paste_target: None,
                 prepared: None,
                 next_reservation: 0,
+                voice: VoiceCommandMachine::new(),
+                session_intent: SpeechIntent::Dictation,
             }),
             generation: AtomicU64::new(0),
             commit: Mutex::new(()),
@@ -217,10 +281,27 @@ impl Default for SpeechRuntimeState {
             shutting_down: AtomicBool::new(false),
             epoch: Instant::now(),
             history: Mutex::new(VecDeque::with_capacity(MAX_SPEECH_HISTORY_ENTRIES)),
-            model_pool: Mutex::new(WarmModelState::NotStarted),
+            model_pool: ModelPool::new(Arc::new(SystemClock::new())),
+            idle_task_started: AtomicBool::new(false),
             model_operation: Mutex::new(ModelOperation::default()),
+            feed_app: OnceLock::new(),
         }
     }
+}
+
+impl SpeechRuntimeState {
+    /// The model status changed (load started or finished, import began or ended, idle unload): the
+    /// `speech-model` feed re-reads it. Non-blocking, safe under any lock; a no-op before `bind_feed`.
+    fn notify_model(&self) {
+        if let Some(app) = self.feed_app.get() {
+            crate::state_feed::notify(app, crate::state_feed::StateTopic::SpeechModel);
+        }
+    }
+}
+
+/// Startup: lets the runtime tell the `speech-model` feed about transitions it cannot attribute to a window.
+pub(crate) fn bind_feed(app: &AppHandle) {
+    let _ = app.state::<SpeechRuntimeState>().feed_app.set(app.clone());
 }
 
 fn bounded_transcript(text: &str) -> String {
@@ -286,34 +367,15 @@ fn update_history_outcome(
     Ok(())
 }
 
-#[tauri::command]
-#[specta::specta]
-pub(crate) fn get_speech_history(
-    window: tauri::WebviewWindow,
-    state: State<'_, SpeechRuntimeState>,
-) -> Result<Vec<SpeechHistoryEntry>, IpcError> {
-    crate::ipc::policy::authorize(&window, "get_speech_history")?;
-    (state
+/// The `speech-history` feed payload (newest first, at most five entries): read at send time, never cached in
+/// the hub, and only the speech history panel is authorized for the topic.
+pub(crate) fn history_feed_snapshot(app: &AppHandle) -> Result<Vec<SpeechHistoryEntry>, String> {
+    let state = app.state::<SpeechRuntimeState>();
+    state
         .history
         .lock()
         .map(|history| history.iter().cloned().collect())
-        .map_err(|_| GENERIC_ERROR.to_owned()))
-    .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub(crate) fn get_speech_status(
-    window: tauri::WebviewWindow,
-    state: State<'_, SpeechRuntimeState>,
-) -> Result<crate::speech::SpeechStatusResponse, IpcError> {
-    crate::ipc::policy::authorize(&window, "get_speech_status")?;
-    (state
-        .inner
-        .lock()
-        .map(|inner| inner.controller.status())
-        .map_err(|_| GENERIC_ERROR.to_owned()))
-    .map_err(IpcError::from)
+        .map_err(|_| GENERIC_ERROR.to_owned())
 }
 
 fn copy_retained_history_transcript<F>(
@@ -388,6 +450,25 @@ impl SpeechRuntimeState {
                 .is_some_and(|inner| inner.controller.can_complete(nonce, self.now()))
     }
 
+    /// While voice command mode is active: the session's own current status and nonce with
+    /// `command: {kind: "busy"}`, i.e. `{status, nonce, command: {kind: "busy"}}`; before the capture exists that
+    /// is `status: "idle"` with a null nonce. It is delivered to the speech indicator only, never to the top
+    /// bar, so the mic control's session state cannot be nudged by it.
+    fn command_mode_busy_event(&self) -> Option<SpeechStatusEvent> {
+        let inner = self.inner.lock().ok()?;
+        if inner.voice.dictation_allowed() {
+            return None;
+        }
+        let status = inner.controller.status();
+        Some(SpeechStatusEvent {
+            status: status.status,
+            nonce: status.nonce,
+            error: None,
+            finalization_reason: None,
+            command: Some(VoiceFeedback::Busy),
+        })
+    }
+
     pub(crate) fn cancel_speech_preparation(&self, reservation_id: u64) {
         if let Ok(mut inner) = self.inner.lock() {
             if inner
@@ -411,6 +492,10 @@ impl SpeechRuntimeState {
             let Ok(mut inner) = self.inner.lock() else {
                 return None;
             };
+            if !inner.voice.dictation_allowed() {
+                // Command mode owns the capture: the dictation hotkey must not stop or replace it.
+                return None;
+            }
             if inner.capture.is_some() || inner.controller.status().status != SpeechStatusKind::Idle
             {
                 let status = inner.controller.status();
@@ -436,6 +521,7 @@ impl SpeechRuntimeState {
                 reservation_id: id,
                 target: None,
                 prepared_at: Instant::now(),
+                intent: SpeechIntent::Dictation,
             });
             id
         };
@@ -449,7 +535,10 @@ impl SpeechRuntimeState {
             if let Some(prepared) = inner.prepared.as_mut() {
                 if prepared.reservation_id == reservation_id {
                     prepared.target = target;
-                    return Some(SpeechHotkeyActivation::Start { reservation_id });
+                    return Some(SpeechHotkeyActivation::Start {
+                        reservation_id,
+                        intent: SpeechIntent::Dictation,
+                    });
                 }
             }
         }
@@ -463,122 +552,163 @@ impl SpeechRuntimeState {
     fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
-
-    fn take_model(&self) -> Result<parakeet_rs::ParakeetTDT, String> {
-        let mut slot = self
-            .model_pool
-            .lock()
-            .map_err(|_| GENERIC_ERROR.to_owned())?;
-        match std::mem::replace(&mut *slot, WarmModelState::InUse) {
-            WarmModelState::Ready(model) => Ok(model),
-            WarmModelState::Failed => {
-                *slot = WarmModelState::Failed;
-                Err(SpeechFailure::ModelLoadFailed.code().to_owned())
-            }
-            state => {
-                *slot = state;
-                Err(SpeechFailure::ModelLoadFailed.code().to_owned())
-            }
-        }
-    }
-
-    fn return_model(&self, model: parakeet_rs::ParakeetTDT) {
-        if let Ok(mut slot) = self.model_pool.lock() {
-            *slot = WarmModelState::Ready(model);
-        }
-    }
 }
 
-pub(crate) fn spawn_warm_model_async(app: AppHandle) {
+/// Starts the single-flight model load if none is running or done. Never blocks on the load:
+/// the loader runs on its own blocking task and the pool wakes whoever waits. A missing or
+/// invalid model fails here, immediately, so a press never records audio nobody can transcribe.
+/// The loader is deliberately outside the shutdown worker group: ONNX session creation cannot
+/// be cancelled, and exit must not wait on it (a late result is stale and dropped).
+fn ensure_model_load(app: &AppHandle) -> Result<(), SpeechFailure> {
     let state = app.state::<SpeechRuntimeState>();
-    let Ok(operation) = state.model_operation.lock() else {
-        return;
-    };
-    if operation.importing {
-        return;
-    }
-    let epoch = operation.epoch;
-    let should_load = state.model_pool.lock().ok().is_some_and(|mut slot| {
-        if matches!(*slot, WarmModelState::NotStarted) {
-            *slot = WarmModelState::Loading;
-            true
-        } else {
-            false
+    let epoch = {
+        let operation = state
+            .model_operation
+            .lock()
+            .map_err(|_| SpeechFailure::StateRace)?;
+        // A press racing an import keeps the historical model-unavailable code.
+        if operation.importing {
+            return Err(SpeechFailure::ModelLoadFailed);
         }
-    });
-    if !should_load {
-        return;
-    }
-    drop(operation);
-    let Ok(work) = state.workers.enter() else {
-        return;
+        operation.epoch
     };
-    tauri::async_runtime::spawn_blocking(move || {
-        let _work = work;
-        let resolved = resolve_model_resource(&app);
-        let source = resolved.as_ref().ok().map(|(_, source)| *source);
-        let missing = resolved.is_err();
-        let loaded = resolved.and_then(|(path, _)| preload_parakeet_tdt(&path));
+    let ticket = match state.model_pool.begin_load() {
+        LoadDecision::Start(ticket) => ticket,
+        LoadDecision::AlreadyLoading | LoadDecision::AlreadyLoaded => return Ok(()),
+        LoadDecision::ShuttingDown => return Err(SpeechFailure::ModelLoadFailed),
+    };
+    state.notify_model();
+    let (path, source) = match resolve_model_resource(app) {
+        Ok(found) => found,
+        Err(_) => {
+            finish_model_load(&state, ticket, epoch, None, Err(FailureKind::Missing));
+            return Err(SpeechFailure::ModelLoadFailed);
+        }
+    };
+    ensure_idle_task(&state);
+    let app = app.clone();
+    // The guard turns a loader panic, or a task that never runs, into a retryable failure.
+    let guard = LoadGuard::new(ticket, move |ticket, loaded| {
         let state = app.state::<SpeechRuntimeState>();
-        finish_warm_model(&state, epoch, source, missing, loaded);
+        finish_model_load(&state, ticket, epoch, Some(source), loaded);
     });
+    tauri::async_runtime::spawn_blocking(move || {
+        let loaded = load_model(&path);
+        guard.finish(loaded);
+    });
+    Ok(())
 }
 
-fn finish_warm_model(
+type LoadResult = Result<parakeet_rs::ParakeetTDT, FailureKind>;
+
+/// Owns a load ticket until the result is published. Dropping it unpublished (the loader
+/// panicked or its task was discarded at runtime shutdown) publishes `Failed`, so the pool
+/// never stays `Loading` and the next use retries.
+struct LoadGuard<F: FnOnce(LoadTicket, LoadResult)> {
+    pending: Option<(LoadTicket, F)>,
+}
+
+impl<F: FnOnce(LoadTicket, LoadResult)> LoadGuard<F> {
+    fn new(ticket: LoadTicket, publish: F) -> Self {
+        Self {
+            pending: Some((ticket, publish)),
+        }
+    }
+
+    fn finish(mut self, loaded: LoadResult) {
+        if let Some((ticket, publish)) = self.pending.take() {
+            publish(ticket, loaded);
+        }
+    }
+}
+
+impl<F: FnOnce(LoadTicket, LoadResult)> Drop for LoadGuard<F> {
+    fn drop(&mut self) {
+        if let Some((ticket, publish)) = self.pending.take() {
+            publish(ticket, Err(FailureKind::Failed));
+        }
+    }
+}
+
+fn load_model(path: &std::path::Path) -> Result<parakeet_rs::ParakeetTDT, FailureKind> {
+    crate::speech_model::validate_parakeet_tdt_layout(path).map_err(|_| FailureKind::Missing)?;
+    crate::speech_model::load_parakeet_tdt(path).map_err(|_| FailureKind::Failed)
+}
+
+/// Publishes a load result. The pool's epoch decides whether the model is kept; the operation
+/// epoch decides whether source/error details are still current. A stale model is dropped here,
+/// outside every lock.
+fn finish_model_load(
     state: &SpeechRuntimeState,
-    epoch: u64,
+    ticket: LoadTicket,
+    operation_epoch: u64,
     source: Option<&'static str>,
-    missing: bool,
-    loaded: Result<parakeet_rs::ParakeetTDT, String>,
+    loaded: Result<parakeet_rs::ParakeetTDT, FailureKind>,
 ) {
-    let Ok(mut operation) = state.model_operation.lock() else {
-        return;
-    };
-    if operation.epoch != epoch
-        || operation.importing
-        || state.shutting_down.load(Ordering::Acquire)
-    {
+    let failure = loaded.as_ref().err().copied();
+    let outcome = state.model_pool.finish_load(ticket, loaded);
+    if let Ok(mut operation) = state.model_operation.lock() {
+        if operation.epoch == operation_epoch
+            && !operation.importing
+            && !state.shutting_down.load(Ordering::Acquire)
+        {
+            operation.source = source;
+            operation.error = (failure == Some(FailureKind::Failed)).then(|| {
+                "Model could not load. Import a matching Parakeet TDT int8 bundle.".into()
+            });
+        }
+    }
+    state.notify_model();
+    drop(outcome);
+}
+
+/// Spawns the one idle-unload task, the first time a model can exist. It parks while nothing
+/// is loaded, sleeps until the ready model would be idle, and exits at shutdown.
+fn ensure_idle_task(state: &SpeechRuntimeState) {
+    if state.idle_task_started.swap(true, Ordering::AcqRel) {
         return;
     }
-    operation.source = source;
-    operation.missing = missing;
-    operation.error = if loaded.is_err() && !missing {
-        Some("Model could not load. Import a matching Parakeet TDT int8 bundle.".into())
-    } else {
-        None
-    };
-    let old = state.model_pool.lock().ok().map(|mut slot| {
-        std::mem::replace(
-            &mut *slot,
-            match loaded {
-                Ok(model) => WarmModelState::Ready(model),
-                Err(_) => WarmModelState::Failed,
-            },
-        )
-    });
-    drop(operation);
-    drop(old);
+    let pool = Arc::clone(&state.model_pool);
+    let feed_app = state.feed_app.get().cloned();
+    let spawned = std::thread::Builder::new()
+        .name("speech-model-idle".into())
+        .spawn(move || {
+            while let IdleStep::Unloaded(retired) = pool.idle_step(MODEL_IDLE_UNLOAD) {
+                drop(retired);
+                if let Some(app) = &feed_app {
+                    crate::state_feed::notify(app, crate::state_feed::StateTopic::SpeechModel);
+                }
+            }
+        });
+    if spawned.is_err() {
+        state.idle_task_started.store(false, Ordering::Release);
+    }
 }
 
-fn model_status(state: &SpeechRuntimeState) -> Result<ModelStatus, String> {
+/// `on_disk` is the model source when the layout validates on disk (no load).
+fn model_status(
+    state: &SpeechRuntimeState,
+    on_disk: Option<&'static str>,
+) -> Result<ModelStatus, String> {
     let operation = state.model_operation.lock().map_err(|_| GENERIC_ERROR)?;
-    let slot = state.model_pool.lock().map_err(|_| GENERIC_ERROR)?;
+    let installed = on_disk.is_some();
     let status = if operation.importing {
         "loading"
+    } else if state.model_pool.state() == PoolState::Failed(FailureKind::Missing) && installed {
+        // The files came back since the failed load; the next use retries.
+        "unloaded"
     } else {
-        match &*slot {
-            WarmModelState::NotStarted => "missing",
-            WarmModelState::Loading => "loading",
-            WarmModelState::Ready(_) | WarmModelState::InUse => "ready",
-            WarmModelState::Failed if operation.missing => "missing",
-            WarmModelState::Failed => "error",
-        }
+        state.model_pool.status(installed)
     };
     Ok(ModelStatus {
         state: status,
-        source: operation.source,
+        source: operation.source.or(on_disk),
         error: operation.error.clone(),
     })
+}
+
+fn model_on_disk(app: &AppHandle) -> Option<&'static str> {
+    resolve_model_resource(app).ok().map(|(_, source)| source)
 }
 
 fn require_model_settings(window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -588,33 +718,15 @@ fn require_model_settings(window: &tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-#[specta::specta]
-pub(crate) async fn get_speech_model_status(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-) -> Result<ModelStatus, IpcError> {
-    require_model_settings(&window)?;
-    (crate::ipc::blocking::run_blocking("get_speech_model_status", move || {
-        let state = app.state::<SpeechRuntimeState>();
-        model_status(&state)
-    })
-    .await)
-        .map_err(IpcError::from)
-}
-
-struct ImportReservation<'a, W: FnOnce()> {
+struct ImportReservation<'a> {
     state: &'a SpeechRuntimeState,
-    retry: Option<W>,
 }
-impl<W: FnOnce()> Drop for ImportReservation<'_, W> {
+impl Drop for ImportReservation<'_> {
     fn drop(&mut self) {
         if let Ok(mut operation) = self.state.model_operation.lock() {
             operation.importing = false;
         }
-        if let Some(retry) = self.retry.take() {
-            retry();
-        }
+        self.state.notify_model();
     }
 }
 
@@ -695,48 +807,64 @@ fn import_model_blocking(
             crate::speech_model::load_parakeet_tdt(path)
                 .map_err(|_| "Model could not load.".to_owned())
         },
-        || spawn_warm_model_async(app.clone()),
+        || model_on_disk(&app),
     )
 }
 
-fn import_model_with<C, D, L, W>(
+/// Whether a model import may start: not exiting, not already importing, the model not
+/// leased, and no capture or session in flight.
+fn import_admission(
+    shutting_down: bool,
+    importing: bool,
+    pool: PoolState,
+    capture_active: bool,
+    status: SpeechStatusKind,
+) -> bool {
+    !(shutting_down
+        || importing
+        || pool == PoolState::InUse
+        || capture_active
+        || matches!(
+            status,
+            SpeechStatusKind::Recording | SpeechStatusKind::Transcribing
+        ))
+}
+
+fn import_model_with<C, D, L, S>(
     state: &SpeechRuntimeState,
     kind: ModelImportKind,
     choose: C,
     app_data: D,
     load: L,
-    retry_warmup: W,
+    on_disk: S,
 ) -> Result<ImportModelResponse, String>
 where
     C: FnOnce() -> Result<Option<PathBuf>, String>,
     D: FnOnce() -> Result<PathBuf, String>,
     L: FnOnce(&std::path::Path) -> Result<parakeet_rs::ParakeetTDT, String>,
-    W: FnOnce(),
+    S: FnOnce() -> Option<&'static str>,
 {
     {
         let _commit = state.commit.lock().map_err(|_| GENERIC_ERROR)?;
         let mut operation = state.model_operation.lock().map_err(|_| GENERIC_ERROR)?;
         let inner = state.inner.lock().map_err(|_| GENERIC_ERROR)?;
-        let slot = state.model_pool.lock().map_err(|_| GENERIC_ERROR)?;
-        if state.shutting_down.load(Ordering::Acquire)
-            || operation.importing
-            || matches!(*slot, WarmModelState::InUse)
-            || inner.capture.is_some()
-            || matches!(
-                inner.controller.status().status,
-                SpeechStatusKind::Recording | SpeechStatusKind::Transcribing
-            )
-        {
+        if !import_admission(
+            state.shutting_down.load(Ordering::Acquire),
+            operation.importing,
+            state.model_pool.state(),
+            inner.capture.is_some(),
+            inner.controller.status().status,
+        ) {
             return Err("Speech is busy. Stop capture and wait before importing a model.".into());
         }
         operation.importing = true;
-        // Invalidates startup work before releasing admission; no late warmup publication.
+        // Invalidates in-flight loads before releasing admission; no late publication. A ready
+        // model is kept: it stays valid if the import is cancelled or fails.
         operation.epoch = operation.epoch.wrapping_add(1);
+        state.model_pool.reset_unready();
+        state.notify_model();
     }
-    let reservation = ImportReservation {
-        state,
-        retry: Some(retry_warmup),
-    };
+    let reservation = ImportReservation { state };
     let result = choose().and_then(|selected| {
         if let Some(source) = selected {
             (|| {
@@ -756,17 +884,16 @@ where
                     ),
                 }?;
                 let model = loaded.ok_or_else(|| "Model could not load.".to_owned())?;
+                let retired = state.model_pool.install(model).map_err(|_| {
+                    "Speech is busy. Stop capture and wait before importing a model.".to_owned()
+                })?;
+                ensure_idle_task(state);
                 let mut operation = state.model_operation.lock().map_err(|_| GENERIC_ERROR)?;
-                let old = {
-                    let mut slot = state.model_pool.lock().map_err(|_| GENERIC_ERROR)?;
-                    std::mem::replace(&mut *slot, WarmModelState::Ready(model))
-                };
                 operation.source = Some("installed");
                 operation.error = None;
-                operation.missing = false;
                 drop(operation);
-                // Model destruction can be slow; never do it under the pool/global lock.
-                drop(old);
+                // Model destruction can be slow; the pool never drops it under its lock.
+                drop(retired);
                 Ok(false)
             })()
         } else {
@@ -778,19 +905,11 @@ where
         if let Err(error) = &result {
             operation.error = Some(error.clone());
         }
-        let mut slot = state.model_pool.lock().map_err(|_| GENERIC_ERROR)?;
-        // Startup work was invalidated. Cancellation/failure retries instead of
-        // leaving its old Loading state stranded, retaining any existing ready model.
-        if matches!(*slot, WarmModelState::Loading | WarmModelState::Failed) {
-            *slot = WarmModelState::NotStarted;
-        }
     }
     drop(reservation);
-    let model = model_status(&state)?;
-    match result {
-        Ok(cancelled) => Ok(ImportModelResponse { cancelled, model }),
-        Err(error) => Err(error),
-    }
+    let cancelled = result?;
+    let model = model_status(state, on_disk())?;
+    Ok(ImportModelResponse { cancelled, model })
 }
 
 /// Speech commands share one FIFO lane: capture target -> start -> stop must apply in
@@ -825,7 +944,10 @@ fn capture_speech_paste_target_blocking(
 ) -> Result<u64, String> {
     let reservation_id = {
         let mut inner = state.inner.lock().map_err(|_| GENERIC_ERROR.to_owned())?;
-        if inner.capture.is_some() || inner.controller.status().status != SpeechStatusKind::Idle {
+        if inner.capture.is_some()
+            || inner.controller.status().status != SpeechStatusKind::Idle
+            || !inner.voice.dictation_allowed()
+        {
             return Err("Speech is busy".into());
         }
         inner.next_reservation = inner.next_reservation.wrapping_add(1);
@@ -834,6 +956,7 @@ fn capture_speech_paste_target_blocking(
             reservation_id: id,
             target: None,
             prepared_at: Instant::now(),
+            intent: SpeechIntent::Dictation,
         });
         id
     };
@@ -897,6 +1020,8 @@ fn start_speech_capture_blocking(
             .map(|mut inner| inner.prepared = None);
         return Err(GENERIC_ERROR.into());
     }
+    // The voice session this capture belongs to (0 for dictation): the worker presents its own id.
+    let mut voice_session = 0_u64;
     let event = {
         let mut inner = state.inner.lock().map_err(|_| GENERIC_ERROR)?;
         if inner.capture.is_some() {
@@ -910,13 +1035,30 @@ fn start_speech_capture_blocking(
         {
             return Err(crate::speech::SPEECH_STATE_ERROR.into());
         }
-        let event = match inner.controller.start(state.now()) {
+        // A command capture exists only while command mode is listening; dictation never starts during it.
+        let listening = matches!(inner.voice.state(), VoiceState::Listening { .. });
+        if (request.intent == SpeechIntent::Command) != listening {
+            inner.prepared = None;
+            if request.intent == SpeechIntent::Command {
+                inner.voice.fail();
+            }
+            return Err(crate::speech::SPEECH_STATE_ERROR.into());
+        }
+        let mut event = match inner.controller.start(state.now()) {
             Ok(event) => event,
             Err(error) => {
                 inner.prepared = None;
+                if request.intent == SpeechIntent::Command {
+                    inner.voice.fail();
+                }
                 return Err(error.to_owned());
             }
         };
+        inner.session_intent = request.intent;
+        if request.intent == SpeechIntent::Command {
+            event.command = Some(VoiceFeedback::Listening);
+            voice_session = inner.voice.session();
+        }
         // Consume the prepared snapshot, never recapture the UI's foreground.
         let prepared_target = inner.paste_target.take();
         let target = inner.prepared.take().and_then(|prepared| prepared.target);
@@ -929,19 +1071,17 @@ fn start_speech_capture_blocking(
         event
     };
     let nonce = event.nonce.ok_or_else(|| GENERIC_ERROR.to_string())?;
-    // Reserve the controller session before exclusively taking the process-warmed model.
-    let model = match state.take_model() {
-        Ok(model) => model,
-        Err(error) => {
-            recover_failed_stop_with(&app, &state, nonce, SpeechFailure::ModelLoadFailed);
-            return Err(error);
-        }
-    };
+    // Reserve the controller session, then start the lazy model load. It never blocks the
+    // press: capture and the Recording state proceed while the worker waits for the model.
+    // A missing or invalid model fails right here instead of recording for nothing.
+    if let Err(failure) = ensure_model_load(&app) {
+        recover_failed_stop_with(&app, &state, nonce, failure);
+        return Err(failure.code().to_owned());
+    }
     let (stream, intake_slot, tail, sample_rate, channels, health, meter) =
         match create_capture_stream() {
             Ok(capture) => capture,
             Err(_) => {
-                state.return_model(model);
                 recover_failed_stop_with(&app, &state, nonce, SpeechFailure::CaptureStreamError);
                 report_capture_start_failure();
                 return Err(capture_start_error_code());
@@ -950,32 +1090,27 @@ fn start_speech_capture_blocking(
     let (intake, receiver) = BoundedIntake::prepared(nonce, nonce.0);
     let intake = Arc::new(intake);
     if intake_slot.set(Arc::clone(&intake)).is_err() {
-        state.return_model(model);
         recover_failed_stop_with(&app, &state, nonce, SpeechFailure::StateRace);
         return Err(GENERIC_ERROR.into());
     }
     if stream.play().is_err() {
-        state.return_model(model);
         recover_failed_stop_with(&app, &state, nonce, SpeechFailure::CaptureStreamError);
         report_capture_start_failure();
         return Err(capture_start_error_code());
     }
     let activated_at = Instant::now();
     if intake.activate(activated_at).is_err() {
-        state.return_model(model);
         recover_failed_stop_with(&app, &state, nonce, SpeechFailure::StateRace);
         return Err(GENERIC_ERROR.into());
     }
     if state.shutting_down.load(Ordering::Acquire) {
         intake.first_close(InputCloseReason::Shutdown);
-        state.return_model(model);
         recover_failed_stop_with(&app, &state, nonce, SpeechFailure::StateRace);
         return Err(GENERIC_ERROR.into());
     }
     let mut inner = match state.inner.lock() {
         Ok(inner) => inner,
         Err(_) => {
-            state.return_model(model);
             recover_failed_stop_with(&app, &state, nonce, SpeechFailure::StateRace);
             return Err(GENERIC_ERROR.into());
         }
@@ -992,24 +1127,36 @@ fn start_speech_capture_blocking(
     drop(inner);
     state.generation.store(nonce.0, Ordering::Release);
     let worker_app = app.clone();
-    let work = state.workers.enter()?;
+    // The capture is installed: any error from here releases it (a closed worker admission is thought
+    // unreachable under the commit gate, but a live capture must never outlive a failed start).
+    let work = match state.workers.enter() {
+        Ok(work) => work,
+        Err(error) => {
+            let rollback = state
+                .inner
+                .lock()
+                .ok()
+                .and_then(|mut inner| inner.capture.take());
+            if let Some(capture) = rollback {
+                capture.intake.first_close(InputCloseReason::SafeFailure);
+                drop(capture);
+            }
+            recover_failed_stop_with(&app, &state, nonce, SpeechFailure::StateRace);
+            return Err(error);
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let _work = work;
-        run_streaming_worker(worker_app, nonce, nonce.0, intake, receiver, model)
+        run_streaming_worker(
+            worker_app,
+            nonce,
+            nonce.0,
+            (request.intent, voice_session),
+            intake,
+            receiver,
+        )
     });
-    if let Err(error) = emit(&app, &event) {
-        let rollback_capture = state
-            .inner
-            .lock()
-            .ok()
-            .and_then(|mut inner| inner.capture.take());
-        if let Some(capture) = rollback_capture {
-            capture.intake.first_close(InputCloseReason::SafeFailure);
-            drop(capture);
-        }
-        recover_failed_stop_with(&app, &state, nonce, SpeechFailure::StateRace);
-        return Err(error);
-    }
+    emit(&app, &event);
     drop(commit);
     apply_indicator_visibility(app.clone(), event.clone());
     schedule_capture_health(app.clone(), nonce);
@@ -1066,22 +1213,7 @@ fn stop_speech_capture_blocking(
     // callbacks never acquire `commit` (their tail access is try_lock), so the
     // stream join cannot wait back on this gate. Releasing it here permits stale
     // Transcribing publication after shutdown/new-generation terminal state.
-    if let Err(error) = emit(&app, &event) {
-        capture.intake.first_close(InputCloseReason::SafeFailure);
-        drop(capture);
-        debug_diagnostic(
-            request.nonce,
-            SpeechFailure::StateRace,
-            Duration::ZERO,
-            0,
-            0,
-            0,
-            true,
-            0.0,
-        );
-        recover_failed_stop(&app, &state, request.nonce);
-        return Err(error);
-    }
+    emit(&app, &event);
     let Capture {
         stream,
         intake,
@@ -1120,59 +1252,56 @@ fn run_streaming_worker(
     app: AppHandle,
     nonce: SpeechSessionNonce,
     generation: u64,
+    (intent, voice_session): (SpeechIntent, u64),
     intake: Arc<BoundedIntake>,
     receiver: Receiver<WorkerMessage>,
-    model: parakeet_rs::ParakeetTDT,
 ) {
-    let mut model = WorkerModel::new(app.clone(), model);
     let started = Instant::now();
-    let mut sample_count = 0;
+    let mut window = StreamingWindow::default();
     let result: Result<_, SpeechFailure> = (|| {
-        let mut pending = VecDeque::<Box<[f32]>>::with_capacity(WINDOW_SEGMENTS);
-        let mut transcript = String::new();
-        let mut new_segments = 0usize;
+        // Capture and the Recording state do not wait for the lazy model: audio keeps
+        // draining into `window` while it loads, then replays in order.
+        let mut model = acquire_model_buffering(&app, &intake, &receiver, &mut window)?;
+        let mut run = |segments: &VecDeque<Box<[f32]>>, transcript: &mut String, last: bool| {
+            transcribe_window(&mut model, segments, transcript, last)
+        };
+        window.process(&mut run)?;
         while let Some(message) = intake.recv_until_closed(&receiver) {
             match message {
                 WorkerMessage::Segment(segment) => {
-                    sample_count += segment.len();
-                    pending.push_back(segment);
-                    new_segments += 1;
-                    if pending.len() == WINDOW_SEGMENTS {
-                        transcribe_window(&mut model, &pending, &mut transcript, false)?;
-                        for _ in 0..WINDOW_SEGMENTS - OVERLAP_SEGMENTS {
-                            pending.pop_front();
-                        }
-                        new_segments = 0;
-                    }
+                    window.accept(segment)?;
+                    window.process(&mut run)?;
                 }
             }
         }
         while let Ok(WorkerMessage::Segment(segment)) = receiver.try_recv() {
-            sample_count += segment.len();
-            pending.push_back(segment);
-            new_segments += 1;
+            window.accept(segment)?;
         }
-        if sample_count < MIN_CAPTURE_SAMPLES {
-            return Err(if sample_count == 0 {
+        window.flush_tail();
+        if window.sample_count < MIN_CAPTURE_SAMPLES {
+            return Err(if window.sample_count == 0 {
                 SpeechFailure::CaptureEmpty
             } else {
                 SpeechFailure::CaptureShort
             });
         }
-        if new_segments > 0 {
-            transcribe_window(&mut model, &pending, &mut transcript, true)?;
-        } else if !pending.is_empty() {
-            transcribe_window(&mut model, &pending, &mut transcript, true)?;
+        if !window.pending.is_empty() {
+            window.transcribe(&mut run, true)?;
         }
+        // Inference is done: hand the model back before clipboard and paste work.
+        model.release();
         wait_for_finalizing(&app, nonce)?;
         let state = app.state::<SpeechRuntimeState>();
         let current_generation = state.generation.load(Ordering::Acquire);
         if generation != current_generation || !intake.can_commit(nonce, current_generation) {
             return Err(SpeechFailure::StateRace);
         }
-        let text = transcript.trim();
+        let text = window.transcript.trim();
         if text.is_empty() {
             return Err(SpeechFailure::TranscriptEmpty);
+        }
+        if intent == SpeechIntent::Command {
+            return finish_command_session(&app, &state, nonce, voice_session, text);
         }
         let _commit = state.commit.lock().map_err(|_| SpeechFailure::StateRace)?;
         if state.shutting_down.load(Ordering::Acquire)
@@ -1242,7 +1371,6 @@ fn run_streaming_worker(
             },
         )
     })();
-    drop(model);
     let state = app.state::<SpeechRuntimeState>();
     let event = match result {
         Ok(event) => Some(event),
@@ -1254,10 +1382,13 @@ fn run_streaming_worker(
                     started.elapsed(),
                     TARGET_RATE,
                     1,
-                    sample_count,
+                    window.sample_count,
                     true,
                     0.0,
                 );
+            }
+            if fail_recording_session(&app, nonce, failure) {
+                return;
             }
             let _commit = match state.commit.lock() {
                 Ok(value) => value,
@@ -1269,9 +1400,12 @@ fn run_streaming_worker(
                 return;
             }
             state.inner.lock().ok().and_then(|mut inner| {
-                inner
-                    .controller
-                    .complete_error_code(nonce, state.now(), failure.code())
+                let mut event =
+                    inner
+                        .controller
+                        .complete_error_code(nonce, state.now(), failure.code())?;
+                inner.tag_command_failure(&mut event);
+                Some(event)
             })
         }
     };
@@ -1285,8 +1419,72 @@ fn run_streaming_worker(
         {
             return;
         }
-        let _ = emit(&app, &event);
-        schedule_terminal_reset(app.clone(), nonce);
+        emit(&app, &event);
+        schedule_terminal_reset_for(app.clone(), nonce, &event);
+    }
+}
+
+/// Command sessions only: the transcript goes to the voice matcher and nowhere else. Nothing here touches the
+/// history, the clipboard, paste, logs or events, and the text is dropped when this function returns.
+fn finish_command_session(
+    app: &AppHandle,
+    state: &SpeechRuntimeState,
+    nonce: SpeechSessionNonce,
+    voice_session: u64,
+    text: &str,
+) -> Result<SpeechStatusEvent, SpeechFailure> {
+    {
+        let _commit = state.commit.lock().map_err(|_| SpeechFailure::StateRace)?;
+        if state.shutting_down.load(Ordering::Acquire)
+            || state.generation.load(Ordering::Acquire) != nonce.0
+        {
+            return Err(SpeechFailure::StateRace);
+        }
+        let mut inner = state.inner.lock().map_err(|_| SpeechFailure::StateRace)?;
+        if !inner.controller.can_complete(nonce, state.now()) {
+            return Err(SpeechFailure::StateRace);
+        }
+        // A cancelled, timed-out or duplicate session is dropped here: its transcript must not run.
+        if !inner.voice.on_transcript(voice_session) {
+            return Err(SpeechFailure::StateRace);
+        }
+    }
+    let mut sink = CommandSink {
+        app,
+        feedback: VoiceFeedback::Error,
+    };
+    route_transcript(
+        SpeechIntent::Command,
+        Transcript::new(text.to_string()),
+        &mut sink,
+    );
+    let feedback = sink.feedback;
+    let _commit = state.commit.lock().map_err(|_| SpeechFailure::StateRace)?;
+    if state.shutting_down.load(Ordering::Acquire)
+        || state.generation.load(Ordering::Acquire) != nonce.0
+    {
+        return Err(SpeechFailure::StateRace);
+    }
+    state
+        .inner
+        .lock()
+        .map_err(|_| SpeechFailure::StateRace)?
+        .controller
+        .complete_command(nonce, state.now(), feedback)
+        .ok_or(SpeechFailure::StateRace)
+}
+
+/// The command side of `route_transcript`. The dictation side is never reached for a command session.
+struct CommandSink<'a> {
+    app: &'a AppHandle,
+    feedback: VoiceFeedback,
+}
+
+impl TranscriptSinks for CommandSink<'_> {
+    fn dictation(&mut self, _transcript: Transcript) {}
+
+    fn command(&mut self, transcript: Transcript) {
+        self.feedback = crate::shell_executor::run_voice_transcript(self.app, transcript.as_str());
     }
 }
 
@@ -1310,40 +1508,188 @@ fn transcribe_window(
     Ok(())
 }
 
-struct WorkerModel {
-    app: AppHandle,
-    model: Option<parakeet_rs::ParakeetTDT>,
+/// Finite-window state for one session: audio accepted but not yet windowed (`backlog`, which
+/// is also the bounded pre-model buffer), the active window, and the merged transcript.
+#[derive(Default)]
+struct StreamingWindow {
+    backlog: VecDeque<Box<[f32]>>,
+    backlog_samples: usize,
+    pending: VecDeque<Box<[f32]>>,
+    new_segments: usize,
+    sample_count: usize,
+    transcript: String,
 }
 
-impl WorkerModel {
-    fn new(app: AppHandle, model: parakeet_rs::ParakeetTDT) -> Self {
-        Self {
-            app,
-            model: Some(model),
+impl StreamingWindow {
+    /// Takes ownership of one captured segment. The backlog is bounded by the recording cap.
+    fn accept(&mut self, segment: Box<[f32]>) -> Result<(), SpeechFailure> {
+        if self.backlog_samples + segment.len() > MAX_BUFFERED_SAMPLES {
+            return Err(SpeechFailure::StateRace);
+        }
+        self.sample_count += segment.len();
+        self.backlog_samples += segment.len();
+        self.backlog.push_back(segment);
+        Ok(())
+    }
+
+    /// Feeds accepted segments through the window/overlap logic in capture order.
+    fn process(&mut self, transcriber: &mut WindowTranscriber<'_>) -> Result<(), SpeechFailure> {
+        while let Some(segment) = self.backlog.pop_front() {
+            self.backlog_samples -= segment.len();
+            self.pending.push_back(segment);
+            self.new_segments += 1;
+            if self.pending.len() == WINDOW_SEGMENTS {
+                self.transcribe(transcriber, false)?;
+                for _ in 0..WINDOW_SEGMENTS - OVERLAP_SEGMENTS {
+                    self.pending.pop_front();
+                }
+                self.new_segments = 0;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tail segments after input close join the final window without a mid-stream window.
+    fn flush_tail(&mut self) {
+        while let Some(segment) = self.backlog.pop_front() {
+            self.backlog_samples -= segment.len();
+            self.pending.push_back(segment);
+            self.new_segments += 1;
+        }
+    }
+
+    fn transcribe(
+        &mut self,
+        transcriber: &mut WindowTranscriber<'_>,
+        final_window: bool,
+    ) -> Result<(), SpeechFailure> {
+        transcriber(&self.pending, &mut self.transcript, final_window)
+    }
+}
+
+/// Runs one finite window: `(segments, transcript, final_window)`. Production binds the
+/// leased model through [`transcribe_window`]; tests inject a recording fake.
+type WindowTranscriber<'a> =
+    dyn FnMut(&VecDeque<Box<[f32]>>, &mut String, bool) -> Result<(), SpeechFailure> + 'a;
+
+/// Waits for the lazily loading model while draining captured audio, so the bounded intake
+/// queue (about five seconds) cannot overflow during a multi-second cold load. Waits without
+/// a deadline while recording; once input closes it is bounded by the finalization limit.
+fn acquire_model_buffering(
+    app: &AppHandle,
+    intake: &BoundedIntake,
+    receiver: &Receiver<WorkerMessage>,
+    window: &mut StreamingWindow,
+) -> Result<Lease<parakeet_rs::ParakeetTDT>, SpeechFailure> {
+    let state = app.state::<SpeechRuntimeState>();
+    let cancelled = || state.shutting_down.load(Ordering::Acquire) || intake_cancelled(intake);
+    acquire_with_buffering(
+        &state.model_pool,
+        intake,
+        receiver,
+        window,
+        BufferingWait {
+            cancelled: &cancelled,
+            now: &Instant::now,
+            finalization_timeout: FINALIZATION_TIMEOUT,
+            poll_slice: MODEL_POLL_SLICE,
+        },
+        &mut || ensure_model_load(app),
+    )
+}
+
+/// Inputs injected into [`acquire_with_buffering`]: cancellation, the clock, and the bounds.
+struct BufferingWait<'a> {
+    cancelled: &'a (dyn Fn() -> bool + Sync),
+    now: &'a dyn Fn() -> Instant,
+    /// Longest wait for the model once input has closed.
+    finalization_timeout: Duration,
+    /// Longest pool wait between intake drains.
+    poll_slice: Duration,
+}
+
+fn intake_cancelled(intake: &BoundedIntake) -> bool {
+    matches!(
+        intake.reason(),
+        Some(InputCloseReason::Cancel | InputCloseReason::Shutdown | InputCloseReason::SafeFailure)
+    )
+}
+
+/// Generic core of [`acquire_model_buffering`]. `reload` restarts the load when the model was
+/// idle-unloaded between the press and the acquire.
+fn acquire_with_buffering<M: Send + 'static>(
+    pool: &Arc<ModelPool<M>>,
+    intake: &BoundedIntake,
+    receiver: &Receiver<WorkerMessage>,
+    window: &mut StreamingWindow,
+    wait: BufferingWait<'_>,
+    reload: &mut dyn FnMut() -> Result<(), SpeechFailure>,
+) -> Result<Lease<M>, SpeechFailure> {
+    let mut closed_at = None;
+    loop {
+        if closed_at.is_none() && intake.is_closed() {
+            closed_at = Some((wait.now)());
+        }
+        let deadline = closed_at.map(|at| at + wait.finalization_timeout);
+        let slice_end = (wait.now)() + wait.poll_slice;
+        let acquire = AcquireWait {
+            deadline: Some(deadline.map_or(slice_end, |limit| limit.min(slice_end))),
+            cancelled: wait.cancelled,
+        };
+        match pool.acquire(acquire) {
+            Ok(lease) => return Ok(lease),
+            Err(AcquireError::Timeout) => {
+                while let Ok(WorkerMessage::Segment(segment)) = receiver.try_recv() {
+                    window.accept(segment)?;
+                }
+                if deadline.is_some_and(|limit| (wait.now)() >= limit) {
+                    return Err(SpeechFailure::Timeout);
+                }
+            }
+            // Idle-unloaded between the press and now: load again.
+            Err(AcquireError::NotLoaded) => reload()?,
+            Err(AcquireError::Cancelled | AcquireError::Shutdown) => {
+                return Err(SpeechFailure::StateRace);
+            }
+            Err(AcquireError::Busy | AcquireError::LoadFailed(_)) => {
+                return Err(SpeechFailure::ModelLoadFailed);
+            }
         }
     }
 }
 
-impl std::ops::Deref for WorkerModel {
-    type Target = parakeet_rs::ParakeetTDT;
-
-    fn deref(&self) -> &Self::Target {
-        self.model.as_ref().expect("worker model remains owned")
+/// A worker failure while the session is still Recording (for example the model failed to
+/// load): end the session with the failure's safe code and release the capture. Returns false
+/// when the session is no longer recording, so the normal finalization path reports it.
+fn fail_recording_session(
+    app: &AppHandle,
+    nonce: SpeechSessionNonce,
+    failure: SpeechFailure,
+) -> bool {
+    let state = app.state::<SpeechRuntimeState>();
+    let Ok(_commit) = state.commit.lock() else {
+        return false;
+    };
+    if state.shutting_down.load(Ordering::Acquire)
+        || state.generation.load(Ordering::Acquire) != nonce.0
+    {
+        return false;
     }
-}
-
-impl std::ops::DerefMut for WorkerModel {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.model.as_mut().expect("worker model remains owned")
+    let capture = state.inner.lock().ok().and_then(|mut inner| {
+        let status = inner.controller.status();
+        (status.status == SpeechStatusKind::Recording && status.nonce == Some(nonce))
+            .then(|| inner.capture.take())
+    });
+    let Some(capture) = capture else {
+        return false;
+    };
+    if let Some(capture) = capture {
+        capture.intake.first_close(InputCloseReason::SafeFailure);
+        // CPAL callbacks never take `commit`, so joining the stream here cannot deadlock.
+        drop(capture);
     }
-}
-
-impl Drop for WorkerModel {
-    fn drop(&mut self) {
-        if let Some(model) = self.model.take() {
-            self.app.state::<SpeechRuntimeState>().return_model(model);
-        }
-    }
+    recover_failed_stop_with(app, &state, nonce, failure);
+    true
 }
 
 fn wait_for_finalizing(app: &AppHandle, nonce: SpeechSessionNonce) -> Result<(), SpeechFailure> {
@@ -1473,10 +1819,6 @@ fn recover_post_stop_failure(
     controller.complete_error(nonce, now)
 }
 
-fn recover_failed_stop(app: &AppHandle, state: &SpeechRuntimeState, nonce: SpeechSessionNonce) {
-    recover_failed_stop_with(app, state, nonce, SpeechFailure::StateRace);
-}
-
 fn recover_failed_stop_with(
     app: &AppHandle,
     state: &SpeechRuntimeState,
@@ -1490,13 +1832,15 @@ fn recover_failed_stop_with(
         if inner.controller.status().status == SpeechStatusKind::Recording {
             let _ = inner.controller.stop(nonce, state.now());
         }
-        inner
+        let mut event = inner
             .controller
-            .complete_error_code(nonce, state.now(), failure.code())
+            .complete_error_code(nonce, state.now(), failure.code())?;
+        inner.tag_command_failure(&mut event);
+        Some(event)
     });
     if let Some(event) = event {
-        let _ = emit(app, &event);
-        schedule_terminal_reset(app.clone(), nonce);
+        emit(app, &event);
+        schedule_terminal_reset_for(app.clone(), nonce, &event);
     }
 }
 
@@ -1506,7 +1850,8 @@ fn expire_transcription_and_invalidate(
     now: Duration,
 ) -> Option<SpeechStatusEvent> {
     let mut inner = state.inner.lock().ok()?;
-    let event = inner.controller.expire_transcription(nonce, now)?;
+    let mut event = inner.controller.expire_transcription(nonce, now)?;
+    inner.tag_command_failure(&mut event);
     inner.paste_target = None;
     inner.prepared = None;
     state.invalidate();
@@ -1546,14 +1891,34 @@ fn reset_terminal_if_current(
     Some(event)
 }
 
+/// A finished voice command lingers long enough to read its feedback line.
+const COMMAND_FEEDBACK_DELAY: Duration = Duration::from_millis(2500);
+
+fn schedule_terminal_reset_for(
+    app: AppHandle,
+    nonce: SpeechSessionNonce,
+    event: &SpeechStatusEvent,
+) {
+    let delay = if event.command.is_some() {
+        COMMAND_FEEDBACK_DELAY
+    } else {
+        TERMINAL_RESET_DELAY
+    };
+    schedule_terminal_reset_after(app, nonce, delay);
+}
+
 fn schedule_terminal_reset(app: AppHandle, nonce: SpeechSessionNonce) {
+    schedule_terminal_reset_after(app, nonce, TERMINAL_RESET_DELAY);
+}
+
+fn schedule_terminal_reset_after(app: AppHandle, nonce: SpeechSessionNonce, delay: Duration) {
     let generation = app
         .state::<SpeechRuntimeState>()
         .generation
         .load(Ordering::Acquire);
     let workers = app.state::<SpeechRuntimeState>().workers.clone();
     let _ = workers.spawn(move || {
-        if !speech_delay(&app, TERMINAL_RESET_DELAY) {
+        if !speech_delay(&app, delay) {
             return;
         }
         let state = app.state::<SpeechRuntimeState>();
@@ -1567,7 +1932,7 @@ fn schedule_terminal_reset(app: AppHandle, nonce: SpeechSessionNonce) {
             {
                 return;
             }
-            let _ = emit(&app, &event);
+            emit(&app, &event);
         }
     });
 }
@@ -1606,7 +1971,7 @@ fn schedule_recording_limit(app: AppHandle, nonce: SpeechSessionNonce, activated
         handoff_tail(&capture.intake, &capture.tail, &capture.health);
         capture.intake.first_close(InputCloseReason::RecordingCap);
         drop(capture.intake);
-        let _ = emit(&app, &event);
+        emit(&app, &event);
         schedule_transcription_limit(app.clone(), nonce);
     });
 }
@@ -1638,9 +2003,11 @@ fn schedule_capture_health(app: AppHandle, nonce: SpeechSessionNonce) {
                 None => return None,
             };
             let _ = inner.controller.stop(nonce, state.now());
-            let event = inner
-                .controller
-                .complete_error_code(nonce, state.now(), failure.code())?;
+            let mut event =
+                inner
+                    .controller
+                    .complete_error_code(nonce, state.now(), failure.code())?;
+            inner.tag_command_failure(&mut event);
             Some(Some((event, inner.capture.take())))
         });
         let Some(capture) = capture else {
@@ -1654,8 +2021,8 @@ fn schedule_capture_health(app: AppHandle, nonce: SpeechSessionNonce) {
             capture.intake.first_close(InputCloseReason::SafeFailure);
             drop(capture);
         }
-        let _ = emit(&app, &event);
-        schedule_terminal_reset(app.clone(), nonce);
+        emit(&app, &event);
+        schedule_terminal_reset_for(app.clone(), nonce, &event);
         return;
     });
 }
@@ -1749,7 +2116,7 @@ fn schedule_transcription_limit(app: AppHandle, nonce: SpeechSessionNonce) {
                 true,
                 0.0,
             );
-            let _ = emit(&app, &event);
+            emit(&app, &event);
             schedule_terminal_reset(app.clone(), nonce);
         }
     });
@@ -1819,6 +2186,7 @@ pub(crate) fn stop_and_drain_speech(
             .inner
             .try_lock()
             .map_err(|_| "Speech capture still draining")?;
+        inner.voice.cancel();
         inner.prepared = None;
         inner.paste_target = None;
         inner.capture.take()
@@ -1829,15 +2197,21 @@ pub(crate) fn stop_and_drain_speech(
         // Execute that destructor on a retained worker, outside lifecycle locks.
         state.workers.spawn(move || drop(capture))?;
     }
+    // Terminal for the pool: wakes workers waiting on a load, blocks new loads and stops the
+    // idle task. ONNX teardown of a retired model never runs on the drain path.
+    // A model still leased by a worker is discarded by its lease, on that worker, so the
+    // worker group's drain below waits for that teardown (bounded by the 3 s drain).
+    let retired = state.model_pool.shutdown();
+    if !retired.is_empty() {
+        let spawned = std::thread::Builder::new()
+            .name("speech-model-retire".into())
+            .spawn(move || drop(retired));
+        if spawned.is_err() {
+            // The closure (and the model) was dropped inline; exit still proceeds.
+            tracing::warn!("speech model retirement thread could not start");
+        }
+    }
     state.workers.drain()?;
-    let model = {
-        let mut model = state
-            .model_pool
-            .try_lock()
-            .map_err(|_| "Speech model ownership unavailable")?;
-        std::mem::replace(&mut *model, WarmModelState::Failed)
-    };
-    drop(model);
     state
         .history
         .try_lock()
@@ -1873,6 +2247,7 @@ fn shutdown_after_commit(state: &SpeechRuntimeState) {
     state.generation.fetch_add(1, Ordering::AcqRel);
     state.shutting_down.store(true, Ordering::Release);
     let capture = state.inner.lock().ok().and_then(|mut inner| {
+        inner.voice.cancel();
         inner.paste_target = None;
         inner.prepared = None;
         inner.capture.take()
@@ -1886,27 +2261,158 @@ fn shutdown_after_commit(state: &SpeechRuntimeState) {
     }
 }
 
-fn emit(app: &AppHandle, event: &SpeechStatusEvent) -> Result<(), String> {
+/// What the `speech-status` feed shows: the latest published transition (kept verbatim, so the mic control
+/// still sees the idle reset tagged with its session nonce) and the busy notice of a refused dictation shortcut.
+struct StatusFeed {
+    last: Option<SpeechStatusEvent>,
+    busy_until: Option<Instant>,
+}
+
+static STATUS_FEED: Mutex<StatusFeed> = Mutex::new(StatusFeed {
+    last: None,
+    busy_until: None,
+});
+
+fn status_feed() -> std::sync::MutexGuard<'static, StatusFeed> {
+    STATUS_FEED
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn notify_status(app: &AppHandle) {
+    crate::state_feed::notify(app, crate::state_feed::StateTopic::SpeechStatus);
+}
+
+/// The `speech-status` payload for one window. The speech indicator alone also sees the busy notice (a
+/// refused dictation shortcut while a voice command is listening): the top bar's mic state must never be
+/// nudged by it. A finished voice command's own feedback is never replaced by the notice.
+pub(crate) fn status_feed_snapshot(
+    app: &AppHandle,
+    label: &str,
+) -> Result<SpeechStatusEvent, String> {
+    let (last, busy) = {
+        let feed = status_feed();
+        (
+            feed.last.clone(),
+            feed.busy_until.is_some_and(|until| Instant::now() < until),
+        )
+    };
+    let base = match last {
+        Some(event) => event,
+        None => {
+            let current = app
+                .state::<SpeechRuntimeState>()
+                .inner
+                .lock()
+                .map(|inner| inner.controller.status())
+                .map_err(|_| GENERIC_ERROR.to_owned())?;
+            SpeechStatusEvent {
+                status: current.status,
+                nonce: current.nonce,
+                error: None,
+                finalization_reason: None,
+                command: None,
+            }
+        }
+    };
+    Ok(project_status(base, busy, label))
+}
+
+/// The per-window projection of a status: only the speech indicator sees the busy notice, and a finished voice
+/// command's own feedback is never replaced by it.
+fn project_status(mut base: SpeechStatusEvent, busy: bool, label: &str) -> SpeechStatusEvent {
+    if busy && label == crate::shell_windows::SPEECH_INDICATOR_LABEL && base.command.is_none() {
+        base.command = Some(VoiceFeedback::Busy);
+    }
+    base
+}
+
+/// Starts the busy notice window and shows it to the indicator.
+fn begin_busy_notice(app: &AppHandle) {
+    status_feed().busy_until = Some(Instant::now() + COMMAND_FEEDBACK_DELAY);
+    notify_status(app);
+}
+
+/// Ends the notice once its window has passed (a later refusal extends it, so an earlier timer is a no-op).
+fn end_busy_notice(app: &AppHandle, cancelled: bool) {
+    let ended = {
+        let mut feed = status_feed();
+        if feed
+            .busy_until
+            .is_some_and(|until| cancelled || Instant::now() >= until)
+        {
+            feed.busy_until = None;
+            true
+        } else {
+            false
+        }
+    };
+    if ended {
+        notify_status(app);
+    }
+}
+
+/// Publishes a status transition. Often called with the commit gate held: nothing here blocks (`notify` is
+/// O(1); the frame is produced later on the feed's dispatcher), so ordering is commit order.
+fn emit(app: &AppHandle, event: &SpeechStatusEvent) {
     // Native window I/O is deferred; this function is often called with the commit gate held.
     let _speech_surface = app.get_webview_window(crate::shell_windows::SPEECH_INDICATOR_LABEL);
     // SpeechStatusKind::Recording is deferred to speech_surface.show(); _ is deferred to speech_surface.hide().
     apply_indicator_visibility(app.clone(), event.clone());
-    crate::ipc::emit::to_labels(
-        app,
-        &[
-            crate::shell_windows::TOP_BAR_LABEL,
-            crate::shell_windows::SPEECH_INDICATOR_LABEL,
-        ],
-        contracts::events::SPEECH_STATUS_CHANGED,
-        event,
-    )
-    .map_err(|_| GENERIC_ERROR.to_string())
+    status_feed().last = Some(event.clone());
+    notify_status(app);
+    // A transcription ended (copied or failed): its history entry and outcome are final by now.
+    if matches!(
+        event.status,
+        SpeechStatusKind::Copied | SpeechStatusKind::Error
+    ) {
+        crate::state_feed::notify(app, crate::state_feed::StateTopic::SpeechHistory);
+    }
+}
+
+/// The `speech-model` feed payload (a disk layout check only, never a load).
+pub(crate) fn model_feed_snapshot(app: &AppHandle) -> Result<ModelStatus, String> {
+    let state = app.state::<SpeechRuntimeState>();
+    model_status(&state, model_on_disk(app))
 }
 
 /// Applies a current speech-status visibility decision outside the lifecycle commit gate.
 /// No captured speech data is read, emitted, or logged here.
 fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
     let workers = app.state::<SpeechRuntimeState>().workers.clone();
+    // A busy notice (dictation pressed during a voice command) is shown for a moment whatever the status is,
+    // then the visibility of whatever the status is by then is applied again.
+    let busy_notice = matches!(event.command, Some(VoiceFeedback::Busy));
+    if busy_notice {
+        let restore_app = app.clone();
+        let _ = workers.spawn(move || {
+            let completed = speech_delay(&restore_app, COMMAND_FEEDBACK_DELAY);
+            // A cancelled delay (shutdown) still ends the notice: it must not outlive its timer.
+            end_busy_notice(&restore_app, !completed);
+            if !completed {
+                return;
+            }
+            let state = restore_app.state::<SpeechRuntimeState>();
+            let Some(current) = state
+                .inner
+                .lock()
+                .ok()
+                .map(|inner| inner.controller.status())
+            else {
+                return;
+            };
+            apply_indicator_visibility(
+                restore_app.clone(),
+                SpeechStatusEvent {
+                    status: current.status,
+                    nonce: current.nonce,
+                    error: None,
+                    finalization_reason: None,
+                    command: None,
+                },
+            );
+        });
+    }
     let _ = workers.spawn(move || {
         let state = app.state::<SpeechRuntimeState>();
         if state.shutting_down.load(Ordering::Acquire) {
@@ -1931,7 +2437,13 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
         else {
             return;
         };
-        let result = if event.status == SpeechStatusKind::Recording {
+        // A finished voice command keeps the (non-activating) indicator up for its feedback line; the terminal
+        // reset hides it after about 2.5 s.
+        let result = if busy_notice
+            || matches!(
+                event.status,
+                SpeechStatusKind::Recording | SpeechStatusKind::CommandDone
+            ) {
             indicator.show()
         } else {
             indicator.hide()
@@ -1978,6 +2490,223 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
     });
 }
 
+fn emit_speech_toggle(
+    app: &AppHandle,
+    activation: crate::speech::SpeechHotkeyActivation,
+) -> tauri::Result<()> {
+    app.emit_to(
+        crate::shell_windows::TOP_BAR_LABEL,
+        contracts::events::SPEECH_TOGGLE,
+        activation,
+    )
+}
+
+/// The dictation toggle from a native trigger: the Speech hotkey and the CLI `speech toggle`. The paste target
+/// is captured here, on the caller's thread, before UI delivery can change focus (from the CLI that is the
+/// terminal that ran the command).
+pub(crate) fn toggle_dictation_from_native(app: &AppHandle) -> Result<(), &'static str> {
+    use crate::speech::SpeechHotkeyActivation;
+    let state = app.state::<SpeechRuntimeState>();
+    let Some(activation) = state.prepare_speech_paste_target() else {
+        if let Some(event) = state.command_mode_busy_event() {
+            // Visible feedback: dictation is refused while a voice command is listening or being matched.
+            begin_busy_notice(app);
+            apply_indicator_visibility(app.clone(), event);
+            return Err("voice command mode is active");
+        }
+        return Err("speech is busy or unavailable");
+    };
+    if emit_speech_toggle(app, activation).is_err() {
+        if let SpeechHotkeyActivation::Start { reservation_id, .. } = activation {
+            state.cancel_speech_preparation(reservation_id);
+        }
+        return Err("the speech request could not be delivered");
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum VoiceToggle {
+    /// Command mode started; the top bar starts the capture.
+    Listening,
+    /// Command mode stopped listening; the transcript is being matched.
+    Stopping,
+    Busy(&'static str),
+    Unavailable(&'static str),
+}
+
+/// Toggles voice command mode (user-set hotkey, CLI `voice`). The machine decides; a capture starts only through
+/// the same top-bar `start_speech_capture` call dictation uses, with a native-created command reservation.
+pub(crate) fn toggle_voice_command(app: &AppHandle) -> VoiceToggle {
+    use crate::speech::SpeechHotkeyActivation;
+    use crate::voice_command::ToggleOutcome;
+    let state = app.state::<SpeechRuntimeState>();
+    if state.shutting_down.load(Ordering::Acquire) {
+        return VoiceToggle::Unavailable("JasonShell is exiting");
+    }
+    enum Next {
+        Start { reservation_id: u64, session: u64 },
+        Stop(SpeechSessionNonce),
+        Busy(&'static str),
+    }
+    let next = {
+        let Ok(mut inner) = state.inner.lock() else {
+            return VoiceToggle::Unavailable("speech is unavailable");
+        };
+        let status = inner.controller.status();
+        let dictation_busy = inner.capture.is_some() || status.status != SpeechStatusKind::Idle;
+        match inner.voice.toggle(Instant::now(), dictation_busy) {
+            ToggleOutcome::StartCapture { session } => {
+                inner.next_reservation = inner.next_reservation.wrapping_add(1);
+                let reservation_id = inner.next_reservation;
+                inner.paste_target = None;
+                inner.prepared = Some(PreparedPasteTarget {
+                    reservation_id,
+                    target: None,
+                    prepared_at: Instant::now(),
+                    intent: SpeechIntent::Command,
+                });
+                Next::Start {
+                    reservation_id,
+                    session,
+                }
+            }
+            ToggleOutcome::StopCapture => match (status.status, status.nonce) {
+                (SpeechStatusKind::Recording, Some(nonce)) => Next::Stop(nonce),
+                _ => {
+                    // Still starting: nothing to stop yet, so the attempt is abandoned.
+                    inner.voice.fail();
+                    inner.prepared = None;
+                    Next::Busy("voice command is still starting")
+                }
+            },
+            ToggleOutcome::RefusedBusy => Next::Busy("speech is busy"),
+        }
+    };
+    match next {
+        Next::Busy(message) => VoiceToggle::Busy(message),
+        Next::Stop(nonce) => {
+            if emit_speech_toggle(app, SpeechHotkeyActivation::Stop { nonce }).is_err() {
+                return VoiceToggle::Unavailable("the speech request could not be delivered");
+            }
+            VoiceToggle::Stopping
+        }
+        Next::Start {
+            reservation_id,
+            session,
+        } => {
+            let activation = SpeechHotkeyActivation::Start {
+                reservation_id,
+                intent: SpeechIntent::Command,
+            };
+            if emit_speech_toggle(app, activation).is_err() {
+                state.cancel_speech_preparation(reservation_id);
+                if let Ok(mut inner) = state.inner.lock() {
+                    inner.voice.fail();
+                }
+                return VoiceToggle::Unavailable("the speech request could not be delivered");
+            }
+            schedule_voice_command_poll(app.clone(), session);
+            VoiceToggle::Listening
+        }
+    }
+}
+
+/// Enforces the 10 s listening cap and the 20 s transcript deadline of one command session. It never kills a
+/// thread: it reads the machine every 100 ms and ends when the session does.
+fn schedule_voice_command_poll(app: AppHandle, session: u64) {
+    use crate::voice_command::Timeout;
+    let workers = app.state::<SpeechRuntimeState>().workers.clone();
+    let _ = workers.spawn(move || {
+        while speech_delay(&app, Duration::from_millis(100)) {
+            let state = app.state::<SpeechRuntimeState>();
+            let (timeout, status) = {
+                let Ok(mut inner) = state.inner.lock() else {
+                    return;
+                };
+                if inner.voice.session() != session || inner.voice.state() == VoiceState::Idle {
+                    return;
+                }
+                (inner.voice.poll(Instant::now()), inner.controller.status())
+            };
+            match (timeout, status.nonce) {
+                (None, _) => {}
+                (Some(Timeout::ListenCap), Some(nonce))
+                    if status.status == SpeechStatusKind::Recording =>
+                {
+                    let activation = crate::speech::SpeechHotkeyActivation::Stop { nonce };
+                    if emit_speech_toggle(&app, activation).is_err() {
+                        recover_failed_stop_with(&app, &state, nonce, SpeechFailure::StateRace);
+                        return;
+                    }
+                }
+                (Some(Timeout::ListenCap), _) => {
+                    // The capture never started (the top bar refused or failed): nothing is recording.
+                    if let Ok(mut inner) = state.inner.lock() {
+                        inner.voice.fail();
+                        inner.prepared = None;
+                    }
+                    return;
+                }
+                (Some(Timeout::TranscribeDeadline), Some(nonce)) => {
+                    recover_failed_stop_with(&app, &state, nonce, SpeechFailure::Timeout);
+                    return;
+                }
+                (Some(Timeout::TranscribeDeadline), None) => return,
+            }
+        }
+    });
+}
+
+/// Session lock, disconnect or suspend: a listening or processing command session is discarded (its capture is
+/// closed and its late transcript can never run). A no-op unless command mode is active.
+pub(crate) fn cancel_voice_command(app: &AppHandle) {
+    let state = app.state::<SpeechRuntimeState>();
+    let (active, status) = {
+        let Ok(mut inner) = state.inner.lock() else {
+            return;
+        };
+        let status = inner.controller.status();
+        let active = inner.voice.cancel();
+        if active
+            && inner
+                .prepared
+                .as_ref()
+                .is_some_and(|prepared| prepared.intent == SpeechIntent::Command)
+        {
+            inner.prepared = None;
+        }
+        (active, status)
+    };
+    let Some(nonce) = status.nonce.filter(|_| active) else {
+        return;
+    };
+    if !fail_recording_session(app, nonce, SpeechFailure::StateRace) {
+        recover_failed_stop_with(app, &state, nonce, SpeechFailure::StateRace);
+    }
+}
+
+/// Coarse state for `status`: (speech, voiceCommand). No transcript, nonce or device detail.
+pub(crate) fn coarse_status(app: &AppHandle) -> (&'static str, &'static str) {
+    let state = app.state::<SpeechRuntimeState>();
+    let Ok(inner) = state.inner.lock() else {
+        return ("unknown", "unknown");
+    };
+    let speech = match inner.controller.status().status {
+        SpeechStatusKind::Idle => "idle",
+        SpeechStatusKind::Recording => "recording",
+        SpeechStatusKind::Transcribing => "transcribing",
+        SpeechStatusKind::Copied | SpeechStatusKind::CommandDone => "done",
+        SpeechStatusKind::Error => "error",
+    };
+    let voice = match inner.voice.state() {
+        VoiceState::Idle => "idle",
+        VoiceState::Listening { .. } => "listening",
+        VoiceState::Transcribing { .. } => "transcribing",
+    };
+    (speech, voice)
+}
+
 fn resolve_model_resource(app: &AppHandle) -> Result<(PathBuf, &'static str), String> {
     if let Ok(data) = app.path().app_local_data_dir() {
         if let Some(path) = crate::speech_model_install::resolve_installed_model(&data) {
@@ -1991,11 +2720,6 @@ fn resolve_model_resource(app: &AppHandle) -> Result<(PathBuf, &'static str), St
     crate::speech_model::validate_parakeet_tdt_layout(&bundled)
         .map_err(|_| GENERIC_ERROR.to_string())?;
     Ok((bundled, "bundled"))
-}
-
-fn preload_parakeet_tdt(model_path: &PathBuf) -> Result<parakeet_rs::ParakeetTDT, String> {
-    crate::speech_model::load_parakeet_tdt(model_path)
-        .map_err(|_| SpeechFailure::ModelLoadFailed.code().to_owned())
 }
 
 type CaptureStreamParts = (
@@ -2254,6 +2978,177 @@ mod tests {
     ));
 
     #[test]
+    fn pre_model_buffer_keeps_every_segment_in_order_and_is_bounded_by_the_recording_cap() {
+        let mut window = StreamingWindow::default();
+        let segments = MAX_BUFFERED_SAMPLES / SEGMENT_SAMPLES;
+        for index in 0..segments {
+            let marker = index as f32;
+            window
+                .accept(vec![marker; SEGMENT_SAMPLES].into_boxed_slice())
+                .expect("a full recording fits while the model loads");
+        }
+        assert_eq!(window.sample_count, segments * SEGMENT_SAMPLES);
+        assert!(
+            window
+                .accept(vec![0.0; SEGMENT_SAMPLES * 4].into_boxed_slice())
+                .is_err(),
+            "audio beyond the recording cap is refused, never silently dropped or unbounded"
+        );
+        assert_eq!(
+            window.sample_count,
+            segments * SEGMENT_SAMPLES,
+            "refusal changes nothing"
+        );
+        window.flush_tail();
+        assert!(window.backlog.is_empty() && window.backlog_samples == 0);
+        let order: Vec<f32> = window.pending.iter().map(|segment| segment[0]).collect();
+        assert_eq!(
+            order,
+            (0..segments).map(|index| index as f32).collect::<Vec<_>>()
+        );
+        assert_eq!(window.new_segments, segments);
+    }
+
+    #[test]
+    fn model_status_reports_unloaded_from_disk_layout_without_loading() {
+        let state = SpeechRuntimeState::default();
+        assert_eq!(
+            model_status(&state, Some("installed")).unwrap().state,
+            "unloaded"
+        );
+        assert_eq!(
+            model_status(&state, Some("installed")).unwrap().source,
+            Some("installed")
+        );
+        assert_eq!(model_status(&state, None).unwrap().state, "missing");
+        assert_eq!(
+            state.model_pool.state(),
+            PoolState::NotLoaded,
+            "status never loads"
+        );
+        state.model_operation.lock().unwrap().importing = true;
+        assert_eq!(
+            model_status(&state, Some("installed")).unwrap().state,
+            "loading"
+        );
+    }
+
+    fn guarded_load(
+        state: &Arc<SpeechRuntimeState>,
+    ) -> LoadGuard<impl FnOnce(LoadTicket, LoadResult)> {
+        let LoadDecision::Start(ticket) = state.model_pool.begin_load() else {
+            panic!("fresh pool starts a load");
+        };
+        let shared = Arc::clone(state);
+        LoadGuard::new(ticket, move |ticket, loaded| {
+            finish_model_load(&shared, ticket, 0, Some("installed"), loaded)
+        })
+    }
+
+    #[test]
+    fn loader_panic_or_discarded_task_becomes_a_retryable_failure_not_a_stuck_loading_state() {
+        let state = Arc::new(SpeechRuntimeState::default());
+        let guard = guarded_load(&state);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = guard;
+            panic!("loader panic");
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(
+            state.model_pool.state(),
+            PoolState::Failed(FailureKind::Failed)
+        );
+        assert_eq!(
+            model_status(&state, Some("installed")).unwrap().state,
+            "error"
+        );
+        // A task that never ran drops its closure, and with it the guard.
+        assert!(matches!(
+            state.model_pool.begin_load(),
+            LoadDecision::Start(_)
+        ));
+        let discarded_state = Arc::new(SpeechRuntimeState::default());
+        let discarded = guarded_load(&discarded_state);
+        assert_eq!(discarded_state.model_pool.state(), PoolState::Loading);
+        drop(discarded);
+        assert_eq!(
+            discarded_state.model_pool.state(),
+            PoolState::Failed(FailureKind::Failed),
+            "a discarded load task must not leave the pool Loading"
+        );
+    }
+
+    #[test]
+    fn finished_guard_publishes_once_and_a_failed_load_is_retried() {
+        let state = Arc::new(SpeechRuntimeState::default());
+        guarded_load(&state).finish(Err(FailureKind::Missing));
+        assert_eq!(
+            state.model_pool.state(),
+            PoolState::Failed(FailureKind::Missing)
+        );
+        assert_eq!(
+            model_status(&state, Some("installed")).unwrap().state,
+            "unloaded"
+        );
+        assert_eq!(model_status(&state, None).unwrap().state, "missing");
+        assert!(matches!(
+            state.model_pool.begin_load(),
+            LoadDecision::Start(_)
+        ));
+    }
+
+    #[test]
+    fn import_admission_refuses_busy_states_and_allows_idle() {
+        use SpeechStatusKind::{Idle, Recording, Transcribing};
+        let idle = (false, false, PoolState::Ready, false, Idle);
+        let admit = |(a, b, c, d, e): (bool, bool, PoolState, bool, SpeechStatusKind)| {
+            import_admission(a, b, c, d, e)
+        };
+        assert!(admit(idle));
+        assert!(admit((false, false, PoolState::NotLoaded, false, Idle)));
+        assert!(!admit((true, idle.1, idle.2, idle.3, Idle)));
+        assert!(!admit((false, true, idle.2, idle.3, Idle)));
+        assert!(!admit((false, false, PoolState::InUse, false, Idle)));
+        assert!(!admit((false, false, PoolState::Ready, true, Idle)));
+        assert!(!admit((false, false, PoolState::Ready, false, Recording)));
+        assert!(!admit((
+            false,
+            false,
+            PoolState::Ready,
+            false,
+            Transcribing
+        )));
+    }
+
+    #[test]
+    fn failed_load_reports_error_or_missing_and_is_retryable_by_the_next_use() {
+        let state = SpeechRuntimeState::default();
+        let LoadDecision::Start(ticket) = state.model_pool.begin_load() else {
+            panic!("first use starts the load");
+        };
+        finish_model_load(
+            &state,
+            ticket,
+            0,
+            Some("installed"),
+            Err(FailureKind::Failed),
+        );
+        let status = model_status(&state, Some("installed")).unwrap();
+        assert_eq!(status.state, "error");
+        assert!(
+            status.error.is_some(),
+            "a failed load publishes a safe message"
+        );
+        let LoadDecision::Start(ticket) = state.model_pool.begin_load() else {
+            panic!("a failed load is retried on the next use");
+        };
+        finish_model_load(&state, ticket, 0, None, Err(FailureKind::Missing));
+        let status = model_status(&state, None).unwrap();
+        assert_eq!(status.state, "missing");
+        assert!(status.error.is_none());
+    }
+
+    #[test]
     fn focus_lease_shutdown_waits_for_admitted_focus_and_rejects_late_admission() {
         let state = Arc::new(SpeechRuntimeState::default());
         let nonce = SpeechSessionNonce(1);
@@ -2317,6 +3212,7 @@ mod tests {
             reservation_id: 22,
             target: None,
             prepared_at: Instant::now(),
+            intent: SpeechIntent::Dictation,
         });
         state.cancel_speech_preparation(21);
         assert_eq!(
@@ -2359,11 +3255,21 @@ mod tests {
             reservation_id: 17,
             target: None,
             prepared_at: Instant::now(),
+            intent: SpeechIntent::Dictation,
         });
-        assert!(inner.matches_prepared_request(StartSpeechCaptureRequest { reservation_id: 17 }));
-        assert!(!inner.matches_prepared_request(StartSpeechCaptureRequest { reservation_id: 16 }));
+        assert!(inner.matches_prepared_request(StartSpeechCaptureRequest {
+            reservation_id: 17,
+            intent: SpeechIntent::Dictation
+        }));
+        assert!(!inner.matches_prepared_request(StartSpeechCaptureRequest {
+            reservation_id: 16,
+            intent: SpeechIntent::Dictation
+        }));
         inner.prepared.as_mut().unwrap().prepared_at = Instant::now() - Duration::from_secs(3);
-        assert!(!inner.matches_prepared_request(StartSpeechCaptureRequest { reservation_id: 17 }));
+        assert!(!inner.matches_prepared_request(StartSpeechCaptureRequest {
+            reservation_id: 17,
+            intent: SpeechIntent::Dictation
+        }));
     }
 
     #[test]
@@ -2374,6 +3280,7 @@ mod tests {
             reservation_id: 42,
             target: None,
             prepared_at: Instant::now(),
+            intent: SpeechIntent::Dictation,
         });
         drop(inner);
         assert!(state.prepare_speech_paste_target().is_none());
@@ -2403,6 +3310,7 @@ mod tests {
             reservation_id: 1,
             target: None,
             prepared_at: Instant::now(),
+            intent: SpeechIntent::Dictation,
         });
         inner.next_reservation = 1;
         inner.next_reservation += 1;
@@ -2410,6 +3318,7 @@ mod tests {
             reservation_id: inner.next_reservation,
             target: None,
             prepared_at: Instant::now(),
+            intent: SpeechIntent::Dictation,
         });
         assert_eq!(inner.prepared.as_ref().unwrap().reservation_id, 2);
     }
@@ -3122,5 +4031,38 @@ mod tests {
                 .status,
             SpeechStatusKind::Error
         );
+    }
+
+    fn status(command: Option<VoiceFeedback>) -> SpeechStatusEvent {
+        SpeechStatusEvent {
+            status: SpeechStatusKind::Recording,
+            nonce: Some(SpeechSessionNonce(3)),
+            error: None,
+            finalization_reason: None,
+            command,
+        }
+    }
+
+    #[test]
+    fn busy_notice_reaches_the_indicator_only() {
+        let indicator = crate::shell_windows::SPEECH_INDICATOR_LABEL;
+        let top_bar = crate::shell_windows::TOP_BAR_LABEL;
+        assert_eq!(
+            project_status(status(None), true, indicator).command,
+            Some(VoiceFeedback::Busy)
+        );
+        assert_eq!(project_status(status(None), true, top_bar).command, None);
+        assert_eq!(project_status(status(None), false, indicator).command, None);
+    }
+
+    #[test]
+    fn busy_notice_never_replaces_command_feedback() {
+        let done = status(Some(VoiceFeedback::NoMatch));
+        let shown = project_status(
+            done.clone(),
+            true,
+            crate::shell_windows::SPEECH_INDICATOR_LABEL,
+        );
+        assert_eq!(shown, done);
     }
 }

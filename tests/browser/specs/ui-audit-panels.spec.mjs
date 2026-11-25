@@ -97,7 +97,7 @@ for (const [surface, normal, narrow, height] of panelSpecs) {
               await page.wait(`${count('invoke_system_tray_icon')} === 3`);
               await key('F10',121,8);
               await focus(close, 'Header Close during pending relay');
-              assert(await page.evaluate(`${count('invoke_system_tray_icon')} === 3 && ${count('list_system_tray_icons')} === 2`), 'Pending relay accepted a duplicate activation');
+              assert(await page.evaluate(`${count('invoke_system_tray_icon')} === 3 && audit.feed.position('tray-icons').version === 1`), 'Pending relay accepted a duplicate activation');
               await page.evaluate('window.trayDestination = document.activeElement; audit.releaseTrayRelay()');
               await page.wait(revision(3));
               check(await page.evaluate(`${active(close)} && document.activeElement === window.trayDestination`), 'Delayed relay stole the later Tab destination');

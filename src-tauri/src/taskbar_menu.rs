@@ -10,8 +10,6 @@ use serde::Deserialize;
 use tauri::menu::{Menu, MenuEvent, MenuItem};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewWindow};
 
-const TASKBAR_REFRESH_WINDOWS_EVENT: &str = "taskbar:refresh-windows";
-const TASKBAR_REFRESH_LAUNCHERS_EVENT: &str = "taskbar:refresh-launchers";
 const TOP_BAR_PIN_MENU_ACTION_EVENT: &str = "top-bar:pin-menu-action";
 const TOP_BAR_PIN_MENU_PREFIX: &str = "top-bar-pin";
 
@@ -52,28 +50,23 @@ pub async fn run_task_window_action(
         ));
     }
     // Foreground rights are process-wide, so focus/minimize/close run on a pool
-    // thread. The Process Manager arm is a window-geometry command that holds its
-    // runtime lock across window calls, so it hops to the UI thread instead.
+    // thread. The Process Manager arm creates its window on first use and shows it on the
+    // UI thread through the lazy window registry, so it only awaits that open.
     let result = if request.action == "process" {
         let focus_pid = request
             .process_id
             .filter(|pid| *pid != 0)
             .ok_or_else(|| "A process id is required to open Process Manager".to_string())?;
-        let hop_app = app_handle.clone();
-        let call_app = app_handle.clone();
-        crate::ipc::main_thread::run_on_main(&hop_app, "run_task_window_action", move || {
-            process_manager::show_process_manager(
-                window,
-                call_app,
-                process_manager::ShowProcessManagerRequest {
-                    anchor_left: 0.0,
-                    anchor_width: 0.0,
-                    focus_pid: Some(focus_pid),
-                    toggle: false,
-                },
-            )
-            .map_err(String::from)
-        })
+        // The caller was authorized as the bottom bar above; this is not a renderer show command.
+        process_manager::show_process_manager_native(
+            app_handle.clone(),
+            process_manager::ShowProcessManagerRequest {
+                anchor_left: 0.0,
+                anchor_width: 0.0,
+                focus_pid: Some(focus_pid),
+                toggle: false,
+            },
+        )
         .await
     } else if request.action == "focus" {
         // Focus changes share the latest-wins activation lane with the activate command.
@@ -101,8 +94,10 @@ pub async fn run_task_window_action(
         .map_err(IpcError::from)
     };
     result?;
-    let _ = app_handle.emit_to(BOTTOM_BAR_LABEL, TASKBAR_REFRESH_LAUNCHERS_EVENT, ());
-    let _ = app_handle.emit_to(BOTTOM_BAR_LABEL, TASKBAR_REFRESH_WINDOWS_EVENT, ());
+    // A window action can pin a launcher and always changes windows: the launcher list follows the feed,
+    // and Rust requests the native refresh itself (no renderer round trip).
+    crate::state_feed::notify(&app_handle, crate::state_feed::StateTopic::TaskbarLaunchers);
+    task_windows::request_taskbar_windows_refresh();
     Ok(())
 }
 

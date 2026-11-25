@@ -54,11 +54,6 @@ export function safeCount(value: unknown, max = 9999): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   return Math.min(max, Math.max(0, Math.floor(value)));
 }
-export async function listOpenTaskWindows(): Promise<TaskbarWindow[]> {
-  const windows = await invoke<TaskbarWindowPayload[]>(IPC_COMMANDS.listOpenTaskWindows);
-  return windows.map(normalizeTaskbarWindow);
-}
-
 export async function listTaskbarProcessWindows(): Promise<TaskbarProcessWindow[]> {
   const windows = await invoke<Array<Omit<TaskbarProcessWindow, 'processId'> & { processId?: number }>>(
     IPC_COMMANDS.listTaskbarProcessWindows

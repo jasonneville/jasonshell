@@ -152,13 +152,15 @@ pub(crate) async fn show_task_window_preview_with_host(
     if !is_current {
         return Ok(());
     }
-    let prepare_app = app_handle.clone();
+    // The preview window is created on first use; the prepare turn runs once its renderer is
+    // ready (its `update` listener is live), or not at all if a hide overtook it.
     let prepare_request = request.clone();
-    let step =
-        crate::ipc::main_thread::run_on_main(&app_handle, "show_task_window_preview", move || {
-            prepare_preview_on_main(&prepare_app, &host_window, prepare_request)
-        })
-        .await?;
+    let step = crate::lazy_windows::open(&app_handle, TASK_PREVIEW_LABEL, move |preview_window| {
+        prepare_preview_on_main(preview_window, &host_window, prepare_request.clone())
+            .map_err(IpcError::from)
+    })
+    .await?
+    .unwrap_or(PreviewStep::Done);
     let PreviewStep::NeedsCapture {
         placement,
         live_error,
@@ -198,21 +200,19 @@ pub(crate) async fn show_task_window_preview_with_host(
     .await
 }
 
-/// UI thread. Initial currency check + hide + geometry + live thumbnail; when the
-/// live thumbnail works the whole publish happens in this same turn.
+/// UI thread, on the live preview window. Initial currency check + hide + geometry + live
+/// thumbnail; when the live thumbnail works the whole publish happens in this same turn.
 fn prepare_preview_on_main(
-    app_handle: &AppHandle,
+    preview_window: &tauri::WebviewWindow,
     host_window: &tauri::WebviewWindow,
     request: ShowTaskPreviewRequest,
 ) -> Result<PreviewStep, String> {
+    let app_handle = preview_window.app_handle();
     let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
     let request_id = request.request_id;
     if !ensure_preview_request_is_current(&state, request_id)? {
         return Ok(PreviewStep::Done);
     }
-    let preview_window = app_handle
-        .get_webview_window(TASK_PREVIEW_LABEL)
-        .ok_or_else(|| "Task preview window is unavailable".to_string())?;
     let _ = preview_window.hide();
     let scale_factor = host_window
         .scale_factor()
@@ -239,7 +239,7 @@ fn prepare_preview_on_main(
         request.anchor_left,
         request.anchor_width,
     );
-    match register_live_task_thumbnail(&preview_window, &request.hwnd, scale_factor) {
+    match register_live_task_thumbnail(preview_window, &request.hwnd, scale_factor) {
         Ok(live_thumbnail) => {
             {
                 let mut guard = state
@@ -265,7 +265,7 @@ fn prepare_preview_on_main(
                 error: None,
             };
             publish_if_current(
-                &preview_window,
+                preview_window,
                 &state,
                 request_id,
                 payload,
@@ -379,24 +379,25 @@ pub fn hide_task_window_preview(
     if !should_hide {
         return Ok(());
     }
-    let preview_window = app_handle
-        .get_webview_window(TASK_PREVIEW_LABEL)
-        .ok_or_else(|| "Task preview window is unavailable".to_string())?;
+    // An absent preview (never created, or torn down while idle) has nothing to clear or hide.
+    let preview_window = app_handle.get_webview_window(TASK_PREVIEW_LABEL);
     if !ensure_preview_request_is_current(&state, request_id)? {
         return Ok(());
     }
-    crate::ipc::emit::to_label(
-        &preview_window,
-        preview_window.label(),
-        TASK_PREVIEW_HIDE_EVENT,
-        (),
-    )
-    .map_err(|error| format!("Failed to clear task preview data: {error}"))?;
-    if !ensure_preview_request_is_current(&state, request_id)? {
-        return Ok(());
+    if let Some(preview_window) = &preview_window {
+        crate::ipc::emit::to_label(
+            preview_window,
+            preview_window.label(),
+            TASK_PREVIEW_HIDE_EVENT,
+            (),
+        )
+        .map_err(|error| format!("Failed to clear task preview data: {error}"))?;
+        if !ensure_preview_request_is_current(&state, request_id)? {
+            return Ok(());
+        }
     }
-    let hidden = preview_window
-        .hide()
+    // Retires the open intent too: a show still waiting for the window never appears.
+    let hidden = crate::lazy_windows::hide_window(&app_handle, TASK_PREVIEW_LABEL)
         .map_err(|error| format!("Failed to hide the task preview window: {error}"));
     // Window contents must not outlive the preview. The gallery owns its own thumbnails and
     // releases them when it hides; while it is open the shared store is left alone.
@@ -522,6 +523,14 @@ fn begin_task_preview_hide(state: &mut TaskPreviewRuntimeState, request_id: u64)
     } else {
         false
     }
+}
+
+/// A live DWM thumbnail is registered against the preview window: it must not be torn down.
+pub(crate) fn has_live_thumbnail(app_handle: &AppHandle) -> bool {
+    app_handle
+        .state::<Mutex<TaskPreviewRuntimeState>>()
+        .lock()
+        .map_or(true, |state| state.live_thumbnail.is_some())
 }
 
 fn clear_active_live_thumbnail(state: &mut TaskPreviewRuntimeState) {

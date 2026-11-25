@@ -13,6 +13,8 @@
     "copyText": { "kind": "copyText", "text": "42" },
     "openWebUrl": { "kind": "openWebUrl", "url": "https://github.com/" },
     "openWebSearch": { "kind": "openWebUrl", "url": "https://www.google.com/search?q=svelte" },
-    "openBookmark": { "kind": "openBookmark", "url": "https://svelte.dev/" }
+    "openBookmark": { "kind": "openBookmark", "url": "https://svelte.dev/" },
+    "clipboardEntry": { "kind": "clipboardEntry", "entryId": "c-1" },
+    "windowSnap": { "kind": "windowSnap", "action": "topLeft" }
   }
 }

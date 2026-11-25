@@ -22,7 +22,7 @@ async function mount() {
     throw new Error(`Unexpected RAM fixture IPC: ${command}`);
   });
   const view = render(ProcessManagerSurface);
-  await waitFor(() => expect(handlers.size).toBe(2));
+  await waitFor(() => expect(['process-manager:open', 'process-manager:closed'].every((name) => handlers.has(name))).toBe(true));
   await tick();
   const open = (generation: number) => handlers.get('process-manager:open')!({ payload: { focusPid: null, context: context(generation, generation * 2, 'processes') } });
   open(1);

@@ -7,7 +7,7 @@
   import MeltActionButton from './melt/MeltActionButton.svelte';
   import TopBarMicControl from './TopBarMicControl.svelte';
 
-  type Activation = { kind: 'start'; reservationId: number } | { kind: 'stop'; nonce: number };
+  import type { SpeechHotkeyActivation as Activation } from '../ipc/events.js';
   type MicHandle = { toggleSpeech(activation?: Activation): Promise<void> };
 
   let {

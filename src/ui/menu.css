@@ -1,7 +1,7 @@
 /* Shared by Menu and by ContextMenu, including submenu-trigger rows that other
    surfaces render themselves. */
 .js-menu {
-  animation: js-menu-in var(--js-duration-normal) var(--js-ease-decelerate);
+  animation: js-menu-in var(--js-duration-spring-enter) var(--js-ease-spring-enter);
   background: var(--js-surface-flyout);
   border: 1px solid var(--js-stroke);
   border-radius: var(--js-radius-md);

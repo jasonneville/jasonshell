@@ -7,6 +7,7 @@ import { applyThemeToElement } from '../../../src/lib/themes';
 import { createCustomTheme } from '../../../src/lib/themePalette';
 import { context, processRow, snapshot } from '../../components/fixtures/system-info';
 import type { AudioState } from '../../../src/lib/audio';
+import { createFakeStateFeed } from '../../support/mockStateFeed';
 
 const query = new URLSearchParams(location.search);
 const surface = query.get('surface');
@@ -19,9 +20,13 @@ let audio: AudioState = {
 };
 const iconUrl = 'http://icon.localhost/00000000000000000000000000000000';
 const icons = Array.from({ length: 12 }, (_, index) => ({ id: `icon-${index}`, commandId: index + 1, index, label: `Fixture notification ${index + 1}`, iconUrl, hasNativeIcon: true }));
-let trayReads = 0;
-let delayTrayRead = false;
-let settleTrayRead: ((reject: boolean) => void) | undefined;
+// Rust owns both lists: the panels follow the `audio` and `tray-icons` feeds, and the mutation commands below only
+// change that state and notify, the way the real commands do.
+const trayRows = (revision: number) => icons.map((icon, index) => index === 11 ? { ...icon, label: `${icon.label} revision ${revision}` } : icon);
+let trayRevision = 1;
+const feed = createFakeStateFeed({ audio, 'tray-icons': trayRows(trayRevision) });
+const setAudio = (next: AudioState) => { audio = next; feed.publish('audio', audio); return audio; };
+const publishTray = () => feed.publish('tray-icons', trayRows(++trayRevision));
 let releaseTrayRelay: (() => void) | undefined;
 let delayTrayRelay = false;
 const processes = [processRow(101, 'Fixture Editor'), processRow(102, 'Fixture Sync')];
@@ -31,27 +36,19 @@ const missing: string[] = [];
 mockWindows(surface);
 mockIPC((command, args) => {
   calls.push({ command, args });
+  if (feed.handles(command)) return feed.invoke(command, args as Record<string, unknown>, surface);
   const data = args as { request?: { volumePercent: number; deviceId: string; id: string }; tab: string; openGeneration: number; tabRevision: number };
   switch (command) {
-    case 'get_audio_state': return audio;
-    case 'set_master_volume': return audio = { ...audio, masterVolumePercent: data.request!.volumePercent };
-    case 'set_default_audio_output_device': return audio = { ...audio, defaultOutputDeviceId: data.request!.deviceId };
-    case 'set_app_volume': return audio = { ...audio, sessions: audio.sessions.map(session => ({ ...session, volumePercent: data.request!.volumePercent })) };
-    case 'list_system_tray_icons': {
-      const revision = ++trayReads;
-      const rows = icons.map((icon, index) => index === 11 ? { ...icon, label: `${icon.label} revision ${revision}` } : icon);
-      if (!delayTrayRead) return rows;
-      delayTrayRead = false;
-      return new Promise<typeof rows>((resolve, reject) => {
-        settleTrayRead = fail => fail ? reject(new Error('Stale fixture read rejected')) : resolve(rows);
-      });
-    }
+    case 'set_master_volume': return setAudio({ ...audio, masterVolumePercent: data.request!.volumePercent });
+    case 'set_default_audio_output_device': return setAudio({ ...audio, defaultOutputDeviceId: data.request!.deviceId });
+    case 'set_app_volume': return setAudio({ ...audio, sessions: audio.sessions.map(session => ({ ...session, volumePercent: data.request!.volumePercent })) });
     case 'invoke_system_tray_icon':
       if (data.request?.id === 'icon-1') throw new Error('Fixture relay rejected');
       if (delayTrayRelay) {
         delayTrayRelay = false;
-        return new Promise<void>(resolve => { releaseTrayRelay = resolve; });
+        return new Promise<void>(resolve => { releaseTrayRelay = () => { publishTray(); resolve(); }; });
       }
+      publishTray();
       return;
     case 'get_process_manager_context': return manager;
     case 'list_processes': return processes;
@@ -70,17 +67,7 @@ applyThemeToElement(theme === 'translucent' ? { ...translucent, palette: { ...tr
 const { default: Component } = await surfaceComponentLoaders[surface]();
 mount(Component, { target: document.getElementById('app')! });
 await tick();
-Object.assign(window, { audit: { calls, missing, emit,
-  delayNextTrayRead: () => { delayTrayRead = true; },
-  trayReadPending: () => Boolean(settleTrayRead),
-  settleTrayRead: async (reject: boolean) => {
-    if (!settleTrayRead) throw new Error('No pending mocked tray read');
-    const settle = settleTrayRead;
-    settleTrayRead = undefined;
-    settle(reject);
-    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    await tick();
-  },
+Object.assign(window, { audit: { calls, missing, emit, feed,
   delayNextTrayRelay: () => { delayTrayRelay = true; },
   releaseTrayRelay: () => {
     if (!releaseTrayRelay) throw new Error('No pending mocked tray relay');

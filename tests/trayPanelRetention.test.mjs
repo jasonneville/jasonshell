@@ -70,7 +70,7 @@ test('native tray icon invoke suppresses the next tray focus-loss close only', (
   assert.match(trayPanelRs, /pub fn take_tray_panel_focus_loss_suppression\(\) -> bool[\s\S]*swap\(0, Ordering::SeqCst\)[\s\S]*current_time_millis\(\) <= expires_at/);
   assert.doesNotMatch(functionBody(systemTrayRs, 'invoke_system_tray_icon'), /suppress_next_tray_panel_focus_loss/);
   assert.match(systemTrayRs, /fn click_toolbar_button[\s\S]*crate::tray_panel::suppress_next_tray_panel_focus_loss\(\);[\s\S]*SetForegroundWindow\(button\.toolbar\)/);
-  assert.match(mainRs, /TRAY_PANEL_LABEL[\s\S]*WindowEvent::Focused\(false\)[\s\S]*take_tray_panel_focus_loss_suppression\(\)[\s\S]*return;[\s\S]*TRAY_PANEL_CLOSED_EVENT[\s\S]*window\.hide\(\)/);
+  assert.match(mainRs, /TRAY_PANEL_LABEL[\s\S]*WindowEvent::Focused\(false\)[\s\S]*take_tray_panel_focus_loss_suppression\(\)[\s\S]*return;[\s\S]*hide_tray_panel_for\(\s*window\.app_handle\(\),\s*surface_hide::Reason::FocusLoss/);
   assert.match(trayPanelRs, /fn clear_tray_panel_focus_loss_suppression\(\)[\s\S]*store\(0, Ordering::SeqCst\)/);
   assert.match(trayPanelRs, /pub fn hide_tray_panel[\s\S]*clear_tray_panel_focus_loss_suppression\(\)/);
   assert.match(trayPanelRs, /tray_focus_loss_suppression_is_one_shot/);

@@ -214,7 +214,7 @@ it('snapshot failure on an inactive tab neither announces stale failure nor bloc
 it('registration-delay recovery restores an opening missed before listeners existed and releases listeners', async () => {
   const tauri = tauriMocks(); const openRegistration = deferred<() => void>(); const closeRegistration = deferred<() => void>();
   const releases = [vi.fn(), vi.fn()];
-  tauri.listen.mockImplementation((name: string) => name === 'process-manager:open' ? openRegistration.promise : closeRegistration.promise);
+  tauri.listen.mockImplementation((name: string) => name === 'process-manager:open' ? openRegistration.promise : name === 'process-manager:closed' ? closeRegistration.promise : Promise.resolve(vi.fn()));
   tauri.invoke.mockImplementation((command: string) => Promise.resolve(command === 'get_process_manager_context' ? context(6, 12, 'processes', 202) : command === 'list_processes' ? [processRow(202, 'Recovered opening')] : []));
   const view = render(ProcessManagerSurface); mounted.push(view);
   openRegistration.resolve(releases[0]); closeRegistration.resolve(releases[1]);

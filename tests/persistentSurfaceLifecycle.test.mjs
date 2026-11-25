@@ -75,24 +75,6 @@ function assertCallbackDisposedGuard(source, componentName, callbackName) {
   assert.match(body, /if \(disposed\) return;/, `${componentName} ${callbackName} should return before state mutation after destroy`);
 }
 
-test('audio panel stays idle on hidden persistent mount', () => {
-  const mountBodyBeforeOpen = audioPanelSource.match(/onMount\(\(\) => \{[\s\S]*?void listen\(AUDIO_PANEL_OPEN_EVENT/)?.[0] ?? '';
-
-  assert.match(audioPanelSource, /let audioPanelVisible = false/);
-  assert.doesNotMatch(mountBodyBeforeOpen, /audioPanelVisible = true/);
-  assert.doesNotMatch(mountBodyBeforeOpen, /startAudioRefreshPolling\(\)/);
-  assert.doesNotMatch(mountBodyBeforeOpen, /void refreshAudioState\(\)/);
-});
-
-test('audio refresh events do not schedule hidden-panel work', () => {
-  const scheduleBody = audioPanelSource.match(/function scheduleAudioRefresh\(reason: AudioRefreshReason\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
-  const closeBody = audioPanelSource.match(/function closeAudioPanel\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
-
-  assert.match(scheduleBody, /if \(!audioPanelVisible\) \{\s*return;\s*\}/);
-  assert.match(closeBody, /audioPanelVisible = false;[\s\S]*stopPendingAudioRefresh\(\)/);
-  assert.match(audioPanelSource, /function stopPendingAudioRefresh\(\)/);
-});
-
 test('process manager close invalidates in-flight refreshes', () => {
   const processManagerSource = readComponent('ProcessManagerSurface.svelte');
   const closeBody = processManagerSource.match(/function closeSurface\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
@@ -141,6 +123,5 @@ for (const componentName of [
 
 test('tray panel async callbacks return when disposed before mutating state', () => {
   const source = readComponent('TrayPanelSurface.svelte');
-  assertCallbackDisposedGuard(source, 'TrayPanelSurface.svelte', 'loadTrayIcons');
   assertCallbackDisposedGuard(source, 'TrayPanelSurface.svelte', 'triggerTrayIcon');
 });

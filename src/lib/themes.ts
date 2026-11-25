@@ -1,6 +1,7 @@
 import { loadSavedThemeState, persistThemeSelection, type SavedThemeState } from './themePersistence.js';
-import { THEME_PALETTE_TOKENS, getThemePaletteColorLayers, resolveThemePaletteColor, validateCustomTheme, type CustomTheme } from './themePalette.js';
+import { THEME_PALETTE_TOKENS, getPresetThemePalette, getThemePaletteColorLayers, resolveThemePaletteColor, validateCustomTheme, type CustomTheme } from './themePalette.js';
 import { installThemePreviewSync, previewSelectionGuard, requestPreviewSelection, currentPreviewTheme, reportThemeSyncError } from './themePreview.js';
+import { paintBackdropTint } from './backdropPaint.js';
 import { uiState } from './uiState.js';
 
 export const SHELL_THEME_STORAGE_KEY = 'jasonshell.theme';
@@ -178,6 +179,7 @@ export function applyThemeToElement(value: string | CustomTheme, element: ThemeD
     element.dataset.theme = theme.id;
     for (const name of [...THEME_PALETTE_TOKENS, '--js-focus-color']) element.style?.removeProperty?.(name.replace('--js-', '--js-custom-'));
     if (element.style) element.style.colorScheme = theme.mode;
+    paintBackdropTint(element, getPresetThemePalette(theme.id));
     return;
   }
   const theme = validateCustomTheme(value);
@@ -192,6 +194,7 @@ export function applyThemeToElement(value: string | CustomTheme, element: ThemeD
   for (const [name, color] of [...Object.entries(theme.palette), ['--js-focus-color', focusColor]]) {
     element.style?.setProperty?.(name.replace('--js-', '--js-custom-'), color.replace(/var\((--js-[\w-]+)\)/g, (_match, ref: string) => `var(${ref.replace('--js-', '--js-custom-')})`));
   }
+  paintBackdropTint(element, theme.palette);
 }
 
 export const THEME_SELECTION_DEADLINE_MS = 30_000;

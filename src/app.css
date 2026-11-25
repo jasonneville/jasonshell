@@ -1185,6 +1185,22 @@ body,
   width: 100%;
 }
 
+/* Panel windows (panelEnter marks them): the document behind a fading panel is the panel's
+   own colour, never the native window's, so opening and closing only move the content. With
+   a backdrop the document stays clear, and the panel's corners follow the native window's. */
+:root[data-shell-panel]:not([data-shell-backdrop-active]),
+:root[data-shell-panel][data-shell-transparency='reduced'] {
+  background: rgb(from var(--js-panel-plate, var(--js-bg-surface)) r g b / 1);
+}
+
+:root[data-shell-backdrop-active]:not([data-shell-transparency='reduced']) :is(.search-panel, .settings-panel) {
+  border-radius: var(--js-radius-md);
+}
+
+:root[data-shell-backdrop-active='blurFallback']:not([data-shell-transparency='reduced']) :is(.search-panel, .settings-panel, .tray-panel, .speech-history-panel) {
+  border-radius: 0;
+}
+
 body {
   color: var(--js-color-text);
   font-size: var(--js-text-body);

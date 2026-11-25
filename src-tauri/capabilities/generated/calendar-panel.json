@@ -5,7 +5,12 @@
   "local": true,
   "windows": ["calendar-panel"],
   "permissions": [
+    "allow-ack-state",
+    "allow-get-backdrop-status",
     "allow-hide-calendar-panel",
-    "allow-load-ui-state"
+    "allow-subscribe-state",
+    "allow-surface-closed-ack",
+    "allow-surface-ready",
+    "allow-unsubscribe-state"
   ]
 }

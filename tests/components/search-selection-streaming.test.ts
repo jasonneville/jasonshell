@@ -6,6 +6,7 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
 import actionFixture from '../fixtures/search-actions.json';
+import { createShellFeed } from '../support/settingsFeed';
 import { tauriMocks } from './setup';
 
 vi.mock('@tauri-apps/api/window', async () => {
@@ -52,10 +53,9 @@ async function mountSearch(rows: Row[], query: string) {
   initialRows = rows;
   const tauri = tauriMocks();
   tauri.listen.mockImplementation(async (name: string, callback: Handler) => { handlers.set(name, callback); return vi.fn(); });
-  tauri.invoke.mockImplementation(async (command: string, args?: { request?: { query: string; sequence: number } }) => {
-    if (command === 'load_shell_settings') {
-      return { ui: { searchMode: 'centeredHotkey', lockTopBarHeight: true }, search: {}, quickCommands: { entries: [], history: [] } };
-    }
+  // Rust owns the settings the bar follows: the bar starts from the state feed (window `top-bar`).
+  const feed = createShellFeed({ settings: { ui: { searchMode: 'centeredHotkey', lockTopBarHeight: true }, search: {}, quickCommands: { entries: [], history: [] } } });
+  tauri.invoke.mockImplementation(feed.wrap(async (command: string, args?: { request?: { query: string; sequence: number } }) => {
     if (command === 'search_engine') {
       const request = args!.request!;
       if (holdNext) {
@@ -65,7 +65,7 @@ async function mountSearch(rows: Row[], query: string) {
       return response(request, initialRows);
     }
     return [];
-  });
+  }, 'top-bar') as never);
   const view = render(TopBar);
   await fireEvent.click(await view.findByRole('button', { name: 'Open search' }));
   await waitFor(() => expect(handlers.has('search-panel:query')).toBe(true));

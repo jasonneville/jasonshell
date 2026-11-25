@@ -10,9 +10,11 @@ test('search close helpers target top-bar for native and explicit close reset', 
   const hideSearchPanel = extractFunction(searchPanel, 'hide_search_panel');
 
   assert.match(searchPanel, /pub fn emit_search_panel_closed_to_top_bar/);
-  assert.match(nativeFocusLoss, /search_panel::emit_search_panel_closed_to_top_bar\(window\.app_handle\(\)\)/);
+  // Focus loss and the explicit close both dismiss through one closing-motion request; the top bar hears `closed` at
+  // that request (on_dismissed), whichever path asked.
+  assert.match(nativeFocusLoss, /search_panel::hide_search_panel_for\(\s*window\.app_handle\(\),\s*surface_hide::Reason::FocusLoss/);
   assert.doesNotMatch(nativeFocusLoss, /window\.emit\(search_panel::SEARCH_PANEL_CLOSED_EVENT/);
-  assert.match(hideSearchPanel, /emit_search_panel_closed_to_top_bar\(&app_handle\)/);
+  assert.match(hideSearchPanel, /hide_search_panel_for\(&app_handle, /);
 });
 
 test('audio close event is delivered to both top-bar and audio-panel owners', () => {
@@ -21,24 +23,22 @@ test('audio close event is delivered to both top-bar and audio-panel owners', ()
   const audioFocusLoss = main.match(/window\.label\(\) == shell_windows::AUDIO_PANEL_LABEL[\s\S]*?WindowEvent::Focused\(false\)[\s\S]*?return;/)?.[0] ?? '';
   const hideAudioPanel = extractFunction(audioPanel, 'hide_audio_panel');
 
-  assert.match(audioPanel, /pub fn emit_audio_panel_closed/);
-  assert.match(audioFocusLoss, /audio_panel::emit_audio_panel_closed\(window\.app_handle\(\)\)/);
-  assert.match(hideAudioPanel, /emit_audio_panel_closed\(&app_handle\)/);
+  // Both owners hear closed: the top bar at the dismissal request, the panel after its native hide.
+  assert.match(audioFocusLoss, /audio_panel::hide_audio_panel_for\(\s*window\.app_handle\(\),\s*surface_hide::Reason::FocusLoss/);
+  assert.match(hideAudioPanel, /hide_audio_panel_for\(&app_handle, Reason::CloseButton\)/);
+  const hideFor = extractFunction(audioPanel, 'hide_audio_panel_for');
+  assert.match(hideFor, /\|app\| \{\s*let _ = emit_audio_panel_closed_to_top_bar\(app\);\s*\},\s*\|app\| \{\s*let _ = emit_audio_panel_closed_to_panel\(app\);/);
   assert.match(audioPanel, /emit_to\(TOP_BAR_LABEL,\s*AUDIO_PANEL_CLOSED_EVENT/);
   assert.match(audioPanel, /emit_to\(AUDIO_PANEL_LABEL,\s*AUDIO_PANEL_CLOSED_EVENT/);
 });
 
-test('audio panel surface listens for own close event and stops polling', () => {
+test('audio panel surface listens for own close event and releases its feed', () => {
   const audioSurface = readSource('../src/components/AudioPanelSurface.svelte');
   const audioLib = readSource('../src/lib/audio.ts');
-  const initialMountBody = audioSurface.match(/onMount\(\(\) => \{[\s\S]*?void listen\(AUDIO_PANEL_OPEN_EVENT/)?.[0] ?? '';
 
   assert.match(audioLib, /AUDIO_PANEL_CLOSED_EVENT = IPC_EVENTS\.audioPanelClosed/);
-  assert.match(audioSurface, /AUDIO_PANEL_CLOSED_EVENT/);
-  assert.match(audioSurface, /audioPanelVisible = false;[\s\S]*stopAudioRefreshPolling\(\)/);
-  assert.doesNotMatch(initialMountBody, /audioPanelVisible = true/);
-  assert.doesNotMatch(initialMountBody, /startAudioRefreshPolling\(\)/);
-  assert.doesNotMatch(initialMountBody, /void refreshAudioState\(\)/);
+  assert.match(audioSurface, /AUDIO_PANEL_CLOSED_EVENT, stopFollowingAudioState/);
+  assert.doesNotMatch(audioSurface, /setInterval|setTimeout|AUDIO_REFRESH_POLL_MS/);
 });
 
 test('stack popup remains visible when focus moves to top-bar pinned folders', () => {

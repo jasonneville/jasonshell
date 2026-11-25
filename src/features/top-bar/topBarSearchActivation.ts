@@ -7,21 +7,34 @@ import {
   runSearchQuickCommand,
   type SearchPanelResult
 } from '../../lib/searchPanel';
+import type { ActionFollowUp, ResultActionId } from '../../ipc/bindings.js';
 import { activateTaskWindow, type TaskbarWindow } from '../../lib/taskbarWindows';
 import { quickCommandIdForResult } from '../search/searchUxState';
+import { noteSearchActivation, runSearchAction } from './topBarSearchActions';
 
 export type SearchActivationDeps = {
   openWindows(): TaskbarWindow[];
   /** Surface an action failure in the search status line. */
   reportFailure(message: string): void;
   revealQuickCommand(commandId: string): Promise<void>;
+  openStackPath(path: string): Promise<void>;
   closePanel(): Promise<void>;
   /** Open the Settings panel (the old Control Plane row now lands here). */
   openSettings(): Promise<void>;
-  loadCatalog(): Promise<void>;
-  /** Re-run the current query (after the catalog refreshed). */
+  /** Re-run the current query (the catalog itself follows the taskbar feeds). */
   rerunQuery(): void;
+  /** Sequence of the search that supplied the rows; Rust re-resolves a row only against it. */
+  resultsSequence(): number;
 };
+
+/** Rows whose default action only Rust can carry out: it alone holds the text, the target window or the manifest. */
+function rustDefaultAction(result: SearchPanelResult): ResultActionId | null {
+  if (result.kind === 'clipboard') return 'copy';
+  if (result.kind === 'windowAction') return 'run';
+  return result.providerId === 'plugins' && result.kind === 'command' ? 'run' : null;
+}
+
+let activationCounter = 0;
 
 export function searchActionErrorMessage(prefix: string, error: unknown): string {
   const detail = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
@@ -61,6 +74,24 @@ export class SearchActivator {
   async #activate(result: SearchPanelResult | undefined, intent?: 'reveal') {
     if (!result) return;
     const deps = this.#deps;
+    const rustAction = rustDefaultAction(result);
+    if (rustAction !== null) {
+      const run = await this.#run(result.id, 'Could not open the result', () => runSearchAction({
+        requestId: `activate-${(activationCounter += 1)}`,
+        resultId: result.id,
+        recordKey: result.recordKey ?? '',
+        sequence: deps.resultsSequence(),
+        actionId: rustAction
+      }));
+      if (!run) return;
+      if (run.value.outcome !== 'done') {
+        deps.reportFailure(run.value.outcome === 'refused' ? run.value.message : run.value.prompt);
+        return;
+      }
+      if (run.value.followUp) await this.followUp(run.value.followUp);
+      else await deps.closePanel();
+      return;
+    }
     const quickCommandId = quickCommandIdForResult(result);
     if (quickCommandId !== null) {
       if (intent === 'reveal') {
@@ -93,16 +124,39 @@ export class SearchActivator {
       await openShellPath(result.path ?? result.id.replace('folder:', ''));
     } else if (result.kind === 'setting' && result.path) {
       await openShellPath(result.path);
-    } else if (result.id === 'command:refresh-search') {
-      await deps.loadCatalog();
-      deps.rerunQuery();
-    } else if (result.id === 'command:open-settings') {
-      await deps.openSettings();
     } else if (result.id === 'command:hide-search') {
       await deps.closePanel();
       return;
+    } else {
+      await this.#runBuiltin(result.id);
     }
+    // Before the panel hides: Rust forgets the rows with it.
+    noteSearchActivation({ sequence: deps.resultsSequence(), rowId: result.id, recordKey: result.recordKey ?? '' });
     await deps.closePanel();
-    await deps.loadCatalog();
+  }
+
+  /** Finish a Rust action whose last step is anchored to this bar's own controls. */
+  async followUp(step: ActionFollowUp): Promise<void> {
+    try {
+      if (step.kind === 'revealQuickCommand') {
+        await this.#deps.revealQuickCommand(step.commandId);
+      } else if (step.kind === 'openInStack') {
+        await this.#deps.openStackPath(step.path);
+      } else {
+        await this.#runBuiltin(step.commandId);
+        await this.#deps.closePanel();
+      }
+    } catch (error) {
+      console.error('Failed to finish a search action', error);
+      this.#deps.reportFailure(searchActionErrorMessage('Could not finish the action', error));
+    }
+  }
+
+  async #runBuiltin(commandId: string) {
+    if (commandId === 'command:refresh-search') {
+      this.#deps.rerunQuery();
+    } else if (commandId === 'command:open-settings') {
+      await this.#deps.openSettings();
+    }
   }
 }

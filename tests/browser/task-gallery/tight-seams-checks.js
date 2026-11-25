@@ -101,7 +101,7 @@ window.checkGalleryTightSeams = async () => {
     await fresh(3); close(1).focus(); close(1).click(); close(1).click(); await settle();
     check('Close duplicates suppressed, no activation', commands('close_task_gallery_window').length === 1 && commands('activate_task_gallery_window').length === 0);
     fixture.settle(); await settle();
-    check('accepted WM_CLOSE keeps all cards until authoritative snapshot', tiles().length === 3 && fixture.ledger.some(entry => entry.name === 'taskbar:refresh-windows'));
+    check('accepted WM_CLOSE keeps all cards until authoritative snapshot', tiles().length === 3 && fixture.ledger.some(entry => entry.name === 'request_taskbar_windows_refresh'));
     await fixture.snapshot([fixture.rows[0], fixture.rows[2]]); await settle();
     check('authoritative snapshot alone removes closed card', tiles().length === 2 && !tiles().some(tile => tile.dataset.galleryHwnd === '102'));
     await fresh(3); close(0).focus(); close(0).click(); await settle(); fixture.settle(false); await settle();

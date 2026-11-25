@@ -11,7 +11,7 @@ const bottomBarSource = readFileSync(new URL('../src/components/BottomBar.svelte
 const mainRs = readFileSync(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
 
 test('Explorer taskbar pin listing does not hide shortcuts just because Resolve fails', () => {
-  const listBody = extractFunction(launchersRs, 'list_pinned_taskbar_apps', 1);
+  const listBody = extractFunction(launchersRs, 'list_pinned_taskbar_apps', 0);
 
   assert.doesNotMatch(listBody, /if\s+!\s*shortcut_resolves[\s\S]*continue/);
   assert.match(listBody, /launcher_icon_url\(&shortcut_path\)/);
@@ -99,7 +99,7 @@ test('active task window context menu exposes PID lookup and taskbar pin actions
   assert.match(normalizeRust(taskbarMenuRs), /pub async fn run_task_window_action\([\s\S]*?if window\.label\(\) != BOTTOM_BAR_LABEL \{[\s\S]*?"pin" => launchers::pin_task_window_to_taskbar\(request\.hwnd\)/);
   assert.match(normalizeRust(taskbarMenuRs), /_ => Err\("Unknown task window action"\.to_string\(\)\)/);
   assert.match(normalizeRust(processManagerRust), /pub focus_pid: Option<u32>/);
-  assert.match(normalizeRust(processManagerRust), /ipc::emit::to_label\(&popup, popup\.label\(\), PROCESS_MANAGER_OPEN_EVENT, OpenPayload \{ focus_pid: request\.focus_pid, context \}\)/);
+  assert.match(normalizeRust(processManagerRust), /ipc::emit::to_label\(popup, popup\.label\(\), PROCESS_MANAGER_OPEN_EVENT, OpenPayload \{ focus_pid: request\.focus_pid, context \}\)/);
   assert.match(normalizeRust(processManagerRust), /struct OpenPayload \{ focus_pid: Option<u32>, context: ProcessManagerContext \}/);
   assert.match(normalizeRust(processManagerSurface), /processFilter = focusPid === null \? '' : String\(focusPid\)/);
   assert.match(normalizeRust(processManagerSurface), /sortState = focusPid === null \? \{ column: 'cpuPercent', direction: 'desc' \} : \{ column: 'pid', direction: 'asc' \}/);

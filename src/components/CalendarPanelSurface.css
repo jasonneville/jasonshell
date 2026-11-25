@@ -1,5 +1,9 @@
+:root {
+  --js-panel-plate: var(--js-surface-raised);
+}
+
 .calendar-panel {
-  background: var(--js-surface-raised);
+  background: var(--js-surface-raised-backdrop, var(--js-surface-raised));
   border: 1px solid var(--js-color-border);
   box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
   color: var(--js-color-text);

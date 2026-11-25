@@ -39,7 +39,6 @@ test('local drop commit is registered, Stack-popup-only, and consumes an owner-b
 
 // The generated inventory (commands.json) is the authority; these differ from the original hand list.
 const inventoryOverrides = {
-  list_pinned_stack_folders: ['top-bar'],
   unpin_stack_folder: ['top-bar'],
   hide_stack_popup: ['stack-popup'],
   open_stack_terminal_here: ['stack-popup', 'terminal-panel'],
@@ -51,7 +50,6 @@ const inventoryOverrides = {
 };
 
 const stackPhase1Commands = [
-  ['LIST_PINNED_STACK_FOLDERS', 'list_pinned_stack_folders', ['top-bar', 'stack-popup']],
   ['PIN_STACK_FOLDER', 'pin_stack_folder', ['top-bar', 'stack-popup']],
   ['UNPIN_STACK_FOLDER', 'unpin_stack_folder', ['top-bar', 'stack-popup']],
   ['REORDER_PINNED_STACK_FOLDERS', 'reorder_pinned_stack_folders', ['top-bar']],

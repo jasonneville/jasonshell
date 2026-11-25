@@ -15,6 +15,15 @@ mod owned_e2e;
 const DEADLINE: Duration = Duration::from_secs(3);
 const UNAVAILABLE: &str = "shutdown authority unavailable";
 
+/// What a request to begin the graceful exit did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExitRequest {
+    /// This call armed the restore, cleanup and hard-exit lanes.
+    Accepted,
+    /// An earlier request already did; this call changed nothing.
+    AlreadyAccepted,
+}
+
 #[derive(Default)]
 pub(crate) struct ExitCoordinator {
     deadline: Mutex<Option<Instant>>,
@@ -38,9 +47,22 @@ impl ExitCoordinator {
         cleanup: impl FnOnce(Instant) + Send + 'static,
         hard_exit: impl FnOnce() + Send + 'static,
     ) -> Result<(), String> {
+        self.request_outcome(revalidate, restore, cleanup, hard_exit)
+            .map(|_| ())
+    }
+
+    /// [`Self::request_checked`] that also reports whether this call started the exit or one was already accepted.
+    /// In the second case the passed closures are dropped unused, so a one-shot `hard_exit` never runs twice.
+    fn request_outcome(
+        &self,
+        revalidate: impl FnOnce() -> Result<(), String>,
+        restore: impl FnOnce() + Send + 'static,
+        cleanup: impl FnOnce(Instant) + Send + 'static,
+        hard_exit: impl FnOnce() + Send + 'static,
+    ) -> Result<ExitRequest, String> {
         let mut accepted = self.deadline.lock().map_err(|_| UNAVAILABLE)?;
         if accepted.is_some() {
-            return Ok(());
+            return Ok(ExitRequest::AlreadyAccepted);
         }
 
         // Provision independent threads before accepting. Until the commit below,
@@ -70,7 +92,7 @@ impl ExitCoordinator {
         let _ = watchdog.send(deadline);
         let _ = restore.send(deadline);
         let _ = cleanup.send(deadline);
-        Ok(())
+        Ok(ExitRequest::Accepted)
     }
 
     fn while_running<T>(&self, admit: impl FnOnce() -> T) -> Result<T, String> {
@@ -143,6 +165,9 @@ fn cleanup_native_resources(app: AppHandle, deadline: Instant) {
     // Quick Commands has its own process-handle oracle and runs independently
     // of the other owners (and of the AppBar lane).
     for cleanup in [
+        // State feed: every subscriber gets `closed{shutdown}`, the dispatchers stop and later subscriptions
+        // are refused. It never waits for a worker, so a blocked source cannot hold the exit.
+        crate::state_feed::shutdown,
         crate::quick_command_notification::shutdown,
         |_: &AppHandle| {
             let _ = crate::windows_key_hook::stop_and_drain_hotkeys();
@@ -173,7 +198,10 @@ fn cleanup_native_resources(app: AppHandle, deadline: Instant) {
         |_: &AppHandle| crate::command_panel::shutdown_command_panel_size_saver(),
         // Long-lived COM workers finish queued jobs, uninitialize COM and exit.
         |_: &AppHandle| crate::ipc::workers::shutdown_all(),
-    ] as [fn(&AppHandle); 11]
+        // Clipboard history: the rows and the stored previews go first, then the data, then the listener
+        // stops (a bounded wait), so nothing can be resolved or shown while the stop is in progress.
+        |app: &AppHandle| crate::clipboard_history::stop_and_clear(app),
+    ] as [fn(&AppHandle); 13]
     {
         let app = app.clone();
         let _ = thread::Builder::new().spawn(move || cleanup(&app));
@@ -188,13 +216,57 @@ fn stop_terminal(app: &AppHandle, label: &str) {
 }
 
 #[cfg(windows)]
-fn terminate_current_process() {
+pub(crate) fn terminate_current_process() {
     use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
     // TerminateProcess on this process bypasses UI callbacks and DLL detach,
     // which can deadlock if a stalled thread owns a lock needed by teardown.
     // SAFETY: the pseudo-handle identifies only this process and needs no close.
     let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
     std::process::abort(); // self-termination does not return on success
+}
+
+/// The one graceful exit every non-Settings requester shares: same restore lane (AppBars and taskbar), same cleanup
+/// lanes, same 3 s deadline. Only the final lane differs per requester.
+#[cfg(windows)]
+fn begin_graceful_exit(
+    app: &AppHandle,
+    revalidate: impl FnOnce() -> Result<(), String>,
+    hard_exit: impl FnOnce() + Send + 'static,
+) -> Result<ExitRequest, String> {
+    let coordinator = app.try_state::<ExitCoordinator>().ok_or(UNAVAILABLE)?;
+    let restore_app = app.clone();
+    let cleanup_app = app.clone();
+    coordinator.request_outcome(
+        revalidate,
+        move || crate::appbar::restore_on_shell_exit(&restore_app),
+        move |deadline| cleanup_native_resources(cleanup_app, deadline),
+        hard_exit,
+    )
+}
+
+/// The installer's confirmed "please exit" request (see `installer_exit`). Ends the process like Settings > Exit.
+#[cfg(windows)]
+pub(crate) fn request_exit_for_installer(app: &AppHandle) -> Result<ExitRequest, String> {
+    begin_graceful_exit(app, || Ok(()), terminate_current_process)
+}
+
+/// A confirmed update install. The process still leaves through the full graceful exit: the already staged and hashed
+/// installer (written to disk right after the download, never during the exit) is started by the FINAL lane, at the
+/// deadline, after the AppBar and taskbar restore and the cleanup lanes had their whole budget. The lane only re-hashes
+/// the held file, records the attempt and calls `ShellExecuteExW`, checks its result, and then ends the process with the
+/// same `TerminateProcess` as a plain exit. (The plugin's own `install` is not used: it writes the package at this
+/// moment, ignores the ShellExecute result and ends the process with `process::exit(0)`.)
+#[cfg(windows)]
+pub(crate) fn request_exit_for_update(
+    app: &AppHandle,
+    revalidate: impl FnOnce() -> Result<(), String>,
+) -> Result<ExitRequest, String> {
+    let install_app = app.clone();
+    begin_graceful_exit(app, revalidate, move || {
+        crate::updater::install_staged_update(&install_app);
+        // The exit was accepted earlier, so the process ends whether or not the installer started.
+        terminate_current_process();
+    })
 }
 
 #[tauri::command]
@@ -210,7 +282,7 @@ pub(crate) fn request_shell_exit(
         let initial_caller = authorize_settings_instance(&window, app)?;
         let restore_app = app.clone();
         let cleanup_app = app.clone();
-        (coordinator.request_checked(
+        let accepted = coordinator.request_checked(
             || {
                 if authorize_settings_instance(&window, app)? != initial_caller {
                     return Err("Unauthorized Settings instance".into());
@@ -220,8 +292,13 @@ pub(crate) fn request_shell_exit(
             move || crate::appbar::restore_on_shell_exit(&restore_app),
             move |deadline| cleanup_native_resources(cleanup_app, deadline),
             terminate_current_process,
-        ))
-        .map_err(IpcError::from)
+        );
+        if accepted.is_ok() {
+            // Exit admission: no lazy window is created or opened from here on, and the
+            // registry's timer thread stops.
+            crate::lazy_windows::begin_exit(app);
+        }
+        accepted.map_err(IpcError::from)
     }
     #[cfg(not(windows))]
     {

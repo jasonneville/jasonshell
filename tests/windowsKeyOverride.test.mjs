@@ -192,7 +192,7 @@ test('native hook installs during setup and accepted exit attempts its drain', (
   const main = readSource('../src-tauri/src/main.rs');
 
   assert.match(normalizeRust(main), /let \(shell_settings, missing_snipping\) = settings::load_hotkey_startup_settings\(app\.handle\(\)\)/);
-  assert.match(normalizeRust(main), /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping\)/);
+  assert.match(normalizeRust(main), /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping, shell_settings\.custom_hotkeys\)/);
   const exit = readSource('../src-tauri/src/graceful_exit.rs');
   const hook = readSource('../src-tauri/src/windows_key_hook.rs');
   assert.match(normalizeRust(exit), /crate::windows_key_hook::stop_and_drain_hotkeys\(\)/);
@@ -205,7 +205,7 @@ test('startup fails when required search hotkey hook cannot install', () => {
 
   assert.doesNotMatch(normalizeRust(main), /search hotkey hook disabled/);
   assert.match(normalizeRust(main), /search hotkey hook is required: \{error\}/);
-  assert.match(normalizeRust(main), /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping\)\s*\.map_err\(/);
+  assert.match(normalizeRust(main), /windows_key_hook::install_loaded_windows_key_hook\(app\.handle\(\)\.clone\(\), shell_settings\.hotkeys, missing_snipping, shell_settings\.custom_hotkeys\)\s*\.map_err\(/);
 });
 
 test('native Search handles normal and system key transitions without a frontend release workaround', () => {

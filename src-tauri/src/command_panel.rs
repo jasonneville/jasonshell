@@ -1,4 +1,5 @@
 use crate::ipc::IpcError;
+use crate::surface_hide::{request_hide, Outcome, Reason};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -57,13 +58,20 @@ fn saved_command_target(
         .ok_or_else(|| format!("quick command '{command_id}' is not configured"))
 }
 
+/// Creates the panel on first use. The notification or saved-command claim is made first, at
+/// dispatch, so a refused claim never creates a window. Resolves once the panel is shown, or
+/// when a hide overtook the open (the banner queue is then released again).
 #[tauri::command]
 #[specta::specta]
-pub fn show_command_panel(
+pub async fn show_command_panel(
     window: WebviewWindow,
     app_handle: AppHandle,
     request: ShowCommandPanelRequest,
 ) -> Result<(), IpcError> {
+    // A hide that arrived after this show (IPC order) means it must not claim or open anything.
+    let Some(intent) = crate::lazy_windows::begin_intent(&app_handle, COMMAND_PANEL_LABEL) else {
+        return Ok(());
+    };
     #[cfg(windows)]
     let target = match (
         request.notification_id.as_deref(),
@@ -82,35 +90,42 @@ pub fn show_command_panel(
     };
     #[cfg(not(windows))]
     let _ = window;
-    let panel = match show_command_panel_window(&app_handle, &request) {
-        Ok(panel) => panel,
-        Err(error) => {
-            #[cfg(windows)]
-            if request.notification_id.is_some() {
-                crate::quick_command_notification::panel_show_failed(&app_handle);
-            }
-            return Err(IpcError::from(error));
-        }
-    };
-    let focus = panel.set_focus();
     #[cfg(windows)]
-    crate::quick_command_notification::panel_shown(
-        &app_handle,
-        &panel,
-        if focus.is_ok() { target } else { None },
-    );
-    (focus.map_err(|error| format!("Failed to focus the command panel: {error}")))
-        .map_err(IpcError::from)
+    let target = Mutex::new(target);
+    let shown = crate::lazy_windows::open_for(&app_handle, intent, {
+        let request = request.clone();
+        move |panel| {
+            show_command_panel_window(panel, &request).map_err(IpcError::from)?;
+            let focus = panel.set_focus();
+            #[cfg(windows)]
+            crate::quick_command_notification::panel_shown(
+                panel.app_handle(),
+                panel,
+                if focus.is_ok() {
+                    target.lock().ok().and_then(|mut target| target.take())
+                } else {
+                    None
+                },
+            );
+            (focus.map_err(|error| format!("Failed to focus the command panel: {error}")))
+                .map_err(IpcError::from)
+        }
+    })
+    .await;
+    #[cfg(windows)]
+    if request.notification_id.is_some() && !matches!(shown, Ok(Some(()))) {
+        // The panel did not open for this claim: let the banner queue move on.
+        crate::quick_command_notification::panel_show_failed(&app_handle);
+    }
+    shown.map(|_| ())
 }
 
 fn show_command_panel_window(
-    app_handle: &AppHandle,
+    panel: &WebviewWindow,
     request: &ShowCommandPanelRequest,
-) -> Result<WebviewWindow, String> {
+) -> Result<(), String> {
     invalidate_command_panel_focus_loss_nonce();
-    let panel = app_handle
-        .get_webview_window(COMMAND_PANEL_LABEL)
-        .ok_or_else(|| "Command panel window is unavailable".to_string())?;
+    let app_handle = panel.app_handle();
     let top_bar = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -161,10 +176,12 @@ fn show_command_panel_window(
     panel
         .set_position(PhysicalPosition::new(panel_x, panel_y))
         .map_err(|error| format!("Failed to position the command panel: {error}"))?;
+    let was_visible = panel.is_visible().unwrap_or(false);
     panel
         .show()
         .map_err(|error| format!("Failed to show the command panel: {error}"))?;
-    Ok(panel)
+    crate::surface_hide::announce_shown(app_handle, COMMAND_PANEL_LABEL, was_visible);
+    Ok(())
 }
 
 /// Physical (width, height) of the command panel.
@@ -593,20 +610,40 @@ pub async fn save_command_panel_size(
 #[tauri::command]
 #[specta::specta]
 pub fn hide_command_panel(app_handle: AppHandle) -> Result<(), IpcError> {
+    hide_command_panel_for(&app_handle, Reason::CloseButton)
+}
+
+/// Hides the panel for `reason`: a dismissal plays the exit first, anything else hides at once. The
+/// notification target is cleared and the top bar told `closed` after the native hide either way.
+pub(crate) fn hide_command_panel_for(
+    app_handle: &AppHandle,
+    reason: Reason,
+) -> Result<(), IpcError> {
     invalidate_command_panel_focus_loss_nonce();
-    let panel = app_handle
-        .get_webview_window(COMMAND_PANEL_LABEL)
-        .ok_or_else(|| "Command panel window is unavailable".to_string())?;
     request_command_panel_size_flush();
-    panel
-        .hide()
-        .map_err(|error| format!("Failed to hide the command panel: {error}"))?;
+    // A panel that was never created is already hidden; this also cancels an open in flight.
+    match request_hide(
+        app_handle,
+        COMMAND_PANEL_LABEL,
+        reason,
+        |app| {
+            let _ = command_panel_closed(app);
+        },
+        |_| {},
+    ) {
+        Outcome::Failed(error) => Err(format!("Failed to hide the command panel: {error}").into()),
+        Outcome::Absent | Outcome::Done | Outcome::Closing => Ok(()),
+    }
+}
+
+/// What a dismissal does for the rest of the shell at the request: the notification target clears and
+/// the top bar hears `closed`.
+pub(crate) fn command_panel_closed(app_handle: &AppHandle) -> Result<(), String> {
     #[cfg(windows)]
-    crate::quick_command_notification::panel_hidden_clear_target(&app_handle);
-    (app_handle
+    crate::quick_command_notification::panel_hidden_clear_target(app_handle);
+    app_handle
         .emit_to(TOP_BAR_LABEL, COMMAND_PANEL_CLOSED_EVENT, ())
-        .map_err(|error| format!("Failed to publish command panel closed event: {error}")))
-    .map_err(IpcError::from)
+        .map_err(|error| format!("Failed to publish command panel closed event: {error}"))
 }
 
 fn begin_command_panel_focus_loss_hold() -> (FocusHoldGuard, u64) {

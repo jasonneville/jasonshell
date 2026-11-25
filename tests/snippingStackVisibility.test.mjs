@@ -81,10 +81,10 @@ for (const kind of ['pin', 'stack']) {
 
 test('native close-only branch precedes reopening and keeps visible dirty-editor guard', () => {
   const native = readFileSync(new URL('../src-tauri/src/stack_popup.rs', import.meta.url), 'utf8');
-  const start = native.indexOf('pub fn toggle_stack_popup(');
+  const start = native.indexOf('pub async fn toggle_stack_popup(');
   const body = native.slice(start, native.indexOf('\npub(crate) fn restore_stack_popup_topmost', start));
   assert.match(body, /close_only: Option<bool>/);
-  assert.match(body, /if popup\.is_visible\(\)\.unwrap_or\(false\) \{[\s\S]*STACK_POPUP_CLOSE_REQUESTED[\s\S]*Ok\(Some\(true\)\)[\s\S]*else if close_only\.unwrap_or\(false\) \{[\s\S]*Ok\(Some\(false\)\)[\s\S]*else if popup_window::latest_stack_popup_request[\s\S]*reopen_stack_popup_window/);
+  assert.match(body, /popup\.is_visible\(\)\.unwrap_or\(false\)\);\s*if let Some\(popup\) = visible \{[\s\S]*STACK_POPUP_CLOSE_REQUESTED[\s\S]*Ok\(Some\(true\)\)[\s\S]*else if close_only\.unwrap_or\(false\) \{[\s\S]*Ok\(Some\(false\)\)[\s\S]*else if popup_window::latest_stack_popup_request[\s\S]*reopen_stack_popup_window/);
   assert.doesNotMatch(body, /\.hide\(|hide_stack_popup_window/);
 });
 
@@ -97,5 +97,5 @@ test('accepted native Stack blur runs shared hide lifecycle, resetting holds and
   assert.doesNotMatch(blur, /window\.hide\(/);
   const popup = readFileSync(new URL('../src-tauri/src/stack_popup/popup_window.rs', import.meta.url), 'utf8');
   const hide = popup.slice(popup.indexOf('pub(crate) fn hide_stack_popup_window('), popup.indexOf('pub(crate) fn latest_stack_popup_request('));
-  assert.match(hide, /focus_loss_hold_count = 0;[\s\S]*restore_focus_after_hold = false;[\s\S]*\.hide\(\)[\s\S]*ipc::emit::to_label\([\s\S]*?TOP_BAR_LABEL,[\s\S]*?STACK_POPUP_CLOSED/);
+  assert.match(hide, /focus_loss_hold_count = 0;[\s\S]*restore_focus_after_hold = false;[\s\S]*lazy_windows::hide_window\([\s\S]*ipc::emit::to_label\([\s\S]*?TOP_BAR_LABEL,[\s\S]*?STACK_POPUP_CLOSED/);
 });

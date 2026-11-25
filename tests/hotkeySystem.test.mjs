@@ -54,7 +54,8 @@ test('existing standard action events remain available with one native Search de
   assert.match(rust, /crate::contracts::events::SEARCH_TOGGLE_CENTERED/);
   assert.match(rust, /crate::contracts::events::TERMINAL_TOGGLE_PANEL/);
   assert.match(rust, /crate::contracts::events::STACK_BROWSER_TOGGLE/);
-  assert.match(rust, /crate::contracts::events::SPEECH_TOGGLE/);
+  // Dictation's emission moved into the shared native toggle (also used by the CLI); the hotkey arm must delegate to it.
+  assert.match(readSource('../src-tauri/src/speech_runtime.rs'), /fn emit_speech_toggle[\s\S]*?contracts::events::SPEECH_TOGGLE/);
   const dispatchStart = rust.indexOf('fn dispatch_hotkey(');
   const dispatchEnd = rust.indexOf('fn run_hotkey_thread(', dispatchStart);
   assert.ok(dispatchStart !== -1 && dispatchEnd > dispatchStart);
@@ -80,8 +81,8 @@ test('startup and successful settings saves apply hook configuration at runtime'
   assert.match(normalizeRust(rustSettings), /register_standard_hotkeys/);
   assert.match(normalizeRust(rustSettings), /restore_standard_hotkey_snapshot/);
   assert.match(normalizeRust(tsSettings), /SETTINGS_COMMANDS[\s\S]*save: 'save_shell_settings'/);
-  // Rust announces every committed write (`settings:changed`); the renderer no longer re-broadcasts.
-  assert.match(normalizeRust(tsSettings), /addShellSettingsChangeListener[\s\S]*IPC_EVENTS\.settingsChanged/);
+  // Rust announces every committed write through the `settings` state feed; the renderer no longer re-broadcasts.
+  assert.match(normalizeRust(tsSettings), /followShellSettings[\s\S]*stateFeed\('settings'\)/);
 });
 
 test('Settings UI has accessible hotkey capture, conflict feedback, reset defaults, and no arbitrary action code', () => {
@@ -118,7 +119,8 @@ test('speech uses registered OS no-repeat hotkey without key-up suppression', ()
   assert.match(rust, /speech_transcription/);
   assert.match(rust, /MOD_NOREPEAT/);
   assert.match(rust, /WM_HOTKEY/);
-  assert.match(rust, /SPEECH_TOGGLE/);
+  // The arm delegates to the shared native dictation toggle, which owns the event emission.
+  assert.match(rust + readSource('../src-tauri/src/speech_runtime.rs'), /toggle_dictation_from_native[\s\S]*SPEECH_TOGGLE/);
   assert.match(contracts, /SPEECH_TOGGLE[^\n]*speech:toggle/);
   const speechArm = rust.slice(rust.indexOf('ConfiguredHotkeyAction::Speech =>'), rust.indexOf('ConfiguredHotkeyAction::Snipping =>'));
   assert.doesNotMatch(speechArm, /SearchKeyOwnership|WM_SYSKEYUP|CallNextHookEx/, 'speech remains outside Search trigger ownership');

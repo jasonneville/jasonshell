@@ -7,10 +7,14 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ack-state",
     "allow-close-task-gallery-previewed-window",
     "allow-close-task-window",
-    "allow-load-ui-state",
     "allow-maximize-task-window",
-    "allow-relay-shell-event"
+    "allow-relay-shell-event",
+    "allow-request-taskbar-windows-refresh",
+    "allow-subscribe-state",
+    "allow-surface-ready",
+    "allow-unsubscribe-state"
   ]
 }

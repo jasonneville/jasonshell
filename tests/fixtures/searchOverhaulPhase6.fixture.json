@@ -49,7 +49,6 @@
   ],
   "legacyHotPathImports": [
     "../lib/searchCatalog",
-    "../lib/searchRanking",
     "../lib/systemSearch"
   ],
   "requiredTopBarImports": [

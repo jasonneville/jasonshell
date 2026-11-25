@@ -302,14 +302,11 @@ fn publisher_skips_emit_for_unchanged_but_keeps_snapshot_and_sequence_semantics(
 
     let first: PublishOutcome = p.publish(a.clone());
     assert!(first.emit);
-    assert_eq!(first.snapshot.sequence, 1);
+    assert_eq!(first.sequence, 1);
 
     let again = p.publish(a.clone());
     assert!(!again.emit, "unchanged => no emit");
-    assert_eq!(
-        again.snapshot.sequence, 1,
-        "sequence not advanced without an emit"
-    );
+    assert_eq!(again.sequence, 1, "sequence not advanced without an emit");
     assert_eq!(
         again.snapshot.windows.len(),
         1,
@@ -321,19 +318,20 @@ fn publisher_skips_emit_for_unchanged_but_keeps_snapshot_and_sequence_semantics(
     changed[0].title = "New".into();
     let third = p.publish(changed.clone());
     assert!(third.emit);
-    assert_eq!(
-        third.snapshot.sequence, 2,
-        "strictly monotonic across emits"
-    );
+    assert_eq!(third.sequence, 2, "strictly monotonic across emits");
 
     let fourth = p.publish(changed);
     assert!(!fourth.emit);
-    assert_eq!(fourth.snapshot.sequence, 2);
+    assert_eq!(fourth.sequence, 2);
 
     // change back to an earlier state is a change versus the LAST emitted one
-    let back = p.publish(a);
+    let back = p.publish(a.clone());
     assert!(back.emit);
-    assert_eq!(back.snapshot.sequence, 3);
+    assert_eq!(back.sequence, 3);
+
+    // a new subscriber's first scan must publish even when it equals the last published state
+    p.forget_baseline();
+    assert!(p.publish(a).emit, "no baseline => publish");
 }
 
 #[test]
@@ -341,7 +339,7 @@ fn publisher_first_empty_snapshot_still_emits_and_resumes_from_start_sequence() 
     let mut p = SnapshotPublisher::new(41);
     let out = p.publish(Vec::new());
     assert!(out.emit);
-    assert_eq!(out.snapshot.sequence, 42);
+    assert_eq!(out.sequence, 42);
     assert!(!p.publish(Vec::new()).emit);
 }
 

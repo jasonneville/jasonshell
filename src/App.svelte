@@ -1,7 +1,9 @@
 <script lang="ts">
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { installBackdropSync, isBackdropSurface } from './lib/backdrop';
   import { loadSurfaceComponent, type SurfaceComponent as LoadedSurfaceComponent } from './lib/surfaceLoader';
+  import { readSurfaceInstance, reportSurfaceReady } from './lib/surfaceReady';
   import { installShellPreferencesSync } from './lib/shellPreferences';
   import {
     resolveSurfaceFromLabel,
@@ -43,11 +45,20 @@
     const stopUiState = uiState().start(UI_STATE_WRITERS.includes(surface) ? collectLocalMigration : undefined);
     const uninstallThemeSync = installShellThemeSync();
     const uninstallPreferencesSync = installShellPreferencesSync();
+    const uninstallBackdropSync = isBackdropSurface(surface) ? installBackdropSync() : null;
 
     if (surface !== 'unknown') {
       loadSurfaceComponent(surface)
-        ?.then((module) => {
+        ?.then(async (module) => {
           SurfaceComponent = module.default;
+          // A lazy window (it has an instance id) tells Rust once its surface is mounted and
+          // its listeners are live; Rust holds the window hidden and the open event until then.
+          const instance = readSurfaceInstance();
+          if (instance === null) return;
+          await tick();
+          await reportSurfaceReady(instance).catch((error) => {
+            console.error('JasonShell could not report its surface ready', error);
+          });
         })
         .catch((error) => {
           surfaceLoadFailed = true;
@@ -58,6 +69,7 @@
     return () => {
       uninstallThemeSync();
       uninstallPreferencesSync();
+      uninstallBackdropSync?.();
       stopUiState();
     };
   });

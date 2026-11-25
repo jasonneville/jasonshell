@@ -28,11 +28,13 @@ test('WM_HOTKEY speech path prepares original target before emitting UI toggle',
   const registeredMessage = body(body(hook, 'fn run_hotkey_thread('), 'WM_HOTKEY =>');
   assert.match(normalizeRust(registeredMessage), /if stopping_at\.is_none\(\)\s*&&\s*!expired\s*\{/,
     'registered actions route synchronously only while the hotkey thread is active and the capture fence permits them');
-  const speech = body(body(hook, 'fn dispatch_hotkey('), 'ConfiguredHotkeyAction::Speech =>');
+  // The hotkey thread hands the speech action to the one native dictation toggle (shared with the CLI `speech toggle`).
+  const arm = body(body(hook, 'fn dispatch_hotkey('), 'ConfiguredHotkeyAction::Speech =>');
+  const speech = body(runtime, 'fn toggle_dictation_from_native(');
   const prepare = speech.search(/\.prepare_speech_paste_target\s*\(/);
-  const emit = speech.indexOf('SPEECH_TOGGLE');
+  const emit = speech.indexOf('emit_speech_toggle');
   assert.ok(prepare >= 0 && prepare < emit, 'prepare runtime snapshot synchronously before emitting toggle');
-  assert.match(normalizeRust(speech), /state::<SpeechRuntimeState>\(\)/);
+  assert.match(normalizeRust(arm) + normalizeRust(speech), /speech_runtime::toggle_dictation_from_native\(app_handle\)[\s\S]*state::<SpeechRuntimeState>\(\)/);
 });
 
 test('preparation does not overwrite active recording target on second hotkey', () => {
@@ -123,12 +125,11 @@ test('native clipboard and input cannot indefinitely hold shutdown delivery mute
 
 test('expired hotkey events cannot consume a newer reservation across the entire activation path', async (t) => {
   await t.test('native hotkey emits its own newly prepared reservation ID, not an empty toggle', () => {
-    const speech = body(body(hook, 'fn dispatch_hotkey('), 'ConfiguredHotkeyAction::Speech =>');
+    const speech = body(runtime, 'fn toggle_dictation_from_native(');
     assert.match(speech, /(?:let|if let)\s+(?:Some\()?\s*(\w*reservation\w*|\w*activation\w*)\s*\)?\s*=\s*[\s\S]*?\.prepare_speech_paste_target\(\)/i);
-    const emitted = speech.slice(speech.indexOf('SPEECH_TOGGLE'));
-    assert.match(emitted, /SPEECH_TOGGLE\s*,\s*(?!\(\s*\))(?:\w*reservation\w*|\w*activation\w*)/i,
-      'event payload must identify this hotkey reservation');
-  });
+    const emitted = speech.slice(speech.indexOf('emit_speech_toggle'));
+    assert.match(emitted, /emit_speech_toggle\(\s*app\s*,\s*(?!\(\s*\))(?:\w*reservation\w*|\w*activation\w*)/i,
+      'event payload must identify this hotkey reservation');  });
 
   await t.test('mic toggle forwards hotkey ID or its own manual capture ID to start', () => {
     assert.match(mic, /export async function toggleSpeech\([^)]*(?:reservation|activation)/i);
@@ -166,7 +167,7 @@ test('delayed Stop hotkey carries original nonce and cannot stop a newer recordi
   assert.ok(/SpeechHotkeyActivation::Stop\s*\{\s*nonce\s*:|SpeechHotkeyActivation::Stop\s*\(\s*(?:nonce|\w+\.nonce)/.test(prepare),
     'native Stop must embed the currently active nonce, not a bare Stop marker');
   const toggle = body(mic, 'export async function toggleSpeech(');
-  assert.match(mic, /kind:\s*'stop'\s*;\s*nonce:\s*number/);
+  assert.match(source('src/ipc/events.ts'), /kind:\s*'stop'\s*;\s*nonce:\s*number/);
   assert.ok(/activation\?\.kind\s*===\s*'stop'[\s\S]*?activation\.nonce\s*!==\s*micModel\.nonce/.test(toggle.slice(0, toggle.indexOf('beginSpeechStop('))),
     'reject stale Stop before transitioning current recording to stopping');
   assert.match(toggle, /stopSpeechCapture\(\{\s*nonce\s*\}\)/,
@@ -178,7 +179,7 @@ test('delayed Stop hotkey carries original nonce and cannot stop a newer recordi
 });
 
 test('failed hotkey emission cancels only its own reservation, never a replacement manual capture', () => {
-  const speech = body(body(hook, 'fn dispatch_hotkey('), 'ConfiguredHotkeyAction::Speech =>');
+  const speech = body(runtime, 'fn toggle_dictation_from_native(');
   assert.match(speech, /cancel_speech_preparation\(\s*(?:reservation\.reservation_id|reservation\.reservationId|reservation_id|reservationId)\s*\)/,
     'emit failure must pass the exact emitted reservation ID');
   const cancel = body(runtime, 'fn cancel_speech_preparation(');

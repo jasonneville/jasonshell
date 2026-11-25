@@ -118,8 +118,8 @@ test('closing a gallery preview retains the gallery until snapshot count leaves 
 
 test('hover-open gallery does not steal native focus', () => {
   assert.match(nativeGallerySource, /ShowWindow\(hwnd, SW_SHOWNOACTIVATE\)/);
-  assert.match(nativeGallerySource, /show_task_gallery_window\(&gallery, args\.focus_gallery\)/);
-  assert.match(nativeGallerySource, /if args\.focus_gallery && !same_session \{[\s\S]*?gallery\.set_focus\(\)/);
+  assert.match(nativeGallerySource, /show_task_gallery_window\(gallery, focus_gallery\)/);
+  assert.match(nativeGallerySource, /if focus_gallery && !same_session \{[\s\S]*?gallery\.set_focus\(\)/);
   assert.match(gallerySource, /if \(!sameNonce && incoming\.focusGallery\) panelElement\?\.focus\(\)/);
 });
 
@@ -174,5 +174,5 @@ test('same-session refresh preserves focus and updates native authoritative geom
   assert.match(normalizeRust(bottomBarSource), /refreshExisting: true/);
   assert.match(normalizeRust(nativeGallerySource), /args\.refresh_existing && \(runtime\.nonce\.as_deref\(\) != Some\(args\.nonce\.as_str\(\)\) \|\| runtime\.revision != expected_revision\)[\s\S]*?return Ok\(None\)/);
   assert.match(normalizeRust(nativeGallerySource), /let same_session[\s\S]*?runtime\.nonce = Some\(args\.nonce\.clone\(\)\)[\s\S]*?runtime\.windows_by_hwnd = allowed_hwnds/);
-  assert.match(normalizeRust(nativeGallerySource), /gallery\.set_position[\s\S]*?validate_nonce\(&args\.nonce\)\?;[\s\S]*?show_task_gallery_window/);
+  assert.match(normalizeRust(nativeGallerySource), /gallery\.set_position[\s\S]*?validate_nonce\(&job_nonce\)\?;[\s\S]*?show_task_gallery_window/);
 });

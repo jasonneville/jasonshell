@@ -12,7 +12,7 @@
   } from '../features/top-bar/topBarUxState';
   import { formatShellTime, getInitialShellPreferences, type ShellPreferences } from '../lib/shellPreferences';
   import { hideCalendarPanel } from '../lib/calendarPanel';
-  import { Button, IconButton, panelEnter } from '../ui';
+  import { Button, IconButton, panelEnter, panelExit } from '../ui';
 
   const CLOCK_INTERVAL_MS = 1_000;
   const initialNow = new Date();
@@ -98,6 +98,7 @@
   id="calendar-panel"
   class="calendar-panel"
   {@attach panelEnter()}
+  {@attach panelExit()}
   {@attach nonPassiveWheel}
   role="dialog"
   aria-label="Calendar and time"

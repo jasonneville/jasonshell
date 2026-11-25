@@ -2,10 +2,12 @@
   import { Button, Input, Select, Switch } from '../../ui';
   import ThemeEditor from '../../components/ThemeEditor.svelte';
   import { STACK_EDITOR_FONT_OPTIONS } from '../../lib/shellPreferences';
+  import { BACKDROP_OPTIONS, isBackdropPreference, type BackdropController } from './backdropController.svelte';
   import type { ShellSettingsController } from './shellSettingsController.svelte';
 
-  let { shell, themeEditor = $bindable() }: {
+  let { shell, backdrop, themeEditor = $bindable() }: {
     shell: ShellSettingsController;
+    backdrop: BackdropController;
     themeEditor?: ReturnType<typeof ThemeEditor>;
   } = $props();
 
@@ -49,6 +51,16 @@
     <p id="google-font-status" class="settings-success" role="status">{shell.googleFontStatus}</p>
   {:else if shell.googleFontError}
     <p id="google-font-status" class="settings-error" role="alert">{shell.googleFontError}</p>
+  {/if}
+
+  <Select native
+    label="Panel backdrop"
+    value={shell.preferences.backdrop}
+    options={BACKDROP_OPTIONS}
+    onchange={(value) => { if (isBackdropPreference(value)) shell.updatePreferences({ backdrop: value }); }}
+  />
+  {#if backdrop.message}
+    <p class="settings-help" role="status" aria-label="Panel backdrop status">{backdrop.message}</p>
   {/if}
 
   <div class="settings-toggle-grid">

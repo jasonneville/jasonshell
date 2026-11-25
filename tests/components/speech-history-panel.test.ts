@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { createFakeStateFeed, type FakeStateFeed } from '../support/mockStateFeed';
 import { createMockEvents, createMockIpc } from '../support/mockIpc';
 import { tauriMocks } from './setup';
 import SpeechHistoryPanelSurface from '../../src/components/SpeechHistoryPanelSurface.svelte';
@@ -7,18 +9,22 @@ import SpeechHistoryPanelSurface from '../../src/components/SpeechHistoryPanelSu
 const entries = Array.from({ length: 7 }, (_, index) => ({ nonce: index + 1, transcript: `Transcript number ${index + 1}`, outcome: index === 0 ? 'copied' : 'clipboardUnavailable' }));
 let ipc = createMockIpc();
 let events = createMockEvents();
+// Rust owns the list: the `speech-history` feed delivers it as the first frame of a subscription (no pull command).
+let server: FakeStateFeed;
 
 beforeEach(() => {
+  resetStateFeedsForTests();
   ipc = createMockIpc({
-    get_speech_history: () => entries,
     copy_speech_history_transcript: () => undefined,
     hide_speech_history_panel: () => undefined,
   });
+  server = createFakeStateFeed({ 'speech-history': entries });
   events = createMockEvents();
   const tauri = tauriMocks();
-  tauri.invoke.mockImplementation(ipc.invoke);
+  tauri.invoke.mockImplementation(server.wrap(ipc.invoke as never, 'speech-history-panel'));
   tauri.listen.mockImplementation(events.listen);
 });
+afterEach(() => resetStateFeedsForTests());
 
 async function openPanel() {
   render(SpeechHistoryPanelSurface);
@@ -30,7 +36,7 @@ async function openPanel() {
 it('loads history only when opened and shows the five most recent entries with their outcome', async () => {
   render(SpeechHistoryPanelSurface);
   await waitFor(() => expect(events.listenerCount('speech-history-panel:open')).toBe(1));
-  expect(ipc.callsOf('get_speech_history')).toHaveLength(0);
+  expect(server.subscribeCalls.filter((call) => call.topic === 'speech-history')).toHaveLength(0);
   expect(screen.getByRole('dialog', { name: 'Speech history' })).toBeTruthy();
   await events.emit('speech-history-panel:open');
   const list = await screen.findByRole('list', { name: 'Recent speech transcriptions' });
@@ -39,11 +45,11 @@ it('loads history only when opened and shows the five most recent entries with t
   expect(rows[0].textContent).toContain('Transcript number 1');
   expect(rows[0].textContent).toContain('Copied to clipboard');
   expect(rows[1].textContent).toContain('Not copied');
-  expect(ipc.callsOf('get_speech_history')).toHaveLength(1);
+  expect(server.subscribeCalls.filter((call) => call.topic === 'speech-history')).toHaveLength(1);
 });
 
 it('shows an empty state when there is no history', async () => {
-  ipc.on('get_speech_history', () => []);
+  server.publish('speech-history', []);
   render(SpeechHistoryPanelSurface);
   await waitFor(() => expect(events.listenerCount('speech-history-panel:open')).toBe(1));
   await events.emit('speech-history-panel:open');
@@ -51,7 +57,7 @@ it('shows an empty state when there is no history', async () => {
 });
 
 it('shows an unavailable state when loading fails', async () => {
-  ipc.on('get_speech_history', () => { throw new Error('boom'); });
+  server.fail('speech-history', 'unavailable');
   render(SpeechHistoryPanelSurface);
   await waitFor(() => expect(events.listenerCount('speech-history-panel:open')).toBe(1));
   await events.emit('speech-history-panel:open');
@@ -83,6 +89,8 @@ it('Escape and the close button hide the panel; the closed event clears the rows
   await waitFor(() => expect(ipc.callsOf('hide_speech_history_panel')).toHaveLength(2));
   await events.emit('speech-history-panel:closed');
   await waitFor(() => expect(screen.queryByRole('list', { name: 'Recent speech transcriptions' })).toBeNull());
+  // Closing releases the feed: Rust produces no transcript for a closed panel.
+  await waitFor(() => expect(server.subscribers('speech-history')).toEqual([]));
 });
 
 it('losing window focus hides the panel', async () => {
@@ -99,7 +107,7 @@ it('a copy that settles after the panel reopened changes nothing in the reloaded
   await fireEvent.click(within(second).getByRole('button'));
   await waitFor(() => expect(finish).toBeTypeOf('function'));
   await events.emit('speech-history-panel:open');
-  await waitFor(() => expect(ipc.callsOf('get_speech_history')).toHaveLength(2));
+  await waitFor(() => expect(server.subscribeCalls.filter((call) => call.topic === 'speech-history')).toHaveLength(2));
   finish();
   await new Promise((resolve) => setTimeout(resolve, 0));
   const rows = screen.getAllByRole('listitem');

@@ -32,8 +32,11 @@ export interface TopBarEnv {
   ipc: MockIpc;
   events: MockEvents;
   settings: Record<string, any>;
-  /** The Rust-owned UI state (themes, preferences, orders) behind `load_ui_state`/`save_ui_state`. */
+  /** The Rust-owned UI state (themes, preferences, orders) behind `save_ui_state` and the `ui-state` feed. */
   uiState: UiStateIpc;
+  /** The state-feed server (window `top-bar`): `ui-state`, `stack-pins`, `taskbar-windows`, `taskbar-launchers`. */
+  feed: UiStateIpc['feed'];
+  /** Rust publishes a new pin list on the `stack-pins` feed. */
   setPins(pins: Array<{ id: string; name: string; path: string }>): void;
   /** Commands invoked so far, in order. */
   commands(): string[];
@@ -55,23 +58,33 @@ export function installTopBarEnv(options: TopBarEnvOptions = {}): TopBarEnv {
     search: {}, quickCommands: { entries: [], history: [] }
   };
   const uiState = createUiStateIpc(events);
+  const feed = uiState.feed;
+  const publishPins = () => feed.publish('stack-pins', pins);
+  feed.publish('taskbar-windows', { windows: [] });
+  feed.publish('taskbar-launchers', []);
+  // The bar also follows the speech status (mic control) and the run history; both start idle/empty.
+  feed.publish('speech-status', { status: 'idle', nonce: null });
+  feed.publish('quick-command-history', []);
+  // Settings are the Rust `settings` topic (no pull): the first frame of the bar's subscription.
+  feed.publish('settings', settings);
+  publishPins();
   const handlers: Record<string, (args: any) => unknown> = {
     ...uiState.handlers,
-    load_shell_settings: () => settings,
-    list_pinned_taskbar_apps: () => [],
-    list_open_task_windows: () => [],
-    list_pinned_stack_folders: () => pins,
-    // Rust publishes `stack-pins:updated` to the top bar after every committed pin change.
-    pin_stack_folder: ({ path }) => { pins = [...pins, { id: `pin-${path}`, name: String(path).split(/[\\/]/).pop() ?? '', path: String(path) }]; void events.emit('stack-pins:updated', pins); return pins; },
-    unpin_stack_folder: ({ path }) => { pins = pins.filter((pin) => pin.path !== path); void events.emit('stack-pins:updated', pins); return pins; },
+    // Rust notifies the `stack-pins` topic after every committed pin change; the returned list is a convenience.
+    pin_stack_folder: ({ path }) => { pins = [...pins, { id: `pin-${path}`, name: String(path).split(/[\\/]/).pop() ?? '', path: String(path) }]; publishPins(); return pins; },
+    unpin_stack_folder: ({ path }) => { pins = pins.filter((pin) => pin.path !== path); publishPins(); return pins; },
     reorder_pinned_stack_folders: ({ orderedPaths }) => {
       const byPath = new Map(pins.map((pin) => [pin.path, pin]));
       pins = (orderedPaths as string[]).map((path) => byPath.get(path)!).filter(Boolean);
-      void events.emit('stack-pins:updated', pins);
+      publishPins();
       return pins;
     },
     resize_shell_bar: ({ request }) => request,
-    save_shell_bar_height: ({ request }) => ({ ...settings, ui: { ...settings.ui, [(request as { edge: string }).edge === 'top' ? 'topBarHeightLogical' : 'bottomBarHeightLogical']: (request as { heightLogical: number }).heightLogical } }),
+    save_shell_bar_height: ({ request }) => {
+      const saved = { ...settings, ui: { ...settings.ui, [(request as { edge: string }).edge === 'top' ? 'topBarHeightLogical' : 'bottomBarHeightLogical']: (request as { heightLogical: number }).heightLogical } };
+      feed.publish('settings', saved);
+      return saved;
+    },
     toggle_stack_popup: () => true
   };
   const ipc = createMockIpc(handlers as never, { strict: false });
@@ -87,8 +100,8 @@ export function installTopBarEnv(options: TopBarEnvOptions = {}): TopBarEnv {
   try { localStorage.clear(); } catch { /* storage unavailable */ }
   tauri.emitTo.mockImplementation(events.emitTo);
   return {
-    ipc, events, settings, uiState,
-    setPins(next) { pins = next; },
+    ipc, events, settings, uiState, feed,
+    setPins(next) { pins = next; publishPins(); },
     commands: () => ipc.calls.map((call) => call.command),
     published: () => ipc.argsOf('publish_search_panel').map((args) => args.payload as Record<string, any>)
   };

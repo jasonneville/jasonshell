@@ -1,5 +1,8 @@
 //! Small Win32 helpers shared by the lifecycle modules.
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
@@ -159,6 +162,51 @@ pub fn pipe_server_user_sid(pipe: HANDLE) -> Option<String> {
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let process = OwnedHandle(process);
     token_user_sid_string(process.raw())
+}
+
+/// Full Win32 image path of the process behind `process` (needs `PROCESS_QUERY_LIMITED_INFORMATION`).
+pub fn process_image_path(process: HANDLE) -> Option<PathBuf> {
+    use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+    // 32 K UTF-16 units is the longest path Windows can hand back.
+    let mut buffer = vec![0_u16; 32 * 1024];
+    let mut length = buffer.len() as u32;
+    // SAFETY: `buffer` is writable for `length` units and `length` is updated to the number written.
+    unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        )
+    }
+    .ok()?;
+    Some(PathBuf::from(OsString::from_wide(
+        buffer.get(..length as usize)?,
+    )))
+}
+
+/// Same file, compared the way Windows does: separators and case do not matter, a `\\?\` prefix is ignored.
+pub fn same_image_path(a: &Path, b: &Path) -> bool {
+    let normalize = |path: &Path| {
+        let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+        text.strip_prefix("\\\\?\\").unwrap_or(&text).to_string()
+    };
+    normalize(a) == normalize(b)
+}
+
+/// Whether the client end of a named pipe is a process running this very executable image. `None` when the client's
+/// pid or image cannot be read; callers treat that as "not proven".
+pub fn pipe_client_is_current_image(pipe: HANDLE) -> Option<bool> {
+    use windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
+    let mut pid = 0_u32;
+    // SAFETY: the out-pointer references a live stack value.
+    unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) }.ok()?;
+    // SAFETY: plain OpenProcess; the handle is owned by the wrapper.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let process = OwnedHandle(process);
+    let client = process_image_path(process.raw())?;
+    let ours = std::env::current_exe().ok()?;
+    Some(same_image_path(&client, &ours))
 }
 
 /// Short stable identifier of a SID string for object names (16 hex chars).

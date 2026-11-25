@@ -1,3 +1,5 @@
+use crate::ipc::IpcError;
+use crate::lazy_windows::Intent;
 use crate::shell_windows::{STACK_POPUP_LABEL, TOP_BAR_LABEL};
 use crate::stack_popup::models::{
     ShowStackPopupRequest, StackPopupLogicalSize, StackPopupRuntimeState,
@@ -9,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 
 const STACK_POPUP_WIDTH_LOGICAL: f64 = 980.0;
 const STACK_POPUP_HEIGHT_RATIO: f64 = 0.35;
@@ -30,40 +32,60 @@ struct StackPopupGeometryFile {
     size: StackPopupLogicalSize,
 }
 
-pub(crate) fn show_stack_popup_window(
+pub(crate) async fn show_stack_popup_window(
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
     request: ShowStackPopupRequest,
+    intent: Intent,
 ) -> Result<(), String> {
-    show_stack_popup_window_inner(app_handle, state, request, true)
+    show_stack_popup_window_inner(app_handle, request, true, intent).await
 }
 
-pub(crate) fn reopen_stack_popup_window(
+pub(crate) async fn reopen_stack_popup_window(
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    intent: Intent,
 ) -> Result<(), String> {
-    let request = latest_stack_popup_request(state)
+    let request = latest_stack_popup_request(app_handle.state::<Mutex<StackPopupRuntimeState>>())
         .ok_or_else(|| "Stack popup request is unavailable".to_string())?;
-    show_stack_popup_window_inner(
-        app_handle.clone(),
-        app_handle.state::<Mutex<StackPopupRuntimeState>>(),
-        request,
-        false,
-    )
+    show_stack_popup_window_inner(app_handle, request, false, intent).await
 }
 
-fn show_stack_popup_window_inner(
+/// The latest request is stored first, so a popup created by this open (or a later one) can
+/// read it when it mounts. The window itself is created on first use.
+async fn show_stack_popup_window_inner(
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
     request: ShowStackPopupRequest,
     emit_open_event: bool,
+    intent: Intent,
 ) -> Result<(), String> {
-    let request = normalize_show_stack_popup_request(request)?;
-    store_latest_request(&state, request.clone());
+    // Canonicalizes the target folder (filesystem stats): off the async threads.
+    let request = crate::ipc::blocking::run_blocking("show_stack_popup", move || {
+        normalize_show_stack_popup_request(request)
+    })
+    .await?;
+    // A hide landed during the normalization: the show is overtaken and stores nothing.
+    if !intent.is_current(&app_handle) {
+        return Ok(());
+    }
+    store_latest_request(
+        &app_handle.state::<Mutex<StackPopupRuntimeState>>(),
+        request.clone(),
+    );
+    crate::lazy_windows::open_for(&app_handle, intent, move |popup| {
+        place_and_show(popup, &request, emit_open_event)
+    })
+    .await
+    .map(|_| ())
+    .map_err(String::from)
+}
 
-    let popup = app_handle
-        .get_webview_window(STACK_POPUP_LABEL)
-        .ok_or_else(|| "Stack popup window is unavailable".to_string())?;
+/// UI thread, on the live window.
+fn place_and_show(
+    popup: &WebviewWindow,
+    request: &ShowStackPopupRequest,
+    emit_open_event: bool,
+) -> Result<(), IpcError> {
+    let app_handle = popup.app_handle();
+    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
     let top = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -113,15 +135,16 @@ fn show_stack_popup_window_inner(
     popup
         .set_focus()
         .map_err(|error| format!("Failed to focus the stack popup: {error}"))?;
-    restore_stack_popup_topmost_if_allowed(&app_handle, &state);
+    restore_stack_popup_topmost_if_allowed(app_handle, &state);
     if emit_open_event {
         crate::ipc::emit::to_label(
-            &popup,
+            popup,
             popup.label(),
             crate::contracts::events::STACK_POPUP_OPEN,
-            request,
+            request.clone(),
         )
         .map_err(|error| format!("Failed to publish stack popup path: {error}"))
+        .map_err(IpcError::from)
     } else {
         Ok(())
     }
@@ -149,15 +172,9 @@ pub(crate) fn hide_stack_popup_window(app_handle: AppHandle) -> Result<(), Strin
         guard.restore_focus_after_hold = false;
     }
 
-    let hidden = app_handle
-        .get_webview_window(STACK_POPUP_LABEL)
-        .ok_or_else(|| "Stack popup window is unavailable".to_string())
-        .and_then(|popup| {
-            popup
-                .hide()
-                .map_err(|error| format!("Failed to hide the stack popup: {error}"))?;
-            Ok(popup)
-        });
+    // A popup that was never created is already hidden; this also cancels an open in flight.
+    let hidden = crate::lazy_windows::hide_window(&app_handle, STACK_POPUP_LABEL)
+        .map_err(|error| format!("Failed to hide the stack popup: {error}"));
     #[cfg(windows)]
     {
         state
@@ -165,13 +182,14 @@ pub(crate) fn hide_stack_popup_window(app_handle: AppHandle) -> Result<(), Strin
             .map_err(|_| "Stack popup state unavailable")?
             .local_drop_hiding = false;
     }
-    let popup = hidden?;
+    hidden?;
     super::folder_watch::retire(&app_handle);
     // Deliver authoritative retirement to the mounted popup even when hide and
-    // reopen happen too quickly for focus/document visibility observation.
+    // reopen happen too quickly for focus/document visibility observation. Absent
+    // popup: harmless no-op, and the top bar below still learns it is closed.
     let popup_closed = crate::ipc::emit::to_label(
-        &popup,
-        popup.label(),
+        &app_handle,
+        STACK_POPUP_LABEL,
         crate::contracts::events::STACK_POPUP_CLOSED,
         (),
     )

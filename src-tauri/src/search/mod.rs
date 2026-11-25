@@ -6,6 +6,9 @@
 
 #![allow(dead_code)]
 
+pub(crate) mod actions;
+#[cfg(test)]
+mod actions_tier3_tests;
 pub(crate) mod contracts;
 pub(crate) mod icons;
 pub(crate) mod matcher;
@@ -17,6 +20,9 @@ pub(crate) mod phase3_harness;
 pub(crate) mod phase4_harness;
 pub(crate) mod providers;
 pub(crate) mod scoring;
+pub(crate) mod usage;
+#[cfg(test)]
+mod usage_tier3_tests;
 
 #[cfg(test)]
 pub(crate) mod test_observer {
@@ -61,13 +67,16 @@ use contracts::{
 use providers::apps::search_apps;
 use providers::bookmarks::{search_known_bookmarks, BookmarkCache};
 use providers::calculator::search_calculator;
+use providers::clipboard::{search_clipboard, ClipboardSearchInput};
 use providers::everything::{search_everything, search_everything_latest_only};
 use providers::local::search_local;
 use providers::open_windows::search_open_windows;
+use providers::plugins::{search_plugins, PluginsSearchInput};
 use providers::quick_commands::search_quick_commands;
 use providers::settings::{search_settings, settings_provider_health};
 use providers::web::{search_web, WEB_SEARCH_ID};
-use scoring::{is_final_only_row, rank_visible_results};
+use providers::window_actions::search_window_actions;
+use scoring::{is_final_only_row, rank_visible_results_with_usage};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
@@ -102,6 +111,15 @@ pub(crate) struct SearchProviderInputs {
     pub(crate) quick_commands: Vec<crate::settings::QuickCommandEntry>,
     /// `None` disables the bookmarks provider.
     pub(crate) bookmarks_local_app_data: Option<std::path::PathBuf>,
+    /// `search.clipboardHistory`: the `clip ` search and the Clipboard scope only work while it is on.
+    pub(crate) clipboard_history_enabled: bool,
+    /// `search.enabledPlugins`: plugins stay silent until their id is listed here.
+    pub(crate) enabled_plugins: Vec<String>,
+    /// Loaded plugin manifests and the saved usage book: refreshed per search, not part of the cache.
+    pub(crate) plugins: Arc<crate::search_plugins::LoadedPlugins>,
+    pub(crate) usage: Arc<usage::UsageBook>,
+    /// A previous foreground window is remembered, so `snap left` has something to arrange.
+    pub(crate) has_previous_window: bool,
 }
 
 #[tauri::command]
@@ -114,10 +132,18 @@ pub(crate) async fn search_engine(
     crate::ipc::policy::authorize(&window, "search_engine")?;
     begin_search_engine_request(&request);
     (tauri::async_runtime::spawn_blocking(move || {
-        let inputs = load_search_provider_inputs(&app_handle);
-        run_search_engine_latest_only(
+        let purge_epoch = crate::clipboard_history::purge_epoch();
+        let inputs = live_search_inputs(&app_handle);
+        let response = run_search_engine_latest_only(
             request,
             |payload| {
+                // Rows are registered before they are shown, so a Ctrl+K action can always resolve them.
+                actions::register_results_since(
+                    purge_epoch,
+                    payload.sequence,
+                    &payload.query,
+                    &payload.results,
+                );
                 crate::observability::record_payload(
                     crate::observability::stats::PayloadKind::SearchProgress,
                     &payload,
@@ -130,11 +156,30 @@ pub(crate) async fn search_engine(
                 );
             },
             &inputs,
-        )
+        );
+        actions::register_results_since(
+            purge_epoch,
+            response.sequence,
+            &response.query,
+            &response.results,
+        );
+        response
     })
     .await
     .map_err(|error| format!("search engine worker failed: {error}")))
     .map_err(IpcError::from)
+}
+
+/// The cached settings-derived inputs plus what changes between keystrokes: the plugin manifests (a
+/// directory stamp check), the saved usage book (a revision check) and the remembered previous window.
+fn live_search_inputs(app_handle: &AppHandle) -> SearchProviderInputs {
+    let mut inputs = (*load_search_provider_inputs(app_handle)).clone();
+    if !inputs.enabled_plugins.is_empty() {
+        inputs.plugins = crate::search_plugins::cached(false);
+    }
+    inputs.usage = usage::current_book(app_handle);
+    inputs.has_previous_window = actions::previous_window_identity().is_some();
+    inputs
 }
 
 /// Runs on the blocking search worker. Unreadable settings never fail a search.
@@ -183,6 +228,16 @@ fn provider_inputs_from(
             .as_ref()
             .map(|settings| settings.quick_commands.entries.clone())
             .unwrap_or_default(),
+        clipboard_history_enabled: loaded
+            .as_ref()
+            .is_ok_and(|settings| settings.search.clipboard_history),
+        enabled_plugins: loaded
+            .as_ref()
+            .map(|settings| settings.search.enabled_plugins.clone())
+            .unwrap_or_default(),
+        plugins: Arc::default(),
+        usage: Arc::default(),
+        has_previous_window: false,
         web_engine: web_engine_after_settings_load(Default::default(), loaded),
         bookmarks_local_app_data: std::env::var_os("LOCALAPPDATA")
             .filter(|root| !root.is_empty())
@@ -328,6 +383,28 @@ fn run_search_engine_core(
     let mut health = Vec::new();
     let search_started = Instant::now();
 
+    let clipboard_run = {
+        let history = crate::clipboard_history::shared();
+        // The raw query: `clip ` with nothing after it still lists the history.
+        search_clipboard(
+            &request.query,
+            limit,
+            &ClipboardSearchInput {
+                enabled: inputs.clipboard_history_enabled,
+                scope_clipboard: request.context.scope
+                    == Some(contracts::SearchScopeHint::Clipboard),
+            },
+            &history,
+        )
+    };
+    if request.context.scope == Some(contracts::SearchScopeHint::Clipboard) {
+        // The Clipboard scope searches the history and nothing else, in the history's own order.
+        return scoped_clipboard_response(&request, query, clipboard_run, &mut on_progress);
+    }
+    provider_timings.push(clipboard_run.timing);
+    health.push(clipboard_run.health);
+    local_rows.extend(clipboard_run.results);
+
     let settings_started_at = iso_now();
     let settings_started = Instant::now();
     let settings_results = search_settings(&query, limit);
@@ -370,6 +447,23 @@ fn run_search_engine_core(
     health.push(quick_commands_run.health);
     local_rows.extend(quick_commands_run.results);
 
+    let window_actions_run = search_window_actions(&query, limit, inputs.has_previous_window);
+    provider_timings.push(window_actions_run.timing);
+    health.push(window_actions_run.health);
+    local_rows.extend(window_actions_run.results);
+
+    let plugins_run = search_plugins(
+        &query,
+        limit,
+        &PluginsSearchInput {
+            plugins: &inputs.plugins.plugins,
+            enabled: &inputs.enabled_plugins,
+        },
+    );
+    provider_timings.push(plugins_run.timing);
+    health.push(plugins_run.health);
+    local_rows.extend(plugins_run.results);
+
     // Only the last completed index here: bookmark disk I/O must never delay the Local payload.
     let bookmark_cache = BOOKMARK_CACHE.get_or_init(|| Arc::new(BookmarkCache::new()));
     if let Some(local_app_data) = inputs.bookmarks_local_app_data.as_deref() {
@@ -396,7 +490,8 @@ fn run_search_engine_core(
         "search phase done"
     );
     let mut merged_rows = merge_result_batches(Vec::new(), local_rows);
-    let local_ranked = rank_interim_results(&query, &merged_rows, limit);
+    let usage = &*inputs.usage;
+    let local_ranked = rank_interim_results(&query, &merged_rows, limit, usage);
     on_progress(progress_payload(
         &request,
         SearchProgressPhase::Local,
@@ -430,7 +525,7 @@ fn run_search_engine_core(
 
     if !everything_results.is_empty() {
         merged_rows = merge_result_batches(merged_rows, everything_results);
-        let provider_ranked = rank_interim_results(&query, &merged_rows, limit);
+        let provider_ranked = rank_interim_results(&query, &merged_rows, limit, usage);
         on_progress(progress_payload(
             &request,
             SearchProgressPhase::Provider,
@@ -473,7 +568,7 @@ fn run_search_engine_core(
         merged_rows.retain(|row| row.provider_id != SearchProviderId::Bookmarks);
         merged_rows = merge_result_batches(merged_rows, bookmarks_run.results);
     }
-    let results = rank_visible_results(&query, merged_rows, limit);
+    let results = rank_visible_results_with_usage(&query, merged_rows, limit, usage);
     tracing::debug!(
         phase = "final_rank",
         elapsed_us = search_started.elapsed().as_micros() as u64,
@@ -536,13 +631,60 @@ fn progress_payload(
 }
 
 /// Ranking for every payload before the final one.
-fn rank_interim_results(query: &str, rows: &[SearchResult], limit: usize) -> Vec<SearchResult> {
+fn rank_interim_results(
+    query: &str,
+    rows: &[SearchResult],
+    limit: usize,
+    usage: &usage::UsageBook,
+) -> Vec<SearchResult> {
     let rows = rows
         .iter()
         .filter(|row| !is_final_only_row(row))
         .cloned()
         .collect();
-    rank_visible_results(query, rows, limit)
+    rank_visible_results_with_usage(query, rows, limit, usage)
+}
+
+/// The whole answer for a query run in the Clipboard scope: history rows only, newest first.
+fn scoped_clipboard_response(
+    request: &SearchQueryRequest,
+    query: String,
+    run: providers::clipboard::ClipboardSearchRun,
+    on_progress: &mut impl FnMut(SearchProgressPayload),
+) -> SearchEngineResponse {
+    let results: Vec<SearchResult> = run
+        .results
+        .into_iter()
+        .map(|mut row| {
+            row.score = 12_000 + row.provider_signal;
+            row
+        })
+        .collect();
+    on_progress(progress_payload(
+        request,
+        SearchProgressPhase::Complete,
+        results.clone(),
+        vec![run.timing.clone()],
+        if results.is_empty() {
+            "No clipboard entries matched".to_string()
+        } else {
+            "Showing clipboard history".to_string()
+        },
+        false,
+    ));
+    SearchEngineResponse {
+        query,
+        sequence: request.sequence,
+        results,
+        provider_timings: vec![run.timing],
+        health: vec![run.health],
+        generated_at: iso_now(),
+        diagnostics: Some(SearchDiagnostics {
+            coordinator: "search_engine.phase5.rust_ranked".to_string(),
+            legacy_hot_path_used: false,
+            notes: vec!["the Clipboard scope searches the in-memory history only".to_string()],
+        }),
+    }
 }
 
 fn local_status_message(results: &[SearchResult]) -> String {

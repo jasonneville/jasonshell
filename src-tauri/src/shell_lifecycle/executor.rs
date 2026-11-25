@@ -11,6 +11,7 @@ use crate::shell_windows::{
     AUDIO_PANEL_LABEL, CALENDAR_PANEL_LABEL, SEARCH_PANEL_LABEL, SPEECH_HISTORY_PANEL_LABEL,
     STACK_POPUP_LABEL, TRAY_PANEL_LABEL,
 };
+use crate::surface_hide::Reason;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -44,6 +45,10 @@ impl Executor for AppExecutor {
         match action {
             Action::PausePollers => {
                 super::pollers::set_paused(true);
+                // Lock, disconnect and suspend: clipboard history data goes, its setting stays.
+                crate::clipboard_history::clear_on_pause(&self.app);
+                // A listening or processing voice command session is discarded too.
+                crate::speech_runtime::cancel_voice_command(&self.app);
                 ActionResult::Done
             }
             Action::ResumePollers => {
@@ -149,12 +154,13 @@ fn restore_for_end_session(app: &AppHandle) {
     }
 }
 
-/// Explorer's tray toolbars are rediscovered on every `list_system_tray_icons`
-/// call, but an open tray panel still carries ids from the old Explorer. Close
+/// Explorer's tray toolbars are rediscovered on every enumeration (the `tray-icons` feed source and
+/// this probe), but an open tray panel still carries ids from the old Explorer. Close
 /// it, then probe that the new tray is reachable (retry while it is not).
 fn rediscover_tray(app: &AppHandle) -> ActionResult {
     hide_if_visible(app, TRAY_PANEL_LABEL, |app| {
-        let _ = crate::tray_panel::hide_tray_panel(app.clone());
+        // The tray panel is stale, not dismissed: no exit motion.
+        let _ = crate::tray_panel::hide_tray_panel_for(app, Reason::Relayout);
     });
     match crate::system_tray::list_system_tray_icons_blocking() {
         Ok(_) => ActionResult::Done,
@@ -177,7 +183,9 @@ fn hide_if_visible(app: &AppHandle, label: &str, hide: impl FnOnce(&AppHandle)) 
         .get_webview_window(label)
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
-    if visible {
+    // A lazy panel whose open is still pending (created or being created, not shown yet) has no
+    // visible window but must be closed too, or it would appear at its stale anchor afterwards.
+    if visible || crate::lazy_windows::is_opening(app, label) {
         hide(app);
     }
 }
@@ -186,20 +194,21 @@ fn hide_if_visible(app: &AppHandle, label: &str, hide: impl FnOnce(&AppHandle)) 
 /// wrong place, so close them through their normal paths (which also tell the
 /// top bar). The Stack Browser goes through its dirty-editor guard.
 fn hide_open_panels(app: &AppHandle) {
+    // The bars moved: these popups are stale at once, so none of them plays an exit motion.
     hide_if_visible(app, SEARCH_PANEL_LABEL, |app| {
-        let _ = crate::search_panel::hide_search_panel(app.clone());
+        let _ = crate::search_panel::hide_search_panel_for(app, Reason::Relayout);
     });
     hide_if_visible(app, AUDIO_PANEL_LABEL, |app| {
-        let _ = crate::audio_panel::hide_audio_panel(app.clone());
+        let _ = crate::audio_panel::hide_audio_panel_for(app, Reason::Relayout);
     });
     hide_if_visible(app, CALENDAR_PANEL_LABEL, |app| {
-        let _ = crate::calendar_panel::hide_calendar_panel(app.clone());
+        let _ = crate::calendar_panel::hide_calendar_panel_for(app, Reason::Relayout);
     });
     hide_if_visible(app, SPEECH_HISTORY_PANEL_LABEL, |app| {
-        let _ = crate::speech_history_panel::hide_speech_history_panel(app.clone());
+        let _ = crate::speech_history_panel::hide_speech_history_panel_for(app, Reason::Relayout);
     });
     hide_if_visible(app, TRAY_PANEL_LABEL, |app| {
-        let _ = crate::tray_panel::hide_tray_panel(app.clone());
+        let _ = crate::tray_panel::hide_tray_panel_for(app, Reason::Relayout);
     });
     if let Some(stack) = app.get_webview_window(STACK_POPUP_LABEL) {
         if stack.is_visible().unwrap_or(false) {
@@ -209,7 +218,12 @@ fn hide_open_panels(app: &AppHandle) {
                 crate::contracts::events::STACK_POPUP_CLOSE_REQUESTED,
                 (),
             );
+            return;
         }
+    }
+    // Pending, unshown open: nothing to guard (no editor exists yet), so cancel it outright.
+    if crate::lazy_windows::is_opening(app, STACK_POPUP_LABEL) {
+        let _ = crate::stack_popup::hide_stack_popup(app.clone());
     }
 }
 
