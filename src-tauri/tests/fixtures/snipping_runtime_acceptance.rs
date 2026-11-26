@@ -582,4 +582,102 @@ pub(crate) mod runtime_acceptance {
         assert!(weak.upgrade().is_none());assert!(windows.live.lock().unwrap().is_empty());
         assert_eq!(windows.trace.lock().unwrap().iter().filter(|s|*s=="close").count(),1);
     }
+    // WIN-24: a snip window's web view process failed. The native-only observation cancels exactly like the
+    // renderer's own cancel (same rollback and disposal), only for the generation that failed.
+    #[test]
+    fn snip_runtime_failed_window_cancels_only_its_generation_once_then_next_snip_starts() {
+        let f=Fixture::new();let t=f.accepted();escape_overlay(&f,&t);
+        let other=(t.generation.parse::<u64>().unwrap()+1000).to_string();
+        let longer=format!("{}0",t.generation);
+        for noise in [other.as_str(),"","abc","-1","1x",longer.as_str()] {
+            assert!(!f.runtime.cancel_for_failed_window(noise),"{noise:?} must not cancel");
+        }
+        assert_eq!(f.runtime.coordinator.inspect().phase,Some(Phase::Selecting));assert_eq!(f.count("close"),0);
+        assert!(f.runtime.cancel_for_failed_window(&t.generation));
+        f.clean();assert_eq!(f.count("close"),1);
+        assert_eq!(f.count(&format!("retire:{}:{}",t.generation,t.capture_id)),1,"same disposal as a normal cancel");
+        assert!(!f.runtime.cancel_for_failed_window(&t.generation),"repeat is a no-op");
+        assert_eq!(f.count("close"),1);
+        let next=f.accepted();assert_ne!(next,t);let overlay=escape_overlay(&f,&next);
+        assert_eq!(f.runtime.coordinator.inspect().token,Some(next.clone()));
+        f.runtime.coordinator.cancel(overlay,next).unwrap();f.clean();
+    }
+    #[test]
+    fn snip_runtime_failed_window_idle_is_a_no_op() {
+        let f=Fixture::new();
+        assert!(!f.runtime.cancel_for_failed_window("1"));
+        assert!(!f.runtime.cancel_for_failed_window("0"));
+        assert_eq!(f.count("close"),0);f.clean();
+    }
+    #[test]
+    fn snip_runtime_failed_preview_disposes_and_failed_replacement_restores_the_original_preview() {
+        let f=Fixture::with_clipboard(Arc::new(EscapeClipboard(Arc::new(Mutex::new(Vec::new())))));
+        let t=f.accepted();let overlay=escape_overlay(&f,&t);
+        f.runtime.coordinator.begin_selection(overlay.clone(),t.clone(),"m0".into()).unwrap();
+        f.runtime.coordinator.complete(overlay,t.clone(),"m0".into(),crate::snipping::geometry::LogicalRect {x:0.0,y:0.0,width:2.0,height:2.0}).unwrap();
+        let before=f.runtime.coordinator.inspect();assert_eq!(before.phase,Some(Phase::Preview));
+        // The replacement's overlay dies: the retained original preview comes back, as with Escape.
+        let replacement=f.accepted();escape_overlay(&f,&replacement);
+        assert!(f.runtime.cancel_for_failed_window(&replacement.generation));
+        let restored=f.runtime.coordinator.inspect();
+        assert_eq!(restored.phase,Some(Phase::Preview));assert_eq!(restored.token,Some(t.clone()));
+        assert_eq!(restored.window_ids,before.window_ids);assert_eq!(restored.image_bytes,before.image_bytes);
+        assert!(!f.runtime.cancel_for_failed_window(&replacement.generation));
+        // The preview's own renderer dies: that session is disposed.
+        assert!(f.runtime.cancel_for_failed_window(&t.generation));
+        f.clean();assert!(!f.runtime.cancel_for_failed_window(&t.generation));
+    }
+    #[test]
+    fn snip_runtime_failed_window_while_completion_is_in_flight_does_not_cancel() {
+        let f=Fixture::with_clipboard(Arc::new(EscapeClipboard(Arc::new(Mutex::new(Vec::new())))));
+        let t=f.accepted();let overlay=escape_overlay(&f,&t);
+        f.runtime.coordinator.begin_selection(overlay.clone(),t.clone(),"m0".into()).unwrap();
+        let (entered_tx,entered)=mpsc::channel();let (release,release_rx)=mpsc::channel();
+        *f.windows.create_gate.lock().unwrap()=Some((entered_tx,release_rx));
+        let runtime=f.runtime.clone();let completing=t.clone();
+        let worker=thread::spawn(move||runtime.coordinator.complete(overlay,completing,"m0".into(),
+            crate::snipping::geometry::LogicalRect {x:0.0,y:0.0,width:2.0,height:2.0}));
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        let cancelled=f.runtime.cancel_for_failed_window(&t.generation);
+        release.send(()).unwrap();let result=worker.join().unwrap();
+        assert!(!cancelled,"a completion in flight wins");assert_eq!(result,Ok(true));
+        assert_eq!(f.runtime.coordinator.inspect().phase,Some(Phase::Preview));
+        let preview=f.windows.live.lock().unwrap().values().next().unwrap().caller.clone();
+        f.runtime.coordinator.dismiss(preview,t).unwrap();f.clean();
+    }
+    // The overlay dies while arming (Selecting, busy, not yet armed): the cancel is deferred like Escape, then the
+    // arming finalization cancels. Nothing is lost and nothing is cancelled twice.
+    #[test]
+    fn snip_runtime_failed_window_while_arming_defers_then_cancels_once() {
+        let f=Fixture::new();let t=f.accepted();
+        let overlay=f.windows.live.lock().unwrap().values().next().unwrap().caller.clone();
+        let (entered_tx,entered)=mpsc::channel();let (release,release_rx)=mpsc::channel();
+        *f.windows.armed_gate.lock().unwrap()=Some((entered_tx,release_rx));
+        let runtime=f.runtime.clone();let arming=t.clone();
+        let ready=thread::spawn(move||runtime.coordinator.ready(overlay,arming,"m0".into()));
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(f.runtime.coordinator.inspect().phase,Some(Phase::Selecting));
+        let deferred=f.runtime.cancel_for_failed_window(&t.generation);
+        let again=f.runtime.cancel_for_failed_window(&t.generation);
+        // Always release and join before asserting.
+        release.send(()).unwrap();let ready_result=ready.join().unwrap();
+        assert!(deferred,"a failure during arming is accepted (deferred)");
+        assert!(!again,"the second report while already deferred changes nothing");
+        assert!(matches!(ready_result,Ok(true)|Err(SnipError::Stale)),"{ready_result:?}");
+        assert!(f.runtime.coordinator.inspect().phase.is_none(),"arming finalization honours the deferred cancel");
+        f.clean();assert_eq!(f.count("close"),1);
+        assert_eq!(f.count(&format!("retire:{}:{}",t.generation,t.capture_id)),1);
+        assert_eq!(f.count("restore"),0);
+        assert!(!f.runtime.cancel_for_failed_window(&t.generation));
+        let next=f.accepted();assert_ne!(next,t);
+        let overlay=escape_overlay(&f,&next);f.runtime.coordinator.cancel(overlay,next).unwrap();f.clean();
+    }
+    #[test]
+    fn snip_runtime_failed_window_after_shutdown_is_inert() {
+        let f=Fixture::new();let t=f.accepted();let overlay=escape_overlay(&f,&t);
+        f.runtime.shutdown();
+        assert!(!f.runtime.cancel_for_failed_window(&t.generation));
+        assert_eq!(f.runtime.coordinator.inspect().phase,Some(Phase::Selecting));assert_eq!(f.count("close"),0);
+        f.runtime.coordinator.cancel(overlay,t).unwrap();f.clean();
+    }
 }

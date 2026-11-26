@@ -39,9 +39,13 @@ fn stack_item_from_link_metadata(
     link_metadata: &fs::Metadata,
     include_icon_data: bool,
 ) -> StackItem {
+    // Only NAME SURROGATE reparse points (junctions, symlinks) are links. std derives
+    // `FileType::is_symlink` from the tag's name-surrogate bit (directory enumeration and
+    // `symlink_metadata` both carry the tag), so no extra handle is opened and nothing hydrates.
+    // Cloud placeholders and other data reparse points stay ordinary rows.
     let is_symlink = link_metadata.file_type().is_symlink();
-    let is_reparse_point = metadata_is_reparse_point(&link_metadata);
-    let target_metadata = if is_symlink || is_reparse_point {
+    let is_reparse_point = is_symlink;
+    let target_metadata = if is_symlink || metadata_is_reparse_point(link_metadata) {
         fs::metadata(&path).ok()
     } else {
         None
@@ -57,7 +61,7 @@ fn stack_item_from_link_metadata(
 
     StackItem {
         path: path.to_string_lossy().into_owned(),
-        type_label: type_label(&path, is_dir, is_symlink, is_reparse_point),
+        type_label: type_label(&path, is_dir, is_symlink),
         icon_url: include_icon_data
             .then(|| super::icons::stack_icon_url_for_path(&path))
             .flatten(),
@@ -73,19 +77,12 @@ fn stack_item_from_link_metadata(
     }
 }
 
-fn type_label(path: &Path, is_dir: bool, is_symlink: bool, is_reparse_point: bool) -> String {
+fn type_label(path: &Path, is_dir: bool, is_symlink: bool) -> String {
     if is_symlink {
         return if is_dir {
             "Folder Symlink".to_string()
         } else {
             "File Symlink".to_string()
-        };
-    }
-    if is_reparse_point {
-        return if is_dir {
-            "Reparse Folder".to_string()
-        } else {
-            "Reparse File".to_string()
         };
     }
     if is_dir {

@@ -42,8 +42,20 @@ const CASES: &[&str] = &[
     "snip_runtime_unregistered_source_never_holds_focus_loss",
     "snip_runtime_expiry_during_create_closes_late_result_without_context_or_arming_then_retries",
     "snip_runtime_native_prepare_topbar_switch_revokes_external_capture_and_restore",
+    "snip_runtime_failed_window_cancels_only_its_generation_once_then_next_snip_starts",
+    "snip_runtime_failed_window_idle_is_a_no_op",
+    "snip_runtime_failed_preview_disposes_and_failed_replacement_restores_the_original_preview",
+    "snip_runtime_failed_window_while_completion_is_in_flight_does_not_cancel",
+    "snip_runtime_failed_window_while_arming_defers_then_cancels_once",
+    "snip_runtime_failed_window_after_shutdown_is_inert",
     "snip_runtime_renderer_topbar_admission_preserves_preclick_external_origin",
     "snip_runtime_registered_panel_hold_tracks_helper_generation_phase_and_user_switch",
+    "snip_runtime_escape_hotkey_without_selection_generation_routes_nothing",
+    "snip_runtime_escape_hotkey_cancels_the_live_selection_through_the_normal_mailbox",
+    "snip_runtime_escape_delivered_by_hook_and_hotkey_for_one_generation_cancels_once",
+    "snip_runtime_escape_two_deliveries_for_one_generation_cancel_once_even_without_the_mailbox",
+    "snip_runtime_escape_hotkey_for_an_old_generation_cannot_cancel_a_replacement",
+    "snip_runtime_escape_hotkey_after_shutdown_routes_and_delivers_nothing",
 ];
 fn cargo(args: &[&str]) -> std::process::Output {
     let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())

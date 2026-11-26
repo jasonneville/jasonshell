@@ -311,3 +311,82 @@ fn snip_runtime_escape_events_shutdown_drop_and_runtime_retirement_release_liste
     assert_eq!(cleaned.load(EscapeOrdering::SeqCst),1);assert!(!pending.deliver());
     f.runtime.coordinator.cancel(overlay,t).unwrap();f.clean();
 }
+
+// WIN-12 RED contract. Required seam (escape.rs): `EventRouter::route_hotkey(self: &Arc<Self>) -> Option<PendingEscape>`.
+// It is the WM_HOTKEY(VK_ESCAPE) counterpart of route(WM_KEYDOWN, 0x1b): same generation capture
+// (observed_selection_generation, 0 => None), same enqueue/drain/deliver path, no authority from the caller,
+// None after shutdown. A WM_HOTKEY is one press (MOD_NOREPEAT) so it has no key-up and no `pressed` latch.
+#[test]
+fn snip_runtime_escape_hotkey_without_selection_generation_routes_nothing() {
+    let f=Fixture::new();
+    let (router,_)=escape_event_router(&f);
+    assert!(router.route_hotkey().is_none(),"no live selection => no Escape work");
+}
+
+#[test]
+fn snip_runtime_escape_hotkey_cancels_the_live_selection_through_the_normal_mailbox() {
+    let f=Fixture::new();let t=f.accepted();escape_overlay(&f,&t);
+    let (router,_)=escape_event_router(&f);let (wake,receive)=mpsc::sync_channel::<()>(1);
+    let pending=router.route_hotkey().expect("selection generation is live");
+    router.enqueue(pending,&wake);receive.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(router.drain_pending());
+    f.clean();assert_eq!(f.count("close"),1);
+    assert_eq!(f.runtime.coordinator.observed_selection_generation(),0);
+    assert!(!router.drain_pending());
+}
+
+#[test]
+fn snip_runtime_escape_delivered_by_hook_and_hotkey_for_one_generation_cancels_once() {
+    let f=Fixture::new();let t=f.accepted();escape_overlay(&f,&t);
+    let (router,_)=escape_event_router(&f);let (wake,receive)=mpsc::sync_channel::<()>(1);
+    // Both observers route the same physical press before either delivery runs.
+    let from_hook=router.route(WM_KEYDOWN,ESCAPE_KEY).unwrap();
+    assert!(router.route(WM_KEYUP,ESCAPE_KEY).is_none());
+    let from_hotkey=router.route_hotkey().unwrap();
+    router.enqueue(from_hook,&wake);router.enqueue(from_hotkey,&wake);
+    receive.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(router.drain_pending(),"first delivery cancels");
+    assert!(!router.drain_pending(),"mailbox coalesces the duplicate");
+    f.clean();assert_eq!(f.count("close"),1,"exactly one overlay close for one generation");
+    assert_eq!(f.count(&format!("retire:{}:{}",t.generation,t.capture_id)),1);
+    assert_eq!(f.count("restore"),0);
+}
+
+#[test]
+fn snip_runtime_escape_two_deliveries_for_one_generation_cancel_once_even_without_the_mailbox() {
+    let f=Fixture::new();let t=f.accepted();escape_overlay(&f,&t);
+    let (router,_)=escape_event_router(&f);
+    let from_hook=router.route(WM_KEYDOWN,ESCAPE_KEY).unwrap();
+    assert!(router.route(WM_KEYUP,ESCAPE_KEY).is_none());
+    let from_hotkey=router.route_hotkey().unwrap();
+    assert!(from_hook.deliver());
+    assert!(!from_hotkey.deliver(),"generation already cancelled: no second cancel");
+    f.clean();assert_eq!(f.count("close"),1);
+    assert_eq!(f.count(&format!("retire:{}:{}",t.generation,t.capture_id)),1);
+}
+
+#[test]
+fn snip_runtime_escape_hotkey_for_an_old_generation_cannot_cancel_a_replacement() {
+    let f=Fixture::new();let old=f.accepted();let overlay=escape_overlay(&f,&old);
+    let (router,_)=escape_event_router(&f);let (wake,receive)=mpsc::sync_channel::<()>(1);
+    let stale=router.route_hotkey().unwrap();
+    f.runtime.coordinator.cancel(overlay,old).unwrap();f.clean();
+    let current=f.accepted();let overlay=escape_overlay(&f,&current);
+    router.enqueue(stale,&wake);receive.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(!router.drain_pending(),"delayed hotkey Escape is generation-validated");
+    assert_eq!(f.runtime.coordinator.inspect().phase,Some(Phase::Selecting));
+    f.runtime.coordinator.cancel(overlay,current).unwrap();f.clean();
+}
+
+#[test]
+fn snip_runtime_escape_hotkey_after_shutdown_routes_and_delivers_nothing() {
+    let f=Fixture::new();let t=f.accepted();let overlay=escape_overlay(&f,&t);
+    let (router,_)=escape_event_router(&f);let (wake,receive)=mpsc::sync_channel::<()>(1);
+    let before=router.route_hotkey().unwrap();
+    router.enqueue(before,&wake);receive.recv_timeout(Duration::from_secs(1)).unwrap();
+    router.shutdown();
+    assert!(!router.drain_pending(),"shutdown invalidates mailboxed hotkey Escape");
+    assert!(router.route_hotkey().is_none(),"stopped router accepts no new hotkey Escape");
+    assert_eq!(f.runtime.coordinator.inspect().phase,Some(Phase::Selecting));
+    f.runtime.coordinator.cancel(overlay,t).unwrap();f.clean();
+}

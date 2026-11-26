@@ -66,9 +66,9 @@ test('paste reports planning, copy/move, refresh and completion or failure witho
   assert.match(ui, /(?:completedFiles|completed_files|totalFiles|total_files)/);
 });
 
-test('legacy terminal delete keeps Recycle Bin semantics while batch delete stages recoverable items', () => {
+test('batch delete stages recoverable items; the permanent-delete test helper is the only delete_path and no Recycle Bin shell delete remains (WIN-35)', () => {
   assert.match(fileOps, /delete_path\s*\(/);
-  assert.match(fileOps, /FOF_ALLOWUNDO|FOFX_RECYCLEONDELETE|RecycleBin|recycle/i);
+  assert.doesNotMatch(fileOps, /SHFileOperationW|FOF_ALLOWUNDO|FOF_NOCONFIRMATION|FOFX_RECYCLEONDELETE|fn recycle_path/);
   assert.match(handler('delete_stack_items'), /stage_deleted_items/);
   assert.doesNotMatch(handler('delete_stack_items'), /delete_stack_item_path_async|delete_path\(/);
   assert.match(ui, /deleteConfirmation/);

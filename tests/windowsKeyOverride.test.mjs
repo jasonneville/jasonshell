@@ -10,7 +10,10 @@ test('callback source forwards negative and injected input before borrowing owne
   assert.ok(callback.indexOf('if code < 0') < callback.indexOf('lparam.0 as *const KBDLLHOOKSTRUCT'),
     'negative hook code must not dereference callback data');
   assert.match(callback, /event\.flags\.contains\(LLKHF_INJECTED\)[\s\S]*?return CallNextHookEx/);
-  assert.ok(callback.indexOf('LLKHF_INJECTED') < callback.indexOf('SEARCH_HOOK.with('));
+  // WIN-11: injected input may be recorded as an observation but is still forwarded before ownership handling
+  // (freshness and injected cases are behaviour-tested in search_hook_callback_tests.rs).
+  assert.ok(callback.indexOf('LLKHF_INJECTED') < callback.indexOf('handle_event('),
+    'injected input is forwarded before ownership handling');
   assert.match(callback, /if consumed\s*\{\s*LRESULT\(1\)\s*\}\s*else\s*\{\s*CallNextHookEx/);
   assert.doesNotMatch(callback, /emit_to|GetAsyncKeyState|eprintln!|println!|format!|Mutex|\.lock\(|tracing::|(?:trace|debug|info|warn|error)!\(|observability/,
     'callback stays free of IPC, input logging (including tracing), async-state queries, allocation formatting, and mutex waits');
@@ -36,29 +39,35 @@ test('message-thread source refreshes ownership from verified registrations even
   assert.doesNotMatch(request.slice(result, verified), /result\.(?:is_ok|is_err)\(|if let Ok/,
     'failed rollback may leave Search vacant and must still refresh');
   assert.match(rustFunction(rust, 'refresh_search_state'), /refresh_search_binding\(state\.current\[0\]\)/);
-  const unhook = run.indexOf('UnhookWindowsHookEx(hook)');
-  const clear = run.indexOf('SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None)', unhook);
-  const join = run.indexOf('dispatch_worker.join()', unhook);
-  assert.ok(unhook >= 0 && unhook < clear && clear < join,
-    'remove native callback before clearing its state; finish old dispatcher before reaping thread');
+  // WIN-11: the LL hook lives on its own thread; the hotkey thread only retires, drains owned keys, then stops/joins it.
+  const retire = run.indexOf('dispatch.retire()');
+  const drain = run.indexOf('wait_owned_drained(', retire);
+  const stopHook = run.indexOf('.stop()', drain);
+  const joinHook = run.indexOf('.join()', stopHook);
+  const joinDispatch = run.indexOf('dispatch_worker.join()', joinHook);
+  assert.ok(retire >= 0 && retire < drain && drain < stopHook && stopHook < joinHook && joinHook < joinDispatch,
+    'stop order: retire dispatch, bounded owned-key drain, stop hook thread, join it, then finish the dispatcher');
+  assert.match(run, /EXIT_DRAIN_FAILED\.store\(true/, 'a panicked worker/hook join still marks the exit drain failed');
 });
 
 test('capture and fence source pause Search admission while preserving owned trigger state', () => {
   const rust = readSource('../src-tauri/src/windows_key_hook.rs');
   const pause = rustFunction(rust, 'pause_search_dispatch');
-  assert.match(pause, /emission_gate\.fetch_or\(4,/);
-  assert.match(pause, /pending\.store\(false,/);
+  // WIN-11 review: the atomics moved into SearchDispatch::fence (shared by hook and hotkey producers); gate, epoch,
+  // pending and queue-recheck ordering is behaviour-tested in search_hook_callback_tests.rs.
+  assert.match(pause, /dispatch\.fence\(\)/);
   assert.doesNotMatch(pause, /ownership\s*=|owned\.(?:fill|clear)|owned\s*=/);
   const refresh = rustFunction(rust, 'refresh_search_state');
   assert.match(refresh, /if state\.capture\.is_some\(\)\s*\{\s*pause_search_dispatch\(\);\s*refresh_search_binding\(None\)/);
   assert.match(refresh, /refresh_search_binding\(state\.current\[0\]\)[\s\S]*emission_gate\.fetch_and\(!4,/);
-  assert.match(rustFunction(rust, 'fence'), /pause_search_dispatch\(\)/);
+  assert.match(rustFunction(rust, 'fence', 1), /pause_search_dispatch\(\)/, 'NativeState::fence pauses Search');
 });
 
 test('startup source installs callback before reconciling authoritative physical key snapshot', () => {
   const rust = readSource('../src-tauri/src/windows_key_hook.rs');
-  const run = rustFunction(rust, 'run_hotkey_thread');
-  const install = run.indexOf('SetWindowsHookExW(');
+  // WIN-11: install + reconcile now happen on the dedicated hook thread, before it reports ready to its spawner.
+  const run = rustFunction(rust, 'run_search_hook_thread');
+  const install = run.indexOf('.install()');
   const snapshot = run.indexOf('GetAsyncKeyState(');
   assert.ok(install >= 0 && snapshot > install,
     'pre-install snapshot can miss Ctrl release and steal later bare Space; sample only after hook install');

@@ -33,8 +33,23 @@ pub mod worker;
 mod executor;
 pub(crate) mod win;
 
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use tauri::{AppHandle, WebviewWindow};
+
+static SESSION_ENDING: AtomicBool = AtomicBool::new(false);
+
+/// The Windows session is ending (logoff or shutdown): set on `WM_QUERYENDSESSION` and `WM_ENDSESSION(TRUE)`,
+/// cleared on `WM_ENDSESSION(FALSE)` (another app vetoed). Observation only; no lifecycle behaviour depends on it.
+pub(crate) fn session_ending() -> bool {
+    SESSION_ENDING.load(Ordering::Acquire)
+}
+
+pub(crate) fn set_session_ending(ending: bool) {
+    SESSION_ENDING.store(ending, Ordering::Release);
+}
 
 struct Runtime {
     window: Option<window::LifecycleWindow>,

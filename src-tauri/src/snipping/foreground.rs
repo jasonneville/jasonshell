@@ -1,5 +1,8 @@
 //! Dedicated out-of-context WinEvent observer; no renderer supplies HWND authority.
 use super::coordinator::SnipError;
+use super::native_release::{
+    attempt_from_bool, pause_between_attempts, release_bounded, ReleaseOutcome,
+};
 use std::{
     cell::RefCell,
     sync::{
@@ -380,8 +383,25 @@ impl ForegroundObserver {
                     observed.candidate = None;
                 }
                 for hook in [foreground, lifecycle] {
-                    while !unsafe { UnhookWinEvent(hook) }.as_bool() {
-                        std::thread::sleep(Duration::from_millis(25));
+                    // Bounded: a hook that cannot be released is logged once and abandoned so this
+                    // worker always returns and its owner's drain completes.
+                    let outcome = release_bounded(
+                        || {
+                            attempt_from_bool(|| {
+                                // SAFETY: `hook` was returned by SetWinEventHook on this thread.
+                                unsafe { UnhookWinEvent(hook) }.as_bool()
+                            })
+                        },
+                        pause_between_attempts,
+                    );
+                    if let ReleaseOutcome::GaveUp {
+                        attempts,
+                        last_error,
+                    } = outcome
+                    {
+                        tracing::warn!(
+                            "WinEvent hook release gave up after {attempts} attempts (error {last_error})"
+                        );
                     }
                 }
                 OBSERVER.with(|slot| *slot.borrow_mut() = None);

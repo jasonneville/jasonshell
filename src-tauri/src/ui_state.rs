@@ -200,6 +200,9 @@ struct Inner {
 pub struct UiStateStore {
     path: PathBuf,
     inner: Mutex<Inner>,
+    /// Last committed (or loaded) snapshot, behind its own short lock so `cached_snapshot` never waits
+    /// for a flush that holds `inner`. Replaced only while `inner` is held, after the write succeeded.
+    cache: Mutex<Option<UiStateSnapshot>>,
 }
 
 impl UiStateStore {
@@ -211,6 +214,14 @@ impl UiStateStore {
                 document: Document::default(),
                 read_only: None,
             }),
+            cache: Mutex::new(None),
+        }
+    }
+
+    fn publish_cache(&self, inner: &Inner) {
+        let snapshot = snapshot_of(inner);
+        if let Ok(mut cache) = self.cache.lock() {
+            *cache = Some(snapshot);
         }
     }
 
@@ -224,6 +235,7 @@ impl UiStateStore {
             inner.document = document;
             inner.read_only = read_only;
             inner.loaded = true;
+            self.publish_cache(&inner);
         }
         Ok(inner)
     }
@@ -245,8 +257,7 @@ impl UiStateStore {
     /// The snapshot only if the file was already loaded (by any earlier load or save): never reads
     /// the disk, so it is safe on the UI thread.
     pub fn cached_snapshot(&self) -> Option<UiStateSnapshot> {
-        let inner = self.inner.lock().ok()?;
-        inner.loaded.then(|| snapshot_of(&inner))
+        self.cache.lock().ok()?.clone()
     }
 
     /// Compare-and-swap one section. A stale `expected_revision` changes nothing.
@@ -325,9 +336,10 @@ impl UiStateStore {
                 IpcError::io(format!("failed to create UI state directory: {error}"))
             })?;
         }
-        write_file_atomic(&self.path, &bytes)
+        crate::atomic_file::write_atomic(&self.path, &bytes)
             .map_err(|error| IpcError::io(format!("failed to write UI state: {error}")))?;
         inner.document = next;
+        self.publish_cache(inner);
         Ok(())
     }
 }
@@ -619,12 +631,6 @@ fn backup_corrupt(path: &Path) -> io::Result<PathBuf> {
     let backup = path.with_extension(format!("corrupt-{secs}.bak"));
     fs::rename(path, &backup)?;
     Ok(backup)
-}
-
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    fs::write(&temp_path, bytes)?;
-    fs::rename(&temp_path, path)
 }
 
 /// The process-wide store for the app's local data directory.
@@ -1154,3 +1160,7 @@ mod tests {
 #[cfg(test)]
 #[path = "ui_state_search_tier3_tests.rs"]
 mod search_tier3_tests;
+
+#[cfg(test)]
+#[path = "ui_state_atomic_tests.rs"]
+mod atomic_tests;

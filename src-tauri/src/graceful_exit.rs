@@ -269,6 +269,40 @@ pub(crate) fn request_exit_for_update(
     })
 }
 
+/// The embedded browser's process died, which the shell cannot repair in place.
+/// The process still leaves through the full graceful exit. With `relaunch`, the FINAL lane starts one fresh copy of
+/// this program (no arguments, no environment changes, no inherited stdio, no console window) just before it ends the
+/// process; a spawn failure is ignored and the exit proceeds. The new copy waits for the single-instance mutex the old
+/// one releases when it dies.
+#[cfg(windows)]
+pub(crate) fn request_exit_for_webview_failure(
+    app: &AppHandle,
+    relaunch: bool,
+) -> Result<ExitRequest, String> {
+    begin_graceful_exit(
+        app,
+        || Ok(()),
+        move || {
+            if relaunch {
+                use crate::process_flags::CREATE_NO_WINDOW;
+                use std::{os::windows::process::CommandExt, process::Stdio};
+                // CREATE_NO_WINDOW is ignored together with DETACHED_PROCESS; both are kept so that neither a console
+                // window nor an inherited console can appear.
+                const DETACHED_PROCESS: u32 = 0x0000_0008;
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe)
+                        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                }
+            }
+            terminate_current_process();
+        },
+    )
+}
+
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn request_shell_exit(

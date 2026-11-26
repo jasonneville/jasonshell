@@ -1,4 +1,4 @@
-use crate::stack_popup::items::{metadata_is_reparse_point, stack_item_from_path};
+use crate::stack_popup::items::stack_item_from_path;
 use crate::stack_popup::models::StackItem;
 use crate::stack_popup::paths::{
     normalize_existing_dir, normalize_existing_path, validate_child_name,
@@ -8,6 +8,7 @@ use crate::stack_popup::recovery_journal::{
     RecoveryJournalEntry, RecoveryJournalManifest, RecoveryJournalOperationKind,
     RecoveryJournalState,
 };
+use crate::stack_popup::reparse::reparse_kind_of_path;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
@@ -380,9 +381,60 @@ pub(crate) fn move_path_with_fallback_journal(
     )
 }
 
-pub(super) enum MoveMethod {
-    Rename,
-    CopyDelete,
+// The move routing policy (`plan_move_method`, `MoveMethod`) lives with the reparse
+// classification it is built on, so the local-drop module can reuse it standalone.
+pub(super) use crate::stack_popup::reparse::{plan_move_method, MoveMethod};
+
+/// Message when a copy-then-delete move's copy step fails. `rename_error` is the cross-volume
+/// rename failure that triggered the fallback, or `None` for a planned copy out of a sync root.
+fn move_copy_failure(rename_error: &Option<io::Error>, copy_error: &str) -> String {
+    match rename_error {
+        Some(rename_error) => {
+            format!("Failed to move stack item: {rename_error}; fallback copy failed: {copy_error}")
+        }
+        None => format!(
+            "Failed to move stack item out of its OneDrive sync folder: copy failed: {copy_error}"
+        ),
+    }
+}
+
+/// A copy made from cloud content is complete only when every copied file is fully present on
+/// disk: a destination still flagged recall-on-data-access or offline holds a stub, not data, and
+/// the source must not be deleted on its strength.
+fn ensure_copy_fully_present(path: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("Failed to verify copied stack item: {error}"))?;
+    if metadata_is_not_fully_present(&metadata) {
+        return Err(format!(
+            "Failed to verify copied stack item: {} is not fully present on disk",
+            path.display()
+        ));
+    }
+    if metadata.is_dir() {
+        for entry in fs::read_dir(path)
+            .map_err(|error| format!("Failed to verify copied stack folder: {error}"))?
+        {
+            let entry = entry
+                .map_err(|error| format!("Failed to verify copied stack folder entry: {error}"))?;
+            ensure_copy_fully_present(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn metadata_is_not_fully_present(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    metadata.file_attributes() & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
+}
+
+#[cfg(not(windows))]
+fn metadata_is_not_fully_present(_metadata: &fs::Metadata) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -480,26 +532,41 @@ pub(crate) fn move_path_with_fallback_journal_progress(
     deleting: &mut impl FnMut(),
     moved: &mut impl FnMut(MoveMethod),
 ) -> Result<(), String> {
+    // Routing comes first: a cloud placeholder is never renamed out of its sync root (it would be
+    // stranded as a dangling stub) and a sync root folder is never moved. Failing here leaves the
+    // source untouched and writes no journal.
+    let destination_parent = destination
+        .parent()
+        .ok_or_else(|| "Failed to move stack item: destination has no parent folder".to_string())?;
+    let method = plan_move_method(source, destination_parent, reparse_kind_of_path)?;
     let operation_id = new_recovery_operation_id();
     let Some(journal_dir) = journal_dir else {
-        return match rename_no_replace(source, destination) {
-            Ok(()) => {
-                moved(MoveMethod::Rename);
-                Ok(())
-            }
-            Err(rename_error) if is_cross_volume(&rename_error) => {
-                fallback()?;
-                copy_path_inner_progress(source, destination, &mut HashSet::new(), progress, true).map_err(|copy_error|
-                    format!("Failed to move stack item: {rename_error}; fallback copy failed: {copy_error}"))?;
-                deleting();
-                remove_after_move_copy(source).map_err(|error| {
-                    format!("Failed to move stack item after fallback copy: {error}")
-                })?;
-                moved(MoveMethod::CopyDelete);
-                Ok(())
-            }
-            Err(error) => Err(format!("Failed to move stack item: {error}")),
+        // `rename_error` is the cross-volume failure that selected the copy fallback; it stays
+        // `None` for a planned copy out of a sync root.
+        let rename_error = match method {
+            MoveMethod::Rename => match rename_no_replace(source, destination) {
+                Ok(()) => {
+                    moved(MoveMethod::Rename);
+                    return Ok(());
+                }
+                Err(rename_error) if is_cross_volume(&rename_error) => Some(rename_error),
+                Err(error) => return Err(format!("Failed to move stack item: {error}")),
+            },
+            MoveMethod::CopyDelete => None,
         };
+        fallback()?;
+        let before = stamp_source_for_move(source)?;
+        copy_path_inner_progress(source, destination, &mut HashSet::new(), progress, true)
+            .map_err(|copy_error| move_copy_failure(&rename_error, &copy_error))?;
+        if method == MoveMethod::CopyDelete {
+            ensure_copy_fully_present(destination)?;
+        }
+        verify_move_copy(source, destination, &before)?;
+        deleting();
+        remove_after_move_copy(source)
+            .map_err(|error| format!("Failed to move stack item after fallback copy: {error}"))?;
+        moved(MoveMethod::CopyDelete);
+        return Ok(());
     };
     let mut journal = journal_entry_for(
         source,
@@ -510,51 +577,56 @@ pub(crate) fn move_path_with_fallback_journal_progress(
     )?;
     journal.transition_to(RecoveryJournalState::CopyStarted, now_ms());
     write_journal(Some(journal_dir), &operation_id, &journal)?;
-    match rename_no_replace(source, destination) {
+    let rename_error = match method {
+        MoveMethod::Rename => match rename_no_replace(source, destination) {
+            Ok(()) => {
+                moved(MoveMethod::Rename);
+                journal.transition_to(RecoveryJournalState::Completed, now_ms());
+                write_journal(Some(journal_dir), &operation_id, &journal)?;
+                return Ok(());
+            }
+            Err(rename_error) if is_cross_volume(&rename_error) => Some(rename_error),
+            Err(error) => {
+                let message = format!("Failed to move stack item: {error}");
+                journal.mark_failed(message.clone(), now_ms());
+                write_journal(Some(journal_dir), &operation_id, &journal).ok();
+                return Err(message);
+            }
+        },
+        MoveMethod::CopyDelete => None,
+    };
+    fallback()?;
+    let copy_res = stamp_source_for_move(source).and_then(|before| {
+        copy_path_with_manifest_progress(source, destination, &mut journal, progress, true)
+            .map_err(|message| move_copy_failure(&rename_error, &message))
+            .and_then(|()| {
+                if method == MoveMethod::CopyDelete {
+                    ensure_copy_fully_present(destination)
+                } else {
+                    Ok(())
+                }
+            })
+            .and_then(|()| verify_move_copy(source, destination, &before))
+    });
+    if let Err(message) = copy_res {
+        journal.mark_failed(message.clone(), now_ms());
+        write_journal(Some(journal_dir), &operation_id, &journal).ok();
+        return Err(message);
+    }
+    journal.transition_to(RecoveryJournalState::DeleteStarted, now_ms());
+    write_journal(Some(journal_dir), &operation_id, &journal)?;
+    deleting();
+    match remove_after_move_copy(source) {
         Ok(()) => {
-            moved(MoveMethod::Rename);
+            moved(MoveMethod::CopyDelete);
+            journal.transition_to(RecoveryJournalState::SourceRemoved, now_ms());
+            write_journal(Some(journal_dir), &operation_id, &journal)?;
             journal.transition_to(RecoveryJournalState::Completed, now_ms());
             write_journal(Some(journal_dir), &operation_id, &journal)?;
             Ok(())
         }
-        Err(rename_error) if is_cross_volume(&rename_error) => {
-            fallback()?;
-            let copy_res =
-                copy_path_with_manifest_progress(source, destination, &mut journal, progress, true);
-            if let Err(message) = copy_res {
-                journal.mark_failed(format!("Failed to move stack item: {rename_error}; fallback copy failed: {message}"), now_ms());
-                write_journal(Some(journal_dir), &operation_id, &journal).ok();
-                return Err(format!(
-                    "Failed to move stack item: {rename_error}; fallback copy failed: {message}"
-                ));
-            }
-            journal.transition_to(RecoveryJournalState::DeleteStarted, now_ms());
-            write_journal(Some(journal_dir), &operation_id, &journal)?;
-            deleting();
-            let delete_res = remove_after_move_copy(source);
-            match delete_res {
-                Ok(()) => {
-                    moved(MoveMethod::CopyDelete);
-                    journal.transition_to(RecoveryJournalState::SourceRemoved, now_ms());
-                    write_journal(Some(journal_dir), &operation_id, &journal)?;
-                    journal.transition_to(RecoveryJournalState::Completed, now_ms());
-                    write_journal(Some(journal_dir), &operation_id, &journal)?;
-                    Ok(())
-                }
-                Err(delete_error) => {
-                    journal.mark_failed(
-                        format!("Failed to move stack item after fallback copy: {delete_error}"),
-                        now_ms(),
-                    );
-                    write_journal(Some(journal_dir), &operation_id, &journal).ok();
-                    Err(format!(
-                        "Failed to move stack item after fallback copy: {delete_error}"
-                    ))
-                }
-            }
-        }
-        Err(error) => {
-            let message = format!("Failed to move stack item: {error}");
+        Err(delete_error) => {
+            let message = format!("Failed to move stack item after fallback copy: {delete_error}");
             journal.mark_failed(message.clone(), now_ms());
             write_journal(Some(journal_dir), &operation_id, &journal).ok();
             Err(message)
@@ -687,11 +759,13 @@ where
     match rename(source, destination) {
         Ok(()) => Ok(()),
         Err(rename_error) => {
+            let before = stamp_source_for_move(source)?;
             copy_path(source, destination).map_err(|copy_error| {
                 format!(
                     "Failed to move stack item: {rename_error}; fallback copy failed: {copy_error}"
                 )
             })?;
+            verify_move_copy(source, destination, &before)?;
             remove_after_move_copy(source).map_err(|delete_error| {
                 format!("Failed to move stack item after fallback copy: {delete_error}")
             })
@@ -699,12 +773,125 @@ where
     }
 }
 
+/// Deletes the source of a verified copy-then-delete move without following links: a source that
+/// was swapped for a link is refused instead of having its target removed.
 fn remove_after_move_copy(source: &Path) -> io::Result<()> {
-    if source.is_dir() {
+    let file_type = fs::symlink_metadata(source)?.file_type();
+    if file_type.is_symlink() {
+        Err(io::Error::other(
+            "source became a link after it was copied; it was not deleted",
+        ))
+    } else if file_type.is_dir() {
         fs::remove_dir_all(source)
     } else {
         fs::remove_file(source)
     }
+}
+
+/// What the move-copy verification remembers about one source entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EntryStamp {
+    is_dir: bool,
+    /// A name-surrogate link: never copied, so it can only appear if the tree changed.
+    is_link: bool,
+    /// Size and modified time of a file (always zero/`None` for a folder, whose own timestamps
+    /// legitimately change).
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+type TreeStamp = std::collections::BTreeMap<PathBuf, EntryStamp>;
+
+/// Walks `root` (never following links) recording type, and for files size and modified time,
+/// keyed by path relative to `root`. A link anywhere is an error: it is neither copied nor deleted.
+fn stamp_tree(root: &Path) -> Result<TreeStamp, String> {
+    fn walk(root: &Path, path: &Path, stamps: &mut TreeStamp) -> Result<(), String> {
+        let metadata = fs::symlink_metadata(path)
+            .map_err(|error| format!("Failed to verify stack item copy: {error}"))?;
+        let relative = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+        if metadata.file_type().is_symlink() {
+            stamps.insert(
+                relative,
+                EntryStamp {
+                    is_dir: false,
+                    is_link: true,
+                    len: 0,
+                    modified: None,
+                },
+            );
+        } else if metadata.is_dir() {
+            stamps.insert(
+                relative,
+                EntryStamp {
+                    is_dir: true,
+                    is_link: false,
+                    len: 0,
+                    modified: None,
+                },
+            );
+            for entry in fs::read_dir(path)
+                .map_err(|error| format!("Failed to verify stack folder copy: {error}"))?
+            {
+                let entry = entry
+                    .map_err(|error| format!("Failed to verify stack folder entry: {error}"))?;
+                walk(root, &entry.path(), stamps)?;
+            }
+        } else {
+            stamps.insert(
+                relative,
+                EntryStamp {
+                    is_dir: false,
+                    is_link: false,
+                    len: metadata.len(),
+                    modified: metadata.modified().ok(),
+                },
+            );
+        }
+        Ok(())
+    }
+    let mut stamps = TreeStamp::new();
+    walk(root, root, &mut stamps)?;
+    Ok(stamps)
+}
+
+/// Taken immediately before a move's copy starts; handed to `verify_move_copy` afterwards.
+fn stamp_source_for_move(source: &Path) -> Result<TreeStamp, String> {
+    stamp_tree(source)
+}
+
+/// Last gate before a copy-then-delete move removes its source. Requires that the source is
+/// byte-for-byte what was stamped before the copy (no entry added, removed, retyped, resized or
+/// re-timed, so nothing was modified during or after its copy) and that the destination holds every
+/// entry with the same type and file size. Any difference is an error and the source is kept.
+/// The check cannot close the final window between this walk and the delete; it keeps that
+/// window to one directory walk.
+fn verify_move_copy(source: &Path, destination: &Path, before: &TreeStamp) -> Result<(), String> {
+    let after = stamp_tree(source)?;
+    if &after != before || after.values().any(|stamp| stamp.is_link) {
+        return Err(
+            "Failed to verify stack item copy: the source changed while it was being copied; it was kept"
+                .to_string(),
+        );
+    }
+    let copied = stamp_tree(destination)?;
+    if copied.len() != before.len() {
+        return Err(
+            "Failed to verify stack item copy: the copy does not match the source; the source was kept"
+                .to_string(),
+        );
+    }
+    for (relative, stamp) in before {
+        match copied.get(relative) {
+            Some(found) if found.is_dir == stamp.is_dir && found.len == stamp.len => {}
+            _ => {
+                return Err(format!(
+                    "Failed to verify stack item copy: {} is missing or differs in the copy; the source was kept",
+                    relative.display()
+                ))
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -741,7 +928,9 @@ fn copy_path_inner_progress(
     ensure_paste_destination_allowed(source, destination)?;
     let metadata = fs::symlink_metadata(source)
         .map_err(|error| format!("Failed to inspect stack item before copy: {error}"))?;
-    if metadata.file_type().is_symlink() || metadata_is_reparse_point(&metadata) {
+    // `is_symlink` is true exactly for name-surrogate reparse points (junctions, symlinks).
+    // Cloud placeholders and other data reparse points are copied by content.
+    if metadata.file_type().is_symlink() {
         return Err(
             "Copying symbolic links or reparse points is not supported by Stack Browser yet"
                 .to_string(),
@@ -835,7 +1024,7 @@ pub(crate) fn scan_copy_totals(source: &Path) -> Result<(u64, u64), String> {
     fn walk(source: &Path, visited: &mut HashSet<PathBuf>) -> Result<(u64, u64), String> {
         let metadata = fs::symlink_metadata(source)
             .map_err(|error| format!("Failed to inspect stack item before copy: {error}"))?;
-        if metadata.file_type().is_symlink() || metadata_is_reparse_point(&metadata) {
+        if metadata.file_type().is_symlink() {
             return Err(
                 "Copying symbolic links or reparse points is not supported by Stack Browser yet"
                     .to_string(),
@@ -875,11 +1064,7 @@ pub(crate) fn ensure_paste_destination_allowed(
 
 fn is_real_directory(path: &Path) -> bool {
     fs::symlink_metadata(path)
-        .map(|metadata| {
-            metadata.is_dir()
-                && !metadata.file_type().is_symlink()
-                && !metadata_is_reparse_point(&metadata)
-        })
+        .map(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
         .unwrap_or(false)
 }
 
@@ -902,57 +1087,20 @@ fn path_starts_with(path: &Path, parent: &Path) -> bool {
     path.is_some_and(|path| path.starts_with(parent))
 }
 
-#[cfg(all(target_os = "windows", not(test)))]
-fn delete_path(path: &Path) -> Result<(), String> {
-    recycle_path(path)
-}
-
-#[cfg(any(not(target_os = "windows"), test))]
+/// Test-only permanent delete used by the behavioural delete tests. No production path deletes a
+/// user item permanently: the only user-facing delete stages recoverable items instead.
+#[cfg(test)]
 fn delete_path(path: &Path) -> Result<(), String> {
     permanent_delete_path(path)
 }
 
-#[cfg(any(not(target_os = "windows"), test))]
+#[cfg(test)]
 fn permanent_delete_path(path: &Path) -> Result<(), String> {
     if path.is_dir() {
         fs::remove_dir_all(path).map_err(|error| format!("Failed to delete folder: {error}"))
     } else {
         fs::remove_file(path).map_err(|error| format!("Failed to delete file: {error}"))
     }
-}
-
-#[cfg(all(target_os = "windows", not(test)))]
-fn recycle_path(path: &Path) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::{
-        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FO_DELETE,
-        SHFILEOPSTRUCTW,
-    };
-
-    let mut from = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let mut operation = SHFILEOPSTRUCTW::default();
-    operation.wFunc = FO_DELETE;
-    operation.pFrom = PCWSTR(from.as_mut_ptr());
-    operation.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI).0 as u16;
-
-    // SAFETY: `operation` points at a valid SHFILEOPSTRUCTW for the duration of
-    // the call, and `pFrom` references a double-NUL-terminated UTF-16 path list.
-    let result = unsafe { SHFileOperationW(&mut operation) };
-    if result != 0 {
-        return Err(format!(
-            "Failed to move stack item to Recycle Bin: shell error {result}"
-        ));
-    }
-    if operation.fAnyOperationsAborted.as_bool() {
-        return Err("Recycle Bin delete was cancelled".to_string());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -1,7 +1,6 @@
 use crate::stack_popup::models::PinnedStackFolder;
 use crate::stack_popup::paths::{normalize_existing_dir, paths_match_for_unpin, user_profile_dir};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Manager};
@@ -93,13 +92,17 @@ fn save_pins(app_handle: &AppHandle, pins: &[PinnedStackFolder]) -> Result<(), S
     let Some(path) = pin_store_path(app_handle) else {
         return Ok(());
     };
+    save_pins_to_path(&path, pins)
+}
+
+fn save_pins_to_path(path: &Path, pins: &[PinnedStackFolder]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("Failed to create stack pin directory: {error}"))?;
     }
     let bytes = serde_json::to_vec_pretty(pins)
         .map_err(|error| format!("Failed to serialize stack folder pins: {error}"))?;
-    write_file_atomic(&path, &bytes)
+    crate::atomic_file::write_atomic(path, &bytes)
         .map_err(|error| format!("Failed to write stack folder pins: {error}"))
 }
 
@@ -111,47 +114,6 @@ pub(crate) fn backup_corrupt_pin_store(path: &Path) -> Result<(), String> {
     let backup = path.with_extension(format!("json.corrupt-{timestamp}"));
     fs::rename(path, backup)
         .map_err(|error| format!("Failed to back up corrupt stack folder pins: {error}"))
-}
-
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    fs::write(&temp_path, bytes)?;
-    atomic_rename(&temp_path, path)
-}
-
-#[cfg(windows)]
-fn atomic_rename(source: &Path, destination: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    let source = source
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let destination = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    // SAFETY: `source` and `destination` are NUL-terminated UTF-16 path buffers
-    // that remain alive for the duration of the MoveFileExW call.
-    unsafe {
-        MoveFileExW(
-            PCWSTR(source.as_ptr()),
-            PCWSTR(destination.as_ptr()),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-        .map_err(io::Error::other)
-    }
-}
-
-#[cfg(not(windows))]
-fn atomic_rename(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::rename(source, destination)
 }
 
 pub(crate) fn reorder_pins_by_paths(
@@ -205,3 +167,7 @@ fn default_pinned_stack_folders() -> Vec<PinnedStackFolder> {
         .filter_map(|path| pinned_folder_from_path(&path).ok())
         .collect()
 }
+
+#[cfg(test)]
+#[path = "pins_atomic_tests.rs"]
+mod atomic_tests;

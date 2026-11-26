@@ -408,6 +408,12 @@ impl SnipRuntime {
         }
         self.coordinator.cancel_selecting(token)
     }
+    /// Trusted native observation only (never renderer IPC): a snip window's web view process failed, so its session
+    /// is cancelled. A stopped runtime is inert.
+    pub(crate) fn cancel_for_failed_window(&self, generation: &str) -> bool {
+        !self.stopped.load(Ordering::Acquire)
+            && self.coordinator.cancel_failed_generation(generation)
+    }
     /// Hotkey message thread calls BEFORE spawning a worker or emitting UI events.
     pub fn reserve_native_start(self: &Arc<Self>) -> Result<NativeStartReservation, SnipError> {
         let work = self.workers.enter().map_err(|_| SnipError::Inactive)?;

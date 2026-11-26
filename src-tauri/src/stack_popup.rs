@@ -19,10 +19,25 @@ mod pins;
 mod popup_window;
 mod process_runner;
 mod recovery_journal;
+mod reparse;
 pub(crate) mod terminal;
 pub(crate) mod terminal_stream;
 #[cfg(any(test, debug_assertions))]
 pub(crate) mod text_document;
+
+// WIN-34 / WIN-35 reparse tests (real temp-directory fixtures).
+#[cfg(all(test, windows))]
+#[path = "stack_popup/reparse_behaviour_tests.rs"]
+mod reparse_behaviour_tests;
+#[cfg(all(test, windows))]
+#[path = "stack_popup/reparse_move_safety_tests.rs"]
+mod reparse_move_safety_tests;
+#[cfg(all(test, windows))]
+#[path = "stack_popup/reparse_test_support.rs"]
+mod reparse_test_support;
+#[cfg(all(test, windows))]
+#[path = "stack_popup/reparse_unit_tests.rs"]
+mod reparse_unit_tests;
 
 use crate::ipc::IpcError;
 use crate::shell_paths;

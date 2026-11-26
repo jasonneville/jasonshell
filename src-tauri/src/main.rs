@@ -2,6 +2,10 @@
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #![deny(clashing_extern_declarations)]
 
+mod atomic_file;
+#[cfg(test)]
+#[path = "atomic_file_tests.rs"]
+mod atomic_file_tests;
 mod audio;
 mod audio_panel;
 mod automation;
@@ -30,6 +34,10 @@ mod custom_hotkeys;
 #[path = "custom_hotkeys_tier3_tests.rs"]
 mod custom_hotkeys_tier3_tests;
 mod diagnostics;
+mod foreground_privilege;
+#[cfg(test)]
+#[path = "foreground_privilege_tests.rs"]
+mod foreground_privilege_tests;
 #[cfg(test)]
 #[path = "governor_tier3_tests.rs"]
 mod governor_tier3_tests;
@@ -40,6 +48,10 @@ mod ipc;
 mod launchers;
 mod layout;
 mod lazy_windows;
+mod native_release;
+#[cfg(test)]
+#[path = "native_release_tests.rs"]
+mod native_release_tests;
 mod observability;
 mod process_flags;
 mod process_manager;
@@ -51,6 +63,9 @@ mod quick_command_notification_queue;
 mod quick_command_notification_tier1_tests;
 mod quick_commands;
 mod quick_launch_panel;
+#[cfg(test)]
+#[path = "reliability_guard_tests.rs"]
+mod reliability_guard_tests;
 mod search;
 mod search_panel;
 mod search_plugins;
@@ -69,6 +84,9 @@ mod shell_paths;
 mod shell_windows;
 mod shutdown_workers;
 mod snipping;
+#[cfg(test)]
+#[path = "snipping_escape_hotkey_tests.rs"]
+mod snipping_escape_hotkey_tests;
 mod speech;
 mod speech_clipboard;
 mod speech_history_panel;
@@ -97,6 +115,7 @@ mod voice_command;
 #[cfg(test)]
 #[path = "voice_command_tier3_tests.rs"]
 mod voice_command_tier3_tests;
+mod webview_recovery;
 mod window_snap;
 #[cfg(test)]
 #[path = "window_snap_tier3_tests.rs"]
@@ -249,6 +268,8 @@ fn main() {
         // Escape hook also receives keys while our own WebView has focus.
         .device_event_filter(tauri::DeviceEventFilter::Always)
         .plugin(tauri_plugin_dialog::init())
+        // Web view process-failure recovery: no command, no capability. Must exist before setup builds windows.
+        .plugin(webview_recovery::plugin())
         .manage(shell_runtime_state())
         .manage(graceful_exit::ExitCoordinator::default())
         .manage(settings::SettingsStore::default())

@@ -5,6 +5,12 @@ use crate::custom_hotkeys::{
 use crate::settings::{MissingHotkeys, StandardHotkeySettings};
 
 #[cfg(windows)]
+use crate::foreground_privilege::{foreground_privilege, ForegroundPrivilege};
+#[cfg(windows)]
+use crate::native_release::{
+    attempt_from_result, pause_between_attempts, release_bounded, ReleaseAttempt, ReleaseOutcome,
+};
+#[cfg(windows)]
 use std::sync::{mpsc, Mutex, OnceLock};
 #[cfg(windows)]
 use std::thread::{self, JoinHandle};
@@ -12,7 +18,7 @@ use std::thread::{self, JoinHandle};
 use std::{
     cell::RefCell,
     sync::{
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
 };
@@ -23,6 +29,8 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 #[cfg(windows)]
+use windows::Win32::System::SystemInformation::GetTickCount;
+#[cfg(windows)]
 use windows::Win32::System::Threading::GetCurrentThreadId;
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -32,7 +40,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, IsWindowVisible, KillTimer, PeekMessageW,
-    PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT,
+    PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT,
     LLKHF_INJECTED, MSG, PM_NOREMOVE, PM_REMOVE, WH_KEYBOARD_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN,
     WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
@@ -171,6 +179,10 @@ struct SearchDispatch {
     // Bit 0 retires admission permanently; bit 1 owns one emission permit;
     // bit 2 pauses admission while a native capture/fence is active.
     emission_gate: AtomicU8,
+    // Bumped by every fence (after the gate is set, before pending is cleared). A producer snapshots it right
+    // after publishing `pending`: an unchanged value proves no fence has cleared its publish since, so its
+    // rollback cannot erase a later producer's pending and its `true` return is never a fence-cleared press.
+    fence_epoch: AtomicU32,
 }
 
 #[cfg(windows)]
@@ -187,6 +199,31 @@ impl Drop for SearchEmissionPermit<'_> {
 
 #[cfg(windows)]
 impl SearchDispatch {
+    fn new(id: u32) -> Self {
+        Self {
+            id,
+            pending: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
+            emission_gate: AtomicU8::new(0),
+            fence_epoch: AtomicU32::new(0),
+        }
+    }
+
+    /// Pause admission and drop queued work: gate first, then the epoch, then pending (see `queue`).
+    fn fence(&self) {
+        self.emission_gate.fetch_or(4, Ordering::SeqCst);
+        self.fence_epoch.fetch_add(1, Ordering::SeqCst);
+        self.pending.store(false, Ordering::SeqCst);
+    }
+
+    /// Undoes a producer's own publish. A changed epoch means a fence already cleared (or is clearing) it, and
+    /// `pending` may by now belong to a later producer, so it must be left alone.
+    fn rollback(&self, epoch: u32) {
+        if self.fence_epoch.load(Ordering::SeqCst) == epoch {
+            self.pending.store(false, Ordering::SeqCst);
+        }
+    }
+
     fn try_admit_emission(&self) -> Option<SearchEmissionPermit<'_>> {
         if !self.pending.load(Ordering::Acquire) {
             return None;
@@ -210,25 +247,311 @@ impl SearchDispatch {
         self.retired.store(true, Ordering::Release);
     }
 
-    // One outstanding delivery. Admission failure passes the entire key cycle.
+    // One outstanding delivery. Admission failure passes the entire key cycle. Callable from the hook thread and
+    // from the hotkey thread; every ordering below is sequentially consistent because the pause/fence side
+    // (set the gate, THEN clear pending) must be seen in that order by this publish-then-recheck sequence.
     fn queue(&self) -> bool {
-        if self.retired.load(Ordering::Acquire)
-            || self.emission_gate.load(Ordering::Acquire) != 0
+        if self.retired.load(Ordering::SeqCst)
+            || self.emission_gate.load(Ordering::SeqCst) != 0
             || self
                 .pending
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                 .is_err()
         {
             return false;
         }
-        if unsafe { PostThreadMessageW(self.id, WM_SEARCH_TOGGLE, WPARAM(0), LPARAM(0)) }.is_err() {
-            self.pending.store(false, Ordering::Release);
+        let epoch = self.fence_epoch.load(Ordering::SeqCst);
+        // A pause or retirement may have landed between the gate check and publishing `pending`. Its
+        // pending-clear could have run before this publish, so recheck now and undo our own publish. (Bit 2 is
+        // an emission permit, not a pause: an admitted emission serves this very request.)
+        if self.emission_gate.load(Ordering::SeqCst) & !2 != 0
+            || self.retired.load(Ordering::SeqCst)
+        {
+            self.rollback(epoch);
             return false;
         }
-        true
+        // SAFETY: plain thread-message post to the dispatcher thread id; no pointers are passed.
+        if unsafe { PostThreadMessageW(self.id, WM_SEARCH_TOGGLE, WPARAM(0), LPARAM(0)) }.is_err() {
+            self.rollback(epoch);
+            return false;
+        }
+        // A fence after our publish cleared our pending (the posted wake then finds nothing to emit), so the
+        // press must pass through rather than be consumed with no emission. Unchanged epoch: our request is
+        // still pending or was already emitted.
+        self.fence_epoch.load(Ordering::SeqCst) == epoch
     }
 }
 
+/// Packed Search binding word shared with the hook thread: bits 0..8 key, bit 8 modifier (0 Ctrl, 1 Alt),
+/// bit 9 present, bit 10 preheld trigger, bits 32..64 generation.
+#[cfg(windows)]
+const BINDING_PRESENT: u64 = 1 << 9;
+#[cfg(windows)]
+const BINDING_ALT: u64 = 1 << 8;
+#[cfg(windows)]
+const BINDING_PREHELD: u64 = 1 << 10;
+
+#[cfg(windows)]
+fn pack_binding(generation: u32, preheld: bool, binding: Option<RegistryBinding>) -> u64 {
+    let mut word = u64::from(generation) << 32;
+    if preheld {
+        word |= BINDING_PREHELD;
+    }
+    if let Some(binding) = binding.filter(|binding| binding.key < 256) {
+        word |= BINDING_PRESENT | u64::from(binding.key);
+        if binding.modifier == HotkeyModifier::Alt {
+            word |= BINDING_ALT;
+        }
+    }
+    word
+}
+
+#[cfg(windows)]
+fn unpack_binding(word: u64) -> (u32, bool, Option<RegistryBinding>) {
+    let binding = (word & BINDING_PRESENT != 0).then_some(RegistryBinding {
+        modifier: if word & BINDING_ALT != 0 {
+            HotkeyModifier::Alt
+        } else {
+            HotkeyModifier::Ctrl
+        },
+        key: (word & 0xff) as u32,
+        action: ConfiguredHotkeyAction::Search,
+    });
+    ((word >> 32) as u32, word & BINDING_PREHELD != 0, binding)
+}
+
+/// Latest fresh key-down time per virtual key, written by the hook callback and read by the hotkey thread.
+/// A slot holds `RECORDED | time`; zero means never recorded (so a down at tick 0 still counts).
+#[cfg(windows)]
+struct SearchObservations {
+    downs: [AtomicU64; 256],
+    /// Latest hook-observed transition (down or up) per virtual key, same encoding as `downs`.
+    changes: [AtomicU64; 256],
+    /// Latest hook-observed key-up per virtual key, same encoding as `downs`.
+    ups: [AtomicU64; 256],
+}
+
+#[cfg(windows)]
+const OBSERVATION_RECORDED: u64 = 1 << 32;
+
+#[cfg(windows)]
+impl SearchObservations {
+    fn new() -> Self {
+        Self {
+            downs: std::array::from_fn(|_| AtomicU64::new(0)),
+            changes: std::array::from_fn(|_| AtomicU64::new(0)),
+            ups: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
+
+    /// Records every real transition the hook handled (including late ones: their release is still real).
+    fn record_change(&self, vk: u32, time: u32, down: bool) {
+        let value = OBSERVATION_RECORDED | u64::from(time);
+        if let Some(slot) = self.changes.get(vk as usize) {
+            slot.store(value, Ordering::Relaxed);
+        }
+        if !down {
+            if let Some(slot) = self.ups.get(vk as usize) {
+                slot.store(value, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn last_up(&self, vk: u32) -> Option<u32> {
+        let recorded = self.ups.get(vk as usize)?.load(Ordering::Relaxed);
+        (recorded & OBSERVATION_RECORDED != 0).then_some(recorded as u32)
+    }
+
+    /// Keys whose last hook transition is younger than `window_ms` at `now` (a future stamp counts as recent).
+    fn recent_changes(&self, now: u32, window_ms: i32) -> [bool; 256] {
+        std::array::from_fn(|index| {
+            let recorded = self.changes[index].load(Ordering::Relaxed);
+            recorded & OBSERVATION_RECORDED != 0
+                && (now.wrapping_sub(recorded as u32) as i32) < window_ms
+        })
+    }
+
+    fn record_down(&self, vk: u32, time: u32) {
+        if let Some(slot) = self.downs.get(vk as usize) {
+            slot.store(OBSERVATION_RECORDED | u64::from(time), Ordering::Release);
+        }
+    }
+
+    /// True when the hook saw a down of `vk` within `[message_time - 1000 ms, message_time + 100 ms]`
+    /// (wrapping 32-bit tick arithmetic, same clock as `GetMessageTime`).
+    fn observed_recently(&self, vk: u32, message_time: u32) -> bool {
+        let Some(slot) = self.downs.get(vk as usize) else {
+            return false;
+        };
+        let recorded = slot.load(Ordering::Acquire);
+        if recorded & OBSERVATION_RECORDED == 0 {
+            return false;
+        }
+        let delta = (recorded as u32).wrapping_sub(message_time) as i32;
+        (-1000..=100).contains(&delta)
+    }
+}
+
+/// State shared between the hook thread, the hotkey thread and the stop path. Plain atomics only: the hook
+/// callback must never lock, allocate or log.
+#[cfg(windows)]
+struct SearchHookShared {
+    binding: AtomicU64,
+    any_owned: AtomicBool,
+    observations: SearchObservations,
+    dispatch: OnceLock<Arc<SearchDispatch>>,
+    stop: AtomicBool,
+    reinstall_pending: AtomicBool,
+    /// Tick at which the published `preheld` flag was sampled (written before the binding word).
+    sampled_at: AtomicU32,
+}
+
+#[cfg(windows)]
+impl SearchHookShared {
+    fn new() -> Self {
+        Self {
+            binding: AtomicU64::new(pack_binding(0, false, None)),
+            any_owned: AtomicBool::new(false),
+            observations: SearchObservations::new(),
+            dispatch: OnceLock::new(),
+            stop: AtomicBool::new(false),
+            reinstall_pending: AtomicBool::new(false),
+            sampled_at: AtomicU32::new(0),
+        }
+    }
+
+    /// Publishes a binding for the hook thread, which applies it before its next event. A new generation
+    /// is published only when the effective binding changes (the hotkey thread is the only writer): a
+    /// republish of an unchanged binding would re-apply a stale `preheld` sample after the hook already saw
+    /// the key's release. `sample` (preheld flag, tick of the sample) runs only for a real change.
+    fn publish_binding(
+        &self,
+        binding: Option<RegistryBinding>,
+        sample: impl FnOnce(Option<RegistryBinding>) -> (bool, u32),
+    ) {
+        let (generation, _, current) = unpack_binding(self.binding.load(Ordering::Acquire));
+        let (_, _, normalized) = unpack_binding(pack_binding(0, false, binding));
+        if current == normalized {
+            return;
+        }
+        let (preheld, sampled_at) = sample(normalized);
+        self.sampled_at.store(sampled_at, Ordering::Release);
+        self.binding.store(
+            pack_binding(generation.wrapping_add(1), preheld, normalized),
+            Ordering::Release,
+        );
+    }
+}
+
+/// A sampled `preheld` flag is trusted only when the hook did not itself see the trigger released around the
+/// sample: the asynchronous state lags LL callbacks, so a sample taken shortly after (or any time before) an
+/// observed release is stale and must not mark the key held.
+#[cfg(windows)]
+fn preheld_still_valid(last_up: Option<u32>, sampled_at: u32) -> bool {
+    const SAMPLE_LAG_SLACK_MS: i32 = 100;
+    last_up.is_none_or(|up| (sampled_at.wrapping_sub(up) as i32) > SAMPLE_LAG_SLACK_MS)
+}
+
+/// Keeps `tracked` keys the hook transitioned very recently even when the (lagging) OS sample disagrees.
+#[cfg(windows)]
+fn keep_recent_transitions(
+    sampled: [bool; 256],
+    recent: [bool; 256],
+    tracked: [bool; 256],
+) -> [bool; 256] {
+    std::array::from_fn(|index| sampled[index] || (recent[index] && tracked[index]))
+}
+
+/// Waits (bounded) until the hook thread no longer owns a trigger key, so a held Search trigger is not
+/// released to another window half way through a gesture.
+#[cfg(windows)]
+fn wait_owned_drained(shared: &SearchHookShared, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while shared.any_owned.load(Ordering::SeqCst) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(std::time::Duration::from_millis(1));
+    }
+    true
+}
+
+/// The LL hook can be delivered late (and Windows may already have skipped it). A callback older than 150 ms
+/// must not consume or record a press; a small negative age (coarser `GetTickCount`) is fresh.
+#[cfg(windows)]
+fn callback_is_fresh(now: u32, event_time: u32) -> bool {
+    (now.wrapping_sub(event_time) as i32) <= 150
+}
+
+/// The hotkey fallback fires only when the hook did not observe the press.
+#[cfg(windows)]
+fn search_hotkey_decision(observed: bool) -> bool {
+    !observed
+}
+
+/// Routes a Search `WM_HOTKEY` press: through `queue` only when the hook did not observe it.
+#[cfg(windows)]
+fn route_search_hotkey(
+    observations: &SearchObservations,
+    key: u32,
+    message_time: u32,
+    queue: impl FnOnce() -> bool,
+) -> bool {
+    search_hotkey_decision(observations.observed_recently(key, message_time)) && queue()
+}
+
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum LivenessAction {
+    None,
+    Reinstall,
+}
+
+/// Decides when a hook that missed a press is worth reinstalling.
+#[cfg(windows)]
+#[derive(Default)]
+struct HookLiveness {
+    last_reinstall: Option<std::time::Instant>,
+}
+
+#[cfg(windows)]
+impl HookLiveness {
+    const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// Called for every routed `WM_HOTKEY`. An unobserved press with a same-or-unknown-privilege foreground
+    /// means the hook was silently dropped; a higher foreground is the expected UIPI blind spot.
+    fn on_hotkey(
+        &mut self,
+        observed: bool,
+        foreground: ForegroundPrivilege,
+        now: std::time::Instant,
+    ) -> LivenessAction {
+        if observed || foreground == ForegroundPrivilege::Higher {
+            return LivenessAction::None;
+        }
+        if self
+            .last_reinstall
+            .is_some_and(|last| now.saturating_duration_since(last) < Self::MIN_INTERVAL)
+        {
+            return LivenessAction::None;
+        }
+        self.last_reinstall = Some(now);
+        LivenessAction::Reinstall
+    }
+}
+
+/// Clears hook-tracked key state the OS reports as released (a release swallowed by an elevated window).
+/// Never sets a bit and never clears a key the hook currently owns.
+#[cfg(windows)]
+fn resync_held(held: [bool; 256], owned: [bool; 256], sampled: [bool; 256]) -> [bool; 256] {
+    let mut out = held;
+    for (index, bit) in out.iter_mut().enumerate() {
+        *bit = held[index] && (owned[index] || sampled[index]);
+    }
+    out
+}
+
+/// Owned by the hook thread and only touched there (callback and message loop).
 #[cfg(windows)]
 struct SearchHookState {
     ownership: SearchKeyOwnership,
@@ -236,12 +559,59 @@ struct SearchHookState {
     // left/right modifier transitions locally, rather than querying in callback.
     pressed: [bool; 256],
     startup_observed: Option<[Option<bool>; 256]>,
-    dispatch: Arc<SearchDispatch>,
+    shared: Arc<SearchHookShared>,
+    /// Generation of the binding word this state last applied.
+    generation: u32,
+    /// Number of trigger keys currently held by the hook (mirrors `shared.any_owned`).
+    held_by_hook: u32,
+}
+
+#[cfg(windows)]
+impl SearchHookState {
+    fn new(shared: Arc<SearchHookShared>) -> Self {
+        Self {
+            ownership: SearchKeyOwnership::default(),
+            pressed: [false; 256],
+            startup_observed: Some([None; 256]),
+            shared,
+            generation: 0,
+            held_by_hook: 0,
+        }
+    }
 }
 
 #[cfg(windows)]
 thread_local! {
+    /// Hook-thread state (the LL callback runs on the thread that installed the hook).
     static SEARCH_HOOK: RefCell<Option<SearchHookState>> = const { RefCell::new(None) };
+    /// Hotkey-thread handles used to publish the binding and fence the dispatcher.
+    static SEARCH_CONTROL: RefCell<Option<SearchControl>> = const { RefCell::new(None) };
+}
+
+#[cfg(windows)]
+struct SearchControl {
+    shared: Arc<SearchHookShared>,
+    dispatch: Arc<SearchDispatch>,
+}
+
+/// Applies a binding published by the hotkey thread before the next event is handled (a changed generation
+/// carries the new binding and whether its trigger key was already held).
+#[cfg(windows)]
+fn apply_published_binding(state: &mut SearchHookState) {
+    let (generation, preheld, binding) =
+        unpack_binding(state.shared.binding.load(Ordering::Acquire));
+    if generation != state.generation {
+        state.generation = generation;
+        // The hook's own observations outrank the sample: no preheld when it saw the key released since.
+        let preheld = preheld
+            && binding.is_some_and(|binding| {
+                preheld_still_valid(
+                    state.shared.observations.last_up(binding.key),
+                    state.shared.sampled_at.load(Ordering::Acquire),
+                )
+            });
+        state.ownership.set_binding(binding, preheld);
+    }
 }
 
 #[cfg(windows)]
@@ -262,8 +632,28 @@ unsafe extern "system" fn search_keyboard_hook(
     }
     // Windows owns this pointer for this callback only. Never retain it.
     let event = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-    // Injected input passes unchanged and cannot release physical ownership.
-    if event.flags.contains(LLKHF_INJECTED) || event.vkCode >= 256 {
+    if event.vkCode >= 256 {
+        return CallNextHookEx(None, code, wparam, lparam);
+    }
+    let down = matches!(transition, WM_KEYDOWN | WM_SYSKEYDOWN);
+    // A callback Windows delivered late may already have been skipped by the system: it must not start a new
+    // press or be recorded, but it still updates key state below so a late release is never lost.
+    let fresh = callback_is_fresh(GetTickCount(), event.time);
+    // Injected input passes unchanged. It is recorded (a fresh press is real input to its WM_HOTKEY, so that
+    // hotkey is not mistaken for a blind hook) but can never start or release a Search gesture.
+    if event.flags.contains(LLKHF_INJECTED) {
+        if fresh && down {
+            SEARCH_HOOK.with(|slot| {
+                if let Ok(slot) = slot.try_borrow() {
+                    if let Some(state) = slot.as_ref() {
+                        state
+                            .shared
+                            .observations
+                            .record_down(event.vkCode, event.time);
+                    }
+                }
+            });
+        }
         return CallNextHookEx(None, code, wparam, lparam);
     }
     let consumed = SEARCH_HOOK.with(|slot| {
@@ -273,10 +663,21 @@ unsafe extern "system" fn search_keyboard_hook(
         let Some(state) = slot.as_mut() else {
             return false;
         };
-        let down = matches!(transition, WM_KEYDOWN | WM_SYSKEYDOWN);
-        state.pressed[event.vkCode as usize] = down;
+        apply_published_binding(state);
+        let index = event.vkCode as usize;
+        state.pressed[index] = down;
+        state
+            .shared
+            .observations
+            .record_change(event.vkCode, event.time, down);
         if let Some(observed) = state.startup_observed.as_mut() {
-            observed[event.vkCode as usize] = Some(down);
+            observed[index] = Some(down);
+        }
+        if fresh && down {
+            state
+                .shared
+                .observations
+                .record_down(event.vkCode, event.time);
         }
         let keys = &state.pressed;
         let modifiers = SearchModifiers {
@@ -285,11 +686,30 @@ unsafe extern "system" fn search_keyboard_hook(
             shift: keys[0xa0] || keys[0xa1],
             win: keys[0x5b] || keys[0x5c],
         };
-        state
+        let was_held_by_hook = state.ownership.owned[index];
+        let handled = state
             .ownership
             .handle_event(code, event.vkCode, down, modifiers, || {
-                state.dispatch.queue()
-            })
+                fresh
+                    && state
+                        .shared
+                        .dispatch
+                        .get()
+                        .is_some_and(|dispatch| dispatch.queue())
+            });
+        let is_held_by_hook = state.ownership.owned[index];
+        if is_held_by_hook != was_held_by_hook {
+            if is_held_by_hook {
+                state.held_by_hook += 1;
+            } else {
+                state.held_by_hook = state.held_by_hook.saturating_sub(1);
+            }
+            state
+                .shared
+                .any_owned
+                .store(state.held_by_hook != 0, Ordering::SeqCst);
+        }
+        handled
     });
     if consumed {
         LRESULT(1)
@@ -298,25 +718,28 @@ unsafe extern "system" fn search_keyboard_hook(
     }
 }
 
+/// Publishes the Search binding for the hook thread (called on the hotkey thread).
 #[cfg(windows)]
 fn refresh_search_binding(binding: Option<RegistryBinding>) {
-    SEARCH_HOOK.with(|slot| {
-        if let Some(state) = slot.borrow_mut().as_mut() {
-            let preheld = binding.is_some_and(|b| {
-                state.pressed.get(b.key as usize).copied().unwrap_or(false)
-                    || unsafe { GetAsyncKeyState(b.key as i32) } < 0
+    SEARCH_CONTROL.with(|slot| {
+        if let Some(control) = slot.borrow().as_ref() {
+            let binding = binding.filter(|b| b.action == ConfiguredHotkeyAction::Search);
+            control.shared.publish_binding(binding, |effective| {
+                // SAFETY: plain asynchronous key-state queries, off the hook callback.
+                let preheld =
+                    effective.is_some_and(|b| unsafe { GetAsyncKeyState(b.key as i32) } < 0);
+                (preheld, unsafe { GetTickCount() })
             });
-            state.ownership.set_binding(binding, preheld);
         }
     });
 }
 
 #[cfg(windows)]
 fn pause_search_dispatch() {
-    SEARCH_HOOK.with(|slot| {
-        if let Some(state) = slot.borrow().as_ref() {
-            state.dispatch.emission_gate.fetch_or(4, Ordering::AcqRel);
-            state.dispatch.pending.store(false, Ordering::Release);
+    SEARCH_CONTROL.with(|slot| {
+        if let Some(control) = slot.borrow().as_ref() {
+            // Gate first, then clear pending: queue() rechecks the gate after publishing pending.
+            control.dispatch.fence();
         }
     });
 }
@@ -329,9 +752,10 @@ fn refresh_search_state(state: &NativeState) {
     } else {
         // Restored/partially rolled-back native slots are the sole authority.
         refresh_search_binding(state.current[0]);
-        SEARCH_HOOK.with(|slot| {
-            if let Some(state) = slot.borrow().as_ref() {
-                state.dispatch.emission_gate.fetch_and(!4, Ordering::AcqRel);
+        SEARCH_CONTROL.with(|slot| {
+            if let Some(control) = slot.borrow().as_ref() {
+                let dispatch = &control.dispatch;
+                dispatch.emission_gate.fetch_and(!4, Ordering::AcqRel);
             }
         });
     }
@@ -356,12 +780,7 @@ fn start_search_dispatch(app: AppHandle) -> Result<(Arc<SearchDispatch>, JoinHan
                 ));
                 return;
             }
-            let dispatch = Arc::new(SearchDispatch {
-                id: unsafe { GetCurrentThreadId() },
-                pending: AtomicBool::new(false),
-                retired: AtomicBool::new(false),
-                emission_gate: AtomicU8::new(0),
-            });
+            let dispatch = Arc::new(SearchDispatch::new(unsafe { GetCurrentThreadId() }));
             if ready.send(Ok(dispatch.clone())).is_ok() {
                 while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
                     if dispatch.retired.load(Ordering::Acquire) {
@@ -399,6 +818,316 @@ fn start_search_dispatch(app: AppHandle) -> Result<(Arc<SearchDispatch>, JoinHan
             })
         }
     }
+}
+
+#[cfg(windows)]
+const WM_SEARCH_HOOK_REINSTALL: u32 = WM_APP + 44;
+#[cfg(windows)]
+const WM_SEARCH_HOOK_STOP: u32 = WM_APP + 45;
+#[cfg(windows)]
+const WM_SEARCH_HOOK_RESYNC: u32 = WM_APP + 46;
+
+/// Owns how the low-level hook is created and released on the hook thread, so the thread body can be driven
+/// by a fake in tests without ever touching the real keyboard.
+#[cfg(windows)]
+trait SearchHookInstaller: Send + 'static {
+    fn install(&mut self) -> Result<isize, u32>;
+    fn release(&mut self, handle: isize) -> ReleaseAttempt;
+    /// Whether the thread may sample the real asynchronous key state (startup snapshot and resync).
+    fn samples_keyboard(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(windows)]
+struct Win32SearchHookInstaller;
+
+#[cfg(windows)]
+impl SearchHookInstaller for Win32SearchHookInstaller {
+    fn install(&mut self) -> Result<isize, u32> {
+        // The callback is in the process image, whose module remains loaded until
+        // process exit. Supply its handle explicitly for this desktop-wide hook.
+        // SAFETY: plain query for this process's module handle.
+        let module = unsafe { GetModuleHandleW(None) }
+            .map_err(|error| crate::native_release::win32_code(error.code().0))?;
+        // SAFETY: `search_keyboard_hook` is a valid LL hook procedure in this module; the hook belongs to the
+        // calling (hook) thread, which pumps messages for it.
+        unsafe {
+            SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(search_keyboard_hook),
+                Some(windows::Win32::Foundation::HINSTANCE(module.0)),
+                0,
+            )
+        }
+        .map(|hook| hook.0 as isize)
+        .map_err(|error| crate::native_release::win32_code(error.code().0))
+    }
+
+    fn release(&mut self, handle: isize) -> ReleaseAttempt {
+        // SAFETY: `handle` came from `install` on this thread and is released at most once per success.
+        attempt_from_result(unsafe { UnhookWindowsHookEx(HHOOK(handle as *mut std::ffi::c_void)) })
+    }
+
+    fn samples_keyboard(&self) -> bool {
+        true
+    }
+}
+
+/// Asynchronous key state of every virtual key (never called from the hook callback).
+#[cfg(windows)]
+fn sample_keys() -> [bool; 256] {
+    let mut sampled = [false; 256];
+    for (key, down) in sampled.iter_mut().enumerate() {
+        // SAFETY: plain asynchronous key-state query.
+        *down = unsafe { GetAsyncKeyState(key as i32) } < 0;
+    }
+    sampled
+}
+
+/// Drops hook-tracked key state the OS says is released (hook-thread state; never touches owned keys).
+#[cfg(windows)]
+fn resync_hook_keys(sampled: [bool; 256]) {
+    SEARCH_HOOK.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            let owned = state.ownership.owned;
+            // The async state lags LL callbacks: a key the hook transitioned in the last 50 ms (a modifier
+            // whose callback just ran) is not cleared on the strength of a sample that may predate it.
+            // SAFETY: plain tick query.
+            let recent = state
+                .shared
+                .observations
+                .recent_changes(unsafe { GetTickCount() }, 50);
+            let held_sample = keep_recent_transitions(sampled, recent, state.ownership.held);
+            let pressed_sample = keep_recent_transitions(sampled, recent, state.pressed);
+            state.ownership.held = resync_held(state.ownership.held, owned, held_sample);
+            state.pressed = resync_held(state.pressed, owned, pressed_sample);
+        }
+    });
+}
+
+/// Body of the dedicated low-level hook thread. It owns the hook, applies nothing but atomics from other
+/// threads, and has no access to the application: only install/reinstall/resync/stop messages, a coarse
+/// retirement timer and the hook's own callbacks run here.
+#[cfg(windows)]
+fn run_search_hook_thread<I: SearchHookInstaller>(
+    mut installer: I,
+    shared: Arc<SearchHookShared>,
+    ready: mpsc::SyncSender<Result<u32, String>>,
+) {
+    // Bounded release: a handle that cannot be released is logged once and abandoned.
+    let release = |installer: &mut I, handle: isize| {
+        let outcome = release_bounded(|| installer.release(handle), pause_between_attempts);
+        if let ReleaseOutcome::GaveUp {
+            attempts,
+            last_error,
+        } = outcome
+        {
+            tracing::warn!(
+                "Search keyboard hook release gave up after {attempts} attempts (error {last_error})"
+            );
+        }
+    };
+    let mut message = MSG::default();
+    // SAFETY: forces creation of this thread's message queue before its id is published.
+    unsafe {
+        let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
+    }
+    // Inactive observation first. A pre-hook sample could miss a Ctrl release in
+    // the installation gap and misclassify later ordinary Space.
+    SEARCH_HOOK.with(|slot| *slot.borrow_mut() = Some(SearchHookState::new(shared.clone())));
+    let mut handle = match installer.install() {
+        Ok(handle) => handle,
+        Err(code) => {
+            SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
+            let _ = ready.send(Err(format!(
+                "failed to install Search keyboard hook (error {code})"
+            )));
+            return;
+        }
+    };
+    let mut snapshot = [false; 256];
+    if installer.samples_keyboard() {
+        for (key, down) in snapshot.iter_mut().enumerate() {
+            // SAFETY: plain asynchronous key-state query, outside the hook callback.
+            *down = unsafe { GetAsyncKeyState(key as i32) } < 0;
+        }
+    }
+    SEARCH_HOOK.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            // LL callbacks precede async-state updates: their observed transitions
+            // must override any older per-key sample. No Win32 calls while borrowed.
+            let pressed = reconcile_search_startup_keys(
+                snapshot,
+                state.startup_observed.take().unwrap_or([None; 256]),
+            );
+            state.pressed = pressed;
+            state.ownership.held = pressed;
+        }
+    });
+    // Coarse retirement wake: ends this thread even if a stop message could not be posted.
+    // SAFETY: thread-owned timer with no callback; killed before this function returns.
+    let timer = unsafe { SetTimer(None, 0, 250, None) };
+    if timer == 0 {
+        release(&mut installer, handle);
+        SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
+        let _ = ready.send(Err(
+            "failed to create Search keyboard hook retirement timer".to_string(),
+        ));
+        return;
+    }
+    // SAFETY: plain query for this thread's id.
+    let published = ready.send(Ok(unsafe { GetCurrentThreadId() })).is_ok();
+    while published && unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+        match message.message {
+            WM_SEARCH_HOOK_REINSTALL => {
+                shared.reinstall_pending.store(false, Ordering::Release);
+                if !shared.stop.load(Ordering::Acquire) {
+                    // New hook first, then the old one: there is never a window without a hook, and a
+                    // failed install keeps the hook we have.
+                    match installer.install() {
+                        Ok(fresh) => {
+                            let old = std::mem::replace(&mut handle, fresh);
+                            release(&mut installer, old);
+                            if installer.samples_keyboard() {
+                                resync_hook_keys(sample_keys());
+                            }
+                        }
+                        Err(code) => tracing::warn!(
+                            "Search keyboard hook reinstall failed (error {code}); keeping the current hook"
+                        ),
+                    }
+                }
+            }
+            WM_SEARCH_HOOK_RESYNC => {
+                if installer.samples_keyboard() {
+                    resync_hook_keys(sample_keys());
+                }
+            }
+            WM_SEARCH_HOOK_STOP => break,
+            _ => {}
+        }
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
+    }
+    // SAFETY: kills the timer created above on this thread.
+    unsafe {
+        let _ = KillTimer(None, timer);
+    }
+    release(&mut installer, handle);
+    shared.any_owned.store(false, Ordering::SeqCst);
+    SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// Handle to the running hook thread.
+#[cfg(windows)]
+struct SearchHookThread {
+    id: u32,
+    shared: Arc<SearchHookShared>,
+    worker: JoinHandle<()>,
+}
+
+#[cfg(windows)]
+fn spawn_search_hook_thread<I: SearchHookInstaller>(
+    installer: I,
+    shared: Arc<SearchHookShared>,
+) -> Result<SearchHookThread, String> {
+    let (ready, wait) = mpsc::sync_channel(1);
+    let thread_shared = shared.clone();
+    let worker = thread::Builder::new()
+        .name("jasonshell-search-hook".into())
+        .spawn(move || run_search_hook_thread(installer, thread_shared, ready))
+        .map_err(|error| format!("failed to start Search keyboard hook thread: {error}"))?;
+    match wait.recv() {
+        Ok(Ok(id)) => Ok(SearchHookThread { id, shared, worker }),
+        result => {
+            let _ = worker.join();
+            Err(match result {
+                Ok(Err(error)) => error,
+                _ => "Search keyboard hook thread failed to start".into(),
+            })
+        }
+    }
+}
+
+#[cfg(windows)]
+impl SearchHookThread {
+    fn post(&self, message: u32) -> bool {
+        // SAFETY: plain thread-message post to the hook thread id; no pointers are passed.
+        unsafe { PostThreadMessageW(self.id, message, WPARAM(0), LPARAM(0)) }.is_ok()
+    }
+
+    /// Asks the hook thread to install a fresh hook (coalesced: one outstanding request).
+    fn reinstall(&self) -> bool {
+        if self.shared.stop.load(Ordering::Acquire) {
+            return false;
+        }
+        if self.shared.reinstall_pending.swap(true, Ordering::AcqRel) {
+            return true;
+        }
+        let posted = self.post(WM_SEARCH_HOOK_REINSTALL);
+        if !posted {
+            self.shared
+                .reinstall_pending
+                .store(false, Ordering::Release);
+        }
+        posted
+    }
+
+    /// Asks the hook thread to drop stale held-key state.
+    fn resync(&self) -> bool {
+        !self.shared.stop.load(Ordering::Acquire) && self.post(WM_SEARCH_HOOK_RESYNC)
+    }
+
+    /// Flags the stop (read by the retirement timer even when the post fails) and wakes the thread.
+    fn stop(&self) -> bool {
+        self.shared.stop.store(true, Ordering::Release);
+        self.post(WM_SEARCH_HOOK_STOP)
+    }
+
+    fn join(self) -> thread::Result<()> {
+        self.worker.join()
+    }
+}
+
+/// The virtual key behind a dispatched (standard or custom) press; none for capture/discarded routes.
+#[cfg(windows)]
+fn routed_press_key(state: &NativeState, route: &HotkeyRoute) -> Option<u32> {
+    match route {
+        HotkeyRoute::Dispatch(id) => HOTKEY_IDS
+            .iter()
+            .position(|candidate| candidate == id)
+            .and_then(|index| state.current[index])
+            .map(|binding| binding.key),
+        HotkeyRoute::DispatchCustom(slot) => state
+            .custom_active
+            .iter()
+            .find(|active| active.native_id == native_id(*slot))
+            .and_then(|active| {
+                registry_binding(&active.binding, ConfiguredHotkeyAction::Search).ok()
+            })
+            .map(|binding| binding.key),
+        HotkeyRoute::Discard | HotkeyRoute::Capture(_) => None,
+    }
+}
+
+/// After a routed `WM_HOTKEY`: when the hook did not see the press, maybe replace it (rate limited, and not
+/// for the expected higher-integrity blind spot) and always drop stale held-key state.
+#[cfg(windows)]
+fn watch_hook_liveness(
+    liveness: &mut HookLiveness,
+    hook: &SearchHookThread,
+    observed: Option<bool>,
+) {
+    let Some(false) = observed else {
+        return;
+    };
+    let action = liveness.on_hotkey(false, foreground_privilege(), std::time::Instant::now());
+    if action == LivenessAction::Reinstall {
+        hook.reinstall();
+    }
+    hook.resync();
 }
 
 #[cfg(windows)]
@@ -1439,7 +2168,7 @@ use tauri::Manager;
 
 #[cfg(windows)]
 #[rustfmt::skip]
-fn dispatch_hotkey(app_handle: &AppHandle, id: i32, registry: &ActiveBindings) {
+fn dispatch_hotkey(app_handle: &AppHandle, id: i32, registry: &ActiveBindings, search_press: impl FnOnce() -> bool) {
     let Ok(_admission) = crate::graceful_exit::admit_mutation(app_handle) else { return; };
     let Some(index) = HOTKEY_IDS
         .iter()
@@ -1450,8 +2179,9 @@ fn dispatch_hotkey(app_handle: &AppHandle, id: i32, registry: &ActiveBindings) {
     let Some(binding) = registry[index] else { return; };
     match binding.action {
         ConfiguredHotkeyAction::Search => {
-            // Registration reserves/conflict-checks the chord; only the native
-            // trigger owner queues Search. Never double-toggle via WM_HOTKEY.
+            // Fallback only: the press reaches SearchDispatch::queue solely when the hook did not observe it
+            // (the closure decides), never an emission of its own. Observed presses are never double-toggled.
+            let _ = search_press();
         }
         ConfiguredHotkeyAction::Terminal => {
             let _ = app_handle.emit_to(crate::shell_windows::TOP_BAR_LABEL, crate::contracts::events::TERMINAL_TOGGLE_PANEL, ());
@@ -1507,53 +2237,26 @@ fn run_hotkey_thread(
             return;
         }
     };
-    // Install inactive observation first. A pre-hook sample could miss a Ctrl
-    // release in the installation gap and misclassify later ordinary Space.
-    SEARCH_HOOK.with(|slot| {
-        *slot.borrow_mut() = Some(SearchHookState {
-            ownership: SearchKeyOwnership::default(),
-            pressed: [false; 256],
-            startup_observed: Some([None; 256]),
-            dispatch: dispatch.clone(),
-        })
-    });
-    // The callback is in the process image, whose module remains loaded until
-    // process exit. Supply its handle explicitly for this desktop-wide hook.
-    let hook = match unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
-        SetWindowsHookExW(
-            WH_KEYBOARD_LL,
-            Some(search_keyboard_hook),
-            Some(windows::Win32::Foundation::HINSTANCE(module.0)),
-            0,
-        )
-    }) {
+    // The low-level hook lives on its own thread so a slow message loop here (IPC, registration, capture
+    // requests) can never make Windows skip the hook; that thread reports ready after its startup reconcile.
+    let shared = Arc::new(SearchHookShared::new());
+    let _ = shared.dispatch.set(dispatch.clone());
+    let hook = match spawn_search_hook_thread(Win32SearchHookInstaller, shared.clone()) {
         Ok(hook) => hook,
         Err(error) => {
-            SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
             dispatch.retire();
             let _ = dispatch_worker.join();
-            let _ = ready.send(Err(format!(
-                "failed to install Search keyboard hook: {error}"
-            )));
+            let _ = ready.send(Err(error));
             return;
         }
     };
-    let mut snapshot = [false; 256];
-    for (key, down) in snapshot.iter_mut().enumerate() {
-        *down = unsafe { GetAsyncKeyState(key as i32) } < 0;
-    }
-    SEARCH_HOOK.with(|slot| {
-        if let Some(state) = slot.borrow_mut().as_mut() {
-            // LL callbacks precede async-state updates: their observed transitions
-            // must override any older per-key sample. No Win32 calls while borrowed.
-            let pressed = reconcile_search_startup_keys(
-                snapshot,
-                state.startup_observed.take().unwrap_or([None; 256]),
-            );
-            state.pressed = pressed;
-            state.ownership.held = pressed;
-        }
+    SEARCH_CONTROL.with(|slot| {
+        *slot.borrow_mut() = Some(SearchControl {
+            shared: shared.clone(),
+            dispatch: dispatch.clone(),
+        })
     });
+    let mut liveness = HookLiveness::default();
     let mut state = NativeState::new(
         StandardHotkeyRegistry::from_settings(&StandardHotkeySettings::default())
             .expect("valid defaults"),
@@ -1564,31 +2267,25 @@ fn run_hotkey_thread(
     let timer = unsafe { SetTimer(None, 0, 100, None) };
     if timer == 0 {
         dispatch.retire();
-        let _ = unsafe { UnhookWindowsHookEx(hook) };
-        SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
-        let _ = dispatch_worker.join();
+        let _ = hook.stop();
+        let hook_panicked = hook.join().is_err();
+        SEARCH_CONTROL.with(|slot| *slot.borrow_mut() = None);
+        if dispatch_worker.join().is_err() || hook_panicked {
+            EXIT_DRAIN_FAILED.store(true, std::sync::atomic::Ordering::Release);
+        }
         let _ = ready.send(Err(
             "failed to create hotkey capture retirement timer".into()
         ));
         return;
     }
     let published = ready.send(Ok(unsafe { GetCurrentThreadId() })).is_ok();
-    let mut stopping_at = None;
-    let mut drain_timer = 0;
+    let mut stopping_at: Option<std::time::Instant> = None;
     while published && unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         let expired = state.expire(&app_handle);
-        if stopping_at.is_none() {
-            refresh_search_state(&state);
-        }
+        refresh_search_state(&state);
         match message.message {
             WM_REPLACE_HOTKEYS | WM_TIMER => {
                 while let Ok(request) = requests.try_recv() {
-                    // Dropping an opaque request disconnects its response, so
-                    // callers fail rather than mutating native state after stop.
-                    if stopping_at.is_some() {
-                        drop(request);
-                        continue;
-                    }
                     refresh_search_binding(None);
                     (request.run)(&mut state, &app_handle);
                     refresh_search_state(&state);
@@ -1613,6 +2310,13 @@ fn run_hotkey_thread(
                     if state.revision != previous_revision {
                         state.fence();
                     }
+                    // Every dispatched (not captured) press tells whether the hook saw it. Search from
+                    // WM_HOTKEY is only the fallback for a press the hook never saw: it still goes through
+                    // SearchDispatch::queue and the exit admission inside dispatch_hotkey.
+                    let press_key = routed_press_key(&state, &route);
+                    let observed = press_key
+                        .map(|key| shared.observations.observed_recently(key, message.time));
+                    watch_hook_liveness(&mut liveness, &hook, observed);
                     match route {
                         HotkeyRoute::Discard => {}
                         HotkeyRoute::Capture(payload) => {
@@ -1632,7 +2336,16 @@ fn run_hotkey_thread(
                             }
                         }
                         HotkeyRoute::Dispatch(id) => {
-                            dispatch_hotkey(&app_handle, id, &state.current)
+                            dispatch_hotkey(&app_handle, id, &state.current, || {
+                                press_key.is_some_and(|key| {
+                                    route_search_hotkey(
+                                        &shared.observations,
+                                        key,
+                                        message.time,
+                                        || dispatch.queue(),
+                                    )
+                                })
+                            })
                         }
                         HotkeyRoute::DispatchCustom(slot) => {
                             // The press is handed to a blocking worker; the message thread never waits. The
@@ -1650,65 +2363,62 @@ fn run_hotkey_thread(
                 }
             }
             WM_STOP_HOTKEYS => {
-                if stopping_at.is_none() {
-                    dispatch.retire();
-                    refresh_search_binding(None);
-                    stopping_at = Some(std::time::Instant::now());
-                    drain_timer = unsafe { SetTimer(None, 0, 10, None) };
-                }
+                stopping_at = Some(std::time::Instant::now());
+                dispatch.retire();
+                refresh_search_binding(None);
+                break;
             }
             _ => {}
         }
-        if let Some(start) = stopping_at {
-            let owned = SEARCH_HOOK.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .is_some_and(|s| s.ownership.owned.iter().any(|owned| *owned))
-            });
-            if !owned
-                || drain_timer == 0
-                || start.elapsed() >= std::time::Duration::from_millis(250)
-            {
-                break;
-            }
-        }
     }
+    // Opaque requests still queued are dropped, so their callers fail rather than
+    // mutating native state after stop.
+    drop(requests);
     state.retire();
     let _ = unsafe { KillTimer(None, timer) };
+    // Stop order: retire the dispatcher, clear the binding, give a held trigger key a bounded chance to be
+    // released through the hook, then stop and join the hook thread before the dispatcher is finished.
     dispatch.retire();
-    if drain_timer != 0 {
-        unsafe {
-            let _ = KillTimer(None, drain_timer);
-        }
+    refresh_search_binding(None);
+    // The 250 ms drain budget counts from the stop request, not from when this thread got here.
+    let budget = std::time::Duration::from_millis(250)
+        .saturating_sub(stopping_at.map_or(std::time::Duration::ZERO, |at| at.elapsed()));
+    if !wait_owned_drained(&shared, budget) {
+        tracing::warn!(
+            "Search trigger key still held at hook shutdown; releasing it with the hook"
+        );
     }
-    while unsafe { UnhookWindowsHookEx(hook) }.is_err() {
-        thread::sleep(std::time::Duration::from_millis(25));
-    }
-    SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
+    // If the stop post fails, the hook thread's retirement timer and stop flag still end it.
+    let _ = hook.stop();
+    let hook_panicked = hook.join().is_err();
+    SEARCH_CONTROL.with(|slot| *slot.borrow_mut() = None);
     for slot in std::mem::take(&mut state.custom_active) {
         Win32HotkeyOs.unregister(slot.native_id);
     }
     for (index, binding) in state.current.iter().enumerate() {
         if binding.is_some() {
-            loop {
-                match unsafe { UnregisterHotKey(None, HOTKEY_IDS[index]) } {
-                    Ok(()) => break,
-                    Err(error)
-                        if error.code()
-                            == windows::core::HRESULT::from_win32(
-                                windows::Win32::Foundation::ERROR_HOTKEY_NOT_REGISTERED.0,
-                            ) =>
-                    {
-                        break
-                    }
-                    Err(_) => thread::sleep(std::time::Duration::from_millis(25)),
-                }
+            let outcome = release_bounded(
+                || {
+                    // SAFETY: unregisters an id this thread registered; an already-gone id counts as released.
+                    attempt_from_result(unsafe { UnregisterHotKey(None, HOTKEY_IDS[index]) })
+                },
+                pause_between_attempts,
+            );
+            if let ReleaseOutcome::GaveUp {
+                attempts,
+                last_error,
+            } = outcome
+            {
+                tracing::warn!(
+                    "hotkey {} release gave up after {attempts} attempts (error {last_error})",
+                    HOTKEY_IDS[index]
+                );
             }
         }
     }
     // Retired queued work cannot be admitted; a pre-retirement permit may
     // finish before this thread is reaped and another install can begin.
-    if dispatch_worker.join().is_err() {
+    if dispatch_worker.join().is_err() || hook_panicked {
         EXIT_DRAIN_FAILED.store(true, std::sync::atomic::Ordering::Release);
     }
 }
@@ -1932,6 +2642,10 @@ include!("../tests/fixtures/search_hotkey_ownership.rs");
 
 #[cfg(test)]
 include!("../tests/fixtures/custom_hotkey_registry_acceptance.rs");
+
+#[cfg(all(test, windows))]
+#[path = "search_hook_watchdog_tests.rs"]
+mod search_hook_watchdog_tests;
 
 #[cfg(not(windows))]
 pub fn configure_standard_hotkeys(

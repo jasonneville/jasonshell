@@ -282,12 +282,28 @@ mod search_ownership_acceptance {
             SEARCH_HOOK.with(|slot| {
                 assert!(slot.borrow().is_none());
                 let mut pressed = [false; 256];
-                // Seed an observed held trigger so refresh_search_binding takes
-                // its short-circuit path, never samples the real desktop state.
+                // Seed an observed held trigger. refresh_search_binding samples the real desktop key state
+                // ONLY when the published binding really changes to Some(..) (the end-of-capture re-publish);
+                // every assertion below is independent of that sample (the trigger is already held through
+                // fixture_event, or Search is withdrawn), so no test depends on the physical keyboard.
                 pressed[SPACE as usize] = true;
+                // WIN-11: the hook state lives on the hook thread and reads the binding the hotkey thread
+                // publishes; this single test thread plays both roles.
+                let shared = Arc::new(SearchHookShared::new());
+                let _ = shared.dispatch.set(dispatch.clone());
+                // The hook state above is seeded directly with Ctrl+Space, so the published word must say the
+                // same. Otherwise capture-begin's `None` is "unchanged" (publish_binding is a no-op for an
+                // unchanged binding) and ownership would never be withdrawn.
+                shared.binding.store(
+                    pack_binding(0, false, ready("Ctrl+Space").binding),
+                    Ordering::SeqCst,
+                );
+                SEARCH_CONTROL.with(|control| {
+                    *control.borrow_mut() = Some(SearchControl { shared: shared.clone(), dispatch });
+                });
                 *slot.borrow_mut() = Some(SearchHookState {
                     ownership: ready("Ctrl+Space"), pressed,
-                    startup_observed: None, dispatch,
+                    startup_observed: None, shared, generation: 0, held_by_hook: 0,
                 });
             });
             Cleanup
@@ -297,8 +313,11 @@ mod search_ownership_acceptance {
             SEARCH_HOOK.with(|slot| {
                 let mut slot = slot.borrow_mut();
                 let state = slot.as_mut().unwrap();
+                apply_published_binding(state);
                 state.pressed[SPACE as usize] = down;
-                state.ownership.handle_event(0, SPACE, down, ctrl(), || state.dispatch.queue())
+                state.ownership.handle_event(0, SPACE, down, ctrl(), || {
+                    state.shared.dispatch.get().unwrap().queue()
+                })
             })
         }
 
@@ -319,6 +338,8 @@ mod search_ownership_acceptance {
             assert!(!fixture_event(true), "capture must not acquire a fresh trigger");
             assert!(!fixture_event(false));
             assert_eq!(drain_search_messages(), 0);
+            // Not only the closed gate: the binding itself was withdrawn (published as a real change).
+            SEARCH_HOOK.with(|slot| assert_eq!(slot.borrow().as_ref().unwrap().ownership.binding, None));
             let search = native.current[0].unwrap();
             let packed = search.key << 16 | MOD_CONTROL.0;
             let route = native.route_hotkey_observed(1, 1, packed, now, true);
@@ -342,7 +363,7 @@ mod search_ownership_acceptance {
             assert!(!fixture_event(true), "trigger starts unowned during capture");
             native.capture_transition(capture_caller(), "end", 1, ack["leaseId"].as_str(), now, true).unwrap();
             native.fence();
-            refresh_search_state(&native); // Observed preheld trigger avoids OS sampling.
+            refresh_search_state(&native); // Re-publishes Search: one read-only GetAsyncKeyState(Space); result unused (held already true).
             assert!(dispatch.try_admit_emission().is_none(), "old queued Search cannot replay after capture");
             assert!(!fixture_event(true), "preheld repeat cannot acquire halfway through gesture");
             assert!(!fixture_event(false));
@@ -371,7 +392,7 @@ mod search_ownership_acceptance {
             assert!(!dispatch.queue());
             dispatch.retire();
             native.retire_observed();
-            refresh_search_state(&native); // Preseeded pressed key, no native input sampling.
+            refresh_search_state(&native); // Re-publishes Search: one read-only GetAsyncKeyState(Space); no assertion depends on it.
             dispatch.pending.store(true, Ordering::Release);
             assert!(dispatch.try_admit_emission().is_none(), "capture resume cannot erase permanent retirement");
             assert_eq!(drain_search_messages(), 0);
@@ -501,12 +522,7 @@ mod search_ownership_acceptance {
             let mut message = MSG::default();
             // Create only this test thread's message queue; no hook/window exists.
             unsafe { let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE); }
-            Arc::new(SearchDispatch {
-                id: unsafe { GetCurrentThreadId() },
-                pending: AtomicBool::new(false),
-                retired: AtomicBool::new(false),
-                emission_gate: std::sync::atomic::AtomicU8::new(0),
-            })
+            Arc::new(SearchDispatch::new(unsafe { GetCurrentThreadId() }))
         }
 
         fn drain_search_messages() -> usize {
@@ -522,6 +538,7 @@ mod search_ownership_acceptance {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 SEARCH_HOOK.with(|slot| *slot.borrow_mut() = None);
+                SEARCH_CONTROL.with(|slot| *slot.borrow_mut() = None);
                 drain_search_messages();
             }
         }
@@ -580,11 +597,17 @@ mod search_ownership_acceptance {
                     assert!(slot.borrow().is_none());
                     let mut pressed = [false; 256];
                     pressed[modifier] = true;
+                    let shared = Arc::new(SearchHookShared::new());
+                    let _ = shared.dispatch.set(dispatch.clone());
                     *slot.borrow_mut() = Some(SearchHookState {
-                        ownership: ready(chord), pressed, startup_observed: None, dispatch: dispatch.clone(),
+                        ownership: ready(chord), pressed, startup_observed: None, shared,
+                        generation: 0, held_by_hook: 0,
                     });
                 });
-                let input = KBDLLHOOKSTRUCT { vkCode: SPACE, ..KBDLLHOOKSTRUCT::default() };
+                // The callback screens stale events (WIN-11), so stamp the event with the current tick.
+                let input = KBDLLHOOKSTRUCT {
+                    vkCode: SPACE, time: unsafe { GetTickCount() }, ..KBDLLHOOKSTRUCT::default()
+                };
                 let pointer = LPARAM((&input as *const KBDLLHOOKSTRUCT) as isize);
                 // Stack-owned callback data only: this does not send desktop input
                 // or register the function with Windows. All calls take owned path.

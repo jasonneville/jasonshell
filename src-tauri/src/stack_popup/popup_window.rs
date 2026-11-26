@@ -7,7 +7,6 @@ use crate::stack_popup::models::{
 use crate::stack_popup::paths::normalize_existing_dir;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -652,7 +651,7 @@ fn save_stack_popup_size_to_path(path: &Path, size: StackPopupLogicalSize) -> Re
     };
     let bytes = serde_json::to_vec_pretty(&file)
         .map_err(|error| format!("Failed to serialize stack popup geometry: {error}"))?;
-    write_file_atomic(path, &bytes)
+    crate::atomic_file::write_atomic(path, &bytes)
         .map_err(|error| format!("Failed to write stack popup geometry: {error}"))
 }
 
@@ -664,47 +663,6 @@ fn backup_corrupt_stack_popup_geometry(path: &Path) -> Result<(), String> {
     let backup = path.with_extension(format!("json.corrupt-{timestamp}"));
     fs::rename(path, backup)
         .map_err(|error| format!("Failed to back up corrupt stack popup geometry: {error}"))
-}
-
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    fs::write(&temp_path, bytes)?;
-    atomic_rename(&temp_path, path)
-}
-
-#[cfg(windows)]
-fn atomic_rename(source: &Path, destination: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    let source = source
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let destination = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    // SAFETY: `source` and `destination` are NUL-terminated UTF-16 path buffers
-    // that remain alive for the duration of the MoveFileExW call.
-    unsafe {
-        MoveFileExW(
-            PCWSTR(source.as_ptr()),
-            PCWSTR(destination.as_ptr()),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-        .map_err(io::Error::other)
-    }
-}
-
-#[cfg(not(windows))]
-fn atomic_rename(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::rename(source, destination)
 }
 
 fn stack_popup_geometry_path(app_handle: &AppHandle) -> Option<PathBuf> {
@@ -969,3 +927,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "popup_window_atomic_tests.rs"]
+mod atomic_tests;

@@ -7,6 +7,10 @@ use std::sync::{Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::native_release::{
+    attempt_from_bool, attempt_from_result, pause_between_attempts, release_bounded,
+    ReleaseAttempt, ReleaseOutcome,
+};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -553,27 +557,54 @@ fn coalesce_hook_wake_timeout(
         .unwrap_or(true)
 }
 
+/// One warning per abandoned handle; the worker carries on with the rest of its cleanup.
+fn warn_release_gave_up(what: &str, outcome: ReleaseOutcome) {
+    if let ReleaseOutcome::GaveUp {
+        attempts,
+        last_error,
+    } = outcome
+    {
+        tracing::warn!("{what} release gave up after {attempts} attempts (error {last_error})");
+    }
+}
+
 fn cleanup_worker(hwnd: HWND, hooks: Vec<HWINEVENTHOOK>, hinstance: HINSTANCE) {
     SHELL_MSG_ID.store(0, Ordering::SeqCst);
     let _ = unsafe { deregister_shell_hook_window(hwnd) };
-    let mut hooks = hooks;
-    // These registrations belong to this native thread. Failed release remains
-    // on the SAME worker; the external bounded drain retains its JoinHandle.
-    while !hooks.is_empty() {
-        hooks.retain(|hook| !unsafe { UnhookWinEvent(*hook) }.as_bool());
-        if !hooks.is_empty() {
-            thread::sleep(std::time::Duration::from_millis(25));
-        }
+    // These registrations belong to this native thread. Each release is bounded: a handle that will not
+    // release is logged once and abandoned, so this worker always returns and reaches its completion line.
+    for hook in hooks {
+        let outcome = release_bounded(
+            || {
+                attempt_from_bool(|| {
+                    // SAFETY: `hook` was returned by SetWinEventHook on this thread.
+                    unsafe { UnhookWinEvent(hook) }.as_bool()
+                })
+            },
+            pause_between_attempts,
+        );
+        warn_release_gave_up("WinEvent hook", outcome);
     }
-    while unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
-        if unsafe { DestroyWindow(hwnd) }.is_ok() {
-            break;
-        }
-        thread::sleep(std::time::Duration::from_millis(25));
-    }
-    while unsafe { UnregisterClassW(class_name(), Some(hinstance)) }.is_err() {
-        thread::sleep(std::time::Duration::from_millis(25));
-    }
+    let outcome = release_bounded(
+        || {
+            // SAFETY: plain validity query on a window handle this worker created.
+            if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
+                return ReleaseAttempt::AlreadyGone;
+            }
+            // SAFETY: `hwnd` was created by this thread, which is the one destroying it.
+            attempt_from_result(unsafe { DestroyWindow(hwnd) })
+        },
+        pause_between_attempts,
+    );
+    warn_release_gave_up("hook window", outcome);
+    let outcome = release_bounded(
+        || {
+            // SAFETY: the class was registered by this worker with this module handle.
+            attempt_from_result(unsafe { UnregisterClassW(class_name(), Some(hinstance)) })
+        },
+        pause_between_attempts,
+    );
+    warn_release_gave_up("hook window class", outcome);
     println!("{{\"kind\":\"nativeHookCleanup\"}}");
     let _ = io::stdout().flush();
 }

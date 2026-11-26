@@ -1557,3 +1557,191 @@ fn lifecycle_pending_create_late_return_cannot_publish_or_dispose_newer_generati
     f.clean();
     assert_cleanup_exact_once(&f);
 }
+
+// ---- WIN-24: native-only cancellation after a snip window's web view process failed ----
+
+#[test]
+fn failed_overlay_generation_rolls_back_exactly_like_the_renderers_own_cancel() {
+    let normal = Fixture::new();
+    let (t, a, _) = normal.selecting();
+    normal.core.cancel(a, t).unwrap();
+    normal.clean();
+
+    let failed = Fixture::new();
+    let (t, _, _) = failed.selecting();
+    assert!(failed.core.cancel_failed_generation(&t.generation));
+    failed.clean();
+    assert_cleanup_exact_once(&failed);
+    assert_eq!(
+        failed.trace(),
+        normal.trace(),
+        "same rollback, same disposal order"
+    );
+}
+
+#[test]
+fn failed_generation_is_ignored_when_wrong_malformed_idle_or_repeated() {
+    let f = Fixture::new();
+    for noise in ["1", "0", "", "abc", "-1"] {
+        assert!(
+            !f.core.cancel_failed_generation(noise),
+            "idle must ignore {noise:?}"
+        );
+    }
+    let (t, a, _) = f.selecting();
+    let before = f.trace();
+    let wrong = (t.generation.parse::<u64>().unwrap() + 1000).to_string();
+    let longer = format!("{}0", t.generation);
+    for noise in [wrong.as_str(), "", "abc", "-1", longer.as_str()] {
+        assert!(!f.core.cancel_failed_generation(noise), "{noise:?}");
+    }
+    assert_eq!(f.trace(), before, "no effect for a non-matching generation");
+    assert_eq!(f.core.inspect().token, Some(t.clone()));
+    assert!(f.core.cancel_failed_generation(&t.generation));
+    let after = f.trace();
+    assert!(
+        !f.core.cancel_failed_generation(&t.generation),
+        "repeat cancels once"
+    );
+    assert_eq!(f.trace(), after);
+    assert!(
+        f.core.cancel(a, t).is_err(),
+        "the renderer's late cancel is stale, not a second rollback"
+    );
+    f.clean();
+    assert_cleanup_exact_once(&f);
+}
+
+#[test]
+fn failed_preview_generation_disposes_and_a_following_snip_can_start() {
+    let f = Fixture::new();
+    let (t, _p) = f.preview();
+    assert!(f.core.cancel_failed_generation(&t.generation));
+    f.clean();
+    assert!(!f.core.cancel_failed_generation(&t.generation));
+    let (next, a, _) = f.selecting();
+    assert_ne!(next, t);
+    f.core.cancel(a, next).unwrap();
+    f.clean();
+}
+
+#[test]
+fn failed_replacement_generation_restores_the_original_preview() {
+    let f = Fixture::new();
+    let (old, _p) = f.preview();
+    let before = f.core.inspect();
+    let (replacement, _, _) = f.selecting();
+    assert!(f.core.cancel_failed_generation(&replacement.generation));
+    let after = f.core.inspect();
+    assert_eq!(after.token, Some(old.clone()));
+    assert_eq!(after.window_ids, before.window_ids);
+    assert_eq!(after.image_bytes, before.image_bytes);
+}
+
+#[test]
+fn failed_generation_does_not_cancel_a_completion_in_flight() {
+    let f = Fixture::new();
+    let (t, a, _) = f.selecting();
+    f.core
+        .begin_selection(a.clone(), t.clone(), "m0".into())
+        .unwrap();
+    let (g, entered, release) = gate();
+    *f.windows.create_gate.lock().unwrap() = Some(g);
+    let core = f.core.clone();
+    let (token, caller) = (t.clone(), a.clone());
+    let worker = thread::spawn(move || core.complete(caller, token, "m0".into(), rect()));
+    entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    let cancelled = f.core.cancel_failed_generation(&t.generation);
+    release.send(()).unwrap();
+    assert_eq!(worker.join().unwrap(), Ok(true));
+    assert!(!cancelled, "completion owns the pin and wins");
+    assert_eq!(f.core.inspect().token, Some(t.clone()));
+    let p = f.windows.preview(&t);
+    f.core.dismiss(p, t).unwrap();
+    f.clean();
+}
+
+#[test]
+fn failed_retained_preview_during_a_replacement_is_disposed_and_never_restored() {
+    let f = Fixture::new();
+    let (old, old_preview) = f.preview();
+    let (replacement, a, _) = f.selecting();
+    assert_eq!(f.core.inspect().token, Some(replacement.clone()));
+    // The ORIGINAL preview's renderer dies while the replacement is selecting.
+    assert!(f.core.cancel_failed_generation(&old.generation));
+    assert!(
+        f.trace()
+            .contains(&format!("close:{}", old_preview.window_id)),
+        "the dead preview window is closed now"
+    );
+    assert_eq!(
+        f.core.inspect().token,
+        Some(replacement.clone()),
+        "the replacement session is untouched"
+    );
+    assert!(
+        !f.core.cancel_failed_generation(&old.generation),
+        "repeat is a no-op"
+    );
+    // Cancelling the replacement restores nothing: the dead preview is gone for good.
+    f.core.cancel(a, replacement).unwrap();
+    f.clean();
+    assert_cleanup_exact_once(&f);
+}
+
+#[test]
+fn replacement_can_still_complete_after_the_retained_preview_died() {
+    let f = Fixture::new();
+    let (old, _) = f.preview();
+    let (replacement, a, _) = f.selecting();
+    assert!(f.core.cancel_failed_generation(&old.generation));
+    f.core
+        .begin_selection(a.clone(), replacement.clone(), "m0".into())
+        .unwrap();
+    assert!(f
+        .core
+        .complete(a, replacement.clone(), "m0".into(), rect())
+        .unwrap());
+    assert_eq!(f.core.inspect().token, Some(replacement.clone()));
+    let p = f.windows.preview(&replacement);
+    f.core.dismiss(p, replacement).unwrap();
+    f.clean();
+}
+
+#[test]
+fn failed_generation_does_not_cancel_a_copy_in_flight() {
+    let f = Fixture::new();
+    let (t, p) = f.preview();
+    let (g, entered, release) = gate();
+    *f.clipboard.gate.lock().unwrap() = Some(g);
+    let core = f.core.clone();
+    let (token, caller) = (t.clone(), p.clone());
+    let worker = thread::spawn(move || core.copy(caller, token));
+    entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    let cancelled = f.core.cancel_failed_generation(&t.generation);
+    release.send(()).unwrap();
+    assert!(worker.join().unwrap().is_ok());
+    assert!(!cancelled, "a copy in flight owns the pin and wins");
+    assert_eq!(f.core.inspect().token, Some(t.clone()));
+    f.core.dismiss(p, t).unwrap();
+    f.clean();
+}
+
+#[test]
+fn failed_generation_does_not_cancel_a_save_in_flight() {
+    let f = Fixture::new();
+    let (t, p) = f.preview();
+    let (g, entered, release) = gate();
+    *f.picker.gate.lock().unwrap() = Some(g);
+    let core = f.core.clone();
+    let (token, caller) = (t.clone(), p.clone());
+    let worker = thread::spawn(move || core.save(caller, token));
+    entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    let cancelled = f.core.cancel_failed_generation(&t.generation);
+    release.send(()).unwrap();
+    assert!(worker.join().unwrap().is_ok());
+    assert!(!cancelled, "a save in flight owns the pin and wins");
+    assert_eq!(f.core.inspect().token, Some(t.clone()));
+    f.core.dismiss(p, t).unwrap();
+    f.clean();
+}

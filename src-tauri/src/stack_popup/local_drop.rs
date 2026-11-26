@@ -1,6 +1,16 @@
 use super::models::{
     StackDeleteResult, StackLocalDropResult, StackPasteFailure, StackUndoMoveResult,
 };
+// Own instance of the reparse classification, on purpose: this module is also compiled standalone
+// by `tests/stack_move_undo.rs`, where only `models` exists as a sibling, so it cannot reach
+// `stack_popup::reparse` through `super`.
+#[path = "reparse.rs"]
+#[allow(dead_code, clippy::duplicate_mod)]
+mod reparse;
+use reparse::{
+    enclosing_sync_root, plan_move_method, reparse_kind_of_handle, reparse_kind_of_path,
+    MoveMethod, ReparseKind, SYNC_FOLDER_MOVE_REFUSED,
+};
 use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
@@ -220,6 +230,22 @@ impl UndoItem {
         if undo_identity(&file)? != self.id || !entry_has_single_link(&file)? {
             return Err("Moved item changed".into());
         }
+        // Undo is the inverse of a move that was routed safely, so a cloud item only ever returns
+        // within its sync root. If a plain item became a cloud placeholder after the move, the
+        // same routing applies to the way back: never rename it out of its root.
+        // A plain folder may hold cloud children, so the routing covers every item, not only
+        // placeholders: the root is the topmost cloud ancestor-or-self on the whole chain.
+        {
+            let current_path = self.current.path.join(&self.current_leaf);
+            match plan_move_method(&current_path, &self.original.path, reparse_kind_of_path)? {
+                MoveMethod::Rename => {}
+                MoveMethod::CopyDelete => {
+                    return Err(
+                        "A OneDrive item cannot be moved back out of its sync folder".into(),
+                    )
+                }
+            }
+        }
         rename_without_replacement(&file, original_handle, &self.original_leaf)
     }
 }
@@ -323,9 +349,14 @@ fn identify_entry(file: File) -> Result<(File, FileIdentity, bool), String> {
 
 fn entry_identity(file: &File) -> Result<(FileIdentity, bool, bool), String> {
     let info = entry_info(file)?;
-    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-        || (info.nFileIndexHigh == 0 && info.nFileIndexLow == 0)
-    {
+    // Only name-surrogate reparse points (junctions, symlinks) are links. Cloud placeholders and
+    // other data reparse points are ordinary entries; the tag is read from this very handle (which
+    // was opened without following links), and only when the reparse attribute is present.
+    let linked = info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        && reparse_kind_of_handle(file)
+            .map_err(|error| format!("Local drop identity unavailable: {error}"))?
+            == ReparseKind::NameSurrogate;
+    if linked || (info.nFileIndexHigh == 0 && info.nFileIndexLow == 0) {
         return Err("Local drop requires non-linked entries with filesystem identity".into());
     }
     let directory = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
@@ -341,6 +372,12 @@ fn open_child(
     leaf: &OsStr,
     delete: bool,
 ) -> Result<(File, FileIdentity, bool), String> {
+    identify_entry(open_child_unchecked(parent, leaf, delete)?)
+}
+
+/// Opens `leaf` under the pinned `parent` without following links and without judging what it is;
+/// callers classify the returned handle (the recoverable-delete path refuses every reparse kind).
+fn open_child_unchecked(parent: &File, leaf: &OsStr, delete: bool) -> Result<File, String> {
     // The windows crate gates this NT routine behind Wdk_Foundation. Bind its
     // documented ABI locally to keep the existing Windows feature set unchanged.
     #[repr(C)]
@@ -406,7 +443,7 @@ fn open_child(
         ));
     }
     // SAFETY: NtOpenFile produced a fresh owned file handle on success.
-    identify_entry(unsafe { File::from_raw_handle(output.0) })
+    Ok(unsafe { File::from_raw_handle(output.0) })
 }
 
 fn entry_info(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION, String> {
@@ -522,7 +559,7 @@ impl Sources {
         }
         let original = undo_identity(&_parent).ok().map(|id| {
             Arc::new(MoveDirectory {
-                path: self.parent,
+                path: self.parent.clone(),
                 id,
                 delete_chain: None,
             })
@@ -540,11 +577,28 @@ impl Sources {
             undo_move_id: None,
         };
         let mut undo_items = Vec::with_capacity(self.items.len());
+        // The pinned parent's kind decides whether a cloud item below it is a sync root itself.
+        // Any cloud ancestor of the source (plain folders may sit between) also encloses the item.
+        let parent_is_cloud = reparse_kind_of_handle(&_parent)
+            .map_err(|error| format!("Local drop identity unavailable: {error}"))?
+            == ReparseKind::Cloud
+            || enclosing_sync_root(&self.parent, reparse_kind_of_path)
+                .map_err(|error| format!("Local drop identity unavailable: {error}"))?
+                .is_some();
         for (path, expected) in self.items {
             let moved = (|| {
                 let (file, actual, _) = open_entry(&path, true, true)?;
                 if actual != expected {
                     return Err("Local drop source changed".into());
+                }
+                // A drop target is always a sibling inside the same parent, so a cloud item whose
+                // parent is also cloud stays inside its sync root (a plain rename is safe). A cloud
+                // item whose parent is not cloud IS a sync root and is never moved. Judged on the
+                // handle that is renamed, before anything moves.
+                let kind = reparse_kind_of_handle(&file)
+                    .map_err(|error| format!("Local drop identity unavailable: {error}"))?;
+                if kind == ReparseKind::Cloud && !parent_is_cloud {
+                    return Err(SYNC_FOLDER_MOVE_REFUSED.to_string());
                 }
                 let name = path.file_name().ok_or("Local drop source has no name")?;
                 let undo_id = undo_identity(&file).ok();
@@ -666,6 +720,63 @@ fn pin_directory_chain(path: &Path, create: bool) -> Result<Vec<PinnedDirectory>
     Ok(pinned)
 }
 
+/// Staging moves an item into the recovery folder, which lies outside any cloud sync root and
+/// cannot carry a reparse item's provider state, so EVERY reparse kind (links, cloud placeholders,
+/// data reparse points) is refused rather than silently stranded or turned into a delete.
+fn refuse_reparse_delete(file: &File) -> Result<(), String> {
+    match reparse_kind_of_handle(file)
+        .map_err(|error| format!("Local drop identity unavailable: {error}"))?
+    {
+        ReparseKind::None => Ok(()),
+        _ => Err(REPARSE_DELETE_REFUSED.into()),
+    }
+}
+
+const REPARSE_DELETE_REFUSED: &str =
+    "Deleting OneDrive or other reparse items is not supported by Stack Browser yet";
+
+/// A plain DIRECTORY enclosed in a sync root may already hold cloud placeholders, which staging
+/// would strand outside the root. Such a folder is refused when any descendant is a cloud item.
+/// The walk reads attributes only (no content, so nothing hydrates) and never enters a name
+/// surrogate. Any walk error is a refusal. A directory outside every sync root skips the walk.
+fn refuse_cloud_descendants(file: &File, path: &Path) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+    fn walk(directory: &Path) -> io::Result<bool> {
+        for entry in fs::read_dir(directory)? {
+            let entry_path = entry?.path();
+            let metadata = fs::symlink_metadata(&entry_path)?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                match reparse_kind_of_path(&entry_path)? {
+                    ReparseKind::Cloud => return Ok(true),
+                    ReparseKind::NameSurrogate => continue,
+                    _ => {}
+                }
+            }
+            if metadata.is_dir() && !metadata.file_type().is_symlink() && walk(&entry_path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    let refused = || Err(REPARSE_DELETE_REFUSED.to_string());
+    match file.metadata() {
+        Ok(metadata) if !metadata.is_dir() => return Ok(()),
+        Ok(_) => {}
+        Err(_) => return refused(),
+    }
+    match enclosing_sync_root(path, reparse_kind_of_path) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => match walk(path) {
+            Ok(false) => Ok(()),
+            _ => refused(),
+        },
+        Err(_) => refused(),
+    }
+}
+
 struct DeleteSource {
     path: PathBuf,
     ancestors: Vec<UndoIdentity>,
@@ -688,7 +799,10 @@ impl DeleteSource {
         if ancestors.iter().any(|ancestor| ancestor.id == staging.id) {
             return Err("Cannot delete recovery storage or its contents".into());
         }
-        let (file, _, _) = open_child(&parent.handle, leaf, false)?;
+        let file = open_child_unchecked(&parent.handle, leaf, false)?;
+        refuse_reparse_delete(&file)?;
+        refuse_cloud_descendants(&file, path)?;
+        let (file, _, _) = identify_entry(file)?;
         let id = undo_identity(&file)?;
         if id.0 != staging.id.0 || !entry_has_single_link(&file)? {
             return Err("Recoverable delete requires a same-volume, non-linked item".into());
@@ -729,7 +843,12 @@ impl DeleteSource {
             return Err("Original folder changed".into());
         }
         let original = ancestors.last().ok_or("Original folder unavailable")?;
-        let (source, _, _) = open_child(&original.handle, leaf, true)?;
+        // The refusal is judged on the handle that is renamed below, so the item cannot change
+        // kind between the check and the move, and nothing is created for a refused item.
+        let source = open_child_unchecked(&original.handle, leaf, true)?;
+        refuse_reparse_delete(&source)?;
+        refuse_cloud_descendants(&source, &self.path)?;
+        let (source, _, _) = identify_entry(source)?;
         if undo_identity(&source)? != self.id || !entry_has_single_link(&source)? {
             return Err("Original item changed".into());
         }

@@ -1498,7 +1498,7 @@ fn persist_settings_to_path(
     }
     let bytes = serde_json::to_vec_pretty(&value)
         .map_err(|error| format!("failed to serialize shell settings: {error}"))?;
-    write_file_atomic(path, &bytes)
+    crate::atomic_file::write_atomic(path, &bytes)
         .map_err(|error| format!("failed to write shell settings: {error}"))?;
     Ok(settings)
 }
@@ -2129,12 +2129,6 @@ fn backup_corrupt_settings(path: &Path) -> io::Result<PathBuf> {
     let backup = path.with_extension(format!("corrupt-{}.bak", current_epoch_secs()));
     fs::rename(path, &backup)?;
     Ok(backup)
-}
-
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    fs::write(&temp_path, bytes)?;
-    fs::rename(&temp_path, path)
 }
 
 fn current_epoch_secs() -> u64 {
@@ -3259,3 +3253,7 @@ pub(crate) mod shutdown_test_probe;
 #[cfg(test)]
 #[path = "settings_automation_tier3_tests.rs"]
 mod automation_tier3_tests;
+
+#[cfg(test)]
+#[path = "settings_atomic_tests.rs"]
+mod atomic_tests;

@@ -299,14 +299,21 @@ unsafe extern "system" fn lifecycle_proc(
     }
     match classify(&context.ids, message, wparam.0, lparam.0) {
         Some(LifecycleEvent::EndSession) => {
+            crate::shell_lifecycle::set_session_ending(true);
             context.mailbox.post(LifecycleEvent::EndSession);
             // The session is ending: wait (bounded) for the restore to land.
             context.latch.wait(END_SESSION_BUDGET);
             LRESULT(0)
         }
         Some(LifecycleEvent::QueryEndSession) => {
+            crate::shell_lifecycle::set_session_ending(true);
             context.mailbox.post(LifecycleEvent::QueryEndSession);
             LRESULT(1) // never veto a shutdown
+        }
+        Some(LifecycleEvent::EndSessionCancelled) => {
+            crate::shell_lifecycle::set_session_ending(false);
+            context.mailbox.post(LifecycleEvent::EndSessionCancelled);
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         Some(event) => {
             context.mailbox.post(event);

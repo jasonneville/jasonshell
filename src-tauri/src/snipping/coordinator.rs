@@ -1267,6 +1267,66 @@ impl Coordinator {
         self.finish_rollback(removed);
         true
     }
+    /// Native-only: a snip window's renderer died. For the active session of `generation` this cancels exactly like
+    /// the native Escape path: an idle session is rolled back at once, a selection that is still arming defers the
+    /// cancel (`escape_after_arming`), and a completion, copy or save in flight keeps winning. When `generation`
+    /// is instead the retained previous preview of an active replacement, that dead preview is dropped and its
+    /// window closed now, so cancelling the replacement later cannot restore it. Anything else is left alone.
+    pub(crate) fn cancel_failed_generation(&self, generation: &str) -> bool {
+        enum Outcome {
+            Rolled((Option<Current>, Option<WindowRef>)),
+            DeadPreview(Preview),
+        }
+        let outcome = {
+            let Ok(mut inner) = self.lock() else {
+                return false;
+            };
+            if let Some(current) = inner
+                .active
+                .as_mut()
+                .filter(|current| current.token.generation == generation)
+            {
+                if current.busy {
+                    // Only arming has Selecting + !armed + busy; anything else in flight wins.
+                    if current.phase != Phase::Selecting
+                        || current.armed
+                        || current.escape_after_arming
+                    {
+                        self.diagnostic(DiagnosticEvent::CancelRejected);
+                        return false;
+                    }
+                    current.escape_after_arming = true;
+                    self.diagnostic(DiagnosticEvent::CancelDeferred);
+                    self.diagnostic_state(Some(current));
+                    return true;
+                }
+                Outcome::Rolled(self.extract_rollback(&mut inner))
+            } else if inner
+                .previous
+                .as_ref()
+                .is_some_and(|previous| previous.token.generation == generation)
+            {
+                match inner.previous.take() {
+                    Some(previous) => Outcome::DeadPreview(previous),
+                    None => return false,
+                }
+            } else {
+                return false;
+            }
+        };
+        match outcome {
+            Outcome::Rolled(removed) => {
+                self.diagnostic(DiagnosticEvent::CancelAccepted);
+                self.finish_rollback(removed);
+            }
+            Outcome::DeadPreview(previous) => {
+                self.windows.retire_generation(&previous.token);
+                self.windows.close(previous.window);
+                self.preview_changed.notify_all();
+            }
+        }
+        true
+    }
     /// Lock-free observation only, never cancellation authority. Published under
     /// the same lock as phase changes; generations are never reused.
     pub(crate) fn observed_selection_generation(&self) -> u64 {
