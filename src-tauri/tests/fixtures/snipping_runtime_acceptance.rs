@@ -148,6 +148,7 @@ pub(crate) mod runtime_acceptance {
     // Production owner's event router, not a second test keyboard state machine.
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/snipping_escape_events.rs"));
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/snipping_escape_native.rs"));
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/snipping_escape_hook_scope.rs"));
 
     // Acceptance seam requested from production owner: the SAME native worker
     // must call native_escape(captured_token, escape_high_bit_is_down). No DOM

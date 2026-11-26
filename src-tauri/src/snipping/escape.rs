@@ -9,13 +9,14 @@ use super::{coordinator::SnipError, runtime::SnipRuntime};
 use std::{
     cell::RefCell,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc, Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
+    System::Threading::{GetCurrentThreadId, INFINITE},
     UI::{
         Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE},
         WindowsAndMessaging::*,
@@ -36,6 +37,11 @@ pub(crate) fn escape_hotkey_wanted(selection_generation: u64, foreground: impl I
     selection_generation != 0 && foreground.into()
 }
 
+/// Production listener: starts hook-free; the hook is acquired per snip generation.
+pub(crate) fn install(runtime: Weak<SnipRuntime>) -> Result<Arc<EventRouter>, SnipError> {
+    install_with(runtime, Box::new(Win32HookApi))
+}
+
 pub(crate) struct EventRouter {
     runtime: Weak<SnipRuntime>,
     stopped: AtomicBool,
@@ -44,6 +50,12 @@ pub(crate) struct EventRouter {
     diagnostics: Option<Arc<Diagnostics>>,
     cleanup: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     workers: super::shutdown_workers::WorkerGroup,
+    /// Channel to the listener thread, the only thread that ever touches the hook. Locked only to clone.
+    hook_commands: Mutex<Option<mpsc::Sender<HookCommand>>>,
+    /// Listener thread id, used to wake its message pump after a command.
+    hook_thread: AtomicU32,
+    /// True while the listener holds a live hook handle.
+    hook_live: Arc<AtomicBool>,
 }
 pub(crate) struct PendingEscape {
     owner: Weak<EventRouter>,
@@ -65,7 +77,54 @@ impl EventRouter {
             mailbox: AtomicU64::new(0),
             cleanup: Mutex::new(Some(Box::new(cleanup))),
             workers: Default::default(),
+            hook_commands: Mutex::new(None),
+            hook_thread: AtomicU32::new(0),
+            hook_live: Arc::new(AtomicBool::new(false)),
         })
+    }
+    /// True while the listener holds a live low-level hook.
+    pub(crate) fn hook_installed(&self) -> bool {
+        self.hook_live.load(Ordering::Acquire)
+    }
+    fn hook_sender(&self) -> Option<mpsc::Sender<HookCommand>> {
+        self.hook_commands.lock().ok()?.clone()
+    }
+    fn wake_listener(&self) {
+        let thread = self.hook_thread.load(Ordering::Acquire);
+        if thread != 0 {
+            // SAFETY: posting a null message to a thread id; failure only delays the 25 ms pump.
+            let _ = unsafe { PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0)) };
+        }
+    }
+    /// Installs the hook for `generation` on the listener thread and returns once it is live (bounded wait).
+    /// The latest acquiring generation owns the hook. Never holds a lock across the round trip.
+    pub(crate) fn acquire_hook(&self, generation: u64) -> Result<(), SnipError> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(SnipError::Inactive);
+        }
+        let sender = self.hook_sender().ok_or(SnipError::Inactive)?;
+        let (reply, answer) = mpsc::sync_channel(1);
+        sender
+            .send(HookCommand::Acquire(generation, reply))
+            .map_err(|_| SnipError::Inactive)?;
+        self.wake_listener();
+        match answer.recv_timeout(HOOK_ACQUIRE_TIMEOUT) {
+            Ok(result) => result,
+            Err(_) => {
+                // The listener may still install later: queue the matching release behind the acquire.
+                let _ = sender.send(HookCommand::Release(generation));
+                self.wake_listener();
+                Err(SnipError::Inactive)
+            }
+        }
+    }
+    /// Generation-owned asynchronous release: a stale, duplicate or unknown generation is a no-op.
+    pub(crate) fn release_hook(&self, generation: u64) {
+        if let Some(sender) = self.hook_sender() {
+            if sender.send(HookCommand::Release(generation)).is_ok() {
+                self.wake_listener();
+            }
+        }
     }
     fn diagnostic(&self, event: DiagnosticEvent) {
         if let Some(diagnostics) = &self.diagnostics {
@@ -164,6 +223,8 @@ impl EventRouter {
                 cleanup();
             }
         }
+        // The idle listener sleeps without a timeout: wake it so it sees the stop flag.
+        self.wake_listener();
         if let Some(diagnostics) = &self.diagnostics {
             diagnostics.shutdown();
         }
@@ -244,15 +305,109 @@ fn warn_give_up(what: &str, outcome: ReleaseOutcome) {
     }
 }
 
-fn release_hook(hook: HHOOK) {
-    let outcome = release_bounded(
-        || {
-            // SAFETY: `hook` came from SetWindowsHookExW on this thread and is released at most once.
-            attempt_from_result(unsafe { UnhookWindowsHookEx(hook) })
-        },
-        pause_between_attempts,
-    );
-    warn_give_up("Escape hook", outcome);
+/// The single low-level keyboard hook seam. Every call happens on the listener thread (the hook's message
+/// pump), so the production hook is created and removed on the thread that dispatches its callbacks.
+pub(crate) trait HookApi: Send + 'static {
+    /// Installs the hook; `Err` carries the OS error code.
+    fn install(&mut self) -> Result<isize, u32>;
+    /// Removes a hook previously returned by `install`.
+    fn uninstall(&mut self, handle: isize);
+}
+
+/// Production hook API: the real Win32 install and bounded removal.
+struct Win32HookApi;
+
+impl HookApi for Win32HookApi {
+    fn install(&mut self) -> Result<isize, u32> {
+        // SAFETY: `keyboard` is a valid LL hook procedure for the life of the process.
+        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) }
+            .map(|hook| hook.0 as isize)
+            .map_err(|error| error.code().0 as u32)
+    }
+    fn uninstall(&mut self, handle: isize) {
+        let hook = HHOOK(handle as *mut std::ffi::c_void);
+        let outcome = release_bounded(
+            || {
+                // SAFETY: `hook` came from `install` on this thread and is released at most once.
+                attempt_from_result(unsafe { UnhookWindowsHookEx(hook) })
+            },
+            pause_between_attempts,
+        );
+        warn_give_up("Escape hook", outcome);
+    }
+}
+
+/// Bounded wait for the listener to confirm a hook install at snip start.
+const HOOK_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+
+enum HookCommand {
+    Acquire(u64, mpsc::SyncSender<Result<(), SnipError>>),
+    Release(u64),
+}
+
+/// Listener-owned hook state: at most one live handle, owned by the latest acquiring generation.
+struct HookSlot {
+    api: Box<dyn HookApi>,
+    handle: Option<isize>,
+    owner: u64,
+    live: Arc<AtomicBool>,
+    diagnostics: Option<Arc<Diagnostics>>,
+}
+
+impl HookSlot {
+    fn acquire(&mut self, generation: u64) -> Result<(), SnipError> {
+        if self.handle.is_some() {
+            self.owner = generation;
+            return Ok(());
+        }
+        match self.api.install() {
+            Ok(handle) => {
+                self.handle = Some(handle);
+                self.owner = generation;
+                self.live.store(true, Ordering::Release);
+                if let Some(d) = &self.diagnostics {
+                    d.record(DiagnosticEvent::HookRegistered);
+                }
+                Ok(())
+            }
+            Err(_) => {
+                if let Some(d) = &self.diagnostics {
+                    d.record(DiagnosticEvent::HookInstallFailed);
+                }
+                Err(SnipError::Inactive)
+            }
+        }
+    }
+    /// Generation-owned: only the generation that last acquired the hook can remove it.
+    fn release(&mut self, generation: u64) {
+        if self.handle.is_some() && self.owner == generation {
+            self.release_all();
+        }
+    }
+    fn release_all(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            self.owner = 0;
+            self.api.uninstall(handle);
+            self.live.store(false, Ordering::Release);
+            if let Some(d) = &self.diagnostics {
+                d.record(DiagnosticEvent::HookReleased);
+            }
+        }
+    }
+    fn handle_command(&mut self, command: HookCommand) {
+        match command {
+            HookCommand::Acquire(generation, reply) => {
+                let _ = reply.send(self.acquire(generation));
+            }
+            HookCommand::Release(generation) => self.release(generation),
+        }
+    }
+}
+
+impl Drop for HookSlot {
+    fn drop(&mut self) {
+        self.release_all();
+    }
 }
 
 /// Every native effect the Escape hotkey policy performs, so tests can drive it without real Win32.
@@ -266,15 +421,10 @@ pub(crate) trait EscapeNative {
     fn register(&mut self) -> bool;
     /// Releases the registration (bounded retries; an already-gone id counts as released).
     fn unregister(&mut self);
-    /// Installs a fresh low-level hook, then releases the old one; a failed install keeps the old hook.
-    fn refresh_hook(&mut self);
 }
 
-/// Production seam: the real Win32 calls. Owns the listener's low-level hook and releases it on drop
-/// (so a panic unwinding the listener loop cannot leak it).
-struct Win32EscapeNative {
-    hook: HHOOK,
-}
+/// Production seam: the real Win32 hotkey and foreground calls. The keyboard hook is owned by `HookSlot`.
+struct Win32EscapeNative;
 
 impl EscapeNative for Win32EscapeNative {
     fn identity(&mut self) -> (isize, u32) {
@@ -303,21 +453,6 @@ impl EscapeNative for Win32EscapeNative {
         );
         warn_give_up("Escape hotkey", outcome);
     }
-    fn refresh_hook(&mut self) {
-        // SAFETY: `keyboard` is a valid LL hook procedure for the life of the process.
-        match unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) } {
-            Ok(fresh) => release_hook(std::mem::replace(&mut self.hook, fresh)),
-            Err(error) => {
-                tracing::warn!("Escape hook refresh failed; keeping the old hook: {error}")
-            }
-        }
-    }
-}
-
-impl Drop for Win32EscapeNative {
-    fn drop(&mut self) {
-        release_hook(self.hook);
-    }
 }
 
 /// Owns the Escape `RegisterHotKey` registration on the listener thread. Invariants:
@@ -325,11 +460,11 @@ impl Drop for Win32EscapeNative {
 /// - unregistered on the first tick with generation 0, when a re-evaluation finds the privilege gone, and on
 ///   every exit path (`Drop` runs `shutdown`, including panic unwinding of the listener loop);
 /// - the privilege is evaluated only on a foreground change or at least 100 ms after the last evaluation;
-/// - a failed registration latches (no retry) until the generation returns to 0;
-/// - the hook is refreshed once per 0 -> non-zero generation transition.
+/// - a failed registration latches (no retry) until the generation returns to 0.
+///
+/// The low-level hook is not managed here: it is acquired per snip generation (see `EventRouter::acquire_hook`).
 pub(crate) struct EscapeHotkeyPolicy<N: EscapeNative> {
     native: N,
-    active: bool,
     registered: bool,
     register_failed: bool,
     foreground: Option<(isize, u32)>,
@@ -341,7 +476,6 @@ impl<N: EscapeNative> EscapeHotkeyPolicy<N> {
     pub(crate) fn new(native: N) -> Self {
         Self {
             native,
-            active: false,
             registered: false,
             register_failed: false,
             foreground: None,
@@ -358,17 +492,10 @@ impl<N: EscapeNative> EscapeHotkeyPolicy<N> {
     pub(crate) fn tick(&mut self, generation: u64, now: Instant) {
         if generation == 0 {
             self.shutdown();
-            self.active = false;
             self.register_failed = false;
             self.foreground = None;
             self.evaluated_at = None;
             return;
-        }
-        if !self.active {
-            // A selection just began: a fresh hook first, so one the OS silently dropped cannot leave this
-            // selection without Escape.
-            self.active = true;
-            self.native.refresh_hook();
         }
         let current = self.native.identity();
         let due = self
@@ -431,7 +558,11 @@ unsafe extern "system" fn keyboard(code: i32, message: WPARAM, data: LPARAM) -> 
     // Always forward, including Escape and negative hook codes.
     unsafe { CallNextHookEx(None, code, message, data) }
 }
-pub(crate) fn install(runtime: Weak<SnipRuntime>) -> Result<Arc<EventRouter>, SnipError> {
+/// Starts the listener thread (message pump, hotkey fallback, delivery worker) without any keyboard hook.
+pub(crate) fn install_with(
+    runtime: Weak<SnipRuntime>,
+    api: Box<dyn HookApi>,
+) -> Result<Arc<EventRouter>, SnipError> {
     // Consent marker is read once at listener startup, never on an input path.
     if let Some(directory) = std::env::var_os("LOCALAPPDATA")
         .map(|root| std::path::PathBuf::from(root).join("Temp/opencode"))
@@ -450,32 +581,46 @@ pub(crate) fn install(runtime: Weak<SnipRuntime>) -> Result<Arc<EventRouter>, Sn
     let weak = Arc::downgrade(&router);
     let delivery_owner = weak.clone();
     let (send, receive) = mpsc::sync_channel::<()>(1);
-    let (ready, registered) = mpsc::sync_channel(1);
+    let (ready, started) = mpsc::sync_channel::<()>(1);
+    let (commands_tx, commands) = mpsc::channel::<HookCommand>();
+    if let Ok(mut slot) = router.hook_commands.lock() {
+        *slot = Some(commands_tx);
+    }
     let hook_stop = stop.clone();
     let hook_diagnostics = router.diagnostics.clone();
+    let hook_live = router.hook_live.clone();
+    let runtime_owner = router.runtime.clone();
+    let router_for_thread = Arc::downgrade(&router);
     router
         .workers
         .spawn(move || {
             LISTENER.with(|slot| *slot.borrow_mut() = Some((weak, send)));
-            // SAFETY: `keyboard` is a valid LL hook procedure for the life of the process.
-            let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) };
-            let Ok(hook) = hook else {
-                if let Some(d) = &hook_diagnostics {
-                    d.record(DiagnosticEvent::HookInstallFailed);
-                }
-                let _ = ready.send(false);
-                LISTENER.with(|slot| *slot.borrow_mut() = None);
-                return;
-            };
-            if let Some(d) = &hook_diagnostics {
-                d.record(DiagnosticEvent::HookRegistered);
+            // Create this thread's message queue before announcing its id, so wake-up posts cannot be lost.
+            let mut message = MSG::default();
+            let _ = unsafe { PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE) };
+            if let Some(owner) = router_for_thread.upgrade() {
+                // SAFETY: plain query with no arguments.
+                owner
+                    .hook_thread
+                    .store(unsafe { GetCurrentThreadId() }, Ordering::Release);
             }
-            let _ = ready.send(true);
-            // Dropping the policy (normal exit or unwinding) unregisters the hotkey, then releases the hook.
-            let mut policy = EscapeHotkeyPolicy::new(Win32EscapeNative { hook });
+            let _ = ready.send(());
+            // Dropping the policy (normal exit or unwinding) unregisters the hotkey; dropping the slot removes
+            // any live hook on this same thread.
+            let mut slot = HookSlot {
+                api,
+                handle: None,
+                owner: 0,
+                live: hook_live,
+                diagnostics: hook_diagnostics.clone(),
+            };
+            let mut policy = EscapeHotkeyPolicy::new(Win32EscapeNative);
             while !hook_stop.load(Ordering::Acquire) {
                 if let Some(d) = &hook_diagnostics {
                     d.record(DiagnosticEvent::PumpTick);
+                }
+                while let Ok(command) = commands.try_recv() {
+                    slot.handle_command(command);
                 }
                 let mut message = MSG::default();
                 while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -489,20 +634,51 @@ pub(crate) fn install(runtime: Weak<SnipRuntime>) -> Result<Arc<EventRouter>, Sn
                         DispatchMessageW(&message);
                     }
                 }
+                // The runtime names the generation that last acquired the hook once no snip is active; the
+                // owner check inside `release` keeps a newer generation's hook safe.
+                if slot.handle.is_some() {
+                    if let Some(epoch) = runtime_owner
+                        .upgrade()
+                        .and_then(|runtime| runtime.idle_hook_epoch())
+                    {
+                        slot.release(epoch);
+                    }
+                }
                 let generation = live_listener_generation();
                 policy.tick(generation, Instant::now());
+                // Poll at 25 ms only while a snip needs it (hook live or hotkey still registered); otherwise
+                // sleep until a posted message (command, shutdown wake, input) arrives.
+                //
+                // Lost-wakeup invariant: a sender stores its command / the stop flag FIRST and posts WM_NULL
+                // SECOND. A post consumed by the Peek loop above therefore happened after its command was
+                // queued, so the re-check below (after the last Peek, before waiting) sees it. A post landing
+                // after the last Peek sets the queue's wake bit, so the wait returns at once.
+                let mut pending = hook_stop.load(Ordering::Acquire);
+                while let Ok(command) = commands.try_recv() {
+                    slot.handle_command(command);
+                    pending = true;
+                }
+                if pending {
+                    continue;
+                }
+                let wait = if slot.handle.is_some() || policy.registered() {
+                    25
+                } else {
+                    INFINITE
+                };
                 unsafe {
-                    let _ = MsgWaitForMultipleObjects(None, false, 25, QS_ALLINPUT);
+                    let _ = MsgWaitForMultipleObjects(None, false, wait, QS_ALLINPUT);
                 }
             }
             drop(policy);
+            drop(slot);
             if let Some(d) = &hook_diagnostics {
                 d.record(DiagnosticEvent::HookExit);
             }
             LISTENER.with(|slot| *slot.borrow_mut() = None);
         })
         .map_err(|_| SnipError::Inactive)?;
-    if registered.recv_timeout(Duration::from_secs(2)).ok() != Some(true) {
+    if started.recv_timeout(Duration::from_secs(2)).is_err() {
         router.shutdown();
         return Err(SnipError::Inactive);
     }
@@ -511,15 +687,15 @@ pub(crate) fn install(runtime: Weak<SnipRuntime>) -> Result<Arc<EventRouter>, Sn
         .workers
         .spawn(move || {
             while !stop.load(Ordering::Acquire) {
-                match receive.recv_timeout(Duration::from_millis(25)) {
+                // Blocks until an Escape wakeup; the listener dropping its sender on exit ends the wait.
+                match receive.recv() {
                     Ok(()) => {
                         let Some(owner) = delivery_owner.upgrade() else {
                             break;
                         };
                         owner.drain_pending();
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(_) => break,
                 }
             }
             if let Some(d) = &worker_diagnostics {

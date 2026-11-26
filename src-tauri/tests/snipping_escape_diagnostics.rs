@@ -103,6 +103,7 @@ const FIELDS: &[&str] = &[
     "escape_repeat",
     "hook_registered",
     "hook_install_failed",
+    "hook_released",
     "pump_ticks",
     "hook_exit",
     "worker_exit",
@@ -193,6 +194,7 @@ fn diagnostic_snapshot_is_allowlisted_metadata_not_a_keyboard_or_text_log() {
     d.record(Event::ObservedGeneration(9));
     for event in [
         Event::HookRegistered,
+        Event::HookReleased,
         Event::PumpTick,
         Event::HookExit,
         Event::WorkerExit,
@@ -247,6 +249,10 @@ fn diagnostic_snapshot_is_allowlisted_metadata_not_a_keyboard_or_text_log() {
     assert_eq!(value["escape_up"], 1);
     assert_eq!(value["escape_repeat"], 1);
     assert_eq!(value["observed_generation"], 9);
+    assert_eq!(
+        value["hook_released"], 1,
+        "one recorded HookReleased is one counted release"
+    );
     let file = file_snapshot(&root, |v| {
         v["escape_up"] == 1 && v["delivery_accepted"] == 1
     });

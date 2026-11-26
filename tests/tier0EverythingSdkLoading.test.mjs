@@ -21,10 +21,10 @@ test('library handle is cached (loaded once), not per query', () => {
 });
 
 test('dev-only candidates (env var, cwd ancestors) are gated on debug_assertions', () => {
-  const candidates = functionBody(ffi, 'sdk_candidates');
-  assert.ok(candidates, 'sdk_candidates body not found');
-  assert.match(candidates, /everything_dll_candidates\(/, 'sdk_candidates must delegate to the pure policy fn');
-  assert.match(candidates, /cfg!\(debug_assertions\)/, 'allow_dev_candidates must be cfg!(debug_assertions)');
+  // Candidate generation delegates to the pure policy fn with the debug gate.
+  assert.match(functionBody(ffi, 'sdk_candidates_with'), /everything_dll_candidates\([\s\S]*cfg!\(debug_assertions\)/);
+  // Admission is gated too, on both the detection and load paths: release builds never take the dev bypass.
+  assert.match(ffi, /admit_for_load_with\(\s*cfg!\(debug_assertions\),[\s\S]*load_admitted_library\(\s*dll_path,\s*&known_program_files_folders\(\),\s*cfg!\(debug_assertions\),/);
 });
 
 test('no other module loads the Everything DLL itself', () => {

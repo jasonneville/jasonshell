@@ -9,7 +9,8 @@ use windows::Win32::System::Memory::{
     VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
+    PROCESS_VM_WRITE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CopyIcon, DestroyIcon, EnumChildWindows, FindWindowExW, FindWindowW, GetClassNameW,
@@ -643,30 +644,141 @@ fn parse_snapshot_id(id: &str) -> Result<ParsedSnapshotId, String> {
     })
 }
 
+/// Pure ownership policy: the toolbar owner must also own `Shell_TrayWnd` and
+/// run `<windows_dir>\explorer.exe`.
+fn verify_tray_owner(
+    toolbar_pid: u32,
+    tray_wnd_pid: Option<u32>,
+    image_path: Option<&str>,
+    windows_dir: &str,
+) -> Result<(), String> {
+    if toolbar_pid == 0 {
+        return Err("Tray toolbar owner process id was unavailable".to_string());
+    }
+    if tray_wnd_pid != Some(toolbar_pid) {
+        return Err("Tray toolbar is not owned by the Shell_TrayWnd process".to_string());
+    }
+    let Some(image) = image_path.filter(|image| !image.is_empty()) else {
+        return Err("Tray toolbar owner image path was unavailable".to_string());
+    };
+    let expected = format!("{}\\explorer.exe", windows_dir.trim_end_matches('\\'));
+    if image.eq_ignore_ascii_case(&expected) {
+        Ok(())
+    } else {
+        Err("Tray toolbar owner is not the Windows Explorer image".to_string())
+    }
+}
+
+fn image_path_of_handle(handle: HANDLE) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+    let mut buffer = vec![0_u16; 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: handle has query rights; buffer length is passed in/out.
+    unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        )
+    }
+    .ok()?;
+    Some(String::from_utf16_lossy(&buffer[..len as usize]))
+}
+
+fn process_image_path(pid: u32) -> Option<String> {
+    // SAFETY: query-only handle, closed before return.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let image = image_path_of_handle(handle);
+        let _ = CloseHandle(handle);
+        image
+    }
+}
+
+fn tray_window_pid() -> Option<u32> {
+    let mut tray_pid = 0u32;
+    // SAFETY: FindWindowW reads the top-level window tree; the pid is a local out-param.
+    unsafe {
+        let class = wide("Shell_TrayWnd");
+        let tray = FindWindowW(class.as_pcwstr(), PCWSTR::null()).ok()?;
+        let _ = GetWindowThreadProcessId(tray, Some(&mut tray_pid));
+    }
+    (tray_pid != 0).then_some(tray_pid)
+}
+
+/// Identity re-check on the already-open handle.
+fn verify_opened_explorer(handle: HANDLE, expected_pid: u32) -> Result<(), String> {
+    let image = image_path_of_handle(handle);
+    let windows_dir =
+        windows_directory().ok_or_else(|| "Windows directory was unavailable".to_string())?;
+    verify_tray_owner(
+        expected_pid,
+        tray_window_pid(),
+        image.as_deref(),
+        &windows_dir,
+    )
+}
+
+fn windows_directory() -> Option<String> {
+    use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    let mut buffer = vec![0_u16; 520];
+    // SAFETY: buffer is a valid writable UTF-16 slice.
+    let len = unsafe { GetWindowsDirectoryW(Some(&mut buffer)) } as usize;
+    (len > 0 && len < buffer.len()).then(|| String::from_utf16_lossy(&buffer[..len]))
+}
+
+/// Returns the verified Explorer pid that owns `hwnd`.
+fn verify_tray_toolbar_owner(hwnd: HWND) -> Result<u32, String> {
+    let mut toolbar_pid = 0u32;
+    // SAFETY: only writes a process id to the local out-param.
+    unsafe {
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut toolbar_pid));
+    }
+    let image = (toolbar_pid != 0)
+        .then(|| process_image_path(toolbar_pid))
+        .flatten();
+    let windows_dir =
+        windows_directory().ok_or_else(|| "Windows directory was unavailable".to_string())?;
+    verify_tray_owner(
+        toolbar_pid,
+        tray_window_pid(),
+        image.as_deref(),
+        &windows_dir,
+    )?;
+    Ok(toolbar_pid)
+}
+
 struct RemoteProcess {
     handle: HANDLE,
 }
 
 impl RemoteProcess {
     fn for_window(hwnd: HWND) -> Result<Self, String> {
-        let mut process_id = 0u32;
-        unsafe {
-            // SAFETY: hwnd is an Explorer toolbar handle; the function only writes a process id to the local out-param.
-            let _ = GetWindowThreadProcessId(hwnd, Some(&mut process_id));
-        }
-        if process_id == 0 {
-            return Err("Explorer tray toolbar process id was unavailable".to_string());
-        }
+        // SEC-06: the verifier yields the single Explorer pid we may open.
+        let process_id = verify_tray_toolbar_owner(hwnd)?;
         let handle = unsafe {
             // SAFETY: Opening Explorer with VM read/write/operation rights is required for documented toolbar
-            // cross-process message buffers; the handle is closed in Drop.
+            // cross-process message buffers; the handle is closed in Drop or on refusal below.
             OpenProcess(
-                PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE,
+                PROCESS_VM_OPERATION
+                    | PROCESS_VM_READ
+                    | PROCESS_VM_WRITE
+                    | PROCESS_QUERY_LIMITED_INFORMATION,
                 false,
                 process_id,
             )
         }
         .map_err(|error| format!("Failed to open Explorer tray process: {error}"))?;
+        // Re-check identity on the opened handle so a pid reused after the check is refused.
+        if let Err(reason) = verify_opened_explorer(handle, process_id) {
+            unsafe {
+                // SAFETY: handle was just opened above and is closed exactly once here.
+                let _ = CloseHandle(handle);
+            }
+            return Err(reason);
+        }
         Ok(Self { handle })
     }
 
@@ -1239,3 +1351,8 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod sec_seam_tests;
+#[cfg(test)]
+mod sec_tests;

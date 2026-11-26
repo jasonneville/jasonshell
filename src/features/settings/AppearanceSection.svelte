@@ -84,5 +84,10 @@
       label="Search shortcut hint"
       onchange={(showSearchShortcutHint) => shell.updatePreferences({ showSearchShortcutHint })}
     />
+    <Switch semantics="toggle"
+      checked={shell.preferences.terminalScreenReaderMode}
+      label="Terminal screen reader support"
+      onchange={(terminalScreenReaderMode) => shell.updatePreferences({ terminalScreenReaderMode })}
+    />
   </div>
 </section>

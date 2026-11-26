@@ -73,7 +73,20 @@ window.checkBottomBarInsets = async () => {
       check(`${prefix} neighbor not connected`, !source.nextElementSibling.classList.contains('task-button-preview-connected') && css(source.nextElementSibling).borderTopColor !== 'rgba(0, 0, 0, 0)');
       source.classList.add('task-window-attention');
       await Promise.all(source.getAnimations().map(animation => animation.finished.catch(() => {})));
-      check(`${prefix} connected attention retained`, css(source).boxShadow.includes('255, 213, 79'), css(source).boxShadow);
+      {
+        // The cue is a 4px inset band in the warning status token (never a hard-coded colour): read the token's computed
+        // colour in this theme/scheme from a probe, then check the first (outermost) box-shadow layer.
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--js-status-warning)';
+        source.parentElement.append(probe);
+        const warning = css(probe).color;
+        probe.remove();
+        const shadow = css(source).boxShadow;
+        const first = shadow.split(/,(?![^(]*\))/)[0].trim();
+        const color = first.match(/rgba?\([^)]*\)/)?.[0];
+        const lengths = first.replace(/rgba?\([^)]*\)/, '').trim().split(/\s+/);
+        check(`${prefix} connected attention retained`, Boolean(warning) && warning !== 'rgba(0, 0, 0, 0)' && color === warning && lengths.includes('inset') && lengths.includes('4px'), { warning, first, shadow });
+      }
       const previewAttentionShadow = css(source).boxShadow;
       source.classList.remove('task-button-preview-connected');
       await Promise.all(source.getAnimations().map(animation => animation.finished.catch(() => {})));

@@ -36,7 +36,7 @@ const approvedGradientDeclarations = {
   'src/components/TaskPreviewSurface.css': { selector: '.preview-surface', property: '--preview-chrome', value:
     'linear-gradient( color-mix(in srgb, var(--js-bg-surface) 88%, var(--js-color-accent)), var(--js-bg-surface) )' },
   'src/components/SpeechIndicatorSurface.svelte': { selector: '.mic-glyph', property: 'background', value:
-    'linear-gradient(to bottom, #162d49 0%, #335371 calc((1 - var(--mic-level)) * (1 - 0.2 * var(--mic-level)) * 100%), #a3c2e0 calc((1 - var(--mic-level)) * (1 + 0.08 * var(--mic-level)) * 100%), #d7ebfa 100%)' }
+    'linear-gradient(to bottom, var(--js-speech-orb-navy) 0%, #335371 calc((1 - var(--mic-level)) * (1 - 0.2 * var(--mic-level)) * 100%), #a3c2e0 calc((1 - var(--mic-level)) * (1 + 0.08 * var(--mic-level)) * 100%), #d7ebfa 100%)' }
 };
 const normalizedWhitespace = value => value.replace(/\s+/g, ' ').trim();
 function assertGradientPolicy(path, text) {

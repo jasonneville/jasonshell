@@ -77,7 +77,7 @@
   background: color-mix(in srgb, var(--js-color-surface-raised) 72%, transparent);
   border: 1px solid color-mix(in srgb, var(--js-color-border-soft) 86%, transparent);
   border-radius: var(--js-radius-full);
-  box-shadow: var(--js-shadow-ambient, 0 1px 0 rgba(255, 255, 255, 0.04) inset);
+  box-shadow: var(--js-inset-highlight);
   display: inline-flex;
   gap: var(--js-space-2);
   min-width: 0;
@@ -91,7 +91,7 @@
 }
 
 .stack-git-branch-dropdown {
-  background: color-mix(in srgb, var(--js-color-surface-raised) 96%, #101827);
+  background: color-mix(in srgb, var(--js-color-surface-raised) 96%, var(--js-color-bg));
   border: 1px solid color-mix(in srgb, var(--js-color-border) 74%, var(--js-color-accent-border));
   border-radius: var(--js-radius-lg);
   box-shadow: var(--js-elevation-2);
@@ -204,7 +204,8 @@
 }
 
 .stack-git-branch-row__worktree {
-  color: var(--js-color-warning-text, #f4c56a);
+  /* Same amber as a modified file, already tuned for 3:1 in light and dark schemes. */
+  color: var(--js-git-modified);
   font-size: var(--js-text-caption);
   font-weight: var(--js-weight-semibold);
   white-space: nowrap;
@@ -224,7 +225,7 @@
 }
 
 .stack-git-branch-dropdown__state--error {
-  color: var(--js-color-danger-text, #ff8a8a);
+  color: var(--js-fg-danger);
 }
 
 .stack-git-branch-dropdown__new-branch {
@@ -332,7 +333,7 @@
 }
 
 .stack-git-operation-status--error {
-  color: var(--js-color-danger-text, #ff8a8a);
+  color: var(--js-fg-danger);
 }
 
 .stack-git-operation-status__line {
@@ -890,14 +891,14 @@
   width: 1rem;
 }
 
-.git-status-added { color: #76ad4f; }
-.git-status-deleted { color: #da5b4a; }
+.git-status-added { color: var(--js-git-added); }
+.git-status-deleted { color: var(--js-git-deleted); }
 .git-status-modified,
-.git-status-conflict,
-.git-status-type-changed { color: #c67f13; }
-.git-status-untracked,
+.git-status-type-changed { color: var(--js-git-modified); }
+.git-status-conflict { color: var(--js-git-conflict); }
 .git-status-renamed,
-.git-status-copied { color: #479fe6; }
+.git-status-copied { color: var(--js-git-renamed); }
+.git-status-untracked { color: var(--js-git-untracked); }
 
 .stack-git-empty,
 .stack-git-warning {

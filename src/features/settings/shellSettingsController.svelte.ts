@@ -328,7 +328,9 @@ export class ShellSettingsController {
       strongFocusRing: false,
       reducedTransparency: false,
       backdrop: defaultShellPreferences.backdrop,
-      showSearchShortcutHint: true
+      showSearchShortcutHint: true,
+      // Accessibility, not presentation: Reset keeps the user's screen-reader choice.
+      terminalScreenReaderMode: this.preferences.terminalScreenReaderMode
     };
     this.#typedDateFormat = null;
     this.#persistPatch(normalizeShellPreferences(defaults), () => setShellPreferences(defaults));

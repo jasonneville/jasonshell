@@ -31,7 +31,7 @@
     updateOverflow: (afterRender) => strip.scheduleUpdate(afterRender),
     windowsChanged: (groups) => gallery.syncAfterSnapshot(groups)
   });
-  const strip: TaskStripController = new TaskStripController(model);
+  const strip: TaskStripController = new TaskStripController(model, { isPointerDragActive: () => groupDrag.pointerActive });
   const menus: TaskContextMenusController = new TaskContextMenusController({
     openWindows: () => model.openWindows,
     hidePreview: () => preview.hide(),
@@ -196,6 +196,7 @@
       </div>
     </div>
   </section>
+  <div class="taskbar-reorder-status" aria-live="polite" aria-atomic="true">{strip.announcer.message}</div>
   <MeltActionButton
     class="process-manager-button"
     type="button"

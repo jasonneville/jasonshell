@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Context menu policy fixture</title></head>
+<body>
+<main>
+  <label>Text <input id="text" type="text"></label>
+  <label>Search <input id="search" type="search"></label>
+  <label>Area <textarea id="area"></textarea></label>
+  <label>Readonly <input id="readonly" type="text" readonly value="copy me"></label>
+  <div id="editable" contenteditable="true">editable text</div>
+  <div id="plain" contenteditable="plaintext-only">plain editable</div>
+  <label>Own menu <input id="own" type="text"></label>
+  <button id="button" type="button">Button</button>
+  <input id="checkbox" type="checkbox" aria-label="Check">
+  <input id="range" type="range" aria-label="Range">
+  <div id="row" role="row" tabindex="0">Row</div>
+</main>
+<script type="module" src="/main.ts"></script>
+</body>
+</html>

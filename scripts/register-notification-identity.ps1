@@ -1,9 +1,14 @@
 param(
-  [string]$ExecutablePath = (Join-Path $PSScriptRoot '..\src-tauri\target\debug\jason-shell.exe')
+  [string]$ExecutablePath = (Join-Path $PSScriptRoot '..\src-tauri\target\debug\jason-shell.exe'),
+  [switch]$Unregister
 )
 
 if ($PSVersionTable.PSEdition -eq 'Core') {
-  & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ExecutionPolicy Bypass -File $PSCommandPath -ExecutablePath $ExecutablePath
+  if ($Unregister) {
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ExecutionPolicy Bypass -File $PSCommandPath -ExecutablePath $ExecutablePath -Unregister
+  } else {
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ExecutionPolicy Bypass -File $PSCommandPath -ExecutablePath $ExecutablePath
+  }
   exit $LASTEXITCODE
 }
 
@@ -13,15 +18,57 @@ $publisher = 'CN=JasonShell Dev'
 $packageRoot = Join-Path $PSScriptRoot '..\.local\notification-package'
 $manifestPath = Join-Path $packageRoot 'AppxManifest.xml'
 
+# -Unregister reverses registration: dev package, CurrentUser certificates with
+# this exact subject (My + TrustedPeople) and the staged package directory.
+if ($Unregister) {
+  $failures = @()
+  try {
+    Get-AppxPackage -Name $packageName | Remove-AppxPackage -ErrorAction Stop
+  } catch {
+    $failures += "Remove-AppxPackage failed: $($_.Exception.Message)"
+  }
+  if (Get-AppxPackage -Name $packageName) {
+    $failures += "Package $packageName is still registered."
+  }
+  foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+    $stale = @(Get-ChildItem $store | Where-Object { $_.Subject -eq $publisher })
+    foreach ($cert in $stale) {
+      Write-Host "Removing certificate $($cert.Thumbprint) from $store"
+      try {
+        Remove-Item -LiteralPath "$store\$($cert.Thumbprint)" -Force -ErrorAction Stop
+      } catch {
+        $failures += "Could not remove certificate $($cert.Thumbprint) from ${store}: $($_.Exception.Message)"
+      }
+    }
+  }
+  if (Test-Path -LiteralPath $packageRoot) {
+    try {
+      Remove-Item -LiteralPath $packageRoot -Recurse -Force -ErrorAction Stop
+    } catch {
+      $failures += "Could not remove $($packageRoot): $($_.Exception.Message)"
+    }
+  }
+  if ($failures.Count -gt 0) {
+    $failures | ForEach-Object { Write-Error $_ -ErrorAction Continue }
+    Write-Host 'JasonShell notification identity unregister INCOMPLETE; see errors above.'
+    exit 1
+  }
+  Write-Host 'JasonShell notification identity unregistered.'
+  exit 0
+}
+
 if (-not (Test-Path -LiteralPath $ExecutablePath)) {
   throw "JasonShell executable missing: $ExecutablePath. Run cargo build --manifest-path src-tauri/Cargo.toml first."
 }
 
-$certificate = Get-ChildItem Cert:\CurrentUser\My |
-  Where-Object { $_.Subject -eq $publisher -and $_.FriendlyName -eq 'JasonShell notification development identity' } |
-  Select-Object -First 1
+$matchingCertificates = @(Get-ChildItem Cert:\CurrentUser\My |
+  Where-Object { $_.Subject -eq $publisher -and $_.FriendlyName -eq 'JasonShell notification development identity' })
+$certificate = $matchingCertificates | Where-Object { $_.NotAfter -gt (Get-Date) } | Select-Object -First 1
+if (-not $certificate -and $matchingCertificates.Count -gt 0) {
+  Write-Host 'Existing JasonShell development certificate is expired; creating a new one. Run this script with -Unregister to clean up old certificates.'
+}
 if (-not $certificate) {
-  $certificate = New-SelfSignedCertificate -Type Custom -Subject $publisher -FriendlyName 'JasonShell notification development identity' -CertStoreLocation Cert:\CurrentUser\My -KeyUsage DigitalSignature -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3')
+  $certificate = New-SelfSignedCertificate -Type Custom -Subject $publisher -FriendlyName 'JasonShell notification development identity' -CertStoreLocation Cert:\CurrentUser\My -KeyUsage DigitalSignature -NotAfter (Get-Date).AddDays(90) -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3')
 }
 if (-not (Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object { $_.Thumbprint -eq $certificate.Thumbprint })) {
   $certificateFile = Join-Path $env:TEMP "$($certificate.Thumbprint).cer"

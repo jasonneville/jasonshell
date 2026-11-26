@@ -116,10 +116,10 @@ test('voice fills Cool alloy bottom-up, never adds a speaking ring, glow, wavefo
     assert.match(value.trim(), /^none(?:\s*!important)?$/i, 'outer shell must not carry a glow or inset light');
   }
   assert.match(css, /linear-gradient\(\s*(?:to\s+bottom|180deg)/i, 'alloy progresses from navy top to silver bottom');
-  for (const color of ['#162d49', '#335371', '#a3c2e0', '#d7ebfa']) {
+  for (const color of ['var(--js-speech-orb-navy)', '#335371', '#a3c2e0', '#d7ebfa']) {
     assert.ok(css.toLowerCase().includes(color), `selected Cool alloy requires ${color}`);
   }
-  assert.match(css, /linear-gradient\([^;]*#162d49[^;]*#335371[^;]*#a3c2e0[^;]*#d7ebfa[^;]*\)/i,
+  assert.match(css, /linear-gradient\([^;]*var\(--js-speech-orb-navy\)[^;]*#335371[^;]*#a3c2e0[^;]*#d7ebfa[^;]*\)/i,
     'Cool alloy retains its selected navy-to-silver stop order');
   assert.match(css, /linear-gradient\([^;]*var\(--mic-level\)[^;]*\)/i,
     'normalized fill scalar must actually drive gradient styling');

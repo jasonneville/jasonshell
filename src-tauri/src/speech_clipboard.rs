@@ -11,6 +11,7 @@ pub(crate) enum ClipboardFailure {
     PasteTargetChanged,
     PasteFocusDenied,
     PasteInputRejected,
+    PasteTargetElevated,
 }
 
 impl ClipboardFailure {
@@ -25,6 +26,7 @@ impl ClipboardFailure {
             Self::PasteTargetChanged => "paste-target-changed",
             Self::PasteFocusDenied => "paste-focus-denied",
             Self::PasteInputRejected => "paste-input-rejected",
+            Self::PasteTargetElevated => "paste-target-elevated",
         }
     }
 }
@@ -417,6 +419,249 @@ mod windows_clipboard {
         enqueue_and_wait(worker, text, REQUEST_TIMEOUT)
     }
 
+    // ---- Raw clipboard access for paste-back (snapshot / exclusion write / conditional restore) ----
+
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+        GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::GlobalSize;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    };
+
+    const CF_UNICODE: u32 = 13;
+    const OPEN_ATTEMPTS: usize = 25;
+    const OPEN_RETRY: Duration = Duration::from_millis(20);
+
+    /// Hidden message-only window that owns the clipboard while it is open for writing.
+    struct OwnerWindow(HWND);
+
+    impl OwnerWindow {
+        fn new() -> Option<Self> {
+            unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("jasonshell-paste-back-clipboard-owner"),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .ok()
+            .map(Self)
+        }
+    }
+
+    impl Drop for OwnerWindow {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    /// An open clipboard, closed on drop.
+    struct OpenGuard;
+
+    impl OpenGuard {
+        fn open(owner: Option<HWND>) -> Option<Self> {
+            for attempt in 0..OPEN_ATTEMPTS {
+                if unsafe { OpenClipboard(owner) }.is_ok() {
+                    return Some(Self);
+                }
+                if attempt + 1 < OPEN_ATTEMPTS {
+                    std::thread::sleep(OPEN_RETRY);
+                }
+            }
+            None
+        }
+    }
+
+    impl Drop for OpenGuard {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseClipboard() };
+        }
+    }
+
+    fn register_format(name: PCWSTR) -> u32 {
+        unsafe { RegisterClipboardFormatW(name) }
+    }
+
+    /// Hands a copy of `bytes` to the open clipboard; the clipboard owns the memory on success.
+    fn set_format(format: u32, bytes: &[u8]) -> Result<(), ()> {
+        unsafe {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)).map_err(|_| ())?;
+            let pointer = GlobalLock(memory).cast::<u8>();
+            if pointer.is_null() {
+                let _ = GlobalFree(memory);
+                return Err(());
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
+            let _ = GlobalUnlock(memory);
+            if SetClipboardData(format, Some(HANDLE(memory.0))).is_err() {
+                let _ = GlobalFree(memory);
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+
+    enum Snapshot {
+        Taken(Vec<(u32, Vec<u8>)>),
+        TooLarge,
+        Unavailable,
+    }
+
+    /// Reads every copyable format. `GetClipboardData` may trigger delayed rendering in the owning
+    /// application; a hung owner can stall this (worker) thread, never the hotkey thread.
+    fn take_snapshot() -> Snapshot {
+        let Some(_open) = OpenGuard::open(None) else {
+            return Snapshot::Unavailable;
+        };
+        let mut formats = Vec::new();
+        let mut total = 0usize;
+        let mut format = 0u32;
+        loop {
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                break;
+            }
+            if !super::snapshot_includes_format(format) {
+                continue;
+            }
+            let Ok(handle) = (unsafe { GetClipboardData(format) }) else {
+                // An advertised format that cannot be read (e.g. a failed delayed render): restoring a
+                // partial set would be worse than not restoring.
+                return Snapshot::Unavailable;
+            };
+            let global = HGLOBAL(handle.0);
+            let size = unsafe { GlobalSize(global) };
+            if size == 0 {
+                continue;
+            }
+            if !super::fits_snapshot_cap(total, size) {
+                return Snapshot::TooLarge;
+            }
+            let pointer = unsafe { GlobalLock(global) }.cast::<u8>();
+            if pointer.is_null() {
+                continue;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(pointer, size) }.to_vec();
+            let _ = unsafe { GlobalUnlock(global) };
+            total += size;
+            formats.push((format, bytes));
+        }
+        Snapshot::Taken(formats)
+    }
+
+    /// Replaces the clipboard with the transcript plus the history / cloud / monitor exclusion formats.
+    /// Any failure after the clipboard was emptied is reported so the caller can put the prior content back.
+    fn write_excluded(text: &str) -> Result<(), ClipboardFailure> {
+        if text.contains('\0') {
+            return Err(ClipboardFailure::InvalidText);
+        }
+        let mut utf16 = Vec::with_capacity(text.len() * 2 + 2);
+        for unit in text.encode_utf16().chain(std::iter::once(0)) {
+            utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        let owner = OwnerWindow::new().ok_or(ClipboardFailure::PublishRejected)?;
+        let _open = OpenGuard::open(Some(owner.0)).ok_or(ClipboardFailure::PublishRejected)?;
+        unsafe { EmptyClipboard() }.map_err(|_| ClipboardFailure::PublishRejected)?;
+        let zero = 0u32.to_le_bytes();
+        set_format(CF_UNICODE, &utf16).map_err(|()| ClipboardFailure::PublishRejected)?;
+        for name in [
+            w!("ExcludeClipboardContentFromMonitorProcessing"),
+            w!("CanIncludeInClipboardHistory"),
+            w!("CanUploadToCloudClipboard"),
+        ] {
+            set_format(register_format(name), &zero)
+                .map_err(|()| ClipboardFailure::PublishRejected)?;
+        }
+        Ok(())
+    }
+
+    /// Puts `formats` back unconditionally (used after a failed write).
+    fn restore_after_failed_write(formats: &[(u32, Vec<u8>)]) {
+        let _own_write = crate::clipboard_history::OwnWriteGuard::begin();
+        let _ = replace_clipboard(formats, None);
+    }
+
+    /// Empties the clipboard and sets `formats`. With `guard_sequence`, the clipboard sequence number is
+    /// compared after the clipboard is open and before anything is emptied, so a copy made by the user in the
+    /// meantime is never overwritten. The own-write guard starts only once that check passed.
+    fn replace_clipboard(
+        formats: &[(u32, Vec<u8>)],
+        guard_sequence: Option<u32>,
+    ) -> super::PasteRestore {
+        use super::PasteRestore;
+        let Some(owner) = OwnerWindow::new() else {
+            return PasteRestore::RestoreFailed;
+        };
+        let Some(_open) = OpenGuard::open(Some(owner.0)) else {
+            return PasteRestore::RestoreFailed;
+        };
+        if let Some(expected) = guard_sequence {
+            if !super::restore_allowed(expected, unsafe { GetClipboardSequenceNumber() }) {
+                return PasteRestore::SkippedClipboardChanged;
+            }
+        }
+        // Only a restore that passed the sequence check is recorded as one of our own writes.
+        let _own_write = guard_sequence.map(|_| crate::clipboard_history::OwnWriteGuard::begin());
+        if unsafe { EmptyClipboard() }.is_err() {
+            return PasteRestore::RestoreFailed;
+        }
+        let all_set = formats.iter().fold(true, |ok, (format, bytes)| {
+            set_format(*format, bytes).is_ok() && ok
+        });
+        if all_set {
+            PasteRestore::Restored
+        } else {
+            PasteRestore::RestoreFailed
+        }
+    }
+
+    pub(crate) fn paste_with_restore<F>(
+        text: &str,
+        restore_delay: Duration,
+        deliver: F,
+    ) -> Result<super::PasteRestore, ClipboardFailure>
+    where
+        F: FnOnce() -> Result<(), ClipboardFailure>,
+    {
+        use super::PasteRestore;
+        let snapshot = take_snapshot();
+        let write = {
+            let _own_write = crate::clipboard_history::OwnWriteGuard::begin();
+            write_excluded(text).map(|()| unsafe { GetClipboardSequenceNumber() })
+        };
+        let sequence_after_write = match write {
+            Ok(sequence) => sequence,
+            Err(failure) => {
+                if let Snapshot::Taken(formats) = &snapshot {
+                    restore_after_failed_write(formats);
+                }
+                return Err(failure);
+            }
+        };
+        deliver()?;
+        let formats = match snapshot {
+            Snapshot::Taken(formats) => formats,
+            Snapshot::TooLarge => return Ok(PasteRestore::SkippedSnapshotTooLarge),
+            Snapshot::Unavailable => return Ok(PasteRestore::RestoreFailed),
+        };
+        std::thread::sleep(restore_delay);
+        // The sequence check happens inside, after the clipboard is open; the ledger guard is taken there.
+        Ok(replace_clipboard(&formats, Some(sequence_after_write)))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -779,6 +1024,65 @@ pub(crate) fn write_unicode_text(text: &str) -> Result<(), ClipboardFailure> {
     // sequence numbers are noted (also on a panic), so clipboard history can never capture our own text.
     let _own_write = crate::clipboard_history::OwnWriteGuard::begin();
     windows_clipboard::write_unicode_text(text)
+}
+
+/// Most clipboard bytes a paste-back snapshot may hold; a larger clipboard is not restored.
+#[cfg(target_os = "windows")]
+pub(crate) const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Whether a clipboard format is copied into the snapshot. GDI-handle formats and owner-display ranges
+/// cannot be copied as plain memory.
+#[cfg(target_os = "windows")]
+pub(crate) fn snapshot_includes_format(format: u32) -> bool {
+    !matches!(format, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x2FF | 0x300..=0x3FF)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn fits_snapshot_cap(total_so_far: usize, next: usize) -> bool {
+    total_so_far
+        .checked_add(next)
+        .is_some_and(|total| total <= MAX_SNAPSHOT_BYTES)
+}
+
+/// The restore may run only while nothing else changed the clipboard after our write.
+#[cfg(target_os = "windows")]
+pub(crate) fn restore_allowed(sequence_after_write: u32, current_sequence: u32) -> bool {
+    sequence_after_write == current_sequence
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PasteRestore {
+    Restored,
+    SkippedClipboardChanged,
+    SkippedSnapshotTooLarge,
+    RestoreFailed,
+}
+
+/// Dictation paste-back: snapshot the clipboard, publish the transcript with history/cloud exclusion
+/// formats, run `deliver` (focus + Ctrl+V), wait `restore_delay`, then put the prior clipboard back unless
+/// something else changed it. A failed delivery leaves the transcript for a manual paste (no restore).
+#[cfg(target_os = "windows")]
+pub(crate) fn paste_with_restore<F>(
+    text: &str,
+    restore_delay: std::time::Duration,
+    deliver: F,
+) -> Result<PasteRestore, ClipboardFailure>
+where
+    F: FnOnce() -> Result<(), ClipboardFailure>,
+{
+    windows_clipboard::paste_with_restore(text, restore_delay, deliver)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn paste_with_restore<F>(
+    _text: &str,
+    _restore_delay: std::time::Duration,
+    _deliver: F,
+) -> Result<PasteRestore, ClipboardFailure>
+where
+    F: FnOnce() -> Result<(), ClipboardFailure>,
+{
+    Err(ClipboardFailure::StaUnavailable)
 }
 
 #[cfg(not(target_os = "windows"))]

@@ -214,9 +214,7 @@ fn merge_conflicts_are_counted_like_before() {
     assert_eq!(status.conflicts, 1);
 }
 
-#[test]
-fn dirty_submodule_is_reported_like_before() {
-    let sandbox = Sandbox::new();
+fn repo_with_module(sandbox: &Sandbox) -> PathBuf {
     let repo = sandbox.repo("with-module");
     let source = sandbox.repo("module-source");
     git(
@@ -231,9 +229,53 @@ fn dirty_submodule_is_reported_like_before() {
         ],
     );
     git(&repo, &["commit", "-qm", "add module"]);
-    write(&repo, "module/tracked.txt", "dirty submodule\n");
+    repo
+}
+
+#[test]
+fn changed_submodule_commit_is_reported() {
+    let sandbox = Sandbox::new();
+    let repo = repo_with_module(&sandbox);
+    write(
+        &repo,
+        "module/tracked.txt",
+        "next commit
+",
+    );
+    git(&repo.join("module"), &["add", "tracked.txt"]);
+    git(
+        &repo.join("module"),
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "next",
+        ],
+    );
     let status = assert_matches_legacy(&repo);
     assert!(status
+        .entries
+        .iter()
+        .any(|entry| entry.relative_path == "module"));
+}
+
+#[test]
+fn work_tree_only_edit_inside_submodule_is_not_reported_by_automatic_status() {
+    // Accepted trade-off: automatic status uses --ignore-submodules=dirty so a
+    // submodule's own (possibly hostile) config is never consulted for re-hashing.
+    let sandbox = Sandbox::new();
+    let repo = repo_with_module(&sandbox);
+    write(
+        &repo,
+        "module/tracked.txt",
+        "dirty submodule
+",
+    );
+    let status = assert_matches_legacy(&repo);
+    assert!(!status
         .entries
         .iter()
         .any(|entry| entry.relative_path == "module"));

@@ -4,6 +4,8 @@ import {
   taskbarStripPressureState,
   type TaskWindowGroup
 } from '../../lib/taskbarGroups';
+import { keyboardReorderStep, moveOrderedItem, reorderAnnouncement, type KeyboardReorderStep } from '../../lib/keyboardReorder';
+import { LiveAnnouncer } from '../../lib/liveAnnouncer.svelte';
 import { nextTaskbarFocusIndex, taskbarOverflowState } from './taskbarUxState';
 import type { TaskbarModel } from './taskbarModel.svelte';
 
@@ -21,6 +23,8 @@ export class TaskStripController {
   launcherStrip: HTMLElement | null = null;
   width = $state(0);
   overflow = $state.raw(taskbarOverflowState(0, 0, 0));
+  /** Polite region text for keyboard group moves (kept apart from the overflow summary). */
+  readonly announcer = new LiveAnnouncer();
   #pressure = false;
   pressure = $derived.by(() => {
     const next = taskbarStripPressureState({
@@ -37,9 +41,11 @@ export class TaskStripController {
     return next;
   });
   readonly #model: TaskbarModel;
+  readonly #isPointerDragActive: () => boolean;
 
-  constructor(model: TaskbarModel) {
+  constructor(model: TaskbarModel, options: { isPointerDragActive?: () => boolean } = {}) {
     this.#model = model;
+    this.#isPointerDragActive = options.isPointerDragActive ?? (() => false);
   }
 
   display(group: TaskWindowGroup) {
@@ -81,6 +87,15 @@ export class TaskStripController {
   }
 
   handleKeydown = (event: KeyboardEvent) => {
+    // Alt+Shift+ArrowLeft/Right reorders; it is checked before roving focus so it never moves focus.
+    const reorderStep = keyboardReorderStep(event);
+    if (reorderStep !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      // A pointer drag owns the order until it finishes or is cancelled (which restores the original order).
+      if (!this.#isPointerDragActive()) this.#moveGroup(event.target, reorderStep);
+      return;
+    }
     if (!NAV_KEYS.includes(event.key)) return;
     const buttons = Array.from(this.el?.querySelectorAll<HTMLButtonElement>('.task-button') ?? []);
     if (!buttons.length) return;
@@ -92,4 +107,31 @@ export class TaskStripController {
     buttons[nextIndex]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     this.update();
   };
+
+  /**
+   * Moves the focused tile's whole group (a capsule or every direct tile of it) one slot in the in-memory
+   * group order, exactly as a pointer drag does; nothing is saved. Window snapshots keep that order.
+   */
+  #moveGroup(target: EventTarget | null, step: KeyboardReorderStep) {
+    const button = target instanceof Element ? target.closest<HTMLElement>('.task-button') : null;
+    const groupElement = button?.closest<HTMLElement>('[data-task-group-key]');
+    const key = groupElement?.dataset.taskGroupKey;
+    if (!button || !groupElement || !key || !this.el?.contains(groupElement)) return;
+    const moved = moveOrderedItem(this.#model.groupOrder, key, step);
+    if (!moved) return;
+    const buttonIndex = Array.from(groupElement.querySelectorAll('.task-button')).indexOf(button);
+    const label = this.#model.groups.find((group) => group.key === key)?.label ?? key;
+    this.#model.groupOrder = moved.order;
+    this.announcer.announce(reorderAnnouncement(label, moved.index, moved.order.length));
+    void tick().then(() => {
+      const next = button.isConnected
+        ? button
+        : this.el?.querySelector(`[data-task-group-key="${CSS.escape(key)}"]`)
+          ?.querySelectorAll<HTMLElement>('.task-button')[Math.max(0, buttonIndex)];
+      if (!next) return;
+      if (document.activeElement !== next) next.focus();
+      next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      this.update();
+    });
+  }
 }

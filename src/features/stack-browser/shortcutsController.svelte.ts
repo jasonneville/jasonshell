@@ -8,6 +8,11 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('.inline-editor, [contenteditable="true"]')));
 }
 
+/** A native control in the grid chrome (sort-header buttons): Enter/Space/typing belong to it, not to the rows. */
+function isGridChromeControl(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest('[role="columnheader"]'));
+}
+
 /** Window-level keyboard shortcuts and mouse back/forward routing, layered by whatever owns input right now. */
 export class ShortcutsController {
   /** The confirmation dialogs, bound by the surface so mouse back/forward reaches the topmost one. */
@@ -39,6 +44,8 @@ export class ShortcutsController {
 
     const primary = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
+    // Let the focused sort-header button handle its own activation (no preventDefault, so the native click sorts).
+    if (isGridChromeControl(event.target) && (event.key === 'Enter' || (!primary && !event.altKey && event.key.length === 1))) return;
     const entries = core.entries;
     if (event.key === 'Escape') {
       event.preventDefault();

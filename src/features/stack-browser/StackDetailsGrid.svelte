@@ -18,6 +18,15 @@
     { column: 'modified', label: 'Modified', colindex: 4 }
   ];
   const marqueeRect = $derived(selection.marqueeRect);
+  // Single body tab stop (roving tabindex): the lead selected row when it is rendered, else the first rendered
+  // row. When no row can take the stop (empty, loading, retained rows) the grid itself is the tab stop.
+  const rovingPath = $derived.by(() => {
+    if (core.hasRetainedRows) return null;
+    const rendered = viewport.virtualWindow.rows;
+    const lead = core.view.selectedPath;
+    if (lead && core.selectedPathSet.has(lead) && rendered.some((row) => row.item.path === lead)) return lead;
+    return rendered[0]?.item.path ?? null;
+  });
 </script>
 
 <div
@@ -28,7 +37,7 @@
   aria-busy={core.loadingPath ? 'true' : 'false'}
   aria-rowcount={core.visibleEntries.length + 1}
   aria-colcount="4"
-  tabindex="0"
+  tabindex={rovingPath === null ? 0 : -1}
   bind:this={core.dom.detailsGrid}
   oncontextmenu={menus.handleBackgroundContextMenu}
   ondragover={(event) => drag.handleDropOver(event)}
@@ -37,7 +46,9 @@
   <div class="details-header" role="row" aria-rowindex="1">
     {#each columns as { column, label, colindex } (column)}
       {@const header = listing.sortHeaders[column]}
-      <MeltActionButton class={header.className} role="columnheader" ariaColindex={colindex} ariaSort={header.ariaSort} onClick={() => listing.sortBy(column)}><span>{label}</span><span class="sort-indicator" aria-hidden="true">{header.indicator}</span></MeltActionButton>
+      <div class="details-sort-header" role="columnheader" aria-colindex={colindex} aria-sort={header.ariaSort}>
+        <MeltActionButton class={header.className} onClick={() => listing.sortBy(column)}><span>{label}</span><span class="sort-indicator" aria-hidden="true">{header.indicator}</span></MeltActionButton>
+      </div>
     {/each}
   </div>
 
@@ -61,32 +72,36 @@
         {@const gitEntryStatus = stackGitStatusFromIndex(git.statusIndex, entry)}
         {@const attributeLabels = stackAttributeLabels(entry)}
         {@const entrySelected = core.selectedPathSet.has(entry.path)}
-        <button
+        {@const rowDisabled = core.hasRetainedRows}
+        <!-- Rows are grid rows, not buttons: selection is exposed with aria-selected and keyboard handling lives
+             on the grid/window (selectionController); one row is the roving tab stop. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events (keyboard selection/activation is handled at window level) -->
+        <div
+          class="stack-entry-row"
           class:selected={entrySelected}
           class:local-drop-target={drag.localDropTargetPath === entry.path}
           class:subdued={entry.isHidden || entry.isSystem}
           class:readonly={entry.isReadonly}
           class:linked={entry.isSymlink || entry.isReparsePoint}
-          class:retained={core.hasRetainedRows}
+          class:retained={rowDisabled}
           class:git-added={gitEntryStatus === 'added'}
           class:git-modified={gitEntryStatus === 'modified'}
           class:git-deleted={gitEntryStatus === 'deleted'}
           class:git-untracked={gitEntryStatus === 'untracked'}
           class:git-conflicted={gitEntryStatus === 'conflict'}
           data-git-status={gitEntryStatus ?? undefined}
-          type="button"
           role="row"
+          tabindex={rowDisabled ? undefined : entry.path === rovingPath ? 0 : -1}
           aria-rowindex={virtualRow.index + 2}
           aria-selected={entrySelected}
-          aria-disabled={core.hasRetainedRows}
-          disabled={core.hasRetainedRows}
+          aria-disabled={rowDisabled ? 'true' : undefined}
           data-stack-entry-path={entry.path}
-          onclick={(event) => selection.selectFromMouse(event, entry)}
-          ondblclick={() => void routing.activateEntry(entry)}
-          oncontextmenu={(event) => menus.handleRowContextMenu(event, entry)}
-          onpointerdown={(event) => drag.begin(event, entry)}
-          ondragover={(event) => drag.handleDropOver(event, entry)}
-          ondrop={(event) => entry.entryType === 'Folder' && void drag.handleDrop(event, entry.path)}
+          onclick={(event) => { if (!rowDisabled) selection.selectFromMouse(event, entry); }}
+          ondblclick={() => { if (!rowDisabled) void routing.activateEntry(entry); }}
+          oncontextmenu={(event) => { if (rowDisabled) event.preventDefault(); else menus.handleRowContextMenu(event, entry); }}
+          onpointerdown={(event) => { if (!rowDisabled) drag.begin(event, entry); }}
+          ondragover={(event) => { if (!rowDisabled) drag.handleDropOver(event, entry); }}
+          ondrop={(event) => { if (!rowDisabled && entry.entryType === 'Folder') void drag.handleDrop(event, entry.path); }}
         >
           <span role="gridcell" aria-colindex="1" title={entry.path}>
             <span
@@ -115,7 +130,7 @@
           <span role="gridcell" aria-colindex="2">{entry.typeLabel}</span>
           <span role="gridcell" aria-colindex="3">{formatStackSize(entry.size)}</span>
           <span role="gridcell" aria-colindex="4">{formatStackModified(entry.modifiedMs)}</span>
-        </button>
+        </div>
       {/each}
       {#if virtual.afterHeight}
         <div class="virtual-spacer" data-stack-marquee-start="spacer" style={`height:${virtual.afterHeight}px`} aria-hidden="true"></div>
@@ -134,7 +149,17 @@
 </div>
 
 <style>
-  button.local-drop-target {
+  /* Wrapper carries columnheader + aria-sort; the inner native button keeps the existing .details-sort look. */
+  .details-sort-header {
+    display: flex;
+    min-width: 0;
+  }
+
+  .details-sort-header > :global(.details-sort) {
+    flex: 1 1 auto;
+  }
+
+  .stack-entry-row.local-drop-target {
     background: var(--js-color-selected);
     outline: 2px solid var(--js-color-accent-border);
     outline-offset: -2px;

@@ -2,6 +2,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount, tick } from 'svelte';
   import { installBackdropSync, isBackdropSurface } from './lib/backdrop';
+  import { shouldSuppressNativeContextMenu } from './lib/contextMenuPolicy';
   import { loadSurfaceComponent, type SurfaceComponent as LoadedSurfaceComponent } from './lib/surfaceLoader';
   import { readSurfaceInstance, reportSurfaceReady } from './lib/surfaceReady';
   import { installShellPreferencesSync } from './lib/shellPreferences';
@@ -36,7 +37,7 @@
   let surfaceLoadFailed = $state(false);
 
   function suppressNativeContextMenu(event: MouseEvent) {
-    event.preventDefault();
+    if (shouldSuppressNativeContextMenu(event)) event.preventDefault();
   }
 
   onMount(() => {

@@ -104,6 +104,11 @@ fn summary_keeps_porcelain_badges_but_not_line_stats_or_remote_enrichment() {
     std::fs::write(repo.join("tracked.txt"), "after\nmore\n").unwrap();
     std::fs::write(repo.join("untracked.txt"), "one\ntwo\nthree\n").unwrap();
     git(&repo, &["config", "remote.origin.url", "https://github.com/fixture/repo.git"]);
+    // Repo-local clean filter on a stat-dirty tracked file: summary status must not run it.
+    let marker = fixture.0.join("filter-marker.txt");
+    std::fs::write(repo.join(".git").join("info").join("attributes"), "tracked.txt filter=evil
+").unwrap();
+    git(&repo, &["config", "filter.evil.clean", &format!("cat; echo ran >> \"{}\"", marker.to_string_lossy().replace('\\', "/"))]);
     reset_work();
     let summary = stack_git_summary_for_path(repo.to_str().unwrap()).unwrap().unwrap();
     assert_eq!(summary.branch, "main"); assert_eq!(summary.modified, 1); assert_eq!(summary.untracked, 1);
@@ -111,7 +116,14 @@ fn summary_keeps_porcelain_badges_but_not_line_stats_or_remote_enrichment() {
     assert!(summary.entries.iter().all(|entry| entry.staged_additions.unwrap_or(0) == 0 && entry.staged_deletions.unwrap_or(0) == 0 && entry.unstaged_additions.unwrap_or(0) == 0 && entry.unstaged_deletions.unwrap_or(0) == 0));
     let summary_commands = commands();
     assert_eq!(summary_commands.iter().filter(|args| args.first().map(String::as_str) == Some("status")).count(), 1, "summary must perform exactly one status scan: {summary_commands:?}");
-    assert!(!summary_commands.iter().flatten().any(|arg| matches!(arg.as_str(), "diff" | "--numstat" | "config" | "rev-list")), "summary performed enrichment: {summary_commands:?}");
+    assert!(!summary_commands.iter().flatten().any(|arg| matches!(arg.as_str(), "diff" | "--numstat" | "rev-list")), "summary performed enrichment: {summary_commands:?}");
+    // The only config read allowed is the single filter-discovery probe; never a remote-URL `config --get`.
+    for args in summary_commands.iter().filter(|args| args.first().map(String::as_str) == Some("config")) {
+        assert!(args.iter().any(|arg| arg == "--show-scope") && args.iter().any(|arg| arg == "--get-regexp"), "summary performed non-discovery config read: {args:?}");
+        assert!(!args.iter().any(|arg| arg == "--get"), "summary performed remote-URL config --get: {args:?}");
+    }
+    assert!(summary_commands.iter().filter(|args| args.first().map(String::as_str) == Some("config")).count() <= 1, "at most one discovery read: {summary_commands:?}");
+    assert!(!marker.exists(), "summary status executed a repo-local clean filter");
     UNTRACKED_READS.with(|reads| assert_eq!(reads.get(), 0, "summary read untracked file contents"));
     reset_work();
     let full = stack_git_status_for_path(repo.to_str().unwrap()).unwrap().unwrap();

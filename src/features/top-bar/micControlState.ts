@@ -28,6 +28,7 @@ export const SPEECH_ERROR_CODES = [
   'paste-target-changed',
   'paste-focus-denied',
   'paste-input-rejected',
+  'paste-target-elevated',
   'timeout',
   'state-race'
 ] as const;

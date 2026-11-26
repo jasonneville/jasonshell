@@ -31,7 +31,6 @@
 
 <div class="top-bar-controls" {@attach trackRef(refs, 'controls')}>
   {#each order.order as id (id)}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class:dragging={drag.id === id && drag.started}
@@ -44,6 +43,7 @@
       onpointercancel={order.cancel}
       onlostpointercapture={order.handleLostCapture}
       onclickcapture={(event) => order.handleClickCapture(id, event)}
+      onkeydown={(event) => order.handleKeydown(id, event)}
       ondragstart={(event) => event.preventDefault()}
     >
       {#if id === 'terminal'}

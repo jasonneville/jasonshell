@@ -149,6 +149,15 @@
   --js-stroke-accent: var(--js-color-accent-border);
   --js-stroke-danger: var(--js-color-error-border);
   --js-stroke-focus: var(--js-focus-color);
+
+  /* Git status. Modified covers type changes and conflicts; renamed covers copies and
+     untracked files. Hues and their light-scheme contrast live in app.css. */
+  --js-git-added: var(--js-color-git-added);
+  --js-git-modified: var(--js-color-git-modified);
+  --js-git-deleted: var(--js-color-git-deleted);
+  --js-git-renamed: var(--js-color-git-renamed);
+  --js-git-untracked: var(--js-color-git-renamed);
+  --js-git-conflict: var(--js-color-git-modified);
 }
 
 /* Density tightens spacing and control heights; text never shrinks. */
@@ -198,7 +207,15 @@
   }
 }
 
-@media (prefers-contrast: more), (forced-colors: active) {
+/* More contrast keeps the theme palette (app.css strengthens its text and borders); only
+   decorative depth goes. Forced colours swaps every accent and status role for system colours. */
+@media (prefers-contrast: more) {
+  :root {
+    --js-elevation-1: none;
+  }
+}
+
+@media (forced-colors: active) {
   :root {
     --js-elevation-1: none;
     --js-fg-on-accent: HighlightText;

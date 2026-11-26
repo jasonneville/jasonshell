@@ -5,6 +5,7 @@
   import { reportShellSurfaceRuntimeMetrics } from '../lib/runtimeMetrics';
   import { followShellSettings, type ShellSettings } from '../lib/settings';
   import { ShellBarResizeController } from '../lib/shellBarResizeController.svelte';
+  import { LiveAnnouncer } from '../lib/liveAnnouncer.svelte';
   import { ControlOrderController } from '../features/top-bar/topBarControlOrder.svelte';
   import { topBarListeners, type SpeechHotkeyActivation } from '../features/top-bar/topBarEvents';
   import { PanelsController } from '../features/top-bar/topBarPanels.svelte';
@@ -21,7 +22,9 @@
   const refs = new TopBarRefs();
   const resize = new ShellBarResizeController('top');
   const snip = new SnipController(refs);
-  const controlOrder = new ControlOrderController(refs);
+  // One polite region speaks keyboard reorders of both the controls and the pinned folders.
+  const announcer = new LiveAnnouncer();
+  const controlOrder = new ControlOrderController(refs, announcer);
   // The controllers reference each other; every cross call happens after construction.
   const panels: PanelsController = new PanelsController({
     refs,
@@ -45,7 +48,8 @@
   });
   const pins: PinsController = new PinsController({
     refs,
-    openStackPath: (path, target) => panels.openStackPath(path, target)
+    openStackPath: (path, target) => panels.openStackPath(path, target),
+    announce: (message) => announcer.announce(message)
   });
 
   let mic = $state<{ toggleSpeech(activation?: SpeechHotkeyActivation): Promise<void> } | null>(null);
@@ -136,6 +140,7 @@
       <MaterialSymbolIcon name="search" />
     </MeltActionButton>
   </div>
+  <div class="top-bar-reorder-status" aria-live="polite" aria-atomic="true">{announcer.message}</div>
   {#if !resize.locked}
     <MeltActionButton
       class="bar-resize-handle top-bar-resize-handle"

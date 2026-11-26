@@ -1863,6 +1863,143 @@ fn hardened_git_args(mode: GitRunMode, cwd: &Path, args: &[&str]) -> Vec<String>
     out
 }
 
+/// Automatic read-side runs must not execute repository-local `filter.<n>`
+/// drivers (Git re-hashes stat-dirty files through clean/process filters).
+/// Ref/config-only subcommands never read or convert work-tree files, so they
+/// are exempt; `config` and `rev-parse` also keep discovery (identity + config
+/// probe) from recursing.
+fn needs_filter_neutralization(mode: GitRunMode, args: &[&str]) -> bool {
+    matches!(mode, GitRunMode::OptionalProbe | GitRunMode::Read)
+        && !matches!(
+            args.first().copied(),
+            Some(
+                "config"
+                    | "rev-parse"
+                    | "branch"
+                    | "rev-list"
+                    | "merge-base"
+                    | "ls-tree"
+                    | "for-each-ref"
+                    | "symbolic-ref"
+            )
+        )
+}
+
+/// Automatic `status`/`diff` must not look inside submodule work trees: a nested
+/// repository's own local filters are not neutralized. `dirty` still reports
+/// changed submodule commits, but never scans the child work tree.
+fn with_submodule_guard(mut args: Vec<String>) -> Vec<String> {
+    let mut index = 2.min(args.len());
+    while index + 1 < args.len() && args[index] == "-c" {
+        index += 2;
+    }
+    // `index` is the subcommand; the flag goes right after it.
+    if index < args.len() {
+        args.insert(index + 1, "--ignore-submodules=dirty".to_string());
+    }
+    args
+}
+
+/// Prepend `-c filter.<n>.{clean,smudge,process}= -c filter.<n>.required=false`
+/// for each name right after `-C <cwd>`.
+fn with_filter_overrides(args: Vec<String>, names: &[String]) -> Vec<String> {
+    if names.is_empty() {
+        return args;
+    }
+    let mut out = Vec::with_capacity(args.len() + names.len() * 8);
+    let (head, tail) = args.split_at(2.min(args.len()));
+    out.extend_from_slice(head);
+    for name in names {
+        for suffix in ["clean=", "smudge=", "process=", "required=false"] {
+            out.push("-c".to_string());
+            out.push(format!("filter.{name}.{suffix}"));
+        }
+    }
+    out.extend_from_slice(tail);
+    out
+}
+
+/// Repository-local/worktree-scope filter driver names for `cwd`, cached with
+/// the config stamps. Outside a repository there is nothing to neutralize.
+fn local_filter_names(cwd: &Path) -> Result<Vec<String>, GitCommandError> {
+    // Bare repositories and non-repositories have no work-tree identity: they
+    // are probed directly on every call instead of cached.
+    let identity = cached_repo_identity(cwd).ok().flatten();
+    if let Some(names) = identity
+        .as_ref()
+        .and_then(git_refresh::cached_local_filters)
+    {
+        return Ok(names);
+    }
+    // Without a cached identity (bare repo, non-repo) nothing is shared, so no lock.
+    let discovery_lock = identity.as_ref().map(git_refresh::filter_discovery_lock);
+    let _guard = discovery_lock
+        .as_ref()
+        .map(|lock| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    if let Some(names) = identity
+        .as_ref()
+        .and_then(git_refresh::cached_local_filters)
+    {
+        return Ok(names);
+    }
+    let probe_dir = identity
+        .as_ref()
+        .map_or(cwd, |identity| identity.toplevel.as_path());
+    let discovery_args = [
+        "config",
+        "-z",
+        "--show-scope",
+        "--get-regexp",
+        git_refresh::CONFIG_DISCOVERY_PATTERN,
+    ];
+    #[cfg(test)]
+    refresh_acceptance::record_command(&discovery_args)?;
+    let spec = ProcessRunSpec {
+        program: trusted_git_path()
+            .map_err(GitCommandError::Spawn)?
+            .to_string_lossy()
+            .into_owned(),
+        args: hardened_git_args(GitRunMode::Read, probe_dir, &discovery_args),
+        cwd: None,
+        envs: vec![
+            ("GIT_TERMINAL_PROMPT".to_string(), Some("0".to_string())),
+            ("GCM_INTERACTIVE".to_string(), Some("never".to_string())),
+            ("GIT_OPTIONAL_LOCKS".to_string(), Some("0".to_string())),
+        ],
+        stdin: None,
+        timeout: git_timeout_for_mode(GitRunMode::Read),
+        stdout_cap: 1024 * 1024,
+        stderr_cap: 64 * 1024,
+        poll_interval: Duration::from_millis(50),
+        kill_tree: true,
+    };
+    let stdout = match run_process(spec) {
+        Ok(output) if !output.stdout_truncated => output.stdout,
+        Ok(_) => {
+            return Err(GitCommandError::Internal(
+                "Git filter configuration was too large to inspect".to_string(),
+            ))
+        }
+        // `--get-regexp` exits 1 when nothing matches.
+        Err(ProcessRunError::NonZero {
+            status: Some(1),
+            stdout,
+            stderr,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            ..
+        }) if stdout.is_empty() && stderr.is_empty() => Vec::new(),
+        Err(error) => return Err(map_git_process_error(error)),
+    };
+    let found = git_refresh::parse_discovered_config(&stdout).map_err(GitCommandError::Internal)?;
+    if let Some(identity) = &identity {
+        // One spawn feeds both caches: the remote URLs come from the same read.
+        git_refresh::store_local_filters(identity, found.filter_names.clone());
+        git_refresh::store_remote_urls(identity, found.remote_urls);
+    }
+    Ok(found.filter_names)
+}
+
 fn run_git(
     cwd: &Path,
     args: &[&str],
@@ -1927,12 +2064,24 @@ fn run_git_command(
         // that requested this summary. Explicit mutations keep normal locking.
         envs.push(("GIT_OPTIONAL_LOCKS".to_string(), Some("0".to_string())));
     }
+    let mut git_args = hardened_git_args(mode, cwd, args);
+    if matches!(mode, GitRunMode::OptionalProbe | GitRunMode::Read)
+        && matches!(args.first().copied(), Some("status" | "diff"))
+    {
+        git_args = with_submodule_guard(git_args);
+    }
+    if needs_filter_neutralization(mode, args) {
+        // Fail closed: when discovery fails the automatic call errors instead of
+        // running with repository-chosen filter drivers live.
+        let names = local_filter_names(cwd)?;
+        git_args = with_filter_overrides(git_args, &names);
+    }
     let spec = ProcessRunSpec {
         program: trusted_git_path()
             .map_err(GitCommandError::Spawn)?
             .to_string_lossy()
             .into_owned(),
-        args: hardened_git_args(mode, cwd, args),
+        args: git_args,
         cwd: None,
         envs: std::mem::take(&mut envs),
         stdin,
@@ -4451,3 +4600,7 @@ mod tier0_tests;
 #[cfg(test)]
 #[path = "git_refresh_tests.rs"]
 mod refresh_tests;
+
+#[cfg(test)]
+#[path = "git_sec03_tests.rs"]
+mod sec03_tests;

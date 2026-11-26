@@ -27,7 +27,7 @@ test('stack browser renders minimal git summary and row badges', () => {
   assert.match(surface, /data-git-status=\{gitEntryStatus \?\? undefined\}/);
   assert.match(surface, /git-status-badge/);
   assert.match(css, /\.stack-git-summary/);
-  assert.match(css, /\.details-body button\.git-modified/);
+  assert.match(css, /\.details-body \.stack-entry-row\.git-modified/);
   assert.match(css, /\.git-status-badge/);
 });
 
@@ -39,13 +39,13 @@ test('stack browser file-list git status matches workbench glyphs and bare color
   assert.match(surface, /if \(status === 'conflict'\) return 'M';/);
   assert.match(resolveDesignTokens(css), /\.git-status-badge \{[\s\S]*background: transparent;[\s\S]*border: 0;[\s\S]*font-size: 12px;[\s\S]*font-weight: 600;/);
   assert.match(css, /\.git-status-badge \{[\s\S]*position: relative;[\s\S]*top: 1px;/);
-  assert.match(css, /\.git-status-badge\.git-status-added \{ color: #76ad4f; \}/);
-  assert.match(css, /\.git-status-badge\.git-status-deleted \{ color: #da5b4a; \}/);
-  assert.match(css, /\.git-status-badge\.git-status-modified,[\s\S]*\.git-status-badge\.git-status-conflict \{\s*color: #c67f13;\s*\}/);
-  assert.match(css, /\.git-status-badge\.git-status-untracked \{ color: #479fe6; \}/);
-  assert.match(css, /\.details-body button\.git-added \{\s*box-shadow: inset 5px 0 0 #76ad4f;\s*\}/);
-  assert.match(css, /\.details-body button\.git-modified \{\s*box-shadow: inset 5px 0 0 #c67f13;\s*\}/);
-  assert.match(css, /\.details-body button\.git-deleted \{\s*box-shadow: inset 5px 0 0 #da5b4a;\s*\}/);
-  assert.match(css, /\.details-body button\.git-conflicted \{\s*box-shadow: inset 5px 0 0 #c67f13;\s*\}/);
-  assert.match(css, /\.details-body button\.git-untracked \{\s*box-shadow: inset 5px 0 0 #479fe6;\s*\}/);
+  assert.match(css, /\.git-status-badge\.git-status-added \{ color: var\(--js-git-added\); \}/);
+  assert.match(css, /\.git-status-badge\.git-status-deleted \{ color: var\(--js-git-deleted\); \}/);
+  assert.match(css, /\.git-status-badge\.git-status-modified \{ color: var\(--js-git-modified\); \}[\s\S]*\.git-status-badge\.git-status-conflict \{ color: var\(--js-git-conflict\); \}/);
+  assert.match(css, /\.git-status-badge\.git-status-untracked \{ color: var\(--js-git-untracked\); \}/);
+  assert.match(css, /\.details-body \.stack-entry-row\.git-added \{\s*box-shadow: inset 5px 0 0 var\(--js-git-added\);\s*\}/);
+  assert.match(css, /\.details-body \.stack-entry-row\.git-modified \{\s*box-shadow: inset 5px 0 0 var\(--js-git-modified\);\s*\}/);
+  assert.match(css, /\.details-body \.stack-entry-row\.git-deleted \{\s*box-shadow: inset 5px 0 0 var\(--js-git-deleted\);\s*\}/);
+  assert.match(css, /\.details-body \.stack-entry-row\.git-conflicted \{\s*box-shadow: inset 5px 0 0 var\(--js-git-conflict\);\s*\}/);
+  assert.match(css, /\.details-body \.stack-entry-row\.git-untracked \{\s*box-shadow: inset 5px 0 0 var\(--js-git-untracked\);\s*\}/);
 });

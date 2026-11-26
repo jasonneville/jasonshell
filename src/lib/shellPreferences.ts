@@ -35,6 +35,8 @@ export interface ShellPreferences {
   reducedTransparency: boolean;
   backdrop: ShellBackdropPreference;
   showSearchShortcutHint: boolean;
+  /** xterm screenReaderMode: accessibility tree + live region for terminal output. Off by default. */
+  terminalScreenReaderMode: boolean;
 }
 
 export interface PreferenceStorageLike {
@@ -119,7 +121,8 @@ export const defaultShellPreferences: ShellPreferences = {
   strongFocusRing: false,
   reducedTransparency: false,
   backdrop: 'auto',
-  showSearchShortcutHint: true
+  showSearchShortcutHint: true,
+  terminalScreenReaderMode: false
 };
 
 const FONT_IDS = new Set<string>(SHELL_FONT_OPTIONS.map((font) => font.id));
@@ -294,7 +297,8 @@ export function normalizeShellPreferences(value: unknown): ShellPreferences {
     backdrop: input.backdrop === 'on' || input.backdrop === 'off' ? input.backdrop : defaultShellPreferences.backdrop,
     showSearchShortcutHint: input.showSearchShortcutHint === undefined
       ? defaultShellPreferences.showSearchShortcutHint
-      : Boolean(input.showSearchShortcutHint)
+      : Boolean(input.showSearchShortcutHint),
+    terminalScreenReaderMode: input.terminalScreenReaderMode === true
   };
 }
 

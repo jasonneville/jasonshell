@@ -18,16 +18,21 @@ import {
   taskbarGroupOrderFromDisplacement,
   taskbarGroupReorderOffset
 } from '../../lib/taskbarGroups';
+import { keyboardReorderStep, reorderAnnouncement, type KeyboardReorderStep } from '../../lib/keyboardReorder';
 import { reorderPinnedFolders, stackPinRevealPath } from '../../lib/topBarPins';
 import type { TopBarRefs } from './topBarRefs';
 
 const PIN_REORDER_DRAG_THRESHOLD_PX = 4;
 const PIN_DROP_STATUS_MS = 2_800;
 const RAIL_SCROLL_SETTLE_MS = 160;
+/** Longest a pending reorder save may hold back newer `stack-pins` frames before the feed wins again. */
+export const PIN_REORDER_FRAME_HOLD_MS = 5_000;
 
 export type PinsDeps = {
   refs: TopBarRefs;
   openStackPath(path: string, target: EventTarget | null): Promise<void>;
+  /** Speaks a completed keyboard move in the top bar's polite live region. */
+  announce?(message: string): void;
 };
 
 /**
@@ -60,6 +65,13 @@ export class PinsController {
   #dropStatusTimer: number | null = null;
   #railScrollTimer: number | null = null;
   #disposed = false;
+  /** Reorder saves still in flight; while any is, feed frames wait in `#deferredFrame` (see `apply`). */
+  #pendingSaves = 0;
+  #deferredFrame: StackPin[] | null = null;
+  #saveFailed = false;
+  #holdTimer: number | null = null;
+  /** Set when the hold timed out: frames apply directly and late saves settle without touching the list. */
+  #holdExpired = false;
   readonly #deps: PinsDeps;
 
   constructor(deps: PinsDeps) {
@@ -82,6 +94,7 @@ export class PinsController {
 
   dispose() {
     this.#disposed = true;
+    this.#clearHoldTimer();
     this.#stopFeed?.();
     this.#stopFeed = null;
     if (this.#railScrollTimer !== null) {
@@ -94,6 +107,15 @@ export class PinsController {
 
   /** Applies a feed snapshot. A pin that appears after the first one is revealed in the rail. */
   async apply(nextPins: StackPin[]) {
+    if (this.#pendingSaves > 0 && !this.#holdExpired) {
+      // A frame published before our reorder committed would undo the optimistic order and make the next
+      // keyboard move start from a stale list. Hold the newest one until every save has settled, but never
+      // longer than PIN_REORDER_FRAME_HOLD_MS: a save that never answers must not freeze the rail.
+      this.#deferredFrame = nextPins;
+      this.#loaded = true;
+      this.#holdTimer ??= window.setTimeout(this.#expireHold, PIN_REORDER_FRAME_HOLD_MS);
+      return;
+    }
     const addedPinPath = stackPinRevealPath(this.stackPins, nextPins, this.#pendingVisiblePath, this.#loaded);
     this.#loaded = true;
     this.stackPins = nextPins;
@@ -238,18 +260,58 @@ export class PinsController {
     if (this.drag.started) event.preventDefault();
   };
 
-  async #persistReorder(sourcePath: string, targetIndex: number) {
+  /**
+   * Optimistically moves a pin and saves the new list. Resolves true when Rust accepted it, false when the save
+   * failed, and null when the move changed nothing (no save sent).
+   */
+  async #persistReorder(sourcePath: string, targetIndex: number): Promise<boolean | null> {
     const nextPins = reorderPinnedFolders(this.stackPins, sourcePath, targetIndex);
-    if (nextPins === this.stackPins) return;
+    if (nextPins === this.stackPins) return null;
     // Optimistic order until the feed delivers Rust's committed list.
     this.stackPins = nextPins;
+    this.#pendingSaves += 1;
+    let saved = false;
     try {
       await reorderStackPins(nextPins.map((pin) => pin.path));
+      saved = true;
     } catch (error) {
       console.error('Failed to reorder stack pins', error);
-      // Rust kept the old order: show the last list the feed delivered.
-      if (this.#feed.value) this.stackPins = this.#feed.value;
+      this.#saveFailed = true;
+    } finally {
+      this.#pendingSaves -= 1;
+      if (this.#pendingSaves === 0) await this.#settleSaves();
     }
+    return saved;
+  }
+
+  #clearHoldTimer() {
+    if (this.#holdTimer !== null) window.clearTimeout(this.#holdTimer);
+    this.#holdTimer = null;
+  }
+
+  /** The hold ran out with saves still pending: show the newest frame and follow the feed from now on. */
+  #expireHold = () => {
+    this.#holdTimer = null;
+    if (this.#disposed || this.#pendingSaves === 0) return;
+    this.#holdExpired = true;
+    const frame = this.#deferredFrame;
+    this.#deferredFrame = null;
+    if (frame) void this.apply(frame).catch((error) => console.error('Failed to apply stack pins update', error));
+  };
+
+  /** Every save settled: show the newest feed frame, or after a failure the last list Rust delivered. */
+  async #settleSaves() {
+    const frame = this.#deferredFrame;
+    const failed = this.#saveFailed;
+    const expired = this.#holdExpired;
+    this.#clearHoldTimer();
+    this.#deferredFrame = null;
+    this.#saveFailed = false;
+    this.#holdExpired = false;
+    // After a timed-out hold the rail already follows the feed: a late result never rolls back over it.
+    if (this.#disposed || expired) return;
+    const latest = frame ?? (failed ? this.#feed.value : undefined);
+    if (latest) await this.apply(latest);
   }
 
   finishDrag = (event: PointerEvent) => {
@@ -358,6 +420,13 @@ export class PinsController {
   handleKeydown = (event: KeyboardEvent) => {
     const pins = this.stackPins;
     if (!pins.length) return;
+    const reorderStep = keyboardReorderStep(event);
+    if (reorderStep !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      void this.#moveByKeyboard(event.target, reorderStep);
+      return;
+    }
     const rail = this.#deps.refs.pinRail;
     const focusAt = (index: number) => {
       this.#focusedIndex = index;
@@ -377,6 +446,49 @@ export class PinsController {
       if (pin) void this.#deps.openStackPath(pin.path, rail?.querySelectorAll('button')[index] ?? null);
     }
   };
+
+  /**
+   * Alt+Shift+ArrowLeft/Right moves the pin under focus (the event target, not the remembered index, which
+   * is null after a direct focus) through the same optimistic save as a pointer drag. Clamped moves send nothing.
+   */
+  async #moveByKeyboard(target: EventTarget | null, step: KeyboardReorderStep) {
+    if (this.drag.pointerId !== null) return;
+    const button = target instanceof Element ? target.closest<HTMLElement>('button[data-path]') : null;
+    const path = button && this.#deps.refs.pinRail?.contains(button) ? button.dataset.path : undefined;
+    if (!path) return;
+    const pins = this.stackPins;
+    const sourceIndex = pins.findIndex((pin) => pin.path === path);
+    const targetIndex = sourceIndex + step;
+    if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= pins.length) return;
+    const { name } = pins[sourceIndex];
+    this.#focusedIndex = targetIndex;
+    const persisted = this.#persistReorder(path, targetIndex);
+    await tick();
+    if (this.#disposed) return;
+    this.#keepPinFocus(path);
+    const saved = await persisted;
+    if (this.#disposed || saved === null) return;
+    // Spoken only once Rust has the order, and from the list shown now, so quick repeats end on the true position.
+    const index = this.stackPins.findIndex((pin) => pin.path === path);
+    this.#deps.announce?.(saved
+      ? reorderAnnouncement(name, index >= 0 ? index : targetIndex, this.stackPins.length)
+      : `${name} could not be moved`);
+    await tick();
+    this.#keepPinFocus(path);
+    this.#updateScrollButtons();
+  }
+
+  /** Keeps focus on the moved pin across re-renders, unless the user has already moved focus elsewhere. */
+  #keepPinFocus(path: string) {
+    if (this.#disposed) return;
+    const button = this.#pinButton(path);
+    const active = document.activeElement;
+    const focusLeftRail = active && active !== document.body && !this.#deps.refs.pinRail?.contains(active);
+    if (!button || active === button || focusLeftRail) return;
+    button.focus();
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    this.#focusedIndex = this.stackPins.findIndex((pin) => pin.path === path);
+  }
 
   #pinButton(path: string) {
     return Array.from(this.#deps.refs.pinRail?.querySelectorAll<HTMLElement>('button[data-path]') ?? [])

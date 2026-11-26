@@ -46,7 +46,7 @@ test('speech capture retains original typing target and verifies focus before in
   assert.ok(/(?:capture|snapshot|record)[\s\S]{0,100}(?:target|foreground|focus)/i.test(runtime), 'capture intended target at start');
   assert.ok(/(?:target|foreground|focus)[\s\S]{0,120}(?:verify|validat|match)/i.test(runtime), 'verify original target before paste');
   assert.ok(/(?:paste|send_input|SendInput)/i.test(runtime), 'inject paste to verified target');
-  assert.match(runtime, /write_unicode_text\(text\)/);
+  assert.match(runtime, /speech_clipboard::write_unicode_text,[\s\S]*?speech_clipboard::paste_with_restore\(text,/, 'plain copy and paste-back both publish the transcript');
 });
 
 test('speech history copy remains clipboard-only, never paste or injected keystrokes', () => {

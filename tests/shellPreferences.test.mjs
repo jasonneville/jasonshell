@@ -27,7 +27,6 @@ import {
 } from '../dist-tests/lib/shellPreferences.js';
 
 const appCss = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
-const googleSansCodeCss = readFileSync(new URL('../src/assets/fonts/google-sans-code/google-fonts.css', import.meta.url), 'utf8');
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 
 test('the default shell font prefers the platform variable font and every bundled option is a real local file', () => {
@@ -57,7 +56,7 @@ test('the default shell font prefers the platform variable font and every bundle
   assert.equal(shellFontById('google-sans').label, 'Google Sans');
   assert.equal(shellFontById('google-sans-code').label, 'Google Sans Code');
   assert.ok(SHELL_FONT_OPTIONS.length >= 7);
-  assert.match(googleSansCodeCss, /font-family: 'Google Sans Code'/);
+  assert.match(appCss, /font-family: 'Google Sans Code'/);
   assert.match(shellFontById('google-sans').stack, /Google Sans/);
   assert.match(shellFontById('google-sans').stack, /Open Sans/);
   assert.match(shellFontById('google-sans-code').stack, /Google Sans Code/);

@@ -1,4 +1,3 @@
-use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -20,14 +19,21 @@ pub(crate) fn detect_everything_installation() -> EverythingInstallationStatus {
 }
 fn installed_everything_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(root) = env::var_os(var).map(PathBuf::from) {
+    // Roots come from the shell known-folder API, never environment variables.
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Shell::FOLDERID_Profile;
+        let known = super::everything_ffi::known_program_files_folders();
+        for root in [known.program_files, known.program_files_x86]
+            .into_iter()
+            .flatten()
+        {
             candidates.push(root.join(r"Everything\Everything.exe"));
         }
-    }
-    if let Some(profile) = env::var_os("USERPROFILE").map(PathBuf::from) {
-        candidates.push(profile.join(r"scoop\apps\everything\current\Everything.exe"));
-        candidates.push(profile.join(r"AppData\Local\Programs\Everything\Everything.exe"));
+        if let Some(profile) = super::everything_ffi::known_folder_path(&FOLDERID_Profile) {
+            candidates.push(profile.join(r"scoop\apps\everything\current\Everything.exe"));
+            candidates.push(profile.join(r"AppData\Local\Programs\Everything\Everything.exe"));
+        }
     }
     candidates.push(PathBuf::from(r"C:\Program Files\Everything\Everything.exe"));
     candidates

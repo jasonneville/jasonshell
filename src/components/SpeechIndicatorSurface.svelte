@@ -245,7 +245,7 @@
     isolation: isolate;
     width: 40px;
   }
-  .mic-keyline { display: block; height: 100%; width: 100%; fill: none; stroke: #162d49; stroke-width: 40; stroke-linejoin: round; }
+  .mic-keyline { display: block; height: 100%; width: 100%; fill: none; stroke: var(--js-speech-orb-navy); stroke-width: 40; stroke-linejoin: round; }
   .mic-glyph {
     flex-shrink: 0;
     height: 24px;
@@ -254,7 +254,7 @@
     z-index: 1;
     /* Paint within the asset's original y=100..830 path bounds. At .5,
        the stop positions match Cool alloy's selected 0 / .45 / .52 / 1. */
-    background: linear-gradient(to bottom, #162d49 0%, #335371 calc((1 - var(--mic-level)) * (1 - 0.2 * var(--mic-level)) * 100%), #a3c2e0 calc((1 - var(--mic-level)) * (1 + 0.08 * var(--mic-level)) * 100%), #d7ebfa 100%);
+    background: linear-gradient(to bottom, var(--js-speech-orb-navy) 0%, #335371 calc((1 - var(--mic-level)) * (1 - 0.2 * var(--mic-level)) * 100%), #a3c2e0 calc((1 - var(--mic-level)) * (1 + 0.08 * var(--mic-level)) * 100%), #d7ebfa 100%);
     background-size: 100% 18.25px;
     background-position: center 2.5px;
     background-repeat: no-repeat;

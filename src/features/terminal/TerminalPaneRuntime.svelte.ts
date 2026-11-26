@@ -18,7 +18,13 @@ import { reduceTerminalInput } from './terminalInput';
 import { stripTerminalAnsiControls, terminalOutputHasVisibleText, type TerminalSessionLogs } from './terminalOutput';
 import type { TerminalOutputData, TerminalSubscription, TerminalTransport } from './terminalTransport';
 import type { TerminalTitleInputs } from './terminalTitles';
-import { commandOutputText, registerShellIntegrationHandlers, terminalOptions, visibleBufferText } from './terminalXtermSupport';
+import {
+  bindTerminalScreenReaderMode,
+  commandOutputText,
+  registerShellIntegrationHandlers,
+  terminalOptions,
+  visibleBufferText
+} from './terminalXtermSupport';
 
 export type TerminalLifecycleState = 'not-started' | 'scheduled' | 'starting' | 'waiting' | 'running' | 'failed' | 'exited';
 
@@ -82,6 +88,7 @@ export class TerminalPaneRuntime {
   private subscription: TerminalSubscription | null = null;
   private shellParserDisposers: Array<() => void> = [];
   private disposeTheme: (() => void) | null = null;
+  private disposeScreenReaderMode: (() => void) | null = null;
   private visibleResizePromise: Promise<void> | null = null;
   private lastResizeKey = '';
   private replayed = false;
@@ -154,6 +161,7 @@ export class TerminalPaneRuntime {
     xterm.attachCustomKeyEventHandler((event) => this.hooks.handleKey(this, event));
     xterm.open(host);
     this.disposeTheme = bindTerminalTheme(xterm);
+    this.disposeScreenReaderMode = bindTerminalScreenReaderMode(xterm);
     this.resizeObserver = new ResizeObserver(() => this.scheduleFit());
     this.resizeObserver.observe(host);
     void tick().then(() => {
@@ -177,6 +185,8 @@ export class TerminalPaneRuntime {
     this.shellParserDisposers = [];
     this.disposeTheme?.();
     this.disposeTheme = null;
+    this.disposeScreenReaderMode?.();
+    this.disposeScreenReaderMode = null;
     this.fitAddon?.dispose();
     this.fitAddon = null;
     this.searchAddon?.dispose();

@@ -1,3 +1,4 @@
+import { flushSync } from 'svelte';
 import { findTypeToSelectPath, selectStackEntry, selectStackEntryPaths } from '../../lib/stackPopupState';
 import type { StackEntry } from '../../lib/stackPopup';
 import {
@@ -52,8 +53,10 @@ export class SelectionController {
     const normalizedIndex = Math.max(0, Math.min(entries.length - 1, index));
     const entry = entries[normalizedIndex];
     if (entry) {
+      const focusInBody = this.focusInBody();
       core.view = selectStackEntry(core.view, entry.path, range ? 'range' : 'single');
       this.scrollIndexIntoView(normalizedIndex);
+      if (focusInBody) this.focusRow(entry.path);
     }
   }
 
@@ -71,8 +74,10 @@ export class SelectionController {
     else next = Math.max(0, Math.min(entries.length - 1, idx + direction));
     const entry = entries[next];
     if (entry) {
+      const focusInBody = this.focusInBody();
       core.view = selectStackEntry(core.view, entry.path);
       this.scrollIndexIntoView(next);
+      if (focusInBody) this.focusRow(entry.path);
     }
   }
 
@@ -87,8 +92,30 @@ export class SelectionController {
     }, TYPE_TO_SELECT_RESET_MS);
     const path = findTypeToSelectPath(core.entries, this.typeToSelectBuffer, core.view.selectedPath);
     if (path) {
+      const focusInBody = this.focusInBody();
       core.view = selectStackEntry(core.view, path);
       this.scrollIndexIntoView(core.entries.findIndex((entry) => entry.path === path));
+      if (focusInBody) this.focusRow(path);
+    }
+  }
+
+  /** Keyboard focus is on the grid itself or one of its rows (not the header buttons, not outside the grid). */
+  private focusInBody(): boolean {
+    const { detailsGrid, detailsBody } = this.core.dom;
+    const active = document.activeElement;
+    return !!active && (active === detailsGrid || !!detailsBody?.contains(active));
+  }
+
+  /** Roving focus follows selection: render the newly selected row (already scrolled into view), then focus it. */
+  private focusRow(path: string): void {
+    flushSync();
+    const body = this.core.dom.detailsBody;
+    if (!body) return;
+    for (const row of body.querySelectorAll<HTMLElement>('[role="row"][data-stack-entry-path]')) {
+      if (row.dataset.stackEntryPath === path) {
+        row.focus({ preventScroll: true });
+        return;
+      }
     }
   }
 

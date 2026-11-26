@@ -36,6 +36,10 @@ pub(crate) fn record_callback(event: CallbackEvent) {
     };
     counter.fetch_add(1, Ordering::Relaxed);
 }
+/// Hook counters are per snip (the Escape hook is scoped to a snip generation, not the process):
+/// `HookRegistered` / `HookInstallFailed` count install attempts at snip start, `HookReleased` counts every
+/// uninstall (release or listener exit with a live hook), and `HookExit` counts listener-thread exit.
+/// `PumpTick` is not periodic while idle: the listener sleeps without a timeout when no hook is live.
 #[derive(Clone, Copy)]
 pub(crate) enum Event {
     EscapeDown,
@@ -44,6 +48,7 @@ pub(crate) enum Event {
     ObservedGeneration(u64),
     HookRegistered,
     HookInstallFailed,
+    HookReleased,
     PumpTick,
     HookExit,
     WorkerExit,
@@ -94,6 +99,7 @@ counters!(
     escape_repeat,
     hook_registered,
     hook_install_failed,
+    hook_released,
     pump_ticks,
     hook_exit,
     worker_exit,
@@ -139,6 +145,7 @@ impl Diagnostics {
             Event::EscapeRepeat => &self.escape_repeat,
             Event::HookRegistered => &self.hook_registered,
             Event::HookInstallFailed => &self.hook_install_failed,
+            Event::HookReleased => &self.hook_released,
             Event::PumpTick => &self.pump_ticks,
             Event::HookExit => &self.hook_exit,
             Event::WorkerExit => &self.worker_exit,

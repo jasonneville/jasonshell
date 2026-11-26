@@ -128,7 +128,7 @@ it('stale enumeration rejection/finally cannot replace current generation or rel
 });
 it('preserves filter, explicit sort, group expansion and process viewport across tabs', async () => {
   const h = await harness(); await h.open(); await waitFor(() => expect(h.view.getByText('Alpha')).toBeTruthy());
-  await fireEvent.input(h.filter(), { target: { value: 'Alpha' } }); await fireEvent.click(h.view.getByRole('columnheader', { name: /^Name/ }));
+  await fireEvent.input(h.filter(), { target: { value: 'Alpha' } }); await fireEvent.click(h.view.getByRole('columnheader', { name: /^Name/ }).querySelector('button')!);
   h.view.getByRole('grid', { name: 'Running processes' }).scrollTop = 144;
   const toggle = h.view.getAllByRole('button').find((button) => button.hasAttribute('aria-expanded'))!;
   const controls = toggle.getAttribute('aria-controls'); expect(controls).toBeTruthy();

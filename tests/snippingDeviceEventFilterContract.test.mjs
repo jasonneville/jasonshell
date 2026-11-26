@@ -31,7 +31,7 @@ test('merged production startup retains both hotkey lifecycle owners and passive
   assert.match(main, /RunEvent::ExitRequested \{ api, code, \.\. \} = event[\s\S]*?api\.prevent_exit\(\)/);
   assert.match(main, /SnipRuntime::install/);
   assert.match(runtime, /super::escape::install\(Arc::downgrade\(&runtime\)\)/);
-  const callback = escape.slice(escape.indexOf('unsafe extern "system" fn keyboard('), escape.indexOf('pub(crate) fn install('));
+  const callback = escape.slice(escape.indexOf('unsafe extern "system" fn keyboard('), escape.indexOf('pub(crate) fn install_with('));
   assert.match(callback, /CallNextHookEx\(None, code, message, data\)/);
   assert.doesNotMatch(callback, /return\s+LRESULT\(1\)/, 'Escape observer must never swallow input');
 });

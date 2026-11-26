@@ -272,12 +272,12 @@ test('stack git file symbols match OpenChamber glyphs and status colors', async 
   assert.equal(format.commitFileStatusClass('R100'), 'stack-git-badge git-status-renamed');
   assert.equal(format.commitFileStatusClass('X'), 'stack-git-badge git-status-modified');
   assert.equal(format.commitFileStatusDescription('?'), 'Untracked file');
-  assert.match(panel, /\.git-status-added[\s\S]*color:\s*#76ad4f;/);
-  assert.match(panel, /\.git-status-deleted[\s\S]*color:\s*#da5b4a;/);
-  assert.match(panel, /\.git-status-modified[\s\S]*color:\s*#c67f13;/);
-  assert.match(panel, /\.git-status-untracked[\s\S]*color:\s*#479fe6;/);
-  assert.match(panel, /\.git-status-renamed[\s\S]*color:\s*#479fe6;/);
-  assert.match(panel, /\.git-status-copied[\s\S]*color:\s*#479fe6;/);
+  assert.match(panel, /\.git-status-added[\s\S]*color:\s*var\(--js-git-added\);/);
+  assert.match(panel, /\.git-status-deleted[\s\S]*color:\s*var\(--js-git-deleted\);/);
+  assert.match(panel, /\.git-status-modified[\s\S]*color:\s*var\(--js-git-modified\);/);
+  assert.match(panel, /\.git-status-untracked[\s\S]*color:\s*var\(--js-git-untracked\);/);
+  assert.match(panel, /\.git-status-renamed[\s\S]*color:\s*var\(--js-git-renamed\);/);
+  assert.match(panel, /\.git-status-copied[\s\S]*color:\s*var\(--js-git-renamed\);/);
   assert.match(panel, /\.stack-git-badge\s*\{[\s\S]*background:\s*transparent;[\s\S]*border-radius:\s*0;/);
   assert.match(panel, /role="img" aria-label=\{commitFileStatusDescription\(file\.status\)\}/);
   assert.match(panel, />\{commitFileStatusSymbol\(file\.status\)\}<\/span>/);
@@ -300,7 +300,8 @@ test('stack git stash backend uses fixed argv, bounded message, explicit untrack
   assert.match(productionGitStatusRs, /"stash"[\s\S]*"drop"[\s\S]*stash_ref/);
   assert.match(productionGitStatusRs, /ProcessRunSpec\s*\{/);
   assert.match(productionGitStatusRs, /program:\s*trusted_git_path\(\)[\s\S]*\.into_owned\(\)/);
-  assert.match(productionGitStatusRs, /args:\s*hardened_git_args\(mode, cwd, args\)/);
+  // Every argv still starts from hardened_git_args; the automatic-mode guards (submodule + filter overrides) only wrap it.
+  assert.match(productionGitStatusRs, /let mut git_args = hardened_git_args\(mode, cwd, args\);[\s\S]*?args:\s*git_args,/);
   assert.match(productionGitStatusRs, /"-C"\.to_string\(\)/);
   assert.match(productionGitStatusRs, /run_process\(spec\)/);
   assert.doesNotMatch(productionGitStatusRs, /Command::new\("git"\)/);

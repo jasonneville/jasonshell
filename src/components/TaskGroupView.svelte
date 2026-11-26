@@ -43,6 +43,7 @@
       <MeltActionButton
         class={`task-button${taskWindow.isActive ? ' task-button-active' : ''}${taskWindow.isMinimized ? ' task-button-minimized' : ''}${hasVisibleAttention(taskWindow) ? ' task-window-attention' : ''}${preview.connector?.hwnd === taskWindow.hwnd ? ' task-button-preview-connected' : ''}`}
         type="button"
+        ariaCurrent={taskWindow.isActive ? true : undefined}
         disabled={model.activatingHwnd === taskWindow.hwnd}
         onPointerDown={(event) => groupDrag.handleWindowPointerDown(taskWindow, event)}
         onClick={(event) => groupDrag.handleWindowClick(taskWindow, event)}
@@ -58,6 +59,7 @@
     <MeltActionButton
       class={`task-button task-capsule task-capsule-${galleryMode}${group.isActive ? ' task-button-active' : ''}${group.isMinimized ? ' task-button-minimized' : ''}`}
       type="button"
+      ariaCurrent={group.isActive ? true : undefined}
       ariaExpanded={gallery.openGroupKey === group.key}
       ariaHaspopup="dialog"
       onClick={(event) => groupDrag.handleGalleryClick(group, event)}

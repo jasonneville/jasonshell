@@ -68,7 +68,8 @@ test('process manager surface and commands are routed through app and Rust comma
   assert.match(processManager, /start_time_ms: process_handle\.and_then\(process_start_time_ms\)/);
   assert.match(processManager, /creation_time_100ns: process_handle\.and_then\(process_creation_time_100ns\)/);
   assert.match(processManager, /let normalized_image_path = executable_path\.as_deref\(\)\.map\(normalize_path_for_match\)/);
-  assert.match(processManager, /let command_line = process_handle\.and_then\(process_command_line\)/);
+  // Only the masked line may leave the builder (secrets redacted by diagnostics::mask_command_line).
+  assert.match(processManager, /let raw_command_line = process_handle\.and_then\(process_command_line\)[\s\S]*?let command_line = raw_command_line\s*\.as_deref\(\)\s*\.map\(crate::diagnostics::mask_command_line\)/);
   assert.match(processManager, /command_line,/);
   assert.match(processManager, /listening_ports: listening_ports\.get\(&pid\)/);
   assert.match(processManager, /workspace_hint_from_metadata/);

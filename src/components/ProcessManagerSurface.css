@@ -165,16 +165,23 @@
 }
 
 
+.process-row-head > .process-sort-header {
+  display: flex;
+  justify-self: stretch;
+  min-width: 0;
+}
+
 .process-row-head button {
   color: inherit;
+  flex: 1 1 auto;
   font: var(--js-type-caption);
   font-weight: var(--js-weight-semibold);
-  justify-self: stretch;
   min-height: 28px;
+  min-width: 0;
   padding: 0;
 }
 
-.process-row-head button:first-child {
+.process-row-head > .process-sort-header:first-child button {
   justify-content: flex-start;
 }
 

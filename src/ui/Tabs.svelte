@@ -98,7 +98,8 @@
     .js-tabs__tab:hover:not(:disabled) { color: var(--js-fg-on-hover); }
   }
   @media (forced-colors: active) {
-    .js-tabs__tab[aria-selected='true']::after { background: Highlight; forced-color-adjust: none; }
+    /* app.css paints the selected tab Highlight, so the indicator takes the text colour on it. */
+    .js-tabs__tab[aria-selected='true']::after { background: HighlightText; forced-color-adjust: none; }
     .js-tabs__tab:hover:not(:disabled) { forced-color-adjust: none; }
     .js-tabs__tab:disabled { color: GrayText; opacity: 1; }
   }

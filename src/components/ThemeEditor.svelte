@@ -412,36 +412,36 @@
   /* A deliberately independent recovery surface: any custom palette, including
      transparent or same-color foreground/background, must remain reversible. */
   .theme-editor {
-    --js-color-text: #f1f5ff; --js-color-text-strong: #ffffff; --js-color-text-muted: #b9c7dc;
-    --js-color-surface-raised: #202c3d; --js-color-surface-sunken: #101722;
-    --js-color-border: #58677e; --js-color-accent: #b5d0ff; --js-color-accent-border: #9dbdf2;
-    --js-color-control: #27364b; --js-color-control-active: #3d5371; --js-color-text-subtle: #abb9ce; --js-color-border-soft: #3c4a5f;
-    --js-color-error-text: #ffffff; --js-color-control-hover: #33455d; --js-color-selected: #344966; --js-bg-control: #27364b;
-    --js-color-error: #702d3b; --js-color-error-border: #ffb5bf;
-    --js-focus-ring: 0 0 0 2px #b5d0ff;
-    --js-focus-color: #b5d0ff;
-    --js-scrollbar-thumb: #8294b0; --js-scrollbar-track: #182231;
-    background: #182231; border: 1px solid #58677e; border-radius: var(--js-radius-md);
-    color: #f1f5ff; display: grid; gap: var(--js-space-3); padding: var(--js-space-3); min-width: 0;
+    --js-color-text: var(--js-recovery-text); --js-color-text-strong: var(--js-recovery-text-strong); --js-color-text-muted: var(--js-recovery-text-muted);
+    --js-color-surface-raised: var(--js-recovery-surface-raised); --js-color-surface-sunken: var(--js-recovery-surface-sunken);
+    --js-color-border: var(--js-recovery-border); --js-color-accent: var(--js-recovery-accent); --js-color-accent-border: var(--js-recovery-accent-border);
+    --js-color-control: var(--js-recovery-control); --js-color-control-active: var(--js-recovery-control-active); --js-color-text-subtle: var(--js-recovery-text-subtle); --js-color-border-soft: var(--js-recovery-border-soft);
+    --js-color-error-text: var(--js-recovery-error-text); --js-color-control-hover: var(--js-recovery-control-hover); --js-color-selected: var(--js-recovery-selected); --js-bg-control: var(--js-recovery-control);
+    --js-color-error: var(--js-recovery-error); --js-color-error-border: var(--js-recovery-error-border);
+    --js-focus-ring: 0 0 0 2px var(--js-recovery-accent);
+    --js-focus-color: var(--js-recovery-accent);
+    --js-scrollbar-thumb: var(--js-recovery-scrollbar-thumb); --js-scrollbar-track: var(--js-recovery-bg);
+    background: var(--js-recovery-bg); border: 1px solid var(--js-recovery-border); border-radius: var(--js-radius-md);
+    color: var(--js-recovery-text); display: grid; gap: var(--js-space-3); padding: var(--js-space-3); min-width: 0;
   }
   .theme-editor-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--js-space-1); align-items: center; }
   h3 { font: var(--js-type-body-strong); margin: 0; }
-  .theme-editor-heading span { font-size: var(--js-text-caption); color: #ffdd9b; }
-  .theme-editor-help { color: #b9c7dc; font-size: var(--js-text-caption); line-height: 1.5; margin: 0; }
+  .theme-editor-heading span { font-size: var(--js-text-caption); color: var(--js-recovery-warning-text); }
+  .theme-editor-help { color: var(--js-recovery-text-muted); font-size: var(--js-text-caption); line-height: 1.5; margin: 0; }
   .theme-editor-actions { display: flex; flex-wrap: wrap; gap: var(--js-space-1-5); }
-  .theme-editor :global(button:focus-visible), summary:focus-visible { outline: 2px solid #b5d0ff; outline-offset: 2px; }
+  .theme-editor :global(button:focus-visible), summary:focus-visible { outline: 2px solid var(--js-recovery-accent); outline-offset: 2px; }
   .theme-color-list { display: grid; gap: var(--js-space-3); }
   .theme-name { display: grid; gap: var(--js-space-1); }
-  .theme-name span { color: #b9c7dc; font-size: var(--js-text-caption); }
-  .theme-name input { background: #101722; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; min-height: max(var(--js-target-min), var(--js-control-md)); min-width: 0; width: 100%; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-1-5); }
-  .theme-name input:focus-visible { outline: 2px solid #b5d0ff; outline-offset: 2px; }
+  .theme-name span { color: var(--js-recovery-text-muted); font-size: var(--js-text-caption); }
+  .theme-name input { background: var(--js-recovery-surface-sunken); border: 1px solid var(--js-recovery-border); border-radius: var(--js-radius-sm); color: var(--js-recovery-text); min-height: max(var(--js-target-min), var(--js-control-md)); min-width: 0; width: 100%; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-1-5); }
+  .theme-name input:focus-visible { outline: 2px solid var(--js-recovery-accent); outline-offset: 2px; }
   summary { cursor: pointer; font-size: var(--js-text-caption); padding: var(--js-space-1) 0; }
   details[open] > .theme-editor-help { margin: var(--js-space-1) 0 var(--js-space-2); }
-  .theme-contrast { background: #222f42; border-radius: var(--js-radius-sm); padding: var(--js-space-1-5) var(--js-space-2); }
-  ul { margin: var(--js-space-1-5) 0; padding-left: var(--js-space-4); color: #ffdd9b; font-size: var(--js-text-caption); }
+  .theme-contrast { background: var(--js-recovery-panel); border-radius: var(--js-radius-sm); padding: var(--js-space-1-5) var(--js-space-2); }
+  ul { margin: var(--js-space-1-5) 0; padding-left: var(--js-space-4); color: var(--js-recovery-warning-text); font-size: var(--js-text-caption); }
   li + li { margin-top: var(--js-space-1); }
-  .theme-saved-list ul { list-style: none; padding: 0; color: #f1f5ff; display: grid; gap: var(--js-space-2); }
+  .theme-saved-list ul { list-style: none; padding: 0; color: var(--js-recovery-text); display: grid; gap: var(--js-space-2); }
   .theme-saved-list li { display: grid; gap: var(--js-space-1); }
-  .theme-editor-error { color: #ffc8cf; font-size: var(--js-text-caption); margin: 0; }
-  .theme-editor-status { color: #bce7cd; font-size: var(--js-text-caption); margin: 0; }
+  .theme-editor-error { color: var(--js-recovery-danger-text); font-size: var(--js-text-caption); margin: 0; }
+  .theme-editor-status { color: var(--js-recovery-success-text); font-size: var(--js-text-caption); margin: 0; }
 </style>

@@ -11,7 +11,6 @@ struct World {
     registered_now: bool,
     registers: usize,
     unregisters: usize,
-    refreshes: usize,
     privilege_queries: usize,
     /// Double register, or unregister while nothing is registered.
     violations: usize,
@@ -47,9 +46,6 @@ impl EscapeNative for Fake {
             w.violations += 1;
         }
         w.registered_now = false;
-    }
-    fn refresh_hook(&mut self) {
-        self.0.borrow_mut().refreshes += 1;
     }
 }
 
@@ -240,37 +236,11 @@ fn a_latched_failure_is_not_cleared_by_privilege_flapping() {
     assert!(!p.registered());
 }
 
+/// A jump straight from one live generation to another (the old selection ended and a new one began between
+/// two ~25 ms ticks) keeps an unchanged registration: registration depends on privilege only. The policy no
+/// longer owns any keyboard hook (SEC-14), so no hook refresh exists to count.
 #[test]
-fn the_hook_is_refreshed_once_per_zero_to_nonzero_transition() {
-    let t0 = Instant::now();
-    let (fake, w) = world(false);
-    let mut p = EscapeHotkeyPolicy::new(fake);
-    p.tick(0, t0);
-    assert_eq!(w.borrow().refreshes, 0, "no selection, no refresh");
-    p.tick(1, ms(t0, 25));
-    p.tick(1, ms(t0, 50));
-    p.tick(1, ms(t0, 500));
-    assert_eq!(
-        w.borrow().refreshes,
-        1,
-        "once for the selection, not per tick"
-    );
-    p.tick(0, ms(t0, 525));
-    p.tick(3, ms(t0, 550));
-    assert_eq!(
-        w.borrow().refreshes,
-        2,
-        "a new 0 -> nonzero transition refreshes again"
-    );
-}
-
-/// Documents current behaviour: a jump straight from one live generation to another (the old selection ended
-/// and a new one began between two ~25 ms ticks) is NOT a 0 -> nonzero transition, so the hook is not
-/// refreshed and an unchanged registration is kept. Acceptable: a selection outlives a tick so a 0 tick is the
-/// norm, and registration depends on privilege only; the cost is that the hook refresh is skipped for that
-/// second selection.
-#[test]
-fn a_direct_nonzero_to_other_nonzero_change_neither_refreshes_nor_reregisters() {
+fn a_direct_nonzero_to_other_nonzero_change_does_not_reregister() {
     let t0 = Instant::now();
     let (fake, w) = world(true);
     let mut p = EscapeHotkeyPolicy::new(fake);
@@ -278,10 +248,7 @@ fn a_direct_nonzero_to_other_nonzero_change_neither_refreshes_nor_reregisters() 
     p.tick(2, ms(t0, 25));
     p.tick(3, ms(t0, 50));
     let s = w.borrow();
-    assert_eq!(
-        (s.refreshes, s.registers, s.unregisters, s.privilege_queries),
-        (1, 1, 0, 1)
-    );
+    assert_eq!((s.registers, s.unregisters, s.privilege_queries), (1, 0, 1));
     assert!(p.registered());
 }
 
@@ -309,7 +276,6 @@ fn rapid_toggles_never_double_register_or_double_unregister() {
         s.unregisters, 50,
         "every registration released exactly once"
     );
-    assert_eq!(s.refreshes, 50);
     assert!(!s.registered_now);
 }
 

@@ -480,7 +480,11 @@ fn main() {
     let command_names: &'static [&'static str] = Box::leak(names.into_boxed_slice());
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(command_names)),
+            .app_manifest(tauri_build::AppManifest::new().commands(command_names))
+            .windows_attributes(
+                tauri_build::WindowsAttributes::new()
+                    .app_manifest(include_str!("windows/app.manifest")),
+            ),
     )
     .expect("tauri build failed");
     // Tauri embeds the application manifest for its main binary, not integration

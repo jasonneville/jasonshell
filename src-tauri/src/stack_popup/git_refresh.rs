@@ -310,9 +310,232 @@ pub(super) fn store_remote_urls(identity: &RepoIdentity, urls: [Option<String>; 
     );
 }
 
+struct FilterEntry {
+    /// Filter driver names defined in repository-local or worktree config scope.
+    names: Vec<String>,
+    stamps: Vec<FileStamp>,
+    checked_at: Instant,
+    ttl: Duration,
+}
+
+fn local_filters() -> &'static Mutex<HashMap<PathBuf, FilterEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, FilterEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Serializes cold discovery per repository so concurrent automatic runs on the
+/// same repository share one probe while a slow repository cannot stall others.
+/// The map holds weak handles and drops dead ones on every access, so it stays
+/// bounded by the number of in-flight discoveries.
+pub(super) fn filter_discovery_lock(identity: &RepoIdentity) -> std::sync::Arc<Mutex<()>> {
+    use std::sync::{Arc, Weak};
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let mut locks = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(lock) = locks.get(&identity.common_dir).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(identity.common_dir.clone(), Arc::downgrade(&lock));
+    lock
+}
+
+/// The cached repo-local filter driver names while the config stamps hold
+/// (same keys and TTL rules as the remote-URL cache).
+pub(super) fn cached_local_filters(identity: &RepoIdentity) -> Option<Vec<String>> {
+    let cache = local_filters().lock().ok()?;
+    let entry = cache.get(&identity.common_dir)?;
+    let files = config_files(identity);
+    if entry.checked_at.elapsed() > entry.ttl
+        || files.iter().map(|file| stamp(file)).collect::<Vec<_>>() != entry.stamps
+    {
+        return None;
+    }
+    Some(entry.names.clone())
+}
+
+/// Remember a conclusive discovery (an empty list included).
+pub(super) fn store_local_filters(identity: &RepoIdentity, names: Vec<String>) {
+    let Ok(mut cache) = local_filters().lock() else {
+        return;
+    };
+    if cache.len() >= MAX_CACHED_REPOSITORIES {
+        cache.clear();
+    }
+    let files = config_files(identity);
+    let ttl = if config_uses_includes(&files) {
+        INCLUDE_CONFIG_TTL
+    } else {
+        REMOTE_TTL
+    };
+    let stamps = files.iter().map(|file| stamp(file)).collect();
+    cache.insert(
+        identity.common_dir.clone(),
+        FilterEntry {
+            names,
+            stamps,
+            checked_at: Instant::now(),
+            ttl,
+        },
+    );
+}
+
+/// Config regex shared by the one-spawn discovery of filter drivers and remote URLs.
+pub(super) const CONFIG_DISCOVERY_PATTERN: &str =
+    r"^(filter\..+\.(clean|smudge|process|required)|remote\.(origin|upstream)\.url)$";
+
+/// What the combined config read yields.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DiscoveredConfig {
+    /// Repository-local/worktree filter drivers to neutralize.
+    pub filter_names: Vec<String>,
+    /// Raw `remote.origin.url` / `remote.upstream.url` (last value wins, any scope).
+    pub remote_urls: [Option<String>; 2],
+}
+
+/// The values git-lfs writes with `git lfs install`; a local driver named `lfs`
+/// that carries exactly these is trusted rather than neutralized.
+fn is_standard_lfs_value(variable: &str, value: &str) -> bool {
+    matches!(
+        (variable, value),
+        ("clean", "git-lfs clean -- %f")
+            | ("smudge", "git-lfs smudge -- %f")
+            | ("process", "git-lfs filter-process")
+            | ("required", "true")
+    )
+}
+
+/// Parse `git config -z --show-scope --get-regexp <CONFIG_DISCOVERY_PATTERN>`
+/// output (`scope NUL key [NL value] NUL` records). Any malformed record or
+/// unsafe driver name is an error so the caller fails closed.
+pub(super) fn parse_discovered_config(output: &[u8]) -> Result<DiscoveredConfig, String> {
+    const MALFORMED: &str = "Git configuration discovery output was malformed";
+    let mut fields: Vec<&[u8]> = output.split(|byte| *byte == 0).collect();
+    if fields.last().is_some_and(|last| last.is_empty()) {
+        fields.pop();
+    }
+    if fields.len() % 2 != 0 {
+        return Err(MALFORMED.to_string());
+    }
+    // (driver name, every local value is a standard lfs value)
+    let mut drivers: Vec<(String, bool)> = Vec::new();
+    let mut remote_urls: [Option<String>; 2] = [None, None];
+    for pair in fields.chunks(2) {
+        let scope = std::str::from_utf8(pair[0]).map_err(|_| MALFORMED.to_string())?;
+        let record = std::str::from_utf8(pair[1]).map_err(|_| MALFORMED.to_string())?;
+        let (key, value) = record.split_once('\n').unwrap_or((record, ""));
+        if let Some(rest) = key.strip_prefix("remote.") {
+            let slot = match rest {
+                "origin.url" => 0,
+                "upstream.url" => 1,
+                _ => return Err(MALFORMED.to_string()),
+            };
+            remote_urls[slot] = Some(value.trim().to_string());
+            continue;
+        }
+        // `filter.<name>.<variable>`: the name may itself contain dots.
+        let Some((name, variable)) = key
+            .strip_prefix("filter.")
+            .and_then(|rest| rest.rsplit_once('.'))
+            .filter(|(name, variable)| {
+                !name.is_empty() && matches!(*variable, "clean" | "smudge" | "process" | "required")
+            })
+        else {
+            return Err(MALFORMED.to_string());
+        };
+        if !matches!(scope, "local" | "worktree") {
+            continue;
+        }
+        if name
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '=' | '"' | '\\'))
+        {
+            return Err("Git filter driver name is not safe to neutralize".to_string());
+        }
+        let standard = name == "lfs" && is_standard_lfs_value(variable, value);
+        match drivers.iter_mut().find(|(existing, _)| existing == name) {
+            Some((_, all_standard)) => *all_standard &= standard,
+            None => drivers.push((name.to_string(), standard)),
+        }
+    }
+    Ok(DiscoveredConfig {
+        filter_names: drivers
+            .into_iter()
+            .filter(|(_, trusted)| !trusted)
+            .map(|(name, _)| name)
+            .collect(),
+        remote_urls,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_keeps_local_and_worktree_filters_and_reads_remote_urls() {
+        let output = b"system\0filter.lfs.clean\ngit-lfs clean -- %f\0local\0filter.evil.clean\ncat; x\0local\0filter.evil.smudge\ny\0worktree\0filter.a.b.process\nz\0global\0filter.g.clean\nq\0global\0remote.origin.url\nhttps://g/r.git\0local\0remote.origin.url\nhttps://x/y.git\n\0local\0remote.upstream.url\nhttps://u/v.git\0";
+        let found = parse_discovered_config(output).unwrap();
+        assert_eq!(
+            found.filter_names,
+            vec!["evil".to_string(), "a.b".to_string()]
+        );
+        assert_eq!(
+            found.remote_urls,
+            [
+                Some("https://x/y.git".to_string()),
+                Some("https://u/v.git".to_string())
+            ]
+        );
+        let empty = parse_discovered_config(b"").unwrap();
+        assert!(empty.filter_names.is_empty());
+        assert_eq!(empty.remote_urls, [None, None]);
+    }
+
+    #[test]
+    fn local_lfs_driver_is_trusted_only_with_every_standard_value() {
+        let standard = b"local\0filter.lfs.clean\ngit-lfs clean -- %f\0local\0filter.lfs.smudge\ngit-lfs smudge -- %f\0local\0filter.lfs.process\ngit-lfs filter-process\0local\0filter.lfs.required\ntrue\0";
+        assert!(parse_discovered_config(standard)
+            .unwrap()
+            .filter_names
+            .is_empty());
+        for bad in [
+            &b"local\0filter.lfs.clean\nevil.exe %f\0"[..],
+            b"local\0filter.lfs.clean\ngit-lfs clean -- %f\0local\0filter.lfs.smudge\nsh -c x\0",
+            b"local\0filter.lfs.process\ngit-lfs filter-process --x\0",
+            b"local\0filter.lfs.required\nfalse\0",
+            b"local\0filter.lfs.clean\0",
+            b"local\0filter.LFS.clean\ngit-lfs clean -- %f\0",
+        ] {
+            assert_eq!(
+                parse_discovered_config(bad).unwrap().filter_names.len(),
+                1,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn discovery_fails_closed_on_unsafe_or_malformed_records() {
+        for bad in [
+            &b"local\0filter.a b.clean\nx\0"[..],
+            b"local\0filter.a=b.clean\nx\0",
+            b"local\0filter.a\tb.clean\nx\0",
+            b"local\0filter.a\nb.clean\nx\0",
+            b"local\0filter.evil.clean\nx\0local\0",
+            b"local\0remote.other.url\nx\0",
+        ] {
+            assert!(parse_discovered_config(bad).is_err(), "{bad:?}");
+        }
+        // Unsafe names in non-local scopes are not ours to neutralize.
+        assert!(parse_discovered_config(b"global\0filter.a b.clean\nx\0")
+            .unwrap()
+            .filter_names
+            .is_empty());
+    }
 
     fn nul(parts: &[&str]) -> Vec<u8> {
         let mut out = Vec::new();

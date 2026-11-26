@@ -897,7 +897,7 @@
 }
 
 .details-header,
-.details-body button {
+.details-body .stack-entry-row {
   display: grid;
   grid-template-columns: minmax(10rem, 1fr) 5.5rem 5rem 8.5rem;
 }
@@ -911,7 +911,7 @@
 }
 
 .details-header .details-sort,
-.details-body button > span {
+.details-body .stack-entry-row > span {
   align-content: center;
   min-width: 0;
   overflow: hidden;
@@ -920,7 +920,7 @@
   white-space: nowrap;
 }
 
-.details-body button > span:first-child {
+.details-body .stack-entry-row > span:first-child {
   align-items: center;
   display: flex;
   gap: var(--js-space-1-5);
@@ -929,7 +929,7 @@
 .stack-entry-icon {
   align-items: center;
   background: var(--js-color-surface-overlay);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-sm);
   display: inline-flex;
   flex: 0 0 auto;
@@ -959,7 +959,7 @@
 }
 
 .stack-entry-icon-folder .stack-entry-icon-shape::before {
-  background: #ffd67a;
+  background: var(--js-color-kind-folder-tab);
   border-radius: var(--js-radius-sm) var(--js-radius-sm) 0 0;
   content: '';
   height: 0.28rem;
@@ -969,8 +969,8 @@
 }
 
 .stack-entry-icon-folder .stack-entry-icon-shape::after {
-  background: #d79932;
-  border: 1px solid rgba(255, 239, 177, 0.55);
+  background: var(--js-color-kind-folder);
+  border: 1px solid var(--js-color-kind-folder-edge);
   border-radius: var(--js-radius-sm);
   content: '';
   height: 0.55rem;
@@ -985,8 +985,8 @@
 .stack-entry-icon-video .stack-entry-icon-shape::before,
 .stack-entry-icon-archive .stack-entry-icon-shape::before,
 .stack-entry-icon-app .stack-entry-icon-shape::before {
-  background: rgba(235, 242, 255, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: var(--js-color-kind-sheet);
+  border: 1px solid var(--js-color-kind-sheet-edge);
   border-radius: var(--js-radius-sm);
   content: '';
   inset: 0.13rem 0.2rem 0.12rem;
@@ -1001,20 +1001,20 @@
 .stack-entry-icon-archive .stack-entry-icon-shape::after,
 .stack-entry-icon-app .stack-entry-icon-shape::after {
   border-left: 0.2rem solid transparent;
-  border-top: 0.2rem solid rgba(105, 133, 190, 0.75);
+  border-top: 0.2rem solid var(--js-color-kind-sheet-fold);
   content: '';
   right: 0.2rem;
   top: 0.13rem;
 }
 
 .stack-entry-icon-app .stack-entry-icon-shape::before {
-  background: #4f8dff;
+  background: var(--js-color-kind-app);
   border-radius: var(--js-radius-sm);
   inset: 0.16rem;
 }
 
 .stack-entry-icon-app .stack-entry-icon-shape::after {
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--js-color-kind-app-dot);
   border: 0;
   border-radius: var(--js-radius-full);
   content: '';
@@ -1023,43 +1023,43 @@
 }
 
 .stack-entry-icon-image .stack-entry-icon-shape::before {
-  background: #6bd8bd;
+  background: var(--js-color-kind-image);
 }
 
 .stack-entry-icon-archive .stack-entry-icon-shape::before {
-  background: #ac75df;
+  background: var(--js-color-kind-archive);
 }
 
 .stack-entry-icon-code .stack-entry-icon-shape::before {
-  background: #83a3ff;
+  background: var(--js-color-kind-code);
 }
 
 .stack-entry-icon-folder {
-  background: rgba(245, 191, 92, 0.34);
-  border-color: rgba(245, 191, 92, 0.38);
-  color: #fff0c7;
+  background: color-mix(in srgb, var(--js-color-kind-folder-tab) 34%, transparent);
+  border-color: color-mix(in srgb, var(--js-color-kind-folder-tab) 38%, transparent);
+  color: var(--js-color-text-strong);
 }
 
 .stack-entry-icon-app {
-  background: rgba(114, 178, 255, 0.34);
-  border-color: rgba(132, 196, 255, 0.42);
-  color: #e9f3ff;
+  background: color-mix(in srgb, var(--js-color-kind-app) 34%, transparent);
+  border-color: color-mix(in srgb, var(--js-color-kind-app) 42%, transparent);
+  color: var(--js-color-text-strong);
 }
 
 .stack-entry-icon-image,
 .stack-entry-icon-video {
-  background: rgba(100, 211, 181, 0.3);
-  border-color: rgba(111, 230, 194, 0.32);
+  background: color-mix(in srgb, var(--js-color-kind-image) 30%, transparent);
+  border-color: color-mix(in srgb, var(--js-color-kind-image) 32%, transparent);
 }
 
 .stack-entry-icon-archive {
-  background: rgba(204, 151, 255, 0.3);
-  border-color: rgba(204, 151, 255, 0.32);
+  background: color-mix(in srgb, var(--js-color-kind-archive) 30%, transparent);
+  border-color: color-mix(in srgb, var(--js-color-kind-archive) 32%, transparent);
 }
 
 .stack-entry-icon-code {
-  background: rgba(144, 181, 255, 0.3);
-  border-color: rgba(144, 181, 255, 0.34);
+  background: color-mix(in srgb, var(--js-color-kind-code) 30%, transparent);
+  border-color: color-mix(in srgb, var(--js-color-kind-code) 34%, transparent);
 }
 
 .details-header .details-sort {
@@ -1107,7 +1107,7 @@
   user-select: none;
 }
 
-.details-body button {
+.details-body .stack-entry-row {
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--js-color-border-soft);
@@ -1119,55 +1119,55 @@
   width: 100%;
 }
 
-.details-body button:hover,
-.details-body button.selected {
+.details-body .stack-entry-row:hover,
+.details-body .stack-entry-row.selected {
   background: var(--js-color-selected);
 }
 
-.details-body button.selected {
+.details-body .stack-entry-row.selected {
   outline: 1px solid var(--js-color-accent-border);
   outline-offset: -1px;
 }
 
-.details-body button.subdued {
+.details-body .stack-entry-row.subdued {
   color: var(--js-color-text-muted);
 }
 
-.details-body button.readonly {
+.details-body .stack-entry-row.readonly {
   box-shadow: inset 3px 0 0 var(--js-color-warning-border);
 }
 
-.details-body button.linked {
+.details-body .stack-entry-row.linked {
   box-shadow: inset 3px 0 0 var(--js-color-accent-border);
 }
 
-.details-body button.readonly.linked {
+.details-body .stack-entry-row.readonly.linked {
   box-shadow:
     inset 3px 0 0 var(--js-color-warning-border),
     inset 6px 0 0 var(--js-color-accent-border);
 }
 
-.details-body button.git-added {
-  box-shadow: inset 5px 0 0 #76ad4f;
+.details-body .stack-entry-row.git-added {
+  box-shadow: inset 5px 0 0 var(--js-git-added);
 }
 
-.details-body button.git-modified {
-  box-shadow: inset 5px 0 0 #c67f13;
+.details-body .stack-entry-row.git-modified {
+  box-shadow: inset 5px 0 0 var(--js-git-modified);
 }
 
-.details-body button.git-deleted {
-  box-shadow: inset 5px 0 0 #da5b4a;
+.details-body .stack-entry-row.git-deleted {
+  box-shadow: inset 5px 0 0 var(--js-git-deleted);
 }
 
-.details-body button.git-conflicted {
-  box-shadow: inset 5px 0 0 #c67f13;
+.details-body .stack-entry-row.git-conflicted {
+  box-shadow: inset 5px 0 0 var(--js-git-conflict);
 }
 
-.details-body button.git-untracked {
-  box-shadow: inset 5px 0 0 #479fe6;
+.details-body .stack-entry-row.git-untracked {
+  box-shadow: inset 5px 0 0 var(--js-git-untracked);
 }
 
-.details-body button.retained {
+.details-body .stack-entry-row.retained {
   cursor: progress;
 }
 
@@ -1177,9 +1177,9 @@
 }
 
 .stack-marquee-rect {
-  background: rgba(73, 130, 255, 0.18);
+  background: var(--js-color-accent-soft);
   border: 1px solid var(--js-color-accent-border);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset;
+  box-shadow: 0 0 0 1px var(--js-color-border-soft) inset;
   pointer-events: none;
   position: fixed;
   z-index: 45;
@@ -1235,17 +1235,13 @@
   width: 1rem;
 }
 
-.git-status-badge.git-status-added { color: #76ad4f; }
-.git-status-badge.git-status-deleted { color: #da5b4a; }
+.git-status-badge.git-status-added { color: var(--js-git-added); }
+.git-status-badge.git-status-deleted { color: var(--js-git-deleted); }
+.git-status-badge.git-status-modified { color: var(--js-git-modified); }
+.git-status-badge.git-status-conflict { color: var(--js-git-conflict); }
+.git-status-badge.git-status-untracked { color: var(--js-git-untracked); }
 
-.git-status-badge.git-status-modified,
-.git-status-badge.git-status-conflict {
-  color: #c67f13;
-}
-
-.git-status-badge.git-status-untracked { color: #479fe6; }
-
-.details-body button:focus-visible {
+.details-body .stack-entry-row:focus-visible {
   outline: 2px solid var(--js-focus-color);
   outline-offset: -2px;
 }
@@ -1423,7 +1419,7 @@
   }
 
   .details-header,
-  .details-body button {
+  .details-body .stack-entry-row {
     grid-template-columns: minmax(9rem, 1fr) 5rem 4.5rem 7.2rem;
     min-width: 28rem;
   }

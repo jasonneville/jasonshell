@@ -360,10 +360,19 @@
   letter-spacing: 0 !important;
 }
 
+/* xterm's screen-reader tree and live region (screenReaderMode) stay in the accessibility tree but are
+   visually hidden, so the canvas/DOM renderer remains the only painted terminal. */
 .terminal-panel-output :global(.xterm-accessibility),
 .terminal-panel-output :global(.xterm-accessibility-tree),
 .terminal-panel-output :global(.live-region) {
-  display: none !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+  position: absolute !important;
+  white-space: nowrap !important;
+  width: 1px !important;
 }
 
 .terminal-panel-output :global(.xterm-viewport),

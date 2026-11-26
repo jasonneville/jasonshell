@@ -72,9 +72,12 @@ test('renders attentive task groups with neutral quantity, amber toast cue, and 
   assert.match(bottomBarCss, /\.bottom-bar \.task-window-attention,\s*\.bottom-bar \.task-group-toasted \{[\s\S]*box-shadow: inset 0 2px 0 var\(--js-color-warning-border\);/);
   const attentionShadow = cssRule(bottomBarCss, '.bottom-bar .task-button.task-window-attention')
     .match(/box-shadow:\s*([^;]+);/)?.[1] ?? '';
-  assert.match(attentionShadow, /\binset\b/, 'attention cue stays inside task button bounds');
-  assert.ok(Number(attentionShadow.match(/inset\s+\S+\s+([\d.]+)px/)?.[1]) > 0, 'attention cue has visible thickness');
-  assert.match(attentionShadow, /(?:var\(--[\w-]+\)|#[\da-f]{3,8}|rgba?\()/i, 'attention cue has a visible color');
+  // The cue may be a custom property (VIS-22 token); resolve it to its definition before checking geometry and color.
+  const resolveVar = (value) => value.replace(/var\((--[\w-]+)\)/g, (whole, name) => bottomBarCss.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1] ?? whole);
+  const attentionBand = resolveVar(attentionShadow);
+  assert.match(attentionBand, /\binset\b/, 'attention cue stays inside task button bounds');
+  assert.ok(Number(attentionBand.match(/inset\s+\S+\s+([\d.]+)px/)?.[1]) > 0, 'attention cue has visible thickness');
+  assert.match(attentionBand, /(?:var\(--[\w-]+\)|#[\da-f]{3,8}|rgba?\()/i, 'attention cue has a visible color');
   assert.doesNotMatch(bottomBarCss, /taskbar-attention-flash/);
   const quantity = cssRule(bottomBarCss, '.bottom-bar .task-count');
   assert.match(quantity, /background:\s*transparent;/, 'quantity is not an attention badge');
@@ -85,7 +88,9 @@ test('renders attentive task groups with neutral quantity, amber toast cue, and 
   const toastFace = cssRule(bottomBarCss, '.bottom-bar .task-group-toasted .task-button');
   assert.match(toastFace, /box-shadow:\s*inset 0 2px 0 var\(--js-color-warning-border\);/,
     'toast attention remains visibly amber on the task face');
-  assert.match(bottomBarCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*\.bottom-bar \.task-group-busy::after \{[\s\S]*animation: none;[\s\S]*background: var\(--js-color-warning-border\);/);
+  assert.match(bottomBarCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*\.bottom-bar \.task-group-busy::after \{[\s\S]*animation: none;[\s\S]*background: var\(--task-activity-cue\);/);
+  const activityCue = bottomBarCss.match(/--task-activity-cue:\s*([^;]+);/)?.[1];
+  assert.equal(activityCue, 'var(--js-color-accent)', 'activity cue token reads the accent role');
 });
 
 test('sizes task buttons as equal flex items without content-sized bounds', () => {

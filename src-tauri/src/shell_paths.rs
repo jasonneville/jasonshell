@@ -70,7 +70,119 @@ fn classify_open_with_picker_target(path: &str) -> Result<ShellOpenTarget<'_>, S
     Ok(target)
 }
 
+/// Environment probes behind the shell-open policy, injectable for tests.
+trait ShellPathProbe {
+    fn exists(&self, path: &Path) -> bool;
+    fn is_dir(&self, path: &Path) -> bool;
+    /// Windows reports the file's type (by extension) as dangerous.
+    fn is_dangerous_file_type(&self, path: &Path) -> bool;
+    /// The path's drive root is a mapped network drive (or the path is UNC).
+    fn is_remote_drive(&self, path: &Path) -> bool;
+}
+
+struct RealShellPathProbe;
+
+impl ShellPathProbe for RealShellPathProbe {
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn is_dangerous_file_type(&self, path: &Path) -> bool {
+        let Some(extension) = shell_file_extension(path) else {
+            return false;
+        };
+        assoc_is_dangerous(&extension)
+    }
+
+    fn is_remote_drive(&self, path: &Path) -> bool {
+        path_is_on_remote_drive(path)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn assoc_is_dangerous(extension: &str) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::AssocIsDangerous;
+
+    let wide: Vec<u16> = format!(".{extension}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 buffer alive for the call.
+    unsafe { AssocIsDangerous(PCWSTR(wide.as_ptr())).as_bool() }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn assoc_is_dangerous(_extension: &str) -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn path_is_on_remote_drive(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+
+    // DRIVE_REMOTE (winbase.h); the constant lives behind a feature this crate
+    // does not enable.
+    const DRIVE_REMOTE: u32 = 4;
+
+    let Ok(absolute) = std::path::absolute(path) else {
+        // Cannot resolve the path: treat as remote so files fail closed.
+        return true;
+    };
+    let Some(Component::Prefix(prefix)) = absolute.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::Disk(letter) => {
+            let root: Vec<u16> = format!("{}:\\", char::from(letter.to_ascii_uppercase()))
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            // SAFETY: `root` is a NUL-terminated UTF-16 buffer alive for the call.
+            unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_REMOTE }
+        }
+        Prefix::UNC(..) => true,
+        _ => true,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn path_is_on_remote_drive(_path: &Path) -> bool {
+    false
+}
+
+/// `\\?\`, `\\.\`, `//?/`, `//./`, `\??\` and GLOBALROOT reach device or
+/// namespace objects that bypass normal path validation.
+fn is_namespace_or_device_path(path: &str) -> bool {
+    let normalized = path.replace('/', "\\").to_ascii_lowercase();
+    normalized.starts_with("\\\\?\\")
+        || normalized.starts_with("\\\\.\\")
+        || normalized.starts_with("\\??\\")
+        || normalized.contains("globalroot")
+}
+
+fn is_unc_path(path: &str) -> bool {
+    path.starts_with("\\\\") || path.starts_with("//")
+}
+
 fn classify_shell_open_target(path: &str) -> Result<ShellOpenTarget<'_>, String> {
+    classify_shell_open_target_with(path, &RealShellPathProbe)
+}
+
+fn classify_shell_open_target_with<'a>(
+    path: &'a str,
+    probe: &dyn ShellPathProbe,
+) -> Result<ShellOpenTarget<'a>, String> {
+    // Before any probe: probing a device or network path can itself block or act.
+    if is_namespace_or_device_path(path) {
+        return Err("Shell path namespace or device paths are not allowed".to_string());
+    }
     let lower = path.to_ascii_lowercase();
     if lower.starts_with("ms-settings:") {
         return validate_ms_settings_uri(path).map(|_| ShellOpenTarget::WindowsSettings(path));
@@ -78,15 +190,39 @@ fn classify_shell_open_target(path: &str) -> Result<ShellOpenTarget<'_>, String>
     if lower.contains("://") || lower.starts_with("file:") || looks_like_protocol(path) {
         return Err("Shell path protocol is not allowed".to_string());
     }
+    // Alternate data streams (`file.txt:payload.hta`) hide the real file type.
+    if path
+        .char_indices()
+        .any(|(index, ch)| ch == ':' && index != 1)
+    {
+        return Err("Shell path stream syntax is not allowed".to_string());
+    }
 
     let local_path = Path::new(path);
-    if !local_path.exists() {
+    if !probe.exists(local_path) {
         return Err(format!("Shell path does not exist: {path}"));
     }
     if is_executable_shell_path(local_path) {
         return Err("Shell path executable or script launch is not allowed".to_string());
     }
+    if !probe.is_dir(local_path) {
+        if probe.is_dangerous_file_type(local_path) {
+            return Err("Shell path dangerous file type is not allowed".to_string());
+        }
+        if is_unc_path(path) || probe.is_remote_drive(local_path) {
+            return Err("Shell path network file launch is not allowed".to_string());
+        }
+    }
     Ok(ShellOpenTarget::LocalPath(path))
+}
+
+/// Lowercase extension as Windows resolves it: trailing dots and spaces in the
+/// file name are ignored (`payload.hta.` opens `payload.hta`).
+fn shell_file_extension(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let name = name.trim_end_matches(['.', ' ']);
+    let (_, extension) = name.rsplit_once('.')?;
+    (!extension.is_empty()).then(|| extension.to_ascii_lowercase())
 }
 
 pub(crate) fn classify_app_launch_target(path: &str) -> Result<&str, String> {
@@ -143,30 +279,59 @@ fn is_windows_drive_path(path: &str) -> bool {
 }
 
 fn is_executable_shell_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "exe"
-                    | "com"
-                    | "bat"
-                    | "cmd"
-                    | "ps1"
-                    | "psm1"
-                    | "vbs"
-                    | "js"
-                    | "jse"
-                    | "wsf"
-                    | "msi"
-                    | "msc"
-                    | "scr"
-                    | "lnk"
-                    | "url"
-                    | "cpl"
-                    | "reg"
-            )
-        })
+    shell_file_extension(path).is_some_and(|extension| {
+        matches!(
+            extension.as_str(),
+            "exe"
+                | "com"
+                | "bat"
+                | "cmd"
+                | "ps1"
+                | "psm1"
+                | "vbs"
+                | "js"
+                | "jse"
+                | "wsf"
+                | "msi"
+                | "msc"
+                | "scr"
+                | "lnk"
+                | "url"
+                | "cpl"
+                | "reg"
+                | "appref-ms"
+                | "settingcontent-ms"
+                | "library-ms"
+                | "search-ms"
+                | "searchconnector-ms"
+                | "scf"
+                | "hta"
+                | "pif"
+                | "wsh"
+                | "wsc"
+                | "sct"
+                | "vbe"
+                | "inf"
+                | "application"
+                | "gadget"
+                | "jar"
+                | "chm"
+                | "msp"
+                | "mst"
+                | "ps1xml"
+                | "psc1"
+                | "ps2"
+                | "ps2xml"
+                | "psc2"
+                | "psd1"
+                | "diagcab"
+                | "theme"
+                | "themepack"
+                | "xbap"
+                | "vsto"
+                | "website"
+        )
+    })
 }
 
 pub(crate) fn is_audited_app_launch_path(path: &Path) -> bool {
@@ -726,3 +891,11 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 }
+
+#[cfg(test)]
+#[path = "shell_paths_sec_real_tests.rs"]
+mod sec_real_tests;
+
+#[cfg(test)]
+#[path = "shell_paths_sec_tests.rs"]
+mod sec_tests;

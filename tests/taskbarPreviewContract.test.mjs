@@ -81,11 +81,13 @@ test('floating task preview leaves source tile normal border and bevel untouched
 test('preview-connected task tile preserves attention styling', () => {
   const attention = bottomBarCssSource.match(/\.bottom-bar \.task-button\.task-window-attention\s*\{([^}]*)\}/)?.[1];
   const connectedAttention = bottomBarCssSource.match(/\.bottom-bar \.task-button\.task-window-attention\.task-button-preview-connected\s*\{([^}]*)\}/)?.[1];
-  assert.match(attention ?? '', /box-shadow:\s*inset 0 4px 0 #ffd54f/);
+  assert.match(attention ?? '', /box-shadow:\s*var\(--task-attention-band\)/);
+  const band = bottomBarCssSource.match(/--task-attention-band:\s*([^;]+);/)?.[1];
+  assert.equal(band, 'inset 0 4px 0 var(--js-status-warning)', 'attention band token is a 4px inset warning-status stripe');
   assert.equal(connectedAttention, undefined, 'preview state inherits normal attention styling');
   const connectedActiveAttention = bottomBarCssSource.match(/\.bottom-bar \.task-button\.task-button-active\.task-window-attention\.task-button-preview-connected\s*\{([^}]*)\}/)?.[1];
   assert.equal(connectedActiveAttention, undefined, 'preview state inherits normal active attention styling');
-  assert.match(bottomBarCssSource, /\.task-button-active\.task-window-attention\s*\{[^}]*box-shadow:[^;]*#ffd54f[^;]*var\(--js-color-accent-soft\)/, 'active attention keeps warning and accent');
+  assert.match(bottomBarCssSource, /\.task-button-active\.task-window-attention\s*\{[^}]*box-shadow:[^;]*var\(--task-attention-band\)[^;]*var\(--js-color-accent-soft\)/, 'active attention keeps warning and accent');
 });
 
 test('task preview payload contract exposes native live thumbnail flag and source', () => {

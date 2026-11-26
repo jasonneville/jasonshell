@@ -77,6 +77,31 @@ impl SpeechFailure {
     }
 }
 
+/// Decides how a finished transcript reaches the clipboard. No captured target: plain copy. A target that
+/// `blocks` synthetic input (higher integrity or unreadable token): plain write with no exclusion formats and
+/// no restore, then `TargetElevated` (`paste-target-elevated`), before any paste-back write. Otherwise `paste_back`.
+fn publish_transcript<T: Copy>(
+    text: &str,
+    target: Option<T>,
+    blocks: impl Fn(T) -> bool,
+    write_plain: impl FnOnce(&str) -> Result<(), crate::speech_clipboard::ClipboardFailure>,
+    paste_back: impl FnOnce(T) -> Result<(), crate::speech_clipboard::ClipboardFailure>,
+) -> Result<(), crate::speech_clipboard::ClipboardFailure> {
+    let Some(target) = target else {
+        return write_plain(text);
+    };
+    if blocks(target) {
+        write_plain(text)?;
+        return Err(map_paste_failure(
+            crate::speech_target::SpeechPasteFailure::TargetElevated,
+        ));
+    }
+    paste_back(target)
+}
+
+/// How long the target gets to read the pasted transcript before the prior clipboard is restored.
+const PASTE_RESTORE_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+
 fn map_paste_failure(
     failure: crate::speech_target::SpeechPasteFailure,
 ) -> crate::speech_clipboard::ClipboardFailure {
@@ -87,6 +112,7 @@ fn map_paste_failure(
         SpeechPasteFailure::TargetChanged => ClipboardFailure::PasteTargetChanged,
         SpeechPasteFailure::FocusDenied => ClipboardFailure::PasteFocusDenied,
         SpeechPasteFailure::InputRejected => ClipboardFailure::PasteInputRejected,
+        SpeechPasteFailure::TargetElevated => ClipboardFailure::PasteTargetElevated,
     }
 }
 
@@ -1328,8 +1354,13 @@ fn run_streaming_worker(
             text,
             || state.now(),
             || {
-                crate::speech_clipboard::write_unicode_text(text)?;
-                if let Some(paste_target) = paste_target {
+                publish_transcript(
+                    text,
+                    paste_target,
+                    crate::speech_target::target_blocks_paste,
+                    crate::speech_clipboard::write_unicode_text,
+                    |paste_target| {
+                        crate::speech_clipboard::paste_with_restore(text, PASTE_RESTORE_DELAY, || {
                     if state.shutting_down.load(Ordering::Acquire)
                         || state.generation.load(Ordering::Acquire) != nonce.0
                         || !state.can_prepare_focus(nonce)
@@ -1344,6 +1375,7 @@ fn run_streaming_worker(
                     crate::speech_target::prepare_captured_target(paste_target)
                         .map_err(map_paste_failure)?;
                     drop(focus_lease);
+                    crate::speech_target::release_held_modifiers();
                     let _delivery = state.delivery.lock().map_err(|_| {
                         crate::speech_clipboard::ClipboardFailure::PasteTargetUnavailable
                     })?;
@@ -1365,9 +1397,11 @@ fn run_streaming_worker(
                         );
                     }
                     use crate::speech_target::inject_to_prepared_target as paste_to_captured_target;
-                    paste_to_captured_target(paste_target).map_err(map_paste_failure)?;
-                }
-                Ok(())
+                    paste_to_captured_target(paste_target).map_err(map_paste_failure)
+                        })
+                        .map(|_restore| ())
+                    },
+                )
             },
         )
     })();
@@ -4066,3 +4100,7 @@ mod tests {
         assert_eq!(shown, done);
     }
 }
+
+#[cfg(test)]
+#[path = "speech_runtime_paste_publish_sec_tests.rs"]
+mod paste_publish_sec_tests;

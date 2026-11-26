@@ -1,11 +1,15 @@
 use crate::settings::EverythingSortMode;
 use libloading::Library;
+use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 const REQUEST_FULL_PATH_AND_FILE_NAME: u32 = 0x0000_0004;
 const REQUEST_RUN_COUNT: u32 = 0x0000_0400;
+const REQUEST_HIGHLIGHTED_FILE_NAME: u32 = 0x0000_2000;
 const BUFFER_CHARS: usize = 4096;
 static EVERYTHING_SDK_LOCK: Mutex<()> = Mutex::new(());
 
@@ -44,22 +48,373 @@ pub(crate) struct EverythingSdkDetection {
     pub dll_path: Option<PathBuf>,
 }
 
+const SIGNATURE_SKIP_REASON: &str =
+    "Everything SDK DLL skipped: user-writable location without a valid signature";
+const MISSING_REASON: &str = "Everything SDK DLL was not found in approved system SDK locations";
+/// Exact (case-insensitive, trimmed) leaf signer name of a user-writable Everything DLL.
+const PINNED_SIGNER: &str = "voidtools";
+/// Set when the last detection found a DLL but refused it for its signature.
+static SDK_REFUSED_FOR_SIGNATURE: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn detect_system_sdk(installed_exe: Option<&Path>) -> EverythingSdkDetection {
-    EverythingSdkDetection {
-        dll_path: sdk_candidates(installed_exe)
-            .into_iter()
-            .find(|path| path.is_file()),
-    }
+    let known = known_program_files_folders();
+    let mut refused = false;
+    let dll_path = sdk_candidates_with(installed_exe, &known)
+        .into_iter()
+        .filter(|path| path.is_file())
+        .find(|path| {
+            let admitted = admit_for_load_with(
+                cfg!(debug_assertions),
+                path,
+                &known,
+                &cached_pinned_signature_valid,
+            )
+            .is_ok();
+            refused |= !admitted;
+            admitted
+        });
+    SDK_REFUSED_FOR_SIGNATURE.store(dll_path.is_none() && refused, Ordering::Relaxed);
+    EverythingSdkDetection { dll_path }
 }
 
+#[cfg_attr(not(test), allow(dead_code))] // test seam; production uses `sdk_candidates_with`
 pub(crate) fn sdk_candidates(installed_exe: Option<&Path>) -> Vec<PathBuf> {
-    everything_dll_candidates(
+    sdk_candidates_with(installed_exe, &known_program_files_folders())
+}
+
+fn sdk_candidates_with(installed_exe: Option<&Path>, known: &KnownFolders) -> Vec<PathBuf> {
+    let known = known.clone();
+    let mut candidates = everything_dll_candidates(
         env::var_os("JASONSHELL_EVERYTHING_SDK_DIR").map(PathBuf::from),
         env::current_dir().ok(),
         installed_exe.and_then(Path::parent).map(Path::to_path_buf),
-        env::var_os("ProgramFiles").map(PathBuf::from),
+        known.program_files.clone(),
         cfg!(debug_assertions),
-    )
+    );
+    if let Some(x86) = known.program_files_x86 {
+        candidates.push(x86.join(r"Everything\Everything64.dll"));
+        candidates.push(x86.join(r"Everything\Everything.dll"));
+    }
+    candidates
+}
+
+/// Program Files roots resolved from the shell known-folder API (never from
+/// environment variables, which a parent process can forge).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KnownFolders {
+    pub program_files: Option<PathBuf>,
+    pub program_files_x86: Option<PathBuf>,
+}
+
+/// Whether a DLL location can be written by a standard user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DllLocationClass {
+    AdminOnly,
+    UserWritable,
+}
+
+#[cfg(windows)]
+pub(crate) fn known_folder_path(id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+    // SAFETY: the returned PWSTR is nul-terminated, copied, then freed with CoTaskMemFree.
+    unsafe {
+        let pwstr = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let path = pwstr.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(pwstr.0 as *const _));
+        path
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn known_program_files_folders() -> KnownFolders {
+    use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86};
+    KnownFolders {
+        program_files: known_folder_path(&FOLDERID_ProgramFiles),
+        program_files_x86: known_folder_path(&FOLDERID_ProgramFilesX86),
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn known_program_files_folders() -> KnownFolders {
+    KnownFolders::default()
+}
+
+/// Lexically normalises an absolute drive-letter path into lowercase
+/// components with `.`/`..` collapsed. `None` for relative, UNC, device or
+/// escaping paths.
+fn normalized_components(path: &Path) -> Option<Vec<String>> {
+    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    if text.starts_with("\\\\") {
+        return None;
+    }
+    let mut parts = text.split('\\');
+    let drive = parts.next()?;
+    let bytes = drive.as_bytes();
+    if bytes.len() != 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    let mut out = vec![drive.to_string()];
+    for part in parts {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if out.len() <= 1 {
+                    return None;
+                }
+                out.pop();
+            }
+            other => out.push(other.to_string()),
+        }
+    }
+    Some(out)
+}
+
+pub(crate) fn classify_dll_location(path: &Path, known: &KnownFolders) -> DllLocationClass {
+    let Some(candidate) = normalized_components(path) else {
+        return DllLocationClass::UserWritable;
+    };
+    for root in [&known.program_files, &known.program_files_x86]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(root) = normalized_components(root) {
+            if root.len() > 1 && candidate.len() > root.len() && candidate.starts_with(&root) {
+                return DllLocationClass::AdminOnly;
+            }
+        }
+    }
+    DllLocationClass::UserWritable
+}
+
+/// Admission policy: admin-only locations load as-is; user-writable ones must
+/// carry a valid Authenticode signature.
+pub(crate) fn admit_dll_candidate(
+    path: &Path,
+    known: &KnownFolders,
+    signature_valid: &dyn Fn(&Path) -> bool,
+) -> Result<(), String> {
+    match classify_dll_location(path, known) {
+        DllLocationClass::AdminOnly => Ok(()),
+        DllLocationClass::UserWritable => {
+            if signature_valid(path) {
+                Ok(())
+            } else {
+                Err(SIGNATURE_SKIP_REASON.to_string())
+            }
+        }
+    }
+}
+
+/// Admission with an explicit dev gate: `allow_dev` (debug builds) admits every
+/// candidate; release builds (`false`) enforce `admit_dll_candidate`.
+pub(crate) fn admit_for_load_with(
+    allow_dev: bool,
+    path: &Path,
+    known: &KnownFolders,
+    signature_valid: &dyn Fn(&Path) -> bool,
+) -> Result<(), String> {
+    if allow_dev {
+        return Ok(());
+    }
+    admit_dll_candidate(path, known, signature_valid)
+}
+
+/// Trust plus signer pin, memoised per (path, size, mtime) for the process lifetime.
+fn cached_pinned_signature_valid(path: &Path) -> bool {
+    type Cache = HashMap<PathBuf, (u64, SystemTime, bool)>;
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+    let stamp = std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+    if let Some((len, modified)) = stamp {
+        if let Ok(guard) = CACHE.lock() {
+            if let Some((cached_len, cached_modified, valid)) =
+                guard.as_ref().and_then(|cache| cache.get(path))
+            {
+                if *cached_len == len && *cached_modified == modified {
+                    return *valid;
+                }
+            }
+        }
+    }
+    let valid = pinned_signature_valid(path, None);
+    if let Some((len, modified)) = stamp {
+        if let Ok(mut guard) = CACHE.lock() {
+            guard
+                .get_or_insert_with(HashMap::new)
+                .insert(path.to_path_buf(), (len, modified, valid));
+        }
+    }
+    valid
+}
+
+fn signer_matches_pin(signer: &str) -> bool {
+    signer.trim().eq_ignore_ascii_case(PINNED_SIGNER)
+}
+
+/// Valid Authenticode signature AND leaf signer pinned to voidtools. `file`
+/// verifies an already-open handle (so the checked file is the loaded file).
+#[cfg(windows)]
+fn pinned_signature_valid(path: &Path, file: Option<windows::Win32::Foundation::HANDLE>) -> bool {
+    let (trusted, signer) = verify_trust(path, file, true);
+    trusted && signer.is_some_and(|name| signer_matches_pin(&name))
+}
+
+#[cfg(not(windows))]
+fn pinned_signature_valid(_path: &Path, _file: Option<()>) -> bool {
+    false
+}
+
+#[cfg(windows)]
+#[cfg_attr(not(test), allow(dead_code))] // unpinned check kept for tests; production uses `pinned_signature_valid`
+pub(crate) fn authenticode_signature_valid(path: &Path) -> bool {
+    verify_trust(path, None, false).0
+}
+
+/// WinVerifyTrust (no UI, no revocation network) returning (trusted, leaf signer name).
+#[cfg(windows)]
+fn verify_trust(
+    path: &Path,
+    file: Option<windows::Win32::Foundation::HANDLE>,
+    want_signer: bool,
+) -> (bool, Option<String>) {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HANDLE, HWND, INVALID_HANDLE_VALUE};
+    use windows::Win32::Security::Cryptography::{
+        CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+    };
+    use windows::Win32::Security::WinTrust::{
+        WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain,
+        WTHelperProvDataFromStateData, WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2,
+        WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL,
+        WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
+        WTD_UI_NONE,
+    };
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut file_info = WINTRUST_FILE_INFO {
+        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: PCWSTR(wide.as_ptr()),
+        hFile: file.unwrap_or(HANDLE::default()),
+        ..Default::default()
+    };
+    let mut data = WINTRUST_DATA {
+        cbStruct: size_of::<WINTRUST_DATA>() as u32,
+        dwUIChoice: WTD_UI_NONE,
+        fdwRevocationChecks: WTD_REVOKE_NONE,
+        dwUnionChoice: WTD_CHOICE_FILE,
+        Anonymous: WINTRUST_DATA_0 {
+            pFile: &mut file_info,
+        },
+        dwStateAction: WTD_STATEACTION_VERIFY,
+        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL,
+        ..Default::default()
+    };
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    // INVALID_HANDLE_VALUE as hwnd means "no UI".
+    let hwnd = HWND(INVALID_HANDLE_VALUE.0);
+    // SAFETY: data/file_info/wide outlive both calls; the second call releases provider state.
+    let status = unsafe {
+        WinVerifyTrust(
+            hwnd,
+            &mut action,
+            &mut data as *mut WINTRUST_DATA as *mut c_void,
+        )
+    };
+    let mut signer = None;
+    if status == 0 && want_signer {
+        // SAFETY: the provider state from the VERIFY call is still open; the helpers
+        // return pointers into it that are only read before the CLOSE call below.
+        unsafe {
+            let provider = WTHelperProvDataFromStateData(data.hWVTStateData);
+            if !provider.is_null() {
+                let signer_entry = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+                if !signer_entry.is_null() {
+                    let cert = WTHelperGetProvCertFromChain(signer_entry, 0);
+                    if !cert.is_null() && !(*cert).pCert.is_null() {
+                        let mut name = vec![0_u16; 256];
+                        let len = CertGetNameStringW(
+                            (*cert).pCert,
+                            CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                            0,
+                            None,
+                            Some(&mut name),
+                        ) as usize;
+                        if len > 1 && len <= name.len() {
+                            signer = Some(String::from_utf16_lossy(&name[..len - 1]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    unsafe {
+        let _ = WinVerifyTrust(
+            hwnd,
+            &mut action,
+            &mut data as *mut WINTRUST_DATA as *mut c_void,
+        );
+    }
+    (status == 0, signer)
+}
+
+/// Read-only handle that denies write/delete sharing so the verified file cannot
+/// be swapped before it is loaded. Closed on drop.
+#[cfg(windows)]
+struct HeldFile(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for HeldFile {
+    fn drop(&mut self) {
+        // SAFETY: handle was opened by `open_held_file` and is closed exactly once.
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn open_held_file(path: &Path) -> Result<HeldFile, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::GENERIC_READ;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING,
+    };
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` is nul-terminated and outlives the call.
+    unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            GENERIC_READ.0,
+            FILE_SHARE_READ,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+    }
+    .map(HeldFile)
+    .map_err(|_| "Everything SDK DLL could not be opened for verification".to_string())
+}
+
+#[cfg(not(windows))]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn authenticode_signature_valid(_path: &Path) -> bool {
+    false
 }
 
 /// Pure DLL candidate policy. The env override and working-directory
@@ -110,8 +465,14 @@ fn push_repo_local_sdk_candidates(candidates: &mut Vec<PathBuf>, current_dir: &P
     }
 }
 
+/// Health/detail text for "no usable SDK". Names the signature refusal when a DLL
+/// was found but skipped; never includes a path.
 pub(crate) fn sdk_missing_message() -> &'static str {
-    "Everything SDK DLL was not found in approved system SDK locations"
+    if SDK_REFUSED_FOR_SIGNATURE.load(Ordering::Relaxed) {
+        SIGNATURE_SKIP_REASON
+    } else {
+        MISSING_REASON
+    }
 }
 
 pub(crate) fn query_everything_sdk(
@@ -145,30 +506,80 @@ fn cached_everything_library(dll_path: &Path) -> Result<&'static Library, Everyt
             "Everything SDK DLL path must be absolute".to_string(),
         ));
     }
-    let library: &'static Library = Box::leak(Box::new(load_everything_library(dll_path)?));
+    let library: &'static Library = Box::leak(Box::new(load_admitted_library(
+        dll_path,
+        &known_program_files_folders(),
+        cfg!(debug_assertions),
+    )?));
     *cached = Some((dll_path.to_path_buf(), library));
     Ok(library)
 }
 
+/// Opens the DLL with write/delete sharing denied, admits that exact handle, and
+/// keeps it open across the load so the verified file is the loaded file.
 #[cfg(windows)]
-fn load_everything_library(dll_path: &Path) -> Result<Library, EverythingSdkError> {
-    use libloading::os::windows::{
-        Library as WindowsLibrary, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+fn load_admitted_library(
+    dll_path: &Path,
+    known: &KnownFolders,
+    allow_dev: bool,
+) -> Result<Library, EverythingSdkError> {
+    let held = open_held_file(dll_path).map_err(EverythingSdkError::QueryFailed)?;
+    admit_for_load_with(allow_dev, dll_path, known, &|path| {
+        pinned_signature_valid(path, Some(held.0))
+    })
+    .map_err(EverythingSdkError::QueryFailed)?;
+    // Dev candidates (debug builds) keep the full search; release classifies the path.
+    let class = if allow_dev {
+        DllLocationClass::AdminOnly
+    } else {
+        classify_dll_location(dll_path, known)
     };
-    // SAFETY: loading the Everything SDK runs its DllMain; the path is an
-    // approved absolute candidate and the search order is restricted.
-    unsafe {
-        WindowsLibrary::load_with_flags(
-            dll_path,
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
-        )
+    let library = load_everything_library(dll_path, load_flags_for(class));
+    drop(held);
+    library
+}
+
+/// `LoadLibraryExW` search flags. Admin-only (Program Files) DLLs may resolve
+/// siblings from their own directory; user-writable ones load with System32 only
+/// so planted sibling DLLs are never resolved.
+#[cfg(windows)]
+pub(crate) fn load_flags_for(class: DllLocationClass) -> u32 {
+    use libloading::os::windows::{LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    match class {
+        DllLocationClass::AdminOnly => {
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
+        }
+        DllLocationClass::UserWritable => LOAD_LIBRARY_SEARCH_SYSTEM32,
     }
-    .map(Library::from)
-    .map_err(|error| EverythingSdkError::QueryFailed(error.to_string()))
 }
 
 #[cfg(not(windows))]
-fn load_everything_library(_dll_path: &Path) -> Result<Library, EverythingSdkError> {
+pub(crate) fn load_flags_for(_class: DllLocationClass) -> u32 {
+    0
+}
+
+#[cfg(not(windows))]
+fn load_admitted_library(
+    dll_path: &Path,
+    _known: &KnownFolders,
+    _allow_dev: bool,
+) -> Result<Library, EverythingSdkError> {
+    load_everything_library(dll_path, 0)
+}
+
+#[cfg(windows)]
+fn load_everything_library(dll_path: &Path, flags: u32) -> Result<Library, EverythingSdkError> {
+    use libloading::os::windows::Library as WindowsLibrary;
+    // SAFETY: loading the Everything SDK (LoadLibraryExW under the hood) runs its
+    // DllMain; callers admit the path via `admit_dll_candidate` first and the
+    // search order is restricted by `load_flags_for`.
+    unsafe { WindowsLibrary::load_with_flags(dll_path, flags) }
+        .map(Library::from)
+        .map_err(|error| EverythingSdkError::QueryFailed(error.to_string()))
+}
+
+#[cfg(not(windows))]
+fn load_everything_library(_dll_path: &Path, _flags: u32) -> Result<Library, EverythingSdkError> {
     Err(EverythingSdkError::QueryFailed(
         "Everything SDK is only available on Windows".to_string(),
     ))
@@ -236,12 +647,7 @@ unsafe fn run_query_with_library(
             set_max(request.max_results as u32);
             set_sort(sort_mode(request.sort));
             set_match_path(i32::from(request.full_path_search));
-            let flags = if request.sort == EverythingSortMode::RunCountDesc {
-                REQUEST_FULL_PATH_AND_FILE_NAME | REQUEST_RUN_COUNT
-            } else {
-                REQUEST_FULL_PATH_AND_FILE_NAME
-            };
-            set_request_flags(flags);
+            set_request_flags(request_flags(request.sort));
 
             if query(1) == 0 {
                 return Err(map_last_error(get_last_error()));
@@ -289,6 +695,15 @@ fn map_last_error(code: u32) -> EverythingSdkError {
         2 => EverythingSdkError::IpcUnavailable,
         6 => EverythingSdkError::QueryFailed("Everything SDK invalid call".to_string()),
         _ => EverythingSdkError::QueryFailed(format!("Everything SDK error {code}")),
+    }
+}
+
+fn request_flags(sort: EverythingSortMode) -> u32 {
+    let base = REQUEST_FULL_PATH_AND_FILE_NAME | REQUEST_HIGHLIGHTED_FILE_NAME;
+    if sort == EverythingSortMode::RunCountDesc {
+        base | REQUEST_RUN_COUNT
+    } else {
+        base
     }
 }
 
@@ -400,3 +815,15 @@ mod tests {
 #[cfg(test)]
 #[path = "everything_tier0_tests.rs"]
 mod tier0_tests;
+
+#[cfg(test)]
+#[path = "everything_sec_tests.rs"]
+mod everything_sec_tests;
+
+#[cfg(test)]
+#[path = "everything_review_tests.rs"]
+mod everything_review_tests;
+
+#[cfg(test)]
+#[path = "everything_flags_tests.rs"]
+mod everything_flags_tests;

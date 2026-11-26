@@ -321,10 +321,10 @@ test('stack browser rows use the workbench bare status-letter appearance without
   assert.match(stackPopupSurface, /if \(status === 'deleted'\) return 'D';/);
   assert.match(stackPopupSurface, /if \(status === 'conflict'\) return 'M';/);
   assert.match(stackPopupCss, /\.git-status-badge \{[\s\S]*background: transparent;[\s\S]*border: 0;/);
-  assert.match(stackPopupCss, /\.git-status-badge\.git-status-added \{ color: #76ad4f; \}/);
-  assert.match(stackPopupCss, /\.git-status-badge\.git-status-deleted \{ color: #da5b4a; \}/);
-  assert.match(stackPopupCss, /\.git-status-badge\.git-status-modified,[\s\S]*\.git-status-badge\.git-status-conflict \{\s*color: #c67f13;\s*\}/);
-  assert.match(stackPopupCss, /\.git-status-badge\.git-status-untracked \{ color: #479fe6; \}/);
+  assert.match(stackPopupCss, /\.git-status-badge\.git-status-added \{ color: var\(--js-git-added\); \}/);
+  assert.match(stackPopupCss, /\.git-status-badge\.git-status-deleted \{ color: var\(--js-git-deleted\); \}/);
+  assert.match(stackPopupCss, /\.git-status-badge\.git-status-modified \{ color: var\(--js-git-modified\); \}[\s\S]*\.git-status-badge\.git-status-conflict \{ color: var\(--js-git-conflict\); \}/);
+  assert.match(stackPopupCss, /\.git-status-badge\.git-status-untracked \{ color: var\(--js-git-untracked\); \}/);
   assert.match(stackPopupCss, /grid-template-columns: minmax\(10rem, 1fr\) 5\.5rem 5rem 8\.5rem;/);
 });
 

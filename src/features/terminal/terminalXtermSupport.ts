@@ -1,10 +1,14 @@
 import type { ITerminalOptions } from '@xterm/xterm';
+import { addShellPreferencesChangeListener, getInitialShellPreferences } from '../../lib/shellPreferences';
 import { activeTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO } from '../../lib/terminalTheme';
 import type { TerminalCommandRecord } from '../stack-browser/terminalShellIntegration';
 import { terminalFontFamily } from './terminalFont';
 
 /** Shared xterm options of every pane: DOM renderer, ConPTY semantics, theme from the active shell theme. */
-export function terminalOptions(fontSize: number): ITerminalOptions {
+export function terminalOptions(
+  fontSize: number,
+  screenReaderMode: boolean = getInitialShellPreferences().terminalScreenReaderMode
+): ITerminalOptions {
   return {
     allowProposedApi: false,
     convertEol: false,
@@ -14,11 +18,20 @@ export function terminalOptions(fontSize: number): ITerminalOptions {
     lineHeight: 1.25,
     scrollback: 8000,
     letterSpacing: 0,
-    screenReaderMode: false,
+    screenReaderMode,
     minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
     theme: activeTerminalTheme(),
     windowsPty: { backend: 'conpty' }
   };
+}
+
+/** Keeps a live terminal's screenReaderMode in step with the shell preference; returns the unsubscribe. */
+export function bindTerminalScreenReaderMode(terminal: { options: { screenReaderMode?: boolean } }): () => void {
+  return addShellPreferencesChangeListener((preferences) => {
+    if (terminal.options.screenReaderMode !== preferences.terminalScreenReaderMode) {
+      terminal.options.screenReaderMode = preferences.terminalScreenReaderMode;
+    }
+  });
 }
 
 /** The slice of xterm's buffer the text helpers read. */

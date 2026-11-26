@@ -100,3 +100,13 @@ export function shouldSuppressTopBarControlClick(
 ) {
   return pendingControlId === clickedControlId && event.detail !== 0;
 }
+
+/** Spoken names for the controls, matching each control's visible tooltip. */
+export const TOP_BAR_CONTROL_NAMES: Record<TopBarControlId, string> = {
+  terminal: 'Terminal',
+  command: 'Quick commands',
+  tray: 'Notification area icons',
+  mic: 'Microphone',
+  sound: 'Sound controls',
+  snip: 'Capture screen region'
+};

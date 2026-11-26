@@ -481,33 +481,48 @@
     <div class="process-table-scroll" role="grid" tabindex="0" aria-label="Running processes">
       <div class="process-table-content" role="presentation">
         <div class="process-row process-row-head" role="row">
-          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('name')} onclick={() => sortBy('name')}>Name{sortIndicator('name')}</Button>
-          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('pid')} onclick={() => sortBy('pid')}>PID{sortIndicator('pid')}</Button>
-          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('cpuPercent')} onclick={() => sortBy('cpuPercent')}>
-            <span class="process-header-metric">
-              <strong>{formatProcessCpu(metricAggregates.cpuPercent)}</strong>
-              <span>CPU{sortIndicator('cpuPercent')}</span>
-            </span>
-          </Button>
-          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('memoryBytes')} onclick={() => sortBy('memoryBytes')}>
-            <span class="process-header-metric">
-              <strong>{formatProcessMemoryPercent(metricAggregates.memoryPercent)}</strong>
-              <span>Memory{sortIndicator('memoryBytes')}</span>
-            </span>
-          </Button>
-          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('gpuPercent')} onclick={() => sortBy('gpuPercent')}>
-            <span class="process-header-metric">
-              <strong>{formatProcessGpu(metricAggregates.gpuPercent)}</strong>
-              <span>GPU{sortIndicator('gpuPercent')}</span>
-            </span>
-          </Button>
-          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('startTimeMs')} onclick={() => sortBy('startTimeMs')}>Start Time{sortIndicator('startTimeMs')}</Button>
-          <Button variant="ghost" size="sm" role="columnheader" aria-sort={ariaSort('threadCount')} onclick={() => sortBy('threadCount')}>
-            <span class="process-header-metric">
-              <strong>{formatProcessThreadCount(metricAggregates.threadCount)}</strong>
-              <span>Threads{sortIndicator('threadCount')}</span>
-            </span>
-          </Button>
+          <!-- Sortable headers: aria-sort lives on the columnheader wrapper; the native button inside only sorts. -->
+          <div class="process-sort-header" role="columnheader" aria-sort={ariaSort('name')}>
+            <Button variant="ghost" size="sm" onclick={() => sortBy('name')}>Name{sortIndicator('name')}</Button>
+          </div>
+          <div class="process-sort-header" role="columnheader" aria-sort={ariaSort('pid')}>
+            <Button variant="ghost" size="sm" onclick={() => sortBy('pid')}>PID{sortIndicator('pid')}</Button>
+          </div>
+          <div class="process-sort-header" role="columnheader" aria-sort={ariaSort('cpuPercent')}>
+            <Button variant="ghost" size="sm" onclick={() => sortBy('cpuPercent')}>
+              <span class="process-header-metric">
+                <strong>{formatProcessCpu(metricAggregates.cpuPercent)}</strong>
+                <span>CPU{sortIndicator('cpuPercent')}</span>
+              </span>
+            </Button>
+          </div>
+          <div class="process-sort-header" role="columnheader" aria-sort={ariaSort('memoryBytes')}>
+            <Button variant="ghost" size="sm" onclick={() => sortBy('memoryBytes')}>
+              <span class="process-header-metric">
+                <strong>{formatProcessMemoryPercent(metricAggregates.memoryPercent)}</strong>
+                <span>Memory{sortIndicator('memoryBytes')}</span>
+              </span>
+            </Button>
+          </div>
+          <div class="process-sort-header" role="columnheader" aria-sort={ariaSort('gpuPercent')}>
+            <Button variant="ghost" size="sm" onclick={() => sortBy('gpuPercent')}>
+              <span class="process-header-metric">
+                <strong>{formatProcessGpu(metricAggregates.gpuPercent)}</strong>
+                <span>GPU{sortIndicator('gpuPercent')}</span>
+              </span>
+            </Button>
+          </div>
+          <div class="process-sort-header" role="columnheader" aria-sort={ariaSort('startTimeMs')}>
+            <Button variant="ghost" size="sm" onclick={() => sortBy('startTimeMs')}>Start Time{sortIndicator('startTimeMs')}</Button>
+          </div>
+          <div class="process-sort-header" role="columnheader" aria-sort={ariaSort('threadCount')}>
+            <Button variant="ghost" size="sm" onclick={() => sortBy('threadCount')}>
+              <span class="process-header-metric">
+                <strong>{formatProcessThreadCount(metricAggregates.threadCount)}</strong>
+                <span>Threads{sortIndicator('threadCount')}</span>
+              </span>
+            </Button>
+          </div>
           <span role="columnheader">Status</span>
           <span role="columnheader">Action</span>
         </div>

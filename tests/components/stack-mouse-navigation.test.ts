@@ -388,7 +388,7 @@ it.each(['folder', 'search', 'sort'])('viewport: %s change must not replay an un
     // Sort headers are not rendered under the editor. Change sort only through the real remounted grid.
     sideEvent(screen.getByRole('button', { name: 'Close editor and return to folder' }), 3);
     await screen.findByRole('grid'); await framesSettled();
-    await fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }));
+    await fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('button')!);
     folderBody().scrollTop = 48;
     await fireEvent.scroll(folderBody());
     const sortedRow = screen.getByText(largeFileName(398)).closest<HTMLElement>('[data-stack-entry-path]')!;

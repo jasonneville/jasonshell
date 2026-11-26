@@ -222,16 +222,16 @@ it('selection-dependent toolbar actions are disabled until something is selected
 // ---------------------------------------------------------------- sort
 it('sorting by Size reorders rows ascending, then descending, via the column header', async () => {
   await open(data);
-  await fireEvent.click(screen.getByRole('columnheader', { name: /Size/ }));
+  await fireEvent.click(screen.getByRole('columnheader', { name: /Size/ }).querySelector('button')!);
   await waitFor(() => expect(names()).toEqual(['b.bin', 'c.bin', 'a.bin']));
-  await fireEvent.click(screen.getByRole('columnheader', { name: /Size/ }));
+  await fireEvent.click(screen.getByRole('columnheader', { name: /Size/ }).querySelector('button')!);
   await waitFor(() => expect(names()).toEqual(['a.bin', 'c.bin', 'b.bin']));
 });
 
 // BUG (found by characterization, 2026-11-23): header aria-sort/indicator stays on the initial Name/asc state after sorting by another column.
 it('sorted column header exposes aria-sort ascending/descending and clears it from the previous column', async () => {
   await open(data);
-  await fireEvent.click(screen.getByRole('columnheader', { name: /Size/ }));
+  await fireEvent.click(screen.getByRole('columnheader', { name: /Size/ }).querySelector('button')!);
   await waitFor(() => expect(names()).toEqual(['b.bin', 'c.bin', 'a.bin']));
   expect(screen.getByRole('columnheader', { name: /Size/ }).getAttribute('aria-sort')).toBe('ascending');
   expect(screen.getByRole('columnheader', { name: /Name/ }).getAttribute('aria-sort')).toBe('none');

@@ -76,6 +76,7 @@
   --js-focus-halo: none;
   --js-status-success: light-dark(#197a43, #5cd695);
   --js-status-error: light-dark(#c62839, #ff7789);
+  --js-status-warning: light-dark(#a15f00, #ffd54f);
   --js-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.065);
   --js-bg-surface: var(--js-color-surface-raised);
   --js-bg-bar: var(--js-color-surface-raised);
@@ -1162,6 +1163,61 @@
   --js-scrollbar-track: var(--js-custom-scrollbar-track);
 }
 
+/* Fixed identity colours. They are not editable palette inputs (the generator reads only the
+   first :root block and the preset selectors), so saved custom themes stay valid. Each pair is
+   light-dark(light scheme, dark scheme) and follows the active theme's color-scheme. */
+:root {
+  /* Git status hues. Dark keeps the original hues; light darkens them to >= 4.5:1 on every
+     built-in light surface. Read through the --js-git-* roles in ui/tokens.css. */
+  --js-color-git-added: light-dark(#467f26, #76ad4f);
+  --js-color-git-modified: light-dark(#a15f00, #c67f13);
+  --js-color-git-deleted: light-dark(#c0392b, #da5b4a);
+  --js-color-git-renamed: light-dark(#2a72c4, #479fe6);
+
+  /* Stack file-kind pictograms: small identity glyphs, the same in every theme. */
+  --js-color-kind-folder: #d79932;
+  --js-color-kind-folder-tab: #ffd67a;
+  --js-color-kind-folder-edge: rgba(255, 239, 177, 0.55);
+  --js-color-kind-sheet: rgba(235, 242, 255, 0.92);
+  --js-color-kind-sheet-edge: rgba(255, 255, 255, 0.5);
+  --js-color-kind-sheet-fold: rgba(105, 133, 190, 0.75);
+  --js-color-kind-app: #4f8dff;
+  --js-color-kind-app-dot: rgba(255, 255, 255, 0.72);
+  --js-color-kind-image: #6bd8bd;
+  --js-color-kind-archive: #ac75df;
+  --js-color-kind-code: #83a3ff;
+
+  /* Speech orb: the spec'd cool-alloy navy (keyline and top gradient stop). */
+  --js-speech-orb-navy: #162d49;
+
+  /* Theme editor recovery palette. The editor previews the draft palette on the whole
+     window, so it must never read that palette: any custom colours, even unreadable ones,
+     stay reversible. It follows only the draft's light or dark mode. */
+  --js-recovery-bg: light-dark(#f4f7fc, #182231);
+  --js-recovery-surface-raised: light-dark(#ffffff, #202c3d);
+  --js-recovery-surface-sunken: light-dark(#ffffff, #101722);
+  --js-recovery-panel: light-dark(#e8eef7, #222f42);
+  --js-recovery-text: light-dark(#1a2333, #f1f5ff);
+  --js-recovery-text-strong: light-dark(#0b1220, #ffffff);
+  --js-recovery-text-muted: light-dark(#44526a, #b9c7dc);
+  --js-recovery-text-subtle: light-dark(#4f5d74, #abb9ce);
+  --js-recovery-border: light-dark(#6d7a8f, #58677e);
+  --js-recovery-border-soft: light-dark(#c3ccd9, #3c4a5f);
+  --js-recovery-accent: light-dark(#1d4fd8, #b5d0ff);
+  --js-recovery-accent-border: light-dark(#2f62e0, #9dbdf2);
+  --js-recovery-control: light-dark(#e6ecf5, #27364b);
+  --js-recovery-control-hover: light-dark(#d9e2ef, #33455d);
+  --js-recovery-control-active: light-dark(#c5d3e8, #3d5371);
+  --js-recovery-selected: light-dark(#d3e0f5, #344966);
+  --js-recovery-error: light-dark(#fde3e7, #702d3b);
+  --js-recovery-error-border: light-dark(#b4232f, #ffb5bf);
+  --js-recovery-error-text: light-dark(#5c0f19, #ffffff);
+  --js-recovery-scrollbar-thumb: light-dark(#8a97ab, #8294b0);
+  --js-recovery-warning-text: light-dark(#7a4a00, #ffdd9b);
+  --js-recovery-danger-text: light-dark(#a3192a, #ffc8cf);
+  --js-recovery-success-text: light-dark(#17643a, #bce7cd);
+}
+
 /* Accessibility preferences are the final layer for both built-in and custom
    palettes. Normal presentation still uses the exact preset declarations. */
 :root[data-shell-focus='strong'] {
@@ -1327,8 +1383,12 @@ select:not(:disabled) {
   }
 }
 
-@media (prefers-contrast: more), (forced-colors: active) {
-  :root {
+/* Forced colours: the system palette replaces the theme. Selected, pressed and current states
+   take Highlight/HighlightText, disabled controls GrayText. The selector :root[data-theme]
+   outranks the preset selectors, so the system palette also wins over built-in themes. */
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme] {
     --js-color-bg: Canvas;
     --js-color-text: CanvasText;
     --js-color-text-strong: CanvasText;
@@ -1359,6 +1419,58 @@ select:not(:disabled) {
     --js-bg-bar: Canvas;
     --js-bg-control: Canvas;
     --js-bg-active: Highlight;
+  }
+
+  :disabled,
+  [aria-disabled='true'] {
+    color: GrayText;
+  }
+
+  /* Leaf controls only: a wrapper that merely carries .selected/.active keeps system colours. */
+  button[aria-pressed='true'],
+  [role='row'][aria-selected='true'],
+  [role='tab'][aria-selected='true'],
+  [role='option'][aria-selected='true'],
+  button[aria-current]:not([aria-current='false']) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  /* forced-color-adjust is inherited, so content inside a Highlight row would keep its author
+     hues (git status letters, muted text, inline styles). !important is needed to beat inline
+     style colours; it applies only inside the selected leaf. */
+  button[aria-pressed='true'] *,
+  [role='row'][aria-selected='true'] *,
+  [role='tab'][aria-selected='true'] *,
+  [role='option'][aria-selected='true'] *,
+  button[aria-current]:not([aria-current='false']) * {
+    color: HighlightText !important;
+  }
+}
+
+/* More contrast without forced colours keeps the theme's own palette: secondary text and
+   borders take the full text colour, and state changes gain an opaque inner outline so they
+   never rely on a translucent tint alone. An outline takes no layout space. */
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme] {
+    --js-color-text-muted: var(--js-color-text);
+    --js-color-text-subtle: var(--js-color-text);
+    --js-color-border: var(--js-color-text);
+    --js-color-border-soft: var(--js-color-text);
+    --js-color-accent-border: var(--js-color-accent);
+    --js-shadow-raised: none;
+    --js-shadow-panel: none;
+  }
+
+  button[aria-pressed='true'],
+  [role='row'][aria-selected='true'],
+  [role='tab'][aria-selected='true'],
+  [role='option'][aria-selected='true'],
+  button[aria-current]:not([aria-current='false']) {
+    outline: 1px solid var(--js-color-text-strong);
+    outline-offset: -1px;
   }
 }
 

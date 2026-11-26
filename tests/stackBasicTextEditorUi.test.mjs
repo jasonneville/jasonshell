@@ -322,7 +322,7 @@ test('Stack editor uses dedicated stronger focused and quieter inactive selectio
   assert.match(appCss, /--js-stack-editor-selection:\s*color-mix\(in srgb, var\(--js-bg-surface\) 70%, var\(--js-color-accent\)\);/);
   assert.match(appCss, /--js-stack-editor-selection-inactive:\s*color-mix\(in srgb, var\(--js-bg-surface\) 84%, var\(--js-color-accent\)\);/);
   assert.doesNotMatch(appCss, /--js-stack-editor-selection(?:-inactive)?:\s*[^;]*transparent/);
-  assert.match(appCss, /@media \(prefers-contrast: more\), \(forced-colors: active\)[\s\S]*--js-stack-editor-selection:\s*Highlight;[\s\S]*--js-stack-editor-selection-inactive:\s*[^;]+;/);
+  assert.match(appCss, /@media \(forced-colors: active\)\s*\{[\s\S]*?--js-stack-editor-selection:\s*Highlight;[\s\S]*?--js-stack-editor-selection-inactive:\s*[^;]+;/);
   assert.doesNotMatch(adapter, /(?:\.cm-selectionBackground[^}]*color:|::selection)/s);
   assert.match(adapter, /drawSelection\(\)/);
 });

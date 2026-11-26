@@ -200,6 +200,8 @@ pub struct SnipRuntime {
     hotkey_attempt: AtomicU64,
     hotkey_reported: AtomicU64,
     escape: Mutex<Option<Arc<super::escape::EventRouter>>>,
+    /// Generation counter for the scoped Escape hook (latest acquirer owns it).
+    hook_epoch: AtomicU64,
 }
 /// Native-only intent/reservation ticket. Drop releases repeat suppression even if
 /// the hotkey owner cannot dispatch its worker. Never serialized or accepted by IPC.
@@ -271,6 +273,7 @@ impl SnipRuntime {
             hotkey_attempt: AtomicU64::new(0),
             hotkey_reported: AtomicU64::new(0),
             escape: Mutex::new(None),
+            hook_epoch: AtomicU64::new(0),
         }
     }
     /// Called after shell window construction and before normal activation.
@@ -540,9 +543,40 @@ impl SnipRuntime {
             .preparation_deadline
             .lock()
             .map_err(|_| SnipError::Inactive)? = Some(deadline);
+        // SEC-14: the Escape hook lives only while a snip generation does. Install it synchronously, before
+        // the coordinator can show anything; a failure fails this start with no prepare event or overlays.
+        let hook_epoch = self.hook_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        let escape = self.escape.lock().ok().and_then(|escape| escape.clone());
+        // Production installs the listener right after construction; only unit fixtures run without one.
+        debug_assert!(
+            escape.is_some() || cfg!(test),
+            "snip started without an Escape listener"
+        );
+        if let Some(escape) = &escape {
+            escape
+                .acquire_hook(hook_epoch)
+                .map_err(|_| SnipError::Inactive)?;
+        }
         let result = self.coordinator.start(caller);
+        if result.is_err() {
+            if let Some(escape) = &escape {
+                escape.release_hook(hook_epoch);
+            }
+        }
         self.release();
         result
+    }
+    /// True while a start is in flight (covers Preparing, which only exists inside a start) or a generation is
+    /// Selecting (the coordinator's atomic, published under its state lock). Lock-free: the listener thread
+    /// calls this and must never block on the coordinator.
+    fn snip_active(&self) -> bool {
+        self.starting.load(Ordering::Acquire)
+            || self.coordinator.observed_selection_generation() != 0
+    }
+    /// The generation that last acquired the hook, once no snip needs it any more (listener-thread poll).
+    pub(crate) fn idle_hook_epoch(&self) -> Option<u64> {
+        let epoch = self.hook_epoch.load(Ordering::Acquire);
+        (epoch != 0 && !self.snip_active()).then_some(epoch)
     }
     fn prepare(&self, deadline: Instant) -> Result<(), SnipError> {
         let deadline = deadline.min(

@@ -15,6 +15,12 @@
   import { Button, IconButton, panelEnter, panelExit } from '../ui';
 
   const CLOCK_INTERVAL_MS = 1_000;
+  // Full-date accessible names for day buttons ("Friday, May 15, 2026"); visible text stays the day number.
+  const DAY_LABEL_FORMAT = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  // Full weekday names for the abbreviated column headers, Sunday first to match calendarMonthModel.
+  const WEEKDAY_LONG_LABELS = Array.from({ length: 7 }, (_value, index) =>
+    new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(new Date(2026, 0, 4 + index))
+  );
   const initialNow = new Date();
   let now = $state.raw(initialNow);
   let viewDate = $state.raw(new Date(initialNow.getFullYear(), initialNow.getMonth(), 1));
@@ -122,21 +128,30 @@
   </div>
 
   <div class="calendar-grid" role="grid" aria-label={calendarModel.monthLabel}>
-    {#each calendarModel.weekdayLabels as weekday (weekday)}
-      <div class="calendar-weekday" role="columnheader">{weekday}</div>
-    {/each}
-    {#each calendarModel.weeks as week}
-      {#each week as day}
-        <Button
-          variant="ghost"
-          class={`calendar-day${day.inCurrentMonth ? '' : ' outside'}${day.isToday ? ' today' : ''}${day.isSelected ? ' selected' : ''}`}
-          aria-current={day.isToday ? 'date' : undefined}
-          aria-pressed={day.isSelected}
-          onclick={() => selectCalendarDate(day.date)}
-        >
-          {day.day}
-        </Button>
+    <div class="calendar-grid-row" role="row">
+      {#each calendarModel.weekdayLabels as weekday, index (weekday)}
+        <div class="calendar-weekday" role="columnheader" aria-label={WEEKDAY_LONG_LABELS[index]}>
+          <abbr title={WEEKDAY_LONG_LABELS[index]}>{weekday}</abbr>
+        </div>
       {/each}
+    </div>
+    {#each calendarModel.weeks as week}
+      <div class="calendar-grid-row" role="row">
+        {#each week as day}
+          <div class="calendar-grid-cell" role="gridcell">
+            <Button
+              variant="ghost"
+              class={`calendar-day${day.inCurrentMonth ? '' : ' outside'}${day.isToday ? ' today' : ''}${day.isSelected ? ' selected' : ''}`}
+              aria-label={DAY_LABEL_FORMAT.format(day.date)}
+              aria-current={day.isToday ? 'date' : undefined}
+              aria-pressed={day.isSelected}
+              onclick={() => selectCalendarDate(day.date)}
+            >
+              {day.day}
+            </Button>
+          </div>
+        {/each}
+      </div>
     {/each}
   </div>
 
@@ -144,3 +159,21 @@
     <span>{timezoneLabel}</span>
   </footer>
 </div>
+
+<style>
+  /* Rows and cells carry grid semantics only; subgrid keeps the original 7-column layout and gaps. */
+  .calendar-grid-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  .calendar-grid-cell {
+    display: grid;
+    min-width: 0;
+  }
+
+  .calendar-weekday abbr {
+    text-decoration: none;
+  }
+</style>

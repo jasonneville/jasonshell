@@ -202,7 +202,8 @@ test('phase 7 terminal panel owns real per-pane xterm runtimes and split resize'
   assert.match(terminalPanelCss, /\.terminal-pane\.focused/);
   assert.match(terminalPanelCss, /box-sizing:\s*border-box;/);
   assert.match(terminalPanelCss, /overflow:\s*hidden;/);
-  assert.doesNotMatch(terminalPanelCss, /clip-path: inset/);
+  // xterm's screen-reader tree is visually hidden (VIS-14b), never display:none, so it stays in the accessibility tree.
+  assert.doesNotMatch(terminalPanelCss, /\.xterm-accessibility-tree[^{]*\{[^}]*display:\s*none/);
 });
 
 test('persistent terminal output is routed to the terminal panel window', () => {

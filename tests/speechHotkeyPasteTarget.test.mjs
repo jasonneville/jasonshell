@@ -19,6 +19,7 @@ function body(text, start) {
 const hook = source('src-tauri/src/windows_key_hook.rs');
 const runtime = source('src-tauri/src/speech_runtime.rs');
 const target = source('src-tauri/src/speech_target.rs');
+const clipboard = source('src-tauri/src/speech_clipboard.rs');
 const mic = source('src/components/TopBarMicControl.svelte');
 const topBar = source('src/components/TopBar.svelte');
 const speechWrapper = source('src/lib/speech.ts');
@@ -62,19 +63,19 @@ test('pointer-down capture remains available independently of hotkey route', () 
 
 test('clipboard publishes before paste; exact window and focus identity fail closed', () => {
   const delivery = runtime.slice(runtime.indexOf('let paste_target = state'), runtime.indexOf('fn transcribe_window('));
-  const write = delivery.indexOf('write_unicode_text(text)');
-  const paste = delivery.indexOf('paste_to_captured_target(paste_target)');
-  assert.ok(write >= 0 && paste > write, 'clipboard copy precedes optional paste');
-  assert.doesNotMatch(delivery.slice(paste), /(?:clear|empty)_clipboard|write_unicode_text\s*\(/,
+  assert.match(delivery, /publish_transcript\([\s\S]*inject_to_prepared_target as paste_to_captured_target/, 'delivery goes through the single publish seam and the identity-checked injector');
+  const pasteWithRestore = body(clipboard, 'pub(crate) fn paste_with_restore<F>(');
+  const write = pasteWithRestore.indexOf('write_excluded(text)');
+  const deliver = pasteWithRestore.indexOf('deliver()?');
+  assert.ok(write >= 0 && deliver > write, 'clipboard copy precedes optional paste');
+  assert.doesNotMatch(pasteWithRestore.slice(deliver), /write_excluded\s*\(|(?:clear|empty)_clipboard/,
     'paste failure must not clear or replace the already-copied transcript');
-  const pasteBody = body(target, 'fn paste_to_captured_target(');
+  const pasteBody = body(target, 'pub(crate) fn inject_to_prepared_target(');
   assert.match(pasteBody, /target_identity\(hwnd\)\s*!=\s*Some\(target\)/);
   assert.match(pasteBody, /GetForegroundWindow\(\)/);
   assert.ok(pasteBody.indexOf('TargetChanged') < pasteBody.indexOf('unsafe { SendInput('),
     'changed target aborts before injecting input');
-  assert.match(target, /focus_hwnd/);
-  assert.match(target, /process_id/);
-  assert.match(target, /thread_id/);
+  assert.match(target, /focus_hwnd[\s\S]*process_id[\s\S]*thread_id|process_id[\s\S]*thread_id[\s\S]*focus_hwnd/);
 });
 
 test('rapid idle hotkeys reserve one prepared target before native capture and cannot replace it', () => {
@@ -191,11 +192,11 @@ test('failed hotkey emission cancels only its own reservation, never a replaceme
 });
 
 test('shutdown and generation are checked immediately before potentially restoring focus', () => {
-  const delivery = runtime.slice(runtime.indexOf('let _commit = state.commit.lock()', runtime.indexOf('wait_for_finalizing(&app, nonce)')),
-    runtime.indexOf('publish_recorded_if_current(', runtime.indexOf('wait_for_finalizing(&app, nonce)')) + 2400);
-  const focus = delivery.indexOf('prepare_captured_target(paste_target)');
-  assert.ok(focus >= 0, 'focus preparation must be located in worker delivery path');
-  const preceding = delivery.slice(delivery.lastIndexOf('write_unicode_text(text)', focus), focus);
+  const start = runtime.indexOf('crate::speech_clipboard::paste_with_restore(text');
+  assert.ok(start >= 0, 'paste-back must run through paste_with_restore (clipboard published first)');
+  const focusAt = runtime.indexOf('prepare_captured_target(paste_target)', start);
+  assert.ok(focusAt >= 0, 'focus preparation must be located in worker delivery path');
+  const preceding = runtime.slice(start, focusAt);
   assert.ok(/state\.shutting_down\.load\(Ordering::Acquire\)/.test(preceding) &&
     /state\.generation\.load\(Ordering::Acquire\)\s*!=\s*nonce\.0/.test(preceding) &&
     /(?:return Err|\?)/.test(preceding),

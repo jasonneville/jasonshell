@@ -73,6 +73,9 @@ mod search_plugins;
 #[path = "search_plugins_tier3_tests.rs"]
 mod search_plugins_tier3_tests;
 mod search_sources;
+#[cfg(test)]
+#[path = "security_guard_tests.rs"]
+mod security_guard_tests;
 mod settings;
 mod settings_panel;
 mod shell_action;
@@ -93,6 +96,10 @@ mod speech_history_panel;
 mod speech_model;
 mod speech_model_install;
 mod speech_model_pool;
+#[cfg(test)]
+mod speech_paste_back_sec_pending_tests;
+#[cfg(test)]
+mod speech_paste_back_sec_tests;
 mod speech_runtime;
 mod speech_streaming;
 mod speech_target;
@@ -158,6 +165,14 @@ Terminal with Windows Node.js/Rust installed."
 
 #[cfg(target_os = "windows")]
 fn main() {
+    // SEC-02: drop the current directory from the DLL search order before any
+    // other startup work can load a library.
+    {
+        use windows::core::w;
+        use windows::Win32::System::LibraryLoader::SetDllDirectoryW;
+        // SAFETY: constant empty wide string; process-wide DLL search setting.
+        let _ = unsafe { SetDllDirectoryW(w!("")) };
+    }
     // A probe request must never fall through into ordinary shell startup.
     #[cfg(not(all(debug_assertions, feature = "text-document-feasibility")))]
     if std::env::var_os("P02_NATIVE_PROBE_ROOT").is_some() {

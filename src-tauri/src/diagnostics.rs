@@ -225,9 +225,285 @@ fn redact_value(value: Value) -> Value {
     }
 }
 
+const MASK: &str = "***";
+/// Flag names (without their `--`, `-` or `/` prefix) whose next word is a secret.
+const SECRET_FLAG_NAMES: [&str; 7] = [
+    "password",
+    "passwd",
+    "token",
+    "api-key",
+    "apikey",
+    "secret",
+    "client-secret",
+];
+/// Last name segment that marks a key as secret (`db_pass`, `auth_token`, `APIKEY`).
+const SECRET_LAST_SEGMENTS: [&str; 9] = [
+    "pass",
+    "password",
+    "passwd",
+    "passphrase",
+    "pwd",
+    "secret",
+    "token",
+    "auth",
+    "authorization",
+];
+/// Long markers that also match as a suffix of the last segment (`PGPASSWORD`,
+/// `GITHUBTOKEN`, `APIKEY`). Short ones (`pass`, `auth`) stay whole-segment so
+/// `bypass` is not masked.
+const SECRET_SUFFIX_MARKERS: [&str; 6] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "apikey",
+];
+
+/// Masks secrets in command-line style text. Pure and idempotent: secret values
+/// become `***`, all other text (including whitespace) is preserved.
+pub(crate) fn mask_command_line(text: &str) -> String {
+    let tokens = tokenize_words(text);
+    let mut out = String::with_capacity(text.len());
+    let mut previous_word = String::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let (is_space, token) = tokens[index];
+        if is_space {
+            out.push_str(token);
+            index += 1;
+            continue;
+        }
+        let trimmed = token.trim_matches(['"', '\'']).to_ascii_lowercase();
+        let next = mask_word(&tokens, index, &trimmed, &previous_word, &mut out);
+        previous_word = trimmed;
+        index = next;
+    }
+    out
+}
+
+fn tokenize_words(text: &str) -> Vec<(bool, &str)> {
+    let mut tokens = Vec::new();
+    let mut start = 0;
+    let mut current_space: Option<bool> = None;
+    for (offset, ch) in text.char_indices() {
+        let space = ch.is_whitespace();
+        match current_space {
+            Some(kind) if kind == space => {}
+            Some(kind) => {
+                tokens.push((kind, &text[start..offset]));
+                start = offset;
+                current_space = Some(space);
+            }
+            None => current_space = Some(space),
+        }
+    }
+    if let Some(kind) = current_space {
+        tokens.push((kind, &text[start..]));
+    }
+    tokens
+}
+
+/// Emits the (possibly masked) word at `index`; returns the next token index.
+fn mask_word(
+    tokens: &[(bool, &str)],
+    index: usize,
+    trimmed_lower: &str,
+    previous_word: &str,
+    out: &mut String,
+) -> usize {
+    let word = tokens[index].1;
+    // `key=value`, `--key=value`, `-Dkey=value`, `/key:value`.
+    if let Some(sep) = word.find(['=', ':']) {
+        if sep + 1 < word.len() && is_secret_key_name(clean_key(&word[..sep])) {
+            out.push_str(&word[..=sep]);
+            return mask_value_span(tokens, index, sep + 1, out);
+        }
+    }
+    if is_secret_flag_word(trimmed_lower) {
+        out.push_str(word);
+        return mask_following_value(tokens, index + 1, out);
+    }
+    if trimmed_lower == "bearer" || (trimmed_lower == "basic" && previous_word == "authorization:")
+    {
+        out.push_str(word);
+        return mask_following_value(tokens, index + 1, out);
+    }
+    out.push_str(&mask_query_values(&mask_url_credentials(word)));
+    index + 1
+}
+
+/// Strips a leading `-D` (Java property), `-`, `--`, `/` and quote characters.
+fn clean_key(key: &str) -> &str {
+    match key.get(..2) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("-d") => &key[2..],
+        _ => key.trim_start_matches(['"', '\'', '/', '-']),
+    }
+}
+
+/// `-Password`, `--token`, `/secret`, ... (a bare `token` word is not a flag).
+fn is_secret_flag_word(trimmed_lower: &str) -> bool {
+    let name = trimmed_lower.trim_start_matches(['-', '/']);
+    name.len() < trimmed_lower.len() && SECRET_FLAG_NAMES.contains(&name)
+}
+
+/// Splits a key on `_ . -` and camelCase boundaries into lowercase segments.
+fn key_segments(key: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower = false;
+    for ch in key.chars() {
+        if matches!(ch, '_' | '.' | '-') {
+            if !current.is_empty() {
+                segments.push(std::mem::take(&mut current));
+            }
+            previous_lower = false;
+            continue;
+        }
+        if ch.is_ascii_uppercase() && previous_lower && !current.is_empty() {
+            segments.push(std::mem::take(&mut current));
+        }
+        previous_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+/// Word-segment match: `password`, `db_pass`, `auth_token`, `apiKey`, `client_secret`
+/// are secret; `passed`, `bypass`, `authors`, `authorized`, `token_count` are not.
+fn is_secret_key_name(key: &str) -> bool {
+    if key.is_empty()
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    {
+        return false;
+    }
+    let segments = key_segments(key);
+    let Some(last) = segments.last() else {
+        return false;
+    };
+    if SECRET_LAST_SEGMENTS.contains(&last.as_str())
+        || SECRET_SUFFIX_MARKERS
+            .iter()
+            .any(|marker| last.ends_with(marker))
+    {
+        return true;
+    }
+    last == "key"
+        && segments
+            .len()
+            .checked_sub(2)
+            .and_then(|i| segments.get(i))
+            .is_some_and(|prev| matches!(prev.as_str(), "api" | "secret" | "private" | "access"))
+}
+
+/// Masks sensitive `?key=value` / `&key=value` query parameters in a word.
+fn mask_query_values(word: &str) -> String {
+    if !word.contains(['?', '&']) {
+        return word.to_string();
+    }
+    let mut result = String::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(start) = rest.find(['?', '&']) {
+        result.push_str(&rest[..=start]);
+        rest = &rest[start + 1..];
+        let key_end = rest.find(['=', '&', '#']).unwrap_or(rest.len());
+        let is_param = rest[key_end..].starts_with('=');
+        if is_param && is_secret_key_name(&rest[..key_end]) {
+            let value_start = key_end + 1;
+            let value_len = rest[value_start..]
+                .find(['&', '#', '"', '\''])
+                .unwrap_or(rest.len() - value_start);
+            result.push_str(&rest[..value_start]);
+            result.push_str(MASK);
+            rest = &rest[value_start + value_len..];
+        }
+    }
+    result.push_str(rest);
+    result
+}
+
+/// Copies whitespace from `start` then masks the next word as a secret value.
+fn mask_following_value(tokens: &[(bool, &str)], start: usize, out: &mut String) -> usize {
+    let mut cursor = start;
+    while cursor < tokens.len() && tokens[cursor].0 {
+        cursor += 1;
+    }
+    if cursor >= tokens.len() {
+        return start;
+    }
+    for (_, space) in &tokens[start..cursor] {
+        out.push_str(space);
+    }
+    mask_value_span(tokens, cursor, 0, out)
+}
+
+/// Masks a value beginning `skip` bytes into the word at `index`. A quoted
+/// value is hidden completely, even when it spans whitespace. Returns the next
+/// unconsumed token index.
+fn mask_value_span(tokens: &[(bool, &str)], index: usize, skip: usize, out: &mut String) -> usize {
+    let rest = &tokens[index].1[skip..];
+    if rest.is_empty() {
+        return index + 1;
+    }
+    let first = rest.chars().next().unwrap_or(' ');
+    if first == '"' || first == '\'' {
+        out.push_str(MASK);
+        if rest[1..].contains(first) {
+            return index + 1;
+        }
+        let mut cursor = index + 1;
+        while cursor < tokens.len() {
+            let closes = tokens[cursor].1.contains(first);
+            cursor += 1;
+            if closes {
+                break;
+            }
+        }
+        return cursor;
+    }
+    let trailing_len = rest.len() - rest.trim_end_matches(['"', '\'']).len();
+    out.push_str(MASK);
+    out.push_str(&rest[rest.len() - trailing_len..]);
+    index + 1
+}
+
+/// `scheme://user:pass@host` -> `scheme://user:***@host`.
+fn mask_url_credentials(word: &str) -> String {
+    let mut result = String::with_capacity(word.len());
+    let mut remaining = word;
+    while let Some(scheme_end) = remaining.find("://") {
+        let authority_start = scheme_end + 3;
+        result.push_str(&remaining[..authority_start]);
+        let after = &remaining[authority_start..];
+        let authority_len = after
+            .find(['/', '?', '#', '"', '\''])
+            .unwrap_or(after.len());
+        let authority = &after[..authority_len];
+        match authority.rfind('@') {
+            Some(at) if authority[..at].contains(':') => {
+                let userinfo = &authority[..at];
+                let colon = userinfo.find(':').unwrap_or(0);
+                result.push_str(&userinfo[..=colon]);
+                result.push_str(MASK);
+                result.push_str(&authority[at..]);
+            }
+            _ => result.push_str(authority),
+        }
+        remaining = &after[authority_len..];
+    }
+    result.push_str(remaining);
+    result
+}
+
 pub(crate) fn redact_text(text: &str) -> String {
+    let masked = mask_command_line(text);
     let mut redacted = Vec::new();
-    for token in text.split_whitespace() {
+    for token in masked.split_whitespace() {
         if token.to_ascii_lowercase().starts_with("bearer") {
             redacted.push("Bearer");
         } else if redacted.last().copied() == Some("Bearer") {
@@ -408,3 +684,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod sec_tests;

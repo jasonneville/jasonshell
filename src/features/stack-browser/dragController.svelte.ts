@@ -187,8 +187,8 @@ export class DragController {
   private dropTarget(session: LocalDragSession, x: number, y: number): StackEntry | null {
     const core = this.core;
     if (!this.canDropLocally(session)) return null;
-    const row = document.elementFromPoint(x, y)?.closest<HTMLButtonElement>('button[role="row"][data-stack-entry-path]');
-    if (!row || row.disabled || row.parentElement !== core.dom.detailsBody || !session.grid.contains(row)) return null;
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[role="row"][data-stack-entry-path]');
+    if (!row || row.getAttribute('aria-disabled') === 'true' || row.parentElement !== core.dom.detailsBody || !session.grid.contains(row)) return null;
     const destination = core.view.entries.find((entry) => entry.path === row.dataset.stackEntryPath);
     if (!destination || destination.entryType !== 'Folder' || destination.isSymlink || destination.isReparsePoint ||
         destination.path === session.folderPath || session.paths.includes(destination.path) ||

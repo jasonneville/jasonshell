@@ -61,7 +61,7 @@ document.querySelector<HTMLButtonElement>('#extended')!.onclick=async()=>{
     assert(cpu.getAttribute('aria-sort')==='descending','opening CPU sort not default');passed('opening defaults Processes / no filter / CPU descending');
     const activeCount=count('list_processes');await until(()=>count('list_processes')>activeCount,'active process interval did not poll');passed('real active process interval advances');
     filter()!.value='Worker';filter()!.dispatchEvent(new Event('input',{bubbles:true}));
-    const name=Array.from(surface.querySelectorAll<HTMLElement>('[role="columnheader"]')).find(node=>/^Name/.test(node.textContent??''))!;name.click();
+    const name=Array.from(surface.querySelectorAll<HTMLElement>('[role="columnheader"]')).find(node=>/^Name/.test(node.textContent??''))!;(name.querySelector<HTMLElement>('button')??name).click();
     const group=surface.querySelector<HTMLButtonElement>('button[aria-expanded]')!;const controls=group.getAttribute('aria-controls');if(group.getAttribute('aria-expanded')==='true')group.click();
     const grid=surface.querySelector<HTMLElement>('[role="grid"]')!;await delay(50);grid.scrollTop=220;grid.dispatchEvent(new Event('scroll'));assert(grid.scrollTop===220&&grid.scrollHeight>grid.clientHeight,'fixture has no actual process overflow');
     const beforeTab=count('list_processes');await select('System Info');await until(()=>system()?.textContent?.includes('Fixture CPU'),'system snapshot missing');

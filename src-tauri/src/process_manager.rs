@@ -541,6 +541,62 @@ fn is_pid_killable(pid: u32, current_pid: u32) -> bool {
     pid != 0 && pid != current_pid
 }
 
+/// Core Windows processes that are only protected by name when they run from
+/// `System32` (or when their image path is unknown, which fails closed).
+const CRITICAL_SYSTEM_PROCESS_NAMES: [&str; 7] = [
+    "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso",
+];
+
+/// Backend kill refusal (SEC-07). `Some(reason)` means refuse; the reason
+/// contains `protected process <pid>`. `system32_dir` is compared normalised.
+fn critical_process_refusal(
+    pid: u32,
+    name: &str,
+    image_path: Option<&str>,
+    current_pid: u32,
+    system32_dir: &str,
+) -> Option<String> {
+    let refusal = || Some(format!("Refusing to terminate protected process {pid}"));
+    if pid == 0 || pid == 4 || pid == current_pid {
+        return refusal();
+    }
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    if !CRITICAL_SYSTEM_PROCESS_NAMES.contains(&stem) {
+        return None;
+    }
+    let Some(path) = image_path else {
+        return refusal();
+    };
+    let expected = format!(
+        "{}\\{stem}.exe",
+        normalize_path_for_match(system32_dir).trim_end_matches('\\')
+    );
+    (normalize_path_for_match(path) == expected)
+        .then(refusal)
+        .flatten()
+}
+
+/// `<SystemRoot>\System32` (never derived from environment variables).
+fn system32_dir() -> String {
+    static SYSTEM32: OnceLock<String> = OnceLock::new();
+    SYSTEM32
+        .get_or_init(|| {
+            #[cfg(target_os = "windows")]
+            {
+                use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+                let mut buffer = vec![0_u16; 520];
+                // SAFETY: buffer is a valid writable UTF-16 slice.
+                let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+                if len > 0 && len < buffer.len() {
+                    return String::from_utf16_lossy(&buffer[..len]);
+                }
+            }
+            r"C:\Windows\System32".to_string()
+        })
+        .clone()
+}
+
 fn enrich_process_tree(processes: &mut [ProcessInfo]) {
     let by_pid = processes
         .iter()
@@ -587,6 +643,15 @@ fn build_kill_guardrail_plan(
         return Err(format!(
             "Refusing to terminate protected process {target_pid}"
         ));
+    }
+    if let Some(reason) = critical_process_refusal(
+        target.pid,
+        &target.name,
+        target.normalized_image_path.as_deref(),
+        current_pid,
+        &system32_dir(),
+    ) {
+        return Err(reason);
     }
 
     let children_by_parent = children_by_parent(processes);
@@ -928,9 +993,10 @@ fn record_cpu_snapshot(pid: u32, snapshot: ProcessCpuSnapshot) -> Option<f64> {
 #[cfg(target_os = "windows")]
 mod windows_impl {
     use super::{
-        enrich_process_tree, execute_kill_after_identity_revalidation, is_access_denied_status,
-        is_pid_killable, normalize_path_for_match, record_cpu_snapshot, retain_process_snapshots,
-        workspace_hint_from_metadata, ProcessCpuSnapshot, ProcessIdentity, ProcessInfo,
+        critical_process_refusal, enrich_process_tree, execute_kill_after_identity_revalidation,
+        is_access_denied_status, is_pid_killable, normalize_path_for_match, record_cpu_snapshot,
+        retain_process_snapshots, workspace_hint_from_metadata, ProcessCpuSnapshot,
+        ProcessIdentity, ProcessInfo,
     };
     use crate::icon_store::{IconRef, IconSource, IconStore};
     use std::collections::HashMap;
@@ -958,9 +1024,10 @@ mod windows_impl {
     use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PEB,
-        PROCESS_BASIC_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_TERMINATE, PROCESS_VM_READ, RTL_USER_PROCESS_PARAMETERS,
+        GetProcessTimes, IsProcessCritical, OpenProcess, QueryFullProcessImageNameW,
+        TerminateProcess, PEB, PROCESS_BASIC_INFORMATION, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
+        RTL_USER_PROCESS_PARAMETERS,
     };
 
     pub(super) fn list_processes() -> Result<Vec<ProcessInfo>, String> {
@@ -1021,11 +1088,39 @@ mod windows_impl {
                 format!("Failed to open process {pid} for termination/query: {error}")
             }
         })?;
+        if is_process_critical_handle(process_handle) {
+            unsafe {
+                let _ = CloseHandle(process_handle);
+            }
+            return Err(format!("Refusing to terminate protected process {pid}"));
+        }
         let result = kill_process_on_open_handle(pid, process_handle, expected_identity);
         unsafe {
             let _ = CloseHandle(process_handle);
         }
         result
+    }
+
+    /// `IsProcessCritical` on an open handle; false when the query fails.
+    fn is_process_critical_handle(process_handle: HANDLE) -> bool {
+        let mut critical = windows::core::BOOL(0);
+        // SAFETY: handle has PROCESS_QUERY_LIMITED_INFORMATION; out-param is local.
+        unsafe { IsProcessCritical(process_handle, &mut critical) }.is_ok() && critical.as_bool()
+    }
+
+    /// True when the OS marks `pid` critical (terminating it would bugcheck).
+    /// False when the process cannot be opened for query.
+    #[cfg(test)]
+    pub(super) fn is_process_critical(pid: u32) -> bool {
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+        else {
+            return false;
+        };
+        let critical = is_process_critical_handle(handle);
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        critical
     }
 
     fn kill_process_on_open_handle(
@@ -1083,9 +1178,23 @@ mod windows_impl {
         let executable_path = process_handle.and_then(process_image_path);
         let normalized_image_path = executable_path.as_deref().map(normalize_path_for_match);
         let icon_url = process_icon_url(executable_path.as_deref());
-        let command_line = process_handle.and_then(process_command_line);
+        let raw_command_line = process_handle.and_then(process_command_line);
+        // Workspace hints need the raw line; only the masked line leaves this builder.
         let workspace_hint =
-            workspace_hint_from_metadata(executable_path.as_deref(), command_line.as_deref());
+            workspace_hint_from_metadata(executable_path.as_deref(), raw_command_line.as_deref());
+        let command_line = raw_command_line
+            .as_deref()
+            .map(crate::diagnostics::mask_command_line);
+        let process_is_killable = is_pid_killable(pid, current_pid)
+            && critical_process_refusal(
+                pid,
+                &process_name,
+                normalized_image_path.as_deref(),
+                current_pid,
+                &super::system32_dir(),
+            )
+            .is_none()
+            && !process_handle.is_some_and(is_process_critical_handle);
         let process = ProcessInfo {
             pid,
             parent_pid: non_zero_parent_pid(entry.th32ParentProcessID),
@@ -1111,7 +1220,7 @@ mod windows_impl {
             descendant_process_count: 0,
             workspace_hint,
             status: "running".to_string(),
-            is_killable: is_pid_killable(pid, current_pid),
+            is_killable: process_is_killable,
         };
 
         if let Some(process_handle) = process_handle {
@@ -2009,3 +2118,8 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod security_seam_tests;
+#[cfg(test)]
+mod security_tests;

@@ -196,11 +196,13 @@ test('stack terminal supports xterm selection and copy', () => {
   assert.match(terminalPanelCss, /height: 1px !important;/);
 });
 
-test('terminal removes xterm assistive mirrors from visible layout', () => {
-  assert.match(terminalPanelCss, /\.terminal-panel-output :global\(\.xterm-accessibility\)/);
-  assert.match(terminalPanelCss, /\.terminal-panel-output :global\(\.xterm-accessibility-tree\)/);
-  assert.match(terminalPanelCss, /\.terminal-panel-output :global\(\.live-region\)/);
-  assert.match(terminalPanelCss, /display: none !important;/);
+// VIS-14b: the assistive mirrors must stay in the accessibility tree (screen-reader mode); they may be visually
+// hidden but never display:none. See tests/terminalScreenReaderCss.test.mjs for the full contract.
+test('terminal keeps xterm assistive mirrors reachable by screen readers', () => {
+  for (const selector of ['xterm-accessibility', 'xterm-accessibility-tree', 'live-region']) {
+    const rule = new RegExp(`\\.terminal-panel-output :global\\(\\.${selector}\\)[^{]*\\{([^}]*)\\}`).exec(terminalPanelCss);
+    if (rule) assert.doesNotMatch(rule[1], /display:\s*none/, `${selector} must not be display:none`);
+  }
 });
 
 test('Stack Browser has no terminal-pane cwd sync (the embedded terminal pane was removed)', () => {
