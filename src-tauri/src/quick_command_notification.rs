@@ -1,6 +1,7 @@
 //! Completion admission, notification-window lifecycle, and scoped IPC.
 
 use crate::ipc::IpcError;
+use crate::sync_ext::LockExt;
 use crate::{
     contracts::{commands, events},
     graceful_exit,
@@ -79,9 +80,7 @@ pub(crate) fn install(app: &AppHandle) {
     let runtime = app.state::<Runtime>();
     if crate::shell_windows::build_quick_command_notification_window(app).is_ok() {
         runtime.overlay_available.store(true, Ordering::Release);
-        if let Ok(mut audio) = runtime.audio.lock() {
-            *audio = start_audio_worker(app);
-        }
+        *runtime.audio.lock_or_recover() = start_audio_worker(app);
     }
 }
 
@@ -156,11 +155,10 @@ pub(crate) fn complete(
 ) {
     let runtime = app.state::<Runtime>();
     let accepted = graceful_exit::while_running(app, || {
-        runtime.queue.lock().is_ok_and(|mut queue| {
-            runtime.panel_epoch.load(Ordering::Acquire) == sample.panel_epoch
-                && runtime.overlay_available.load(Ordering::Acquire)
-                && queue.enqueue(target, label, sample.status, saved)
-        })
+        let mut queue = runtime.queue.lock_or_recover();
+        runtime.panel_epoch.load(Ordering::Acquire) == sample.panel_epoch
+            && runtime.overlay_available.load(Ordering::Acquire)
+            && queue.enqueue(target, label, sample.status, saved)
     })
     .unwrap_or(false);
     if accepted {
@@ -190,9 +188,7 @@ fn schedule_drive(app: &AppHandle) {
 }
 
 fn sync_timer(app: &AppHandle, runtime: &Runtime, deadline: Option<Instant>) -> bool {
-    let Ok(mut timer) = runtime.timer.lock() else {
-        return false;
-    };
+    let mut timer = runtime.timer.lock_or_recover();
     if timer.as_ref().map(|timer| timer.deadline) == deadline {
         return true;
     }
@@ -203,7 +199,7 @@ fn sync_timer(app: &AppHandle, runtime: &Runtime, deadline: Option<Instant>) -> 
     let (tx, rx) = mpsc::channel();
     let app = app.clone();
     if std::thread::Builder::new()
-        .name("command-banner-timer".into())
+        .name("jasonshell-command-banner-timer".into())
         .spawn(move || loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -230,23 +226,22 @@ fn sync_timer(app: &AppHandle, runtime: &Runtime, deadline: Option<Instant>) -> 
 }
 
 fn clear_queue(runtime: &Runtime) {
-    if let Ok(mut queue) = runtime.queue.lock() {
-        queue.clear();
-    }
-    if let Ok(mut timer) = runtime.timer.lock() {
-        *timer = None;
-    }
+    runtime.queue.lock_or_recover().clear();
+    *runtime.timer.lock_or_recover() = None;
 }
 
 fn notify_projection(runtime: &Runtime, id: Option<&str>) -> bool {
-    let channel = runtime.renderer.lock().ok().and_then(|mut renderer| {
-        let renderer = renderer.as_mut()?;
-        if renderer.wake_pending || renderer.last_pull.as_deref() == id {
-            return None;
-        }
-        renderer.wake_pending = true;
-        Some(renderer.channel.clone())
-    });
+    let channel = runtime
+        .renderer
+        .lock_or_recover()
+        .as_mut()
+        .and_then(|renderer| {
+            if renderer.wake_pending || renderer.last_pull.as_deref() == id {
+                return None;
+            }
+            renderer.wake_pending = true;
+            Some(renderer.channel.clone())
+        });
     if let Some(channel) = channel {
         // No payload, no app-wide listener: the Channel is bound to the invoking webview.
         if channel.send(()).is_err() {
@@ -260,11 +255,7 @@ fn notify_projection(runtime: &Runtime, id: Option<&str>) -> bool {
 fn forget_renderer(runtime: &Runtime) {
     // Dropping a Channel evaluates its end marker in the webview. Release the
     // state lock first, and never wait for the renderer's callback.
-    let previous = runtime
-        .renderer
-        .lock()
-        .ok()
-        .and_then(|mut renderer| renderer.take());
+    let previous = runtime.renderer.lock_or_recover().take();
     clear_queue(runtime);
     drop(previous);
 }
@@ -282,16 +273,11 @@ fn drive(app: &AppHandle) {
         let _ = notify_projection(&runtime, None);
         return;
     }
-    let renderer_ready = runtime
-        .renderer
-        .lock()
-        .is_ok_and(|renderer| renderer.is_some());
+    let renderer_ready = runtime.renderer.lock_or_recover().is_some();
     // At most one current plus three waiting. Bound one UI turn even if new
     // completions arrive while failed presentations are being discarded.
     for _ in 0..4 {
-        let Ok(mut queue) = runtime.queue.lock() else {
-            return;
-        };
+        let mut queue = runtime.queue.lock_or_recover();
         let now = Instant::now();
         let projection = queue
             .offer(now, renderer_ready)
@@ -337,17 +323,16 @@ fn show_candidate(app: &AppHandle, runtime: &Runtime, id: &str) -> bool {
         hide(app);
         return false;
     }
-    if !runtime.queue.lock().is_ok_and(|queue| {
-        queue
-            .ready_to_show(Instant::now())
-            .is_some_and(|banner| banner.id == id)
-    }) {
+    if !runtime
+        .queue
+        .lock_or_recover()
+        .ready_to_show(Instant::now())
+        .is_some_and(|banner| banner.id == id)
+    {
         return false;
     }
     let shown = position_window(app, true);
-    let Ok(mut queue) = runtime.queue.lock() else {
-        return false;
-    };
+    let mut queue = runtime.queue.lock_or_recover();
     let confirmed = queue.settle_show(id, shown, Instant::now());
     let deadline = queue.wake_at();
     drop(queue);
@@ -358,10 +343,8 @@ fn show_candidate(app: &AppHandle, runtime: &Runtime, id: &str) -> bool {
         hide(app);
         return false;
     }
-    if let Ok(audio) = runtime.audio.lock() {
-        if let Some(audio) = audio.as_ref() {
-            let _ = audio.send.try_send(());
-        }
+    if let Some(audio) = runtime.audio.lock_or_recover().as_ref() {
+        let _ = audio.send.try_send(());
     }
     true
 }
@@ -485,7 +468,7 @@ fn start_audio_worker(app: &AppHandle) -> Option<AudioWorker> {
     let stop = cancelled.clone();
     let app = app.clone();
     std::thread::Builder::new()
-        .name("command-banner-audio".into())
+        .name("jasonshell-command-banner-audio".into())
         .spawn(move || {
             use std::os::windows::ffi::OsStrExt;
             use windows::{
@@ -575,11 +558,7 @@ pub(crate) fn get_quick_command_notification(
             last_pull: None,
             wake_pending: false,
         };
-        let previous = runtime
-            .renderer
-            .lock()
-            .map_err(|_| "notification unavailable")?
-            .replace(next);
+        let previous = runtime.renderer.lock_or_recover().replace(next);
         if previous.is_some() {
             // Any previous document's offer/ACK is fenced by a new registration.
             clear_queue(&runtime);
@@ -587,17 +566,11 @@ pub(crate) fn get_quick_command_notification(
         }
         drop(previous);
     }
-    let mut renderer_guard = runtime
-        .renderer
-        .lock()
-        .map_err(|_| "notification unavailable")?;
+    let mut renderer_guard = runtime.renderer.lock_or_recover();
     let Some(renderer) = renderer_guard.as_mut() else {
         return Ok(None);
     };
-    let mut queue = runtime
-        .queue
-        .lock()
-        .map_err(|_| "notification unavailable")?;
+    let mut queue = runtime.queue.lock_or_recover();
     let now = Instant::now();
     if !registering {
         if let Some(id) = rendered_id.filter(|id| renderer.last_pull.as_ref() == Some(id)) {
@@ -632,8 +605,7 @@ pub(crate) fn act_on_quick_command_notification(
     let runtime = app.state::<Runtime>();
     if !runtime
         .queue
-        .lock()
-        .map_err(|_| "notification unavailable")?
+        .lock_or_recover()
         .act(&id, action, Instant::now())
     {
         return Ok(());
@@ -655,7 +627,10 @@ pub(crate) fn claim_open(window: &WebviewWindow, id: &str) -> Result<RunTarget, 
     let app = window.app_handle();
     let runtime = app.state::<Runtime>();
     graceful_exit::while_running(app, || {
-        runtime.queue.lock().ok()?.claim_open(id, Instant::now())
+        runtime
+            .queue
+            .lock_or_recover()
+            .claim_open(id, Instant::now())
     })?
     .ok_or_else(|| "notification no longer available".into())
 }
@@ -666,13 +641,12 @@ pub(crate) fn panel_shown(app: &AppHandle, panel: &WebviewWindow, target: Option
     clear_queue(&runtime);
     hide(app);
     let _ = notify_projection(&runtime, None);
-    if let Ok(mut pending) = runtime.target.lock() {
+    {
+        let mut pending = runtime.target.lock_or_recover();
         *pending = target;
         if pending.is_none() {
             return;
         }
-    } else {
-        return;
     }
     let _ = panel.emit_to(
         EventTarget::webview_window(COMMAND_PANEL_LABEL),
@@ -687,9 +661,7 @@ pub(crate) fn panel_show_failed(app: &AppHandle) {
 
 pub(crate) fn panel_hidden_clear_target(app: &AppHandle) {
     let runtime = app.state::<Runtime>();
-    if let Ok(mut pending) = runtime.target.lock() {
-        *pending = None;
-    };
+    *runtime.target.lock_or_recover() = None;
 }
 
 #[tauri::command]
@@ -707,18 +679,13 @@ pub(crate) fn take_quick_command_notification_target(
     if graceful_exit::is_exit_accepted(app) || !window.is_visible().unwrap_or(false) {
         return Ok(None);
     }
-    let mut pending = runtime
-        .target
-        .lock()
-        .map_err(|_| "notification unavailable")?;
+    let mut pending = runtime.target.lock_or_recover();
     Ok(pending.take())
 }
 
 pub(crate) fn shutdown(app: &AppHandle) {
     let runtime = app.state::<Runtime>();
-    if let Ok(mut audio) = runtime.audio.lock() {
-        *audio = None;
-    }
+    *runtime.audio.lock_or_recover() = None;
     panel_hidden_clear_target(app);
     let dispatch = app.clone();
     let _ = app.run_on_main_thread(move || renderer_navigating(&dispatch));

@@ -6,13 +6,17 @@ import {
   getInitialShellPreferences,
   normalizeShellPreferences,
   overlayPendingShellPreferences,
+  injectCustomFontStylesheets,
   installGoogleFontPreference,
+  installSavedCustomFonts,
   patchShellPreferences,
+  refreshCustomFontStylesheet,
   setShellPreferences,
   shellFontOptions,
   type ShellPreferences
 } from '../../lib/shellPreferences';
 import { stateFeed } from '../../lib/stateFeed.svelte';
+import { uiState } from '../../lib/uiState';
 import {
   defaultShellSettings,
   saveShellBarLock,
@@ -92,7 +96,11 @@ export class ShellSettingsController {
     // Preferences saved anywhere (this panel included) arrive as one accepted change.
     const stopPreferences = addShellPreferencesChangeListener((preferences) => {
       this.preferences = this.#withUnconfirmed(preferences);
+      this.#installSavedFontsOnce(preferences);
     });
+    // Rust-confirmed preferences already known: install their custom fonts now (otherwise the first accepted change does).
+    const confirmed = uiState().section('preferences')?.value;
+    if (confirmed != null) this.#installSavedFontsOnce(normalizeShellPreferences(confirmed));
     return () => {
       this.#mounted = false;
       this.flushPreferences();
@@ -101,6 +109,26 @@ export class ShellSettingsController {
       stopSnapshots();
       releaseFeed();
     };
+  }
+
+  #savedFontsHandled = false;
+
+  /**
+   * Fonts are stored locally by Rust: make sure every saved custom font is there (best effort, once per Settings
+   * session, no retry loop). A failure shows in the font error line and keeps the preference.
+   */
+  #installSavedFontsOnce(preferences: ShellPreferences) {
+    if (this.#savedFontsHandled) return;
+    this.#savedFontsHandled = true;
+    if (preferences.customFonts.length === 0) return;
+    void installSavedCustomFonts(preferences.customFonts, undefined, (error) => {
+      if (!this.#mounted) return;
+      this.googleFontStatus = '';
+      this.googleFontError = errorMessage(error, 'A saved font could not be installed.');
+    }, (font) => {
+      // The files exist now: a link that already failed to load (font saved before local storage) reloads at once.
+      refreshCustomFontStylesheet(font.cssUrl);
+    });
   }
 
   /** Accept settings saved elsewhere (hotkey save) as the new truth. */
@@ -205,12 +233,16 @@ export class ShellSettingsController {
   };
 
   installGoogleFont = () => {
+    // A font installed by hand makes the mount-time pass moot.
+    this.#savedFontsHandled = true;
     try {
       const link = this.googleFontLink;
       const pending = installGoogleFontPreference(link, this.preferences);
       this.googleFontLink = '';
       pending.then((saved) => {
         this.preferences = this.#withUnconfirmed(saved);
+        // The font is on disk and saved: add its local stylesheet now (the saving window applies it at once).
+        injectCustomFontStylesheets(saved.customFonts);
         const selected = shellFontOptions(saved.customFonts).find((font) => font.id === saved.fontId);
         this.googleFontStatus = selected ? `Installed and applied ${selected.label}.` : 'Installed and applied font.';
         this.googleFontError = '';

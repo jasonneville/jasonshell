@@ -112,3 +112,45 @@ export function isCurrentBranch(branch: StackGitBranches['branches'][number], cu
 export function canDiscardEntry(entry: StackGitFileStatus) {
   return entry.status !== 'untracked' && !entry.staged;
 }
+
+const CONFIG_KEY_NAMES: Record<string, string> = {
+  'core.hookspath': 'core.hooksPath',
+  'core.sshcommand': 'core.sshCommand',
+  'core.askpass': 'core.askPass'
+};
+
+const CONFIG_KEY_EFFECTS: Record<string, string> = {
+  'core.hooksPath': 'redirects Git hooks to another folder',
+  'core.sshCommand': 'runs a custom SSH program',
+  'core.askPass': 'runs a program to ask for credentials',
+  'credential.helper': 'runs a credential helper program'
+};
+
+/** A name from a reason code, safe to show: no format/control characters (bidi tricks), at most 64 characters. */
+function safeReasonName(value: string): string {
+  return Array.from(value.replace(/[\p{Cf}\p{Cc}]/gu, '')).slice(0, 64).join('');
+}
+
+/** Readable sentence for one backend risk reason code. Reason codes carry no config values or paths. */
+export function describeTrustReason(reason: string): string {
+  if (reason === 'removableDrive') return 'The repository is on a removable drive.';
+  if (reason === 'networkDrive') return 'The repository is on a network drive.';
+  if (reason.startsWith('hooks:')) return reason === 'hooks:too-many-files'
+      ? 'The repository has too many Git hook files to inspect, and some of them will run.'
+      : `The repository has a Git hook (${safeReasonName(reason.slice('hooks:'.length))}) that will run.`;
+  if (reason.startsWith('config:')) {
+    const raw = safeReasonName(reason.slice('config:'.length));
+    const key = CONFIG_KEY_NAMES[raw.toLowerCase()] ?? raw;
+    const effect = CONFIG_KEY_EFFECTS[key] ?? 'names a program Git may run';
+    return `The repository config sets ${key}, which ${effect}.`;
+  }
+  return 'The repository has other settings that can run programs.';
+}
+
+export function describeTrustReasons(reasons: string[]): string {
+  const sentences = reasons.map(describeTrustReason);
+  return [
+    'This Git action can run code the repository controls. Trust it only if you control its contents.',
+    ...(sentences.length ? sentences : ['The repository was flagged as risky.'])
+  ].join(' ');
+}

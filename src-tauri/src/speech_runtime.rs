@@ -697,7 +697,7 @@ fn ensure_idle_task(state: &SpeechRuntimeState) {
     let pool = Arc::clone(&state.model_pool);
     let feed_app = state.feed_app.get().cloned();
     let spawned = std::thread::Builder::new()
-        .name("speech-model-idle".into())
+        .name("jasonshell-speech-model-idle".into())
         .spawn(move || {
             while let IdleStep::Unloaded(retired) = pool.idle_step(MODEL_IDLE_UNLOAD) {
                 drop(retired);
@@ -2010,10 +2010,13 @@ fn schedule_recording_limit(app: AppHandle, nonce: SpeechSessionNonce, activated
     });
 }
 
+/// Capture-health watcher period; it exists only for the duration of a recording.
+const CAPTURE_HEALTH_POLL: Duration = Duration::from_millis(25);
+
 fn schedule_capture_health(app: AppHandle, nonce: SpeechSessionNonce) {
     let workers = app.state::<SpeechRuntimeState>().workers.clone();
     let _ = workers.spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(CAPTURE_HEALTH_POLL);
         let state = app.state::<SpeechRuntimeState>();
         let _commit = match state.commit.lock() {
             Ok(value) => value,
@@ -2238,7 +2241,7 @@ pub(crate) fn stop_and_drain_speech(
     let retired = state.model_pool.shutdown();
     if !retired.is_empty() {
         let spawned = std::thread::Builder::new()
-            .name("speech-model-retire".into())
+            .name("jasonshell-speech-model-retire".into())
             .spawn(move || drop(retired));
         if spawned.is_err() {
             // The closure (and the model) was dropped inline; exit still proceeds.
@@ -3005,6 +3008,13 @@ fn resample_to_mono_16k(input: &[f32], source_rate: u32, channels: u16) -> Vec<f
 mod tests {
     use super::*;
     use crate::speech::MAX_SPEECH_OPERATION_DURATION;
+
+    #[test]
+    fn capture_health_poll_is_relaxed_but_still_prompt() {
+        // Runs only while recording; a dead device is reported within a frame or two.
+        assert!(CAPTURE_HEALTH_POLL >= Duration::from_millis(25));
+        assert!(CAPTURE_HEALTH_POLL <= Duration::from_millis(50));
+    }
 
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),

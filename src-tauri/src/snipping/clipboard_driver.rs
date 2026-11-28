@@ -221,13 +221,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
             // Reader thread owns stdin only, never COM/image resources. Publication and
             // message servicing remain on the creating STA without timeout abandonment.
             let (tx, rx) = mpsc::sync_channel(1);
-            let reader = std::thread::spawn(move || {
-                let mut line = String::new();
-                let result = std::io::BufReader::new(std::io::stdin())
-                    .take(64)
-                    .read_line(&mut line);
-                let _ = tx.send(result.is_ok() && line == "release-after-observation\n");
-            });
+            // This file is also compiled into the standalone `snip-feasibility` bin, which has no `sync_ext`.
+            let reader = std::thread::Builder::new()
+                .name("jasonshell-snip-clipboard-reader".into())
+                .spawn(move || {
+                    let mut line = String::new();
+                    let result = std::io::BufReader::new(std::io::stdin())
+                        .take(64)
+                        .read_line(&mut line);
+                    let _ = tx.send(result.is_ok() && line == "release-after-observation\n");
+                })
+                .expect("the OS could not create a thread");
             let deadline = Instant::now() + Duration::from_secs(5);
             let released = loop {
                 clipboard::pump();

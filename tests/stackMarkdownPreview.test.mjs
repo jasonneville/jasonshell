@@ -75,7 +75,7 @@ test('dirty Markdown Preview -> Edit -> Escape uses component dirty state, not r
   const dirtyHelper = readFileSync(new URL('../src/features/stack-browser/basicTextEditorDirtyState.ts', import.meta.url), 'utf8');
   assert.match(
     editor,
-    /async function mountDraftEditor\(filePath: string\)[\s\S]*content: draft,[\s\S]*onChange: \(currentDraft\) => \{ draft = currentDraft; \},[\s\S]*onDismiss: \(\) => onDismiss\(dirty\)/
+    /async function mountDraftEditor\(filePath: string\)[\s\S]*content: draft,[\s\S]*onChange: handleEditorChange,[\s\S]*onDismiss: \(\) => onDismiss\(dirty\)/
   );
   assert.doesNotMatch(editor, /onDismiss: \(currentDirty\) => onDismiss\(currentDirty\)/);
   assert.match(dirtyHelper, /return draft !== persistedContent;/);

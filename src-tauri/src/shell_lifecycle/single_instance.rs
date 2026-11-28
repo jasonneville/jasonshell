@@ -17,6 +17,7 @@
 //! reported by the running instance, 4 mutex held but the pipe is unreachable.
 
 use super::win::{self, pcwstr, wide, OwnedHandle};
+use crate::sync_ext::LockExt;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -854,9 +855,8 @@ fn become_primary(handle: OwnedHandle, names: &InstanceNames, sid: &str) -> Entr
     // starts once the app handle exists.
     match create_pipe_instance(&names.pipe, sid) {
         Ok(pipe) => {
-            if let Ok(mut pending) = PENDING_PIPE.lock() {
-                *pending = Some((pipe, names.pipe.clone()));
-            }
+            let mut pending = PENDING_PIPE.lock_or_recover();
+            *pending = Some((pipe, names.pipe.clone()));
         }
         Err(error) => eprintln!("warning: argv forwarding pipe unavailable: {error}"),
     }
@@ -970,19 +970,14 @@ pub fn forward_or_take_over_core(
 
 /// Starts the forwarding server once the app handle exists.
 pub fn start_server(handler: Arc<ClientHandler>) {
-    let Some((pipe, _name)) = PENDING_PIPE
-        .lock()
-        .ok()
-        .and_then(|mut pending| pending.take())
-    else {
+    let Some((pipe, _name)) = PENDING_PIPE.lock_or_recover().take() else {
         return;
     };
     match PipeServer::start_with_client_info(pipe, handler, ServerConfig::default()) {
         Ok(server) => {
-            if let Ok(mut slot) = SERVER.lock() {
-                *slot = Some(server);
-                FORWARDING_LIVE.store(1, Ordering::Release);
-            }
+            let mut slot = SERVER.lock_or_recover();
+            *slot = Some(server);
+            FORWARDING_LIVE.store(1, Ordering::Release);
         }
         Err(error) => eprintln!("warning: could not start the forwarding server: {error}"),
     }

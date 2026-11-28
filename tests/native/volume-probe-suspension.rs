@@ -13,6 +13,14 @@ impl ProcessWatch {
 impl Drop for ProcessWatch { fn drop(&mut self) { unsafe { let _ = CloseHandle(self.0); } } }
 fn now() -> u64 { 100 }
 fn roots() -> Vec<String> { vec!["C:\\".into()] }
+/* ACTUAL_PROBE_DEADLINE */
+// RS-18 ports: `roots()` is a test port whose C:\ must exercise the killable helper path (the actual
+// executor under test), so the in-process fixed-drive route is forced off here. That route is covered
+// by process_manager::speed_tests in the real crate.
+fn probes_in_process(_: &str) -> bool { false }
+enum InProcessOutcome { Published(StorageRoot), Discarded, TimedOut, Failed }
+fn run_bounded_in_process(_: &Arc<Mutex<RuntimeInner>>, _: WorkToken, _: ProbeToken, _: Duration, _: impl FnOnce() -> StorageRoot + Send + 'static) -> InProcessOutcome { unreachable!("in-process route is disabled in this fixture") }
+fn probe_root(_: &str) -> StorageRoot { unreachable!("in-process route is disabled in this fixture") }
 /* ACTUAL_UNAVAILABLE */
 /* ACTUAL_COLLECT */
 

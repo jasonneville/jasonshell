@@ -879,6 +879,11 @@ export function stackGitStashApply(folderPath: string, stashRef: string): Promis
 export function stackGitStashPop(folderPath: string, stashRef: string): Promise<StackGitOperationResult> { return invoke(IPC_COMMANDS.stackGitStashPop, { request: { folderPath, stashRef } }); }
 export function stackGitStashDrop(folderPath: string, stashRef: string): Promise<StackGitOperationResult> { return invoke(IPC_COMMANDS.stackGitStashDrop, { request: { folderPath, stashRef } }); }
 
+/** SEC-03: records the in-memory trust decision using the single-use token from a `repositoryTrustRequired` denial. */
+export function trustStackGitRepository(path: string, trustToken: string): Promise<void> {
+  return invoke<void>(IPC_COMMANDS.trustStackGitRepository, { path, trustToken });
+}
+
 export function emitStackFolderListingDiagnostics(diagnostics: StackFolderListingDiagnostics) {
   if (typeof console?.debug !== 'function') {
     return;

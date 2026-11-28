@@ -198,7 +198,7 @@ impl BookmarkCache {
         let landing = Landing(Arc::clone(self));
         let root = local_app_data.to_path_buf();
         std::thread::Builder::new()
-            .name("search-bookmarks-refresh".into())
+            .name("jasonshell-search-bookmarks-refresh".into())
             .spawn(move || {
                 landing.0.refresh(&root, Instant::now());
             })

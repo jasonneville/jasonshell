@@ -459,7 +459,7 @@ fn wait_for(log: &Log, name: &'static str) -> Option<Duration> {
 }
 
 #[test]
-fn the_final_lane_runs_once_after_restore_and_never_before_the_deadline() {
+fn the_final_lane_runs_once_right_after_restore_and_cleanup_finish() {
     let coordinator = ExitCoordinator::default();
     let log: Log = Default::default();
     let started = Instant::now();
@@ -497,8 +497,8 @@ fn the_final_lane_runs_once_after_restore_and_never_before_the_deadline() {
         "restore {restore_at:?} before the final lane {final_at:?}"
     );
     assert!(
-        final_at >= DEADLINE - Duration::from_millis(100),
-        "the final lane waits for the whole cleanup budget, ran at {final_at:?}"
+        final_at < DEADLINE - Duration::from_millis(500),
+        "restore and cleanup finished at once, so the final lane must not wait out the budget, ran at {final_at:?}"
     );
     thread::sleep(Duration::from_millis(200));
     let names: Vec<_> = log.lock().unwrap().iter().map(|(name, _)| *name).collect();
@@ -510,6 +510,29 @@ fn the_final_lane_runs_once_after_restore_and_never_before_the_deadline() {
     assert!(
         !names.iter().any(|name| name.ends_with("duplicate")),
         "{names:?}"
+    );
+}
+
+#[test]
+fn a_stalled_lane_still_gets_the_whole_budget_before_the_final_lane() {
+    let coordinator = ExitCoordinator::default();
+    let log: Log = Default::default();
+    let started = Instant::now();
+    let outcome = coordinator.request_outcome(
+        || Ok(()),
+        lane(&log, "restore", started),
+        |_| thread::sleep(Duration::from_secs(30)),
+        lane(&log, "final", started),
+    );
+    assert_eq!(outcome, Ok(ExitRequest::Accepted));
+    let final_at = wait_for(&log, "final").expect("the final lane ran at the deadline");
+    assert!(
+        final_at >= DEADLINE - Duration::from_millis(100),
+        "a stalled cleanup lane holds the final lane until the deadline, ran at {final_at:?}"
+    );
+    assert!(
+        final_at < DEADLINE + Duration::from_millis(1500),
+        "the deadline stays the upper bound, ran at {final_at:?}"
     );
 }
 

@@ -80,11 +80,11 @@ test('active drag suppresses popup hiding and focus loss; RAII cleanup clears fl
   assert.match(command, /guard\.native_drag_active = true/);
   assert.match(command, /let hold = popup_window::NativeDragHold::new/);
   assert.match(command, /drop\(hold\)/);
-  assert.match(command, /if dispatch\.is_err\(\) \{[\s\S]*?guard\.native_drag_active = false/);
+  assert.match(command, /if dispatch\.is_err\(\) \{[\s\S]*?\.lock_or_recover\(\)\.native_drag_active = false/);
   assert.match(popup, /if guard\.native_drag_active \{\s*return Ok\(\(\)\)/);
   assert.match(popup, /if guard\.native_drag_active \{\s*return true/);
   const cleanup = popup.slice(popup.indexOf('impl Drop for NativeDragHold'), popup.indexOf('fn current_time_millis()', popup.indexOf('impl Drop for NativeDragHold')));
-  assert.match(cleanup, /guard\.native_drag_active = false/);
+  assert.match(cleanup, /\.lock_or_recover\(\)\.native_drag_active = false/);
   assert.match(cleanup, /suppress_next_stack_popup_focus_loss_for_runtime_state/);
   assert.doesNotMatch(cleanup, /\.set_focus\(|\.show\(/);
 });

@@ -49,10 +49,11 @@ test('taskbar snapshot worker keeps watchdog cadence and prioritizes native refr
   assert.doesNotMatch(normalizeRust(windowsSource), /refresh_taskbar_snapshot_now\(Some\(&app\)\);\s*loop \{/);
   assert.match(normalizeRust(windowsSource), /SNAPSHOT_WORKERS\.get_or_init\(Default::default\)\.spawn\(move \|\| \{/);
   assert.match(normalizeRust(windowsSource), /fn ensure_taskbar_snapshot_worker_started\([\s\S]*?if SNAPSHOTS_STOPPED\.load\(Ordering::Acquire\) \{ return; \}/);
-  assert.match(normalizeRust(windowsSource), /fn stop_and_drain_snapshots\(\)[^{]*\{\s*SNAPSHOTS_STOPPED\.store\(true, Ordering::Release\);\s*SNAPSHOT_WORKERS\.get_or_init\(Default::default\)\.drain\(\)/);
+  assert.match(normalizeRust(windowsSource), /fn stop_and_drain_snapshots\(\)[^{]*\{\s*SNAPSHOTS_STOPPED\.store\(true, Ordering::Release\);\s*(?:\/\/[^\n]*\s*)?request_taskbar_snapshot_refresh\(\);\s*SNAPSHOT_WORKERS\.get_or_init\(Default::default\)\.drain\(\)/);
   assert.match(normalizeRust(windowsSource), /mpsc::sync_channel::<TaskbarRefreshRequest>\(8\)/);
   assert.match(normalizeRust(windowsSource), /let mut last_refresh_at = Instant::now\(\);/);
-  assert.match(normalizeRust(windowsSource), /let next_refresh_at = last_refresh_at \+ TASKBAR_SNAPSHOT_REFRESH_CADENCE;/);
+  // RS-06: 1 s watchdog only while the TaskbarWindows feed has subscribers (15 s idle wait otherwise).
+  assert.match(normalizeRust(windowsSource), /let subscribed = crate::state_feed::has_subscribers\(&app, crate::state_feed::StateTopic::TaskbarWindows\);\s*let next_refresh_at = last_refresh_at \+ taskbar_watchdog_cadence\(subscribed\);/);
   assert.match(normalizeRust(windowsSource), /rx\.recv_timeout\(next_refresh_at\.saturating_duration_since\(Instant::now\(\)\)\)/);
   assert.match(normalizeRust(windowsSource), /let mut due = request_due_at\(request\);/);
   assert.match(normalizeRust(windowsSource), /request = coalesce_request\(request, next\);/);

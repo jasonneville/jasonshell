@@ -480,7 +480,7 @@ impl ProcessOwner {
         let mut stdin = self.stdin.take().ok_or("clipboard-helper-closed")?;
         self.writer = Some(
             std::thread::Builder::new()
-                .name("snip-clipboard-pipe-write".into())
+                .name("jasonshell-snip-clipboard-pipe-write".into())
                 .spawn(move || {
                     stdin.write_all(&header).map_err(|_| ())?;
                     if let Some(image) = image {
@@ -676,7 +676,7 @@ pub fn helper_main() -> Result<(), &'static str> {
     // Single bounded queue; receiving another image requires explicit parent command.
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::Builder::new()
-        .name("snip-clipboard-pipe-read".into())
+        .name("jasonshell-snip-clipboard-pipe-read".into())
         .spawn(move || {
             let mut stdin = std::io::stdin().lock();
             while let Ok(request) = read_request(&mut stdin) {

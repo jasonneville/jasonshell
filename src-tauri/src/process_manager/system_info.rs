@@ -156,6 +156,18 @@ impl Coordinator {
         self.outstanding[index] = Some(token);
         Some(token)
     }
+    /// Milliseconds until the soonest idle lane is due, or `None` when the
+    /// scheduler has nothing to time: the manager is hidden, another tab is
+    /// active, or every lane is in flight (its completion wakes the scheduler).
+    pub fn next_due_in(&self, now_ms: u64) -> Option<u64> {
+        if !self.context.visible || self.context.active_tab != ProcessManagerTab::SystemInfo {
+            return None;
+        }
+        (0..3)
+            .filter(|index| self.outstanding[*index].is_none())
+            .map(|index| self.due[index].saturating_sub(now_ms))
+            .min()
+    }
     /// Context equality alone cannot authorize work retired by a focus suspension.
     pub fn owns_work(&self, token: WorkToken) -> bool {
         self.outstanding[token.lane.index()] == Some(token)

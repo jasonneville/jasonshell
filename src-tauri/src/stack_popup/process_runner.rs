@@ -77,6 +77,8 @@ pub fn run_process(spec: ProcessRunSpec) -> Result<ProcessRunOutput, ProcessRunE
         command.stdin(Stdio::piped());
     }
     hide_console_window(&mut command);
+    // A tree-killed run starts suspended so it joins its job before it can spawn anything.
+    suspend_for_job(&mut command, spec.kill_tree);
     if let Some(cwd) = &spec.cwd {
         command.current_dir(cwd);
     }
@@ -94,6 +96,16 @@ pub fn run_process(spec: ProcessRunSpec) -> Result<ProcessRunOutput, ProcessRunE
     let mut child = command
         .spawn()
         .map_err(|err| ProcessRunError::Spawn(err.to_string()))?;
+    // Held until this function returns: closing the job ends any descendant the
+    // run left behind (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).
+    let tree = match start_in_tree(&child, spec.kill_tree) {
+        Ok(tree) => tree,
+        Err(reason) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ProcessRunError::Spawn(reason));
+        }
+    };
     if let Some(stdin) = spec.stdin {
         if let Err(reason) = write_child_stdin(&mut child, stdin) {
             return Err(cleanup_after_stdin_write_failure(child, reason));
@@ -106,14 +118,22 @@ pub fn run_process(spec: ProcessRunSpec) -> Result<ProcessRunOutput, ProcessRunE
     let (stderr_rx, stderr_handle) = spawn_drain(stderr, spec.stderr_cap);
     let deadline = Instant::now() + spec.timeout;
     match wait_with_deadline(&mut child, deadline, spec.poll_interval) {
-        Ok(status) => finish_success(
-            child,
-            stdout_rx,
-            stderr_rx,
-            stdout_handle,
-            stderr_handle,
-            status,
-        ),
+        Ok(status) => {
+            // The run ended on its own: descendants it detached on purpose (for
+            // example `git gc --auto`) keep running. Only the timeout and error
+            // paths below end the whole tree.
+            if let Some(tree) = tree.as_ref() {
+                tree.release_on_close();
+            }
+            finish_success(
+                child,
+                stdout_rx,
+                stderr_rx,
+                stdout_handle,
+                stderr_handle,
+                status,
+            )
+        }
         Err(wait_error) => cleanup_after_wait(
             child,
             stdout_rx,
@@ -121,7 +141,7 @@ pub fn run_process(spec: ProcessRunSpec) -> Result<ProcessRunOutput, ProcessRunE
             stdout_handle,
             stderr_handle,
             wait_error,
-            spec.kill_tree,
+            tree.as_ref(),
         ),
     }
 }
@@ -133,7 +153,7 @@ fn cleanup_after_wait(
     stdout_handle: Option<thread::JoinHandle<()>>,
     stderr_handle: Option<thread::JoinHandle<()>>,
     wait_error: ProcessWaitError,
-    kill_tree: bool,
+    tree: Option<&ProcessTree>,
 ) -> Result<ProcessRunOutput, ProcessRunError> {
     handle_timeout(
         child,
@@ -142,7 +162,7 @@ fn cleanup_after_wait(
         stdout_handle,
         stderr_handle,
         wait_error,
-        kill_tree,
+        tree,
     )
 }
 
@@ -195,7 +215,7 @@ fn cleanup_after_stdin_write_failure_with(
         None
     };
     if fallback_error.is_some() {
-        thread::spawn(move || {
+        crate::sync_ext::spawn_named("jasonshell-child-reaper", move || {
             let _ = child.wait();
         });
         completed(StdinCleanupCompletion::ReaperOwnsChild);
@@ -229,7 +249,7 @@ fn cleanup_after_stdin_write_failure_with(
             }
         }
         Err(error) => {
-            thread::spawn(move || {
+            crate::sync_ext::spawn_named("jasonshell-child-reaper", move || {
                 let _ = child.wait();
             });
             completed(StdinCleanupCompletion::ReaperOwnsChild);
@@ -283,7 +303,7 @@ fn handle_timeout(
     stdout_handle: Option<thread::JoinHandle<()>>,
     stderr_handle: Option<thread::JoinHandle<()>>,
     wait_error: ProcessWaitError,
-    kill_tree: bool,
+    tree: Option<&ProcessTree>,
 ) -> Result<ProcessRunOutput, ProcessRunError> {
     handle_timeout_with_cleanup(
         child,
@@ -292,7 +312,7 @@ fn handle_timeout(
         stdout_handle,
         stderr_handle,
         wait_error,
-        kill_tree,
+        tree,
         wait_for_cleanup,
     )
 }
@@ -304,7 +324,7 @@ fn handle_timeout_with_cleanup(
     stdout_handle: Option<thread::JoinHandle<()>>,
     stderr_handle: Option<thread::JoinHandle<()>>,
     wait_error: ProcessWaitError,
-    kill_tree: bool,
+    tree: Option<&ProcessTree>,
     cleanup: impl FnOnce(
         &mut Child,
         mpsc::Receiver<StreamDone>,
@@ -316,11 +336,8 @@ fn handle_timeout_with_cleanup(
         CleanupIncompleteError,
     >,
 ) -> Result<ProcessRunOutput, ProcessRunError> {
-    let tree_err = if kill_tree {
-        kill_child_tree(&child).err()
-    } else {
-        None
-    };
+    // TerminateJobObject ends the child and every descendant in one call.
+    let tree_err = tree.and_then(|tree| tree.terminate().err());
     let direct_kill_err = child.kill().err().map(|e| e.to_string());
     let cleanup_result = cleanup(
         &mut child,
@@ -334,7 +351,7 @@ fn handle_timeout_with_cleanup(
     if direct_kill_err.is_none() {
         let _ = child.wait();
     } else {
-        thread::spawn(move || {
+        crate::sync_ext::spawn_named("jasonshell-child-reaper", move || {
             let _ = child.wait();
         });
     }
@@ -372,7 +389,7 @@ fn cleanup_reason(
         parts.push(format!("child.kill: {err}"));
     }
     if let Some(err) = tree_err {
-        parts.push(format!("taskkill: {err}"));
+        parts.push(format!("job terminate: {err}"));
     }
     parts.join("; ")
 }
@@ -402,14 +419,22 @@ fn wait_with_deadline(
     deadline: Instant,
     poll_interval: Duration,
 ) -> Result<ExitStatus, ProcessWaitError> {
-    wait_with_deadline_with(child, deadline, poll_interval, |child| child.try_wait())
+    wait_with_deadline_with(
+        child,
+        deadline,
+        |child| child.try_wait(),
+        |child, remaining| park_until_exit_or(child, remaining, poll_interval),
+    )
 }
 
+/// Status is always read through `try_wait`; `park` only blocks (at most
+/// `remaining`) until the child may have exited, so completion is observed
+/// immediately instead of after a fixed poll sleep.
 fn wait_with_deadline_with(
     child: &mut Child,
     deadline: Instant,
-    poll_interval: Duration,
     mut try_wait: impl FnMut(&mut Child) -> std::io::Result<Option<ExitStatus>>,
+    mut park: impl FnMut(&mut Child, Duration),
 ) -> Result<ExitStatus, ProcessWaitError> {
     loop {
         match try_wait(child) {
@@ -417,11 +442,35 @@ fn wait_with_deadline_with(
             Err(err) => return Err(ProcessWaitError::StatusQuery(err.to_string())),
             Ok(None) => {}
         }
-        if Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return Err(ProcessWaitError::Timeout);
         }
-        thread::sleep(poll_interval);
+        park(child, remaining);
     }
+}
+
+#[cfg(windows)]
+fn park_until_exit_or(child: &mut Child, remaining: Duration, poll_interval: Duration) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{HANDLE, WAIT_FAILED};
+    use windows::Win32::System::Threading::WaitForSingleObject;
+    // Round up so a sub-millisecond remainder cannot spin; INFINITE is u32::MAX.
+    let millis = remaining
+        .as_millis()
+        .saturating_add(1)
+        .min(u128::from(u32::MAX - 1)) as u32;
+    // The handle stays valid: `child` is borrowed and owns it for the whole wait.
+    let result = unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle()), millis) };
+    if result == WAIT_FAILED {
+        // Never busy-loop on a persistent wait failure; try_wait reports real errors.
+        thread::sleep(poll_interval.min(remaining));
+    }
+}
+
+#[cfg(not(windows))]
+fn park_until_exit_or(_child: &mut Child, remaining: Duration, poll_interval: Duration) {
+    thread::sleep(poll_interval.min(remaining));
 }
 
 struct StreamDone {
@@ -438,7 +487,7 @@ fn spawn_drain<T: Read + Send + 'static>(
     let tx_for_none = tx.clone();
     let handle = stream.map(|stream| {
         let tx = tx.clone();
-        thread::spawn(move || {
+        crate::sync_ext::spawn_named("jasonshell-child-output-drain", move || {
             let mut reader = BufReader::new(stream);
             let mut buf = [0u8; 4096];
             let mut total = 0u64;
@@ -595,54 +644,186 @@ fn hide_console_window(command: &mut Command) {
 #[cfg(not(windows))]
 fn hide_console_window(_command: &mut Command) {}
 
+/// Job object that owns a run's whole process tree. Dropping it closes the
+/// handle, and `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` then ends anything the run
+/// left behind, so no descendant outlives the call.
 #[cfg(windows)]
-fn kill_child_tree(child: &Child) -> Result<(), String> {
-    let pid = child.id();
-    let mut taskkill = Command::new(trusted_taskkill_path()?);
-    taskkill.args(["/PID", &pid.to_string(), "/T", "/F"]);
-    hide_console_window(&mut taskkill);
-    let status = taskkill.status().map_err(|err| err.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("taskkill exited with {status}"))
+pub(crate) struct ProcessTree(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl ProcessTree {
+    fn create() -> Result<Self, String> {
+        use windows::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        // SAFETY: an unnamed job with no security attributes.
+        let job = Self(
+            unsafe { CreateJobObjectW(None, None) }
+                .map_err(|error| format!("CreateJobObjectW failed: {error}"))?,
+        );
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `info` is a live, correctly sized structure for this info class.
+        unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        }
+        .map_err(|error| format!("SetInformationJobObject failed: {error}"))?;
+        Ok(job)
     }
-}
 
-#[cfg(not(windows))]
-fn kill_child_tree(_child: &Child) -> Result<(), String> {
-    Ok(())
-}
+    fn assign(&self, child: &Child) -> Result<(), String> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+        // SAFETY: the child handle is owned by `child` and valid for this borrow.
+        unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle())) }
+            .map_err(|error| format!("AssignProcessToJobObject failed: {error}"))
+    }
 
-#[cfg(windows)]
-pub(crate) fn trusted_taskkill_path() -> Result<PathBuf, String> {
-    let mut buf = vec![0u16; 32768];
-    unsafe {
-        let len =
-            windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buf)) as usize;
-        if len > 0 && len < buf.len() {
-            let mut path = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
-            path.push("taskkill.exe");
-            return Ok(path);
+    /// Clears the kill-on-close limit so closing the handle no longer ends the
+    /// tree (the success path: deliberately detached descendants survive).
+    fn release_on_close(&self) {
+        use windows::Win32::System::JobObjects::{
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT,
+        };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT(0);
+        // SAFETY: `info` is a live, correctly sized structure for this info class.
+        let result = unsafe {
+            SetInformationJobObject(
+                self.0,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if let Err(error) = result {
+            tracing::warn!("could not release process tree job: {error}");
         }
     }
-    let root = std::env::var("SystemRoot").map_err(|_| "SystemRoot missing".to_string())?;
-    let root = PathBuf::from(root);
-    let mut path = root.clone();
-    path.push("System32");
-    path.push("taskkill.exe");
-    let canonical_root = root.canonicalize().map_err(|e| e.to_string())?;
-    let canonical_path = path.canonicalize().map_err(|e| e.to_string())?;
-    if canonical_path.starts_with(&canonical_root) {
-        Ok(path)
-    } else {
-        Err("untrusted taskkill path".to_string())
+
+    /// Ends the child and every descendant at once.
+    fn terminate(&self) -> Result<(), String> {
+        use windows::Win32::System::JobObjects::TerminateJobObject;
+        // SAFETY: the job handle is owned by `self`.
+        unsafe { TerminateJobObject(self.0, 1) }
+            .map_err(|error| format!("TerminateJobObject failed: {error}"))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        // SAFETY: closes the handle this value owns, exactly once.
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
     }
 }
 
 #[cfg(not(windows))]
-pub(crate) fn trusted_taskkill_path() -> Result<PathBuf, String> {
-    Err("taskkill unavailable on non-windows".to_string())
+pub(crate) struct ProcessTree;
+
+#[cfg(not(windows))]
+impl ProcessTree {
+    fn release_on_close(&self) {}
+
+    fn terminate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn suspend_for_job(command: &mut Command, kill_tree: bool) {
+    use crate::process_flags::CREATE_NO_WINDOW;
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_SUSPENDED;
+    if kill_tree {
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED.0);
+    }
+}
+
+#[cfg(not(windows))]
+fn suspend_for_job(_command: &mut Command, _kill_tree: bool) {}
+
+/// For a run started by [`suspend_for_job`]: joins the suspended child to a new
+/// job, then resumes it. A job that cannot be created or joined is not fatal
+/// (the run goes on without tree kill, as before); a child that cannot be
+/// resumed is, because it would never run.
+#[cfg(windows)]
+fn start_in_tree(child: &Child, kill_tree: bool) -> Result<Option<ProcessTree>, String> {
+    if !kill_tree {
+        return Ok(None);
+    }
+    let tree = match ProcessTree::create().and_then(|tree| tree.assign(child).map(|()| tree)) {
+        Ok(tree) => Some(tree),
+        Err(error) => {
+            tracing::warn!("process tree job unavailable: {error}");
+            None
+        }
+    };
+    resume_suspended_process(child.id())?;
+    Ok(tree)
+}
+
+#[cfg(not(windows))]
+fn start_in_tree(_child: &Child, _kill_tree: bool) -> Result<Option<ProcessTree>, String> {
+    Ok(None)
+}
+
+/// Resumes the initial thread of a process created `CREATE_SUSPENDED`.
+#[cfg(windows)]
+fn resume_suspended_process(process_id: u32) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    struct Owned(HANDLE);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            // SAFETY: closes the handle this guard owns, exactly once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+    // SAFETY: a snapshot of thread ids; the handle is closed by the guard.
+    let snapshot = Owned(
+        unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }
+            .map_err(|error| format!("thread snapshot failed: {error}"))?,
+    );
+    let mut entry = THREADENTRY32 {
+        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    let mut resumed = false;
+    // SAFETY: `entry` is a live THREADENTRY32 with `dwSize` set.
+    let mut found = unsafe { Thread32First(snapshot.0, &mut entry) }.is_ok();
+    while found {
+        if entry.th32OwnerProcessID == process_id {
+            // SAFETY: opens a thread of the suspended child for resume only.
+            let thread = Owned(
+                unsafe { OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID) }
+                    .map_err(|error| format!("OpenThread failed: {error}"))?,
+            );
+            // SAFETY: the handle was opened with suspend/resume access.
+            if unsafe { ResumeThread(thread.0) } == u32::MAX {
+                return Err("ResumeThread failed".to_string());
+            }
+            resumed = true;
+        }
+        // SAFETY: as above.
+        found = unsafe { Thread32Next(snapshot.0, &mut entry) }.is_ok();
+    }
+    if resumed {
+        Ok(())
+    } else {
+        Err("suspended child thread not found".to_string())
+    }
 }
 
 #[cfg(test)]
@@ -792,11 +973,11 @@ mod tests {
         let result = wait_with_deadline_with(
             owned.child(),
             now + Duration::from_secs(5),
-            Duration::from_secs(1),
             |_| {
                 calls += 1;
                 Err(std::io::Error::other("injected status query failure"))
             },
+            |_, _| {},
         );
         assert_eq!(calls, 1);
         assert!(now.elapsed() < Duration::from_secs(2));
@@ -831,7 +1012,7 @@ mod tests {
             None,
             None,
             ProcessWaitError::StatusQuery("injected status query failure".into()),
-            false,
+            None,
         );
         assert!(matches!(
             result,
@@ -900,7 +1081,7 @@ mod tests {
             None,
             None,
             ProcessWaitError::StatusQuery("injected status query failure".into()),
-            false,
+            None,
             |child, stdout_rx, stderr_rx, _, _| {
                 // Final cleanup is called only after direct termination. Its error must
                 // not lose either stream count or the original status-query cause.
@@ -1029,6 +1210,41 @@ mod tests {
     }
 
     #[test]
+    fn fast_child_completion_is_observed_without_waiting_a_poll_interval() {
+        let spec = ProcessRunSpec {
+            program: "cmd.exe".into(),
+            args: vec!["/C".into(), "echo ok".into()],
+            poll_interval: Duration::from_secs(30),
+            ..powershell_command("")
+        };
+        let start = Instant::now();
+        let out = run_process(spec).unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "completion must be observed by handle wait, not poll sleep: {:?}",
+            start.elapsed()
+        );
+        assert!(String::from_utf8_lossy(&out.stdout).contains("ok"));
+    }
+
+    #[test]
+    fn timeout_still_kills_promptly_regardless_of_poll_interval() {
+        let spec = ProcessRunSpec {
+            timeout: Duration::from_millis(400),
+            poll_interval: Duration::from_secs(30),
+            ..powershell_command("Start-Sleep -Seconds 30")
+        };
+        let start = Instant::now();
+        let err = run_process(spec).unwrap_err();
+        assert!(matches!(err, ProcessRunError::Timeout { .. }));
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "timeout must fire at the deadline: {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
     fn nonzero_exit_returns_metadata() {
         let spec = powershell_command("Write-Output fail; exit 7");
         let err = run_process(spec).unwrap_err();
@@ -1061,19 +1277,141 @@ mod tests {
         assert!(spec.kill_tree);
     }
 
-    #[test]
-    fn trusted_taskkill_lookup_is_not_path_based() {
-        let path = trusted_taskkill_path();
-        if let Ok(path) = path {
-            assert!(path
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .ends_with("\\system32\\taskkill.exe"));
+    /// Reads the grandchild pid a script wrote, waiting briefly for the file.
+    fn read_pid(marker: &std::path::Path) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(marker) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "grandchild pid marker never appeared"
+            );
+            thread::sleep(Duration::from_millis(50));
         }
     }
 
+    /// True once the process no longer runs (waits briefly for the kill to land).
+    #[cfg(windows)]
+    fn ends_within(pid: u32, wait: Duration) -> bool {
+        use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        };
+        // SAFETY: opens a synchronize-only handle and closes it.
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+            return true; // already gone
+        };
+        let result = unsafe { WaitForSingleObject(handle, wait.as_millis() as u32) };
+        let _ = unsafe { CloseHandle(handle) };
+        result == WAIT_OBJECT_0
+    }
+
+    fn marker_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "jasonshell-runner-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
     #[test]
-    fn timeout_kill_tree_runs_before_direct_child_kill() {
+    fn timeout_kills_the_whole_tree_through_the_job_object() {
+        let marker = marker_dir().join("timeout-grandchild.pid");
+        let _ = std::fs::remove_file(&marker);
+        let script = format!(
+            "$p = Start-Process -PassThru -WindowStyle Hidden ping.exe -ArgumentList '-n','120','127.0.0.1'; \
+             Set-Content -LiteralPath '{}' -Value $p.Id; Start-Sleep -Seconds 120",
+            marker.display()
+        );
+        let spec = ProcessRunSpec {
+            timeout: Duration::from_secs(6),
+            ..powershell_command(&script)
+        };
+        let err = run_process(spec).unwrap_err();
+        assert!(matches!(err, ProcessRunError::Timeout { .. }), "{err:?}");
+        let grandchild = read_pid(&marker);
+        assert!(
+            ends_within(grandchild, Duration::from_secs(5)),
+            "the grandchild must die with the job, not survive the timeout"
+        );
+    }
+
+    #[test]
+    fn a_finished_run_leaves_deliberately_detached_descendants_running() {
+        let marker = marker_dir().join("success-grandchild.pid");
+        let _ = std::fs::remove_file(&marker);
+        let script = format!(
+            "$p = Start-Process -PassThru -WindowStyle Hidden ping.exe -ArgumentList '-n','120','127.0.0.1'; \
+             Set-Content -LiteralPath '{}' -Value $p.Id; Write-Output done",
+            marker.display()
+        );
+        let out = run_process(powershell_command(&script)).unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("done"));
+        let grandchild = read_pid(&marker);
+        // Give a (wrongly) kill-on-close job time to end it, then expect it alive.
+        let survived = !ends_within(grandchild, Duration::from_millis(1500));
+        // Clean up the test's own descendant either way.
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::CloseHandle;
+            use windows::Win32::System::Threading::{
+                OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+            };
+            if let Ok(handle) = unsafe { OpenProcess(PROCESS_TERMINATE, false, grandchild) } {
+                let _ = unsafe { TerminateProcess(handle, 1) };
+                let _ = unsafe { CloseHandle(handle) };
+            }
+        }
+        assert!(
+            survived,
+            "success path must clear kill-on-close so detached descendants survive"
+        );
+    }
+
+    #[test]
+    fn run_without_kill_tree_gets_no_job_and_is_not_suspended() {
+        let spec = ProcessRunSpec {
+            kill_tree: false,
+            ..powershell_command("Write-Output plain")
+        };
+        let out = run_process(spec).unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("plain"));
+    }
+
+    #[test]
+    fn tree_kill_uses_a_suspended_job_object_and_never_taskkill() {
+        let source = include_str!("process_runner.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert!(production.len() < source.len(), "test marker found");
+        assert!(!production.to_ascii_lowercase().contains("taskkill.exe"));
+        assert!(!production.contains("kill_child_tree"));
+        for needle in [
+            "CREATE_SUSPENDED",
+            "AssignProcessToJobObject",
+            "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
+            "TerminateJobObject",
+            "ResumeThread",
+            "release_on_close",
+        ] {
+            assert!(production.contains(needle), "missing {needle}");
+        }
+        // The child must join the job before it runs, and run before any stdin write.
+        let runner = production.split("pub fn run_process(").nth(1).unwrap();
+        let suspend = runner.find("suspend_for_job(").unwrap();
+        let spawn = runner.find(".spawn()").unwrap();
+        let start = runner.find("start_in_tree(").unwrap();
+        let stdin = runner.find("write_child_stdin(&mut child").unwrap();
+        assert!(suspend < spawn && spawn < start && start < stdin);
+    }
+
+    #[test]
+    fn timeout_tree_kill_runs_before_direct_child_kill() {
         let source = include_str!("process_runner.rs");
         let cleanup_body = source
             .split("fn handle_timeout_with_cleanup(")
@@ -1083,13 +1421,13 @@ mod tests {
             .next()
             .expect("cleanup function must end before reason formatter");
         let tree_kill = cleanup_body
-            .find("kill_child_tree(&child)")
+            .find("tree.terminate()")
             .expect("tree termination must remain in shared cleanup path");
         let direct_kill = cleanup_body
             .find("child.kill()")
             .expect("direct child termination must remain in shared cleanup path");
         assert!(
-            cleanup_body.contains("if kill_tree") && tree_kill < direct_kill,
+            cleanup_body.contains("tree.and_then") && tree_kill < direct_kill,
             "when requested, shared cleanup must attempt tree termination before direct child kill"
         );
     }

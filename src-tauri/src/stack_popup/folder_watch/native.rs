@@ -70,7 +70,7 @@ impl ProductionWatch {
         let paths = targets.iter().map(|target| target.path.clone()).collect();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
-            .name("stack-folder-watch".to_string())
+            .name("jasonshell-stack-folder-watch".to_string())
             .spawn(move || {
                 let reads = targets
                     .into_iter()

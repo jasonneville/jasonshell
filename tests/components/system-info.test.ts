@@ -2,7 +2,7 @@ import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { readFileSync } from 'node:fs';
 import { tick } from 'svelte';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ProcessManagerSurface from '../../src/components/ProcessManagerSurface.svelte';
 import SystemInfoView from '../../src/components/SystemInfoView.svelte';
 import type { SystemInfoSnapshot } from '../../src/lib/systemInfo';
@@ -12,7 +12,11 @@ import { context, deferred, processRow, snapshot, quotaLimitedSnapshot, metricSt
 type Context = ReturnType<typeof context>;
 type Handler = (event: { payload: unknown }) => void;
 const mounted: Array<RenderResult<any>> = [];
-afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
+// IPC-23: the surface samples document.hasFocus() on open and holds no poll timer while unfocused;
+// the headless DOM reports false, so model the real focused panel these polling tests describe.
+let hasFocus: ReturnType<typeof vi.spyOn>;
+beforeEach(() => { hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true); });
+afterEach(() => { hasFocus.mockRestore(); for (const view of mounted.splice(0)) view.unmount(); });
 function actualNativeClosePayload(retired: Context) {
   // Keep mocked lifecycle delivery faithful to the producer under test. A
   // versioned test-only close previously hid the native unit-payload defect.

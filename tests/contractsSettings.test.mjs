@@ -333,7 +333,9 @@ test('backend settings and diagnostics commands are registered with hardened app
     csp: tauriConfig.app.security.csp,
     devCsp: tauriConfig.app.security.devCsp
   })) {
-    assert.match(csp, /style-src[^;]*'self'[^;]*https:\/\/fonts\.googleapis\.com/, `${name} must allow Google Fonts CSS stylesheets`);
-    assert.match(csp, /font-src[^;]*'self'[^;]*https:\/\/fonts\.gstatic\.com/, `${name} must allow Google Fonts font files`);
+    // SEC-09: custom fonts are downloaded once and served from the local `font` scheme; no Google origin.
+    assert.match(csp, /style-src[^;]*'self'[^;]*font:[^;]*http:\/\/font\.localhost/, `${name} must allow local font stylesheets`);
+    assert.match(csp, /font-src[^;]*'self'[^;]*font:[^;]*http:\/\/font\.localhost/, `${name} must allow local font files`);
+    assert.doesNotMatch(csp, /fonts\.googleapis\.com|fonts\.gstatic\.com/, `${name} must not allow Google font origins`);
   }
 });

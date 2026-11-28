@@ -296,7 +296,7 @@ pub(crate) fn install_native_probe(app: &tauri::AppHandle) {
         return;
     };
     let probe_app = app.clone();
-    let spawned = std::thread::Builder::new().name("p02-native-caller-probe".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("jasonshell-p02-native-caller-probe".into()).spawn(move || {
         use std::{io::Write, os::windows::ffi::OsStringExt};
         use super::hash::Sha256;
         let root = match native_probe_root(Path::new(&requested_root)) { Ok(root) => root, Err(error) => { eprintln!("P02 native probe refused: {}",error.message); return; } };

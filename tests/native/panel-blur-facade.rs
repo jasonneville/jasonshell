@@ -2,6 +2,9 @@
 #![allow(dead_code, unused_imports)]
 use std::{sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration, future::Future, task::{Context, Poll, Wake, Waker}};
 use serde::Serialize;
+// Stand-in for `crate::sync_ext::LockExt`, which the extracted production blocks call (recovering lock policy).
+trait LockExt<T> { fn lock_or_recover(&self) -> std::sync::MutexGuard<'_, T>; }
+impl<T> LockExt<T> for Mutex<T> { fn lock_or_recover(&self) -> std::sync::MutexGuard<'_, T> { self.lock().unwrap_or_else(|poison| poison.into_inner()) } }
 /* ACTUAL_SYSTEM_INFO_MODULE */
 use system_info::{RuntimeInner, ProcessManagerContext, ProcessManagerTab, Lane};
 const PROCESS_MANAGER_LABEL: &str = "process-manager";
@@ -27,6 +30,8 @@ mod surface_hide {
 }
 enum WindowEvent { Focused(bool), Destroyed }
 struct SystemInfoRuntime { inner: Mutex<RuntimeInner> }
+// Production wakes the parked scheduler thread; the facade drives ticks by hand, so wake is a port no-op.
+impl SystemInfoRuntime { fn wake(&self) {} }
 type Callback = Box<dyn FnOnce() + Send>;
 #[derive(Clone)]
 struct Window { shared: Arc<Shared> }
@@ -86,7 +91,7 @@ fn now() -> u64 { 123 }
 fn scheduler_tick(window: &Window) -> Vec<system_info::WorkToken> {
     let inner = &window.shared.runtime.inner;
     let visible = window.is_visible().unwrap(); let focused = window.is_focused().unwrap();
-    let ticks = 100; let mut tokens = Vec::new();
+    let ticks = 100; let mut tokens = Vec::new(); let window_active = visible && focused; let mut next_due = None; let mut warm_failed = false;
     loop {
         /* ACTUAL_SCHEDULER_TICK */
         break;

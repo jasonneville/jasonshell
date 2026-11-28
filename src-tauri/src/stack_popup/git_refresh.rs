@@ -398,7 +398,7 @@ pub(super) struct DiscoveredConfig {
 
 /// The values git-lfs writes with `git lfs install`; a local driver named `lfs`
 /// that carries exactly these is trusted rather than neutralized.
-fn is_standard_lfs_value(variable: &str, value: &str) -> bool {
+pub(super) fn is_standard_lfs_value(variable: &str, value: &str) -> bool {
     matches!(
         (variable, value),
         ("clean", "git-lfs clean -- %f")

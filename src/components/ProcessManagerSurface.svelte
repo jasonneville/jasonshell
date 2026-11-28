@@ -177,8 +177,28 @@
     }
   }
 
+  // IPC-23: focus is sampled from document.hasFocus() on each open; blur/focus
+  // events then gate polling, so a hidden or blurred panel holds no timer.
+  let windowFocused = true;
+  const pollingAllowed = () => windowFocused && document.visibilityState !== 'hidden';
+
+  function onWindowBlur() {
+    windowFocused = false;
+    stopRefreshTimer();
+  }
+
+  function onWindowFocus() {
+    if (windowFocused) return;
+    windowFocused = true;
+    if (disposed || !isOpen) return;
+    startRefreshTimer();
+    if (activeTab === 'processes') void refreshProcesses({ announce: false });
+    else void refreshSystemInfo();
+  }
+
   function startRefreshTimer() {
     stopRefreshTimer();
+    if (!pollingAllowed()) return;
     refreshTimer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       if (activeTab === 'processes') void refreshProcesses({ announce: false });
@@ -213,6 +233,8 @@
       statusMessage = focusPid === null ? 'Loading processes…' : `Focused PID ${focusPid}`;
       processes = [];
     }
+    // Opened unfocused fires no blur, so resample real focus on every open.
+    if (opening) windowFocused = document.hasFocus();
     startRefreshTimer();
     if (activeTab === 'processes') void refreshProcesses({ preserveVolatileOrder: !opening, announce: !next.focusPid });
     else void refreshSystemInfo();
@@ -423,6 +445,8 @@
 
 <svelte:document onvisibilitychange={() => { if (document.visibilityState === 'hidden') closeSurface(); }} />
 <svelte:window
+  onblur={onWindowBlur}
+  onfocus={onWindowFocus}
   onkeydown={(event) => {
     if (event.key === 'Escape' && activeTab === 'processes' && armedKillPid !== null) {
       clearKillArm();

@@ -20,6 +20,7 @@ test('actual volume collector rejects suspended work and cancels retired running
   const modules = ['system_info', 'probe_executor'].map(name => `#[path = ${JSON.stringify(resolve(`src-tauri/src/process_manager/${name}.rs`))}] mod ${name};`).join('\n');
   const fixture = read('tests/native/volume-probe-suspension.rs')
     .replace('/* ACTUAL_MODULES */', modules)
+    .replace('/* ACTUAL_PROBE_DEADLINE */', source.match(/^const PROBE_DEADLINE: Duration = [^\r\n]+;$/m)?.[0] ?? assert.fail('Missing actual PROBE_DEADLINE'))
     .replace('/* ACTUAL_UNAVAILABLE */', block(source, 'fn unavailable('))
     .replace('/* ACTUAL_COLLECT */', block(source, 'pub fn collect('))
     .replace('/* HELPER_SOURCE */', JSON.stringify(resolve('src-tauri/tests/fixtures/system_info_probe_child.rs')));

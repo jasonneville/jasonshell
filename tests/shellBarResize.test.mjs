@@ -69,9 +69,9 @@ test('top and bottom bars gate visible resize handles behind unlocked settings',
 
 test('backend resize command re-reserves appbars and updates work area', () => {
   assert.match(mainSource, /appbar::resize_shell_bar/);
-  assert.match(appbarSource, /pub fn resize_shell_bar/);
-  assert.match(appbarSource, /reserve_appbar\(top_hwnd, AppBarEdge::Top/);
-  assert.match(appbarSource, /reserve_appbar\(bottom_hwnd, AppBarEdge::Bottom/);
+  assert.match(appbarSource, /pub async fn resize_shell_bar/); // lane scheduling / no lock across native calls: appbar_resize_tests.rs
+  assert.match(appbarSource, /reserve\(top_hwnd, AppBarEdge::Top/);
+  assert.match(appbarSource, /reserve\(bottom_hwnd, AppBarEdge::Bottom/);
   assert.match(appbarSource, /reserved shell work area after shell bar resize/);
 });
 

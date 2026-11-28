@@ -26,6 +26,17 @@ export type PendingGitConfirm = {
   worktreePath?: string;
 };
 
+/** A refused-for-trust Git action waiting on the user's decision (SEC-03). Never carries the raw error. */
+export type PendingGitTrust = {
+  folder: string;
+  token: string;
+  reasons: string[];
+  /** Operation label used if trusting fails (for example "Pushing"). */
+  label: string;
+  /** Re-runs the refused action once after trust is recorded. */
+  retry: () => Promise<void>;
+};
+
 /** What the surrounding Stack popup hands the panel. Getters, so every read sees the live prop value. */
 export type GitPanelHost = {
   folderPath(): string;

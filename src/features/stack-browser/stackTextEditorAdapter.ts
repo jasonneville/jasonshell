@@ -6,6 +6,7 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { tags } from '@lezer/highlight';
 import { installStackTextEditorLanguage, stackTextEditorExtension } from './stackTextEditorLanguages';
 import { createStackFoldMarker } from './stackFoldControl';
+import { createDraftTracker, type StackTextEditorChange } from './stackEditorDraftTracker';
 import {
   drawSelection,
   EditorView,
@@ -19,7 +20,9 @@ export interface StackTextEditorAdapterOptions {
   content: string;
   path: string;
   fontStack: string;
-  onChange: (draft: string) => void;
+  /** Persisted text the draft is compared against; read lazily so a post-save baseline is picked up. */
+  baseline: () => string;
+  onChange: (change: StackTextEditorChange) => void;
   onDismiss: () => void;
 }
 
@@ -101,10 +104,11 @@ export function createStackTextEditorAdapter({
   content,
   path,
   fontStack,
+  baseline,
   onChange,
   onDismiss
 }: StackTextEditorAdapterOptions): StackTextEditorAdapter {
-  let draft = content;
+  const tracker = createDraftTracker(baseline);
   let destroyed = false;
   let view: EditorView;
   const foldPosition = (control: HTMLButtonElement) => {
@@ -154,8 +158,7 @@ export function createStackTextEditorAdapter({
       EditorView.contentAttributes.of({ 'aria-label': 'File contents', spellcheck: 'false' }),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
-        draft = update.state.doc.toString();
-        onChange(draft);
+        onChange(tracker.describe(update.state.doc));
       }),
       EditorView.domEventHandlers({
         keydown(event) {

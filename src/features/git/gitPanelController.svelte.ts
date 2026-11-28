@@ -21,7 +21,7 @@ export class GitPanelController {
   readonly status: GitStatusController;
 
   constructor(host: GitPanelHost, initialStatus: StackGitStatus | null = null, api: GitApi = defaultGitApi) {
-    this.core = new GitPanelCore(host, initialStatus);
+    this.core = new GitPanelCore(host, initialStatus, api);
     this.diff = new GitDiffController(this.core, api);
     this.history = new GitHistoryController(this.core, api, this.diff);
     this.stashes = new GitStashController(this.core, api, this.diff);
@@ -103,6 +103,7 @@ export class GitPanelController {
     event.stopImmediatePropagation();
     const { core, status, branches, history, stashes, diff } = this;
     if (status.ignoreMenu || status.ignoreConfirmOpen) return status.closeIgnoreUi();
+    if (core.pendingTrust) return core.cancelTrust();
     if (core.pendingConfirm) {
       void this.closePending();
       return;
@@ -127,6 +128,10 @@ export class GitPanelController {
   /** Mouse back/forward. Resolves the rendered layers before outside-pointer handlers can dismiss them. */
   handleMouseNavigation(direction: -1 | 1): 'consumed' | 'unhandled' {
     const { core, status, branches, history, stashes, diff } = this;
+    if (core.pendingTrust) {
+      if (direction === -1) core.cancelTrust();
+      return 'consumed';
+    }
     if (core.pendingConfirm) {
       if (direction === -1 && !core.gitMutationBlocked) void this.closePending();
       return 'consumed';
@@ -175,7 +180,7 @@ export class GitPanelController {
   handlePointerdown(event: PointerEvent) {
     const { core, branches } = this;
     this.status.dismissIgnoreMenuFor(event.target);
-    if (!branches.dropdownOpen || core.pendingConfirm || branches.deleteInProgress) return;
+    if (!branches.dropdownOpen || core.pendingConfirm || core.pendingTrust || branches.deleteInProgress) return;
     const target = event.target as Node | null;
     if (target && branches.pickerElement?.contains(target)) return;
     branches.closeDropdown();
@@ -183,7 +188,7 @@ export class GitPanelController {
 
   handlePickerFocusout(event: FocusEvent) {
     const { core, branches } = this;
-    if (!branches.dropdownOpen || core.pendingConfirm || branches.deleteInProgress) return;
+    if (!branches.dropdownOpen || core.pendingConfirm || core.pendingTrust || branches.deleteInProgress) return;
     const next = event.relatedTarget as Node | null;
     if (next && branches.pickerElement?.contains(next)) return;
     branches.closeDropdown();

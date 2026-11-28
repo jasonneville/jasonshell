@@ -8,11 +8,11 @@ vi.mock('@tauri-apps/api/event', async () => import('../browser/stack-mouse/brid
 vi.mock('@tauri-apps/api/window', async () => import('../browser/stack-mouse/bridge'));
 // Keep the actual editor surface/dirty guard; substitute only CodeMirror's DOM adapter in jsdom.
 vi.mock('../../src/features/stack-browser/stackTextEditorAdapter', () => ({
-  createStackTextEditorAdapter: ({ parent, content, onChange }: { parent: HTMLElement; content: string; onChange: (draft: string) => void }) => {
+  createStackTextEditorAdapter: ({ parent, content, baseline, onChange }: { parent: HTMLElement; content: string; baseline: () => string; onChange: (change: { dirty: boolean; text: () => string }) => void }) => {
     const input = document.createElement('textarea');
     input.setAttribute('aria-label', 'Fixture draft');
     input.value = content;
-    input.oninput = () => onChange(input.value);
+    input.oninput = () => onChange({ dirty: input.value !== baseline(), text: () => input.value });
     parent.append(input);
     return { destroy: () => input.remove(), focusAtStart: () => input.focus(), setFont: () => {} };
   }

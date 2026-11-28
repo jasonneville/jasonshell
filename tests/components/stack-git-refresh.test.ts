@@ -6,9 +6,9 @@ vi.mock('@tauri-apps/api/core', async () => import('../browser/stack-git-refresh
 vi.mock('@tauri-apps/api/event', async () => import('../browser/stack-git-refresh/bridge'));
 vi.mock('@tauri-apps/api/window', async () => import('../browser/stack-git-refresh/bridge'));
 vi.mock('../../src/features/stack-browser/stackTextEditorAdapter', () => ({
-  createStackTextEditorAdapter: ({ parent, content, onChange }: {parent:HTMLElement;content:string;onChange:(draft:string)=>void}) => {
+  createStackTextEditorAdapter: ({ parent, content, baseline, onChange }: {parent:HTMLElement;content:string;baseline:()=>string;onChange:(change:{dirty:boolean;text:()=>string})=>void}) => {
     const input = document.createElement('textarea'); input.setAttribute('aria-label', 'Fixture draft'); input.value = content;
-    input.oninput = () => onChange(input.value); parent.append(input);
+    input.oninput = () => onChange({ dirty: input.value !== baseline(), text: () => input.value }); parent.append(input);
     return { destroy: () => input.remove(), focusAtStart: () => input.focus(), setFont: () => {} };
   }
 }));

@@ -1,5 +1,6 @@
 use crate::custom_hotkeys::CustomHotkey;
 use crate::ipc::IpcError;
+use crate::sync_ext::LockExt;
 use crate::workspaces::{normalize_workspace, WorkspaceProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -824,9 +825,7 @@ pub(crate) fn settings_file_stamp(app_handle: &AppHandle) -> Option<SettingsFile
 pub(crate) fn load_hotkey_startup_settings(
     app_handle: &AppHandle,
 ) -> Result<(ShellSettings, MissingHotkeys), String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    let _guard = SETTINGS_WRITE_LOCK.lock_or_recover();
     let path = settings_path(app_handle)?;
     let missing = missing_hotkeys_at(&path);
     let settings = load_settings_from_path(&path)?;
@@ -1073,9 +1072,7 @@ fn save_hotkey_settings_transaction<Snapshot>(
     persist: impl FnOnce(&Path, ShellSettings) -> Result<ShellSettings, String>,
     restore: impl FnOnce(Snapshot) -> Result<(), String>,
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned")?;
+    let _guard = SETTINGS_WRITE_LOCK.lock_or_recover();
     let hotkeys = validate_standard_hotkey_settings(hotkeys)?;
     let custom = crate::custom_hotkeys::validate_custom_hotkeys(custom, &hotkeys)
         .map_err(|error| error.to_string())?;
@@ -1168,9 +1165,7 @@ fn locked_write_at(
     body: impl FnOnce(&Path) -> Result<ShellSettings, String>,
     note: impl FnOnce(&Path, &ShellSettings),
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    let _guard = SETTINGS_WRITE_LOCK.lock_or_recover();
     let saved = body(path)?;
     note(path, &saved);
     Ok(saved)
@@ -1202,9 +1197,7 @@ fn save_unrelated_settings(
     settings: ShellSettings,
     panel: bool,
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    let _guard = SETTINGS_WRITE_LOCK.lock_or_recover();
     save_unrelated_settings_locked(path, settings, panel)
 }
 
@@ -1239,9 +1232,7 @@ fn save_settings_transaction(
     mut configure: impl FnMut(&StandardHotkeySettings) -> Result<(), String>,
     persist: impl FnOnce(&Path, ShellSettings) -> Result<ShellSettings, String>,
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    let _guard = SETTINGS_WRITE_LOCK.lock_or_recover();
     let previous = load_settings_from_path(path)?;
     let mut settings = merge(settings, &previous);
     settings.schema = SETTINGS_SCHEMA.to_string();
@@ -1345,9 +1336,7 @@ fn save_shell_bar_height_to_path(
     path: &Path,
     request: SaveShellBarHeightRequest,
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    let _guard = SETTINGS_WRITE_LOCK.lock_or_recover();
     save_shell_bar_height_locked(path, request)
 }
 
@@ -1356,9 +1345,7 @@ fn save_shell_bar_lock_to_path(
     path: &Path,
     request: SaveShellBarLockRequest,
 ) -> Result<ShellSettings, String> {
-    let _guard = SETTINGS_WRITE_LOCK
-        .lock()
-        .map_err(|_| "settings write lock is poisoned".to_string())?;
+    let _guard = SETTINGS_WRITE_LOCK.lock_or_recover();
     save_shell_bar_lock_locked(path, request)
 }
 

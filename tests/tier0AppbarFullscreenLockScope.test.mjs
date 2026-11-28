@@ -109,7 +109,7 @@ test('begin_cleanup_plan bounded-waits (<= 2 s) for an active fullscreen transit
   const ms = m[1] === 'secs' ? Number(m[2]) * 1000 : Number(m[2]);
   assert.ok(ms > 0 && ms <= 2000, `timeout ${ms}ms must be within (0, 2000]`);
   assert.ok(
-    body.indexOf('wait_for_fullscreen_transition_idle(') < body.indexOf('state.lock()'),
+    body.indexOf('wait_for_fullscreen_transition_idle(') < body.indexOf('state.lock_or_recover()'),
     'wait must happen before cleanup takes the runtime state',
   );
 });

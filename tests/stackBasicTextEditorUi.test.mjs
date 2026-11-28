@@ -43,7 +43,8 @@ async function importEditorAdapter() {
   // Data URLs have no relative base. Resolve the real helpers to compiled artifacts.
   for (const [specifier, compiledPath] of [
     ['./stackTextEditorLanguages', '../dist-tests/features/stack-browser/stackTextEditorLanguages.js'],
-    ['./stackFoldControl', '../dist-tests/features/stack-browser/stackFoldControl.js']
+    ['./stackFoldControl', '../dist-tests/features/stack-browser/stackFoldControl.js'],
+    ['./stackEditorDraftTracker', '../dist-tests/features/stack-browser/stackEditorDraftTracker.js']
   ]) {
     assert.ok(javascript.includes(`'${specifier}'`), `adapter must import real helper ${specifier}`);
     javascript = javascript.replace(`'${specifier}'`, JSON.stringify(new URL(compiledPath, import.meta.url).href));
@@ -178,14 +179,14 @@ test('editor replaces the file or Git content row and owns internal scrolling', 
 test('editor exposes loading, errors, file context, save controls, labelled CodeMirror host, and explicit close', () => {
   assert.match(editor, /readStackBasicTextFile\(filePath\)/);
   assert.match(editor, /saveStackBasicTextFile\(path, contentToSave, expectedContent, expectedIdentity\)/);
-  assert.match(editor, /const expectedContent = initialContent;[\s\S]*const expectedIdentity = fileIdentity;[\s\S]*const contentToSave = draft;/);
+  assert.match(editor, /const expectedContent = initialContent;[\s\S]*const expectedIdentity = fileIdentity;[\s\S]*const contentToSave = syncDraft\(\);/);
   assert.match(editor, /initialContent = result\.content;[\s\S]*fileIdentity = result\.identity;/);
   assert.match(editor, /<MeltActionButton[\s\S]*ariaLabel="Save file"[\s\S]*disabled=\{!dirty \|\| saving \|\| loading \|\| Boolean\(errorMessage\) \|\| saveConflict\}[\s\S]*<MaterialSymbolIcon name="save" \/>/);
   assert.match(editor, /event\.key\.toLowerCase\(\) !== 's'[\s\S]*event\.ctrlKey \|\| event\.metaKey[\s\S]*event\.preventDefault\(\)[\s\S]*void saveDraft\(\)/);
   assert.match(editor, /<div[\s\S]*bind:this=\{editorHost\}[\s\S]*class="stack-text-editor-host"[\s\S]*role="group"[\s\S]*aria-label="File contents"/);
   assert.match(editor, /\{#if loading\}[\s\S]*Loading file…/);
   assert.match(editor, /role="alert"/);
-  assert.match(editor, /isStackBasicTextEditorDirty\(draft, initialContent\)/);
+  assert.match(editor, /isStackBasicTextEditorDirty\(syncDraft\(\), initialContent\)/);
   assert.match(editor, /onDismiss/);
   assert.doesNotMatch(editor, />\s*Save\s*</);
 });
@@ -265,7 +266,7 @@ test('adapter explicitly composes CodeMirror draft features and routes Escape to
     assert.ok(adapter.includes(extension), `missing explicit ${extension}`);
   }
   assert.match(adapter, /keymap\.of\(\[[\s\S]*\.\.\.defaultKeymap[\s\S]*\.\.\.historyKeymap[\s\S]*\.\.\.searchKeymap/);
-  assert.match(adapter, /EditorView\.updateListener\.of\([\s\S]*update\.docChanged[\s\S]*onChange\(draft\)/);
+  assert.match(adapter, /EditorView\.updateListener\.of\([\s\S]*update\.docChanged[\s\S]*onChange\(tracker\.describe\(update\.state\.doc\)\)/);
   assert.match(adapter, /EditorView\.domEventHandlers\(\{[\s\S]*keydown\(event\)[\s\S]*event\.key !== 'Escape'[\s\S]*event\.preventDefault\(\)[\s\S]*event\.stopPropagation\(\)[\s\S]*onDismiss\(\)/);
   assert.doesNotMatch(adapter, /draft !== content|onDismiss\(dirty\)/);
   assert.match(adapter, /destroy\(\) \{[\s\S]*view\.destroy\(\)/);

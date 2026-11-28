@@ -36,7 +36,10 @@
   let reloadDialog = $state<StackConfirmDialog>();
   let initialContent = $state('');
   let fileIdentity = '';
+  // `draft` is a snapshot refreshed on demand (save, mode switch); the live editor reports only dirtiness per keystroke.
   let draft = $state('');
+  let dirty = $state(false);
+  let readEditorText: (() => string) | null = null;
   let saving = $state(false);
   let reloadPending = false;
 
@@ -52,7 +55,10 @@
   });
 
   const filename = $derived(path.split(/[\\/]/).filter(Boolean).at(-1) ?? path);
-  const dirty = $derived(isStackBasicTextEditorDirty(draft, initialContent));
+  function syncDraft() {
+    if (readEditorText) draft = readEditorText();
+    return draft;
+  }
 
   // Pre-effects keep the legacy timing: the host learns about dirtiness, and a new path starts
   // loading, before the DOM of the same flush is rendered.
@@ -72,6 +78,13 @@
   function destroyEditor() {
     editorAdapter?.destroy();
     editorAdapter = null;
+    readEditorText = null;
+  }
+
+  const editorBaseline = () => initialContent;
+  function handleEditorChange(change: { dirty: boolean; text: () => string }) {
+    readEditorText = change.text;
+    dirty = change.dirty;
   }
 
   async function mountDraftEditor(filePath: string) {
@@ -82,7 +95,8 @@
       content: draft,
       path: filePath,
       fontStack: stackEditorFontStack,
-      onChange: (currentDraft) => { draft = currentDraft; },
+      baseline: editorBaseline,
+      onChange: handleEditorChange,
       onDismiss: () => onDismiss(dirty)
     });
     editorAdapter = mountedAdapter;
@@ -92,6 +106,7 @@
 
   function setEditorMode(mode: 'preview' | 'edit') {
     if (editorMode === mode) return;
+    syncDraft();
     editorMode = mode;
     destroyEditor();
     if (mode === 'edit') void mountDraftEditor(path);
@@ -103,7 +118,7 @@
     const sequence = requestSequence;
     const expectedContent = initialContent;
     const expectedIdentity = fileIdentity;
-    const contentToSave = draft;
+    const contentToSave = syncDraft();
     saving = true;
     saveErrorMessage = '';
     try {
@@ -111,6 +126,7 @@
       if (disposed || sequence !== requestSequence) return;
       initialContent = result.content;
       fileIdentity = result.identity;
+      dirty = isStackBasicTextEditorDirty(syncDraft(), initialContent);
       saveConflict = false;
       onSaved?.();
     } catch (error) {
@@ -148,7 +164,7 @@
     if (reloadConfirmation) {
       reloadDialog?.handleMouseNavigation(direction);
     } else if (direction === -1 && !saving) {
-      onDismiss(isStackBasicTextEditorDirty(draft, initialContent));
+      onDismiss(dirty);
     }
     return 'consumed';
   }
@@ -164,6 +180,7 @@
     initialContent = result.content;
     fileIdentity = result.identity;
     draft = result.content;
+    dirty = false;
     markdown = isMarkdownPath(filePath);
     editorMode = markdown ? 'preview' : 'edit';
     errorMessage = '';
@@ -180,9 +197,8 @@
       content: result.content,
       path: filePath,
       fontStack: stackEditorFontStack,
-      onChange: (currentDraft) => {
-        draft = currentDraft;
-      },
+      baseline: editorBaseline,
+      onChange: handleEditorChange,
       onDismiss: () => onDismiss(dirty)
     });
     if (disposed || sequence !== requestSequence || filePath !== path) {
@@ -224,6 +240,7 @@
     initialContent = '';
     fileIdentity = '';
     draft = '';
+    dirty = false;
     markdown = isMarkdownPath(filePath);
     editorMode = markdown ? 'preview' : 'edit';
 

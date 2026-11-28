@@ -49,7 +49,7 @@ test('stack git status backend is a separate non-listing command using git porce
   assert.match(normalizeRust(productionRustGitStatus), /"commit"/);
   const status = rustStackPopup.match(/pub async fn get_stack_git_status\([^]*?\n\}/)?.[0] ?? '';
   assert.match(normalizeRust(status), /policy::authorize\(&window, "get_stack_git_status"\)[\s\S]*admit_mutation\(window\.app_handle\(\)\)\?;\s*\(?retain_stack_mutation\(admission, git_status::stack_git_status_for_path_async\(path\)\)\.await/);
-  const retained = rustStackPopup.match(/async fn retain_stack_mutation<T, F>[^]*?\n\}/)?.[0] ?? '';
+  const retained = rustStackPopup.match(/async fn retain_stack_mutation<T, E, F>[^]*?\n\}/)?.[0] ?? '';
   assert.match(normalizeRust(retained), /tauri::async_runtime::spawn\(async move \{\s*let _admission = admission;\s*effect\.await\s*\}\)\.await\.map_err/);
   assert.match(normalizeRust(productionRustGitStatus), /async fn stack_git_status_for_path_async\([\s\S]*?spawn_blocking\(move \|\| stack_git_status_for_path\(&path\)\)\s*\.await/);
 });
@@ -166,11 +166,11 @@ test('stack git branch deletion can force-remove its linked worktree first', () 
   assert.match(rustGitStatus, /request\.remove_worktree\.unwrap_or\(false\)/);
   assert.match(rustGitStatus, /same_worktree_path\(Path::new\(expected_path\), Path::new\(&worktree_path\)\)/);
   assert.match(rustGitStatus, /remove_linked_worktree\([\s\S]*&worktree_path,[\s\S]*request\.force\.unwrap_or\(false\)/);
-  assert.match(rustGitStatus, /Removed linked Git worktree \{worktree_path\}, but branch deletion failed: \{error\}/);
+  assert.match(rustGitStatus, /Removed linked Git worktree \{worktree_path\}, but branch deletion failed: \{\}\",\s*error\.message/);
   assert.match(rustGitStatus, /fn remove_linked_worktree\([\s\S]*repo_root: &Path,[\s\S]*worktree_path: &str,[\s\S]*branch_ref: &str,[\s\S]*force: bool/);
   assert.match(rustGitStatus, /fn remove_dir_all_with_retries\(path: &Path\)/);
   assert.match(rustGitStatus, /std::fs::remove_dir_all\(path\)/);
-  assert.match(rustGitStatus, /run_git\(repo_root, &\["worktree", "prune"\]\)/);
+  assert.match(rustGitStatus, /run_git_ipc\(repo_root, &\["worktree", "prune"\]\)/);
   assert.match(rustGitStatus, /refused unsafe residual worktree path/);
   assert.match(rustGitStatus, /linked worktree changed during removal/);
 });

@@ -27,6 +27,7 @@ use super::*;
 use crate::explorer::{ExplorerTaskbarClass, ExplorerTaskbarSnapshot, TaskbarEdge};
 use crate::shell_lifecycle::marker::{self, Rect4};
 use crate::shell_lifecycle::planner::ActionResult;
+use crate::sync_ext::LockExt;
 use windows::core::Error as WindowsError;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
@@ -262,23 +263,16 @@ fn is_current(env: &Env, snapshot: &Snapshot) -> bool {
     if (env.exit_accepted)() {
         return false;
     }
-    env.runtime
-        .lock()
-        .map(|state| still_current(&state, snapshot))
-        .unwrap_or(false)
+    still_current(&env.runtime.lock_or_recover(), snapshot)
 }
 
 /// Shell torn down (cleanup ran / exit accepted), as opposed to merely changed
 /// by a concurrent resize.
 fn is_torn_down(env: &Env) -> bool {
-    (env.exit_accepted)()
-        || env
-            .runtime
-            .lock()
-            .map(|state| {
-                state.cleaned_up || state.activation_phase != ActivationPhase::CommittedReserved
-            })
-            .unwrap_or(true)
+    (env.exit_accepted)() || {
+        let state = env.runtime.lock_or_recover();
+        state.cleaned_up || state.activation_phase != ActivationPhase::CommittedReserved
+    }
 }
 
 /// Re-reserves and re-places the bars for the current primary monitor and DPI.
@@ -427,7 +421,8 @@ fn verify_only(
         if !mismatch {
             if snapshot.query_latch.is_some() {
                 // The disagreement is gone: forget the latch and its cooldown.
-                if let Ok(mut state) = env.runtime.lock() {
+                {
+                    let mut state = env.runtime.lock_or_recover();
                     state.query_latch = None;
                 }
             }
@@ -447,7 +442,8 @@ fn verify_only(
                     // allowed again only after a growing cooldown (5 s -> 60 s).
                     let cooldown =
                         next_query_cooldown(snapshot.query_latch.map(|l| l.cooldown_secs));
-                    if let Ok(mut state) = env.runtime.lock() {
+                    {
+                        let mut state = env.runtime.lock_or_recover();
                         state.query_latch = Some(QueryLatch {
                             pair,
                             cooldown_secs: cooldown,
@@ -505,7 +501,8 @@ fn verify_only(
             .work_area()
             .map(|observed| work_area_protects_bars(observed, expected))
             .unwrap_or(false);
-        if let Ok(mut state) = env.runtime.lock() {
+        {
+            let mut state = env.runtime.lock_or_recover();
             state.work_area_repair_failures = if stuck {
                 0
             } else {
@@ -614,10 +611,7 @@ fn apply_layout(
     let layout_unchanged;
     let geometry_changed;
     {
-        let mut state = match env.runtime.lock() {
-            Ok(state) => state,
-            Err(_) => return Outcome::Failed,
-        };
+        let mut state = env.runtime.lock_or_recover();
         if !still_current(&state, snapshot) || (env.exit_accepted)() {
             let torn_down = (env.exit_accepted)()
                 || state.cleaned_up
@@ -703,7 +697,8 @@ fn reservation_failed(
     );
     if force_register {
         // Whatever did register must stay tracked so cleanup removes it.
-        if let Ok(mut state) = env.runtime.lock() {
+        {
+            let mut state = env.runtime.lock_or_recover();
             put_back_tracked_appbars(&mut state, tracked);
         }
     } else {
@@ -727,7 +722,8 @@ fn abandon(
         reset_stale_work_area(snapshot.baseline, &mut |rect| desktop.set_work_area(rect));
         return Outcome::Skipped;
     }
-    if let Ok(mut state) = env.runtime.lock() {
+    {
+        let mut state = env.runtime.lock_or_recover();
         put_back_tracked_appbars(&mut state, tracked);
     }
     Outcome::Busy
@@ -909,9 +905,7 @@ pub(crate) fn rehide_taskbars(app: &AppHandle) -> Outcome {
     // The legacy guard filters live taskbars by monitor; keep it current.
     explorer::set_guard_monitor_rect(new_monitor);
     let outcome = {
-        let Ok(mut snapshots) = owned.lock() else {
-            return Outcome::Failed;
-        };
+        let mut snapshots = owned.lock_or_recover();
         rehide_with(
             &mut RealTaskbarEnv,
             &mut snapshots,
@@ -1021,17 +1015,16 @@ impl Desktop for AppDesktop<'_> {
         explorer::set_guard_monitor_rect(new);
         let live = explorer::all_taskbar_snapshots().unwrap_or_default();
         let runtime = self.app.state::<Mutex<ShellRuntimeState>>();
-        let arcs = runtime
-            .lock()
-            .map(|state| {
-                (
-                    state.hidden_explorer_taskbars_v2.clone(),
-                    state.legacy_taskbar_guard_owned.clone(),
-                )
-            })
-            .unwrap_or((None, None));
+        let arcs = {
+            let state = runtime.lock_or_recover();
+            (
+                state.hidden_explorer_taskbars_v2.clone(),
+                state.legacy_taskbar_guard_owned.clone(),
+            )
+        };
         for owned in [arcs.0, arcs.1].into_iter().flatten() {
-            if let Ok(mut snapshots) = owned.lock() {
+            {
+                let mut snapshots = owned.lock_or_recover();
                 explorer::rebase_owned_snapshots(&mut snapshots, old, new, &live);
             }
         }

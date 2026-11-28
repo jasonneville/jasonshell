@@ -68,7 +68,7 @@ test('P6 phase 1 Stack recursive paste and delete commands use async blocking bo
     stackClipboardSource.indexOf('fn clipboard_for_paste('),
     stackClipboardSource.indexOf('pub(crate) fn paste_clipboard_items(')
   );
-  assert.match(normalizeRust(clipboardSnapshot), /\.lock\(\)[\s\S]*?\.clipboard\s*\.clone\(\)/);
+  assert.match(normalizeRust(clipboardSnapshot), /\.lock_or_recover\(\)[\s\S]*?\.clipboard\s*\.clone\(\)/);
   assert.match(normalizeRust(clipboardSnapshot), /read_native_file_clipboard\(\)\?/);
 
   assert.match(normalizeRust(stackFileOpsSource), /pub\(crate\)\s+async\s+fn\s+delete_stack_item_path_async/);

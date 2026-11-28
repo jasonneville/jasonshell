@@ -10,6 +10,7 @@
   import GitOperationStatus from '../features/git/GitOperationStatus.svelte';
   import GitPanelHeader from '../features/git/GitPanelHeader.svelte';
   import GitStashesView from '../features/git/GitStashesView.svelte';
+  import { describeTrustReasons } from '../features/git/gitFormat';
   import { GitPanelController } from '../features/git/gitPanelController.svelte';
   import type { StackGitChangeFilter } from '../features/git/types';
   import type { StackGitStatus } from '../lib/stackPopup';
@@ -106,6 +107,19 @@
       returnFocus={core.pendingConfirmFocusOrigin}
       onCancel={() => void panel.closePending()}
       onConfirm={() => core.detach(panel.confirmPending())}
+    />
+  {/if}
+
+  {#if core.pendingTrust}
+    <StackConfirmDialog
+      title="Trust this repository?"
+      message={describeTrustReasons(core.pendingTrust.reasons)}
+      confirmLabel="Trust and run"
+      busy={core.trustBusy}
+      initialFocus="cancel"
+      returnFocus={core.pendingConfirmFocusOrigin}
+      onCancel={() => core.cancelTrust()}
+      onConfirm={() => core.detach(core.confirmTrust())}
     />
   {/if}
 </section>

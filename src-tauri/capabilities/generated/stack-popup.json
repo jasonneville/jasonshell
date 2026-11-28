@@ -71,6 +71,7 @@
     "allow-subscribe-state",
     "allow-suggest-stack-paths",
     "allow-surface-ready",
+    "allow-trust-stack-git-repository",
     "allow-undo-stack-move",
     "allow-unsubscribe-state"
   ]

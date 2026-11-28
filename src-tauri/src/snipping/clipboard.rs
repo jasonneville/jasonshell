@@ -15,6 +15,11 @@ use windows::{
 };
 use windows_core::{Ref, BOOL};
 
+// Deliberate #[path] include (shared with speech_clipboard): this file is also compiled standalone by test crates.
+#[allow(clippy::duplicate_mod, dead_code)]
+#[path = "../clipboard_exclusion.rs"]
+mod clipboard_exclusion;
+
 static OBJECTS: AtomicUsize = AtomicUsize::new(0);
 static GLOBALS: AtomicUsize = AtomicUsize::new(0);
 static BYTES: AtomicUsize = AtomicUsize::new(0);
@@ -602,6 +607,9 @@ struct Prepared {
     dib: Global,
     png: Global,
     png_format: u16,
+    /// SEC-13 history/cloud/monitor exclusion formats. Best-effort: a format that failed to register is
+    /// omitted and the copy still commits (it is a privacy hint, never a reason to reject the snip).
+    exclusions: Vec<u16>,
     _charge: Charge,
 }
 fn prepare(image: &CroppedImage, retained: usize, fail: Failpoints) -> Result<Prepared, Failure> {
@@ -670,8 +678,17 @@ fn prepare(image: &CroppedImage, retained: usize, fail: Failpoints) -> Result<Pr
         dib: dib_global,
         png,
         png_format: format as u16,
+        exclusions: usable_exclusion_formats(clipboard_exclusion::register_exclusion_formats()),
         _charge: charge,
     })
+}
+
+/// Best-effort: formats that failed to register (id 0) or do not fit FORMATETC's u16 are omitted, never fatal.
+fn usable_exclusion_formats(ids: [u32; 3]) -> Vec<u16> {
+    ids.into_iter()
+        .filter(|id| *id != 0 && *id <= u16::MAX as u32)
+        .map(|id| id as u16)
+        .collect()
 }
 
 fn format(id: u16) -> FORMATETC {
@@ -696,7 +713,9 @@ impl Drop for ImageData {
 impl ImageData {
     fn supported(&self, input: *const FORMATETC) -> windows::core::Result<u16> {
         let value = unsafe { input.as_ref() }.ok_or_else(|| Error::from_hresult(DV_E_FORMATETC))?;
-        if (value.cfFormat != 8 && value.cfFormat != self.prepared.png_format)
+        if (value.cfFormat != 8
+            && value.cfFormat != self.prepared.png_format
+            && !self.prepared.exclusions.contains(&value.cfFormat))
             || value.dwAspect != DVASPECT_CONTENT.0 as u32
             || value.lindex != -1
             || value.tymed & TYMED_HGLOBAL.0 as u32 == 0
@@ -709,6 +728,17 @@ impl ImageData {
 impl IDataObject_Impl for ImageData_Impl {
     fn GetData(&self, input: *const FORMATETC) -> windows::core::Result<STGMEDIUM> {
         let id = self.supported(input)?;
+        if self.prepared.exclusions.contains(&id) {
+            let memory = Global::copy(&clipboard_exclusion::EXCLUSION_VALUE, false)
+                .map_err(|_| Error::from_hresult(E_OUTOFMEMORY))?;
+            return Ok(STGMEDIUM {
+                tymed: TYMED_HGLOBAL.0 as u32,
+                u: STGMEDIUM_0 {
+                    hGlobal: memory.transfer(),
+                },
+                pUnkForRelease: ManuallyDrop::new(None),
+            });
+        }
         let source = if id == 8 {
             &self.prepared.dib
         } else {
@@ -760,7 +790,9 @@ impl IDataObject_Impl for ImageData_Impl {
         if direction != DATADIR_GET.0 as u32 {
             return Err(Error::from_hresult(E_NOTIMPL));
         }
-        unsafe { SHCreateStdEnumFmtEtc(&[format(8), format(self.prepared.png_format)]) }
+        let mut formats = vec![format(8), format(self.prepared.png_format)];
+        formats.extend(self.prepared.exclusions.iter().map(|id| format(*id)));
+        unsafe { SHCreateStdEnumFmtEtc(&formats) }
     }
     fn DAdvise(
         &self,
@@ -961,5 +993,105 @@ pub fn pump() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+    }
+}
+
+#[cfg(test)]
+mod exclusion_tests {
+    use super::*;
+
+    fn image() -> CroppedImage {
+        CroppedImage {
+            width: 1,
+            height: 1,
+            pixels: vec![1, 2, 3, 255],
+        }
+    }
+
+    fn data_object() -> IDataObject {
+        let prepared = prepare(&image(), 4, Failpoints::default()).expect("prepare");
+        OBJECTS.fetch_add(1, Ordering::SeqCst);
+        ImageData { prepared }.into()
+    }
+
+    #[test]
+    fn snip_data_object_advertises_exclusion_formats() {
+        let object = data_object();
+        for id in clipboard_exclusion::register_exclusion_formats() {
+            let fmt = format(id as u16);
+            assert_eq!(
+                unsafe { object.QueryGetData(&fmt) },
+                HRESULT(0),
+                "format {id:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn snip_data_object_serves_zero_dword_for_exclusions() {
+        let object = data_object();
+        for id in clipboard_exclusion::register_exclusion_formats() {
+            let fmt = format(id as u16);
+            let medium = unsafe { object.GetData(&fmt) }.expect("get data");
+            let handle = unsafe { medium.u.hGlobal };
+            assert_eq!(unsafe { GlobalSize(handle) } >= 4, true);
+            let pointer = unsafe { GlobalLock(handle) }.cast::<u8>();
+            let bytes = unsafe { std::slice::from_raw_parts(pointer, 4) }.to_vec();
+            unsafe {
+                let _ = GlobalUnlock(handle);
+                let _ = GlobalFree(handle);
+            }
+            assert_eq!(bytes, vec![0, 0, 0, 0]);
+        }
+    }
+
+    fn enumerated_ids(object: &IDataObject) -> Vec<u16> {
+        let enumerator = unsafe { object.EnumFormatEtc(DATADIR_GET.0 as u32) }.expect("enum");
+        let mut ids = Vec::new();
+        loop {
+            let mut slot = [FORMATETC::default()];
+            let mut fetched = 0u32;
+            let hr = unsafe { enumerator.Next(&mut slot, Some(&mut fetched)) };
+            if hr.0 != 0 || fetched == 0 {
+                break;
+            }
+            ids.push(slot[0].cfFormat);
+        }
+        ids
+    }
+
+    #[test]
+    fn enum_format_etc_lists_exclusions_with_image_formats() {
+        let object = data_object();
+        let ids = enumerated_ids(&object);
+        assert!(ids.contains(&8), "CF_DIB missing: {ids:?}");
+        for id in clipboard_exclusion::register_exclusion_formats() {
+            assert!(
+                ids.contains(&(id as u16)),
+                "exclusion {id:#x} missing: {ids:?}"
+            );
+        }
+        assert_eq!(ids.len(), 5, "{ids:?}");
+    }
+
+    #[test]
+    fn failed_registration_omits_format_and_object_still_serves_image() {
+        assert_eq!(
+            usable_exclusion_formats([0, 0xC001, 0x1_0000]),
+            vec![0xC001]
+        );
+        assert!(usable_exclusion_formats([0, 0, 0]).is_empty());
+        let mut prepared = prepare(&image(), 4, Failpoints::default()).expect("prepare");
+        prepared.exclusions = usable_exclusion_formats([0, 0, 0]);
+        OBJECTS.fetch_add(1, Ordering::SeqCst);
+        let object: IDataObject = ImageData { prepared }.into();
+        assert_eq!(enumerated_ids(&object).len(), 2);
+        assert_eq!(unsafe { object.QueryGetData(&format(8)) }, HRESULT(0));
+    }
+
+    #[test]
+    fn snip_data_object_still_rejects_unknown_formats() {
+        let object = data_object();
+        assert_ne!(unsafe { object.QueryGetData(&format(2)) }, HRESULT(0));
     }
 }

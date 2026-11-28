@@ -1,5 +1,6 @@
 import postcss from 'postcss';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setUiStateClientForTests } from '../dist-tests/lib/uiState.js';
@@ -26,6 +27,8 @@ import {
   stackEditorFontById
 } from '../dist-tests/lib/shellPreferences.js';
 
+// Resolved dynamically so a missing export fails only its own tests (RED) instead of the whole file.
+const { localFontCssHref } = await import('../dist-tests/lib/shellPreferences.js');
 const appCss = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
 const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 
@@ -140,7 +143,13 @@ test('parses and installs strict https fonts.google.com links as custom CSS2 fon
   setUiStateClientForTests(win.client);
   await started(win);
   try {
-    const preferences = await installGoogleFontPreference('https://fonts.google.com/specimen/Roboto', defaultShellPreferences);
+    const installed = [];
+    const installFont = async (cssUrl) => {
+      installed.push(cssUrl);
+      return { id: LOCAL_FONT_IDS[cssUrl], cssHref: `http://font.localhost/${LOCAL_FONT_IDS[cssUrl]}/font.css` };
+    };
+    const preferences = await installGoogleFontPreference('https://fonts.google.com/specimen/Roboto', defaultShellPreferences, installFont);
+    assert.deepEqual(installed, ['https://fonts.googleapis.com/css2?family=Roboto&display=swap']);
     assert.equal(preferences.customFonts.length, 1);
     assert.equal(preferences.fontId, preferences.customFonts[0].id);
     assert.equal(shellFontById(preferences.fontId, preferences.customFonts).label, 'Roboto');
@@ -151,51 +160,137 @@ test('parses and installs strict https fonts.google.com links as custom CSS2 fon
   }
 });
 
-test('injects one safe stylesheet link per custom Google Fonts CSS URL', () => {
+const LOCAL_FONT_IDS = {
+  'https://fonts.googleapis.com/css2?family=Roboto&display=swap': '93a233db91c2986fb211e8cca4718899',
+  'https://fonts.googleapis.com/css2?family=Open%2BSans&display=swap': 'a053fea4d0bf6fca7e2efa2ba96e09d1'
+};
+const ROBOTO_URL = 'https://fonts.googleapis.com/css2?family=Roboto&display=swap';
+const ROBOTO_LOCAL_HREF = 'http://font.localhost/93a233db91c2986fb211e8cca4718899/font.css';
+
+function fakeDocument(existingLinks) {
   const appended = [];
   const removed = [];
-  const existing = {
-    attributes: { 'data-jasonshell-custom-google-font': 'https://fonts.googleapis.com/css2?family=Old&display=swap' },
-    getAttribute(name) {
-      return this.attributes[name] ?? null;
-    },
-    remove() {
-      removed.push(this);
-    }
-  };
+  const links = existingLinks.map((attr) => ({
+    attributes: { 'data-jasonshell-custom-google-font': attr },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    remove() { removed.push(this); }
+  }));
   const documentLike = {
     querySelectorAll(selector) {
       assert.equal(selector, 'link[data-jasonshell-custom-google-font]');
-      return [existing];
+      return links;
     },
     createElement(tagName) {
       assert.equal(tagName, 'link');
-      return {
-        attributes: {},
-        rel: '',
-        href: '',
-        setAttribute(name, value) {
-          this.attributes[name] = value;
-        }
-      };
+      return { attributes: {}, rel: '', href: '', setAttribute(name, value) { this.attributes[name] = value; } };
     },
-    head: {
-      appendChild(node) {
-        appended.push(node);
-      }
-    }
+    head: { appendChild(node) { appended.push(node); } }
   };
+  return { documentLike, appended, removed, links };
+}
 
+test('localFontCssHref maps a normalized css2 URL to its local font.css (first 128 bits of SHA-256, lowercase hex)', () => {
+  assert.equal(localFontCssHref(ROBOTO_URL), ROBOTO_LOCAL_HREF);
+  assert.equal(
+    localFontCssHref('https://fonts.googleapis.com/css2?family=Open%2BSans&display=swap'),
+    'http://font.localhost/a053fea4d0bf6fca7e2efa2ba96e09d1/font.css'
+  );
+  for (const url of Object.keys(LOCAL_FONT_IDS)) {
+    assert.match(localFontCssHref(url), /^http:\/\/font\.localhost\/[0-9a-f]{32}\/font\.css$/);
+  }
+  // Same rule as the Rust side (sha256 of the exact string).
+  const expected = createHash('sha256').update(ROBOTO_URL).digest('hex').slice(0, 32);
+  assert.equal(localFontCssHref(ROBOTO_URL), `http://font.localhost/${expected}/font.css`);
+  // A long, multi-byte-free but unusual family still hashes the full string (no truncation or collision with a prefix).
+  const longUrl = 'https://fonts.googleapis.com/css2?family=' + 'A'.repeat(100) + '&display=swap';
+  const longExpected = createHash('sha256').update(longUrl).digest('hex').slice(0, 32);
+  assert.equal(localFontCssHref(longUrl), `http://font.localhost/${longExpected}/font.css`);
+});
+
+test('injects one local stylesheet link per custom font, never a googleapis URL, and removes stale or legacy links', () => {
+  const { documentLike, appended, removed } = fakeDocument([
+    'https://fonts.googleapis.com/css2?family=Old&display=swap',
+    'http://font.localhost/00000000000000000000000000000000/font.css'
+  ]);
   injectCustomFontStylesheets([
     parseGoogleFontLink('https://fonts.google.com/specimen/Roboto'),
     { label: 'Bad', cssUrl: 'https://evil.example/font.css', id: 'google-font:bad', stack: 'Bad' }
   ], documentLike);
 
-  assert.equal(removed.length, 1);
+  assert.equal(removed.length, 2, 'the legacy remote link and the stale local link both go');
   assert.equal(appended.length, 1);
   assert.equal(appended[0].rel, 'stylesheet');
-  assert.equal(appended[0].href, 'https://fonts.googleapis.com/css2?family=Roboto&display=swap');
-  assert.equal(appended[0].attributes['data-jasonshell-custom-google-font'], appended[0].href);
+  assert.equal(appended[0].href, ROBOTO_LOCAL_HREF);
+  for (const value of [appended[0].href, ...Object.values(appended[0].attributes)]) {
+    assert.doesNotMatch(value, /googleapis|gstatic/, 'no Google origin reaches the DOM');
+    assert.match(value, /^http:\/\/font\.localhost\//);
+  }
+});
+
+test('injecting twice keeps the existing local link instead of adding a duplicate', () => {
+  const first = fakeDocument([]);
+  injectCustomFontStylesheets([parseGoogleFontLink('https://fonts.google.com/specimen/Roboto')], first.documentLike);
+  const attr = first.appended[0].attributes['data-jasonshell-custom-google-font'];
+  const second = fakeDocument([attr]);
+  injectCustomFontStylesheets([parseGoogleFontLink('https://fonts.google.com/specimen/Roboto')], second.documentLike);
+  assert.equal(second.appended.length, 0);
+  assert.equal(second.removed.length, 0);
+});
+
+test('installGoogleFontPreference installs locally first and saves the preference only after the install resolves', async () => {
+  const rust = createFakeRust();
+  const win = rust.window();
+  setUiStateClientForTests(win.client);
+  await started(win);
+  try {
+    let finish;
+    const installed = [];
+    const installFont = (cssUrl) => new Promise((resolve) => {
+      installed.push(cssUrl);
+      finish = () => resolve({ id: LOCAL_FONT_IDS[cssUrl], cssHref: localFontCssHref(cssUrl) });
+    });
+    let settled = false;
+    const pending = installGoogleFontPreference('https://fonts.google.com/specimen/Roboto', defaultShellPreferences, installFont)
+      .then((value) => { settled = true; return value; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(installed, [ROBOTO_URL]);
+    assert.equal(settled, false);
+    assert.ok(!rust.doc.sections.preferences.value?.customFonts?.length, 'nothing is saved while the install is pending');
+    finish();
+    const saved = await pending;
+    assert.equal(saved.customFonts[0].cssUrl, ROBOTO_URL);
+    assert.equal(saved.fontId, saved.customFonts[0].id);
+    assert.equal(rust.doc.sections.preferences.value.customFonts[0].cssUrl, ROBOTO_URL);
+  } finally {
+    setUiStateClientForTests(null);
+  }
+});
+
+test('a rejected local install rejects with its message and saves nothing', async () => {
+  const rust = createFakeRust();
+  const win = rust.window();
+  setUiStateClientForTests(win.client);
+  await started(win);
+  try {
+    const installFont = async () => { throw new Error('font download failed'); };
+    await assert.rejects(
+      installGoogleFontPreference('https://fonts.google.com/specimen/Roboto', defaultShellPreferences, installFont),
+      /font download failed/
+    );
+    assert.ok(!rust.doc.sections.preferences.value?.customFonts?.length, 'no custom font saved');
+    assert.ok(!String(rust.doc.sections.preferences.value?.fontId ?? '').startsWith('google-font:'), 'font selection unchanged');
+  } finally {
+    setUiStateClientForTests(null);
+  }
+});
+
+test('an invalid link throws before any install is attempted', () => {
+  let calls = 0;
+  const installFont = async () => { calls += 1; return { id: 'x', cssHref: 'x' }; };
+  for (const link of ['https://fonts.googleapis.com/css2?family=Roboto', 'http://fonts.google.com/specimen/Roboto', '', 42]) {
+    assert.throws(() => installGoogleFontPreference(link, defaultShellPreferences, installFont), /valid https:\/\/fonts\.google\.com/);
+  }
+  assert.equal(calls, 0);
 });
 
 test('formats custom date strings and clock options for the top bar', () => {
@@ -326,4 +421,69 @@ test('a failed patch rejects every waiter of its batch and the lane keeps workin
     const saved = await patchShellPreferences({ strongFocusRing: true });
     assert.equal(saved.strongFocusRing, true);
   } finally { setUiStateClientForTests(null); }
+});
+
+// A font saved before local storage: its link 404s until Rust restores it, so the link retries (bounded).
+const { refreshCustomFontStylesheet, CUSTOM_FONT_RETRY_DELAYS_MS } = await import('../dist-tests/lib/shellPreferences.js');
+
+function retryingDocument() {
+  const appended = [];
+  const documentLike = {
+    querySelectorAll() { return appended; },
+    createElement() {
+      const handlers = {};
+      return {
+        attributes: {}, rel: '', href: '', isConnected: true,
+        setAttribute(name, value) { this.attributes[name] = value; },
+        getAttribute(name) { return this.attributes[name] ?? null; },
+        addEventListener(type, handler) { handlers[type] = handler; },
+        fail() { handlers.error(); },
+        remove() { this.isConnected = false; }
+      };
+    },
+    head: { appendChild(node) { appended.push(node); } }
+  };
+  return { documentLike, appended };
+}
+
+test('a failed local font link retries with a cache-busting query on a bounded backoff, then gives up', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  assert.deepEqual([...CUSTOM_FONT_RETRY_DELAYS_MS], [2000, 10000, 30000]);
+  const { documentLike, appended } = retryingDocument();
+  injectCustomFontStylesheets([parseGoogleFontLink('https://fonts.google.com/specimen/Roboto')], documentLike);
+  const link = appended[0];
+  assert.equal(link.href, ROBOTO_LOCAL_HREF);
+  const attr = link.attributes['data-jasonshell-custom-google-font'];
+  assert.equal(attr, ROBOTO_LOCAL_HREF, 'the attribute keeps the plain href so dedupe still matches');
+  for (const [index, delay] of [2000, 10000, 30000].entries()) {
+    link.fail();
+    t.mock.timers.tick(delay - 1);
+    assert.equal(link.href, index === 0 ? ROBOTO_LOCAL_HREF : `${ROBOTO_LOCAL_HREF}?r=${index}`, 'not before the backoff elapsed');
+    t.mock.timers.tick(1);
+    assert.equal(link.href, `${ROBOTO_LOCAL_HREF}?r=${index + 1}`);
+  }
+  link.fail();
+  t.mock.timers.tick(120000);
+  assert.equal(link.href, `${ROBOTO_LOCAL_HREF}?r=3`, 'gives up after the third retry');
+  assert.equal(link.attributes['data-jasonshell-custom-google-font'], ROBOTO_LOCAL_HREF);
+});
+
+test('a link removed before its retry fires is left alone', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { documentLike, appended } = retryingDocument();
+  injectCustomFontStylesheets([parseGoogleFontLink('https://fonts.google.com/specimen/Roboto')], documentLike);
+  appended[0].fail();
+  appended[0].remove();
+  t.mock.timers.tick(5000);
+  assert.equal(appended[0].href, ROBOTO_LOCAL_HREF);
+});
+
+test('refreshCustomFontStylesheet reloads only the matching font link', () => {
+  const link = (attr) => ({ href: attr, attributes: { 'data-jasonshell-custom-google-font': attr }, getAttribute(name) { return this.attributes[name] ?? null; } });
+  const roboto = link(ROBOTO_LOCAL_HREF);
+  const other = link('http://font.localhost/ffffffffffffffffffffffffffffffff/font.css');
+  refreshCustomFontStylesheet(ROBOTO_URL, { querySelectorAll() { return [roboto, other]; } });
+  assert.match(roboto.href, new RegExp(`^${ROBOTO_LOCAL_HREF.replaceAll('.', '[.]')}[?]r=[0-9]+$`));
+  assert.equal(other.href, 'http://font.localhost/ffffffffffffffffffffffffffffffff/font.css');
+  refreshCustomFontStylesheet(ROBOTO_URL, null);
 });

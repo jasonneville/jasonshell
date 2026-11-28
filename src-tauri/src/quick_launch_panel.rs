@@ -5,6 +5,7 @@ use crate::shell_windows::{
     QUICK_LAUNCH_PANEL_WIDTH_LOGICAL,
 };
 use crate::surface_hide::{request_hide, Outcome, Reason};
+use crate::sync_ext::LockExt;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -147,7 +148,7 @@ fn validate_quick_launch_panel_shortcut(
     shortcut_path: &str,
 ) -> Result<PathBuf, String> {
     let (nonce, allowed_shortcuts) = {
-        let state = state().lock().unwrap();
+        let state = state().lock_or_recover();
         (state.nonce.clone(), state.allowed_shortcuts.clone())
     };
     if nonce.as_deref() != Some(args_nonce) {
@@ -204,7 +205,7 @@ pub async fn show_quick_launch_panel(
         return Ok(());
     };
     // Claimed at dispatch (first poll), before any await.
-    let generation = state().lock().unwrap().claim_show(&args.nonce);
+    let generation = state().lock_or_recover().claim_show(&args.nonce);
     let canonical_rows = args
         .rows
         .iter()
@@ -221,7 +222,7 @@ pub async fn show_quick_launch_panel(
     let allowed_shortcuts = match allowed_shortcuts {
         Ok(allowed) => allowed,
         Err(error) => {
-            state().lock().unwrap().abandon_show(generation);
+            state().lock_or_recover().abandon_show(generation);
             return Err(IpcError::from(error));
         }
     };
@@ -234,7 +235,7 @@ pub async fn show_quick_launch_panel(
     .await;
     if !matches!(shown, Ok(Some(()))) {
         // A failed, cancelled or timed-out open must not leave a claim that could still apply.
-        state().lock().unwrap().abandon_show(generation);
+        state().lock_or_recover().abandon_show(generation);
     }
     shown.map(|_| ())
 }
@@ -264,7 +265,7 @@ fn show_quick_launch_panel_on_main(
             |_| {},
             |_| {},
         );
-        let mut state = state().lock().unwrap();
+        let mut state = state().lock_or_recover();
         if state.generation == generation {
             state.take_hide();
         }
@@ -337,7 +338,7 @@ fn show_quick_launch_panel_on_main(
 
 /// A session is live or being prepared: the hidden window still owns work.
 pub(crate) fn session_active() -> bool {
-    let state = state().lock().unwrap();
+    let state = state().lock_or_recover();
     state.nonce.is_some() || state.pending_nonce.is_some()
 }
 
@@ -368,7 +369,7 @@ fn hide_and_publish(
     reason: Reason,
     decide: impl FnOnce(&mut QuickLaunchPanelRuntimeState) -> Option<Option<String>>,
 ) -> Result<(), String> {
-    let Some(nonce) = decide(&mut state().lock().unwrap()) else {
+    let Some(nonce) = decide(&mut state().lock_or_recover()) else {
         return Ok(());
     };
     let panel_nonce = nonce.clone();
@@ -404,7 +405,7 @@ pub fn hide_quick_launch_panel_on_focus_loss(
     }
     // A session whose action is in flight (a slow UAC prompt) hides at once: the program being started
     // needs the foreground. Any other focus loss plays the exit.
-    let reason = if state().lock().unwrap().activating {
+    let reason = if state().lock_or_recover().activating {
         Reason::Activation
     } else {
         Reason::FocusLoss
@@ -443,7 +444,7 @@ pub async fn select_quick_launch_panel(
         ));
     }
     let nonce = args.nonce.clone();
-    state().lock().unwrap().mark_activating(&nonce);
+    state().lock_or_recover().mark_activating(&nonce);
     crate::ipc::blocking::run_blocking("select_quick_launch_panel", move || {
         let shortcut_path =
             validate_quick_launch_panel_shortcut(args.nonce.as_str(), args.shortcut_path.as_str())?;
@@ -468,7 +469,7 @@ pub async fn run_quick_launch_panel_as_admin(
         ));
     }
     let nonce = args.nonce.clone();
-    state().lock().unwrap().mark_activating(&nonce);
+    state().lock_or_recover().mark_activating(&nonce);
     crate::ipc::blocking::run_blocking("run_quick_launch_panel_as_admin", move || {
         let shortcut_path =
             validate_quick_launch_panel_shortcut(args.nonce.as_str(), args.shortcut_path.as_str())?;

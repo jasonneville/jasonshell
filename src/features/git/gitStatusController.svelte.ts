@@ -13,9 +13,10 @@ import {
   type RowOperationDisplay,
   type StackGitIgnoreChoice
 } from '../../lib/stackGitPanelState';
-import type { StackGitFileStatus } from '../../lib/stackPopup';
+import type { StackGitFileStatus, StackGitOperationResult } from '../../lib/stackPopup';
 import type { GitApi } from './gitApi';
 import { errorText, formatOperationOutput, normalizeOperationOutput, operationErrorMessage } from './gitFormat';
+import { repositoryTrustRequest } from './gitTrust';
 import type { GitBranchController } from './gitBranchController.svelte';
 import type { GitDiffController } from './gitDiffController.svelte';
 import type { GitHistoryController } from './gitHistoryController.svelte';
@@ -333,22 +334,28 @@ export class GitStatusController {
       if (!mutationBelongsToVisit(mutation, core.folderPath, this.visitEpoch)) return;
       releasePath();
       if (core.status) core.status = { ...core.status, entries: restorePendingChangeRow(core.status.entries, mutation) };
-      core.failOperation(activeLabel, error, fallback);
+      const retry = () => core.runOperation(activeLabel, successLabel, fallback, () =>
+        group === 'staged'
+          ? this.api.stackGitUnstagePaths(requestFolder, [entry.path])
+          : this.api.stackGitAddPaths(requestFolder, [entry.path]), false, false);
+      if (!core.askTrust(error, activeLabel, retry)) core.failOperation(activeLabel, error, fallback);
     }
   }
 
   // ----- commit and sync -----
 
-  async commit(pushAfter = false) {
+  async commit(pushAfter = false, allowTrustAsk = true) {
     const core = this.core;
     if (!core.status || !this.commitMessage.trim() || !core.canCommit || core.gitMutationBlocked) return;
     core.beginOperation('Committing');
     await tick();
     let committed = false;
+    let commitResult: StackGitOperationResult | null = null;
     try {
       const message = this.commitMessage.trim();
       const result = await this.api.stackGitCommit(core.folderPath, message, core.stagedEntries.map((entry) => entry.path));
       committed = true;
+      commitResult = result;
       const outputParts = [{ heading: 'Commit', output: normalizeOperationOutput(result.output) }];
       core.statusMessage = result.summary;
       this.commitMessage = '';
@@ -366,12 +373,42 @@ export class GitStatusController {
       core.completeOperation('Committed and pushed', { summary: `${result.summary}; ${pushResult.summary}`, output: formatOperationOutput(outputParts) });
       await this.refreshWithWarning();
     } catch (error) {
+      if (allowTrustAsk && repositoryTrustRequest(error)) {
+        if (!committed) {
+          // Nothing ran: retry the commit (and its push) once after trust.
+          if (core.askTrust(error, 'Committing', () => this.commit(pushAfter, false))) return;
+        } else if (commitResult) {
+          // The commit exists; only the push needs trust, and cancelling keeps the commit result.
+          const done = commitResult;
+          core.completeOperation('Committed', done);
+          // Refresh first: the dialog must open only once the operation lock is about to be released.
+          await this.refreshWithWarning();
+          core.askTrust(error, 'Pushing', () => this.pushAfterCommit(done), true);
+          return;
+        }
+      }
       // Commit remains a successful local mutation even if its follow-up push fails.
       if (committed) core.host.onRefresh();
       core.failOperation(core.operationLabel || 'Committing', error, pushAfter ? 'Commit and push failed' : 'Commit failed');
     } finally {
       core.operationBusy = false;
     }
+  }
+
+  /** Push-only retry after trust: the commit already exists and is never re-run. */
+  private pushAfterCommit(commitResult: StackGitOperationResult) {
+    const core = this.core;
+    return core.runOperation('Pushing', 'Committed and pushed', 'Commit and push failed', async () => {
+      const pushResult = await this.api.stackGitPush(core.folderPath);
+      core.statusMessage = `${commitResult.summary}; ${pushResult.summary}`;
+      return {
+        summary: `${commitResult.summary}; ${pushResult.summary}`,
+        output: formatOperationOutput([
+          { heading: 'Commit', output: normalizeOperationOutput(commitResult.output) },
+          { heading: 'Push', output: pushResult.output }
+        ])
+      };
+    }, false, false);
   }
 
   private async refreshWithWarning() {

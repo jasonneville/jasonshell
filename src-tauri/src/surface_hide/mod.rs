@@ -569,7 +569,7 @@ fn start_timer_thread<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared<R>>) -
     let timer_app = app.clone();
     let timer_shared = shared.clone();
     let started = std::thread::Builder::new()
-        .name("surface-hide-timer".into())
+        .name("jasonshell-surface-hide-timer".into())
         .spawn(move || timer_loop(&timer_app, &timer_shared));
     if started.is_err() {
         shared.lock().timer_running = false;

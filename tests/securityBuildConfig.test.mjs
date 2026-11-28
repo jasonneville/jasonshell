@@ -25,41 +25,72 @@ export function parseCsp(policy) {
   return out;
 }
 
-/** Google origins may only be the Settings "Install font" pair, in exactly their directive. */
-export function googleCspProblems(policy) {
-  const allowed = { 'style-src': 'https://fonts.googleapis.com', 'font-src': 'https://fonts.gstatic.com' };
+/** No remote font origin may appear anywhere in the policy: custom fonts are served from the local `font` scheme. */
+export function remoteFontCspProblems(policy) {
   const problems = [];
   for (const [directive, sources] of Object.entries(parseCsp(policy))) {
     for (const source of sources) {
-      if (!/google|gstatic/i.test(source)) continue;
-      if (allowed[directive] !== source) problems.push(`${directive} must not contain ${source}`);
+      if (/google|gstatic/i.test(source)) problems.push(`${directive} must not contain ${source}`);
     }
   }
   return problems;
 }
 
-test('SEC-09 csp and devCsp allow Google origins only for Settings font install (style-src googleapis, font-src gstatic)', () => {
+/** The local font scheme may only appear in exactly style-src and font-src, as both the scheme and the origin. */
+export function localFontCspProblems(policy) {
+  const problems = [];
+  const directives = parseCsp(policy);
+  for (const directive of ['style-src', 'font-src']) {
+    const sources = directives[directive] ?? [];
+    if (!sources.includes('font:')) problems.push(`${directive} must contain font:`);
+    if (!sources.includes('http://font.localhost')) problems.push(`${directive} must contain http://font.localhost`);
+  }
+  for (const [directive, sources] of Object.entries(directives)) {
+    if (directive === 'style-src' || directive === 'font-src') continue;
+    if (sources.some((source) => /^font:|font[.]localhost/i.test(source))) problems.push(`${directive} must not contain the font scheme`);
+  }
+  return problems;
+}
+
+test('SEC-09 csp and devCsp contain no Google font origin; custom fonts load from the local font: scheme (style-src + font-src)', () => {
   const security = JSON.parse(readRepoFileLf('src-tauri/tauri.conf.json')).app.security;
   for (const key of ['csp', 'devCsp']) {
     assert.equal(typeof security[key], 'string', `${key} must be a string policy`);
-    assert.deepEqual(googleCspProblems(security[key]), [], key);
+    assert.ok(!/fonts[.]googleapis[.]com|fonts[.]gstatic[.]com/i.test(security[key]), `${key} must not mention Google font origins`);
+    assert.deepEqual(remoteFontCspProblems(security[key]), [], key);
+    assert.deepEqual(localFontCspProblems(security[key]), [], key);
     const directives = parseCsp(security[key]);
     assert.deepEqual(directives['default-src'], ["'self'"], `${key} default-src stays 'self'`);
-    assert.ok(directives['style-src'].includes('https://fonts.googleapis.com'), `${key} keeps style-src googleapis`);
-    assert.ok(directives['font-src'].includes('https://fonts.gstatic.com'), `${key} keeps font-src gstatic`);
+    assert.deepEqual(directives['style-src'], ["'self'", "'unsafe-inline'", 'font:', 'http://font.localhost'], `${key} style-src`);
+    assert.deepEqual(directives['font-src'], ["'self'", 'font:', 'http://font.localhost'], `${key} font-src`);
     assert.ok(!security[key].includes('*'), `${key} has no wildcard source`);
+    assert.ok(!/https:/i.test(security[key]), `${key} allows no remote https source`);
   }
 });
 
-test('SEC-09 google CSP guard rejects widened policies', () => {
-  const base = "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com";
-  assert.deepEqual(googleCspProblems(base), []);
-  assert.equal(googleCspProblems(`${base}; connect-src https://fonts.googleapis.com`).length, 1);
-  assert.equal(googleCspProblems(base.replace("default-src 'self'", "default-src 'self' https://fonts.gstatic.com")).length, 1);
-  assert.equal(googleCspProblems(`${base}; script-src https://fonts.googleapis.com`).length, 1);
-  assert.equal(googleCspProblems(`${base}; img-src https://*.google.com`).length, 1);
-  assert.equal(googleCspProblems(`${base}; font-src https://fonts.googleapis.com`).length, 1);
-  assert.equal(googleCspProblems(base.replace('fonts.googleapis.com', 'www.google.com')).length, 1);
+test('SEC-09 font CSP guards reject widened or remote policies', () => {
+  const local = "default-src 'self'; style-src 'self' font: http://font.localhost; font-src 'self' font: http://font.localhost";
+  assert.deepEqual(remoteFontCspProblems(local), []);
+  assert.deepEqual(localFontCspProblems(local), []);
+  assert.equal(remoteFontCspProblems(`${local}; connect-src https://fonts.googleapis.com`).length, 1);
+  assert.equal(remoteFontCspProblems(local.replace("'self' font:", "'self' https://fonts.gstatic.com font:")).length, 1);
+  assert.equal(remoteFontCspProblems(`${local}; img-src https://*.google.com`).length, 1);
+  assert.equal(localFontCspProblems(`${local}; connect-src http://font.localhost`).length, 1);
+  assert.equal(localFontCspProblems(`${local}; script-src font:`).length, 1);
+  assert.equal(localFontCspProblems("default-src 'self'; style-src 'self'; font-src 'self' font: http://font.localhost").length, 2);
+  assert.equal(localFontCspProblems("default-src 'self'; style-src 'self' font: http://font.localhost; font-src 'self'").length, 2);
+});
+
+test('SEC-09 its Settings-only install command is declared in ipc/commands.json (main.rs wiring is compiler-enforced)', () => {
+  // `mod custom_fonts;` + `custom_fonts::register(..)` in main.rs are compiler-enforced (custom_fonts_tests.rs is mounted under that module
+  // and main.rs calls register); the invoke handler is generated from commands.json, asserted structurally below.
+  const commands = JSON.parse(readRepoFileLf('src-tauri/ipc/commands.json'));
+  const entry = commands.find((command) => command.name === 'install_custom_font');
+  assert.ok(entry, 'commands.json lists install_custom_font');
+  assert.deepEqual(entry.windows, ['settings-panel'], 'only the Settings window may install fonts');
+  assert.equal(entry.path, 'custom_fonts::install_custom_font');
+  const windows = JSON.parse(readRepoFileLf('src-tauri/ipc/windows.json'));
+  assert.ok(windows['settings-panel'], 'settings-panel is a real window label');
 });
 
 test('SEC-09 no google-fonts.css assets remain under src/assets/fonts', () => {

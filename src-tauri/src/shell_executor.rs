@@ -73,7 +73,7 @@ fn probe_folder(
     let (sender, receiver) = std::sync::mpsc::channel();
     let probe = text.to_string();
     std::thread::Builder::new()
-        .name("automation-folder-check".into())
+        .name("jasonshell-automation-folder-check".into())
         .spawn(move || {
             let _slot = slot;
             let _ = sender.send(check(&probe));

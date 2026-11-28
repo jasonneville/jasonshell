@@ -8,6 +8,7 @@ use crate::settings::{
     validate_quick_command_entry, QuickCommandEntry, QuickCommandMode, QuickCommandTranscriptEntry,
 };
 use crate::stack_popup::{authorize_stack_command, StackCommandAuth};
+use crate::sync_ext::LockExt;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -167,10 +168,7 @@ fn reap_owned_run(id: &str, owned: &Arc<OwnedQuickRun>) -> Result<bool, String> 
     if job_active_processes(&owned.job)? != 0 || job_active_processes(&owned.holder_job)? != 0 {
         return Ok(false);
     }
-    let mut worker = owned
-        .worker
-        .lock()
-        .map_err(|_| "Owned command worker unavailable")?;
+    let mut worker = owned.worker.lock_or_recover();
     if worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
         return Ok(false);
     }
@@ -182,14 +180,8 @@ fn reap_owned_run(id: &str, owned: &Arc<OwnedQuickRun>) -> Result<bool, String> 
     if owned.worker_failed.load(Ordering::Acquire) {
         return Err("Owned command worker completion failed; ownership retained".into());
     }
-    owned_runs()
-        .lock()
-        .map_err(|_| "Owned command registry unavailable")?
-        .remove(id);
-    runs()
-        .lock()
-        .map_err(|_| "Command history unavailable")?
-        .remove(id);
+    owned_runs().lock_or_recover().remove(id);
+    runs().lock_or_recover().remove(id);
     Ok(true)
 }
 
@@ -382,6 +374,18 @@ struct MarkerCarry {
     text_bytes: Vec<u8>,
 }
 
+/// Bytes and flags copied from a finished run under the RUNS lock; decoded into a history entry after release.
+struct CompletionSnapshot {
+    run_id: String,
+    command_id: String,
+    /// Set only for an explicit stop, where the live buffers (not the worker's final read) are authoritative.
+    stopped_stdout: Option<Vec<u8>>,
+    stopped_stderr: Option<Vec<u8>>,
+    transcript: Vec<QuickCommandTranscriptEntry>,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 struct AnsiCarry {
     bytes: Vec<u8>,
@@ -542,9 +546,7 @@ fn send_quick_command_input_blocking(
     app_handle: AppHandle,
     request: SendQuickCommandInputRequest,
 ) -> Result<(), String> {
-    let mut runs_guard = runs()
-        .lock()
-        .map_err(|_| "quick command runtime state is poisoned".to_string())?;
+    let mut runs_guard = runs().lock_or_recover();
     let run = runs_guard
         .get_mut(&request.run_id)
         .ok_or_else(|| "quick command is no longer running".to_string())?;
@@ -580,9 +582,7 @@ fn send_quick_command_input_blocking(
         .and_then(|_| stdin.write_all(b"\r\n"))
         .and_then(|_| stdin.flush());
     if let Err(e) = write_res {
-        let mut runs_guard = runs()
-            .lock()
-            .map_err(|_| "quick command runtime state is poisoned".to_string())?;
+        let mut runs_guard = runs().lock_or_recover();
         if let Some(run) = runs_guard.get_mut(&request.run_id) {
             run.pending = Some(pending);
             if run.running {
@@ -592,9 +592,7 @@ fn send_quick_command_input_blocking(
         return Err(format!("failed to write quick command input: {e}"));
     }
     let payload = {
-        let mut runs_guard = runs()
-            .lock()
-            .map_err(|_| "quick command runtime state is poisoned".to_string())?;
+        let mut runs_guard = runs().lock_or_recover();
         let run = runs_guard
             .get_mut(&request.run_id)
             .ok_or_else(|| "quick command is no longer running".to_string())?;
@@ -616,9 +614,7 @@ fn send_quick_command_input_blocking(
             false,
         )
     };
-    let mut runs_guard = runs()
-        .lock()
-        .map_err(|_| "quick command runtime state is poisoned".to_string())?;
+    let mut runs_guard = runs().lock_or_recover();
     if let Some(run) = runs_guard.get_mut(&request.run_id) {
         if run.running {
             run.stdin = Some(stdin);
@@ -805,8 +801,7 @@ pub(crate) fn history_feed_snapshot(
     #[cfg(windows)]
     {
         let finished = owned_runs()
-            .lock()
-            .map_err(|_| "Owned command registry unavailable")?
+            .lock_or_recover()
             .iter()
             .map(|(id, run)| (id.clone(), run.clone()))
             .collect::<Vec<_>>();
@@ -816,8 +811,7 @@ pub(crate) fn history_feed_snapshot(
     }
     let settings = settings::load_shell_settings_for_app(app_handle)?;
     let mut history = runs()
-        .lock()
-        .map_err(|_| "quick command runtime state is poisoned".to_string())?
+        .lock_or_recover()
         .values()
         .map(state_to_history)
         .collect::<Vec<_>>();
@@ -1020,8 +1014,7 @@ pub(crate) fn stop_for_automation(
     id: &str,
 ) -> Result<(), AutomationRunError> {
     let active = runs()
-        .lock()
-        .map_err(|_| AutomationRunError::Failed("quick command runtime state is poisoned".into()))?
+        .lock_or_recover()
         .iter()
         .find(|(_, run)| run.command_id == id && run.running && !run.stopping)
         .map(|(run_id, run)| (run.process_id, run_id.clone()));
@@ -1103,8 +1096,7 @@ fn run_search_quick_command_blocking(
 
 fn running_command_ids() -> Result<Vec<String>, String> {
     Ok(runs()
-        .lock()
-        .map_err(|_| "quick command runtime state is poisoned".to_string())?
+        .lock_or_recover()
         .values()
         .filter(|run| run.running)
         .map(|run| run.command_id.clone())
@@ -1261,9 +1253,7 @@ fn spawn_quick_command_with_completion(
         creating: AtomicBool::new(true),
     });
     crate::graceful_exit::while_running(&app_handle, || {
-        let mut jobs = owned_runs()
-            .lock()
-            .map_err(|_| "Owned command registry unavailable")?;
+        let mut jobs = owned_runs().lock_or_recover();
         if jobs.contains_key(&run_id) {
             return Err("Quick Command run id already exists");
         }
@@ -1334,147 +1324,159 @@ fn spawn_quick_command_with_completion(
     let owned_worker = owned.clone();
     #[cfg(test)]
     let before_root_drain = BEFORE_ROOT_EXIT_DRAIN.with(std::cell::RefCell::take);
-    let worker = std::thread::Builder::new().spawn(move || {
-        let run_id_stdout = run_id.clone();
-        let run_id_stderr = run_id.clone();
-        let app_for_stdout = app_handle.clone();
-        let app_for_stderr = app_handle.clone();
-        let stdout = std::thread::spawn(move || {
-            capture_stream(&app_for_stdout, stdout, true, run_id_stdout)
-        });
-        let stderr = std::thread::spawn(move || {
-            capture_stream(&app_for_stderr, stderr, false, run_id_stderr)
-        });
-        let status = windows_launch::wait(&process);
-        #[cfg(test)]
-        if let Some(callback) = before_root_drain {
-            callback();
-        }
-        let finished_at_epoch_ms = current_epoch_ms();
-        let stopping = runs()
-            .lock()
-            .ok()
-            .and_then(|mut runs| runs.get_mut(&run_id).map(claim_root_exit))
-            .unwrap_or(false);
-        #[cfg(windows)]
-        if !matches!(job_active_processes(&job_handle), Ok(0))
-            && unsafe { TerminateJobObject(job_handle.0, 1) }.is_err()
-        {
-            // Do not drop the job or stream workers. A later native drain can
-            // terminate this original job even after its root has exited.
-            owned_worker.job_stop_failed.store(true, Ordering::Release);
-        }
-        let _ = stopping;
-        // Explicit Stop must join both streams too; inherited descendant pipe
-        // handles cannot outlive a falsely completed run.
-        let stdout_result = stdout.join();
-        let stderr_result = stderr.join();
-        let (stdout, stdout_truncated) =
-            stdout_result.map_err(|_| "Command stdout worker failed")?;
-        let (stderr, stderr_truncated) =
-            stderr_result.map_err(|_| "Command stderr worker failed")?;
-        let exit_code = Some(status?);
-        let (history, exit_payload) = {
-            let mut runs = runs().lock().ok();
-            let Some(runs) = runs.as_mut() else {
-                return Err("Command completion history unavailable".into());
-            };
-            let Some(state) = runs.get_mut(&run_id) else {
-                return Err("Command completion ownership unavailable".into());
-            };
-            let stopped = state.stopping;
-            let terminal_kind = if stopped { "stopped" } else { "exit" };
-            let terminal_body = if stopped {
-                String::new()
-            } else {
-                exit_code.map(|c| c.to_string()).unwrap_or_default()
-            };
-            let sequence = next_sequence();
-            state.running = false;
-            state.finished_at_epoch_ms = Some(finished_at_epoch_ms);
-            state.exit_code = exit_code;
-            push_transcript(
-                &mut state.transcript,
-                QuickCommandTranscriptEntry {
+    let worker = std::thread::Builder::new()
+        .name("jasonshell-quick-command-run".into())
+        .spawn(move || {
+            let run_id_stdout = run_id.clone();
+            let run_id_stderr = run_id.clone();
+            let app_for_stdout = app_handle.clone();
+            let app_for_stderr = app_handle.clone();
+            let stdout =
+                crate::sync_ext::spawn_named("jasonshell-quick-command-stdout", move || {
+                    capture_stream(&app_for_stdout, stdout, true, run_id_stdout)
+                });
+            let stderr =
+                crate::sync_ext::spawn_named("jasonshell-quick-command-stderr", move || {
+                    capture_stream(&app_for_stderr, stderr, false, run_id_stderr)
+                });
+            let status = windows_launch::wait(&process);
+            #[cfg(test)]
+            if let Some(callback) = before_root_drain {
+                callback();
+            }
+            let finished_at_epoch_ms = current_epoch_ms();
+            let stopping = runs()
+                .lock_or_recover()
+                .get_mut(&run_id)
+                .map(claim_root_exit)
+                .unwrap_or(false);
+            #[cfg(windows)]
+            if !matches!(job_active_processes(&job_handle), Ok(0))
+                && unsafe { TerminateJobObject(job_handle.0, 1) }.is_err()
+            {
+                // Do not drop the job or stream workers. A later native drain can
+                // terminate this original job even after its root has exited.
+                owned_worker.job_stop_failed.store(true, Ordering::Release);
+            }
+            let _ = stopping;
+            // Explicit Stop must join both streams too; inherited descendant pipe
+            // handles cannot outlive a falsely completed run.
+            let stdout_result = stdout.join();
+            let stderr_result = stderr.join();
+            let (stdout, stdout_truncated) =
+                stdout_result.map_err(|_| "Command stdout worker failed")?;
+            let (stderr, stderr_truncated) =
+                stderr_result.map_err(|_| "Command stderr worker failed")?;
+            let exit_code = Some(status?);
+            let (snapshot, exit_payload) = {
+                let mut runs = runs().lock_or_recover();
+                let Some(state) = runs.get_mut(&run_id) else {
+                    return Err("Command completion ownership unavailable".into());
+                };
+                let stopped = state.stopping;
+                let terminal_kind = if stopped { "stopped" } else { "exit" };
+                let terminal_body = if stopped {
+                    String::new()
+                } else {
+                    exit_code.map(|c| c.to_string()).unwrap_or_default()
+                };
+                let sequence = next_sequence();
+                state.running = false;
+                state.finished_at_epoch_ms = Some(finished_at_epoch_ms);
+                state.exit_code = exit_code;
+                push_transcript(
+                    &mut state.transcript,
+                    QuickCommandTranscriptEntry {
+                        kind: terminal_kind.into(),
+                        body: terminal_body.clone(),
+                        request_id: None,
+                        prompt: None,
+                        secret: false,
+                        max_length: None,
+                        redacted: false,
+                        sequence,
+                        at_epoch_ms: finished_at_epoch_ms,
+                        pending: false,
+                    },
+                );
+                // RS-11: only copy under the RUNS lock; UTF-8 decode and sanitize of up to OUTPUT_LIMIT per stream
+                // happen after it is released (the run stays in the table until saved, so the copy is consistent:
+                // streams are joined and `running` is false, so nothing appends any more).
+                let snapshot = CompletionSnapshot {
+                    run_id: state.run_id.clone(),
+                    command_id: state.command_id.clone(),
+                    stopped_stdout: stopped.then(|| state.stdout.clone()),
+                    stopped_stderr: stopped.then(|| state.stderr.clone()),
+                    transcript: state.transcript.iter().cloned().collect(),
+                    stdout_truncated: stdout_truncated || state.stdout_truncated,
+                    stderr_truncated: stderr_truncated || state.stderr_truncated,
+                };
+                let payload = QuickCommandRunUpdatedPayload {
+                    run_id: state.run_id.clone(),
+                    command_id: state.command_id.clone(),
+                    process_id: state.process_id,
                     kind: terminal_kind.into(),
-                    body: terminal_body.clone(),
-                    request_id: None,
+                    body: terminal_body,
                     prompt: None,
-                    secret: false,
+                    request_id: None,
                     max_length: None,
+                    secret: false,
                     redacted: false,
                     sequence,
                     at_epoch_ms: finished_at_epoch_ms,
                     pending: false,
-                },
-            );
+                };
+                (snapshot, payload)
+            };
             let history = settings::QuickCommandRunHistoryEntry {
-                run_id: state.run_id.clone(),
-                command_id: state.command_id.clone(),
+                run_id: snapshot.run_id,
+                command_id: snapshot.command_id,
                 started_at_epoch_ms,
                 started_at_filetime_100ns,
                 finished_at_epoch_ms,
                 process_id,
                 exit_code,
-                stdout: if stopped {
-                    sanitize_terminal_text(&decode_terminal_bytes(&state.stdout))
-                } else {
-                    sanitize_terminal_text(&decode_terminal_bytes(&stdout))
-                },
-                stderr: if stopped {
-                    sanitize_terminal_text(&decode_terminal_bytes(&state.stderr))
-                } else {
-                    sanitize_terminal_text(&decode_terminal_bytes(&stderr))
-                },
-                transcript: state.transcript.iter().cloned().collect(),
-                stdout_truncated: stdout_truncated || state.stdout_truncated,
-                stderr_truncated: stderr_truncated || state.stderr_truncated,
+                stdout: sanitize_terminal_text(&decode_terminal_bytes(
+                    snapshot.stopped_stdout.as_deref().unwrap_or(&stdout),
+                )),
+                stderr: sanitize_terminal_text(&decode_terminal_bytes(
+                    snapshot.stopped_stderr.as_deref().unwrap_or(&stderr),
+                )),
+                transcript: snapshot.transcript,
+                stdout_truncated: snapshot.stdout_truncated,
+                stderr_truncated: snapshot.stderr_truncated,
                 running: false,
             };
-            let payload = QuickCommandRunUpdatedPayload {
-                run_id: state.run_id.clone(),
-                command_id: state.command_id.clone(),
-                process_id: state.process_id,
-                kind: terminal_kind.into(),
-                body: terminal_body,
-                prompt: None,
-                request_id: None,
-                max_length: None,
-                secret: false,
-                redacted: false,
-                sequence,
-                at_epoch_ms: finished_at_epoch_ms,
-                pending: false,
-            };
-            (history, payload)
-        };
-        let notification = notification_label.and_then(|label| {
-            let sample = crate::quick_command_notification::sample_completion(
-                &app_handle,
-                exit_code,
-                exit_payload.kind == "stopped",
-            )?;
-            let target = crate::quick_command_notification_queue::RunTarget {
-                command_id: history.command_id.clone(),
-                run_id: history.run_id.clone(),
-            };
-            Some((sample, target, label))
+            let notification = notification_label.and_then(|label| {
+                let sample = crate::quick_command_notification::sample_completion(
+                    &app_handle,
+                    exit_code,
+                    exit_payload.kind == "stopped",
+                )?;
+                let target = crate::quick_command_notification_queue::RunTarget {
+                    command_id: history.command_id.clone(),
+                    run_id: history.run_id.clone(),
+                };
+                Some((sample, target, label))
+            });
+            emit_run_snapshot(&app_handle, &exit_payload);
+            let saved = on_exit(history);
+            // UI/history state may retire now. OWNED_RUNS independently retains
+            // the original job and this worker until verified native reaping.
+            runs().lock_or_recover().remove(&run_id);
+            // The run left the live table and its record is saved: the feed's next read is authoritative.
+            notify_history(&app_handle);
+            if let Some((sample, target, label)) = notification {
+                crate::quick_command_notification::complete(
+                    &app_handle,
+                    sample,
+                    target,
+                    label,
+                    saved,
+                );
+            }
+            Ok(())
         });
-        emit_run_snapshot(&app_handle, &exit_payload);
-        let saved = on_exit(history);
-        // UI/history state may retire now. OWNED_RUNS independently retains
-        // the original job and this worker until verified native reaping.
-        runs()
-            .lock()
-            .map_err(|_| "Command history unavailable")?
-            .remove(&run_id);
-        // The run left the live table and its record is saved: the feed's next read is authoritative.
-        notify_history(&app_handle);
-        if let Some((sample, target, label)) = notification {
-            crate::quick_command_notification::complete(&app_handle, sample, target, label, saved);
-        }
-        Ok(())
-    });
     let result = match worker {
         Ok(worker) => {
             *owned
@@ -1703,7 +1705,8 @@ fn handle_marker(
         secret: marker.secret || kind == "password",
         max_length: marker.max_length.unwrap_or(4096),
     };
-    if let Ok(mut runs) = runs().lock() {
+    {
+        let mut runs = runs().lock_or_recover();
         if let Some(run) = runs.get_mut(run_id) {
             if !run.running || run.stopping || run.pending.is_some() {
                 return None;
@@ -1731,6 +1734,8 @@ fn handle_marker(
                 max_length,
                 ..pending
             });
+            // RS-11: release the RUNS lock before the IPC emit.
+            drop(runs);
             emit_run_snapshot(app_handle, &payload);
             return Some(payload);
         }
@@ -1743,20 +1748,33 @@ fn append_running_output(
     is_stdout: bool,
     chunk: &[u8],
 ) -> Option<QuickCommandRunUpdatedPayload> {
-    if let Ok(mut runs) = runs().lock() {
+    // RS-11: the ANSI decode is the expensive part and both reader threads contend on the global RUNS lock.
+    // Phase 1 (short lock) takes this stream's carry; each stream has exactly one reader thread, so nothing else
+    // touches it meanwhile. Decode runs unlocked; phase 2 puts the carry back and appends under the lock.
+    let mut carry = {
+        let mut runs = runs().lock_or_recover();
+        let run = runs.get_mut(run_id)?;
+        if !run.running {
+            return None;
+        }
+        std::mem::take(if is_stdout {
+            &mut run.stdout_carry
+        } else {
+            &mut run.stderr_carry
+        })
+    };
+    let body = decode_terminal_text_stateful(chunk, &mut carry, false);
+    {
+        let mut runs = runs().lock_or_recover();
         if let Some(run) = runs.get_mut(run_id) {
+            *(if is_stdout {
+                &mut run.stdout_carry
+            } else {
+                &mut run.stderr_carry
+            }) = carry;
             if !run.running {
                 return None;
             }
-            let body = decode_terminal_text_stateful(
-                chunk,
-                if is_stdout {
-                    &mut run.stdout_carry
-                } else {
-                    &mut run.stderr_carry
-                },
-                false,
-            );
             let sequence = next_sequence();
             let at_epoch_ms = current_epoch_ms();
             let kind = if is_stdout { "stdout" } else { "stderr" }.to_string();
@@ -2040,9 +2058,7 @@ fn stop_running_quick_command(
     run_id: &str,
 ) -> Result<(), String> {
     let started_at_filetime_100ns = {
-        let runs_guard = runs()
-            .lock()
-            .map_err(|_| "quick command runtime state is poisoned".to_string())?;
+        let runs_guard = runs().lock_or_recover();
         let run = runs_guard
             .get(run_id)
             .ok_or_else(|| "quick command is no longer running".to_string())?;
@@ -2057,9 +2073,7 @@ fn stop_running_quick_command(
     };
     let sequence = next_sequence();
     let (job, stopping_snapshot) = {
-        let mut runs_guard = runs()
-            .lock()
-            .map_err(|_| "quick command runtime state is poisoned".to_string())?;
+        let mut runs_guard = runs().lock_or_recover();
         let run = runs_guard
             .get(run_id)
             .ok_or_else(|| "quick command is no longer running".to_string())?;
@@ -2087,9 +2101,7 @@ fn stop_running_quick_command(
     let terminator = DefaultQuickCommandTerminator::new();
     if let Err(error) = terminator.terminate(process_id, started_at_filetime_100ns, job) {
         let output_snapshot = {
-            let mut runs_guard = runs()
-                .lock()
-                .map_err(|_| "quick command runtime state is poisoned".to_string())?;
+            let mut runs_guard = runs().lock_or_recover();
             let Some(run) = runs_guard.get_mut(run_id) else {
                 return Err(error);
             };
@@ -2539,6 +2551,78 @@ mod tests {
         }
     }
 
+    #[test]
+    fn append_running_output_restores_the_ansi_carry_and_releases_the_runs_lock() {
+        let run_id = "rs11-ansi-carry";
+        runs()
+            .lock_or_recover()
+            .insert(run_id.into(), quick_command_test_state(run_id));
+        // An escape sequence split across two chunks must decode to the same text as one chunk.
+        let first = append_running_output(run_id, true, b"\x1b[3").expect("run is live");
+        assert!(
+            !matches!(runs().try_lock(), Err(std::sync::TryLockError::WouldBlock)),
+            "RUNS must not stay locked after append"
+        );
+        let second = append_running_output(run_id, true, b"1mred\x1b[0m").expect("run is live");
+        let combined = format!("{}{}", first.body, second.body);
+        assert_eq!(combined, "red");
+        {
+            let runs = runs().lock_or_recover();
+            let run = runs.get(run_id).unwrap();
+            assert!(run.stdout.ends_with(b"red"));
+            assert!(second.sequence > first.sequence);
+        }
+        runs().lock_or_recover().remove(run_id);
+    }
+
+    #[test]
+    fn a_poisoned_runs_lock_still_appends_output_and_retires_the_run() {
+        let run_id = "rs12-poisoned-runs";
+        runs()
+            .lock_or_recover()
+            .insert(run_id.into(), quick_command_test_state(run_id));
+        // A panic while holding RUNS (another run's reader, say) poisons the global table.
+        let _ = std::thread::spawn(|| {
+            let _guard = runs().lock().unwrap();
+            panic!("poison RUNS on purpose");
+        })
+        .join();
+        assert!(runs().is_poisoned());
+        // Output is neither dropped nor the taken ANSI carry lost.
+        let first = append_running_output(run_id, true, b"\x1b[3").expect("append after poison");
+        let second =
+            append_running_output(run_id, true, b"2mok\x1b[0m").expect("append after poison");
+        assert_eq!(format!("{}{}", first.body, second.body), "ok");
+        // The completion worker's steps: claim the root exit, then remove the finished run.
+        let stopping = runs()
+            .lock_or_recover()
+            .get_mut(run_id)
+            .map(claim_root_exit)
+            .unwrap_or(false);
+        assert!(!stopping);
+        runs().lock_or_recover().remove(run_id);
+        assert!(!runs().lock_or_recover().contains_key(run_id));
+        // Leave the shared table healthy for the other tests in this binary.
+        runs().clear_poison();
+    }
+
+    #[test]
+    fn append_running_output_ignores_unknown_and_finished_runs() {
+        assert!(append_running_output("rs11-missing", true, b"x").is_none());
+        let run_id = "rs11-finished";
+        let mut state = quick_command_test_state(run_id);
+        state.running = false;
+        runs().lock_or_recover().insert(run_id.into(), state);
+        assert!(append_running_output(run_id, false, b"late").is_none());
+        let stderr_before = runs().lock_or_recover().get(run_id).unwrap().stderr.clone();
+        assert_eq!(
+            stderr_before,
+            b"warn".to_vec(),
+            "finished runs keep their buffers"
+        );
+        runs().lock_or_recover().remove(run_id);
+    }
+
     #[cfg(windows)]
     fn quick_command_test_job_handle() -> Arc<QuickCommandJobHandle> {
         Arc::new(QuickCommandJobHandle(HANDLE(std::ptr::null_mut())))
@@ -2747,7 +2831,7 @@ mod tests {
     fn terminal_run_stays_queryable_until_event_and_persistence() {
         let source = quick_commands_production_source();
         let terminalize = source
-            .find("let (history, exit_payload) = {")
+            .find("let (snapshot, exit_payload) = {")
             .expect("waiter must build terminal state");
         let emit = source[terminalize..]
             .find("emit_run_snapshot(&app_handle, &exit_payload)")
@@ -2784,7 +2868,7 @@ mod tests {
             .expect("owned completion authority")
             .1;
         let worker = owned_worker
-            .split_once("let worker = std::thread::Builder::new().spawn(move || {")
+            .split_once("let worker = std::thread::Builder::new()")
             .expect("owned completion worker")
             .1;
         let terminate = worker

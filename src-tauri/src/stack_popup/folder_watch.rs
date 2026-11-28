@@ -2,6 +2,7 @@
 //! by the renderer; generation retirement precedes cancellation and slow joins.
 //! The native worker uses ReadDirectoryChangesW, not interval scanning.
 
+use crate::sync_ext::LockExt;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -130,6 +131,49 @@ pub(crate) struct FolderWatchRuntime {
     #[cfg(windows)]
     retired_watches: Mutex<Vec<Arc<Mutex<ProductionWatch>>>>,
     retirement_workers: crate::shutdown_workers::WorkerGroup,
+}
+
+impl FolderWatchRuntime {
+    /// Change callback body: under the registry lock only the generation is checked and the payload is built;
+    /// `emit` runs after the guard is dropped so a slow or re-entrant IPC emit cannot stall start/retire (RS-11).
+    /// A generation that retires between the check and the emit yields at worst one stale `watch_id` event, which
+    /// the renderer already ignores.
+    fn dispatch_change(&self, token: u64, watch_id: &str, emit: impl FnOnce(FolderChanged)) {
+        let event = {
+            let registry = self.registry.lock_or_recover();
+            registry
+                .generation
+                .is_current(token)
+                .then(|| FolderChanged {
+                    watch_id: watch_id.to_owned(),
+                })
+        };
+        if let Some(event) = event {
+            emit(event);
+        }
+    }
+
+    /// Error callback body: retire the generation under the lock, wake admission waiters, then emit unlocked.
+    fn dispatch_error(
+        &self,
+        token: u64,
+        visible: bool,
+        watch_id: &str,
+        emit: impl FnOnce(FolderWatchError),
+    ) {
+        let event = {
+            let mut registry = self.registry.lock_or_recover();
+            (registry.generation.retire(token) && visible).then(|| FolderWatchError {
+                watch_id: watch_id.to_owned(),
+                message: "Folder watching stopped; use Refresh or reopen the folder to retry"
+                    .to_string(),
+            })
+        };
+        self.changed.notify_all();
+        if let Some(event) = event {
+            emit(event);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -288,20 +332,15 @@ impl FolderWatchRuntime {
             if !native_visible(hwnd) {
                 return;
             }
-            let Ok(registry) = runtime.registry.lock() else {
-                return;
-            };
-            if !registry.generation.is_current(token) {
-                return;
-            }
-            let _ = crate::ipc::emit::to_label(
-                &destination,
-                destination.label(),
-                crate::contracts::events::STACK_FOLDER_CHANGED,
-                FolderChanged {
-                    watch_id: event_id.clone(),
-                },
-            );
+            // The registry lock is released before the IPC emit (audit RS-11).
+            runtime.dispatch_change(token, &event_id, |event| {
+                let _ = crate::ipc::emit::to_label(
+                    &destination,
+                    destination.label(),
+                    crate::contracts::events::STACK_FOLDER_CHANGED,
+                    event,
+                );
+            });
         });
         let weak = Arc::downgrade(self);
         let destination = window.clone();
@@ -311,23 +350,14 @@ impl FolderWatchRuntime {
                 return;
             };
             let visible = native_visible(hwnd);
-            let Ok(mut registry) = runtime.registry.lock() else {
-                return;
-            };
-            if registry.generation.retire(token) && visible {
+            runtime.dispatch_error(token, visible, &event_id, |event| {
                 let _ = crate::ipc::emit::to_label(
                     &destination,
                     destination.label(),
                     crate::contracts::events::STACK_FOLDER_WATCH_ERROR,
-                    FolderWatchError {
-                        watch_id: event_id.clone(),
-                        message:
-                            "Folder watching stopped; use Refresh or reopen the folder to retry"
-                                .to_string(),
-                    },
+                    event,
                 );
-            }
-            runtime.changed.notify_all();
+            });
         });
         let watch = ProductionWatch::start(targets, on_change, on_error)?;
         let visible = visible_instance(window);
@@ -636,4 +666,91 @@ mod acceptance {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/native/stack_folder_watch.rs"
     ));
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn runtime_with_current_token() -> (FolderWatchRuntime, u64) {
+        let runtime = FolderWatchRuntime::default();
+        let token = runtime.registry.lock_or_recover().generation.reserve();
+        (runtime, token)
+    }
+
+    #[test]
+    fn change_emit_runs_without_the_registry_lock() {
+        let (runtime, token) = runtime_with_current_token();
+        let lock_free_during_emit = Cell::new(false);
+        let emitted = Cell::new(false);
+        runtime.dispatch_change(token, "w1", |event| {
+            assert_eq!(event.watch_id, "w1");
+            lock_free_during_emit.set(runtime.registry.try_lock().is_ok());
+            emitted.set(true);
+        });
+        assert!(emitted.get(), "current generation must emit");
+        assert!(
+            lock_free_during_emit.get(),
+            "registry lock must not be held across emit"
+        );
+    }
+
+    #[test]
+    fn change_emit_is_skipped_for_a_stale_generation() {
+        let (runtime, token) = runtime_with_current_token();
+        runtime.registry.lock_or_recover().generation.retire(token);
+        runtime.dispatch_change(token, "w1", |_| panic!("stale generation must not emit"));
+    }
+
+    #[test]
+    fn error_emit_retires_once_and_runs_without_the_registry_lock() {
+        let (runtime, token) = runtime_with_current_token();
+        let lock_free_during_emit = Cell::new(false);
+        let emits = Cell::new(0);
+        runtime.dispatch_error(token, true, "w1", |event| {
+            assert_eq!(event.watch_id, "w1");
+            lock_free_during_emit.set(runtime.registry.try_lock().is_ok());
+            emits.set(emits.get() + 1);
+        });
+        assert_eq!(emits.get(), 1);
+        assert!(
+            lock_free_during_emit.get(),
+            "registry lock must not be held across emit"
+        );
+        assert!(!runtime
+            .registry
+            .lock_or_recover()
+            .generation
+            .is_current(token));
+        runtime.dispatch_error(token, true, "w1", |_| panic!("second error must not emit"));
+    }
+
+    #[test]
+    fn error_for_a_hidden_window_retires_without_emitting() {
+        let (runtime, token) = runtime_with_current_token();
+        runtime.dispatch_error(token, false, "w1", |_| {
+            panic!("hidden window must not emit")
+        });
+        assert!(!runtime
+            .registry
+            .lock_or_recover()
+            .generation
+            .is_current(token));
+    }
+
+    #[test]
+    fn dispatch_recovers_a_poisoned_registry() {
+        let (runtime, token) = runtime_with_current_token();
+        let runtime = Arc::new(runtime);
+        let poisoner = Arc::clone(&runtime);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.registry.lock().unwrap();
+            panic!("poison registry");
+        })
+        .join();
+        let emitted = Cell::new(false);
+        runtime.dispatch_change(token, "w1", |_| emitted.set(true));
+        assert!(emitted.get());
+    }
 }

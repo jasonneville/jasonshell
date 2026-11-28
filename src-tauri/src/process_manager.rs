@@ -1,10 +1,12 @@
 use crate::ipc::IpcError;
 use crate::surface_hide::{request_hide, Outcome, Reason};
+use crate::sync_ext::LockExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+mod command_line;
 #[cfg(target_os = "windows")]
 mod native_runtime;
 #[cfg(target_os = "windows")]
@@ -45,9 +47,20 @@ fn authorize_process_manager(window: &WebviewWindow) -> Result<(), IpcError> {
 #[cfg(target_os = "windows")]
 pub fn suspend_system_info(app: &AppHandle) -> Result<(), String> {
     let runtime = app.state::<SystemInfoRuntime>();
-    let mut state = runtime.inner.lock().map_err(|_| "state unavailable")?;
-    state.suspend();
+    {
+        let mut state = runtime.inner.lock_or_recover();
+        state.suspend();
+    }
+    runtime.wake();
     Ok(())
+}
+/// Shell window events feed the scheduler (RS-05): it never asks the window
+/// for focus on a timer. `false` also covers destruction.
+#[cfg(target_os = "windows")]
+pub fn note_focus(app: &AppHandle, focused: bool) {
+    if let Some(runtime) = app.try_state::<SystemInfoRuntime>() {
+        runtime.set_focused(focused);
+    }
 }
 #[cfg(target_os = "windows")]
 pub fn retire_system_info(app: &AppHandle) -> Result<ProcessManagerContext, String> {
@@ -55,11 +68,12 @@ pub fn retire_system_info(app: &AppHandle) -> Result<ProcessManagerContext, Stri
     // commit before emission; never reread its context for this close event.
     let context = {
         let runtime = app.state::<SystemInfoRuntime>();
-        let mut state = runtime.inner.lock().map_err(|_| "state unavailable")?;
+        let mut state = runtime.inner.lock_or_recover();
         state.invalidate();
         state.coordinator.hide().map_err(str::to_owned)?;
         state.coordinator.context()
     };
+    app.state::<SystemInfoRuntime>().wake();
     #[derive(Clone, Serialize)]
     struct ClosedPayload {
         context: ProcessManagerContext,
@@ -88,7 +102,7 @@ pub fn get_process_manager_context(
 ) -> Result<ProcessManagerContext, IpcError> {
     authorize_process_manager(&window)?;
     let runtime = window.state::<SystemInfoRuntime>();
-    let state = runtime.inner.lock().map_err(|_| "state unavailable")?;
+    let state = runtime.inner.lock_or_recover();
     Ok(state.coordinator.context())
 }
 #[tauri::command]
@@ -110,7 +124,7 @@ pub fn set_process_manager_tab(
     let focused = window.is_focused().unwrap_or(false);
     let runtime = window.state::<SystemInfoRuntime>();
     let context = {
-        let mut state = runtime.inner.lock().map_err(|_| "state unavailable")?;
+        let mut state = runtime.inner.lock_or_recover();
         let context = state
             .coordinator
             .activate(open_generation, tab_revision, tab, visible, focused)
@@ -122,6 +136,7 @@ pub fn set_process_manager_tab(
         context
     };
     runtime.start(window.app_handle());
+    runtime.wake();
     Ok(context)
 }
 #[tauri::command]
@@ -142,7 +157,7 @@ pub fn get_system_info_snapshot(
         return Err(IpcError::stale("inactive context"));
     }
     let runtime = window.state::<SystemInfoRuntime>();
-    let state = runtime.inner.lock().map_err(|_| "state unavailable")?;
+    let state = runtime.inner.lock_or_recover();
     let context = state.coordinator.context();
     if !context.visible
         || context.active_tab != ProcessManagerTab::SystemInfo
@@ -411,7 +426,7 @@ fn place_and_show(
     })?;
     let context = {
         let runtime = app_handle.state::<SystemInfoRuntime>();
-        let mut state = runtime.inner.lock().map_err(|_| "state unavailable")?;
+        let mut state = runtime.inner.lock_or_recover();
         state.invalidate();
         state
             .coordinator
@@ -992,6 +1007,8 @@ fn record_cpu_snapshot(pid: u32, snapshot: ProcessCpuSnapshot) -> Option<f64> {
 
 #[cfg(target_os = "windows")]
 mod windows_impl {
+    use super::command_line::{self, CommandLineCache};
+    use super::ProcessWorkspaceHint;
     use super::{
         critical_process_refusal, enrich_process_tree, execute_kill_after_identity_revalidation,
         is_access_denied_status, is_pid_killable, normalize_path_for_match, record_cpu_snapshot,
@@ -1003,15 +1020,18 @@ mod windows_impl {
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
     use std::path::Path;
+    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, NTSTATUS};
+    use windows::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_LISTEN,
         TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows::Win32::Networking::WinSock::AF_INET;
-    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -1025,9 +1045,7 @@ mod windows_impl {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::{
         GetProcessTimes, IsProcessCritical, OpenProcess, QueryFullProcessImageNameW,
-        TerminateProcess, PEB, PROCESS_BASIC_INFORMATION, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
-        RTL_USER_PROCESS_PARAMETERS,
+        TerminateProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
 
     pub(super) fn list_processes() -> Result<Vec<ProcessInfo>, String> {
@@ -1067,6 +1085,7 @@ mod windows_impl {
         });
         enrich_process_tree(&mut processes);
         retain_process_snapshots(processes.iter().map(|process| process.pid));
+        evict_dead_command_lines(&processes);
         Ok(processes)
     }
 
@@ -1159,15 +1178,9 @@ mod windows_impl {
         total_memory_bytes: Option<u64>,
     ) -> ProcessInfo {
         let pid = entry.th32ProcessID;
-        let process_handle = unsafe {
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
-                false,
-                pid,
-            )
-        }
-        .ok()
-        .or_else(|| unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok());
+        // WIN-28: command lines come from ProcessCommandLineInformation, so the query-only right suffices.
+        let process_handle =
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok();
         let process_name = wide_c_string(&entry.szExeFile)
             .trim_end_matches(".exe")
             .to_string();
@@ -1178,13 +1191,19 @@ mod windows_impl {
         let executable_path = process_handle.and_then(process_image_path);
         let normalized_image_path = executable_path.as_deref().map(normalize_path_for_match);
         let icon_url = process_icon_url(executable_path.as_deref());
-        let raw_command_line = process_handle.and_then(process_command_line);
-        // Workspace hints need the raw line; only the masked line leaves this builder.
-        let workspace_hint =
-            workspace_hint_from_metadata(executable_path.as_deref(), raw_command_line.as_deref());
-        let command_line = raw_command_line
-            .as_deref()
-            .map(crate::diagnostics::mask_command_line);
+        let creation_key = process_handle.and_then(process_creation_time_100ns);
+        let (command_line, workspace_hint) = match process_handle {
+            Some(handle) => cached_command_line_fields(
+                handle,
+                pid,
+                creation_key.as_deref(),
+                executable_path.as_deref(),
+            ),
+            None => (
+                None,
+                workspace_hint_from_metadata(executable_path.as_deref(), None),
+            ),
+        };
         let process_is_killable = is_pid_killable(pid, current_pid)
             && critical_process_refusal(
                 pid,
@@ -1428,80 +1447,116 @@ mod windows_impl {
         ports_by_pid
     }
 
+    static COMMAND_LINE_CACHE: OnceLock<Mutex<CommandLineCache<CommandLineFields>>> =
+        OnceLock::new();
+
+    fn command_line_cache() -> &'static Mutex<CommandLineCache<CommandLineFields>> {
+        COMMAND_LINE_CACHE.get_or_init(|| Mutex::new(CommandLineCache::default()))
+    }
+
+    /// Drops cached command lines of processes that are gone (call with the live enumeration).
+    fn evict_dead_command_lines(processes: &[ProcessInfo]) {
+        let live: std::collections::HashSet<(u32, &str)> = processes
+            .iter()
+            .filter_map(|p| Some((p.pid, p.creation_time_100ns.as_deref()?)))
+            .collect();
+        if let Ok(mut cache) = command_line_cache().lock() {
+            cache.retain_live(|pid, creation| live.contains(&(pid, creation)));
+        }
+    }
+
+    /// Fields derived from a process's command line. Only the masked line and the workspace hint are
+    /// cached (SEC-10): the raw line stays transient inside `cached_command_line_fields`.
+    #[derive(Clone)]
+    struct CommandLineFields {
+        command_line: String,
+        workspace_hint: Option<ProcessWorkspaceHint>,
+    }
+
+    /// Cached by `(pid, creation_time)`: a live process's command line never changes. Returns the
+    /// masked command line and the workspace hint derived from the raw line.
+    fn cached_command_line_fields(
+        process_handle: HANDLE,
+        pid: u32,
+        creation_time: Option<&str>,
+        executable_path: Option<&str>,
+    ) -> (Option<String>, Option<ProcessWorkspaceHint>) {
+        if let Some(creation) = creation_time {
+            if let Some(hit) = command_line_cache()
+                .lock()
+                .ok()
+                .and_then(|cache| cache.get(pid, creation))
+            {
+                return (Some(hit.command_line), hit.workspace_hint);
+            }
+        }
+        let raw_command_line = process_command_line(process_handle);
+        // Workspace hints need the raw line; only the masked line leaves this builder.
+        let workspace_hint =
+            workspace_hint_from_metadata(executable_path, raw_command_line.as_deref());
+        let command_line = raw_command_line
+            .as_deref()
+            .map(crate::diagnostics::mask_command_line);
+        if let (Some(creation), Some(masked)) = (creation_time, command_line.as_ref()) {
+            if let Ok(mut cache) = command_line_cache().lock() {
+                cache.insert(
+                    pid,
+                    creation,
+                    CommandLineFields {
+                        command_line: masked.clone(),
+                        workspace_hint: workspace_hint.clone(),
+                    },
+                );
+            }
+        }
+        (command_line, workspace_hint)
+    }
+
+    /// `NtQueryInformationProcess(ProcessCommandLineInformation)`: needs only
+    /// `PROCESS_QUERY_LIMITED_INFORMATION` (no `PROCESS_VM_READ`, no PEB walk). Size query first
+    /// (`STATUS_INFO_LENGTH_MISMATCH`), then a bounded buffer.
     fn process_command_line(process_handle: HANDLE) -> Option<String> {
-        let mut basic_info = PROCESS_BASIC_INFORMATION::default();
+        const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+        const STATUS_BUFFER_OVERFLOW: i32 = 0x8000_0005_u32 as i32;
+        const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
+        let mut needed = 0_u32;
         let status = unsafe {
             NtQueryInformationProcess(
                 process_handle,
-                0,
-                (&mut basic_info as *mut PROCESS_BASIC_INFORMATION).cast::<c_void>(),
-                size_of::<PROCESS_BASIC_INFORMATION>() as u32,
+                ProcessCommandLineInformation,
                 std::ptr::null_mut(),
+                0,
+                &mut needed,
             )
         };
-        if status.0 < 0 || basic_info.PebBaseAddress.is_null() {
+        if !matches!(
+            status.0,
+            STATUS_INFO_LENGTH_MISMATCH | STATUS_BUFFER_OVERFLOW | STATUS_BUFFER_TOO_SMALL
+        ) || !command_line::reply_size_acceptable(needed as usize)
+        {
             return None;
         }
-
-        let peb: PEB =
-            read_remote_value(process_handle, basic_info.PebBaseAddress.cast::<c_void>())?;
-        if peb.ProcessParameters.is_null() {
-            return None;
-        }
-        let parameters = read_remote_value::<RTL_USER_PROCESS_PARAMETERS>(
-            process_handle,
-            peb.ProcessParameters.cast::<c_void>(),
-        )?;
-        let command_line = parameters.CommandLine;
-        let char_count = usize::from(command_line.Length) / size_of::<u16>();
-        if char_count == 0 || char_count > 32_768 || command_line.Buffer.0.is_null() {
-            return None;
-        }
-
-        let mut buffer = vec![0_u16; char_count];
-        let mut bytes_read = 0_usize;
-        unsafe {
-            ReadProcessMemory(
+        // u64 storage keeps the UNICODE_STRING header pointer-aligned.
+        let mut storage = vec![0_u64; (needed as usize).div_ceil(size_of::<u64>())];
+        let capacity = storage.len() * size_of::<u64>();
+        let base = storage.as_mut_ptr().cast::<c_void>();
+        let mut returned = 0_u32;
+        let status = unsafe {
+            NtQueryInformationProcess(
                 process_handle,
-                command_line.Buffer.0.cast::<c_void>(),
-                buffer.as_mut_ptr().cast::<c_void>(),
-                usize::from(command_line.Length),
-                Some(&mut bytes_read),
+                ProcessCommandLineInformation,
+                base,
+                capacity as u32,
+                &mut returned,
             )
-            .ok()?;
-        }
-        if bytes_read < usize::from(command_line.Length) {
+        };
+        if status.0 < 0 {
             return None;
         }
-
-        let command_line = String::from_utf16_lossy(&buffer).trim().to_string();
-        (!command_line.is_empty()).then_some(command_line)
-    }
-
-    fn read_remote_value<T: Default>(process_handle: HANDLE, address: *const c_void) -> Option<T> {
-        let mut value = T::default();
-        let mut bytes_read = 0_usize;
-        unsafe {
-            ReadProcessMemory(
-                process_handle,
-                address,
-                (&mut value as *mut T).cast::<c_void>(),
-                size_of::<T>(),
-                Some(&mut bytes_read),
-            )
-            .ok()?;
-        }
-        (bytes_read == size_of::<T>()).then_some(value)
-    }
-
-    extern "system" {
-        fn NtQueryInformationProcess(
-            process_handle: HANDLE,
-            process_information_class: u32,
-            process_information: *mut c_void,
-            process_information_length: u32,
-            return_length: *mut u32,
-        ) -> NTSTATUS;
+        let used = (returned as usize).min(capacity);
+        // SAFETY: `storage` owns `capacity` initialised bytes; `used <= capacity`.
+        let bytes = unsafe { std::slice::from_raw_parts(base.cast::<u8>(), used) };
+        command_line::parse_command_line_reply(bytes, base as usize)
     }
 
     fn process_cpu_snapshot(
@@ -1639,6 +1694,56 @@ mod windows_impl {
         ticks
             .checked_sub(UNIX_EPOCH_FILETIME_TICKS)
             .map(|unix_ticks| unix_ticks / 10_000)
+    }
+
+    #[cfg(test)]
+    mod command_line_native_tests {
+        use super::*;
+
+        fn own_handle() -> HANDLE {
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, std::process::id()) }
+                .expect("open own process")
+        }
+
+        #[test]
+        fn real_nt_query_returns_own_command_line_with_exe_name() {
+            let handle = own_handle();
+            let line = process_command_line(handle).expect("class 60 command line");
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            let exe = std::env::current_exe().unwrap();
+            let name = exe.file_name().unwrap().to_string_lossy().to_lowercase();
+            let stem = name.trim_end_matches(".exe");
+            assert!(line.to_lowercase().contains(stem), "{line} lacks {stem}");
+        }
+
+        #[test]
+        fn fields_are_cached_masked_and_stable() {
+            let handle = own_handle();
+            let creation = process_creation_time_100ns(handle).expect("creation time");
+            let pid = std::process::id();
+            let first = cached_command_line_fields(handle, pid, Some(&creation), None);
+            let cached = command_line_cache()
+                .lock()
+                .unwrap()
+                .get(pid, &creation)
+                .expect("entry cached after first read");
+            let second = cached_command_line_fields(handle, pid, Some(&creation), None);
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            assert_eq!(first.0, second.0);
+            assert_eq!(first.0.as_deref(), Some(cached.command_line.as_str()));
+            // Cache holds exactly what leaves the builder (already masked).
+            assert_eq!(
+                first
+                    .0
+                    .as_deref()
+                    .map(crate::diagnostics::mask_command_line),
+                first.0
+            );
+        }
     }
 
     #[cfg(test)]
@@ -2123,3 +2228,5 @@ mod tests {
 mod security_seam_tests;
 #[cfg(test)]
 mod security_tests;
+#[cfg(all(test, target_os = "windows"))]
+mod speed_tests;

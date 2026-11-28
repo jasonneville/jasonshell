@@ -7,6 +7,19 @@ export const TRANSCRIPT_FONT_DEFAULT_PX = 11;
 export const TRANSCRIPT_FONT_MIN_PX = 9;
 export const TRANSCRIPT_FONT_MAX_PX = 28;
 export const TRANSCRIPT_SEGMENT_CACHE_LIMIT = 256;
+/** DOM rows rendered per run before "Show earlier"; Rust/lib already cap a run at 256 rows. */
+export const TRANSCRIPT_INITIAL_ROWS = 64;
+export const TRANSCRIPT_ROWS_STEP = 64;
+
+type TranscriptLine = QuickCommandRunHistoryEntry['transcript'][number];
+
+/** The newest `visible` rows, plus a leading `system` marker (e.g. truncation notice) kept above the hidden rows. */
+export function transcriptWindow(lines: readonly TranscriptLine[], visible: number): { rows: TranscriptLine[]; pinned: TranscriptLine | null; hidden: number } {
+  const start = Math.max(0, lines.length - Math.max(1, visible));
+  if (start === 0) return { rows: lines.slice(), pinned: null, hidden: 0 };
+  const pinned = lines[0].kind === 'system' ? lines[0] : null;
+  return { rows: lines.slice(start), pinned, hidden: start - (pinned ? 1 : 0) };
+}
 
 const TRANSCRIPT_PROMPT_PATTERN = /^((?:PS\s+)?(?:(?:[A-Za-z]:[\\/]|~[\\/]|\.\.[\\/]|\.\/[\\/]|[^\s:@]+@[^\s:@]+[:/]|[^\s]+:[\\/])[^^\n]*?[>$#❯])\s+)/u;
 const TRANSCRIPT_TOKEN_PATTERNS = [

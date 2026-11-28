@@ -2,9 +2,10 @@ use crate::ipc::IpcError;
 use crate::lazy_windows::Intent;
 use crate::shell_windows::{STACK_POPUP_LABEL, TOP_BAR_LABEL};
 use crate::stack_popup::models::{
-    ShowStackPopupRequest, StackPopupLogicalSize, StackPopupRuntimeState,
+    ShowStackPopupRequest, StackPopupLogicalSize, StackPopupWindowState,
 };
 use crate::stack_popup::paths::normalize_existing_dir;
+use crate::sync_ext::LockExt;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ pub(crate) async fn reopen_stack_popup_window(
     app_handle: AppHandle,
     intent: Intent,
 ) -> Result<(), String> {
-    let request = latest_stack_popup_request(app_handle.state::<Mutex<StackPopupRuntimeState>>())
+    let request = latest_stack_popup_request(app_handle.state::<Mutex<StackPopupWindowState>>())
         .ok_or_else(|| "Stack popup request is unavailable".to_string())?;
     show_stack_popup_window_inner(app_handle, request, false, intent).await
 }
@@ -66,7 +67,7 @@ async fn show_stack_popup_window_inner(
         return Ok(());
     }
     store_latest_request(
-        &app_handle.state::<Mutex<StackPopupRuntimeState>>(),
+        &app_handle.state::<Mutex<StackPopupWindowState>>(),
         request.clone(),
     );
     crate::lazy_windows::open_for(&app_handle, intent, move |popup| {
@@ -84,7 +85,7 @@ fn place_and_show(
     emit_open_event: bool,
 ) -> Result<(), IpcError> {
     let app_handle = popup.app_handle();
-    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app_handle.state::<Mutex<StackPopupWindowState>>();
     let top = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -150,9 +151,9 @@ fn place_and_show(
 }
 
 pub(crate) fn hide_stack_popup_window(app_handle: AppHandle) -> Result<(), String> {
-    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app_handle.state::<Mutex<StackPopupWindowState>>();
     {
-        let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+        let mut guard = state.lock_or_recover();
         if guard.native_drag_active {
             return Ok(());
         }
@@ -176,10 +177,7 @@ pub(crate) fn hide_stack_popup_window(app_handle: AppHandle) -> Result<(), Strin
         .map_err(|error| format!("Failed to hide the stack popup: {error}"));
     #[cfg(windows)]
     {
-        state
-            .lock()
-            .map_err(|_| "Stack popup state unavailable")?
-            .local_drop_hiding = false;
+        state.lock_or_recover().local_drop_hiding = false;
     }
     hidden?;
     super::folder_watch::retire(&app_handle);
@@ -204,24 +202,18 @@ pub(crate) fn hide_stack_popup_window(app_handle: AppHandle) -> Result<(), Strin
 }
 
 pub(crate) fn latest_stack_popup_request(
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
 ) -> Option<ShowStackPopupRequest> {
-    state
-        .lock()
-        .expect("stack popup runtime state is poisoned")
-        .latest_request
-        .clone()
+    state.lock_or_recover().latest_request.clone()
 }
 
 pub(crate) fn suppress_stack_popup_focus_loss(app_handle: &AppHandle) -> bool {
-    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app_handle.state::<Mutex<StackPopupWindowState>>();
     suppress_stack_popup_focus_loss_for_runtime_state(&state)
 }
 
-fn suppress_stack_popup_focus_loss_for_runtime_state(
-    state: &Mutex<StackPopupRuntimeState>,
-) -> bool {
-    let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+fn suppress_stack_popup_focus_loss_for_runtime_state(state: &Mutex<StackPopupWindowState>) -> bool {
+    let mut guard = state.lock_or_recover();
     if guard.native_drag_active {
         return true;
     }
@@ -238,68 +230,68 @@ fn suppress_stack_popup_focus_loss_for_runtime_state(
 }
 
 pub(crate) fn suppress_next_stack_popup_focus_loss(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackPopupWindowState>>,
 ) {
     suppress_next_stack_popup_focus_loss_for_runtime_state(state);
 }
 
-fn suppress_next_stack_popup_focus_loss_for_runtime_state(state: &Mutex<StackPopupRuntimeState>) {
+fn suppress_next_stack_popup_focus_loss_for_runtime_state(state: &Mutex<StackPopupWindowState>) {
     let expires_at =
         current_time_millis().saturating_add(STACK_POPUP_FOCUS_LOSS_SUPPRESSION_TTL_MS);
-    let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+    let mut guard = state.lock_or_recover();
     guard.focus_loss_suppression_expires_at_ms = Some(expires_at);
 }
 
 pub(crate) fn clear_stack_popup_focus_loss_suppression(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackPopupWindowState>>,
 ) {
     clear_stack_popup_focus_loss_suppression_for_runtime_state(state);
 }
 
 fn clear_stack_popup_focus_loss_suppression_for_runtime_state(
-    state: &Mutex<StackPopupRuntimeState>,
+    state: &Mutex<StackPopupWindowState>,
 ) {
-    let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+    let mut guard = state.lock_or_recover();
     guard.focus_loss_suppression_expires_at_ms = None;
 }
 
 pub(crate) fn suppress_next_stack_popup_topmost_restore(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackPopupWindowState>>,
 ) {
     suppress_next_stack_popup_topmost_restore_for_runtime_state(state);
 }
 
 fn suppress_next_stack_popup_topmost_restore_for_runtime_state(
-    state: &Mutex<StackPopupRuntimeState>,
+    state: &Mutex<StackPopupWindowState>,
 ) {
     let expires_at =
         current_time_millis().saturating_add(STACK_POPUP_TOPMOST_RESTORE_SUPPRESSION_TTL_MS);
-    let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+    let mut guard = state.lock_or_recover();
     guard.topmost_restore_suppression_expires_at_ms = Some(expires_at);
 }
 
 pub(crate) fn clear_stack_popup_topmost_restore_suppression(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackPopupWindowState>>,
 ) {
     clear_stack_popup_topmost_restore_suppression_for_runtime_state(state);
 }
 
 fn clear_stack_popup_topmost_restore_suppression_for_runtime_state(
-    state: &Mutex<StackPopupRuntimeState>,
+    state: &Mutex<StackPopupWindowState>,
 ) {
-    let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+    let mut guard = state.lock_or_recover();
     guard.topmost_restore_suppression_expires_at_ms = None;
 }
 
 pub(crate) fn suppress_stack_popup_topmost_restore(app_handle: &AppHandle) -> bool {
-    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app_handle.state::<Mutex<StackPopupWindowState>>();
     suppress_stack_popup_topmost_restore_for_runtime_state(&state)
 }
 
 fn suppress_stack_popup_topmost_restore_for_runtime_state(
-    state: &Mutex<StackPopupRuntimeState>,
+    state: &Mutex<StackPopupWindowState>,
 ) -> bool {
-    let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+    let mut guard = state.lock_or_recover();
     if guard.native_drag_active {
         return true;
     }
@@ -328,10 +320,9 @@ impl NativeDragHold {
 #[cfg(target_os = "windows")]
 impl Drop for NativeDragHold {
     fn drop(&mut self) {
-        let state = self.app.state::<Mutex<StackPopupRuntimeState>>();
-        if let Ok(mut guard) = state.lock() {
-            guard.native_drag_active = false;
-        }
+        let state = self.app.state::<Mutex<StackPopupWindowState>>();
+        // Must always clear, even after a poisoned lock, or later drags are refused as "already-active".
+        state.lock_or_recover().native_drag_active = false;
         // A focus event can arrive after OLE returns; suppress that event without refocusing.
         suppress_next_stack_popup_focus_loss_for_runtime_state(&state);
         if let Some(popup) = self.app.get_webview_window(STACK_POPUP_LABEL) {
@@ -354,7 +345,7 @@ fn current_time_millis() -> u64 {
 #[cfg(target_os = "windows")]
 fn restore_stack_popup_topmost_if_allowed(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackPopupWindowState>>,
 ) {
     if suppress_stack_popup_topmost_restore_for_runtime_state(state) {
         return;
@@ -367,21 +358,21 @@ fn restore_stack_popup_topmost_if_allowed(
 #[cfg(not(target_os = "windows"))]
 fn restore_stack_popup_topmost_if_allowed(
     _app_handle: &AppHandle,
-    _state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    _state: &State<'_, Mutex<StackPopupWindowState>>,
 ) {
 }
 
-pub(crate) fn begin_stack_popup_focus_hold(state: &State<'_, Mutex<StackPopupRuntimeState>>) {
-    let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+pub(crate) fn begin_stack_popup_focus_hold(state: &State<'_, Mutex<StackPopupWindowState>>) {
+    let mut guard = state.lock_or_recover();
     guard.focus_loss_hold_count += 1;
 }
 
 pub(crate) fn end_stack_popup_focus_hold(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackPopupWindowState>>,
 ) {
     let should_restore_focus = {
-        let mut guard = state.lock().expect("stack popup runtime state is poisoned");
+        let mut guard = state.lock_or_recover();
         guard.focus_loss_hold_count = guard.focus_loss_hold_count.saturating_sub(1);
         if guard.focus_loss_hold_count == 0 && guard.restore_focus_after_hold {
             guard.restore_focus_after_hold = false;
@@ -445,13 +436,10 @@ pub(crate) fn resize_stack_popup_window(
 }
 
 fn store_latest_request(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackPopupWindowState>>,
     request: ShowStackPopupRequest,
 ) {
-    state
-        .lock()
-        .expect("stack popup runtime state is poisoned")
-        .latest_request = Some(request);
+    state.lock_or_recover().latest_request = Some(request);
 }
 
 pub(crate) fn normalize_show_stack_popup_request(
@@ -686,7 +674,7 @@ mod tests {
         StackPopupLogicalSize, STACK_POPUP_FOCUS_LOSS_SUPPRESSION_TTL_MS,
         STACK_POPUP_TOPMOST_RESTORE_SUPPRESSION_TTL_MS,
     };
-    use crate::stack_popup::models::StackPopupRuntimeState;
+    use crate::stack_popup::models::StackPopupWindowState;
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -787,7 +775,7 @@ mod tests {
 
     #[test]
     fn one_shot_focus_loss_suppression_is_consumed_without_focus_restore_hold() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
 
         suppress_next_stack_popup_focus_loss_for_runtime_state(&state);
 
@@ -800,7 +788,7 @@ mod tests {
 
     #[test]
     fn cleared_one_shot_focus_loss_suppression_is_not_consumed_later() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
 
         suppress_next_stack_popup_focus_loss_for_runtime_state(&state);
         clear_stack_popup_focus_loss_suppression_for_runtime_state(&state);
@@ -814,7 +802,7 @@ mod tests {
 
     #[test]
     fn repeated_focus_loss_suppression_calls_do_not_stack() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
 
         suppress_next_stack_popup_focus_loss_for_runtime_state(&state);
         suppress_next_stack_popup_focus_loss_for_runtime_state(&state);
@@ -829,7 +817,7 @@ mod tests {
 
     #[test]
     fn expired_focus_loss_suppression_does_not_hide_future_focus_loss() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
         state.lock().unwrap().focus_loss_suppression_expires_at_ms = Some(1);
 
         assert!(!suppress_stack_popup_focus_loss_for_runtime_state(&state));
@@ -851,7 +839,7 @@ mod tests {
 
     #[test]
     fn active_topmost_restore_suppression_blocks_restore_without_consuming() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
 
         suppress_next_stack_popup_topmost_restore_for_runtime_state(&state);
 
@@ -870,7 +858,7 @@ mod tests {
 
     #[test]
     fn expired_topmost_restore_suppression_allows_restore_and_clears() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
         state
             .lock()
             .unwrap()
@@ -890,7 +878,7 @@ mod tests {
 
     #[test]
     fn cleared_topmost_restore_suppression_allows_restore() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
 
         suppress_next_stack_popup_topmost_restore_for_runtime_state(&state);
         clear_stack_popup_topmost_restore_suppression_for_runtime_state(&state);
@@ -909,7 +897,7 @@ mod tests {
 
     #[test]
     fn repeated_topmost_restore_suppression_calls_do_not_stack() {
-        let state = std::sync::Mutex::new(StackPopupRuntimeState::default());
+        let state = std::sync::Mutex::new(StackPopupWindowState::default());
 
         suppress_next_stack_popup_topmost_restore_for_runtime_state(&state);
         suppress_next_stack_popup_topmost_restore_for_runtime_state(&state);

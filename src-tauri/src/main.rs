@@ -14,6 +14,7 @@ mod automation;
 mod automation_tier3_tests;
 mod backdrop;
 mod calendar_panel;
+mod clipboard_exclusion;
 mod clipboard_history;
 #[cfg(test)]
 #[path = "clipboard_history_tier3_tests.rs"]
@@ -29,6 +30,10 @@ mod clipboard_listener;
 mod command_panel;
 mod context_menu_overlay;
 mod contracts;
+mod custom_fonts;
+#[cfg(test)]
+#[path = "custom_fonts_tests.rs"]
+mod custom_fonts_tests;
 mod custom_hotkeys;
 #[cfg(test)]
 #[path = "custom_hotkeys_tier3_tests.rs"]
@@ -106,6 +111,7 @@ mod speech_target;
 mod stack_popup;
 mod state_feed;
 mod surface_hide;
+mod sync_ext;
 mod system_power;
 mod task_gallery;
 mod task_preview;
@@ -278,7 +284,9 @@ fn main() {
         && std::env::var_os("P02_NATIVE_PROBE_ROOT").is_some();
     // Every show command is counted in IPC order before its async body is spawned (lazy_windows::ordered).
     let base_handler = observability::instrument_handler(ipc::bindings::builder().invoke_handler());
-    let builder = icon_store::protocol::register(tauri::Builder::default())
+    // `font` scheme: locally installed custom fonts (`custom_fonts::install_custom_font` is generated into the
+    // invoke handler from ipc/commands.json).
+    let builder = custom_fonts::register(icon_store::protocol::register(tauri::Builder::default()))
         // No raw DeviceEvent consumers: unregister Tao raw input so the global
         // Escape hook also receives keys while our own WebView has focus.
         .device_event_filter(tauri::DeviceEventFilter::Always)
@@ -292,6 +300,8 @@ fn main() {
         .manage(task_preview_state())
         .manage(search_panel_state())
         .manage(stack_popup_state())
+        .manage(stack_transfer_state())
+        .manage(stack_terminal_state())
         .manage(std::sync::Arc::new(
             stack_popup::folder_watch::FolderWatchRuntime::default(),
         ))
@@ -316,6 +326,18 @@ fn main() {
                     api.prevent_close();
                     let _ = settings_panel::hide_settings_panel(window.app_handle().clone());
                     return;
+                }
+            }
+            // System Info scheduling is driven by these events, not a timer poll.
+            if window.label() == shell_windows::PROCESS_MANAGER_LABEL {
+                match event {
+                    WindowEvent::Focused(focused) => {
+                        process_manager::note_focus(window.app_handle(), *focused)
+                    }
+                    WindowEvent::Destroyed => {
+                        process_manager::note_focus(window.app_handle(), false)
+                    }
+                    _ => {}
                 }
             }
             // Retire delayed dismissals on every focus transition, including refocus.
@@ -652,6 +674,8 @@ fn main() {
                     );
                 }
             });
+            // Fonts saved before they were stored locally: restore them in the background.
+            custom_fonts::spawn_startup_install(app.handle());
             #[cfg(all(
                 target_os = "windows",
                 debug_assertions,
@@ -794,8 +818,16 @@ fn search_panel_state() -> Mutex<search_panel::SearchPanelRuntimeState> {
     Mutex::new(search_panel::SearchPanelRuntimeState::default())
 }
 
-fn stack_popup_state() -> Mutex<stack_popup::StackPopupRuntimeState> {
-    Mutex::new(stack_popup::StackPopupRuntimeState::default())
+fn stack_popup_state() -> Mutex<stack_popup::StackPopupWindowState> {
+    Mutex::new(stack_popup::StackPopupWindowState::default())
+}
+
+fn stack_transfer_state() -> Mutex<stack_popup::StackTransferState> {
+    Mutex::new(stack_popup::StackTransferState::default())
+}
+
+fn stack_terminal_state() -> Mutex<stack_popup::StackTerminalState> {
+    Mutex::new(stack_popup::StackTerminalState::default())
 }
 
 #[cfg(target_os = "windows")]

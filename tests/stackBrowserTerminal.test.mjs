@@ -116,7 +116,7 @@ test('terminal auth precedes side effects in attach and stop, with no drain/remo
   const launch = rustTerminal.match(/fn launch_terminal_drain\([^]*?\n\}/)?.[0] ?? '';
   assert.match(normalizeRust(launch), /if slot\.worker\.is_some\(\) \{ return Ok\(\(\)\); \}/,
     'retry cannot launch a second worker while the original remains owned');
-  assert.match(normalizeRust(launch), /slot\.worker = Some\(thread::spawn\(move \|\| \{[\s\S]*let _admission = admission;[\s\S]*drain_terminal_session\(&mut session\)[\s\S]*Err\(error\) => Err\(\(session, error\)\)/,
+  assert.match(normalizeRust(launch), /crate::sync_ext::try_spawn_named\("jasonshell-terminal-drain", move \|\| \{[\s\S]*let _admission = admission;[\s\S]*drain_terminal_session\(&mut session\)[\s\S]*Err\(error\) => Err\(\(session, error\)\)[\s\S]*slot\.worker = Some\(worker\)[\s\S]*slot\.retained = handoff/,
     'the registered worker retains admission and returns failed session ownership for retry');
   const drain = rustTerminal.match(/fn drain_terminal_session\([^]*?\n\}/)?.[0] ?? '';
   assert.match(normalizeRust(drain), /child\.kill\(\)[\s\S]*child\.try_wait\(\)[\s\S]*child\.wait\(\)\.map_err[^\r\n]*\?;[\s\S]*reader\.join\(\)\.map_err[^\r\n]*\?;[\s\S]*Ok\(\(\)\)/);

@@ -33,6 +33,23 @@ fn unavailable(root: String, reason: SampleReason) -> StorageRoot {
         caller_available_bytes: Sample::unavailable("GetDiskFreeSpaceExW", Some("bytes"), reason),
     }
 }
+const DRIVE_FIXED: u32 = 3;
+const PROBE_DEADLINE: Duration = Duration::from_millis(1500);
+
+fn drive_type(root: &str) -> u32 {
+    let wide: Vec<_> = root.encode_utf16().chain(Some(0)).collect();
+    unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) }
+}
+/// RS-18: only `DRIVE_FIXED` volumes are probed on a bounded in-process worker.
+/// Removable, mapped, CD-ROM, RAM and unknown types can block on media or the
+/// network for longer than any deadline, so they keep the killable helper.
+pub(super) fn probes_in_process(root: &str) -> bool {
+    valid_probe_root(root) && drive_type(root) == DRIVE_FIXED
+}
+#[cfg(test)]
+pub(super) fn unavailable_for_test(root: &str) -> StorageRoot {
+    unavailable(root.into(), SampleReason::QueryFailed)
+}
 pub fn helper(args: &[String]) -> i32 {
     if args.len() != 2
         || args[0] != "--internal-system-info-volume"
@@ -41,7 +58,17 @@ pub fn helper(args: &[String]) -> i32 {
     {
         return 2;
     }
-    let root = &args[1];
+    match serde_json::to_string(&probe_root(&args[1])) {
+        Ok(json) if json.len() <= 8192 => {
+            println!("{json}");
+            0
+        }
+        _ => 1,
+    }
+}
+/// Raw volume metadata for one validated root. Shared by the helper process
+/// and the in-process fixed-drive path.
+pub(super) fn probe_root(root: &str) -> StorageRoot {
     let wide: Vec<_> = root.encode_utf16().chain(Some(0)).collect();
     let kind = match unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) } {
         2 => "removable",
@@ -49,7 +76,7 @@ pub fn helper(args: &[String]) -> i32 {
         4 => "mapped",
         _ => "unknown",
     };
-    let mut result = unavailable(root.clone(), SampleReason::QueryFailed);
+    let mut result = unavailable(root.to_string(), SampleReason::QueryFailed);
     result.kind = kind.into();
     if kind != "unknown" {
         let mut available = 0;
@@ -107,12 +134,80 @@ pub fn helper(args: &[String]) -> i32 {
             );
         }
     }
-    match serde_json::to_string(&result) {
-        Ok(json) if json.len() <= 8192 => {
-            println!("{json}");
-            0
+    result
+}
+
+pub(super) enum InProcessOutcome {
+    Published(StorageRoot),
+    /// Context retired or superseded; nothing may be published.
+    Discarded,
+    /// Deadline passed while the probe thread is still inside a syscall.
+    TimedOut,
+    Failed,
+}
+/// Runs `probe` on its own thread and waits at most `deadline`.
+///
+/// Slot accounting: the probe thread, not the waiter, releases the
+/// `ProbeBudget` slot, and only when it has really finished (publish decision
+/// and release happen under one lock). A probe that overruns therefore keeps
+/// its slot claimed (bounded to the 2-slot budget, one per root) instead of
+/// reporting capacity it is still consuming. Unlike the helper process, an
+/// in-process syscall cannot be killed; this is why only fixed drives use it.
+pub(super) fn run_bounded_in_process(
+    inner: &Arc<Mutex<RuntimeInner>>,
+    work: WorkToken,
+    token: ProbeToken,
+    deadline: Duration,
+    probe: impl FnOnce() -> StorageRoot + Send + 'static,
+) -> InProcessOutcome {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker_inner = inner.clone();
+    let worker_token = token.clone();
+    let spawned = std::thread::Builder::new()
+        .name("jasonshell-system-info-volume".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(probe)).ok();
+            let publish = worker_inner
+                .lock()
+                .map(|mut state| {
+                    let publish = state.coordinator.owns_work(work)
+                        && state
+                            .probes
+                            .may_publish(&worker_token, work.generation, work.revision);
+                    state.probes.reaped(&worker_token);
+                    publish
+                })
+                .unwrap_or(false);
+            let _ = tx.send((publish, result));
+        });
+    if spawned.is_err() {
+        if let Ok(mut state) = inner.lock() {
+            state.probes.reaped(&token);
         }
-        _ => 1,
+        return InProcessOutcome::Failed;
+    }
+    let started = Instant::now();
+    loop {
+        let remaining = deadline.saturating_sub(started.elapsed());
+        match rx.recv_timeout(remaining.min(Duration::from_millis(25))) {
+            Ok((true, Some(root))) => return InProcessOutcome::Published(root),
+            Ok((false, _)) => return InProcessOutcome::Discarded,
+            Ok((true, None)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return InProcessOutcome::Failed
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let owned = inner
+                    .lock()
+                    .map(|state| state.coordinator.owns_work(work))
+                    .unwrap_or(false);
+                if !owned {
+                    return InProcessOutcome::Discarded;
+                }
+                if started.elapsed() >= deadline {
+                    return InProcessOutcome::TimedOut;
+                }
+            }
+        }
     }
 }
 pub fn collect(inner: &Arc<Mutex<RuntimeInner>>, origin: Instant, work: WorkToken) -> Storage {
@@ -136,6 +231,22 @@ pub fn collect(inner: &Arc<Mutex<RuntimeInner>>, origin: Instant, work: WorkToke
             output.push(unavailable(root, SampleReason::LimitReached));
             continue;
         };
+        if probes_in_process(&root) {
+            let probe_root_name = root.clone();
+            match run_bounded_in_process(inner, work, token, PROBE_DEADLINE, move || {
+                probe_root(&probe_root_name)
+            }) {
+                InProcessOutcome::Published(sample) if sample.root == root => output.push(sample),
+                InProcessOutcome::Published(_) | InProcessOutcome::Failed => {
+                    output.push(unavailable(root, SampleReason::QueryFailed))
+                }
+                InProcessOutcome::TimedOut => {
+                    output.push(unavailable(root, SampleReason::TimedOut))
+                }
+                InProcessOutcome::Discarded => break,
+            }
+            continue;
+        }
         let result = std::env::current_exe()
             .map_err(|_| ProbeError::Spawn)
             .and_then(|exe| {
@@ -156,7 +267,7 @@ pub fn collect(inner: &Arc<Mutex<RuntimeInner>>, origin: Instant, work: WorkToke
                             })
                             .unwrap_or(true)
                     },
-                    Duration::from_millis(1500),
+                    PROBE_DEADLINE,
                     8192,
                 )
             });

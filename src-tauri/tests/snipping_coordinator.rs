@@ -70,6 +70,22 @@ fn pixels(monitor: &MonitorSnapshot) -> Vec<u8> {
         .collect()
 }
 
+/// Screenshot-like: flat background with a small noisy block (text/icon stand-in).
+fn flat_pixels(monitor: &MonitorSnapshot) -> Vec<u8> {
+    let (w, h) = monitor.rect.dimensions().unwrap();
+    (0..h)
+        .flat_map(|y| {
+            (0..w).flat_map(move |x| {
+                if (30..60).contains(&x) && (30..60).contains(&y) {
+                    [x as u8, y as u8, 71, 255]
+                } else {
+                    [32, 33, 36, 255]
+                }
+            })
+        })
+        .collect()
+}
+
 // Resources live in the native-registry boundary, not in a fake coordinator.
 struct Resource {
     window: WindowRef,
@@ -316,6 +332,7 @@ struct Capture {
     topology: Mutex<Vec<MonitorSnapshot>>,
     fail: Mutex<bool>,
     gate: Mutex<Option<Gate>>,
+    flat: Mutex<bool>,
 }
 impl CapturePort for Capture {
     fn snapshot(&self) -> Result<Vec<MonitorSnapshot>, SnipError> {
@@ -331,11 +348,12 @@ impl CapturePort for Capture {
         if *self.fail.lock().unwrap() {
             return Err(SnipError::CaptureFailed);
         }
+        let flat = *self.flat.lock().unwrap();
         let frames = monitors
             .iter()
             .map(|m| Frame {
                 monitor: m.clone(),
-                rgba: pixels(m),
+                rgba: if flat { flat_pixels(m) } else { pixels(m) },
             })
             .collect();
         record(&self.trace, "freeze:all");
@@ -423,6 +441,7 @@ impl Fixture {
             topology: Mutex::new(monitors()),
             fail: Mutex::new(false),
             gate: Mutex::new(None),
+            flat: Mutex::new(false),
         });
         let clock = Arc::new(Clock(Mutex::new(Instant::now())));
         let clipboard = Arc::new(Clipboard {
@@ -1256,6 +1275,34 @@ fn buffered_own_context_read_during_initialization_does_not_wait_on_coordinator_
     assert_eq!((context.width, context.height), (250, 150));
     assert_eq!(f.core.inspect().readiness_count, 0);
     assert!(!f.trace().iter().any(|s| s == "show"));
+}
+
+#[test]
+fn save_writes_compressed_png_that_decodes_to_identical_rgba() {
+    let f = Fixture::new();
+    *f.capture.flat.lock().unwrap() = true;
+    let (t, p) = f.preview();
+    *f.picker.result.lock().unwrap() = Ok(Some(PathBuf::from("synthetic-only.png")));
+    assert_eq!(f.core.save(p, t).unwrap(), SaveOutcome::Saved);
+    let images = f.publisher.images.lock().unwrap();
+    let (w, h, rgba) = decode(&images[0]);
+    assert_eq!((w, h), (126, 75));
+    let monitor = &monitors()[0];
+    let source = flat_pixels(monitor);
+    let (mw, _) = monitor.rect.dimensions().unwrap();
+    let expected: Vec<u8> = (25..100usize)
+        .flat_map(|y| {
+            let start = (y * mw as usize + 12) * 4;
+            source[start..start + 126 * 4].to_vec()
+        })
+        .collect();
+    assert!(rgba == expected, "lossless round trip failed");
+    let stored_len = 126 * 75 * 4 + 75 + 63;
+    assert!(
+        images[0].len() < stored_len / 2,
+        "saved PNG must be materially smaller than stored-block ({} vs {stored_len})",
+        images[0].len()
+    );
 }
 
 #[test]

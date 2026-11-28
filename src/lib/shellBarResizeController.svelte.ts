@@ -48,7 +48,14 @@ export class ShellBarResizeController {
       this.#pointerId !== null || (this.#pendingPersisted !== null && !pendingHeightSettled)
     );
     if (pendingHeightSettled) this.#pendingPersisted = null;
-    await resizeShellBar({ edge: this.#edge, heightLogical: this.heightLogical });
+    try {
+      await resizeShellBar({ edge: this.#edge, heightLogical: this.heightLogical });
+    } catch (error) {
+      // The native resize can be refused while the shell is busy (fullscreen
+      // transition, layout relayout) or exiting; the next settings or drag update
+      // re-applies the height, so log instead of leaving an unhandled rejection.
+      console.error(`Failed to resize ${this.#edge} bar`, error);
+    }
   }
 
   start = (event: PointerEvent) => {

@@ -6,6 +6,7 @@
 //! (b) wake the fullscreen guard when an `ABN_FULLSCREENAPP` hint arrives, and
 //! (c) slow the fullscreen fallback poll down while hints are known to work.
 
+use crate::sync_ext::LockExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -45,7 +46,8 @@ pub fn poll_delay(hints_live: bool) -> Duration {
 
 /// Wakes the fullscreen guard immediately (hint, resume, or stop request).
 pub fn wake_fullscreen() {
-    if let Ok(mut generation) = WAKE.0.lock() {
+    {
+        let mut generation = WAKE.0.lock_or_recover();
         *generation = generation.wrapping_add(1);
         WAKE.1.notify_all();
     }
@@ -54,10 +56,7 @@ pub fn wake_fullscreen() {
 /// Sleeps up to `delay` or until `wake_fullscreen` is called after the
 /// generation the caller last saw. Returns the generation to pass next time.
 pub fn wait_fullscreen_wake(last_generation: u64, delay: Duration) -> u64 {
-    let Ok(generation) = WAKE.0.lock() else {
-        std::thread::sleep(delay);
-        return last_generation;
-    };
+    let generation = WAKE.0.lock_or_recover();
     match WAKE.1.wait_timeout_while(generation, delay, |generation| {
         *generation == last_generation
     }) {

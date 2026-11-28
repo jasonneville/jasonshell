@@ -2,13 +2,13 @@ use super::scoring::normalize;
 #[cfg(test)]
 use super::scoring::search_ranked_results;
 use super::{apps, files, provider, SystemSearchResult};
+use crate::sync_ext::LockExt;
 use provider::ProviderHealthState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
@@ -90,7 +90,7 @@ fn ensure_refresh(app_handle: &AppHandle, force: bool) {
     }
 
     let app_handle = app_handle.clone();
-    thread::spawn(move || {
+    let spawned = crate::sync_ext::try_spawn_named("jasonshell-search-index-refresh", move || {
         if let Some(entry_count) = load_cache_for_refresh(&app_handle) {
             let _ = crate::ipc::emit::to_label(
                 &app_handle,
@@ -122,6 +122,10 @@ fn ensure_refresh(app_handle: &AppHandle, force: bool) {
             search_index_refreshed_payload(entry_count, generated_at_epoch_secs),
         );
     });
+    if spawned.is_err() {
+        // `refreshing` was claimed above; without a worker nothing would ever clear it.
+        state.lock_or_recover().refreshing = false;
+    }
 }
 
 fn provider_query_key(query: &str) -> String {

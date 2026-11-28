@@ -248,7 +248,7 @@ impl Scheduler {
         for worker in 0..3 {
             let shared = scheduler.shared.clone();
             match thread::Builder::new()
-                .name(format!("text-p02-{worker}"))
+                .name(format!("jasonshell-text-p02-{worker}"))
                 .spawn(move || run_worker(shared, worker))
             {
                 Ok(handle) => scheduler.workers.push(handle),

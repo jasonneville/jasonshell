@@ -24,6 +24,7 @@
 use super::events::{classify, classify_bar, LifecycleEvent, MessageIds};
 use super::win::{pcwstr, wide};
 use super::worker::Mailbox;
+use crate::sync_ext::LockExt;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -76,16 +77,15 @@ impl EndSessionLatch {
     }
 
     pub fn signal(&self) {
-        if let Ok(mut done) = self.done.lock() {
+        {
+            let mut done = self.done.lock_or_recover();
             *done = true;
             self.changed.notify_all();
         }
     }
 
     pub fn wait(&self, budget: Duration) -> bool {
-        let Ok(done) = self.done.lock() else {
-            return false;
-        };
+        let done = self.done.lock_or_recover();
         self.changed
             .wait_timeout_while(done, budget, |done| !*done)
             .map(|(done, _)| *done)

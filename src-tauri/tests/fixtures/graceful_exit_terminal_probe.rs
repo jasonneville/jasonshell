@@ -4,7 +4,7 @@ use super::*;
 use std::os::windows::io::{BorrowedHandle, OwnedHandle};
 
 pub(crate) fn process_handles(app: &AppHandle) -> Result<Vec<(String, OwnedHandle)>, String> {
-    let state = app.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app.state::<Mutex<StackTerminalState>>();
     let runtime = state
         .lock()
         .map_err(|_| "terminal probe ownership poisoned")?;
@@ -27,7 +27,7 @@ pub(crate) fn process_handles(app: &AppHandle) -> Result<Vec<(String, OwnedHandl
 }
 
 pub(crate) fn retained_counts(app: &AppHandle) -> Result<(usize, usize), String> {
-    let state = app.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app.state::<Mutex<StackTerminalState>>();
     let runtime = state
         .lock()
         .map_err(|_| "terminal probe ownership poisoned")?;

@@ -32,8 +32,8 @@
   },
   "app": {
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: asset: blob: icon: http://icon.localhost; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'",
-      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; img-src 'self' data: asset: blob: icon: http://icon.localhost http://localhost:1420; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-eval'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: asset: blob: icon: http://icon.localhost; style-src 'self' 'unsafe-inline' font: http://font.localhost; font-src 'self' font: http://font.localhost; script-src 'self'",
+      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; img-src 'self' data: asset: blob: icon: http://icon.localhost http://localhost:1420; style-src 'self' 'unsafe-inline' font: http://font.localhost; font-src 'self' font: http://font.localhost; script-src 'self' 'unsafe-eval'"
     },
     "windows": []
   }

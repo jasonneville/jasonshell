@@ -20,6 +20,7 @@
 //! and font models); Rust enforces shape, uniqueness and the size caps.
 
 use crate::ipc::{IpcError, IpcErrorCode};
+use crate::sync_ext::LockExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -226,10 +227,8 @@ impl UiStateStore {
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Inner>, IpcError> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| IpcError::internal("UI state lock is poisoned"))?;
+        // `loaded` is only set after the document is fully read, so a recovered guard reloads or is consistent.
+        let mut inner = self.inner.lock_or_recover();
         if !inner.loaded {
             let (document, read_only) = read_document(&self.path)?;
             inner.document = document;

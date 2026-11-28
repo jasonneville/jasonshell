@@ -213,7 +213,7 @@ fn log_action(label: &str, kind: FailureKind, action: Action) {
 /// dropped unrun (a reload job still releases its slot).
 pub(crate) fn spawn_later(delay_ms: u64, job: Job) {
     let spawned = thread::Builder::new()
-        .name("webview-recovery".into())
+        .name("jasonshell-webview-recovery".into())
         .spawn(move || {
             if delay_ms > 0 {
                 thread::sleep(Duration::from_millis(delay_ms));

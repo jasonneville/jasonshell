@@ -5,6 +5,7 @@ use crate::stack_popup::items::{
 use crate::stack_popup::models::{
     StackFolderPage, StackFolderPageDiagnostics, StackFolderWarning, StackItem,
 };
+use crate::sync_ext::LockExt;
 use std::collections::HashMap;
 use std::fs;
 use std::fs::File;
@@ -639,9 +640,8 @@ static STACK_FOLDER_SESSIONS: OnceLock<Mutex<StackFolderListingSessionStore>> = 
 fn with_session_store<R>(callback: impl FnOnce(&mut StackFolderListingSessionStore) -> R) -> R {
     let state =
         STACK_FOLDER_SESSIONS.get_or_init(|| Mutex::new(StackFolderListingSessionStore::default()));
-    let mut guard = state
-        .lock()
-        .expect("stack folder listing session state is poisoned");
+    // Session store is a plain map revalidated per request id; recover after a panic.
+    let mut guard = state.lock_or_recover();
     callback(&mut guard)
 }
 

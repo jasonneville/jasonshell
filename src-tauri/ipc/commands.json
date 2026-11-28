@@ -634,6 +634,15 @@
     "thread": "async"
   },
   {
+    "name": "install_custom_font",
+    "path": "custom_fonts::install_custom_font",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async",
+    "note": "Downloads a Google font once into local app data; the blocking download runs on the blocking pool."
+  },
+  {
     "name": "install_update",
     "path": "updater::install_update",
     "windows": [
@@ -1046,10 +1055,8 @@
       "bottom-bar",
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: AppBar registration and work-area changes must be serialized with the shell runtime lock that the main thread also takes",
-    "blocking_exempt": "SHAppBarMessage work-area retry sleeps (at most 1 s) run under the ShellRuntimeState lock that the main thread also takes; a worker holding that lock would deadlock on cross-thread SetWindowPos while the UI thread waits for the lock, so the AppBar lock contract keeps this command on the UI thread.",
-    "note": "Edge is renderer supplied and not bound to the caller label: either bar can resize the other. NO Rust label guard: capability would be the only caller restriction."
+    "thread": "async",
+    "note": "Runs on the blocking pool in invocation order (KeyedLane); the runtime lock is held only for validate/commit, never across ABM/SPI/SetWindowPos. Edge is renderer supplied and not bound to the caller label: either bar can resize the other. NO Rust label guard: capability would be the only caller restriction."
   },
   {
     "name": "resize_stack_popup",
@@ -1862,6 +1869,14 @@
     "path": "system_power::trigger_system_power_action",
     "windows": [
       "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "trust_stack_git_repository",
+    "path": "stack_popup::trust_stack_git_repository",
+    "windows": [
+      "stack-popup"
     ],
     "thread": "async"
   },

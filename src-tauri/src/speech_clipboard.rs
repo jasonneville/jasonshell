@@ -61,7 +61,25 @@ mod windows_clipboard {
 
     const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
     const PUMP_INTERVAL: Duration = Duration::from_millis(10);
+    /// Idle wake of the STA worker once nothing was published recently.
+    const IDLE_PUMP_INTERVAL: Duration = Duration::from_millis(250);
+    /// Wake while a flush-failed owner still serves delayed rendering.
+    const DELAYED_SERVING_PUMP_INTERVAL: Duration = Duration::from_millis(50);
+    /// How long after a publish the worker keeps the fast pump.
+    const FAST_PUMP_WINDOW: Duration = Duration::from_secs(2);
     const MAX_SET_ATTEMPTS: usize = 3;
+
+    /// Message-pump period for the STA worker. A successful `OleFlushClipboard`
+    /// copies the data out, so the worker only needs the fast pump around a publish.
+    fn pump_interval(since_last_publish: Option<Duration>, serving_delayed: bool) -> Duration {
+        if serving_delayed {
+            return DELAYED_SERVING_PUMP_INTERVAL;
+        }
+        match since_last_publish {
+            Some(elapsed) if elapsed < FAST_PUMP_WINDOW => PUMP_INTERVAL,
+            _ => IDLE_PUMP_INTERVAL,
+        }
+    }
     const PENDING: u8 = 0;
     const PUBLISHING: u8 = 1;
     const CANCELLED: u8 = 2;
@@ -317,7 +335,7 @@ mod windows_clipboard {
     fn start_worker() -> Result<mpsc::SyncSender<Request>, ClipboardFailure> {
         let (request_tx, request_rx) = mpsc::sync_channel::<Request>(1);
         std::thread::Builder::new()
-            .name("speech-clipboard-sta".into())
+            .name("jasonshell-speech-clipboard-sta".into())
             .spawn(move || {
                 let Ok(_apartment) = OleApartment::initialize_sta() else {
                     while let Ok(request) = request_rx.recv() {
@@ -329,9 +347,13 @@ mod windows_clipboard {
                 // Retain the current source object in its creating apartment. OLE may request
                 // delayed data from it for as long as this app-lifetime worker is alive.
                 let mut current_owner: Option<IDataObject> = None;
+                let mut last_publish_at: Option<Instant> = None;
+                let mut serving_delayed = false;
                 loop {
                     pump_messages();
-                    let request = match request_rx.recv_timeout(PUMP_INTERVAL) {
+                    let wait =
+                        pump_interval(last_publish_at.map(|at| at.elapsed()), serving_delayed);
+                    let request = match request_rx.recv_timeout(wait) {
                         Ok(request) => request,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -360,7 +382,8 @@ mod windows_clipboard {
                             pump_messages();
                             // Post-set failure remains committed success; retained owner continues
                             // serving delayed CF_UNICODETEXT for the app lifetime.
-                            let _ = OleClipboardPublisher.flush();
+                            serving_delayed = OleClipboardPublisher.flush().is_err();
+                            last_publish_at = Some(Instant::now());
                             Ok(())
                         });
                     request.state.store(COMPLETE, Ordering::Release);
@@ -421,11 +444,11 @@ mod windows_clipboard {
 
     // ---- Raw clipboard access for paste-back (snapshot / exclusion write / conditional restore) ----
 
-    use windows::core::{w, PCWSTR};
+    use windows::core::w;
     use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-        GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+        GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
     };
     use windows::Win32::System::Memory::GlobalSize;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -489,10 +512,6 @@ mod windows_clipboard {
         fn drop(&mut self) {
             let _ = unsafe { CloseClipboard() };
         }
-    }
-
-    fn register_format(name: PCWSTR) -> u32 {
-        unsafe { RegisterClipboardFormatW(name) }
     }
 
     /// Hands a copy of `bytes` to the open clipboard; the clipboard owns the memory on success.
@@ -575,14 +594,9 @@ mod windows_clipboard {
         let owner = OwnerWindow::new().ok_or(ClipboardFailure::PublishRejected)?;
         let _open = OpenGuard::open(Some(owner.0)).ok_or(ClipboardFailure::PublishRejected)?;
         unsafe { EmptyClipboard() }.map_err(|_| ClipboardFailure::PublishRejected)?;
-        let zero = 0u32.to_le_bytes();
         set_format(CF_UNICODE, &utf16).map_err(|()| ClipboardFailure::PublishRejected)?;
-        for name in [
-            w!("ExcludeClipboardContentFromMonitorProcessing"),
-            w!("CanIncludeInClipboardHistory"),
-            w!("CanUploadToCloudClipboard"),
-        ] {
-            set_format(register_format(name), &zero)
+        for id in crate::clipboard_exclusion::register_exclusion_formats() {
+            set_format(id, &crate::clipboard_exclusion::EXCLUSION_VALUE)
                 .map_err(|()| ClipboardFailure::PublishRejected)?;
         }
         Ok(())
@@ -677,6 +691,24 @@ mod windows_clipboard {
         ) -> Result<(), E> {
             set()?;
             flush()
+        }
+
+        #[test]
+        fn pump_interval_is_fast_only_around_a_publish_or_delayed_serving() {
+            // Idle (never published, or flushed and settled): slow wake.
+            assert!(pump_interval(None, false) >= Duration::from_millis(250));
+            assert!(
+                pump_interval(Some(Duration::from_secs(60)), false) >= Duration::from_millis(250)
+            );
+            // Just published: IDataObject calls from the paste target need the old latency.
+            assert_eq!(
+                pump_interval(Some(Duration::from_millis(500)), false),
+                PUMP_INTERVAL
+            );
+            // Flush failed, so the retained owner serves delayed rendering: keep it responsive.
+            assert!(
+                pump_interval(Some(Duration::from_secs(60)), true) <= Duration::from_millis(50)
+            );
         }
 
         #[test]

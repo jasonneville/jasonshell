@@ -113,7 +113,7 @@ impl IdleTimer {
         if !state.started {
             let thread_app = app.clone();
             let spawned = std::thread::Builder::new()
-                .name("updater-staged-expiry".into())
+                .name("jasonshell-updater-staged-expiry".into())
                 .spawn(move || idle_timer_loop(&thread_app));
             state.started = spawned.is_ok();
             if !state.started {
@@ -688,7 +688,7 @@ pub(crate) fn update_final_lane(
 ) {
     let (done_sender, done_receiver) = std::sync::mpsc::channel::<()>();
     let spawned = std::thread::Builder::new()
-        .name("shell-exit-update-guard".into())
+        .name("jasonshell-exit-update-guard".into())
         .spawn(move || {
             // `Disconnected` means the install returned and the sender was dropped: nothing to guard any more.
             if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =

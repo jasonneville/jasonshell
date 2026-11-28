@@ -1,5 +1,6 @@
 #![cfg(target_os = "windows")]
 
+use crate::sync_ext::LockExt;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
@@ -165,9 +166,7 @@ pub fn start_native_hooks() -> Result<(), String> {
         return Ok(());
     }
     let state = STATE.get_or_init(|| Mutex::new(State::default()));
-    let mut guard = state
-        .lock()
-        .map_err(|_| "native hooks state poisoned".to_string())?;
+    let mut guard = state.lock_or_recover();
     if RETIRED.load(Ordering::Acquire) {
         return Err("Native hooks are retired".into());
     }
@@ -178,15 +177,21 @@ pub fn start_native_hooks() -> Result<(), String> {
     let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<WorkerInit, String>>(1);
     guard.stop.store(false, Ordering::SeqCst);
     guard.running = true;
-    guard.worker = Some(thread::spawn(move || worker_thread(ready_tx)));
+    match crate::sync_ext::try_spawn_named("jasonshell-task-hooks", move || worker_thread(ready_tx))
+    {
+        Ok(worker) => guard.worker = Some(worker),
+        Err(error) => {
+            // Never leave `running` set without a worker: the next start must be able to retry.
+            guard.running = false;
+            return Err(format!("native hooks worker could not start: {error}"));
+        }
+    }
     drop(guard);
 
     let init = ready_rx
         .recv_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| "native hooks worker failed to initialize".to_string());
-    let mut guard = state
-        .lock()
-        .map_err(|_| "native hooks state poisoned".to_string())?;
+    let mut guard = state.lock_or_recover();
     match init {
         Ok(Ok(worker)) => {
             guard

@@ -40,12 +40,14 @@ test('stack archive extraction and recursive file ops run behind blocking task b
 
 test('appbar activation and cleanup native side effects happen outside runtime mutex guard', () => {
   const activate = extractFunction(appbar, 'activate_shell_surfaces');
-  assert.match(activate, /let\s+plan\s*=\s*\{[\s\S]*begin_activation_plan/);
-  assert.match(activate, /run_activation_side_effects\(/);
-  assert.match(activate, /commit_activation_plan/);
-  assert.doesNotMatch(activate, /let\s+mut\s+state\s*=\s*state\.lock\(\)[\s\S]*\.(show|hide)\(\)/);
-  assert.doesNotMatch(activate, /let\s+mut\s+state\s*=\s*state\.lock\(\)[\s\S]*register_appbar\(/);
-  assert.doesNotMatch(activate, /let\s+mut\s+state\s*=\s*state\.lock\(\)[\s\S]*reserve_appbar\(/);
+  // RS-04: side effects, rollback and commit run on the `shell-activation` worker in
+  // finish_activation; activate_shell_surfaces only plans, then hands off.
+  assert.match(activate, /let\s+plan\s*=\s*\{[\s\S]*begin_activation_plan[\s\S]*shell-activation[\s\S]*finish_activation\(/);
+  const finish = extractFunction(appbar, 'finish_activation');
+  assert.match(finish, /run_activation_side_effects\([\s\S]*commit_activation_plan/);
+  for (const body of [activate, finish]) {
+    assert.doesNotMatch(body, /let\s+mut\s+state\s*=\s*state\.lock\(\)[\s\S]*(\.(show|hide)\(\)|register_appbar\(|reserve_appbar\()/);
+  }
 
   const cleanup = extractFunction(appbar, 'cleanup_shell_surfaces');
   assert.match(cleanup, /let\s+mut\s+side_effects\s*=\s+begin_cleanup_plan/);
@@ -69,4 +71,9 @@ test('appbar cleanup signals both guards without joining before restoration', ()
   assert.doesNotMatch(takeHandles, /\.join\(\)/);
   assert.match(stopHandles, /\.store\(true, Ordering::Relaxed\)/);
   assert.match(stopHandles, /\.join\(\)/);
+});
+
+test('process manager scheduler parks on the Wake condvar instead of a fixed 50 ms sleep tick (RS-05)', () => {
+  // Wake semantics (no lost notification, timeout) are covered by process_manager::speed_tests.
+  assert.doesNotMatch(readFileSync('src-tauri/src/process_manager/native_runtime.rs', 'utf8'), /sleep\(\s*(std::time::)?Duration::from_millis\(50\)\s*\)/);
 });

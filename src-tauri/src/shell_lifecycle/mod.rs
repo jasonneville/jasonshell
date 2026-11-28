@@ -33,6 +33,7 @@ pub mod worker;
 mod executor;
 pub(crate) mod win;
 
+use crate::sync_ext::LockExt;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -54,6 +55,25 @@ pub(crate) fn set_session_ending(ending: bool) {
 struct Runtime {
     window: Option<window::LifecycleWindow>,
     worker: Option<worker::Worker>,
+    mailbox: Option<std::sync::Arc<worker::Mailbox>>,
+}
+
+/// Set when a verification was requested before `install` finished.
+static VERIFY_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Asks the worker for one verification pass. AppBar activation finishes on a
+/// worker thread; lifecycle events handled before its commit are skipped, so
+/// the commit calls this. If `install` has not completed yet it posts on finish.
+pub(crate) fn request_verification() {
+    let posted = RUNTIME
+        .lock_or_recover()
+        .as_ref()
+        .and_then(|runtime| runtime.mailbox.clone())
+        .map(|mailbox| mailbox.post(events::LifecycleEvent::DisplayChange))
+        .is_some();
+    if !posted {
+        VERIFY_PENDING.store(true, Ordering::Release);
+    }
 }
 
 static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
@@ -122,11 +142,16 @@ pub fn install(app: &AppHandle, top: &WebviewWindow, bottom: &WebviewWindow) -> 
             "lifecycle: power notifications unavailable; resume will not trigger a resync"
         );
     }
-    if let Ok(mut runtime) = RUNTIME.lock() {
+    {
+        let mut runtime = RUNTIME.lock_or_recover();
         *runtime = Some(Runtime {
             window: Some(lifecycle_window),
             worker: Some(worker),
+            mailbox: Some(verify_mailbox.clone()),
         });
+    }
+    if VERIFY_PENDING.swap(false, Ordering::AcqRel) {
+        verify_mailbox.post(events::LifecycleEvent::DisplayChange);
     }
     Ok(())
 }
@@ -140,7 +165,7 @@ pub fn start_forwarding(app: AppHandle) {
 /// exit (the process is terminated), but used by tests and orderly teardown.
 #[allow(dead_code)]
 pub fn shutdown() {
-    let runtime = RUNTIME.lock().ok().and_then(|mut runtime| runtime.take());
+    let runtime = RUNTIME.lock_or_recover().take();
     if let Some(mut runtime) = runtime {
         if let Some(worker) = runtime.worker.take() {
             worker.stop();

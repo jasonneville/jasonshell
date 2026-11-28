@@ -1,13 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Stack popup window state: latest request, focus-loss holds and suppression, native drag and local-drop receipts.
+///
+/// Managed as `Mutex<StackPopupWindowState>`, independent of `StackTransferState` (clipboard and move undo) and
+/// `StackTerminalState` (terminal sessions). Lock order when two are needed: window, then transfer. The terminal lock
+/// is never held together with either. No path takes transfer before window.
 #[derive(Default)]
-pub struct StackPopupRuntimeState {
+pub struct StackPopupWindowState {
     pub(crate) latest_request: Option<ShowStackPopupRequest>,
-    pub(crate) clipboard: Option<StackClipboard>,
-    pub(super) clipboard_revision: u64,
-    #[cfg(windows)]
-    pub(super) native_cut: Option<NativeCutPublication>,
     pub(crate) focus_loss_hold_count: usize,
     pub(crate) focus_loss_suppression_expires_at_ms: Option<u64>,
     pub(crate) topmost_restore_suppression_expires_at_ms: Option<u64>,
@@ -19,9 +20,19 @@ pub struct StackPopupRuntimeState {
     pub(super) local_drop_generation: u64,
     #[cfg(windows)]
     pub(super) local_drop_hiding: bool,
+}
+
+/// Clipboard snapshot and move/delete undo receipts. Paste needs both (a Cut paste reserves an undo permit and later
+/// records the receipt), so they share one lock. Managed as `Mutex<StackTransferState>`; see the lock order on
+/// [`StackPopupWindowState`].
+#[derive(Default)]
+pub struct StackTransferState {
+    pub(crate) clipboard: Option<StackClipboard>,
+    pub(super) clipboard_revision: u64,
+    #[cfg(windows)]
+    pub(super) native_cut: Option<NativeCutPublication>,
     #[cfg(windows)]
     pub(super) move_undo: super::local_drop::UndoState,
-    pub(crate) terminal_sessions: super::terminal::StackTerminalRegistry,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]

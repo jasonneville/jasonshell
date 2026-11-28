@@ -1,5 +1,6 @@
 use crate::ipc::IpcError;
 use crate::surface_hide::{request_hide, Outcome, Reason};
+use crate::sync_ext::LockExt;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -102,7 +103,7 @@ pub async fn show_command_panel(
                 panel.app_handle(),
                 panel,
                 if focus.is_ok() {
-                    target.lock().ok().and_then(|mut target| target.take())
+                    target.lock_or_recover().take()
                 } else {
                     None
                 },
@@ -325,22 +326,17 @@ impl DebouncedSizeSaver {
         });
         let worker = Arc::clone(&shared);
         let spawned = std::thread::Builder::new()
-            .name("command-panel-size-saver".into())
+            .name("jasonshell-command-panel-size-saver".into())
             .spawn(move || Self::run(&worker, persist));
         if spawned.is_err() {
-            if let Ok(mut state) = shared.state.lock() {
-                state.finished = true;
-            }
+            shared.state.lock_or_recover().finished = true;
         }
         Self { shared }
     }
 
     fn run(shared: &SaverShared, persist: impl Fn(PanelSizePhysical) -> Result<(), String>) {
         let mut stop_attempted = false;
-        let mut state = match shared.state.lock() {
-            Ok(state) => state,
-            Err(_) => return,
-        };
+        let mut state = shared.state.lock_or_recover();
         loop {
             let take = loop {
                 let now = Instant::now();
@@ -383,10 +379,7 @@ impl DebouncedSizeSaver {
             };
             drop(state);
             let result = persist(take);
-            state = match shared.state.lock() {
-                Ok(state) => state,
-                Err(_) => return,
-            };
+            state = shared.state.lock_or_recover();
             match result {
                 Ok(()) => state.debouncer.report_ok(take),
                 Err(_) => {
@@ -399,23 +392,19 @@ impl DebouncedSizeSaver {
     }
 
     pub(crate) fn record(&self, size: PanelSizePhysical) {
-        if let Ok(mut state) = self.shared.state.lock() {
-            state.debouncer.record(size, Instant::now());
-            self.shared.wake.notify_all();
-        }
+        let mut state = self.shared.state.lock_or_recover();
+        state.debouncer.record(size, Instant::now());
+        self.shared.wake.notify_all();
     }
 
     pub(crate) fn pending(&self) -> Option<PanelSizePhysical> {
-        self.shared
-            .state
-            .lock()
-            .ok()
-            .and_then(|state| state.debouncer.pending())
+        self.shared.state.lock_or_recover().debouncer.pending()
     }
 
     /// Signal the worker to persist now. Never blocks on I/O.
     pub(crate) fn request_flush(&self) {
-        if let Ok(mut state) = self.shared.state.lock() {
+        {
+            let mut state = self.shared.state.lock_or_recover();
             if state.debouncer.pending().is_some() {
                 state.flush_requested = true;
                 self.shared.wake.notify_all();
@@ -428,9 +417,7 @@ impl DebouncedSizeSaver {
     #[cfg(test)]
     pub(crate) fn flush(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let Ok(mut state) = self.shared.state.lock() else {
-            return false;
-        };
+        let mut state = self.shared.state.lock_or_recover();
         if state.debouncer.pending().is_none() {
             return true;
         }
@@ -457,9 +444,7 @@ impl DebouncedSizeSaver {
 
     pub(crate) fn shutdown(&self, timeout: Duration) {
         let deadline = Instant::now() + timeout;
-        let Ok(mut state) = self.shared.state.lock() else {
-            return;
-        };
+        let mut state = self.shared.state.lock_or_recover();
         state.stop = true;
         state.flush_requested = true;
         self.shared.wake.notify_all();

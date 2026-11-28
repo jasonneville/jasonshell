@@ -18,6 +18,7 @@
     "allow-hide-settings-panel",
     "allow-import-speech-model",
     "allow-import-speech-model-folder",
+    "allow-install-custom-font",
     "allow-install-update",
     "allow-list-hotkey-action-targets",
     "allow-list-search-plugins",

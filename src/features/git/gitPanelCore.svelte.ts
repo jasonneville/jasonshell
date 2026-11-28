@@ -3,10 +3,13 @@ import { SvelteSet } from 'svelte/reactivity';
 import { createLatest, type Latest, type LatestToken } from '../../lib/latest';
 import { canCommitGitStatus, groupStackGitEntries } from '../../lib/stackGitPanelState';
 import type { StackGitStatus } from '../../lib/stackPopup';
+import type { GitApi } from './gitApi';
 import { errorText, normalizeOperationOutput, operationErrorMessage } from './gitFormat';
+import { repositoryTrustRequest } from './gitTrust';
 import type {
   GitPanelHost,
   PendingGitConfirm,
+  PendingGitTrust,
   StackGitOperationPhase,
   StackGitOperationSummary,
   StackGitView
@@ -38,6 +41,10 @@ export class GitPanelCore {
   pendingConfirm = $state.raw<PendingGitConfirm | null>(null);
   pendingConfirmFocusOrigin: HTMLElement | null = null;
 
+  /** SEC-03: a Git action the backend refused until the user trusts the repository. */
+  pendingTrust = $state.raw<PendingGitTrust | null>(null);
+  trustBusy = $state(false);
+
   /** Paths with an optimistic stage/unstage in flight. */
   readonly pendingChangeRowPaths = new SvelteSet<string>();
 
@@ -55,7 +62,7 @@ export class GitPanelCore {
   gitMutationBlocked = $derived(this.operationBusy || this.pendingChangeRowPaths.size > 0);
   currentBranchLabel = $derived(this.status?.branch ?? 'Detached');
 
-  constructor(readonly host: GitPanelHost, initialStatus: StackGitStatus | null = null) {
+  constructor(readonly host: GitPanelHost, initialStatus: StackGitStatus | null = null, private readonly api?: Pick<GitApi, 'trustStackGitRepository'>) {
     this.status = initialStatus;
   }
 
@@ -88,6 +95,49 @@ export class GitPanelCore {
   openConfirm(next: PendingGitConfirm) {
     this.pendingConfirmFocusOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.pendingConfirm = next;
+  }
+
+  /**
+   * Open the trust dialog for a `repositoryTrustRequired` refusal and leave the operation banner idle
+   * (nothing failed). Returns false when `error` is not that refusal.
+   */
+  askTrust(error: unknown, label: string, retry: () => Promise<void>, keepBanner = false) {
+    const request = repositoryTrustRequest(error);
+    if (!request) return false;
+    if (!keepBanner) {
+      this.operationState = 'idle';
+      this.operationLabel = '';
+      this.operationOutput = '';
+      this.operationErrorDetail = '';
+    }
+    this.errorMessage = '';
+    this.pendingConfirmFocusOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.pendingTrust = { folder: this.folderPath, token: request.token, reasons: request.reasons, label, retry };
+    return true;
+  }
+
+  cancelTrust() {
+    if (this.trustBusy) return;
+    this.pendingTrust = null;
+  }
+
+  /** Trust once, then retry the refused action exactly once (the retry never asks again). */
+  async confirmTrust() {
+    const pending = this.pendingTrust;
+    if (!pending || this.trustBusy || !this.api) return;
+    this.trustBusy = true;
+    try {
+      await this.api.trustStackGitRepository(pending.folder, pending.token);
+    } catch (error) {
+      this.pendingTrust = null;
+      this.trustBusy = false;
+      this.failOperation(pending.label, error, 'Trusting the repository failed');
+      return;
+    }
+    this.pendingTrust = null;
+    this.trustBusy = false;
+    if (pending.folder !== this.folderPath) return;
+    await pending.retry();
   }
 
   beginOperation(label: string) {
@@ -125,7 +175,8 @@ export class GitPanelCore {
     successLabel: string,
     fallback: string,
     action: () => Promise<StackGitOperationSummary>,
-    refreshBranchState = false
+    refreshBranchState = false,
+    allowTrustAsk = true
   ) {
     if (this.gitMutationBlocked) return;
     this.beginOperation(activeLabel);
@@ -140,7 +191,8 @@ export class GitPanelCore {
         this.operationRefreshWarning = operationErrorMessage(refreshError, 'Refresh warning');
       }
     } catch (error) {
-      this.failOperation(activeLabel, error, fallback);
+      const retry = () => this.runOperation(activeLabel, successLabel, fallback, action, refreshBranchState, false);
+      if (!(allowTrustAsk && this.askTrust(error, activeLabel, retry))) this.failOperation(activeLabel, error, fallback);
     } finally {
       this.operationBusy = false;
     }

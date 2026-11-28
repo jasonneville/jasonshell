@@ -4,6 +4,7 @@ mod file_ops;
 pub(crate) mod folder_watch;
 mod git_refresh;
 mod git_status;
+mod git_trust;
 mod icons;
 mod items;
 #[cfg(windows)]
@@ -41,6 +42,7 @@ mod reparse_unit_tests;
 
 use crate::ipc::IpcError;
 use crate::shell_paths;
+use crate::sync_ext::LockExt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -72,10 +74,11 @@ pub use models::{
     StackGitStashRefRequest, StackGitStashRequest, StackGitStashes, StackGitStatus, StackGitTree,
     StackGitTreeRequest, StackItem, StackItemIconResolutionBatch, StackLocalDropResult,
     StackNativeDragOutcome, StackOpenWithCandidate, StackPasteResult, StackPopupLogicalSize,
-    StackPopupRuntimeState, StackUndoMoveResult,
+    StackPopupWindowState, StackTransferState, StackUndoMoveResult,
 };
 
 const STACK_BASIC_TEXT_FILE_MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) use terminal::StackTerminalState;
 pub use terminal::{
     StackTerminalRenameRequest, StackTerminalResizeRequest, StackTerminalSessionSnapshot,
     StackTerminalStartRequest, StackTerminalStopRequest, StackTerminalWriteRequest,
@@ -437,7 +440,7 @@ pub fn hide_stack_popup(app_handle: AppHandle) -> Result<(), IpcError> {
 pub async fn toggle_stack_popup(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
     close_only: Option<bool>,
 ) -> Result<Option<bool>, IpcError> {
     // The arrival ticket is claimed first and every branch consumes it (only the reopen uses it).
@@ -490,7 +493,7 @@ pub(crate) fn restore_stack_popup_topmost(app_handle: &AppHandle) {
 #[specta::specta]
 pub fn get_stack_popup_request(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
 ) -> Result<Option<ShowStackPopupRequest>, IpcError> {
     crate::ipc::policy::authorize(&window, "get_stack_popup_request")?;
     Ok(popup_window::latest_stack_popup_request(state))
@@ -499,7 +502,7 @@ pub fn get_stack_popup_request(
 #[tauri::command]
 #[specta::specta]
 pub fn begin_stack_popup_focus_loss_hold(
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
 ) -> Result<(), IpcError> {
     popup_window::begin_stack_popup_focus_hold(&state);
     Ok(())
@@ -509,7 +512,7 @@ pub fn begin_stack_popup_focus_loss_hold(
 #[specta::specta]
 pub fn end_stack_popup_focus_loss_hold(
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
 ) -> Result<(), IpcError> {
     popup_window::end_stack_popup_focus_hold(&app_handle, &state);
     Ok(())
@@ -1230,20 +1233,21 @@ fn open_stack_git_remote_url_native(_url: &str) -> Result<(), String> {
 /// The runtime-owned async worker retains BOTH admission and the delegated
 /// blocking worker's JoinHandle. Dropping an IPC future never cancels this task
 /// or releases the reservation while Git/filesystem effects are still running.
-async fn retain_stack_mutation<T, F>(
+async fn retain_stack_mutation<T, E, F>(
     admission: crate::graceful_exit::Admission,
     effect: F,
-) -> Result<T, String>
+) -> Result<T, E>
 where
     T: Send + 'static,
-    F: std::future::Future<Output = Result<T, String>> + Send + 'static,
+    E: From<String> + Send + 'static,
+    F: std::future::Future<Output = Result<T, E>> + Send + 'static,
 {
     tauri::async_runtime::spawn(async move {
         let _admission = admission;
         effect.await
     })
     .await
-    .map_err(|_| "Stack mutation worker completion unavailable".to_string())?
+    .map_err(|_| E::from("Stack mutation worker completion unavailable".to_string()))?
 }
 
 #[tauri::command]
@@ -1368,6 +1372,23 @@ pub async fn stack_git_stash_drop(
     let admission = crate::graceful_exit::admit_mutation(window.app_handle())?;
     (retain_stack_mutation(admission, git_status::stack_git_stash_drop_async(request)).await)
         .map_err(IpcError::from)
+}
+
+/// SEC-03: records the user's explicit in-memory trust decision for a repository
+/// using the single-use token issued with a `repositoryTrustRequired` denial.
+#[tauri::command]
+#[specta::specta]
+pub async fn trust_stack_git_repository(
+    window: WebviewWindow,
+    path: String,
+    trust_token: String,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "trust_stack_git_repository")?;
+    tauri::async_runtime::spawn_blocking(move || git_trust::trust_repository(&path, &trust_token))
+        .await
+        .map_err(|error| {
+            IpcError::internal(format!("Failed to join repository trust task: {error}"))
+        })?
 }
 
 #[tauri::command]
@@ -1737,7 +1758,7 @@ pub async fn copy_stack_items(window: WebviewWindow, paths: Vec<String>) -> Resu
     (CLIPBOARD_LANE
         .run(CLIPBOARD_LANE_KEY, "copy_stack_items", move || {
             let _admission = admission;
-            let state = window.state::<Mutex<StackPopupRuntimeState>>();
+            let state = window.state::<Mutex<StackTransferState>>();
             clipboard::set_stack_clipboard(&window, &state, models::ClipboardMode::Copy, paths)
         })
         .await)
@@ -1749,7 +1770,7 @@ pub async fn copy_stack_items(window: WebviewWindow, paths: Vec<String>) -> Resu
 pub async fn start_stack_file_drag(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
     paths: Vec<String>,
 ) -> Result<StackNativeDragOutcome, IpcError> {
     crate::ipc::policy::authorize(&window, "start_stack_file_drag")?;
@@ -1806,7 +1827,7 @@ pub async fn start_stack_file_drag(
             return Err("Stack popup drag owner unavailable".into());
         }
         {
-            let mut guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
+            let mut guard = state.lock_or_recover();
             if guard.native_drag_active || guard.local_drop_hiding {
                 return Ok(outcome(native_drag::NativeDragResult::new(
                     "cancelled",
@@ -1847,9 +1868,7 @@ pub async fn start_stack_file_drag(
             let _ = sender.send(result);
         });
         if dispatch.is_err() {
-            if let Ok(mut guard) = state.lock() {
-                guard.native_drag_active = false;
-            }
+            state.lock_or_recover().native_drag_active = false;
             return Ok(outcome(native_drag::NativeDragResult::new(
                 "failed",
                 "none",
@@ -1875,7 +1894,7 @@ pub async fn start_stack_file_drag(
 pub async fn prepare_stack_local_drop(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
     paths: Vec<String>,
 ) -> Result<PreparedStackLocalDrop, IpcError> {
     crate::ipc::policy::authorize(&window, "prepare_stack_local_drop")?;
@@ -1883,7 +1902,7 @@ pub async fn prepare_stack_local_drop(
     {
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
         let generation = {
-            let mut guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
+            let mut guard = state.lock_or_recover();
             if guard.native_drag_active || guard.local_drop_hiding {
                 return Err("Stack popup is not available for this move".into());
             }
@@ -1913,7 +1932,7 @@ pub async fn prepare_stack_local_drop(
         if visible_local_drop_owner(&app_handle, &window)? != owner {
             return Err("Stack popup changed during move preparation".into());
         }
-        let mut guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
+        let mut guard = state.lock_or_recover();
         if guard.local_drop_generation != generation
             || guard.local_drop_hiding
             || guard.native_drag_active
@@ -1950,7 +1969,7 @@ fn visible_local_drop_owner(app: &AppHandle, window: &WebviewWindow) -> Result<i
 
 #[cfg(windows)]
 fn record_stack_move(
-    state: &Mutex<StackPopupRuntimeState>,
+    state: &Mutex<StackTransferState>,
     permit: &local_drop::MovePermit,
     owner: Option<isize>,
     moved: usize,
@@ -1969,20 +1988,22 @@ fn record_stack_move(
     };
     Some(
         state
-            .lock()
-            .ok()
-            .and_then(|mut state| state.move_undo.replace(permit, owner, receipt)),
+            .lock_or_recover()
+            .move_undo
+            .replace(permit, owner, receipt),
     )
 }
 
 #[cfg(windows)]
 pub(crate) fn retire_move_undo(app: &AppHandle) {
-    if let Some(state) = app.try_state::<Mutex<StackPopupRuntimeState>>() {
-        if let Ok(mut state) = state.lock() {
-            state.move_undo.retire_owner();
-            state.native_drop = None;
-            state.local_drop_generation = state.local_drop_generation.wrapping_add(1);
-        }
+    // Two independent locks taken one after the other (window first), never nested here.
+    if let Some(state) = app.try_state::<Mutex<StackPopupWindowState>>() {
+        let mut state = state.lock_or_recover();
+        state.native_drop = None;
+        state.local_drop_generation = state.local_drop_generation.wrapping_add(1);
+    }
+    if let Some(transfer) = app.try_state::<Mutex<StackTransferState>>() {
+        transfer.lock_or_recover().move_undo.retire_owner();
     }
 }
 
@@ -1991,7 +2012,8 @@ pub(crate) fn retire_move_undo(app: &AppHandle) {
 pub async fn commit_stack_local_drop(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
+    transfer: State<'_, Mutex<StackTransferState>>,
     request_id: String,
     destination: String,
 ) -> Result<StackLocalDropResult, IpcError> {
@@ -2001,7 +2023,7 @@ pub async fn commit_stack_local_drop(
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
         let owner = visible_local_drop_owner(&app_handle, &window)?;
         let (receipt, permit) = {
-            let mut guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
+            let mut guard = state.lock_or_recover();
             if guard.native_drag_active
                 || guard.local_drop_hiding
                 || !guard
@@ -2011,7 +2033,9 @@ pub async fn commit_stack_local_drop(
             {
                 return Err("Local drop receipt unavailable".into());
             }
-            let permit = guard.move_undo.reserve()?;
+            // Lock order: window, then transfer (see `StackPopupWindowState`). The check above and this reserve
+            // stay atomic against a drag start because the window guard is held across both.
+            let permit = transfer.lock_or_recover().move_undo.reserve()?;
             (
                 guard
                     .native_drop
@@ -2023,9 +2047,9 @@ pub async fn commit_stack_local_drop(
         return tauri::async_runtime::spawn_blocking(move || {
             let _admission = admission;
             let (mut result, items) = receipt.commit(Path::new(&destination))?;
-            let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+            let transfer = app_handle.state::<Mutex<StackTransferState>>();
             result.undo_move_id =
-                record_stack_move(&state, &permit, Some(owner), result.moved, items);
+                record_stack_move(&transfer, &permit, Some(owner), result.moved, items);
             Ok(result)
         })
         .await
@@ -2033,7 +2057,7 @@ pub async fn commit_stack_local_drop(
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, state, request_id, destination);
+        let _ = (app_handle, state, transfer, request_id, destination);
         Err("Local drops require Windows".into())
     }
 }
@@ -2043,7 +2067,8 @@ pub async fn commit_stack_local_drop(
 pub async fn undo_stack_move(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
+    transfer: State<'_, Mutex<StackTransferState>>,
     undo_move_id: String,
 ) -> Result<StackUndoMoveResult, IpcError> {
     crate::ipc::policy::authorize(&window, "undo_stack_move")?;
@@ -2052,12 +2077,14 @@ pub async fn undo_stack_move(
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
         let owner = visible_local_drop_owner(&app_handle, &window)?;
         let (items, permit) = {
-            let mut guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
+            let guard = state.lock_or_recover();
             if guard.native_drag_active || guard.local_drop_hiding {
                 return Err("Stack popup is not available to undo this move".into());
             }
-            let permit = guard.move_undo.reserve()?;
-            (guard.move_undo.take(&undo_move_id, owner)?, permit)
+            // Lock order: window, then transfer.
+            let mut transfer = transfer.lock_or_recover();
+            let permit = transfer.move_undo.reserve()?;
+            (transfer.move_undo.take(&undo_move_id, owner)?, permit)
         };
         tauri::async_runtime::spawn_blocking(move || {
             let (_admission, _permit) = (admission, permit);
@@ -2068,7 +2095,7 @@ pub async fn undo_stack_move(
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, state, undo_move_id);
+        let _ = (app_handle, state, transfer, undo_move_id);
         Err("Move undo requires Windows".into())
     }
 }
@@ -2081,7 +2108,7 @@ pub async fn cut_stack_items(window: WebviewWindow, paths: Vec<String>) -> Resul
     (CLIPBOARD_LANE
         .run(CLIPBOARD_LANE_KEY, "cut_stack_items", move || {
             let _admission = admission;
-            let state = window.state::<Mutex<StackPopupRuntimeState>>();
+            let state = window.state::<Mutex<StackTransferState>>();
             clipboard::set_stack_clipboard(&window, &state, models::ClipboardMode::Cut, paths)
         })
         .await)
@@ -2093,7 +2120,7 @@ pub async fn cut_stack_items(window: WebviewWindow, paths: Vec<String>) -> Resul
 pub async fn paste_stack_items(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTransferState>>,
     destination: String,
     operation_id: String,
 ) -> Result<StackPasteResult, IpcError> {
@@ -2101,7 +2128,7 @@ pub async fn paste_stack_items(
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let _ = state;
     (retain_stack_mutation(admission, async move {
-        let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+        let state = app_handle.state::<Mutex<StackTransferState>>();
         clipboard::paste_stack_clipboard_items_async(
             &app_handle,
             &state,
@@ -2120,7 +2147,8 @@ pub async fn paste_stack_items(
 pub async fn delete_stack_items(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackPopupWindowState>>,
+    transfer: State<'_, Mutex<StackTransferState>>,
     paths: Vec<String>,
     operation_id: String,
 ) -> Result<StackDeleteResult, IpcError> {
@@ -2130,11 +2158,13 @@ pub async fn delete_stack_items(
         let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
         let owner = visible_local_drop_owner(&app_handle, &window)?;
         let permit = {
-            let guard = state.lock().map_err(|_| "Stack popup state unavailable")?;
+            let guard = state.lock_or_recover();
             if guard.native_drag_active || guard.local_drop_hiding {
                 return Err("Stack popup is not available for recoverable delete".into());
             }
-            guard.move_undo.reserve()?
+            // Lock order: window, then transfer.
+            let permit = transfer.lock_or_recover().move_undo.reserve()?;
+            permit
         };
         if paths.is_empty()
             || paths.len() > local_drop::MAX_LOCAL_ITEMS
@@ -2169,9 +2199,9 @@ pub async fn delete_stack_items(
             report(&progress);
             let outcome =
                 local_drop::stage_deleted_items(&paths, &staging).map(|(mut result, items)| {
-                    let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+                    let transfer = app_handle.state::<Mutex<StackTransferState>>();
                     result.undo_move_id =
-                        record_stack_move(&state, &permit, Some(owner), result.deleted, items);
+                        record_stack_move(&transfer, &permit, Some(owner), result.deleted, items);
                     result
                 });
             progress.error = match &outcome {
@@ -2196,7 +2226,7 @@ pub async fn delete_stack_items(
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, state, paths, operation_id);
+        let _ = (app_handle, state, transfer, paths, operation_id);
         Err("Recoverable delete requires Windows".into())
     }
 }
@@ -2264,7 +2294,7 @@ fn open_stack_terminal_here_blocking(path: String) -> Result<(), String> {
 pub async fn start_persistent_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
 ) -> Result<StackTerminalSessionSnapshot, IpcError> {
     crate::ipc::policy::authorize(&window, "start_persistent_terminal")?;
     let folder_path = crate::ipc::blocking::run_blocking("start_persistent_terminal", || {
@@ -2298,7 +2328,7 @@ pub async fn start_persistent_terminal(
 pub async fn start_stack_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     request: StackTerminalStartRequest,
 ) -> Result<StackTerminalSessionSnapshot, IpcError> {
     authorize_stack_command(
@@ -2320,7 +2350,7 @@ pub async fn start_stack_terminal(
 pub async fn write_stack_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     session_id: String,
     input: String,
 ) -> Result<(), IpcError> {
@@ -2372,7 +2402,7 @@ pub async fn resize_stack_terminal(
     (terminal::TERMINAL_IO_LANE
         .run(&lane_key, "resize_stack_terminal", move || {
             let _admission = admission;
-            let state = app.state::<Mutex<StackPopupRuntimeState>>();
+            let state = app.state::<Mutex<StackTerminalState>>();
             terminal::resize_stack_terminal_session(
                 &state,
                 &caller,
@@ -2394,7 +2424,7 @@ pub async fn resize_stack_terminal(
 pub async fn stop_stack_terminal(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     session_id: String,
 ) -> Result<(), IpcError> {
     authorize_stack_command(
@@ -2412,7 +2442,7 @@ pub async fn stop_stack_terminal(
     let caller = window.label().to_string();
     (tauri::async_runtime::spawn_blocking(move || {
         let _admission = admission;
-        let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+        let state = app_handle.state::<Mutex<StackTerminalState>>();
         terminal::stop_stack_terminal(
             &app_handle,
             &state,
@@ -2429,7 +2459,7 @@ pub async fn stop_stack_terminal(
 #[specta::specta]
 pub fn list_stack_terminals(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     target_label: Option<String>,
 ) -> Result<Vec<StackTerminalSessionSnapshot>, IpcError> {
     authorize_stack_command(
@@ -2450,7 +2480,7 @@ pub fn list_stack_terminals(
 #[specta::specta]
 pub fn rename_stack_terminal(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     session_id: String,
     title: String,
 ) -> Result<StackTerminalSessionSnapshot, IpcError> {
@@ -2478,14 +2508,14 @@ pub fn rename_stack_terminal(
 pub async fn stop_terminal_panel_sessions(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
 ) -> Result<(), IpcError> {
     crate::ipc::policy::authorize(&window, "stop_terminal_panel_sessions")?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let _ = state;
     (tauri::async_runtime::spawn_blocking(move || {
         let _admission = admission;
-        let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+        let state = app_handle.state::<Mutex<StackTerminalState>>();
         terminal::stop_terminal_sessions_for_target(
             &app_handle,
             &state,
@@ -2501,7 +2531,7 @@ pub async fn stop_terminal_panel_sessions(
 #[specta::specta]
 pub fn get_stack_terminal_cwd(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     session_id: String,
 ) -> Result<StackTerminalSessionSnapshot, IpcError> {
     authorize_stack_command(
@@ -2523,7 +2553,7 @@ pub fn get_stack_terminal_cwd(
 #[specta::specta]
 pub fn attach_stack_terminal_session(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     session_id: String,
     from_offset: crate::ipc::wire::SafeU64,
     owner: crate::ipc::wire::SafeU64,
@@ -2555,7 +2585,7 @@ pub fn attach_stack_terminal_session(
 #[specta::specta]
 pub fn ack_stack_terminal_output(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     session_id: String,
     offset: crate::ipc::wire::SafeU64,
     owner: crate::ipc::wire::SafeU64,
@@ -2579,7 +2609,7 @@ pub fn ack_stack_terminal_output(
 #[specta::specta]
 pub fn detach_stack_terminal_session(
     window: WebviewWindow,
-    state: State<'_, Mutex<StackPopupRuntimeState>>,
+    state: State<'_, Mutex<StackTerminalState>>,
     session_id: String,
     owner: crate::ipc::wire::SafeU64,
 ) -> Result<(), IpcError> {
@@ -2634,7 +2664,7 @@ pub async fn reveal_stack_item(
 /// Popup state is taken only briefly (never across a window call) so this worker
 /// cannot deadlock against the main-thread popup commands.
 fn reveal_stack_item_blocking(app: AppHandle, path: String) -> Result<(), String> {
-    let state = app.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app.state::<Mutex<StackPopupWindowState>>();
     let path = paths::normalize_existing_path(&path)?;
     #[cfg(not(target_os = "windows"))]
     let _ = (&app, &state);
@@ -2812,7 +2842,7 @@ pub async fn show_stack_item_properties(
 }
 
 fn show_stack_item_properties_blocking(app: AppHandle, path: String) -> Result<(), String> {
-    let state = app.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app.state::<Mutex<StackPopupWindowState>>();
     let path = PathBuf::from(paths::normalize_existing_path(&path)?);
     let plan = build_stack_item_properties_plan(&path)?;
     popup_window::suppress_next_stack_popup_focus_loss(&state);
@@ -4354,5 +4384,55 @@ mod tests {
         );
         assert_eq!(plan.show_mode, WindowsExplorerRevealShowMode::Restored);
         fs::remove_dir_all(root).ok();
+    }
+}
+
+#[cfg(all(test, windows))]
+mod poison_recovery_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn poison<T: Send + 'static>(mutex: &Arc<Mutex<T>>) {
+        let worker = Arc::clone(mutex);
+        let _ = std::thread::spawn(move || {
+            let _guard = worker.lock().unwrap();
+            panic!("poison on purpose");
+        })
+        .join();
+        assert!(mutex.is_poisoned());
+    }
+
+    #[test]
+    fn a_poisoned_transfer_lock_still_reserves_records_and_releases_the_undo_permit() {
+        let transfer = Arc::new(Mutex::new(StackTransferState::default()));
+        poison(&transfer);
+        let permit = transfer
+            .lock_or_recover()
+            .move_undo
+            .reserve()
+            .expect("reserve after poison");
+        // A second concurrent move is still refused while the permit is held (consistent busy flag).
+        assert!(transfer.lock_or_recover().move_undo.reserve().is_err());
+        // owner None: the move is recorded as not undoable, but the call completes (`Some`).
+        assert_eq!(
+            record_stack_move(&transfer, &permit, None, 1, Vec::new()),
+            Some(None)
+        );
+        assert_eq!(
+            record_stack_move(&transfer, &permit, None, 0, Vec::new()),
+            None
+        );
+        drop(permit);
+        assert!(transfer.lock_or_recover().move_undo.reserve().is_ok());
+    }
+
+    #[test]
+    fn a_poisoned_window_lock_still_clears_the_native_drag_flag() {
+        let window = Arc::new(Mutex::new(StackPopupWindowState::default()));
+        window.lock_or_recover().native_drag_active = true;
+        poison(&window);
+        // The NativeDragHold::drop path.
+        window.lock_or_recover().native_drag_active = false;
+        assert!(!window.lock_or_recover().native_drag_active);
     }
 }

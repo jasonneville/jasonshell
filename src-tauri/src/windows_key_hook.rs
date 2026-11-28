@@ -3,6 +3,7 @@ use crate::custom_hotkeys::{
     SlotFailure,
 };
 use crate::settings::{MissingHotkeys, StandardHotkeySettings};
+use crate::sync_ext::LockExt;
 
 #[cfg(windows)]
 use crate::foreground_privilege::{foreground_privilege, ForegroundPrivilege};
@@ -2147,7 +2148,7 @@ pub(crate) fn capture_command(
 pub(crate) fn retire_settings_capture() {
     let wake = LIFECYCLE_WAKE
         .get()
-        .and_then(|wake| wake.lock().ok()?.clone());
+        .and_then(|wake| wake.lock_or_recover().clone());
     if let Some((id, sender)) = wake {
         let _ = sender.send(ReplaceRequest {
             run: Box::new(|state, _| state.retire()),
@@ -2579,9 +2580,7 @@ pub(crate) fn install_loaded_windows_key_hook(
     if let Some(state) = guard.as_ref() {
         *LIFECYCLE_WAKE
             .get_or_init(|| Mutex::new(None))
-            .lock()
-            .map_err(|_| "hotkey lifecycle lock is poisoned")? =
-            Some((state.id, state.sender.clone()));
+            .lock_or_recover() = Some((state.id, state.sender.clone()));
     }
     Ok(())
 }
@@ -2706,9 +2705,7 @@ pub fn uninstall_windows_key_hook() {
     match hotkey_access() {
         Ok(mut guard) => {
             if let Some(wake) = LIFECYCLE_WAKE.get() {
-                if let Ok(mut wake) = wake.lock() {
-                    *wake = None;
-                }
+                *wake.lock_or_recover() = None;
             }
             if let Err(error) = stop_hotkey_thread(&mut guard) {
                 tracing::warn!("{}", crate::observability::one_line(&error));
@@ -2727,9 +2724,7 @@ pub(crate) fn stop_and_drain_hotkeys() -> Result<crate::graceful_exit::DrainRece
     retire_settings_capture();
     let mut guard = hotkey_access()?;
     if let Some(wake) = LIFECYCLE_WAKE.get() {
-        *wake
-            .lock()
-            .map_err(|_| "Hotkey lifecycle ownership unavailable")? = None;
+        *wake.lock_or_recover() = None;
     }
     if let Err(error) = stop_hotkey_thread(&mut guard) {
         if guard.is_none() {

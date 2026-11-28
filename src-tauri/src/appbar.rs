@@ -6,6 +6,7 @@ use crate::shell_windows::{
     apply_no_alt_tab_shell_style_to_hwnd, AppResult, CreatedShellWindows,
     BOTTOM_BAR_HEIGHT_LOGICAL, TOP_BAR_HEIGHT_LOGICAL,
 };
+use crate::sync_ext::{try_spawn_named, LockExt};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -298,8 +299,99 @@ pub fn activate_shell_surfaces(app: &mut App, windows: &CreatedShellWindows) -> 
             return Err(error);
         }
     };
+    // The side effects wait on Explorer, the work area and the freshly shown
+    // WebView windows (bounded sleeps). Run them off the UI thread so setup
+    // returns and the message pump can service those windows; a failure exits
+    // the app after the same rollback the synchronous path performed.
+    let worker_windows = CreatedShellWindows {
+        top: windows.top.clone(),
+        bottom: windows.bottom.clone(),
+    };
+    let worker_handle = app_handle.clone();
+    // An exit lane: cleanup reports "busy" while activation or its rollback runs,
+    // so the watchdog must not end the process under this worker. Taken before
+    // the thread starts; released when the closure ends (panic included).
+    let activation_lane = crate::graceful_exit::start_lane(&app_handle, "shell-activation");
+    let spawned = thread::Builder::new()
+        .name("jasonshell-shell-activation".into())
+        .spawn(move || {
+            let _activation_lane = activation_lane;
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                finish_activation(
+                    &worker_handle,
+                    &worker_windows,
+                    plan,
+                    monitor_rect,
+                    top_rect,
+                    bottom_rect,
+                    activation_heights,
+                )
+            }));
+            // The run handler vetoes every ExitRequested, so the app handle's
+            // exit cannot end the process; use the established hard exit.
+            handle_activation_outcome(
+                outcome,
+                || {
+                    if let Err(error) = cleanup_shell_surfaces(&worker_handle) {
+                        tracing::warn!("post-failure AppBar cleanup incomplete: {error}");
+                    }
+                },
+                crate::graceful_exit::terminate_current_process,
+            );
+        });
+    if let Err(error) = spawned {
+        let state = app_handle.state::<Mutex<ShellRuntimeState>>();
+        cancel_activation_plan_before_side_effects(&state);
+        return Err(format!("failed to start shell activation worker: {error}").into());
+    }
+    Ok(())
+}
+
+/// Failed or panicked activation: make sure surfaces are restored (idempotent
+/// after an in-worker rollback; best effort after a panic) and end the process.
+fn handle_activation_outcome(
+    outcome: Result<AppResult<()>, Box<dyn std::any::Any + Send>>,
+    rollback: impl FnOnce(),
+    terminate: impl FnOnce(),
+) {
+    let failure = match outcome {
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "shell activation worker panicked".to_string(),
+    };
+    tracing::error!("shell activation failed: {failure}");
+    rollback();
+    terminate();
+}
+
+/// An exit accepted after the pre-commit check saw "busy" from cleanup (the
+/// phase was SideEffects/GuardStartup), so restoration runs here once the
+/// commit has made the surfaces restorable. An exit accepted after this check
+/// sees the committed phase and restores itself.
+fn restore_if_exit_accepted_after_commit(
+    exit_accepted: bool,
+    cleanup: impl FnOnce() -> AppResult<()>,
+) {
+    if !exit_accepted {
+        return;
+    }
+    if let Err(error) = cleanup() {
+        tracing::error!("AppBar restoration after exit-during-activation incomplete: {error}");
+    }
+}
+
+/// Activation side effects, rollback and commit. Runs on the activation worker.
+fn finish_activation(
+    app_handle: &AppHandle,
+    windows: &CreatedShellWindows,
+    plan: ActivationPlan,
+    monitor_rect: RECT,
+    top_rect: RECT,
+    bottom_rect: RECT,
+    activation_heights: (f64, f64),
+) -> AppResult<()> {
     let activation_result =
-        run_activation_side_effects(app, windows, plan, monitor_rect, top_rect, bottom_rect);
+        run_activation_side_effects(windows, plan, monitor_rect, top_rect, bottom_rect);
 
     let effects = match activation_result {
         Ok(effects) => effects,
@@ -325,6 +417,26 @@ pub fn activate_shell_surfaces(app: &mut App, windows: &CreatedShellWindows) -> 
         }
     };
     let state = app_handle.state::<Mutex<ShellRuntimeState>>();
+    if crate::graceful_exit::is_exit_accepted(app_handle) {
+        // Exit was accepted while activation ran off the UI thread; cleanup
+        // refuses to run mid-activation, so undo the side effects here instead
+        // of committing guards that would outlive the restore.
+        let _ = windows.top.hide();
+        let _ = windows.bottom.hide();
+        return match rollback_activation_side_effects(effects) {
+            Ok(side_effects) => {
+                finalize_activation_rollback(&state, true, side_effects);
+                Ok(())
+            }
+            Err((rollback_error, side_effects)) => {
+                finalize_activation_rollback(&state, false, side_effects);
+                Err(
+                    format!("shell activation aborted by exit; rollback failed: {rollback_error}")
+                        .into(),
+                )
+            }
+        };
+    }
     let committed = commit_activation_plan(&state, app_handle.clone(), effects);
     if committed.is_ok() {
         // Relayouts build on the heights the layout was committed with, not on
@@ -332,6 +444,12 @@ pub fn activate_shell_surfaces(app: &mut App, windows: &CreatedShellWindows) -> 
         if let Ok(mut runtime) = state.lock() {
             runtime.bar_heights_logical = Some(activation_heights);
         }
+        // Lifecycle handlers skip until the phase is committed; re-verify now.
+        crate::shell_lifecycle::request_verification();
+        restore_if_exit_accepted_after_commit(
+            crate::graceful_exit::is_exit_accepted(app_handle),
+            || cleanup_shell_surfaces(app_handle),
+        );
     }
     committed.or_else(|failure| {
         let error = failure.error;
@@ -353,7 +471,7 @@ pub fn activate_shell_surfaces(app: &mut App, windows: &CreatedShellWindows) -> 
 }
 
 fn cancel_activation_plan_before_side_effects(state: &Mutex<ShellRuntimeState>) {
-    let mut state = state.lock().expect("shell runtime state is poisoned");
+    let mut state = state.lock_or_recover();
     debug_assert_eq!(state.activation_phase, ActivationPhase::SideEffects);
     state.cleaned_up = true;
     state.activation_phase = ActivationPhase::Idle;
@@ -395,8 +513,49 @@ pub fn cleanup_shell_surfaces(app_handle: &AppHandle) -> AppResult<()> {
 /// Runs on the independent restore lane immediately after exit acceptance.
 /// Signal the guards, but do not wait for completion before attempting restore.
 pub(crate) fn restore_on_shell_exit(app: &AppHandle) {
-    if cleanup_shell_surfaces(app).is_err() {
+    if restore_on_shell_exit_with(
+        || cleanup_shell_surfaces(app),
+        RESTORE_BUSY_BUDGET,
+        RESTORE_BUSY_STEP,
+    )
+    .is_err()
+    {
         tracing::error!("AppBar restoration was incomplete during JasonShell exit");
+    }
+}
+
+/// How long the restore lane waits for a busy activation/cleanup phase. Below the
+/// 3 s exit deadline, which stays the hard bound.
+const RESTORE_BUSY_BUDGET: Duration = Duration::from_millis(2500);
+const RESTORE_BUSY_STEP: Duration = Duration::from_millis(10);
+
+/// Cleanup refuses while activation side effects or another cleanup run
+/// ("busy" / "already in progress"). Those end shortly (the activation worker is
+/// an exit lane too), so the restore lane retries instead of finishing early and
+/// leaving the surfaces unrestored. Any other error is final.
+fn cleanup_is_busy(error: &str) -> bool {
+    error == CLEANUP_BUSY_ACTIVATION || error == CLEANUP_BUSY_REENTRY
+}
+
+/// The two retryable refusals of `begin_cleanup_plan`; `cleanup_is_busy` matches exactly these constants, so
+/// rewording one cannot silently turn a retryable refusal into a final error.
+const CLEANUP_BUSY_ACTIVATION: &str = "Shell AppBar activation is in progress; cleanup is busy";
+const CLEANUP_BUSY_REENTRY: &str = "Shell AppBar cleanup is already in progress";
+
+fn restore_on_shell_exit_with(
+    mut cleanup: impl FnMut() -> AppResult<()>,
+    budget: Duration,
+    step: Duration,
+) -> AppResult<()> {
+    let deadline = Instant::now() + budget;
+    loop {
+        match cleanup() {
+            Ok(()) => return Ok(()),
+            Err(error) if cleanup_is_busy(&error.to_string()) && Instant::now() < deadline => {
+                thread::sleep(step);
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -425,7 +584,7 @@ fn finalize_activation_rollback(
     cleaned_up: bool,
     side_effects: CleanupSideEffects,
 ) {
-    let mut state = state.lock().expect("shell runtime state is poisoned");
+    let mut state = state.lock_or_recover();
     state.registered_appbars = side_effects.registered_appbars;
     state.hidden_explorer_taskbars = side_effects.hidden_explorer_taskbars;
     state.hidden_explorer_taskbars_v2 = side_effects.hidden_explorer_taskbars_v2;
@@ -457,16 +616,28 @@ fn activation_commit_failure_effects(effects: &ActivationSideEffects) -> Activat
     }
 }
 
+/// Resizes apply in invocation order on the blocking pool (never the UI thread):
+/// the work-area retry loop can sleep for up to a second, and the AppBar/SetWindowPos
+/// calls run with the shell runtime lock released (see `resize_shell_bar_with`).
+static SHELL_BAR_RESIZE_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedLane> =
+    std::sync::LazyLock::new(crate::ipc::lane::KeyedLane::new);
+const SHELL_BAR_RESIZE_KEY: &str = "shell-bar-resize";
+
 #[tauri::command]
 #[specta::specta]
-pub fn resize_shell_bar(
+pub async fn resize_shell_bar(
     window: tauri::WebviewWindow,
     app_handle: AppHandle,
     request: ResizeShellBarRequest,
 ) -> Result<ResizeShellBarResponse, IpcError> {
     crate::ipc::policy::authorize(&window, "resize_shell_bar")?;
-    let _admission = crate::graceful_exit::admit_mutation(&app_handle)?;
-    (resize_shell_bar_for_app(&app_handle, request).map_err(|error| error.to_string()))
+    let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
+    (SHELL_BAR_RESIZE_LANE
+        .run(SHELL_BAR_RESIZE_KEY, "resize_shell_bar", move || {
+            let _admission = admission;
+            resize_shell_bar_for_app(&app_handle, request).map_err(|error| error.to_string())
+        })
+        .await)
         .map_err(IpcError::from)
 }
 
@@ -509,17 +680,127 @@ fn resize_shell_bar_runtime(
     height_logical: f64,
     scale_factor: f64,
 ) -> AppResult<()> {
-    let state = app_handle.state::<Mutex<ShellRuntimeState>>();
-    let mut state = state.lock().expect("shell runtime state is poisoned");
-    let layout = state
-        .shell_layout
-        .ok_or_else(|| "Shell AppBar layout is not active".to_string())?;
-    ensure_shell_bar_resize_allowed(state.fullscreen_state, state.activation_phase)?;
+    let runtime = app_handle.state::<Mutex<ShellRuntimeState>>();
+    let exit_accepted = || crate::graceful_exit::is_exit_accepted(app_handle);
+    // The process-wide transition flag (not the runtime lock) keeps lifecycle
+    // relayouts and fullscreen transitions out while this resize works unlocked.
+    let transition = begin_resize_transition(&exit_accepted, RESIZE_TRANSITION_WAIT)?;
+    let resized = resize_shell_bar_with(
+        &runtime,
+        &exit_accepted,
+        edge,
+        height,
+        height_logical,
+        scale_factor,
+        reserve_appbar,
+        |rect| {
+            set_work_area_with_retry_or_warn(
+                rect,
+                "reserved shell work area after shell bar resize",
+            )
+        },
+        move_window_to_rect,
+    );
+    drop(transition);
+    // A fullscreen hide that found the flag taken returns without acting, and a
+    // lifecycle relayout reports Busy (the planner retries it). Wake the fullscreen
+    // guard now so a hide dropped during this resize is re-evaluated at once
+    // instead of waiting for its fallback poll.
+    crate::shell_lifecycle::pollers::wake_fullscreen();
+    let indicator_bottom_top = resized?;
+    super::shell_windows::reposition_speech_indicator(app_handle, indicator_bottom_top)?;
+
+    Ok(())
+}
+
+const RESIZE_TRANSITION_WAIT: Duration = Duration::from_secs(2);
+const RESIZE_EXITING: &str = "JasonShell is exiting";
+
+/// Waits (bounded) for the fullscreen/lifecycle transition flag. An accepted exit
+/// ends the wait at once. Runs on the blocking pool, never the UI thread.
+fn begin_resize_transition(
+    exit_accepted: &dyn Fn() -> bool,
+    timeout: Duration,
+) -> AppResult<FullscreenTransitionGuard> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if exit_accepted() {
+            return Err(RESIZE_EXITING.into());
+        }
+        if let Some(guard) = FullscreenTransitionGuard::try_begin() {
+            return Ok(guard);
+        }
+        if Instant::now() >= deadline {
+            return Err("Shell AppBar layout is busy; try the resize again".into());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn resize_is_current(state: &ShellRuntimeState, layout: &ShellSurfaceLayout) -> bool {
+    !state.cleaned_up
+        && state.activation_phase == ActivationPhase::CommittedReserved
+        && state.fullscreen_state == FullscreenAppBarState::Reserved
+        && state.shell_layout.as_ref().is_some_and(|current| {
+            current.top_hwnd == layout.top_hwnd
+                && current.bottom_hwnd == layout.bottom_hwnd
+                && current.monitor_rect == layout.monitor_rect
+                && current.top_rect == layout.top_rect
+                && current.bottom_rect == layout.bottom_rect
+        })
+}
+
+/// Shell bar resize with the runtime lock held only for the validate and commit
+/// sections (same contract as `lifecycle_ops`): the ABM_*, SPI_* and SetWindowPos
+/// calls run unlocked, the layout is revalidated before every side effect and at
+/// commit, and an accepted exit or a concurrent teardown aborts the resize (a work
+/// area it already wrote is put back on the baseline). Returns the new top edge of
+/// the bottom bar.
+#[allow(clippy::too_many_arguments)]
+fn resize_shell_bar_with(
+    runtime: &Mutex<ShellRuntimeState>,
+    exit_accepted: &dyn Fn() -> bool,
+    edge: ShellBarResizeEdge,
+    height: i32,
+    height_logical: f64,
+    scale_factor: f64,
+    mut reserve: impl FnMut(HWND, AppBarEdge, RECT) -> AppResult<RECT>,
+    mut set_work_area: impl FnMut(RECT) -> AppResult<()>,
+    mut move_window: impl FnMut(HWND, RECT) -> AppResult<()>,
+) -> AppResult<i32> {
+    if exit_accepted() {
+        return Err(RESIZE_EXITING.into());
+    }
+    let (layout, baseline) = {
+        let state = runtime.lock_or_recover();
+        let layout = state
+            .shell_layout
+            .ok_or_else(|| "Shell AppBar layout is not active".to_string())?;
+        ensure_shell_bar_resize_allowed(state.fullscreen_state, state.activation_phase)?;
+        if !resize_is_current(&state, &layout) {
+            return Err("Shell AppBar layout is not active".into());
+        }
+        (layout, state.baseline_work_area)
+    };
+    let still_current = || {
+        !exit_accepted()
+            && runtime
+                .lock()
+                .map(|state| resize_is_current(&state, &layout))
+                .unwrap_or(false)
+    };
+    let aborted = || -> AppResult<i32> {
+        Err(if exit_accepted() {
+            RESIZE_EXITING.into()
+        } else {
+            "Shell AppBar layout changed during the resize".into()
+        })
+    };
+
     let top_hwnd = HWND(layout.top_hwnd as *mut _);
     let bottom_hwnd = HWND(layout.bottom_hwnd as *mut _);
     let mut top_rect = layout.top_rect;
     let mut bottom_rect = layout.bottom_rect;
-
     match edge {
         ShellBarResizeEdge::Top => {
             top_rect = desired_rect_for_edge(layout.monitor_rect, AppBarEdge::Top, height);
@@ -529,17 +810,42 @@ fn resize_shell_bar_runtime(
         }
     }
 
-    let top_rect = reserve_appbar(top_hwnd, AppBarEdge::Top, top_rect)?;
-    let bottom_rect = reserve_appbar(bottom_hwnd, AppBarEdge::Bottom, bottom_rect)?;
-    set_work_area_with_retry_or_warn(
-        reserved_work_area(layout.monitor_rect, top_rect, bottom_rect),
-        "reserved shell work area after shell bar resize",
-    )?;
-    move_window_to_rect(top_hwnd, top_rect)?;
-    move_window_to_rect(bottom_hwnd, bottom_rect)?;
+    // An abort after a reserve leaves the AppBar's ABM_SETPOS rectangle ahead of
+    // the committed layout. That is deliberate: on exit the restore lane removes
+    // the AppBars, and on a concurrent teardown/relayout the next lifecycle
+    // verification re-reserves from the committed layout and reconciles it.
+    let top_rect = reserve(top_hwnd, AppBarEdge::Top, top_rect)?;
+    if !still_current() {
+        return aborted();
+    }
+    let bottom_rect = reserve(bottom_hwnd, AppBarEdge::Bottom, bottom_rect)?;
+    if !still_current() {
+        return aborted();
+    }
+    set_work_area(reserved_work_area(
+        layout.monitor_rect,
+        top_rect,
+        bottom_rect,
+    ))?;
+    if !still_current() {
+        reset_stale_work_area(baseline, &mut set_work_area);
+        return aborted();
+    }
+    move_window(top_hwnd, top_rect)?;
+    if !still_current() {
+        reset_stale_work_area(baseline, &mut set_work_area);
+        return aborted();
+    }
+    move_window(bottom_hwnd, bottom_rect)?;
 
     // Committed before the settings file is written (pointer-up), so lifecycle
     // relayouts see the live heights and never snap a drag back.
+    let mut state = runtime.lock_or_recover();
+    if exit_accepted() || !resize_is_current(&state, &layout) {
+        drop(state);
+        reset_stale_work_area(baseline, &mut set_work_area);
+        return aborted();
+    }
     state.bar_heights_logical = Some(heights_after_resize(
         state.bar_heights_logical,
         &layout,
@@ -553,11 +859,7 @@ fn resize_shell_bar_runtime(
         bottom_rect,
         ..layout
     });
-    let indicator_bottom_top = bottom_rect.top;
-    drop(state);
-    super::shell_windows::reposition_speech_indicator(app_handle, indicator_bottom_top)?;
-
-    Ok(())
+    Ok(bottom_rect.top)
 }
 
 /// New committed logical heights after one bar was resized; the other bar keeps
@@ -655,7 +957,7 @@ where
 }
 
 fn begin_activation_plan(state: &Mutex<ShellRuntimeState>) -> AppResult<ActivationPlan> {
-    let mut state = state.lock().expect("shell runtime state is poisoned");
+    let mut state = state.lock_or_recover();
     if matches!(
         state.activation_phase,
         ActivationPhase::SideEffects
@@ -690,7 +992,6 @@ fn begin_activation_plan(state: &Mutex<ShellRuntimeState>) -> AppResult<Activati
 }
 
 fn run_activation_side_effects(
-    _app: &mut App,
     windows: &CreatedShellWindows,
     _plan: ActivationPlan,
     monitor_rect: RECT,
@@ -765,7 +1066,7 @@ fn run_activation_side_effects(
             explorer::hide_taskbars_if_needed(explorer_taskbars,),
             effects
         )));
-        if !owned.lock().expect("taskbar v2 state poisoned").is_empty() {
+        if !owned.lock_or_recover().is_empty() {
             effects.hidden_explorer_taskbars_v2 = Some(Arc::clone(&owned));
             try_effect!(
                 set_work_area_with_retry_or_warn(
@@ -842,17 +1143,10 @@ fn run_activation_side_effects(
         effects
     );
     try_effect!(
-        stabilize_runtime_window_rect(
+        stabilize_runtime_window_rects(
             top_hwnd,
-            super::shell_windows::TOP_BAR_LABEL,
             resolved_top_rect,
-        ),
-        effects
-    );
-    try_effect!(
-        stabilize_runtime_window_rect(
             bottom_hwnd,
-            super::shell_windows::BOTTOM_BAR_LABEL,
             resolved_bottom_rect,
         ),
         effects
@@ -879,7 +1173,7 @@ fn commit_activation_plan(
     app_handle: AppHandle,
     effects: ActivationSideEffects,
 ) -> Result<(), ActivationFailure> {
-    let mut runtime = state.lock().expect("shell runtime state is poisoned");
+    let mut runtime = state.lock_or_recover();
     if runtime.activation_phase != ActivationPhase::SideEffects {
         return Err(make_activation_failure(
             "Shell AppBar activation commit found unexpected runtime phase",
@@ -908,9 +1202,29 @@ fn commit_activation_plan(
     } else {
         Some(start_taskbar_guard_owned(shell_layout.monitor_rect))
     };
-    let fullscreen_handles = start_fullscreen_guard_owned(app_handle);
+    let fullscreen_handles = match start_fullscreen_guard_owned(app_handle) {
+        Ok(handles) => handles,
+        Err(error) => {
+            // The OS could not create the fullscreen guard thread: roll the activation back like any other
+            // commit failure (the caller restores the side effects) instead of panicking on the shell thread.
+            if let Some(handles) = taskbar_handles {
+                stop_runtime_guard_handles(handles);
+            }
+            return Err(make_activation_failure(
+                format!("Shell AppBar fullscreen guard could not start: {error}"),
+                activation_commit_failure_effects(&ActivationSideEffects {
+                    baseline_work_area,
+                    hidden_explorer_taskbars,
+                    hidden_explorer_taskbars_v2,
+                    registered_appbars,
+                    shell_layout,
+                    use_taskbar_v2,
+                }),
+            ));
+        }
+    };
 
-    let mut runtime = state.lock().expect("shell runtime state is poisoned");
+    let mut runtime = state.lock_or_recover();
     if runtime.activation_phase != ActivationPhase::GuardStartup {
         drop(runtime);
         if let Some(handles) = taskbar_handles {
@@ -1349,6 +1663,28 @@ fn stabilize_runtime_window_rect(hwnd: HWND, label: &str, expected_rect: RECT) -
     )
 }
 
+/// Stabilizes both bars in one loop (one shared wait per round). Blocks, so it
+/// must run off the UI thread (activation worker); the restore path has its own
+/// worker thread.
+fn stabilize_runtime_window_rects(
+    top_hwnd: HWND,
+    top_rect: RECT,
+    bottom_hwnd: HWND,
+    bottom_rect: RECT,
+) -> AppResult<()> {
+    let hwnds = [top_hwnd, bottom_hwnd];
+    let targets = [
+        (super::shell_windows::TOP_BAR_LABEL, top_rect),
+        (super::shell_windows::BOTTOM_BAR_LABEL, bottom_rect),
+    ];
+    stabilize_runtime_window_rects_with(
+        &targets,
+        |index| runtime_window_rect(hwnds[index]),
+        |index, rect| move_window_to_rect(hwnds[index], rect),
+        || thread::sleep(STARTUP_STABILIZATION_DELAY),
+    )
+}
+
 fn stabilize_runtime_window_rect_with<GetRectFn, MoveFn>(
     label: &str,
     expected_rect: RECT,
@@ -1359,41 +1695,74 @@ where
     GetRectFn: FnMut() -> AppResult<WindowRectSnapshot>,
     MoveFn: FnMut(RECT) -> AppResult<()>,
 {
-    let mut stable_polls = 0;
-    let mut last_rect = None;
+    stabilize_runtime_window_rects_with(
+        &[(label, expected_rect)],
+        |_| get_rect(),
+        |_, rect| move_to_rect(rect),
+        || thread::sleep(STARTUP_STABILIZATION_DELAY),
+    )
+}
+
+/// Polls every target each round until each has matched its expected rect for
+/// `REQUIRED_STABLE_POLLS` consecutive polls, sleeping once per round for all of
+/// them. A target that drifts is re-placed and its stable count restarts.
+fn stabilize_runtime_window_rects_with<GetRectFn, MoveFn, SleepFn>(
+    targets: &[(&str, RECT)],
+    mut get_rect: GetRectFn,
+    mut move_to_rect: MoveFn,
+    mut sleep: SleepFn,
+) -> AppResult<()>
+where
+    GetRectFn: FnMut(usize) -> AppResult<WindowRectSnapshot>,
+    MoveFn: FnMut(usize, RECT) -> AppResult<()>,
+    SleepFn: FnMut(),
+{
+    let mut stable_polls = vec![0_usize; targets.len()];
+    let mut last_rects: Vec<Option<WindowRectSnapshot>> = vec![None; targets.len()];
 
     for _ in 0..STARTUP_STABILIZATION_POLLS {
-        let rect = get_rect()?;
-        let matches_expected = snapshot_matches_rect(&rect, expected_rect);
-        last_rect = Some(rect.clone());
-
-        if matches_expected {
-            stable_polls += 1;
-
-            if stable_polls >= REQUIRED_STABLE_POLLS {
-                return Ok(());
+        for (index, (label, expected_rect)) in targets.iter().enumerate() {
+            if stable_polls[index] >= REQUIRED_STABLE_POLLS {
+                continue;
             }
-        } else {
-            stable_polls = 0;
-            tracing::warn!(
-                "{label} runtime rect drift detected (observed: {},{},{},{} height={}; expected: {},{},{},{}) - reapplying shell rect",
-                rect.left,
-                rect.top,
-                rect.right,
-                rect.bottom,
-                rect.height,
-                expected_rect.left,
-                expected_rect.top,
-                expected_rect.right,
-                expected_rect.bottom
-            );
-            move_to_rect(expected_rect)?;
+            let rect = get_rect(index)?;
+            let matches_expected = snapshot_matches_rect(&rect, *expected_rect);
+            if matches_expected {
+                stable_polls[index] += 1;
+            } else {
+                stable_polls[index] = 0;
+                tracing::warn!(
+                    "{label} runtime rect drift detected (observed: {},{},{},{} height={}; expected: {},{},{},{}) - reapplying shell rect",
+                    rect.left,
+                    rect.top,
+                    rect.right,
+                    rect.bottom,
+                    rect.height,
+                    expected_rect.left,
+                    expected_rect.top,
+                    expected_rect.right,
+                    expected_rect.bottom
+                );
+                move_to_rect(index, *expected_rect)?;
+            }
+            last_rects[index] = Some(rect);
         }
 
-        thread::sleep(STARTUP_STABILIZATION_DELAY);
+        if stable_polls
+            .iter()
+            .all(|polls| *polls >= REQUIRED_STABLE_POLLS)
+        {
+            return Ok(());
+        }
+        sleep();
     }
 
-    let rect = last_rect.unwrap_or(WindowRectSnapshot {
+    let index = stable_polls
+        .iter()
+        .position(|polls| *polls < REQUIRED_STABLE_POLLS)
+        .unwrap_or(0);
+    let (label, expected_rect) = targets[index];
+    let rect = last_rects[index].take().unwrap_or(WindowRectSnapshot {
         left: expected_rect.left,
         top: expected_rect.top,
         right: expected_rect.right,
@@ -1508,15 +1877,15 @@ fn begin_cleanup_plan(state: &Mutex<ShellRuntimeState>) -> AppResult<CleanupSide
         tracing::warn!("fullscreen shell transition still running during cleanup");
     }
     let legacy_owned = {
-        let mut state = state.lock().expect("shell runtime state is poisoned");
+        let mut state = state.lock_or_recover();
         if matches!(
             state.activation_phase,
             ActivationPhase::SideEffects | ActivationPhase::GuardStartup
         ) {
-            return Err("Shell AppBar activation is in progress; cleanup is busy".into());
+            return Err(CLEANUP_BUSY_ACTIVATION.into());
         }
         if state.activation_phase == ActivationPhase::CleanupInProgress {
-            return Err("Shell AppBar cleanup is already in progress".into());
+            return Err(CLEANUP_BUSY_REENTRY.into());
         }
         let handles = take_runtime_guard_handles(&mut state);
         state.activation_phase = ActivationPhase::CleanupInProgress;
@@ -1535,7 +1904,7 @@ fn begin_cleanup_plan(state: &Mutex<ShellRuntimeState>) -> AppResult<CleanupSide
 
     let legacy_snapshots =
         legacy_owned.and_then(|owned| owned.lock().ok().map(|items| items.clone()));
-    let mut state = state.lock().expect("shell runtime state is poisoned");
+    let mut state = state.lock_or_recover();
     if let Some(snapshots) = legacy_snapshots {
         state.hidden_explorer_taskbars = snapshots;
     }
@@ -1591,7 +1960,7 @@ where
 }
 
 fn merge_cleanup_failures_back(state: &Mutex<ShellRuntimeState>, side_effects: CleanupSideEffects) {
-    let mut state = state.lock().expect("shell runtime state is poisoned");
+    let mut state = state.lock_or_recover();
     state.registered_appbars = side_effects.registered_appbars;
     state.hidden_explorer_taskbars = side_effects.hidden_explorer_taskbars;
     state.hidden_explorer_taskbars_v2 = side_effects.hidden_explorer_taskbars_v2;
@@ -1601,7 +1970,7 @@ fn merge_cleanup_failures_back(state: &Mutex<ShellRuntimeState>, side_effects: C
 }
 
 fn finalize_cleanup_plan(state: &Mutex<ShellRuntimeState>, cleaned_up: bool) {
-    let mut state = state.lock().expect("shell runtime state is poisoned");
+    let mut state = state.lock_or_recover();
     state.cleaned_up = cleaned_up;
     state.fullscreen_state = FullscreenAppBarState::Reserved;
     state.shell_layout = None;
@@ -1629,7 +1998,7 @@ where
 
     let mut restore_results: Vec<bool> = Vec::new();
     let hidden_taskbars = if let Some(v2) = state.hidden_explorer_taskbars_v2.take() {
-        let hidden_taskbars = v2.lock().expect("taskbar v2 state poisoned").clone();
+        let hidden_taskbars = v2.lock_or_recover().clone();
         for taskbar_snapshot in hidden_taskbars {
             match restore_taskbar(taskbar_snapshot) {
                 Ok(true) => restore_results.push(true),
@@ -1711,12 +2080,14 @@ struct StartedFullscreenGuardHandles {
     fullscreen_guard: JoinHandle<()>,
 }
 
-fn start_fullscreen_guard_owned(app_handle: AppHandle) -> StartedFullscreenGuardHandles {
+fn start_fullscreen_guard_owned(
+    app_handle: AppHandle,
+) -> Result<StartedFullscreenGuardHandles, std::io::Error> {
     FULLSCREEN_GUARD_WAKE_COUNT.store(0, Ordering::Relaxed);
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_signal = Arc::clone(&stop);
-    let guard = thread::spawn(move || {
+    let guard = try_spawn_named("jasonshell-fullscreen-guard", move || {
         let guard_started_at = Instant::now();
         let mut retry_state = GuardRetryState::default();
         let mut wake_generation = 0;
@@ -1771,12 +2142,12 @@ fn start_fullscreen_guard_owned(app_handle: AppHandle) -> StartedFullscreenGuard
             guard_started_at.elapsed().as_millis(),
             FULLSCREEN_GUARD_WAKE_COUNT.load(Ordering::Relaxed)
         );
-    });
+    })?;
 
-    StartedFullscreenGuardHandles {
+    Ok(StartedFullscreenGuardHandles {
         fullscreen_stop: stop,
         fullscreen_guard: guard,
-    }
+    })
 }
 
 fn stop_fullscreen_guard_owned(handles: StartedFullscreenGuardHandles) {
@@ -2058,7 +2429,7 @@ fn hide_shell_for_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
     drop(state);
 
     if let Err(error) = unregister_tracked_appbars_with(&mut tracked, unregister_appbar) {
-        let mut state = runtime.lock().expect("shell runtime state is poisoned");
+        let mut state = runtime.lock_or_recover();
         put_back_tracked_appbars(&mut state, tracked);
         if fullscreen_transition_is_current(&state, layout) {
             state.fullscreen_state = previous_fullscreen_state;
@@ -2072,7 +2443,7 @@ fn hide_shell_for_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
         layout,
         baseline_work_area,
         || {
-            let state = runtime.lock().expect("shell runtime state is poisoned");
+            let state = runtime.lock_or_recover();
             fullscreen_transition_is_current(&state, layout)
         },
         |rect| sync_work_area_best_effort(rect, "work area while hiding the shell for fullscreen"),
@@ -2082,7 +2453,7 @@ fn hide_shell_for_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
         return Ok(());
     }
 
-    let mut state = runtime.lock().expect("shell runtime state is poisoned");
+    let mut state = runtime.lock_or_recover();
     if fullscreen_transition_is_current(&state, layout) {
         state.fullscreen_state = FullscreenAppBarState::Parked;
     }
@@ -2138,7 +2509,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
     // successfully before a retry can issue a new ABM_NEW for either HWND.
     if !tracked.is_empty() {
         if let Err(error) = prepare_fullscreen_restore_retry_with(&mut tracked, unregister_appbar) {
-            let mut state = runtime.lock().expect("shell runtime state is poisoned");
+            let mut state = runtime.lock_or_recover();
             put_back_tracked_appbars(&mut state, tracked);
             return Err(error);
         }
@@ -2170,7 +2541,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
                 baseline_work_area,
                 reserved,
                 || {
-                    let state = runtime.lock().expect("shell runtime state is poisoned");
+                    let state = runtime.lock_or_recover();
                     fullscreen_transition_is_current(&state, layout)
                 },
                 |rect| {
@@ -2205,7 +2576,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
                 );
             }
             {
-                let mut state = runtime.lock().expect("shell runtime state is poisoned");
+                let mut state = runtime.lock_or_recover();
                 put_back_tracked_appbars(&mut state, tracked);
             }
 
@@ -2223,7 +2594,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
     // release them here, put the SPI work area back on the baseline cleanup
     // restored, and leave the (new) runtime state untouched.
     {
-        let mut state = runtime.lock().expect("shell runtime state is poisoned");
+        let mut state = runtime.lock_or_recover();
         if !applied || !fullscreen_transition_is_current(&state, layout) {
             drop(state);
             let _ = unregister_tracked_appbars_with(&mut tracked, unregister_appbar);
@@ -2261,7 +2632,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
 
     match position_result {
         Ok(()) => {
-            let mut state = runtime.lock().expect("shell runtime state is poisoned");
+            let mut state = runtime.lock_or_recover();
             if !fullscreen_transition_is_current(&state, layout) {
                 return Ok(());
             }
@@ -2278,7 +2649,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
                 ));
             }
 
-            let mut state = runtime.lock().expect("shell runtime state is poisoned");
+            let mut state = runtime.lock_or_recover();
             if !state.cleaned_up {
                 let mut tracked = std::mem::take(&mut state.registered_appbars);
                 drop(state);
@@ -2293,7 +2664,7 @@ fn restore_shell_after_fullscreen(app_handle: &AppHandle) -> AppResult<()> {
                         "cannot retry fullscreen shell restore until partial AppBar registrations are released: {release_error}"
                     )),
                 }
-                let mut state = runtime.lock().expect("shell runtime state is poisoned");
+                let mut state = runtime.lock_or_recover();
                 put_back_tracked_appbars(&mut state, tracked);
             }
 
@@ -2436,7 +2807,7 @@ fn start_taskbar_guard(state: &mut ShellRuntimeState, monitor_rect: RECT) {
     // The guard reads the monitor each pass: a resolution or primary-monitor
     // change must not leave it filtering live taskbars by a stale rectangle.
     explorer::set_guard_monitor_rect(monitor_rect);
-    let guard = thread::spawn(move || {
+    let guard = try_spawn_named("jasonshell-taskbar-guard", move || {
         while !stop_signal.load(Ordering::Relaxed) {
             let paused = crate::shell_lifecycle::pollers::paused();
             if let Ok(mut snapshots) = owned.lock() {
@@ -2454,6 +2825,14 @@ fn start_taskbar_guard(state: &mut ShellRuntimeState, monitor_rect: RECT) {
             thread::sleep(Duration::from_millis(if paused { 500 } else { 100 }));
         }
     });
+    let guard = match guard {
+        Ok(guard) => guard,
+        Err(error) => {
+            // Degraded, not fatal: taskbars stay owned (cleanup restores them) but are no longer re-hidden.
+            tracing::error!("taskbar guard thread could not start: {error}");
+            return;
+        }
+    };
 
     state.taskbar_guard_stop = Some(stop);
     state.taskbar_guard = Some(guard);
@@ -2466,7 +2845,7 @@ fn start_taskbar_guard_v2(
     stop_taskbar_guard(state);
     let stop = Arc::new(AtomicBool::new(false));
     let stop_signal = Arc::clone(&stop);
-    let guard = thread::spawn(move || {
+    let guard = try_spawn_named("jasonshell-taskbar-reconcile-guard", move || {
         let mut generation = 0;
         while !stop_signal.load(Ordering::Relaxed) {
             generation = explorer::wait_for_taskbar_reconcile(generation);
@@ -2484,6 +2863,13 @@ fn start_taskbar_guard_v2(
             }
         }
     });
+    let guard = match guard {
+        Ok(guard) => guard,
+        Err(error) => {
+            tracing::error!("taskbar reconcile guard thread could not start: {error}");
+            return;
+        }
+    };
     state.taskbar_guard_stop = Some(stop);
     state.taskbar_guard = Some(guard);
 }
@@ -2521,8 +2907,8 @@ mod tests {
         prepare_fullscreen_restore_retry_with, rect_covers_target, register_tracked_appbar,
         reserved_work_area, resolve_baseline_work_area, restored_shell_surface_layout,
         should_hide_shell_for_fullscreen_window, stabilize_runtime_window_rect_with,
-        start_taskbar_guard, startup_shell_rects, stop_taskbar_guard,
-        sync_work_area_best_effort_with, take_runtime_guard_handles,
+        stabilize_runtime_window_rects_with, start_taskbar_guard, startup_shell_rects,
+        stop_taskbar_guard, sync_work_area_best_effort_with, take_runtime_guard_handles,
         unregister_tracked_appbars_with, ActivationPhase, CleanupSideEffects,
         FullscreenAppBarState, FullscreenGuardTarget, FullscreenSyncAction,
         FullscreenWindowCandidate, GuardRetryState, ShellRuntimeState, ShellSurfaceLayout,
@@ -2533,6 +2919,53 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use windows::Win32::Foundation::{HWND, RECT};
+
+    #[test]
+    fn activation_failure_rolls_back_then_terminates() {
+        let order = std::cell::RefCell::new(Vec::new());
+        super::handle_activation_outcome(
+            Ok(Err("boom".into())),
+            || order.borrow_mut().push("rollback"),
+            || order.borrow_mut().push("terminate"),
+        );
+        assert_eq!(*order.borrow(), vec!["rollback", "terminate"]);
+    }
+
+    #[test]
+    fn activation_panic_rolls_back_then_terminates() {
+        let order = std::cell::RefCell::new(Vec::new());
+        let panic = std::panic::catch_unwind(|| panic!("worker")).unwrap_err();
+        super::handle_activation_outcome(
+            Err(panic),
+            || order.borrow_mut().push("rollback"),
+            || order.borrow_mut().push("terminate"),
+        );
+        assert_eq!(*order.borrow(), vec!["rollback", "terminate"]);
+    }
+
+    #[test]
+    fn activation_success_neither_rolls_back_nor_terminates() {
+        super::handle_activation_outcome(
+            Ok(Ok(())),
+            || panic!("rollback must not run"),
+            || panic!("terminate must not run"),
+        );
+    }
+
+    #[test]
+    fn exit_accepted_during_activation_restores_after_commit() {
+        let ran = std::cell::Cell::new(0);
+        super::restore_if_exit_accepted_after_commit(true, || {
+            ran.set(ran.get() + 1);
+            Ok(())
+        });
+        super::restore_if_exit_accepted_after_commit(false, || {
+            ran.set(ran.get() + 10);
+            Ok(())
+        });
+        assert_eq!(ran.get(), 1);
+        super::restore_if_exit_accepted_after_commit(true, || Err("x".into()));
+    }
 
     #[test]
     fn reserved_work_area_uses_actual_reserved_edges() {
@@ -2956,6 +3389,131 @@ mod tests {
         assert_eq!(repositions, vec![expected]);
     }
 
+    fn snapshot_of(rect: RECT) -> WindowRectSnapshot {
+        WindowRectSnapshot {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+        }
+    }
+
+    #[test]
+    fn concurrent_stabilization_waits_once_per_round_for_both_bars() {
+        let top = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 28,
+        };
+        let bottom = RECT {
+            left: 0,
+            top: 1052,
+            right: 1920,
+            bottom: 1080,
+        };
+        let targets = [("top-bar", top), ("bottom-bar", bottom)];
+        let mut polls = 0;
+        let mut sleeps = 0;
+
+        stabilize_runtime_window_rects_with(
+            &targets,
+            |index| {
+                polls += 1;
+                Ok(snapshot_of(targets[index].1))
+            },
+            |_, _| panic!("stable bars must not be repositioned"),
+            || sleeps += 1,
+        )
+        .expect("both bars are already stable");
+
+        // 3 stable polls per bar, one shared wait between rounds (serial
+        // stabilization would sleep 4 times).
+        assert_eq!(polls, 6);
+        assert_eq!(sleeps, 2);
+    }
+
+    #[test]
+    fn concurrent_stabilization_repositions_only_the_drifting_bar() {
+        let top = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 28,
+        };
+        let bottom = RECT {
+            left: 0,
+            top: 1052,
+            right: 1920,
+            bottom: 1080,
+        };
+        let targets = [("top-bar", top), ("bottom-bar", bottom)];
+        let mut bottom_drift_pending = true;
+        let mut moved = Vec::new();
+
+        stabilize_runtime_window_rects_with(
+            &targets,
+            |index| {
+                if index == 1 && bottom_drift_pending {
+                    bottom_drift_pending = false;
+                    return Ok(snapshot_of(RECT {
+                        bottom: 1052,
+                        ..bottom
+                    }));
+                }
+                Ok(snapshot_of(targets[index].1))
+            },
+            |index, rect| {
+                moved.push((index, rect));
+                Ok(())
+            },
+            || {},
+        )
+        .expect("drift recovers");
+
+        assert_eq!(moved, vec![(1, bottom)]);
+    }
+
+    #[test]
+    fn concurrent_stabilization_reports_the_bar_that_never_stabilizes() {
+        let top = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 28,
+        };
+        let bottom = RECT {
+            left: 0,
+            top: 1052,
+            right: 1920,
+            bottom: 1080,
+        };
+        let targets = [("top-bar", top), ("bottom-bar", bottom)];
+
+        let error = stabilize_runtime_window_rects_with(
+            &targets,
+            |index| {
+                if index == 1 {
+                    Ok(snapshot_of(RECT {
+                        bottom: 1000,
+                        ..bottom
+                    }))
+                } else {
+                    Ok(snapshot_of(top))
+                }
+            },
+            |_, _| Ok(()),
+            || {},
+        )
+        .expect_err("bottom never stabilizes");
+
+        assert!(error
+            .to_string()
+            .contains("bottom-bar runtime rect failed to stabilize"));
+    }
+
     #[test]
     fn parked_rect_stays_below_a_negative_coordinate_virtual_desktop() {
         let virtual_desktop = RECT {
@@ -3226,6 +3784,30 @@ mod tests {
             begin_activation_plan(&mutex).unwrap_err().to_string(),
             "Shell AppBar cleanup is required before activation can retry"
         );
+    }
+
+    #[test]
+    fn cleanup_is_busy_matches_exactly_the_messages_begin_cleanup_plan_returns() {
+        let activating = Mutex::new(ShellRuntimeState {
+            activation_phase: ActivationPhase::SideEffects,
+            ..Default::default()
+        });
+        let reentry = Mutex::new(ShellRuntimeState {
+            activation_phase: ActivationPhase::CleanupInProgress,
+            ..Default::default()
+        });
+        for mutex in [&activating, &reentry] {
+            let error = match super::begin_cleanup_plan(mutex) {
+                Ok(_) => panic!("cleanup must be refused"),
+                Err(error) => error.to_string(),
+            };
+            assert!(
+                super::cleanup_is_busy(&error),
+                "retryable refusal not recognised: {error}"
+            );
+        }
+        assert!(!super::cleanup_is_busy("Failed to restore the work area"));
+        assert!(!super::cleanup_is_busy("cleanup is busy elsewhere"));
     }
 
     #[test]
@@ -3890,3 +4472,7 @@ pub(crate) mod lifecycle_ops;
 #[cfg(test)]
 #[path = "appbar_tier0_tests.rs"]
 mod tier0_tests;
+
+#[cfg(test)]
+#[path = "appbar_resize_tests.rs"]
+mod resize_tests;

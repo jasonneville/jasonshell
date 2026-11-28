@@ -4,6 +4,7 @@ use super::{
     notifications, TaskbarProcessWindow, TaskbarWindow, TaskbarWindowActivityState,
     TaskbarWindowsSnapshot,
 };
+use crate::sync_ext::LockExt;
 use std::collections::HashMap;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,18 @@ const EXCLUDED_PROCESS_NAMES: &[&str] = &["dwm"];
 const EXCLUDED_TITLES: &[&str] = &["DWM Notification Window"];
 const CPU_TIME_BUSY_DELTA_TICKS: u64 = 200_000;
 const TASKBAR_SNAPSHOT_REFRESH_CADENCE: Duration = Duration::from_secs(1);
+/// With nobody subscribed the worker only needs to notice shutdown and a first
+/// subscriber; the first subscriber's demand start requests a refresh (which wakes
+/// the channel), so the idle wait can be long.
+const TASKBAR_SNAPSHOT_IDLE_CADENCE: Duration = Duration::from_secs(15);
+
+fn taskbar_watchdog_cadence(subscribed: bool) -> Duration {
+    if subscribed {
+        TASKBAR_SNAPSHOT_REFRESH_CADENCE
+    } else {
+        TASKBAR_SNAPSHOT_IDLE_CADENCE
+    }
+}
 const TASKBAR_REFRESH_NATIVE_COALESCE: Duration = Duration::from_millis(30);
 const TASKBAR_REFRESH_MANUAL_COALESCE: Duration = Duration::from_millis(120);
 
@@ -137,7 +150,11 @@ pub(super) fn ensure_taskbar_snapshot_worker_started(app: AppHandle) {
                 if SNAPSHOTS_STOPPED.load(Ordering::Acquire) {
                     return;
                 }
-                let next_refresh_at = last_refresh_at + TASKBAR_SNAPSHOT_REFRESH_CADENCE;
+                let subscribed = crate::state_feed::has_subscribers(
+                    &app,
+                    crate::state_feed::StateTopic::TaskbarWindows,
+                );
+                let next_refresh_at = last_refresh_at + taskbar_watchdog_cadence(subscribed);
                 let mut request_driven = false;
                 match rx.recv_timeout(next_refresh_at.saturating_duration_since(Instant::now())) {
                     Ok(mut request) => {
@@ -528,9 +545,7 @@ fn publish_taskbar_snapshot(
             last_emit_at: None,
         })
     });
-    let mut state = state
-        .lock()
-        .map_err(|_| "taskbar snapshot publisher is poisoned".to_string())?;
+    let mut state = state.lock_or_recover();
     let mut windows = windows;
     if ticket < state.last_ticket {
         // A scan that started later already published. A request-driven refresh still
@@ -594,6 +609,8 @@ pub(super) fn reset_publish_baseline() {
 
 pub(super) fn stop_and_drain_snapshots() -> Result<(), String> {
     SNAPSHOTS_STOPPED.store(true, Ordering::Release);
+    // The idle watchdog wait is long; wake the worker so the drain is prompt.
+    request_taskbar_snapshot_refresh();
     SNAPSHOT_WORKERS.get_or_init(Default::default).drain()
 }
 
@@ -667,6 +684,19 @@ mod tier1_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watchdog_parks_when_nobody_subscribes() {
+        assert_eq!(
+            taskbar_watchdog_cadence(true),
+            Duration::from_secs(1),
+            "subscribed feed keeps the one-second watchdog"
+        );
+        assert!(
+            taskbar_watchdog_cadence(false) >= Duration::from_secs(10),
+            "an unsubscribed feed must not wake the worker every second"
+        );
+    }
 
     #[test]
     fn native_and_manual_refresh_due_rules_hold() {

@@ -145,7 +145,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>, hooks: Hooks<R>) -> Result
     let timer_app = app.clone();
     let timer_shared = shared.clone();
     std::thread::Builder::new()
-        .name("lazy-windows-timer".into())
+        .name("jasonshell-lazy-windows-timer".into())
         .spawn(move || timer_loop(&timer_app, &timer_shared))
         .map_err(|error| format!("window timer could not start: {error}"))?;
     if !app.manage(LazyWindows(shared)) {

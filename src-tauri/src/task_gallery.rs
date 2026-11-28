@@ -1,6 +1,7 @@
 use crate::ipc::blocking::run_blocking;
 use crate::ipc::IpcError;
 use crate::shell_windows::{BOTTOM_BAR_LABEL, TASK_GALLERY_LABEL, TASK_GALLERY_WIDTH_LOGICAL};
+use crate::sync_ext::LockExt;
 use crate::{task_preview, task_windows};
 pub mod layout;
 pub mod resources;
@@ -160,7 +161,7 @@ fn native_lane() -> &'static Mutex<()> {
 
 fn reset_state() {
     let resources = {
-        let mut runtime = state().lock().unwrap();
+        let mut runtime = state().lock_or_recover();
         runtime.nonce = None;
         runtime.windows_by_hwnd.clear();
         runtime.layout = None;
@@ -206,7 +207,7 @@ fn validate(args_nonce: &str, hwnd: &str) -> Result<(), String> {
 }
 
 fn validate_nonce(args_nonce: &str) -> Result<(), String> {
-    let runtime = state().lock().unwrap();
+    let runtime = state().lock_or_recover();
     if runtime.nonce.as_deref() != Some(args_nonce)
         || runtime.cancelled_nonces.iter().any(|n| n == args_nonce)
     {
@@ -217,7 +218,7 @@ fn validate_nonce(args_nonce: &str) -> Result<(), String> {
 
 fn snapshot_window(args_nonce: &str, hwnd: &str) -> Result<TaskGalleryAuthorizedWindow, String> {
     let authorized = {
-        let state = state().lock().unwrap();
+        let state = state().lock_or_recover();
         snapshot_window_from_runtime(&state, args_nonce, hwnd)?
     };
     #[cfg(target_os = "windows")]
@@ -277,7 +278,7 @@ fn hide_task_gallery_window(app_handle: &AppHandle) {
 fn hide_gallery_and_reset(app_handle: &AppHandle) {
     hide_task_gallery_window(app_handle);
     let nonce = {
-        let mut state = state().lock().unwrap();
+        let mut state = state().lock_or_recover();
         let nonce = state.nonce.take();
         if let Some(ref nonce) = nonce {
             record_cancelled_nonce(&mut state, nonce.clone());
@@ -341,18 +342,16 @@ pub async fn show_task_gallery(
         return Err("Unauthorized caller for command show_task_gallery".into());
     }
     // Pin the generation at receipt, not after waiting for native work.
-    let expected_revision = state().lock().unwrap().revision;
+    let expected_revision = state().lock_or_recover().revision;
     // First use creates the window. That wait (creation plus the renderer's readiness) must not
     // happen under the native lane, which every hide and sync of the gallery queues behind, so the
     // window is prepared here and the lane then finds it ready.
     crate::lazy_windows::prepare(&app_handle, TASK_GALLERY_LABEL).await?;
     (tauri::async_runtime::spawn_blocking(move || {
-        let _lane = native_lane()
-            .lock()
-            .map_err(|_| "Gallery native lane poisoned")?;
+        let _lane = native_lane().lock_or_recover();
         let nonce = args.nonce.clone();
         let result = show_gallery(&app_handle, args, expected_revision);
-        if result.is_err() && state().lock().unwrap().nonce.as_deref() == Some(nonce.as_str()) {
+        if result.is_err() && state().lock_or_recover().nonce.as_deref() == Some(nonce.as_str()) {
             hide_gallery_and_reset(&app_handle);
         }
         result
@@ -368,7 +367,7 @@ fn show_gallery(
     expected_revision: u64,
 ) -> Result<Option<TaskGalleryLayout>, String> {
     let same_session = {
-        let mut runtime = state().lock().unwrap();
+        let mut runtime = state().lock_or_recover();
         if take_cancelled_nonce(&mut runtime, &args.nonce)
             || (args.refresh_existing
                 && (runtime.nonce.as_deref() != Some(args.nonce.as_str())
@@ -431,7 +430,7 @@ fn show_gallery(
     // Revoke stale work without dropping unchanged same-session destinations.
     // Changed layout/order/identity must retire overlays before host mutation.
     let (revision, old) = {
-        let mut runtime = state().lock().unwrap();
+        let mut runtime = state().lock_or_recover();
         if take_cancelled_nonce(&mut runtime, &args.nonce) {
             return Ok(None);
         }
@@ -536,8 +535,8 @@ fn show_gallery(
         // A hide overtook the show before it ran; it resets the session itself.
         Ok(None) => Ok(None),
         Err(error) => {
-            let cancelled = state().lock().unwrap().cancelled_nonces.contains(&nonce);
-            record_cancelled_nonce(&mut state().lock().unwrap(), nonce.clone());
+            let cancelled = state().lock_or_recover().cancelled_nonces.contains(&nonce);
+            record_cancelled_nonce(&mut state().lock_or_recover(), nonce.clone());
             hide_task_gallery_window(app_handle);
             reset_state();
             emit_closed_event(app_handle, Some(nonce));
@@ -560,7 +559,7 @@ pub async fn sync_task_gallery_thumbnails(
         return Err("Unauthorized caller for command sync_task_gallery_thumbnails".into());
     }
     {
-        let mut runtime = state().lock().unwrap();
+        let mut runtime = state().lock_or_recover();
         thumbnails::admit_request(
             runtime.nonce.as_deref(),
             runtime.revision,
@@ -584,11 +583,9 @@ pub async fn sync_task_gallery_thumbnails(
     (tauri::async_runtime::spawn_blocking(move || {
         let result = sync_thumbnails(&window, &args);
         if result.is_err() {
-            let _lane = native_lane()
-                .lock()
-                .map_err(|_| "Gallery native lane poisoned")?;
+            let _lane = native_lane().lock_or_recover();
             let old = {
-                let mut runtime = state().lock().unwrap();
+                let mut runtime = state().lock_or_recover();
                 runtime
                     .thumbnails
                     .take_if_current(&thumbnail_generation(&args))
@@ -604,7 +601,7 @@ pub async fn sync_task_gallery_thumbnails(
 }
 
 fn thumbnail_work_is_current(args: &SyncArgs) -> Result<(), String> {
-    let runtime = state().lock().unwrap();
+    let runtime = state().lock_or_recover();
     if runtime.nonce.as_deref() != Some(args.nonce.as_str())
         || runtime.revision != args.revision
         || runtime.latest_thumbnail_request_id != args.request_id
@@ -617,12 +614,10 @@ fn thumbnail_work_is_current(args: &SyncArgs) -> Result<(), String> {
 }
 
 fn sync_thumbnails(window: &WebviewWindow, args: &SyncArgs) -> Result<SyncResponse, String> {
-    let _lane = native_lane()
-        .lock()
-        .map_err(|_| "Gallery native lane poisoned")?;
+    let _lane = native_lane().lock_or_recover();
     thumbnail_work_is_current(&args)?;
     let layout = {
-        let runtime = state().lock().unwrap();
+        let runtime = state().lock_or_recover();
         for frame in &args.frames {
             snapshot_window_from_runtime(&runtime, &args.nonce, &frame.hwnd)?;
         }
@@ -643,7 +638,7 @@ fn sync_thumbnails(window: &WebviewWindow, args: &SyncArgs) -> Result<SyncRespon
         return Err("Gallery is hidden".into());
     }
     let mut old = {
-        let mut runtime = state().lock().unwrap();
+        let mut runtime = state().lock_or_recover();
         runtime
             .thumbnails
             .take_if_current(&thumbnail_generation(args))
@@ -724,7 +719,7 @@ fn sync_thumbnails(window: &WebviewWindow, args: &SyncArgs) -> Result<SyncRespon
         }
     }
     let completion = {
-        let mut runtime = state().lock().unwrap();
+        let mut runtime = state().lock_or_recover();
         runtime
             .thumbnails
             .finish(&thumbnail_generation(args), staged)
@@ -765,7 +760,7 @@ async fn hide_gallery_for_nonce(
     nonce: Option<String>,
 ) -> Result<(), String> {
     let target_nonce = {
-        let mut runtime = state().lock().unwrap();
+        let mut runtime = state().lock_or_recover();
         let target = nonce.or_else(|| runtime.nonce.clone());
         if let Some(ref nonce) = target {
             record_cancelled_nonce(&mut runtime, nonce.clone());
@@ -776,10 +771,8 @@ async fn hide_gallery_for_nonce(
         target
     };
     run_blocking("hide_task_gallery", move || {
-        let _lane = native_lane()
-            .lock()
-            .map_err(|_| "Gallery native lane poisoned".to_string())?;
-        let current_nonce = state().lock().unwrap().nonce.clone();
+        let _lane = native_lane().lock_or_recover();
+        let current_nonce = state().lock_or_recover().nonce.clone();
         if current_nonce.is_some() && current_nonce != target_nonce {
             return Ok(());
         }
@@ -802,7 +795,7 @@ pub fn hide_task_gallery_on_focus_loss(
     }
     // Native event callback executes on UI thread; never wait for the native
     // worker lane there. Pin this session so delayed focus loss cannot hide next.
-    let nonce = state().lock().unwrap().nonce.clone();
+    let nonce = state().lock_or_recover().nonce.clone();
     if nonce.is_some() {
         tauri::async_runtime::spawn(async move {
             let _ = hide_gallery_for_nonce(app_handle, nonce).await;
@@ -828,9 +821,7 @@ pub async fn activate_task_gallery_window(
     let result =
         task_windows::activate_task_window_latest(args.hwnd, args.minimize_if_active).await;
     run_blocking("activate_task_gallery_window", move || {
-        let _lane = native_lane()
-            .lock()
-            .map_err(|_| "Gallery native lane poisoned".to_string())?;
+        let _lane = native_lane().lock_or_recover();
         if validate_nonce(&args.nonce).is_ok() {
             hide_gallery_and_reset(&app_handle);
         }

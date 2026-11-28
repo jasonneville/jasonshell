@@ -5,8 +5,8 @@ import { root, child, other, context, summary, mutate, setVisible, notify, defer
 vi.mock('@tauri-apps/api/core', async () => import('../browser/stack-external-refresh/bridge'));
 vi.mock('@tauri-apps/api/event', async () => import('../browser/stack-external-refresh/bridge'));
 vi.mock('@tauri-apps/api/window', async () => import('../browser/stack-external-refresh/bridge'));
-vi.mock('../../src/features/stack-browser/stackTextEditorAdapter', () => ({ createStackTextEditorAdapter: ({ parent, content, onChange }: {parent:HTMLElement;content:string;onChange:(draft:string)=>void}) => {
-  const input = document.createElement('textarea'); input.setAttribute('aria-label', 'External fixture draft'); input.value = content; input.oninput = () => onChange(input.value); parent.append(input);
+vi.mock('../../src/features/stack-browser/stackTextEditorAdapter', () => ({ createStackTextEditorAdapter: ({ parent, content, baseline, onChange }: {parent:HTMLElement;content:string;baseline:()=>string;onChange:(change:{dirty:boolean;text:()=>string})=>void}) => {
+  const input = document.createElement('textarea'); input.setAttribute('aria-label', 'External fixture draft'); input.value = content; input.oninput = () => onChange({ dirty: input.value !== baseline(), text: () => input.value }); parent.append(input);
   return { destroy: () => input.remove(), focusAtStart: () => input.focus(), setFont: () => {} };
 } }));
 import StackPopupSurface from '../../src/components/StackPopupSurface.svelte';

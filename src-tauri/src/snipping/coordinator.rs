@@ -1080,8 +1080,15 @@ impl Coordinator {
                 return Ok(SaveOutcome::Cancelled);
             };
             let retained = retained_bytes(&*self.lock().map_err(|_| SaveCode::Failed)?);
-            let png = super::clipboard::png_rgba(crop.width, crop.height, &crop.pixels, retained)
-                .map_err(|_| SaveCode::Failed)?;
+            // Compact fixed-Huffman run codec (falls back to stored when not smaller);
+            // same output ceiling/budget as the stored encoder. Clipboard bytes unchanged.
+            let png = super::clipboard::png_rgba_transport(
+                crop.width,
+                crop.height,
+                &crop.pixels,
+                retained,
+            )
+            .map_err(|_| SaveCode::Failed)?;
             // Check immediately before publication; save pin prevents replacement.
             self.validate_pinned_preview(&caller, &token)
                 .map_err(|_| SaveCode::Failed)?;

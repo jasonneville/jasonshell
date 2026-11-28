@@ -1,4 +1,6 @@
+use crate::ipc::error::IpcError;
 use crate::stack_popup::git_refresh;
+use crate::stack_popup::git_trust;
 use crate::stack_popup::models::{
     StackGitBranch, StackGitBranchRequest, StackGitBranches, StackGitCommitFile,
     StackGitCommitFileDiff, StackGitCommitFileDiffRequest, StackGitCommitFiles,
@@ -73,7 +75,7 @@ fn stdout_cap() -> usize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GitRunMode {
+pub(super) enum GitRunMode {
     OptionalProbe,
     Read,
     LocalMutation,
@@ -81,7 +83,7 @@ enum GitRunMode {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum GitCommandError {
+pub(super) enum GitCommandError {
     MissingConfig,
     Spawn(String),
     Timeout(String),
@@ -91,12 +93,15 @@ enum GitCommandError {
     Conflict(String),
     NonFastForward(String),
     NotRepository(String),
+    /// SEC-03: the repository-trust gate refused a user-triggered mutation.
+    TrustRequired(IpcError),
 }
 
 impl GitCommandError {
-    fn into_message(self) -> String {
+    pub(super) fn into_message(self) -> String {
         match self {
             Self::MissingConfig => "Git configuration key is absent".to_string(),
+            Self::TrustRequired(error) => error.message,
             Self::Spawn(msg)
             | Self::Timeout(msg)
             | Self::Internal(msg)
@@ -119,7 +124,7 @@ pub(crate) async fn stack_git_status_for_path_async(
 
 pub(crate) async fn stack_git_add_paths_async(
     request: StackGitStageRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_add_paths(request))
         .await
         .map_err(|error| format!("Failed to join stack git add task: {error}"))?
@@ -135,7 +140,7 @@ pub(crate) async fn stack_git_ignore_path_async(
 
 pub(crate) async fn stack_git_commit_async(
     request: StackGitCommitRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_commit(request))
         .await
         .map_err(|error| format!("Failed to join stack git commit task: {error}"))?
@@ -197,7 +202,7 @@ pub(crate) async fn stack_git_branches_async(path: String) -> Result<StackGitBra
 
 pub(crate) async fn stack_git_fetch_async(
     folder_path: String,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_remote_operation(&folder_path, "fetch"))
         .await
         .map_err(|error| format!("Failed to join stack git fetch task: {error}"))?
@@ -205,7 +210,7 @@ pub(crate) async fn stack_git_fetch_async(
 
 pub(crate) async fn stack_git_pull_async(
     folder_path: String,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_remote_operation(&folder_path, "pull"))
         .await
         .map_err(|error| format!("Failed to join stack git pull task: {error}"))?
@@ -213,7 +218,7 @@ pub(crate) async fn stack_git_pull_async(
 
 pub(crate) async fn stack_git_push_async(
     folder_path: String,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_remote_operation(&folder_path, "push"))
         .await
         .map_err(|error| format!("Failed to join stack git push task: {error}"))?
@@ -221,7 +226,7 @@ pub(crate) async fn stack_git_push_async(
 
 pub(crate) async fn stack_git_checkout_branch_async(
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_checkout_branch(request))
         .await
         .map_err(|error| format!("Failed to join stack git checkout task: {error}"))?
@@ -229,7 +234,7 @@ pub(crate) async fn stack_git_checkout_branch_async(
 
 pub(crate) async fn stack_git_create_branch_async(
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_create_branch(request))
         .await
         .map_err(|error| format!("Failed to join stack git branch create task: {error}"))?
@@ -368,11 +373,25 @@ fn stack_git_metadata_for_path(path: &str) -> Result<Option<StackGitMetadata>, S
 
 /// Repository identity (`rev-parse`), from the per-folder cache when its file
 /// stamps still hold, otherwise one `rev-parse` spawn that fills the cache.
-fn cached_repo_identity(folder: &Path) -> Result<Option<git_refresh::RepoIdentity>, String> {
+pub(super) fn cached_repo_identity(
+    folder: &Path,
+) -> Result<Option<git_refresh::RepoIdentity>, String> {
     let key = canonicalize_existing_path(folder).unwrap_or_else(|_| folder.to_path_buf());
     if let Some(identity) = git_refresh::cached_identity(&key) {
         return Ok(Some(identity));
     }
+    let Some(identity) = fresh_repo_identity(folder)? else {
+        return Ok(None);
+    };
+    git_refresh::store_identity(&key, identity.clone());
+    Ok(Some(identity))
+}
+
+/// Repository identity from a fresh `rev-parse` spawn, never the cache. The SEC-03 trust
+/// gate uses this so a swapped `.git` link or worktree move cannot reuse a stale identity.
+pub(super) fn fresh_repo_identity(
+    folder: &Path,
+) -> Result<Option<git_refresh::RepoIdentity>, String> {
     let Some(output) = git_stdout(
         folder,
         &[
@@ -390,15 +409,13 @@ fn cached_repo_identity(folder: &Path) -> Result<Option<git_refresh::RepoIdentit
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let toplevel = canonicalize_existing_path(Path::new(toplevel))
         .map_err(|_| "Git repository unavailable".to_string())?;
-    let identity = git_refresh::RepoIdentity {
+    Ok(Some(git_refresh::RepoIdentity {
         toplevel,
         git_dir: canonicalize_existing_path(Path::new(git_dir))
             .map_err(|_| "Git directory unavailable".to_string())?,
         common_dir: canonicalize_existing_path(Path::new(common))
             .map_err(|_| "Git common directory unavailable".to_string())?,
-    };
-    git_refresh::store_identity(&key, identity.clone());
-    Ok(Some(identity))
+    }))
 }
 
 /// `remote.origin.url` / `remote.upstream.url` (raw), cached per repository.
@@ -642,14 +659,14 @@ fn git_metadata_remote_repository_url(
     Ok(None)
 }
 
-fn stack_git_add_paths(request: StackGitStageRequest) -> Result<StackGitOperationResult, String> {
+fn stack_git_add_paths(request: StackGitStageRequest) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     if request.paths.is_empty() {
-        return Err("Select at least one file to add".to_string());
+        return Err("Select at least one file to add".into());
     }
     let pathspecs = git_pathspecs_for_paths(&repo_root, &request.paths)?;
-    let output = run_git_with_stdin(
+    let output = run_git_with_stdin_ipc(
         &repo_root,
         &["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
         nul_joined_pathspecs(&pathspecs),
@@ -851,18 +868,18 @@ fn gitignore_has_exact_pattern(content: &[u8], pattern: &[u8]) -> bool {
         .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == pattern)
 }
 
-fn stack_git_commit(request: StackGitCommitRequest) -> Result<StackGitOperationResult, String> {
+fn stack_git_commit(request: StackGitCommitRequest) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let message = trim_bounded_git_commit_message(&request.message);
     if message.is_empty() {
-        return Err("Commit message required".to_string());
+        return Err("Commit message required".into());
     }
     if request.paths.is_empty() {
-        return Err("Select at least one staged file to commit".to_string());
+        return Err("Select at least one staged file to commit".into());
     }
     let pathspecs = git_pathspecs_for_paths(&repo_root, &request.paths)?;
-    let output = run_git_with_stdin(
+    let output = run_git_with_stdin_ipc(
         &repo_root,
         &[
             "commit",
@@ -956,7 +973,7 @@ fn stack_git_branches(path: &str) -> Result<StackGitBranches, String> {
 fn stack_git_remote_operation(
     folder_path: &str,
     operation: &str,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let push_branch = if operation == "push" {
@@ -965,14 +982,12 @@ fn stack_git_remote_operation(
             .map_err(|_| "Current Git branch is not valid Unicode".to_string())?;
         let branch = branch.trim_end_matches(['\r', '\n']).to_string();
         if branch.is_empty() {
-            return Err("Cannot push detached HEAD; check out a local branch first".to_string());
+            return Err("Cannot push detached HEAD; check out a local branch first".into());
         }
         // A short push refspec must not acquire option or force semantics.
         // Use Git's ref rules, not the narrower branch-creation UI policy.
         if branch.starts_with(['+', '-']) {
-            return Err(
-                "Current Git branch cannot be pushed safely as a short refspec".to_string(),
-            );
+            return Err("Current Git branch cannot be pushed safely as a short refspec".into());
         }
         let branch_ref = local_branch_ref(&branch);
         run_git(&repo_root, &["check-ref-format", &branch_ref])?;
@@ -995,9 +1010,9 @@ fn stack_git_remote_operation(
                 .as_deref()
                 .ok_or_else(|| "Current Git branch unavailable".to_string())?,
         ],
-        _ => return Err("Git operation is invalid".to_string()),
+        _ => return Err("Git operation is invalid".into()),
     };
-    let output = run_git(&repo_root, &args)?;
+    let output = run_git_ipc(&repo_root, &args)?;
     Ok(StackGitOperationResult {
         repository_root: repo_root.to_string_lossy().into_owned(),
         summary: match operation {
@@ -1013,7 +1028,7 @@ fn stack_git_remote_operation(
 
 fn stack_git_checkout_branch(
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let branch = validate_git_branch_name(&request.branch_name)?;
@@ -1026,7 +1041,7 @@ fn stack_git_checkout_branch(
     } else {
         vec!["switch", "--", branch]
     };
-    let output = run_git(&repo_root, &args)?;
+    let output = run_git_ipc(&repo_root, &args)?;
     Ok(StackGitOperationResult {
         repository_root: repo_root.to_string_lossy().into_owned(),
         summary: format!("Checked out {branch}"),
@@ -1158,7 +1173,7 @@ fn stack_git_stash_file_diff(
 
 pub(crate) async fn stack_git_delete_branch_async(
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_delete_branch(request))
         .await
         .map_err(|error| format!("Failed to join stack git branch delete task: {error}"))?
@@ -1190,7 +1205,7 @@ fn create_branch_git_args<'a>(
 
 fn stack_git_create_branch(
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let branch = validate_git_branch_name(&request.branch_name)?;
@@ -1199,7 +1214,7 @@ fn stack_git_create_branch(
         request.checkout.unwrap_or(true),
         request.source_branch.as_deref(),
     )?;
-    let output = run_git(&repo_root, &args)?;
+    let output = run_git_ipc(&repo_root, &args)?;
     Ok(StackGitOperationResult {
         repository_root: repo_root.to_string_lossy().into_owned(),
         summary: format!("Created branch {branch}"),
@@ -1243,14 +1258,16 @@ fn remove_linked_worktree(
     worktree_path: &str,
     branch_ref: &str,
     force: bool,
-) -> Result<(), String> {
-    let git_error = match run_git(repo_root, &remove_worktree_git_args(worktree_path, force)) {
+) -> Result<(), IpcError> {
+    let git_error = match run_git_ipc(repo_root, &remove_worktree_git_args(worktree_path, force)) {
         Ok(_) => return Ok(()),
-        Err(error) => error,
+        // The caller gated the whole sequence up front; a denial here means the risk changed mid-way.
+        Err(error) if git_trust::is_trust_denial(&error) => return Err(error),
+        Err(error) => error.message,
     };
 
     if !force {
-        return Err(git_error);
+        return Err(git_error.into());
     }
 
     // Git for Windows can unregister a worktree but leave residual files behind.
@@ -1266,9 +1283,7 @@ fn remove_linked_worktree(
             .as_deref()
             .is_some_and(|path| same_worktree_path(&cleanup_path, path))
     {
-        return Err(format!(
-            "{git_error}; refused unsafe residual worktree path"
-        ));
+        return Err(format!("{git_error}; refused unsafe residual worktree path").into());
     }
 
     let refreshed_output = git_stdout_bytes(repo_root, &["worktree", "list", "--porcelain", "-z"])?
@@ -1281,9 +1296,7 @@ fn remove_linked_worktree(
             || worktree.branch_ref != branch_ref
             || same_worktree_path(Path::new(&worktree.path), repo_root)
         {
-            return Err(format!(
-                "{git_error}; linked worktree changed during removal"
-            ));
+            return Err(format!("{git_error}; linked worktree changed during removal").into());
         }
     }
 
@@ -1295,7 +1308,7 @@ fn remove_linked_worktree(
             format!("{git_error}; failed to remove residual worktree directory: {error}")
         })?;
     }
-    run_git(repo_root, &["worktree", "prune"])?;
+    run_git_ipc(repo_root, &["worktree", "prune"])?;
     Ok(())
 }
 
@@ -1305,7 +1318,7 @@ fn local_branch_ref(branch: &str) -> String {
 
 fn stack_git_delete_branch(
     request: StackGitBranchRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let branch = validate_git_branch_name(&request.branch_name)?;
@@ -1319,8 +1332,11 @@ fn stack_git_delete_branch(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     if current_branch.as_deref() == Some(branch) {
-        return Err("Current Git branch cannot be deleted".to_string());
+        return Err("Current Git branch cannot be deleted".into());
     }
+    // SEC-03: gate once before the first mutation so a refusal never leaves a
+    // removed worktree behind a failed branch delete.
+    git_trust::require_trusted(&repo_root)?;
     let removed_worktree = if request.remove_worktree.unwrap_or(false) {
         let worktree_output =
             git_stdout_bytes(&repo_root, &["worktree", "list", "--porcelain", "-z"])?
@@ -1340,7 +1356,7 @@ fn stack_git_delete_branch(
             .filter(|path| !path.trim().is_empty())
             .ok_or_else(|| "Linked Git worktree path is required".to_string())?;
         if !same_worktree_path(Path::new(expected_path), Path::new(&worktree_path)) {
-            return Err("Linked Git worktree changed; refresh branches and try again".to_string());
+            return Err("Linked Git worktree changed; refresh branches and try again".into());
         }
         remove_linked_worktree(
             &repo_root,
@@ -1353,13 +1369,18 @@ fn stack_git_delete_branch(
         None
     };
     let args = delete_branch_git_args(branch, request.force.unwrap_or(false));
-    let output = match run_git(&repo_root, &args) {
+    let output = match run_git_ipc(&repo_root, &args) {
         Ok(output) => output,
         Err(error) => {
             if let Some(worktree_path) = removed_worktree {
+                if git_trust::is_trust_denial(&error) {
+                    return Err(error);
+                }
                 return Err(format!(
-                    "Removed linked Git worktree {worktree_path}, but branch deletion failed: {error}"
-                ));
+                    "Removed linked Git worktree {worktree_path}, but branch deletion failed: {}",
+                    error.message
+                )
+                .into());
             }
             return Err(error);
         }
@@ -2017,6 +2038,29 @@ fn run_git_with_stdin(
         .map_err(GitCommandError::into_message)
 }
 
+/// Like `run_git`, but keeps the typed SEC-03 trust denial for IPC callers.
+fn run_git_ipc(
+    cwd: &Path,
+    args: &[&str],
+) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, IpcError> {
+    run_git_command(cwd, args, None, classify_git_run_mode(args)).map_err(git_error_to_ipc)
+}
+
+fn run_git_with_stdin_ipc(
+    cwd: &Path,
+    args: &[&str],
+    stdin: Vec<u8>,
+) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, IpcError> {
+    run_git_command(cwd, args, Some(stdin), GitRunMode::LocalMutation).map_err(git_error_to_ipc)
+}
+
+fn git_error_to_ipc(error: GitCommandError) -> IpcError {
+    match error {
+        GitCommandError::TrustRequired(error) => error,
+        other => IpcError::from(other.into_message()),
+    }
+}
+
 fn git_operation_output(output: &crate::stack_popup::process_runner::ProcessRunOutput) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout)
         .trim_end()
@@ -2046,12 +2090,21 @@ fn git_operation_output(output: &crate::stack_popup::process_runner::ProcessRunO
     skip_all,
     fields(subcommand = args.first().copied().unwrap_or(""), mode = ?mode)
 )]
-fn run_git_command(
+pub(super) fn run_git_command(
     cwd: &Path,
     args: &[&str],
     stdin: Option<Vec<u8>>,
     mode: GitRunMode,
 ) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, GitCommandError> {
+    // SEC-03: user-triggered mutations and remote operations keep normal hooks,
+    // so they need an explicit trust decision first. The gate runs before the
+    // spawn recorder so a refused action is never counted as a git command.
+    if matches!(mode, GitRunMode::LocalMutation | GitRunMode::Remote) {
+        git_trust::require_trusted(cwd).map_err(|error| match error.code {
+            crate::ipc::error::IpcErrorCode::Unauthorized => GitCommandError::TrustRequired(error),
+            _ => GitCommandError::Internal(error.message),
+        })?;
+    }
     #[cfg(test)]
     refresh_acceptance::record_command(args)?;
     let timeout = git_timeout_for_mode(mode);
@@ -2169,9 +2222,41 @@ fn git_candidate_paths(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<
 
 fn classify_git_run_mode(args: &[&str]) -> GitRunMode {
     match args.first().copied() {
-        Some("fetch" | "pull" | "push") => GitRunMode::Remote,
-        Some("add" | "commit" | "switch" | "restore" | "stash") => GitRunMode::LocalMutation,
-        Some("worktree") if args.get(1) == Some(&"remove") => GitRunMode::LocalMutation,
+        // SEC-03: every subcommand that can run hooks, filters or helper programs is gated.
+        // The `OptionalProbe` fall-through must stay read-only: add a new mutating subcommand
+        // here (see `every_mutating_subcommand_is_gated`) instead of relying on the default.
+        Some("fetch" | "pull" | "push" | "clone" | "ls-remote") => GitRunMode::Remote,
+        Some("remote") if matches!(args.get(1), Some(&("update" | "prune"))) => GitRunMode::Remote,
+        Some("submodule") if matches!(args.get(1), Some(&("update" | "sync" | "add"))) => {
+            GitRunMode::Remote
+        }
+        Some(
+            "add" | "commit" | "switch" | "restore" | "stash" | "rebase" | "reset" | "merge"
+            | "checkout" | "cherry-pick" | "revert" | "am" | "apply" | "clean" | "rm" | "mv"
+            | "notes" | "gc" | "prune" | "update-ref" | "replace" | "filter-branch" | "bisect"
+            | "maintenance" | "repack",
+        ) => GitRunMode::LocalMutation,
+        Some("tag") if !matches!(args.get(1), None | Some(&("-l" | "--list"))) => {
+            GitRunMode::LocalMutation
+        }
+        Some("remote")
+            if matches!(
+                args.get(1),
+                Some(
+                    &("add" | "remove" | "rm" | "rename" | "set-url" | "set-head" | "set-branches")
+                )
+            ) =>
+        {
+            GitRunMode::LocalMutation
+        }
+        Some("worktree")
+            if matches!(
+                args.get(1),
+                Some(&("add" | "remove" | "move" | "prune" | "lock" | "unlock" | "repair"))
+            ) =>
+        {
+            GitRunMode::LocalMutation
+        }
         Some("branch")
             if args.iter().any(|arg| matches!(*arg, "-d" | "-D"))
                 || args.get(1).is_some_and(|arg| !arg.starts_with('-')) =>
@@ -2692,14 +2777,14 @@ fn git_status_has_staged_change(xy: &str) -> bool {
 
 pub(crate) async fn stack_git_unstage_paths_async(
     request: StackGitStageRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_unstage_paths(request))
         .await
         .map_err(|error| format!("Failed to join stack git unstage task: {error}"))?
 }
 pub(crate) async fn stack_git_revert_paths_async(
     request: StackGitRevertRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_revert_paths(request))
         .await
         .map_err(|error| format!("Failed to join stack git revert task: {error}"))?
@@ -2720,28 +2805,28 @@ pub(crate) async fn stack_git_stashes_async(
 }
 pub(crate) async fn stack_git_stash_async(
     request: StackGitStashRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_stash(request))
         .await
         .map_err(|error| format!("Failed to join stack git stash task: {error}"))?
 }
 pub(crate) async fn stack_git_stash_apply_async(
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_stash_apply(request))
         .await
         .map_err(|error| format!("Failed to join stack git stash apply task: {error}"))?
 }
 pub(crate) async fn stack_git_stash_pop_async(
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_stash_pop(request))
         .await
         .map_err(|error| format!("Failed to join stack git stash pop task: {error}"))?
 }
 pub(crate) async fn stack_git_stash_drop_async(
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     tauri::async_runtime::spawn_blocking(move || stack_git_stash_drop(request))
         .await
         .map_err(|error| format!("Failed to join stack git stash drop task: {error}"))?
@@ -2749,11 +2834,11 @@ pub(crate) async fn stack_git_stash_drop_async(
 
 fn stack_git_unstage_paths(
     request: StackGitStageRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let pathspecs = git_pathspecs_for_paths(&repo_root, &request.paths)?;
-    let output = run_git_with_stdin(
+    let output = run_git_with_stdin_ipc(
         &repo_root,
         &[
             "restore",
@@ -2771,14 +2856,14 @@ fn stack_git_unstage_paths(
 }
 fn stack_git_revert_paths(
     request: StackGitRevertRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     if request.paths.is_empty() {
-        return Err("Select at least one tracked file to discard".to_string());
+        return Err("Select at least one tracked file to discard".into());
     }
     let pathspecs = git_pathspecs_for_paths(&repo_root, &request.paths)?;
-    let output = run_git_with_stdin(
+    let output = run_git_with_stdin_ipc(
         &repo_root,
         &[
             "restore",
@@ -2826,7 +2911,7 @@ fn stack_git_stashes(folder_path: &str) -> Result<StackGitStashes, String> {
         entries: parse_git_stash_list_output(&output),
     })
 }
-fn stack_git_stash(request: StackGitStashRequest) -> Result<StackGitOperationResult, String> {
+fn stack_git_stash(request: StackGitStashRequest) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let message = trim_git_stash_message(request.message.as_deref());
@@ -2834,7 +2919,7 @@ fn stack_git_stash(request: StackGitStashRequest) -> Result<StackGitOperationRes
     if request.include_untracked {
         args.push("--include-untracked");
     }
-    let output = run_git(&repo_root, &args)?;
+    let output = run_git_ipc(&repo_root, &args)?;
     Ok(StackGitOperationResult {
         repository_root: repo_root.to_string_lossy().into_owned(),
         summary: "Stash created".to_string(),
@@ -2843,27 +2928,27 @@ fn stack_git_stash(request: StackGitStashRequest) -> Result<StackGitOperationRes
 }
 fn stack_git_stash_apply(
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     git_stash_mutation(request, "apply")
 }
 fn stack_git_stash_pop(
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     git_stash_mutation(request, "pop")
 }
 fn stack_git_stash_drop(
     request: StackGitStashRefRequest,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     git_stash_mutation(request, "drop")
 }
 fn git_stash_mutation(
     request: StackGitStashRefRequest,
     op: &str,
-) -> Result<StackGitOperationResult, String> {
+) -> Result<StackGitOperationResult, IpcError> {
     let repo_root = repo_root_for_folder(&request.folder_path)?
         .ok_or_else(|| "Git repository unavailable".to_string())?;
     let stash_ref = validate_git_stash_ref(&request.stash_ref)?.to_string();
-    let output = run_git(&repo_root, &["stash", op, &stash_ref])?;
+    let output = run_git_ipc(&repo_root, &["stash", op, &stash_ref])?;
     Ok(StackGitOperationResult {
         repository_root: repo_root.to_string_lossy().into_owned(),
         summary: format!("Stash {op} done"),
@@ -3004,6 +3089,21 @@ mod tests {
                 super::run_git(&fixture.repo, &["config", "--get-regexp", "^url\\."]).is_err(),
                 "fixture refuses inherited URL rewrites before any push"
             );
+            // SEC-03: the fixture's `core.hooksPath` makes the repository "risky", so user-triggered
+            // mutations need the explicit trust decision a user would give in the UI.
+            if let Err(denied) = crate::stack_popup::git_trust::require_trusted(&fixture.repo) {
+                let token = denied
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("trustToken"))
+                    .expect("trust denial carries a token")
+                    .clone();
+                crate::stack_popup::git_trust::trust_repository(
+                    fixture.repo.to_str().unwrap(),
+                    &token,
+                )
+                .expect("fixture repository trust");
+            }
             if committed {
                 fixture.git(&fixture.repo, &["commit", "--allow-empty", "-m", "fixture"]);
             }
@@ -3025,6 +3125,7 @@ mod tests {
 
         fn push(&self, path: &Path) -> Result<super::StackGitOperationResult, String> {
             super::stack_git_remote_operation(path.to_str().unwrap(), "push")
+                .map_err(|error| error.message)
         }
 
         fn refs(&self, remote: &Path) -> String {
@@ -3828,6 +3929,74 @@ mod tests {
         assert_eq!(classify_git_run_mode(&["diff"]), GitRunMode::Read);
     }
 
+    /// SEC-03: the `OptionalProbe` fall-through must never admit a mutating subcommand.
+    #[test]
+    fn every_mutating_subcommand_is_gated() {
+        for args in [
+            &["rebase", "x"][..],
+            &["reset", "--hard"],
+            &["merge", "x"],
+            &["checkout", "x"],
+            &["cherry-pick", "x"],
+            &["revert", "x"],
+            &["am", "p"],
+            &["apply", "p"],
+            &["clean", "-f"],
+            &["rm", "f"],
+            &["mv", "a", "b"],
+            &["tag", "t"],
+            &["notes", "add"],
+            &["gc"],
+            &["prune"],
+            &["update-ref", "r", "h"],
+            &["worktree", "add", "p"],
+            &["worktree", "prune"],
+            &["remote", "add", "o", "u"],
+            &["remote", "set-url", "o", "u"],
+            &["branch", "new"],
+            &["stash", "push"],
+            &["restore", "f"],
+            &["switch", "b"],
+            &["add", "f"],
+            &["commit", "-m", "x"],
+        ] {
+            assert_eq!(
+                classify_git_run_mode(args),
+                GitRunMode::LocalMutation,
+                "{args:?}"
+            );
+        }
+        for args in [
+            &["fetch"][..],
+            &["pull"],
+            &["push"],
+            &["clone", "u"],
+            &["ls-remote", "o"],
+            &["remote", "update"],
+            &["remote", "prune", "o"],
+            &["submodule", "update"],
+        ] {
+            assert_eq!(classify_git_run_mode(args), GitRunMode::Remote, "{args:?}");
+        }
+        for args in [
+            &["remote", "get-url", "origin"][..],
+            &["worktree", "list"],
+            &["tag"],
+            &["tag", "-l"],
+            &["show-ref", "--verify", "x"],
+            &["check-ref-format", "x"],
+            &["branch", "--show-current"],
+        ] {
+            assert!(
+                !matches!(
+                    classify_git_run_mode(args),
+                    GitRunMode::LocalMutation | GitRunMode::Remote
+                ),
+                "{args:?} must stay ungated"
+            );
+        }
+    }
+
     #[test]
     fn git_pathspecs_reject_paths_outside_repo_and_use_nul_input() {
         let repo_root = std::env::temp_dir().join(format!(
@@ -4604,3 +4773,7 @@ mod refresh_tests;
 #[cfg(test)]
 #[path = "git_sec03_tests.rs"]
 mod sec03_tests;
+
+#[cfg(test)]
+#[path = "git_trust_tests.rs"]
+mod trust_tests;

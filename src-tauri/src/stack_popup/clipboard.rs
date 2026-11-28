@@ -9,9 +9,10 @@ use crate::stack_popup::file_ops::{copy_path_with_journal, move_path_with_fallba
 use crate::stack_popup::items::stack_item_from_path;
 use crate::stack_popup::models::StackFileOperationProgress;
 use crate::stack_popup::models::{
-    ClipboardMode, StackClipboard, StackPasteFailure, StackPasteResult, StackPopupRuntimeState,
+    ClipboardMode, StackClipboard, StackPasteFailure, StackPasteResult, StackTransferState,
 };
 use crate::stack_popup::paths::{normalize_existing_dir, normalize_existing_path};
+use crate::sync_ext::LockExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::WebviewWindow;
@@ -160,7 +161,7 @@ impl Drop for OwnedGlobalMem {
 
 pub(crate) fn set_stack_clipboard(
     window: &WebviewWindow,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTransferState>>,
     mode: ClipboardMode,
     paths: Vec<String>,
 ) -> Result<(), String> {
@@ -184,7 +185,7 @@ pub(crate) fn set_stack_clipboard(
     let _ = window;
 
     // Keep the native clipboard open until the matching internal snapshot is staged.
-    let mut state = state.lock().map_err(|_| "Stack popup state unavailable")?;
+    let mut state = state.lock_or_recover();
     state.clipboard_revision = state.clipboard_revision.wrapping_add(1);
     state.clipboard = Some(StackClipboard {
         mode,
@@ -199,7 +200,7 @@ pub(crate) fn set_stack_clipboard(
 
 pub(crate) async fn paste_stack_clipboard_items_async(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTransferState>>,
     destination: String,
     window: WebviewWindow,
     operation_id: String,
@@ -237,13 +238,7 @@ pub(crate) async fn paste_stack_clipboard_items_async(
         let mode = clipboard.mode;
         #[cfg(windows)]
         let permit = if mode == ClipboardMode::Cut {
-            Some(
-                state
-                    .lock()
-                    .map_err(|_| "Stack popup state unavailable")?
-                    .move_undo
-                    .reserve()?,
-            )
+            Some(state.lock_or_recover().move_undo.reserve()?)
         } else {
             None
         };
@@ -322,14 +317,14 @@ pub(crate) async fn paste_stack_clipboard_items_async(
 }
 
 fn update_cut_clipboard_after_paste(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTransferState>>,
     clipboard_revision: Option<u64>,
     retry_cut_paths: Vec<PathBuf>,
 ) {
     let Some(revision) = clipboard_revision else {
         return;
     };
-    let Ok(mut state) = state.lock() else { return };
+    let mut state = state.lock_or_recover();
     if state.clipboard_revision != revision {
         return;
     }
@@ -357,10 +352,10 @@ struct ClipboardSnapshot {
 }
 
 fn clipboard_for_paste(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTransferState>>,
 ) -> Result<ClipboardSnapshot, String> {
     {
-        let state = state.lock().map_err(|_| "Stack popup state unavailable")?;
+        let state = state.lock_or_recover();
         if let Some(clipboard) = state.clipboard.clone() {
             return Ok(ClipboardSnapshot {
                 clipboard,

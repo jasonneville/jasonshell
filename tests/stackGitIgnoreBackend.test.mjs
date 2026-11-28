@@ -35,7 +35,7 @@ test('backend facade authorizes stack-popup and delegates to async blocking impl
     gitStatusSource,
     /pub\(crate\) async fn stack_git_ignore_path_async[\s\S]*?spawn_blocking\(move \|\| stack_git_ignore_path\(request\)\)/
   );
-  const retained = stackPopupSource.match(/async fn retain_stack_mutation<T, F>[^]*?\n\}/)?.[0] ?? '';
+  const retained = stackPopupSource.match(/async fn retain_stack_mutation<T, E, F>[^]*?\n\}/)?.[0] ?? '';
   assert.match(normalizeRust(retained), /tauri::async_runtime::spawn\(async move \{\s*let _admission = admission;\s*effect\.await\s*\}\)\.await\.map_err/,
     'IPC cancellation must not drop admission before the delegated blocking effect completes');
 });

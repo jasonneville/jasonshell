@@ -83,6 +83,8 @@ export const commands = {
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_tray_panel", undefined, options),
 	importSpeechModel: (options?: InvokeOptions) => __TAURI_INVOKE<ImportModelResponse>("import_speech_model", undefined, options),
 	importSpeechModelFolder: (options?: InvokeOptions) => __TAURI_INVOKE<ImportModelResponse>("import_speech_model_folder", undefined, options),
+	/**  Downloads the font for a normalized Google css2 URL into local storage and returns its local stylesheet href. */
+	installCustomFont: (cssUrl: string, options?: InvokeOptions) => __TAURI_INVOKE<InstalledFont>("install_custom_font", { cssUrl }, options),
 	installUpdate: (confirmedVersion: string, options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("install_update", { confirmedVersion }, options),
 	invokeSystemTrayIcon: (request: InvokeSystemTrayIconRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("invoke_system_tray_icon", { request }, options),
 	killProcess: (pid: number, confirmation: ProcessKillConfirmation | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("kill_process", { pid, confirmation }, options),
@@ -291,6 +293,11 @@ export const commands = {
 	takeQuickCommandNotificationTarget: (options?: InvokeOptions) => __TAURI_INVOKE<RunTarget | null>("take_quick_command_notification_target", undefined, options),
 	toggleStackPopup: (closeOnly: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean | null>("toggle_stack_popup", { closeOnly }, options),
 	triggerSystemPowerAction: (request: SystemPowerActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("trigger_system_power_action", { request }, options),
+	/**
+	 *  SEC-03: records the user's explicit in-memory trust decision for a repository
+	 *  using the single-use token issued with a `repositoryTrustRequired` denial.
+	 */
+	trustStackGitRepository: (path: string, trustToken: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("trust_stack_git_repository", { path, trustToken }, options),
 	undoStackMove: (undoMoveId: string, options?: InvokeOptions) => __TAURI_INVOKE<StackUndoMoveResult>("undo_stack_move", { undoMoveId }, options),
 	unpinStackFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PinnedStackFolder[]>("unpin_stack_folder", { path }, options),
 	/**  Ends the subscription of `owner` (a stale owner cannot remove a newer subscription). */
@@ -609,6 +616,11 @@ export type IncomingDiagnosticEntry = {
 	source: string,
 	message: string,
 	fields?: { [key in string]: unknown },
+};
+
+export type InstalledFont = {
+	id: string,
+	cssHref: string,
 };
 
 export type Inventory = {
@@ -2351,6 +2363,7 @@ export const COMMAND_NAMES = {
 	hideTrayPanel: "hide_tray_panel",
 	importSpeechModel: "import_speech_model",
 	importSpeechModelFolder: "import_speech_model_folder",
+	installCustomFont: "install_custom_font",
 	installUpdate: "install_update",
 	invokeSystemTrayIcon: "invoke_system_tray_icon",
 	killProcess: "kill_process",
@@ -2487,6 +2500,7 @@ export const COMMAND_NAMES = {
 	takeQuickCommandNotificationTarget: "take_quick_command_notification_target",
 	toggleStackPopup: "toggle_stack_popup",
 	triggerSystemPowerAction: "trigger_system_power_action",
+	trustStackGitRepository: "trust_stack_git_repository",
 	undoStackMove: "undo_stack_move",
 	unpinStackFolder: "unpin_stack_folder",
 	unsubscribeState: "unsubscribe_state",
@@ -2562,6 +2576,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"hide_tray_panel": ["top-bar", "tray-panel"],
 	"import_speech_model": ["settings-panel"],
 	"import_speech_model_folder": ["settings-panel"],
+	"install_custom_font": ["settings-panel"],
 	"install_update": ["settings-panel"],
 	"invoke_system_tray_icon": ["tray-panel"],
 	"kill_process": ["process-manager"],
@@ -2698,6 +2713,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"take_quick_command_notification_target": ["command-panel"],
 	"toggle_stack_popup": ["top-bar"],
 	"trigger_system_power_action": ["settings-panel"],
+	"trust_stack_git_repository": ["stack-popup"],
 	"undo_stack_move": ["stack-popup"],
 	"unpin_stack_folder": ["top-bar"],
 	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],

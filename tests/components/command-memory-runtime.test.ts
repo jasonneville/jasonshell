@@ -80,13 +80,13 @@ it('mounted live stream bounds recent runs/rows after delayed stale poll and lat
   const retained = { runs: cards.length, rows: rows.length,
     bodyCharacters: rows.reduce((n, row) => n + (row.textContent?.length ?? 0), 0) };
   process.stdout.write(`mounted memory-retention fixture ${JSON.stringify(retained)}\n`);
-  expect(retained).toEqual({ runs: 20, rows: 5120, bodyCharacters: 35720 });
+  expect(retained).toEqual({ runs: 20, rows: 1280, bodyCharacters: 8840 });
   expect(cards.length).toBe(20);
-  expect(rows.length).toBe(20 * 256);
+  expect(rows.length).toBe(20 * 64); // 256 rows retained per run; the DOM holds the newest 64 of each
   for (const card of cards) {
     const retained = card.querySelectorAll('.command-transcript-line');
-    expect(retained[0]?.textContent).toBe('row-346');
-    expect(retained[255]?.getAttribute('data-kind')).toBe('exit');
+    expect(retained[0]?.textContent).toBe('row-538');
+    expect(retained[63]?.getAttribute('data-kind')).toBe('exit');
   }
   expect(cards.map(card => card.textContent).join(' ')).not.toMatch(/PID 10[1-4]\b/);
   expect(f.view.container.querySelector('[data-command-id="stream"]')?.getAttribute('data-selected')).toBe('true');

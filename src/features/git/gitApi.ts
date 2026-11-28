@@ -27,6 +27,7 @@ export type GitApi = Pick<
   | 'stackGitStashPop'
   | 'stackGitStashDrop'
   | 'stackGitIgnorePath'
+  | 'trustStackGitRepository'
 >;
 
 export const defaultGitApi: GitApi = stackPopup;

@@ -15,7 +15,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
@@ -202,7 +201,7 @@ pub(crate) fn warm_app_index_async() {
         return;
     }
 
-    thread::spawn(|| {
+    crate::sync_ext::spawn_named("jasonshell-app-index-refresh", || {
         let entry_count = refresh_app_index_cache();
         APP_INDEX_REFRESH_IN_FLIGHT.store(false, Ordering::Release);
         emit_app_index_refreshed(entry_count);

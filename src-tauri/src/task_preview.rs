@@ -2,6 +2,7 @@ use crate::ipc::IpcError;
 use crate::shell_windows::{
     BOTTOM_BAR_LABEL, TASK_PREVIEW_HEIGHT_LOGICAL, TASK_PREVIEW_LABEL, TASK_PREVIEW_WIDTH_LOGICAL,
 };
+use crate::sync_ext::LockExt;
 use crate::task_windows;
 #[cfg(target_os = "windows")]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -144,9 +145,7 @@ pub(crate) async fn show_task_window_preview_with_host(
     // Claim the request at dispatch: this is what makes older ids stale.
     let is_current = {
         let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
-        let mut state = state
-            .lock()
-            .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+        let mut state = state.lock_or_recover();
         begin_task_preview_request(&mut state, request_id)
     };
     if !is_current {
@@ -242,9 +241,7 @@ fn prepare_preview_on_main(
     match register_live_task_thumbnail(preview_window, &request.hwnd, scale_factor) {
         Ok(live_thumbnail) => {
             {
-                let mut guard = state
-                    .lock()
-                    .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+                let mut guard = state.lock_or_recover();
                 if !preview_request_is_current(&guard, request_id) {
                     return Ok(PreviewStep::Done);
                 }
@@ -371,9 +368,7 @@ pub fn hide_task_window_preview(
 ) -> Result<(), IpcError> {
     let request_id = request_id.0;
     let should_hide = {
-        let mut state = state
-            .lock()
-            .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+        let mut state = state.lock_or_recover();
         begin_task_preview_hide(&mut state, request_id)
     };
     if !should_hide {
@@ -443,9 +438,7 @@ fn publish_if_current(
     preview_y: i32,
 ) -> Result<(), String> {
     {
-        let guard = state
-            .lock()
-            .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+        let guard = state.lock_or_recover();
         if !preview_request_is_current(&guard, request_id) {
             return Ok(());
         }
@@ -466,18 +459,14 @@ fn ensure_preview_request_is_current(
     state: &tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
     request_id: u64,
 ) -> Result<bool, String> {
-    let state = state
-        .lock()
-        .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+    let state = state.lock_or_recover();
     Ok(preview_request_is_current(&state, request_id))
 }
 
 pub(crate) fn next_task_preview_request_id(
     state: &tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
 ) -> Result<u64, String> {
-    let mut state = state
-        .lock()
-        .map_err(|_| "task preview runtime state is poisoned".to_string())?;
+    let mut state = state.lock_or_recover();
     Ok(allocate_next_task_preview_request_id(&mut state))
 }
 

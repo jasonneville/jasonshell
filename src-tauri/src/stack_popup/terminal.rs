@@ -4,7 +4,7 @@ use crate::settings::{self, TerminalProfile};
 pub(crate) mod shutdown_test_probe;
 use super::terminal_stream::{FrameSink, TerminalStream, REPLAY_RING_BYTES};
 use crate::shell_windows;
-use crate::stack_popup::models::StackPopupRuntimeState;
+use crate::sync_ext::LockExt;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use portable_pty::{native_pty_system, Child as PtyChild, CommandBuilder, MasterPty, PtySize};
@@ -122,6 +122,17 @@ struct StackTerminalSize {
     rows: u16,
     pixel_width: Option<u16>,
     pixel_height: Option<u16>,
+}
+
+/// Managed Tauri state owning every Stack/panel terminal session behind its own mutex (audit RS-10).
+///
+/// Terminal read/write/resize/poll no longer serializes against clipboard, drag/drop, focus-hold and undo
+/// bookkeeping, which live in `StackPopupWindowState` / `StackTransferState` behind their own locks. Lock order: no
+/// code path holds the terminal lock together with either of those; the window then transfer order is documented
+/// on `StackPopupWindowState`.
+#[derive(Default)]
+pub(crate) struct StackTerminalState {
+    pub(crate) terminal_sessions: StackTerminalRegistry,
 }
 
 pub(crate) struct StackTerminalRegistry {
@@ -421,7 +432,7 @@ impl Drop for StackTerminalSession {
 
 pub(crate) async fn start_stack_terminal_session(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     request: StackTerminalStartRequest,
 ) -> Result<StackTerminalSessionSnapshot, String> {
@@ -454,7 +465,7 @@ pub(crate) async fn start_stack_terminal_session(
             target_label,
         )?;
         let snapshot = session.snapshot();
-        let state = app_handle_for_spawn.state::<Mutex<StackPopupRuntimeState>>();
+        let state = app_handle_for_spawn.state::<Mutex<StackTerminalState>>();
         // A poisoned lock must not drop a newly created live child.
         let mut runtime = state.lock().unwrap_or_else(|poison| poison.into_inner());
         runtime.terminal_sessions.insert(session);
@@ -472,15 +483,13 @@ pub(crate) static TERMINAL_IO_LANE: std::sync::LazyLock<crate::ipc::lane::KeyedL
 
 pub(crate) async fn write_stack_terminal_session(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     request: StackTerminalWriteRequest,
 ) -> Result<StackTerminalSessionSnapshot, String> {
     let admission = crate::graceful_exit::admit_mutation(app_handle)?;
     let (target_label, writer) = {
-        let mut runtime = state
-            .lock()
-            .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+        let mut runtime = state.lock_or_recover();
         let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
         authorize_stack_terminal_session_target(
             caller_label,
@@ -517,9 +526,7 @@ pub(crate) async fn write_stack_terminal_session(
         })
         .await?;
     let snapshot = {
-        let mut runtime = state
-            .lock()
-            .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+        let mut runtime = state.lock_or_recover();
         let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
         if let Some(cwd) = session.observe_terminal_input_for_cwd(&input) {
             session.cwd = cwd;
@@ -536,7 +543,7 @@ pub(crate) async fn write_stack_terminal_session(
 
 pub(crate) async fn write_stack_terminal(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     request: StackTerminalWriteRequest,
 ) -> Result<(), String> {
@@ -546,16 +553,14 @@ pub(crate) async fn write_stack_terminal(
 }
 
 pub(crate) fn resize_stack_terminal_session(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     request: StackTerminalResizeRequest,
 ) -> Result<(), String> {
     validate_stack_terminal_session_id(&request.session_id)?;
     validate_stack_terminal_size(request.cols, request.rows)?;
     let master = {
-        let mut runtime = state
-            .lock()
-            .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+        let mut runtime = state.lock_or_recover();
         let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
         authorize_stack_terminal_session_target(
             caller_label,
@@ -577,9 +582,7 @@ pub(crate) fn resize_stack_terminal_session(
             pixel_height: request.pixel_height.unwrap_or(0),
         })
         .map_err(|error| format!("Failed to resize Stack Browser terminal: {error}"))?;
-    let mut runtime = state
-        .lock()
-        .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+    let mut runtime = state.lock_or_recover();
     let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
     session.size = StackTerminalSize {
         cols: request.cols,
@@ -592,14 +595,12 @@ pub(crate) fn resize_stack_terminal_session(
 
 /// Looks the session up and authorizes `caller_label` against its target, exactly like write/resize.
 fn authorized_session_stream(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     session_id: &str,
     command: &str,
 ) -> Result<Arc<TerminalStream>, String> {
-    let runtime = state
-        .lock()
-        .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+    let runtime = state.lock_or_recover();
     runtime
         .terminal_sessions
         .authorized_stream(caller_label, session_id, command)
@@ -609,7 +610,7 @@ fn authorized_session_stream(
 /// it already holds (0 for a fresh surface); the replay from that position and the switch to live
 /// delivery are atomic. Re-attaching replaces the previous channel.
 pub(crate) fn attach_stack_terminal_session(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     session_id: &str,
     from_offset: u64,
@@ -627,7 +628,7 @@ pub(crate) fn attach_stack_terminal_session(
 
 /// The renderer received every byte before `offset`; opens the send window.
 pub(crate) fn ack_stack_terminal_output(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     session_id: &str,
     offset: u64,
@@ -645,7 +646,7 @@ pub(crate) fn ack_stack_terminal_output(
 
 /// Stops delivery to the attached channel; output keeps accumulating in the replay ring.
 pub(crate) fn detach_stack_terminal_session(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     session_id: &str,
     owner: u64,
@@ -662,14 +663,12 @@ pub(crate) fn detach_stack_terminal_session(
 
 pub(crate) fn stop_stack_terminal_session(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     request: StackTerminalStopRequest,
 ) -> Result<StackTerminalSessionSnapshot, String> {
     let exited_snapshot = {
-        let mut runtime = state
-            .lock()
-            .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+        let mut runtime = state.lock_or_recover();
         runtime.terminal_sessions.remove_exited(
             caller_label,
             &request.session_id,
@@ -677,9 +676,7 @@ pub(crate) fn stop_stack_terminal_session(
         )?
     };
     let target_label = {
-        let mut runtime = state
-            .lock()
-            .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+        let mut runtime = state.lock_or_recover();
         if let Some(snapshot) = &exited_snapshot {
             if !runtime
                 .terminal_sessions
@@ -747,18 +744,16 @@ pub(crate) fn stop_stack_terminal_session(
 }
 
 fn request_terminal_stop(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     session_id: &str,
 ) -> Result<Option<StackTerminalSession>, String> {
-    let mut runtime = state
-        .lock()
-        .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+    let mut runtime = state.lock_or_recover();
     runtime.terminal_sessions.request_stop(session_id)
 }
 
 pub(crate) fn stop_stack_terminal(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     request: StackTerminalStopRequest,
 ) -> Result<(), String> {
@@ -766,29 +761,25 @@ pub(crate) fn stop_stack_terminal(
 }
 
 pub(crate) fn list_stack_terminals(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     target_label: Option<String>,
 ) -> Result<Vec<StackTerminalSessionSnapshot>, String> {
     let target_label = terminal_session_target_label(caller_label, target_label.as_deref())?;
-    let runtime = state
-        .lock()
-        .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+    let runtime = state.lock_or_recover();
     Ok(runtime
         .terminal_sessions
         .list_by_target(Some(target_label.as_str())))
 }
 
 pub(crate) fn rename_stack_terminal(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     request: StackTerminalRenameRequest,
 ) -> Result<StackTerminalSessionSnapshot, String> {
     validate_stack_terminal_session_id(&request.session_id)?;
     let title = sanitize_stack_terminal_title(&request.title)?;
-    let mut runtime = state
-        .lock()
-        .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+    let mut runtime = state.lock_or_recover();
     let session = runtime.terminal_sessions.session_mut(&request.session_id)?;
     authorize_stack_terminal_session_target(
         caller_label,
@@ -801,7 +792,7 @@ pub(crate) fn rename_stack_terminal(
 
 pub(crate) fn stop_terminal_sessions_for_target(
     app_handle: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     target_label: &str,
 ) -> Result<(), String> {
     let ids = {
@@ -861,7 +852,7 @@ pub(crate) fn stop_terminal_sessions_for_target(
 
 fn stage_terminal_drain(
     app: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     id: &str,
     cleanup: bool,
 ) -> Result<Option<Arc<Mutex<TerminalDrain>>>, String> {
@@ -887,7 +878,7 @@ fn stage_terminal_drain(
 
 pub(crate) fn reap_finished_terminal_drains(
     app: &AppHandle,
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
 ) -> Result<(), String> {
     let slots = state
         .lock()
@@ -963,11 +954,18 @@ fn launch_terminal_drain(
         return Ok(());
     };
     let app = app.clone();
-    slot.worker = Some(thread::spawn(move || {
+    // The session is handed to the worker through a one-shot cell so that, if the OS cannot create the thread,
+    // ownership comes back to `slot.retained` for a retry instead of being dropped with the closure.
+    let handoff = Arc::new(Mutex::new(Some(session)));
+    let worker_handoff = Arc::clone(&handoff);
+    let spawned = crate::sync_ext::try_spawn_named("jasonshell-terminal-drain", move || {
         // Admission follows the ACTUAL worker across caller timeout/cancellation.
         // Only the committed native cleanup path may operate under the fence.
         let _admission = admission;
-        let mut session = session;
+        let mut session = worker_handoff
+            .lock_or_recover()
+            .take()
+            .expect("terminal drain handoff is taken exactly once");
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             drain_terminal_session(&mut session)
         }))
@@ -985,8 +983,17 @@ fn launch_terminal_drain(
             }
             Err(error) => Err((session, error)),
         }
-    }));
-    Ok(())
+    });
+    match spawned {
+        Ok(worker) => {
+            slot.worker = Some(worker);
+            Ok(())
+        }
+        Err(error) => {
+            slot.retained = handoff.lock_or_recover().take();
+            Err(format!("Terminal drain worker could not start: {error}"))
+        }
+    }
 }
 
 fn wait_terminal_drain(
@@ -1084,7 +1091,7 @@ fn drain_terminal_session(session: &mut StackTerminalSession) -> Result<(), Stri
 pub(crate) fn stop_all_owned_terminal_sessions(
     app: &AppHandle,
 ) -> Result<crate::graceful_exit::DrainReceipt, String> {
-    let state = app.state::<Mutex<StackPopupRuntimeState>>();
+    let state = app.state::<Mutex<StackTerminalState>>();
     let panel = stop_terminal_sessions_for_target(app, &state, shell_windows::TERMINAL_PANEL_LABEL);
     let stack = stop_terminal_sessions_for_target(app, &state, shell_windows::STACK_POPUP_LABEL);
     panel.and(stack)?;
@@ -1092,13 +1099,11 @@ pub(crate) fn stop_all_owned_terminal_sessions(
 }
 
 pub(crate) fn get_stack_terminal_cwd(
-    state: &State<'_, Mutex<StackPopupRuntimeState>>,
+    state: &State<'_, Mutex<StackTerminalState>>,
     caller_label: &str,
     session_id: String,
 ) -> Result<StackTerminalSessionSnapshot, String> {
-    let mut runtime = state
-        .lock()
-        .map_err(|_| "Failed to lock stack popup runtime state".to_string())?;
+    let mut runtime = state.lock_or_recover();
     let session = runtime.terminal_sessions.session_mut(&session_id)?;
     authorize_stack_terminal_session_target(
         caller_label,
@@ -1242,7 +1247,7 @@ fn spawn_terminal_reader<R>(mut reader: R, stream: Arc<TerminalStream>) -> threa
 where
     R: Read + Send + 'static,
 {
-    thread::spawn(move || {
+    crate::sync_ext::spawn_named("jasonshell-terminal-reader", move || {
         let mut buffer = vec![0_u8; TERMINAL_READ_BUFFER_BYTES];
         loop {
             match reader.read(&mut buffer) {
@@ -1327,7 +1332,7 @@ fn spawn_exit_watcher(
     watch: ExitWatch,
 ) {
     let _ = thread::Builder::new()
-        .name("terminal-exit-watch".into())
+        .name("jasonshell-terminal-exit-watch".into())
         .spawn(move || {
             let code = loop {
                 if stream.is_shutdown() {
@@ -1352,18 +1357,21 @@ fn spawn_exit_watcher(
                 Some(&format!("\r\nTerminal exited with status {status}\r\n")),
                 "exited",
             );
-            let state = app_handle.state::<Mutex<StackPopupRuntimeState>>();
+            let state = app_handle.state::<Mutex<StackTerminalState>>();
             // The session stays listed (running: false) and attachable; only the PTY and process are reaped.
-            if let Ok(mut runtime) = state.lock() {
-                runtime.terminal_sessions.mark_exited(&session_id);
-            }
+            state
+                .lock_or_recover()
+                .terminal_sessions
+                .mark_exited(&session_id);
             // Natural root exit does not establish PTY/reader completion: retain a drain slot and reap
             // it from this thread (nothing else polls) once the worker finished.
             if let Ok(Some(slot)) = stage_terminal_drain(&app_handle, &state, &session_id, false) {
                 if wait_terminal_drain(&app_handle, &slot).is_ok() {
-                    if let Ok(mut runtime) = state.lock() {
-                        runtime.terminal_sessions.draining.remove(&session_id);
-                    }
+                    state
+                        .lock_or_recover()
+                        .terminal_sessions
+                        .draining
+                        .remove(&session_id);
                 }
             }
         });

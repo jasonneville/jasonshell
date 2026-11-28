@@ -156,7 +156,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>, source: Source) -> Result<
     });
     let worker_shared = shared.clone();
     let worker = std::thread::Builder::new()
-        .name("backdrop-worker".into())
+        .name("jasonshell-backdrop-worker".into())
         .spawn(move || worker_loop(&worker_shared))
         .map_err(|error| format!("backdrop worker could not start: {error}"))?;
     let _ = WORKER.set(worker.thread().clone());

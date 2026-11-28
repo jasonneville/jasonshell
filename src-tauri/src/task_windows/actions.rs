@@ -143,27 +143,17 @@ fn activate_window(
         && foreground_thread != 0
         && target_thread != 0
         && foreground_thread != target_thread
+        && attach_allowed(
+            current_thread_owns_windows(),
+            window_is_hung(target),
+            window_is_hung(foreground_window),
+        )
     {
+        // Both attachments are released by the guard on every path, including a panic.
+        let _attached = InputAttachGuard::attach(foreground_thread, target_thread);
         unsafe {
-            let current_thread = GetCurrentThreadId();
-            let mut foreground_attached = false;
-            let mut target_attached = false;
-
-            if AttachThreadInput(current_thread, foreground_thread, true).as_bool() {
-                foreground_attached = true;
-            }
-            if AttachThreadInput(current_thread, target_thread, true).as_bool() {
-                target_attached = true;
-            }
             let _ = BringWindowToTop(target);
             let _ = SetForegroundWindow(target);
-
-            if target_attached {
-                let _ = AttachThreadInput(current_thread, target_thread, false);
-            }
-            if foreground_attached {
-                let _ = AttachThreadInput(current_thread, foreground_thread, false);
-            }
         }
     }
 
@@ -496,6 +486,84 @@ pub(super) fn should_use_foreground_handoff(set_foreground_succeeded: bool) -> b
     !set_foreground_succeeded
 }
 
+/// Attaching input queues is only safe from a thread that owns no windows (the
+/// pool thread the activation lane runs on): from a UI thread it would join the
+/// shell's own queue to a foreign one. A hung foreground or target thread never
+/// drains its queue, so attaching to it could stall us with it.
+pub(super) fn attach_allowed(
+    current_thread_owns_windows: bool,
+    target_hung: bool,
+    foreground_hung: bool,
+) -> bool {
+    !current_thread_owns_windows && !target_hung && !foreground_hung
+}
+
+/// True when the calling thread owns at least one window (a UI/message thread).
+fn current_thread_owns_windows() -> bool {
+    use std::cell::Cell;
+    use windows::core::BOOL;
+    use windows::Win32::UI::WindowsAndMessaging::EnumThreadWindows;
+    unsafe extern "system" fn found(
+        _hwnd: windows::Win32::Foundation::HWND,
+        lparam: LPARAM,
+    ) -> BOOL {
+        // SAFETY: `lparam` is the address of the `Cell<bool>` below, alive for the call.
+        unsafe { &*(lparam.0 as *const Cell<bool>) }.set(true);
+        BOOL(0) // one window is enough; stop enumerating
+    }
+    let owns = Cell::new(false);
+    // SAFETY: the callback only touches `owns`, which outlives the synchronous enumeration.
+    let _ = unsafe {
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(found),
+            LPARAM(&owns as *const Cell<bool> as isize),
+        )
+    };
+    owns.get()
+}
+
+/// `AttachThreadInput` pair that always detaches, in reverse order, on drop.
+struct InputAttachGuard {
+    current_thread: u32,
+    foreground_thread: Option<u32>,
+    target_thread: Option<u32>,
+}
+
+impl InputAttachGuard {
+    fn attach(foreground_thread: u32, target_thread: u32) -> Self {
+        // SAFETY: plain thread-id based calls; failures are recorded as "not attached".
+        unsafe {
+            let current_thread = GetCurrentThreadId();
+            let foreground = AttachThreadInput(current_thread, foreground_thread, true)
+                .as_bool()
+                .then_some(foreground_thread);
+            let target = AttachThreadInput(current_thread, target_thread, true)
+                .as_bool()
+                .then_some(target_thread);
+            Self {
+                current_thread,
+                foreground_thread: foreground,
+                target_thread: target,
+            }
+        }
+    }
+}
+
+impl Drop for InputAttachGuard {
+    fn drop(&mut self) {
+        // SAFETY: detaches only the pairs this guard attached.
+        unsafe {
+            if let Some(thread) = self.target_thread.take() {
+                let _ = AttachThreadInput(self.current_thread, thread, false);
+            }
+            if let Some(thread) = self.foreground_thread.take() {
+                let _ = AttachThreadInput(self.current_thread, thread, false);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,6 +575,63 @@ mod tests {
             creation_time: 99,
             canonical_image_path: PathBuf::from(r"C:\fixture.exe"),
         }
+    }
+
+    #[test]
+    fn input_attach_only_from_window_less_threads_and_never_to_hung_threads() {
+        assert!(attach_allowed(false, false, false));
+        assert!(
+            !attach_allowed(true, false, false),
+            "UI thread must never attach"
+        );
+        assert!(!attach_allowed(false, true, false), "hung target");
+        assert!(!attach_allowed(false, false, true), "hung foreground");
+    }
+
+    #[test]
+    fn thread_window_ownership_probe_distinguishes_bare_threads() {
+        // A bare test thread owns no windows.
+        assert!(!current_thread_owns_windows());
+        // A thread that creates a window owns it, and the probe sees it.
+        let owns = std::thread::spawn(|| {
+            use windows::core::w;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+            };
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("probe"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("create probe window");
+            let owns = current_thread_owns_windows();
+            let _ = unsafe { DestroyWindow(hwnd) };
+            owns
+        })
+        .join()
+        .expect("probe thread");
+        assert!(owns);
+    }
+
+    #[test]
+    fn attach_handoff_goes_through_the_detaching_guard() {
+        let source = include_str!("actions.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert!(production.len() < source.len(), "test marker found");
+        assert_eq!(production.matches("AttachThreadInput(").count(), 4);
+        assert!(production.contains("InputAttachGuard::attach("));
+        assert!(production.contains("attach_allowed("));
     }
 
     #[test]

@@ -205,7 +205,7 @@ impl TerminalStream {
     pub(crate) fn spawn_flusher(self: &Arc<Self>) -> std::io::Result<thread::JoinHandle<()>> {
         let stream = Arc::clone(self);
         thread::Builder::new()
-            .name("terminal-flusher".into())
+            .name("jasonshell-terminal-flusher".into())
             .spawn(move || stream.flush_loop())
     }
 

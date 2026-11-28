@@ -18,6 +18,7 @@
 //! Parsing is lenient by design: unknown keys are ignored, malformed values are
 //! treated as absent, and any unparsable file still counts as a legacy marker.
 
+use crate::sync_ext::LockExt;
 use std::sync::Mutex;
 
 pub type Rect4 = [i32; 4];
@@ -108,7 +109,8 @@ static CURRENT: Mutex<MarkerData> = Mutex::new(MarkerData {
 
 /// Records the baseline work area to restore. Called before the first hide.
 pub fn note_baseline(work_area: Rect4, monitor: Rect4) {
-    if let Ok(mut current) = CURRENT.lock() {
+    {
+        let mut current = CURRENT.lock_or_recover();
         current.work_area = Some(work_area);
         current.monitor = Some(monitor);
     }
@@ -116,7 +118,8 @@ pub fn note_baseline(work_area: Rect4, monitor: Rect4) {
 
 /// Records this process's creation time for the watchdog's identity check.
 pub fn note_owner_start(start: u64) {
-    if let Ok(mut current) = CURRENT.lock() {
+    {
+        let mut current = CURRENT.lock_or_recover();
         current.owner_start = Some(start);
     }
 }
@@ -124,10 +127,7 @@ pub fn note_owner_start(start: u64) {
 /// Marker bytes for this process right now. Never panics and never blocks on
 /// anything but a leaf mutex.
 pub fn render_current() -> String {
-    let mut data = CURRENT
-        .lock()
-        .map(|current| current.clone())
-        .unwrap_or_default();
+    let mut data = CURRENT.lock_or_recover().clone();
     data.owner_pid = Some(std::process::id());
     render(&data)
 }
