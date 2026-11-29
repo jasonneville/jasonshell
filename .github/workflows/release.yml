@@ -38,7 +38,7 @@ jobs:
           workspaces: src-tauri
           shared-key: release-verify
           save-if: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -85,7 +85,7 @@ jobs:
       # Keep in sync with rust-toolchain.toml. No build cache: release artifacts come from a clean build.
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install 1.97.1 --profile minimal --component clippy --component rustfmt
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - run: npm ci
