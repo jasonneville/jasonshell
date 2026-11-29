@@ -1,4 +1,4 @@
-import { createCustomTheme, validateCustomTheme, type CustomTheme } from './themePalette.js';
+import { createCustomTheme, getThemePaletteColorLayers, setThemePaletteColor, validateCustomTheme, type CustomTheme } from './themePalette.js';
 import { persistCustomTheme, persistDeleteCustomTheme, type SavedThemeState } from './themePersistence.js';
 import { applyShellTheme, applyThemeToElement, commitShellThemeSelection, getSavedThemeState } from './themes.js';
 
@@ -17,6 +17,9 @@ export interface ThemePreviewStatus { active: boolean; owner: string | null; ses
 export interface ThemeEditor {
   getDraft(): CustomTheme;
   update(draft: CustomTheme): void;
+  /** Transient highlight of one token via preview packets; never touches the draft. */
+  flash(token: string, options?: { durationMs?: number; reducedMotion?: boolean }): void;
+  stopFlash(): void;
   reset(): void;
   isDirty(): boolean;
   /** Compare-and-swap save through Rust; rejects (draft kept) on a conflict or an unreachable store. */
@@ -275,19 +278,71 @@ export function createThemeEditor(source: string | CustomTheme, options: ThemeEd
   const close = () => {
     if (closed) return;
     closed = true;
+    clearFlashTimer();
     session.revision++;
     send(sessionPacket('end', session));
     if (localEditor?.session.session === session.session) localEditor = null;
     finish(session);
   };
   let saveInFlight: Promise<CustomTheme> | null = null;
+  let flashTimer: ReturnType<typeof setTimeout> | null = null;
+  let flashing = false;
+  let flashInterval: ReturnType<typeof setInterval> | null = null;
+  const clearFlashTimer = () => {
+    if (flashTimer) clearTimeout(flashTimer);
+    if (flashInterval) clearInterval(flashInterval);
+    flashTimer = null; flashInterval = null; flashing = false;
+  };
+  const publish = (theme: CustomTheme) => {
+    session.theme = copy(theme); session.revision++;
+    active = copy(session); applyThemeToElement(theme); send(sessionPacket('preview', session)); notify();
+  };
+  const stopFlash = () => {
+    if (!flashing) { clearFlashTimer(); return; }
+    clearFlashTimer();
+    if (!closed && active?.session === session.session) publish(draft);
+  };
   const editor: ThemeEditor = {
     getDraft: () => copy(draft),
+    flash: (token, flashOptions = {}) => {
+      assertOpen();
+      if (saveInFlight) throw new Error('Theme save in progress; flash is unavailable');
+      const duration = Number.isFinite(flashOptions.durationMs) && flashOptions.durationMs! > 0 ? flashOptions.durationMs! : 2400;
+      const reduced = flashOptions.reducedMotion === true;
+      const colors = reduced ? ['#ff00ff'] : ['#ff00ff', '#00ff66'];
+      const frame = (index: number): CustomTheme => {
+        let palette = draft.palette;
+        const layers = getThemePaletteColorLayers(palette, token);
+        for (let layer = 0; layer < layers.length; layer++) palette = setThemePaletteColor(palette, token, colors[index % colors.length], undefined, layer);
+        return validateCustomTheme({ ...draft, palette });
+      };
+      const first = frame(0); // Validates the token before any state or packet changes.
+      clearFlashTimer();
+      flashing = true;
+      let index = 0;
+      publish(first);
+      if (!reduced) {
+        flashInterval = setInterval(() => {
+          if (!flashing || closed || active?.session !== session.session) { clearFlashTimer(); return; }
+          index++;
+          publish(frame(index));
+        }, 300);
+      }
+      flashTimer = setTimeout(() => { flashTimer = null; stopFlash(); }, duration);
+    },
+    stopFlash,
     update: (value) => {
       assertOpen();
-      const next = validateCustomTheme(value);
-      // Editing never changes identity, ancestry or original reset baseline.
-      if (next.id !== initial.id || next.baseBuiltinId !== initial.baseBuiltinId || JSON.stringify(next.startingPalette) !== JSON.stringify(initial.startingPalette)) throw new Error('Cannot change a theme baseline while editing');
+      let next: CustomTheme;
+      try {
+        next = validateCustomTheme(value);
+        // Editing never changes identity, ancestry or original reset baseline.
+        if (next.id !== initial.id || next.baseBuiltinId !== initial.baseBuiltinId || JSON.stringify(next.startingPalette) !== JSON.stringify(initial.startingPalette)) throw new Error('Cannot change a theme baseline while editing');
+      } catch (cause) {
+        stopFlash();
+        throw cause;
+      }
+      clearFlashTimer();
       draft = { ...next, revision: initial.revision };
       session.theme = copy(draft); session.revision++;
       active = copy(session); applyThemeToElement(draft); send(sessionPacket('preview', session)); notify();
@@ -297,6 +352,7 @@ export function createThemeEditor(source: string | CustomTheme, options: ThemeEd
     // A second Save while one is in flight joins it instead of writing again.
     save: () => (saveInFlight ??= (async () => {
       assertOpen();
+      stopFlash();
       // Collection + selection are committed (and applied everywhere by the
       // accepted change) before the preview ends; on a rejection the draft stays.
       const state: SavedThemeState = await persistCustomTheme(draft, expectedRevision);

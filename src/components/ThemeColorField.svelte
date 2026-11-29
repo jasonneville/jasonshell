@@ -1,13 +1,19 @@
 <script lang="ts">
   import { Button } from '../ui';
 
-  let { label, value, resolved, onChange, onReset, onValidityChange = () => {} }: {
+  let { label, value, resolved, onChange, onReset, onValidityChange = () => {}, locating = false, onLocate, onSpotlight }: {
     label: string;
     value: string;
     resolved: string;
     onChange: (value: string) => void;
     onReset: () => void;
     onValidityChange?: (valid: boolean) => void;
+    /** This field's color is flashing in the shell. */
+    locating?: boolean;
+    /** Flash this color in the real shell (toggle). */
+    onLocate?: () => void;
+    /** Focus entered or left the field (`focus`/`blur`), or the pointer entered or left it (`hover`/`leave`). */
+    onSpotlight?: (kind: 'focus' | 'blur' | 'hover' | 'leave') => void;
   } = $props();
   const fieldId = $props.id();
 
@@ -61,10 +67,11 @@
   }
 </script>
 
-<div class="theme-color-field">
+<div class="theme-color-field" role="group" aria-label={label} onfocusin={() => onSpotlight?.('focus')} onfocusout={(event) => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) onSpotlight?.('blur'); }} onpointerenter={() => onSpotlight?.('hover')} onpointerleave={() => onSpotlight?.('leave')}>
   <div class="theme-color-caption">
     <strong>{label}</strong>
     {#if value.includes('var(')}<small>Linked · override to unlink</small>{/if}
+    {#if locating}<small class="theme-locate-state">Showing in shell…</small>{/if}
   </div>
   <div class="theme-color-controls">
     <input type="color" aria-label={`${label} picker`} value={parts.hex} oninput={(event) => emit(event.currentTarget.value, parts.alpha)} />
@@ -79,18 +86,23 @@
         onChange(parts.hex + Math.round(alpha / 100 * 255).toString(16).padStart(2, '0'));
       }
     }} /><span>%</span></label>
-    <Button aria-label={`Reset ${label}`} onclick={reset}>Reset</Button>
+    <div class="theme-color-actions">
+      <Button aria-label={`Reset ${label}`} onclick={reset}>Reset</Button>
+      <Button aria-label={`Locate ${label}`} aria-pressed={locating ? 'true' : 'false'} onclick={() => onLocate?.()}>Locate</Button>
+    </div>
   </div>
   {#if invalid}<small id={`${fieldId}-hex-error`} class="theme-field-error">Use #RGB, #RRGGBB, or #RRGGBBAA. Preview keeps the last valid color.</small>{/if}
   {#if alphaInvalid}<small id={`${fieldId}-alpha-error`} class="theme-field-error">Alpha must be between 0 and 100. Preview keeps the last valid color.</small>{/if}
 </div>
 
 <style>
-  .theme-color-field { display: grid; gap: var(--js-space-1); min-width: 0; }
+  .theme-color-field { container-type: inline-size; display: grid; gap: var(--js-space-1); min-width: 0; }
   .theme-color-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--js-space-1-5); }
   strong { font-size: var(--js-text-caption); font-weight: var(--js-weight-semibold); }
   small { color: #abb9ce; font-size: var(--js-text-caption); }
   .theme-color-controls { display: grid; grid-template-columns: 2rem minmax(4.5rem, 1fr) minmax(6.3rem, .7fr) auto; gap: var(--js-space-1-5); align-items: center; }
+  .theme-color-actions { display: flex; gap: var(--js-space-1); justify-content: flex-end; min-width: 0; }
+  .theme-locate-state { color: var(--js-recovery-accent); font-weight: var(--js-weight-semibold); }
   input { background: #101722; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; min-width: 0; min-height: max(var(--js-target-min), var(--js-control-md)); width: 100%; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-1-5); }
   input[type='color'] { padding: var(--js-space-0-5); cursor: pointer; }
   .theme-hex { font-family: var(--js-font-mono); }
@@ -99,10 +111,13 @@
   .theme-field-error { color: #ffc8cf; }
   input:focus-visible { outline: 2px solid #b5d0ff; outline-offset: 2px; }
   input[aria-invalid='true'] { border-color: #ffadb9; }
-  @media (max-width: 340px) {
+  /* Reset and Locate drop to their own row before the four columns get tight. */
+  @container (max-width: 26rem) {
     .theme-color-controls { grid-template-columns: 2rem minmax(0, 1fr) auto; }
+    .theme-color-actions { grid-column: 1 / -1; }
+  }
+  @container (max-width: 15rem) {
     .theme-hex { grid-column: 2 / -1; }
-    .theme-alpha { grid-column: 1 / 3; }
-    .theme-color-controls :global(button) { grid-column: 3; }
+    .theme-alpha { grid-column: 1 / -1; }
   }
 </style>

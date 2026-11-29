@@ -3,6 +3,7 @@
   import { Button, Select } from '../ui';
   import StackConfirmDialog from './StackConfirmDialog.svelte';
   import ThemeColorField from './ThemeColorField.svelte';
+  import ThemeUsageMap, { type ThemeUsageSpotlight } from './ThemeUsageMap.svelte';
   import {
     getSavedThemeState, requestShellThemeSelection, shellThemeOptions, subscribeShellThemes
   } from '../lib/themes';
@@ -29,6 +30,8 @@
   let fieldGeneration = $state(0);
   let nameInput = $state<HTMLInputElement>();
   let editorRoot = $state<HTMLElement>();
+  /** Rendered height of the usage-map dock; keeps focused controls below it when it sticks. */
+  let dockHeight = $state(0);
   let confirmation = $state<
     | { kind: 'discard'; id: string; origin: HTMLElement | null }
     | { kind: 'delete'; id: string; expectedRevision: number; label: string; origin: HTMLElement | null }
@@ -39,6 +42,15 @@
   /** Dialogs that currently defer the selection prompt; each hold is released exactly once. */
   let selectionPromptHolds = 0;
   let settleDeferredSelection: ((resume: boolean) => void) | null = null;
+  /** Locate: one field flashes its token in the real shell; the editor's timer mirrors the flash length. */
+  const LOCATE_MS = 2400;
+  type FieldSpot = ThemeUsageSpotlight & { key: string };
+  let locating = $state.raw<FieldSpot | null>(null);
+  let locateTimer: ReturnType<typeof setTimeout> | undefined;
+  let focusSpot = $state.raw<FieldSpot | null>(null);
+  let hoverSpot = $state.raw<FieldSpot | null>(null);
+  let announcedSpot = $state.raw<FieldSpot | null>(null);
+  const spotlight = $derived(locating ?? hoverSpot ?? focusSpot);
   const core = [
     ['--js-color-bg', 'Background'], ['--js-color-surface', 'Surface'],
     ['--js-color-surface-raised', 'Raised surface'], ['--js-color-text', 'Text'],
@@ -60,6 +72,8 @@
       if (state.error) error = state.error;
       if (!state.active && editor) {
         settleDeferredSelection?.(false);
+        clearLocate();
+        clearSpots();
         editor = null;
         draft = null;
         invalidFields = [];
@@ -71,6 +85,7 @@
       unsubscribePreview();
       settleDeferredSelection?.(false);
       selectionAnswer?.(false);
+      clearLocate();
       editor?.dispose();
     };
   });
@@ -137,6 +152,7 @@
       original = JSON.stringify(draft);
       invalidFields = [];
       fieldGeneration += 1;
+      clearSpots();
       void tick().then(() => { nameInput?.focus(); nameInput?.select(); });
     } catch (reason) { showError(reason, 'Could not open a theme draft. Try again.'); }
   }
@@ -148,6 +164,8 @@
     // Name input may be temporarily empty. Keep the last valid preview until
     // the whole draft validates, without losing the user's intermediate name.
     if (!next.label.trim() || next.label.trim().length > 80) return;
+    // update() ends any running flash; keep the pressed state in step.
+    clearLocate();
     try { editor.update({ ...next, label: next.label.trim() }); }
     catch (reason) { showError(reason, 'Preview could not update. Correct the color and retry.'); }
   }
@@ -173,6 +191,8 @@
   }
 
   function cancelDraft() {
+    clearLocate();
+    clearSpots();
     try {
       editor?.cancel();
       editor?.dispose();
@@ -202,6 +222,7 @@
   async function saveDraft() {
     if (saving || !editor || !draft || !nameValid || invalidFields.length) return;
     saving = true;
+    clearLocate();
     try {
       const currentEditor = editor;
       currentEditor.update({ ...draft, label: draft.label.trim() });
@@ -209,6 +230,7 @@
       currentEditor.dispose();
       editor = null;
       draft = null;
+      clearSpots();
       status = `Saved and applied ${result.label}.`;
       error = '';
     } catch (reason) { showError(reason, 'Theme was not saved. Draft and preview retained. Free storage space or delete an unused theme, then retry.'); }
@@ -247,6 +269,44 @@
 
   function showError(reason: unknown, fallback: string) {
     error = reason instanceof Error ? reason.message : fallback;
+  }
+
+  function prefersReducedMotion() {
+    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function clearLocate() {
+    clearTimeout(locateTimer);
+    locateTimer = undefined;
+    locating = null;
+  }
+
+  function clearSpots() {
+    focusSpot = hoverSpot = announcedSpot = null;
+  }
+
+  function locate(spot: FieldSpot) {
+    if (!editor) return;
+    if (locating?.key === spot.key) {
+      clearLocate();
+      try { editor.stopFlash(); } catch (reason) { showError(reason, 'Could not stop the highlight. Retry Locate.'); }
+      return;
+    }
+    clearLocate();
+    try { editor.flash(spot.token, { durationMs: LOCATE_MS, reducedMotion: prefersReducedMotion() }); }
+    catch (reason) { showError(reason, 'Could not highlight this color in the shell.'); return; }
+    locating = spot;
+    announcedSpot = spot;
+    locateTimer = setTimeout(() => { locateTimer = undefined; locating = null; }, LOCATE_MS);
+  }
+
+  function spotlightField(spot: FieldSpot, kind: 'focus' | 'blur' | 'hover' | 'leave') {
+    if (kind === 'focus') {
+      focusSpot = spot;
+      if (announcedSpot?.key !== spot.key) announcedSpot = spot;
+    } else if (kind === 'blur') { if (focusSpot?.key === spot.key) focusSpot = null; }
+    else if (kind === 'hover') hoverSpot = spot;
+    else if (hoverSpot?.key === spot.key) hoverSpot = null;
   }
 
   function fieldValidity(token: string, valid: boolean) {
@@ -330,7 +390,7 @@
 
 <svelte:document onfocusin={containConfirmationFocus} />
 
-<section class="theme-editor" data-js-theme-scope aria-label="Custom theme editor" bind:this={editorRoot}>
+<section class="theme-editor" data-js-theme-scope aria-label="Custom theme editor" bind:this={editorRoot} style:--theme-usage-dock-height={`${dockHeight}px`}>
   <Select label="Theme" value={saved.selectedId} {options} onchange={selectTheme} />
   {#if !draft}
     <div class="theme-editor-actions">
@@ -359,10 +419,13 @@
     <p class="theme-editor-help">Base: {options.find((option) => option.value === draft?.baseBuiltinId)?.label ?? draft.baseBuiltinId} · {draft.mode}. Changes preview immediately. Hiding Settings keeps this draft; restart loads only saved themes.</p>
     <label class="theme-name" inert={saving}><span>Theme name</span><input bind:this={nameInput} type="text" value={draft.label} maxlength="80" aria-invalid={!nameValid} oninput={(event) => draft && updateDraft({ ...draft, label: event.currentTarget.value })} /></label>
     {#if !nameValid}<p class="theme-editor-error">Enter a name of 1–80 characters.</p>{/if}
+    <div class="theme-usage-dock" bind:offsetHeight={dockHeight}><ThemeUsageMap palette={draft.palette} {spotlight} announced={announcedSpot} /></div>
     {#key fieldGeneration}
       <div class="theme-color-list" inert={saving}>
         {#each core as [token, label] (token)}
-          <ThemeColorField {label} value={draft.palette[token]} resolved={fieldColor(draft, token)} onChange={(value) => changeColor(token, value)} onReset={() => resetColor(token)} onValidityChange={(valid) => fieldValidity(token, valid)} />
+          {@const spot = { key: `${token}:0`, token, label }}
+          <ThemeColorField {label} value={draft.palette[token]} resolved={fieldColor(draft, token)} onChange={(value) => changeColor(token, value)} onReset={() => resetColor(token)} onValidityChange={(valid) => fieldValidity(token, valid)}
+            locating={locating?.key === spot.key} onLocate={() => locate(spot)} onSpotlight={(kind) => spotlightField(spot, kind)} />
         {/each}
       </div>
       <details class="theme-advanced"><summary>Advanced colors & tints</summary><p class="theme-editor-help">Aliases stay linked until overridden. Composite fields change tint only; shadow and focus geometry stay unchanged.</p>
@@ -370,8 +433,11 @@
           {#each advanced as token (token)}
             {@const layers = getThemePaletteColorLayers(draft.palette, token)}
             {#each layers as layer, layerIndex (layerIndex)}
+              {@const label = tokenLabel(token) + (layers.length > 1 ? ` layer ${layerIndex + 1}` : '')}
+              {@const spot = { key: `${token}:${layerIndex}`, token, label }}
               <ThemeColorField
-                label={tokenLabel(token) + (layers.length > 1 ? ` layer ${layerIndex + 1}` : '')}
+                {label}
+                locating={locating?.key === spot.key} onLocate={() => locate(spot)} onSpotlight={(kind) => spotlightField(spot, kind)}
                 value={layer} resolved={fieldColor(draft, token, layerIndex)}
                 onChange={(value) => changeColor(token, value, layerIndex)}
                 onReset={() => resetColor(token, layers.length > 1 ? layerIndex : undefined)}
@@ -431,6 +497,16 @@
   .theme-editor-actions { display: flex; flex-wrap: wrap; gap: var(--js-space-1-5); }
   .theme-editor :global(button:focus-visible), summary:focus-visible { outline: 2px solid var(--js-recovery-accent); outline-offset: 2px; }
   .theme-color-list { display: grid; gap: var(--js-space-3); }
+  /* Keep the map in view while scrolling the color lists when the window can spare the room;
+     narrow layouts stack the map taller, so it scrolls with the content there. The dock sticks to
+     the Settings panel scroller (the editor grid is its containing block), so every control after it
+     reserves the measured dock height plus the panel's top padding (space-3, which offsets the stuck
+     dock) and a gap when scrolled into view (focus, Shift+Tab), so none is covered by it. */
+  .theme-usage-dock { background: var(--js-recovery-bg); min-width: 0; }
+  @media (min-height: 760px) and (min-width: 520px) {
+    .theme-usage-dock { padding-bottom: var(--js-space-1); position: sticky; top: 0; z-index: 1; }
+    .theme-usage-dock ~ *, .theme-usage-dock ~ * :global(*) { scroll-margin-top: calc(var(--theme-usage-dock-height, 0px) + var(--js-space-3) + var(--js-space-2)); }
+  }
   .theme-name { display: grid; gap: var(--js-space-1); }
   .theme-name span { color: var(--js-recovery-text-muted); font-size: var(--js-text-caption); }
   .theme-name input { background: var(--js-recovery-surface-sunken); border: 1px solid var(--js-recovery-border); border-radius: var(--js-radius-sm); color: var(--js-recovery-text); min-height: max(var(--js-target-min), var(--js-control-md)); min-width: 0; width: 100%; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-1-5); }
