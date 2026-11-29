@@ -16,7 +16,7 @@ serde_json = "1.0"
 
 [dev-dependencies]
 # AST-level guard test for the IPC command inventory (src/ipc/inventory_guard_tests.rs).
-proc-macro2 = "=1.0.106"
+proc-macro2 = "=1.0.107"
 # Mock runtime for the instrument_handler behavioural test.
 tauri = { version = "2.0.0", features = ["test"] }
 syn = { version = "=2.0.117", features = ["full", "visit"] }
@@ -27,13 +27,13 @@ base64 = "0.22"
 cpal = "0.17.3"
 flate2 = "1"
 tar = "0.4"
-tauri-plugin-dialog = "=2.4.0"
+tauri-plugin-dialog = "=2.7.3"
 # Rust-only updater (no renderer permissions). Schannel TLS (native-tls) keeps ring/rustls out of the binary; the
 # default `zip` feature only unpacks macOS/Linux archives, the Windows NSIS update is a plain signed .exe.
-tauri-plugin-updater = { version = "=2.10.1", default-features = false, features = ["native-tls"] }
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Same crate the updater plugin uses (no new code): named here only to restrict redirects to plain https.
-reqwest = { version = "=0.13.2", default-features = false, features = ["native-tls"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls"] }
 libloading = "0.8"
 parakeet-rs = "0.3.7"
 png = "0.17"
