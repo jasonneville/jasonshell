@@ -1,3 +1,7 @@
+// The same source expansions `npm run test:node` preloads, so a direct `node --test` run of this
+// file reads generated and split-up sources too (a second load of a preloaded module is a no-op).
+import './helpers/expandMainRs.mjs';
+import './helpers/expandSurfaces.mjs';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
