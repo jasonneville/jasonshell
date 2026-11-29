@@ -27,6 +27,10 @@
   --js-weight-regular: 400;
   --js-weight-semibold: 600;
   --js-weight-bold: 700;
+  /* Bottom bar only: its dense one-line tiles are the one exception to the 12px text floor. */
+  --js-taskbar-font-size: 11px;
+  /* File attribute badges (Hidden, Read-only, ...): the other exception to the floor. */
+  --js-badge-font-size: 11px;
   --js-type-caption: var(--js-weight-regular) var(--js-text-caption)/var(--js-leading-caption) var(--js-font-sans);
   --js-type-body: var(--js-weight-regular) var(--js-text-body)/var(--js-leading-body) var(--js-font-sans);
   --js-type-body-strong: var(--js-weight-semibold) var(--js-text-body-strong)/var(--js-leading-body-strong) var(--js-font-sans);

@@ -1,5 +1,6 @@
 import { resolveDesignTokens } from './support/designTokens.mjs';
 import assert from 'node:assert/strict';
+import postcss from 'postcss';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
@@ -72,8 +73,16 @@ test('floating task preview leaves source tile normal border and bevel untouched
   const connected = bottomBarCssSource.match(/\.bottom-bar \.task-button\.task-button-preview-connected\s*\{([^}]*)\}/)?.[1];
   const connectedActive = bottomBarCssSource.match(/\.bottom-bar \.task-button(?:\.task-button-active)?\.task-button-preview-connected\.task-button-active\s*\{([^}]*)\}|\.bottom-bar \.task-button\.task-button-active\.task-button-preview-connected\s*\{([^}]*)\}/)?.slice(1).find(Boolean);
   assert.match(ordinary ?? '', /box-shadow:\s*var\(--js-inset-highlight\)/, 'ordinary tiles retain top highlight');
-  assert.match(active ?? '', /box-shadow:[^;]*var\(--js-inset-highlight\)[^;]*var\(--js-color-accent-soft\)/,
-    'ordinary active tiles retain highlight and accent');
+  assert.match(active ?? '', /box-shadow:\s*var\(--js-inset-highlight\);/, 'active tiles retain the highlight');
+  const declared = (selector) => {
+    const props = [];
+    postcss.parse(bottomBarCssSource).walkRules(selector, (rule) => { rule.walkDecls(({ prop }) => { props.push(prop); }); });
+    return props;
+  };
+  assert.deepEqual(declared('.bottom-bar .task-button-active'), ['background', 'background-color', 'box-shadow'],
+    'active tiles are marked by fill, never an outline');
+  assert.deepEqual(declared('.bottom-bar .task-button:hover:not(:disabled)'), ['background'],
+    'hover changes the fill only, never an outline');
   assert.equal(connected, undefined, 'preview state must not override ordinary tile chrome');
   assert.equal(connectedActive, undefined, 'preview state must not override active tile chrome');
 });
@@ -87,7 +96,7 @@ test('preview-connected task tile preserves attention styling', () => {
   assert.equal(connectedAttention, undefined, 'preview state inherits normal attention styling');
   const connectedActiveAttention = bottomBarCssSource.match(/\.bottom-bar \.task-button\.task-button-active\.task-window-attention\.task-button-preview-connected\s*\{([^}]*)\}/)?.[1];
   assert.equal(connectedActiveAttention, undefined, 'preview state inherits normal active attention styling');
-  assert.match(bottomBarCssSource, /\.task-button-active\.task-window-attention\s*\{[^}]*box-shadow:[^;]*var\(--task-attention-band\)[^;]*var\(--js-color-accent-soft\)/, 'active attention keeps warning and accent');
+  assert.match(bottomBarCssSource, /\.task-button-active\.task-window-attention\s*\{[^}]*box-shadow:\s*var\(--task-attention-band\), var\(--js-inset-highlight\);/, 'active attention keeps warning without an accent outline');
 });
 
 test('task preview payload contract exposes native live thumbnail flag and source', () => {

@@ -18,7 +18,7 @@ agent-browser --session bottom-bar-insets open http://127.0.0.1:5191/tests/brows
 agent-browser --session bottom-bar-insets eval 'window.checkBottomBarInsets()' --json
 ```
 
-Acceptance: dark/light × 24/32.4/48px; unchanged host/bar height; 2px top padding measured after computed bar top border (selected design: 3px outer top with 1px border), 2px bottom inset; 3px intergroup/direct gutters; 4px endcap outer insets; 2px tile corners; fine bottom border; inset faces; no painted active left pseudo-element stripe; active tile retains distinct nontransparent fill and solid accent border; equal/direct/capsule bounded widths; long-title truncation; count containment; disabled/minimized cues; narrow overflow clipping; source-only preview bridge at -1px reaching source tile and matching width, pointer-transparent.
+Acceptance: dark/light × 24/32.4/48px; unchanged host/bar height; 2px top padding measured after computed bar top border (selected design: 3px outer top with 1px border), 2px bottom inset; 3px intergroup/direct gutters; 4px endcap outer insets; 2px tile corners; fine bottom border; inset faces; no painted active left pseudo-element stripe; active tile retains a distinct nontransparent fill with the neutral tile border and no accent outline; equal/direct/capsule bounded widths; long-title truncation; count containment; disabled/minimized cues; narrow overflow clipping; source-only preview bridge at -1px reaching source tile and matching width, pointer-transparent.
 
 Preview expectation: bridge height must reach actual source top, including inset and group border. Existing one-pixel root mask cannot connect an inset tile. Keep connected-source shadow/attention semantics from existing contract tests.
 

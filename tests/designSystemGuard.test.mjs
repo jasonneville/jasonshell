@@ -168,6 +168,8 @@ test('tokens keep the 24px target minimum and the 12px text floor in every densi
   stylesheets.get(TOKENS).walkDecls(({ prop, value }) => {
     if (/^--js-(?:control|target)-/.test(prop)) assert.ok(parseFloat(value) >= 24, `${prop}: ${value}`);
     if (/^--js-text-/.test(prop)) assert.ok(parseFloat(value) >= 12, `${prop}: ${value}`);
+    // Bottom bar text and file attribute badges are the deliberate exceptions, with their own lower floor.
+    if (/^--js-(?:taskbar|badge)-font-size$/.test(prop)) assert.ok(parseFloat(value) >= 11, `${prop}: ${value}`);
   });
 });
 

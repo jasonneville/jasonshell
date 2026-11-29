@@ -1198,10 +1198,10 @@
   border: 1px solid var(--js-color-border-soft);
   border-radius: var(--js-radius-full);
   color: var(--js-color-text-muted);
-  font-size: var(--js-text-caption);
-  font-weight: var(--js-weight-semibold);
+  font-size: var(--js-badge-font-size);
+  font-weight: var(--js-weight-regular);
   line-height: 1;
-  padding: var(--js-space-0-5) var(--js-space-1);
+  padding: 0 var(--js-space-1) var(--js-space-0-5);
 }
 
 .git-file-badge {

@@ -113,7 +113,7 @@ const indicatorProbe = (selector) => `(() => {
   return { found: true, cues };
 })()`;
 
-test('VIS-17 active task: aria-current on the foreground tile only, with a sized non-colour-only indicator', async () => {
+test('VIS-17 active task: aria-current on the foreground tile only, marked by fill with no underline indicator', async () => {
   await withFixture('bar-keyboard-reorder', 'active-state', { contextOptions: { viewport: { width: 1100, height: 120 } } }, async ({ page, base }) => {
     await open(page, base, 'bottom');
     await until(page, "document.querySelectorAll('.task-button').length === 3");
@@ -121,8 +121,11 @@ test('VIS-17 active task: aria-current on the foreground tile only, with a sized
     assert.deepEqual(state, { Alpha: null, Beta: 'true', Gamma: null });
     const activeCues = await page.evaluate(indicatorProbe('.task-button.task-button-active'));
     assert.ok(activeCues.found, 'active tile rendered');
-    assert.ok(activeCues.cues.length > 0, 'active tile needs a sized, painted indicator that is not just a colour change');
+    assert.deepEqual(activeCues.cues, [], 'active tile carries no underline indicator (user removed it)');
     const idleCues = await page.evaluate(indicatorProbe('.task-button:not(.task-button-active)'));
     assert.deepEqual(idleCues.cues, [], 'inactive tiles carry no active indicator');
+    const fills = await page.evaluate(() => ['.task-button.task-button-active', '.task-button:not(.task-button-active)']
+      .map((s) => getComputedStyle(document.querySelector(s)).backgroundColor));
+    assert.notEqual(fills[0], fills[1], 'active tile still differs from idle tiles by fill');
   });
 });

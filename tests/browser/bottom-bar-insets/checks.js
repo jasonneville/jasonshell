@@ -30,7 +30,8 @@ window.checkBottomBarInsets = async () => {
       const accentNotPainted = ['none', 'normal'].includes(accent.content) || accent.display === 'none' || accent.visibility === 'hidden' || parseFloat(accent.opacity) === 0 || parseFloat(accent.width) === 0;
       check(`${prefix} no painted active left stripe`, accentNotPainted, { content: accent.content, display: accent.display, width: accent.width });
       check(`${prefix} active fill retained`, css(source).backgroundColor !== css(source.nextElementSibling).backgroundColor && css(source).backgroundColor !== 'rgba(0, 0, 0, 0)', css(source).backgroundColor);
-      check(`${prefix} active border retained`, parseFloat(css(source).borderBottomWidth) >= 1 && css(source).borderBottomStyle === 'solid' && css(source).borderBottomColor !== css(source.nextElementSibling).borderBottomColor && css(source).borderBottomColor !== 'rgba(0, 0, 0, 0)', css(source).borderBottomColor);
+      await Promise.all(source.getAnimations().map(animation => animation.finished.catch(() => {})));
+      check(`${prefix} active tile has no accent outline`, css(source).borderBottomColor === css(source.nextElementSibling).borderBottomColor, css(source).borderBottomColor);
       check(`${prefix} fine tile border`, parseFloat(css(source).borderBottomWidth) >= 1, css(source).borderBottomWidth);
       check(`${prefix} beveled face`, css(source).boxShadow.includes('inset'), css(source).boxShadow);
       check(`${prefix} direct/capsule widths bounded`, g.width <= 320.15 && rect(groups[1]).width <= 160.15, [g.width, rect(groups[1]).width]);

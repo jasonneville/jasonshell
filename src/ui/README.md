@@ -17,6 +17,8 @@ Tokens plus Svelte 5 runes primitives shared by every JasonShell surface.
 | Group | Use |
 | --- | --- |
 | `--js-type-{caption,body,body-strong,subtitle,title,display}` | `font:` shorthand: 12/16, 13/18, 14/20, 16/22, 20/28, 28/36. `--js-text-*`, `--js-leading-*` and `--js-weight-{regular,semibold,bold}` are the parts. |
+| `--js-taskbar-font-size` | 11px, bottom bar text only. An exception to the 12px text floor. |
+| `--js-badge-font-size` | 11px, file attribute badges only. The other exception to the 12px text floor. |
 | `--js-radius-{sm,md,lg,full}` | 4 controls, 8 cards and flyouts, 12 panels. |
 | `--js-space-{0-5,1,1-5,2,3,4,5,6,8}` | 4px grid with 2px and 6px half steps. |
 | `--js-control-{sm,md,lg}`, `--js-target-min` | 24/28/32. Compact density lowers md/lg; nothing goes below 24. |

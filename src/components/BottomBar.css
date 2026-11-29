@@ -116,7 +116,7 @@
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  font-size: var(--js-text-caption);
+  font-size: var(--js-taskbar-font-size);
   font-weight: var(--js-weight-semibold);
   padding: 0 0.5rem;
 }
@@ -153,6 +153,7 @@
   align-self: center;
   color: var(--js-fg-danger);
   font: var(--js-type-caption);
+  font-size: var(--js-taskbar-font-size);
   padding: 0 var(--js-space-2);
   white-space: nowrap;
 }
@@ -320,7 +321,7 @@
   color: var(--js-color-text);
   display: inline-flex;
   flex: 0 0 auto;
-  font-size: var(--js-text-caption);
+  font-size: var(--js-taskbar-font-size);
   font-weight: var(--js-weight-semibold);
   justify-content: center;
   min-width: 0.7rem;
@@ -376,7 +377,7 @@
   cursor: pointer;
   display: inline-flex;
   flex: 1 1 0;
-  font-size: var(--js-text-caption);
+  font-size: var(--js-taskbar-font-size);
   font-weight: var(--js-weight-semibold);
   gap: 0.28rem;
   height: auto;
@@ -396,52 +397,43 @@
 }
 
 .bottom-bar .task-button:hover:not(:disabled) {
-  background: var(--js-color-control-hover);
-  border-color: var(--js-color-accent-border);
+  background: color-mix(in srgb, var(--js-bg-bar) 86%, var(--js-color-text) 14%);
 }
 
-.bottom-bar .task-button:active:not(:disabled) {
+/* A hovered active tile keeps its accent fill, one step stronger. */
+.bottom-bar .task-button.task-button-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--js-bg-bar) 72%, var(--js-color-accent) 28%);
+}
+
+.bottom-bar .task-button:active:not(:disabled),
+.bottom-bar .task-button.task-button-active:active:not(:disabled) {
   background: var(--js-color-control-active);
+}
+
+/* System colours cannot be mixed: hover and press use the Highlight pair. */
+@media (forced-colors: active) {
+  .bottom-bar .task-button:hover:not(:disabled),
+  .bottom-bar .task-button.task-button-active:hover:not(:disabled),
+  .bottom-bar .task-button:active:not(:disabled),
+  .bottom-bar .task-button.task-button-active:active:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .bottom-bar .task-button:hover:not(:disabled) .task-count {
+    color: inherit;
+  }
 }
 
 .bottom-bar .task-button-active {
   background: var(--js-bg-active);
   background-color: color-mix(in srgb, var(--js-bg-bar) 76%, var(--js-color-accent) 24%);
-  border-color: var(--js-color-accent-border);
-  box-shadow: var(--js-inset-highlight), inset 0 0 0 1px var(--js-color-accent-soft);
+  box-shadow: var(--js-inset-highlight);
 }
 
 .bottom-bar .task-button.task-button-active.task-window-attention {
-  box-shadow: var(--task-attention-band), var(--js-inset-highlight), inset 0 0 0 1px var(--js-color-accent-soft);
-}
-
-/* Active window: a centred accent pill inside the tile face, so the state never rests on fill colour alone.
-   It sits above the face's bottom edge (the 2px bar inset and the hit tail below stay unpainted). */
-.bottom-bar .task-button.task-button-active::after {
-  animation: task-active-pill-in var(--js-duration-normal) var(--js-ease-decelerate);
-  background: var(--js-color-accent);
-  border-radius: var(--js-radius-full);
-  bottom: var(--js-space-0-5);
-  content: '';
-  height: var(--js-space-0-5);
-  left: 50%;
-  pointer-events: none;
-  position: absolute;
-  transform: translateX(-50%);
-  width: min(var(--js-space-4), calc(100% - var(--js-space-2)));
-}
-
-@keyframes task-active-pill-in {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) scaleX(0.4);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bottom-bar .task-button.task-button-active::after {
-    animation: none;
-  }
+  box-shadow: var(--task-attention-band), var(--js-inset-highlight);
 }
 
 .bottom-bar .task-button-minimized {
@@ -472,7 +464,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--js-color-text-muted);
-  font-size: var(--js-text-caption);
+  font-size: var(--js-taskbar-font-size);
   font-weight: var(--js-weight-semibold);
   padding: 0 0.2rem;
   white-space: nowrap;
@@ -484,7 +476,7 @@
   border-left: 1px solid var(--js-color-border);
   color: var(--js-color-text-muted);
   display: none;
-  font-size: var(--js-text-caption);
+  font-size: var(--js-taskbar-font-size);
   font-weight: var(--js-weight-semibold);
   height: calc(100% - 2px);
   padding: 0 0.42rem;
