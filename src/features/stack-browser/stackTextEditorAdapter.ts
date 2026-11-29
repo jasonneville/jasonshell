@@ -60,7 +60,8 @@ export const stackEditorTheme = EditorView.theme({
   },
   '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--js-color-accent-soft)' },
   '.cm-selectionBackground': { backgroundColor: 'var(--js-stack-editor-selection-inactive)' },
-  '&.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--js-stack-editor-selection)' }
+  // Full child chain required: CodeMirror's base focused rule is this specific and otherwise wins.
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--js-stack-editor-selection)' }
 });
 
 export function stackEditorFontTheme(fontStack: string) {

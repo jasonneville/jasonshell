@@ -319,6 +319,8 @@ test('Stack editor uses dedicated stronger focused and quieter inactive selectio
 
   assert.match(inactiveRule ?? '', /background-color:\s*var\(--js-stack-editor-selection-inactive\);/);
   assert.match(focusedRule ?? '', /background-color:\s*var\(--js-stack-editor-selection\);/);
+  // Must be as specific as CodeMirror's base focused rule, or its light lavender default wins.
+  assert.match(focusedRule ?? '', /\.cm-focused\s*>\s*\.cm-scroller\s*>\s*\.cm-selectionLayer\s+\.cm-selectionBackground/);
   assert.doesNotMatch(`${inactiveRule}\n${focusedRule}`, /--js-color-(?:accent-border|selected)/);
   assert.match(appCss, /--js-stack-editor-selection:\s*color-mix\(in srgb, var\(--js-bg-surface\) 70%, var\(--js-color-accent\)\);/);
   assert.match(appCss, /--js-stack-editor-selection-inactive:\s*color-mix\(in srgb, var\(--js-bg-surface\) 84%, var\(--js-color-accent\)\);/);
