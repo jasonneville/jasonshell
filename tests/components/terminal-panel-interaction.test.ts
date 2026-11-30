@@ -1,6 +1,7 @@
 import { fireEvent, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { advance, createTerminalHarness, makeSession, settle, xterms } from '../support/terminalHarness';
+import { headerAction, headerTrigger, openHeaderMenu } from '../support/terminalHeader';
 import { tauriMocks } from './setup';
 import TerminalPanelSurface from '../../src/components/TerminalPanelSurface.svelte';
 
@@ -72,76 +73,137 @@ describe('search bar', () => {
   });
 });
 
-describe('toolbar menus', () => {
-  it.each([['Open terminal actions menu'], ['Open recent terminal commands']])('Escape closes the menu opened by "%s" and returns focus to its trigger', async (label) => {
+describe('header menus', () => {
+  const MENUS = [['session'], ['split'], ['recent'], ['cwd']] as const;
+
+  it.each(MENUS)('Escape closes the %s menu from an item and returns focus to its trigger', async (name) => {
     const view = await open();
-    const trigger = view.getByRole('button', { name: label });
-    await click(trigger);
-    const menu = view.getByRole('menu');
-    expect(menu).toBeTruthy();
-    const item = within(menu).getAllByRole('menuitem')[0] ?? menu;
-    (item as HTMLElement).focus();
+    const trigger = headerTrigger(view, name);
+    const menu = await openHeaderMenu(view, name);
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.length).toBeGreaterThan(0);
+    const item = items[0] as HTMLElement;
+    item.focus();
     await fireEvent.keyDown(item, { key: 'Escape' });
     await settle();
     expect(view.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('Escape on the trigger itself closes the open menu and keeps focus there', async () => {
+  it.each(MENUS)('Escape on the %s trigger itself closes the open menu and keeps focus there', async (name) => {
     const view = await open();
-    const trigger = view.getByRole('button', { name: 'Open terminal actions menu' });
-    await click(trigger);
+    const trigger = headerTrigger(view, name);
+    await openHeaderMenu(view, name);
     trigger.focus();
     await fireEvent.keyDown(trigger, { key: 'Escape' });
+    await settle();
     expect(view.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('only one toolbar menu is open at a time', async () => {
+  it.each(MENUS)('Escape on the %s trigger with its menu closed does not open or consume anything', async (name) => {
     const view = await open();
-    await click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-    await click(view.getByRole('button', { name: 'Open recent terminal commands' }));
-    expect(view.getAllByRole('menu')).toHaveLength(1);
-    expect(view.getByText('Recent commands')).toBeTruthy();
-    await click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-    expect(view.getAllByRole('menu')).toHaveLength(1);
-    expect(view.queryByText('Recent commands')).toBeNull();
+    const trigger = headerTrigger(view, name);
+    trigger.focus();
+    const bubbled = vi.fn();
+    document.body.addEventListener('keydown', bubbled);
+    try {
+      const notCancelled = await fireEvent.keyDown(trigger, { key: 'Escape' });
+      expect(notCancelled).toBe(true);
+      expect(bubbled).toHaveBeenCalledTimes(1);
+      expect(bubbled.mock.calls[0][0].defaultPrevented).toBe(false);
+    } finally {
+      document.body.removeEventListener('keydown', bubbled);
+    }
+    expect(view.queryByRole('menu')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('closes on an outside pointerdown but not on a pointerdown inside the menu or toolbar', async () => {
+  it('triggers expose haspopup=menu and track aria-expanded', async () => {
     const view = await open();
-    await click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-    await fireEvent.pointerDown(within(view.getByRole('menu')).getAllByRole('menuitem')[0]);
+    for (const name of ['session', 'split', 'recent', 'cwd'] as const) {
+      const trigger = headerTrigger(view, name);
+      expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      await openHeaderMenu(view, name);
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+      await click(trigger);
+      expect(view.queryByRole('menu')).toBeNull();
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    }
+  });
+
+  it('only one header menu is open at a time across all four menus', async () => {
+    const view = await open();
+    const order = ['session', 'split', 'recent', 'cwd', 'session', 'cwd', 'split', 'recent'] as const;
+    for (const name of order) {
+      await openHeaderMenu(view, name);
+      expect(view.getAllByRole('menu')).toHaveLength(1);
+      expect(headerTrigger(view, name).getAttribute('aria-expanded')).toBe('true');
+      for (const other of ['session', 'split', 'recent', 'cwd'] as const) {
+        if (other !== name) expect(headerTrigger(view, other).getAttribute('aria-expanded')).toBe('false');
+      }
+    }
+  });
+
+  it.each(MENUS)('closes the %s menu on an outside pointerdown but not on a pointerdown inside it', async (name) => {
+    const view = await open();
+    const menu = await openHeaderMenu(view, name);
+    const inside = within(menu).getAllByRole('menuitem')[0];
+    await fireEvent.pointerDown(inside);
     expect(view.queryByRole('menu')).not.toBeNull();
     await fireEvent.pointerDown(document.body);
     expect(view.queryByRole('menu')).toBeNull();
   });
 
-  it('choosing an item runs it and closes the menu', async () => {
+  it.each([['New tab'], ['Split pane right'], ['Split pane down'], ['Rename session'], ['Files'], ['External terminal'], ['VS Code'], ['Git workbench']])('choosing "%s" runs it and closes the menu', async (name) => {
+    vi.spyOn(window, 'prompt').mockReturnValue(null);
     const view = await open();
-    await click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-    await click(view.getByRole('menuitem', { name: 'Run Git status' }));
+    await headerAction(view, name);
+    expect(view.queryByRole('menu')).toBeNull();
+  });
+
+  it('Git workbench runs git status in the terminal (old "Run Git status" mislabel is gone)', async () => {
+    const view = await open();
+    await openHeaderMenu(view, 'cwd');
+    expect(view.queryByRole('menuitem', { name: /Run Git status/ })).toBeNull();
+    await click(view.getByRole('menuitem', { name: /^Git workbench/ }));
     expect(view.queryByRole('menu')).toBeNull();
     expect(h.writes().at(-1)).toEqual({ sessionId: 'session-1', input: 'git status --short\r' });
   });
 
-  it('cwd actions call the matching IPC with the terminal cwd', async () => {
+  it('Open-cwd-in menu lists Files, External terminal, VS Code, Git workbench under the active cwd and calls the matching IPC', async () => {
     const view = await open();
-    await click(view.getByRole('button', { name: 'Reveal current terminal directory in Files' }));
-    await click(view.getByRole('button', { name: 'Open external terminal here' }));
-    await click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-    await click(view.getByRole('menuitem', { name: 'Open cwd in VS Code' }));
+    const menu = within(await openHeaderMenu(view, 'cwd'));
+    expect(menu.getByText(/C:\\dev/)).toBeTruthy();
+    expect(menu.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Files', 'External terminal', 'VS Code', 'Git workbench']);
+    await click(menu.getByRole('menuitem', { name: /^Files/ }));
+    await headerAction(view, 'External terminal');
+    await headerAction(view, 'VS Code');
     expect(h.calls('reveal_stack_item')[0].args).toEqual({ path: 'C:\\dev' });
     expect(h.calls('open_stack_terminal_here')[0].args).toEqual({ path: 'C:\\dev' });
     expect(h.calls('open_stack_folder_in_vscode')[0].args).toEqual({ path: 'C:\\dev' });
   });
 
-  it('cwd-dependent actions are disabled until a terminal with a cwd exists', async () => {
+  it('cwd-dependent menu items and Close pane are disabled until a terminal with a cwd exists; New tab stays enabled', async () => {
     const view = (await import('@testing-library/svelte')).render(TerminalPanelSurface);
     await settle();
-    expect((view.getByRole('button', { name: 'Reveal current terminal directory in Files' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((view.getByRole('button', { name: 'Rename terminal session' }) as HTMLButtonElement).disabled).toBe(true);
+    const cwdMenu = within(await openHeaderMenu(view, 'cwd'));
+    for (const name of ['Files', 'External terminal', 'VS Code']) {
+      expect((cwdMenu.getByRole('menuitem', { name: new RegExp(`^${name}`) }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    const splitMenu = within(await openHeaderMenu(view, 'split'));
+    expect((splitMenu.getByRole('menuitem', { name: /^Close pane/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((splitMenu.getByRole('menuitem', { name: /^New tab/ }) as HTMLButtonElement).disabled).toBe(false);
     expect((view.getByRole('button', { name: 'New terminal tab' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('Close pane in the new/split menu closes the focused pane', async () => {
+    const view = await open();
+    await headerAction(view, 'Split pane right');
+    expect(view.getAllByRole('log')).toHaveLength(2);
+    await headerAction(view, 'Close pane');
+    expect(view.getAllByRole('log')).toHaveLength(1);
   });
 });
 
@@ -430,7 +492,7 @@ describe('shell integration parser registration and command output', () => {
 describe('unmount hygiene for interaction state', () => {
   it('leaves no open-menu document listeners or timers behind after unmounting with menus and search open', async () => {
     const view = await open();
-    await click(view.getByRole('button', { name: 'Open terminal actions menu' }));
+    await openHeaderMenu(view, 'cwd');
     await click(view.getByRole('button', { name: 'Search terminal' }));
     view.unmount();
     await advance(10000);

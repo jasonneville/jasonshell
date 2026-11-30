@@ -113,6 +113,8 @@
   "src/components/TerminalPanelSurface.svelte": [
     "src/features/terminal/TerminalCommandActions.ts",
     "src/features/terminal/TerminalContextMenu.svelte",
+    "src/features/terminal/TerminalHeaderIcon.svelte",
+    "src/features/terminal/TerminalHeaderMenu.svelte",
     "src/features/terminal/TerminalNotice.svelte",
     "src/features/terminal/TerminalPane.svelte",
     "src/features/terminal/TerminalPaneRuntime.svelte.ts",
@@ -130,6 +132,7 @@
     "src/features/terminal/terminalActionState.ts",
     "src/features/terminal/terminalErrors.ts",
     "src/features/terminal/terminalFont.ts",
+    "src/features/terminal/terminalHeaderMenus.ts",
     "src/features/terminal/terminalInput.ts",
     "src/features/terminal/terminalKeyHandler.ts",
     "src/features/terminal/terminalOutput.ts",

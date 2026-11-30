@@ -17,7 +17,7 @@ import { TerminalSessionOperations } from './TerminalSessionOperations.svelte';
 import { TerminalSessionStore } from './TerminalSessionStore.svelte';
 import { TerminalUiState } from './TerminalUiState.svelte';
 import { buildTerminalActionState } from './terminalActionState';
-import { getTerminalAction, terminalActions, type TerminalActionId, type TerminalActionState } from './terminalActions';
+import { getTerminalAction, type TerminalActionId, type TerminalActionState } from './terminalActions';
 import { errorMessage, reportTerminalError } from './terminalErrors';
 import { clampTerminalFontSize, TERMINAL_DEFAULT_FONT_SIZE } from './terminalInput';
 import { handleTerminalKey, type TerminalKeyActions, type TerminalPaneActionId } from './terminalKeyHandler';
@@ -44,8 +44,8 @@ export type { TerminalPanelNotice };
 export const TERMINAL_PANEL_OPEN_EVENT = EVENTS.terminalPanelOpen;
 export const TERMINAL_IDLE_PREWARM_DELAY_MS = 5_000;
 const POST_OPEN_FIT_RETRY_MS = 60;
-const OUTSIDE_POINTER_SAFE_SELECTOR = '.terminal-toolbar, .terminal-toolbar-menu, .terminal-panel-context-menu, .terminal-search, .terminal-quick-select';
-const TOOLBAR_MENU_ACTIONS: readonly TerminalActionId[] = ['search', 'newSession', 'renameSession', 'splitHorizontal', 'splitVertical', 'closePane', 'openCwdInFiles', 'openExternalTerminalHere', 'restartTerminal', 'stopTerminal'];
+// Menu triggers are safe so a press on an open menu's trigger toggles it instead of closing then reopening.
+const OUTSIDE_POINTER_SAFE_SELECTOR = '.terminal-toolbar, .terminal-toolbar-menu, .terminal-menu-trigger, .terminal-panel-context-menu, .terminal-search, .terminal-quick-select';
 
 const ACTION_KEYBINDINGS: Partial<Record<TerminalActionId, TerminalKeybindingId>> = {
   splitVertical: 'splitRight',
@@ -66,7 +66,6 @@ export class TerminalPanelController implements TerminalKeyActions {
   readonly commands: TerminalCommandActions;
   readonly registry: TerminalRuntimeRegistry;
   readonly operations: TerminalSessionOperations;
-  readonly toolbarMenuActions = terminalActions.filter((action) => TOOLBAR_MENU_ACTIONS.includes(action.id));
 
   fontSize = $state(TERMINAL_DEFAULT_FONT_SIZE);
   private selectionRevision = $state(0);
@@ -157,6 +156,11 @@ export class TerminalPanelController implements TerminalKeyActions {
 
   actionEnabled(id: TerminalActionId): boolean {
     return Boolean(getTerminalAction(id)?.isEnabled(this.actionState));
+  }
+
+  /** The active pane's working directory, '' when unknown. */
+  get activeCwd(): string {
+    return this.commands.effectiveCwd();
   }
 
   displayTitle(session: StackTerminalSession): string {
@@ -430,9 +434,8 @@ export class TerminalPanelController implements TerminalKeyActions {
       { width: window.innerWidth, height: window.innerHeight },
       8
     );
+    this.ui.closeHeaderMenu();
     this.ui.contextMenu = { x: position.x, y: position.y };
-    this.ui.actionMenuOpen = false;
-    this.ui.recentMenuOpen = false;
     this.selectionRevision += 1;
     this.activeRuntime?.terminal?.focus();
   }

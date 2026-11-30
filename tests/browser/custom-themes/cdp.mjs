@@ -50,7 +50,7 @@ export async function input(page, label, value) {
 }
 
 export async function press(page, key) {
-  const codes = { ' ': ['Space', 32], Home: ['Home', 36], ArrowDown: ['ArrowDown', 40], Enter: ['Enter', 13], Tab: ['Tab', 9], Escape: ['Escape', 27] };
+  const codes = { ' ': ['Space', 32], Home: ['Home', 36], End: ['End', 35], ArrowUp: ['ArrowUp', 38], ArrowDown: ['ArrowDown', 40], Enter: ['Enter', 13], Tab: ['Tab', 9], Escape: ['Escape', 27] };
   const [code, windowsVirtualKeyCode] = codes[key];
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, ...(key === ' ' ? { text: ' ' } : {}) });
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });

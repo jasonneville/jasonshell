@@ -14,10 +14,18 @@
   // Composition only: the controller owns the sessions, panes and actions; the views read it.
   const controller = new TerminalPanelController();
   onMount(() => controller.mount());
+
+  // Attached rather than an oncontextmenu attribute: the header is a landmark, not an interactive element.
+  function suppressNativeMenu(header: HTMLElement) {
+    const prevent = (event: Event) => event.preventDefault();
+    header.addEventListener('contextmenu', prevent);
+    return () => header.removeEventListener('contextmenu', prevent);
+  }
 </script>
 
 <div class="terminal-panel" role="dialog" aria-label="Persistent terminal">
-  <header class="terminal-panel-header">
+  <!-- No native WebView menu anywhere in the header: tabs open the session menu, everything else has none. -->
+  <header class="terminal-panel-header" {@attach suppressNativeMenu}>
     <TerminalTabs {controller} />
     <TerminalToolbar {controller} />
   </header>

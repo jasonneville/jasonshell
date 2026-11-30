@@ -745,6 +745,7 @@ Total test files: 233. Total source-text assertions (ratchet metric): 3714.
 | terminalChannelTransport.test.mjs | behaviour | 0 | 20 |  |
 | terminalKeybindings.test.mjs | behaviour | 0 | 36 |  |
 | terminalPaneNavigation.test.mjs | behaviour | 0 | 8 |  |
+| terminalPromptGap.test.mjs | behaviour | 0 | 0 |  |
 | terminalQuickSelect.test.mjs | behaviour-candidate | 15 | 2 | Source-text wiring assertions; replace with a behaviour/component/Rust unit test before deleting. |
 | terminalRegistryRetention.test.mjs | behaviour | 0 | 1 |  |
 | terminalScreenReaderCss.test.mjs | behaviour | 0 | 2 |  |

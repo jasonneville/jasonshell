@@ -1532,7 +1532,7 @@ fn powershell_startup_script() -> String {
         "Set-Alias -Name cat -Value Get-Content -Force -ErrorAction SilentlyContinue",
         "Set-Alias -Name grep -Value Select-String -Force -ErrorAction SilentlyContinue",
         "function which { Get-Command @args }",
-        r#"function prompt { $last = if ($global:LASTEXITCODE -is [int]) { $global:LASTEXITCODE } elseif ($?) { 0 } else { 1 }; $cwd = $executionContext.SessionState.Path.CurrentLocation.Path; if ($env:JASONSHELL_TERMINAL_SHELL_INTEGRATION -ne '0' -and $env:JASONSHELL_TERMINAL_SHELL_INTEGRATION -ne 'false') { Write-Host -NoNewline "`e]133;D;$last`a`e]133;CurrentDir;$cwd`a`e]133;A`a" }; $gitLine = $null; $g = @('-c','core.fsmonitor=false','-c','protocol.ext.allow=never','-c','core.untrackedCache=false','-c','diff.external=','-c','core.pager=cat'); if (Get-Command git -ErrorAction SilentlyContinue) { $inside = git @g rev-parse --is-inside-work-tree 2>$null; if ($LASTEXITCODE -eq 0 -and $inside -eq 'true') { $fl = @(); $ok = $true; $cfg = git @g config --show-scope --name-only --get-regexp '^filter\.' 2>$null; if ($LASTEXITCODE -gt 1) { $ok = $false } elseif ($cfg) { foreach ($l in @($cfg)) { $p = ([string]$l).Split("`t", 2); if ($p.Count -ne 2 -or $p[1] -notmatch '^filter\.(.+)\.[^.]+$') { $ok = $false; break }; if ($p[0] -ne 'local' -and $p[0] -ne 'worktree') { continue }; $n = $Matches[1]; if ($n -match '[\s=\p{C}"\\]') { $ok = $false; break }; foreach ($s in '.clean=','.smudge=','.process=','.required=false') { $fl += '-c'; $fl += "filter.$n$s" } } }; if ($ok) { $g = $fl + $g; $branch = git @g symbolic-ref --quiet --short HEAD 2>$null; if (-not $branch) { $branch = git @g rev-parse --short HEAD 2>$null }; $raw = git @g status --porcelain=v1 -z 2>$null; $modified = 0; $deleted = 0; $untracked = 0; if ($raw) { foreach ($entry in ($raw -split "`0")) { if (-not $entry) { continue }; if ($entry.StartsWith('??')) { $untracked += 1; continue }; $xy = $entry.Substring(0, [Math]::Min(2, $entry.Length)); if ($xy.Contains('D')) { $deleted += 1 } else { $modified += 1 } } }; $parts = @($branch); if ($modified -gt 0) { $parts += "+$modified" }; if ($deleted -gt 0) { $parts += "-$deleted" }; if ($untracked -gt 0) { $parts += "?$untracked" }; $gitLine = $parts -join ' ' } } }; Write-Host -NoNewline "$($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1))"; if ($gitLine) { Write-Host -NoNewline " ($gitLine)" -ForegroundColor Cyan }; " " }"#,
+        r#"function prompt { $last = if ($global:LASTEXITCODE -is [int]) { $global:LASTEXITCODE } elseif ($?) { 0 } else { 1 }; $cwd = $executionContext.SessionState.Path.CurrentLocation.Path; $si = $env:JASONSHELL_TERMINAL_SHELL_INTEGRATION -ne '0' -and $env:JASONSHELL_TERMINAL_SHELL_INTEGRATION -ne 'false'; $jh = Get-History -Count 1 -ErrorAction SilentlyContinue; $jid = if ($jh) { [int64]$jh.Id } else { 0 }; $gap = ($null -ne $global:JasonShellLastHistoryId) -and ($jid -ne $global:JasonShellLastHistoryId); $global:JasonShellLastHistoryId = $jid; if ($si) { Write-Host -NoNewline "`e]133;D;$last`a`e]133;CurrentDir;$cwd`a" }; if ($gap) { $x = 0; $y = 1; try { $cp = $Host.UI.RawUI.CursorPosition; if ($cp) { $x = [int]$cp.X; $y = [int]$cp.Y } } catch { }; if ($x -ne 0) { Write-Host -NoNewline "`r`n" }; if ($x -ne 0 -or $y -ne 0) { Write-Host -NoNewline "`r`n" } }; if ($si) { Write-Host -NoNewline "`e]133;A`a" }; $gitLine = $null; $g = @('-c','core.fsmonitor=false','-c','protocol.ext.allow=never','-c','core.untrackedCache=false','-c','diff.external=','-c','core.pager=cat'); if (Get-Command git -ErrorAction SilentlyContinue) { $inside = git @g rev-parse --is-inside-work-tree 2>$null; if ($LASTEXITCODE -eq 0 -and $inside -eq 'true') { $fl = @(); $ok = $true; $cfg = git @g config --show-scope --name-only --get-regexp '^filter\.' 2>$null; if ($LASTEXITCODE -gt 1) { $ok = $false } elseif ($cfg) { foreach ($l in @($cfg)) { $p = ([string]$l).Split("`t", 2); if ($p.Count -ne 2 -or $p[1] -notmatch '^filter\.(.+)\.[^.]+$') { $ok = $false; break }; if ($p[0] -ne 'local' -and $p[0] -ne 'worktree') { continue }; $n = $Matches[1]; if ($n -match '[\s=\p{C}"\\]') { $ok = $false; break }; foreach ($s in '.clean=','.smudge=','.process=','.required=false') { $fl += '-c'; $fl += "filter.$n$s" } } }; if ($ok) { $g = $fl + $g; $branch = git @g symbolic-ref --quiet --short HEAD 2>$null; if (-not $branch) { $branch = git @g rev-parse --short HEAD 2>$null }; $raw = git @g status --porcelain=v1 -z 2>$null; $modified = 0; $deleted = 0; $untracked = 0; if ($raw) { foreach ($entry in ($raw -split "`0")) { if (-not $entry) { continue }; if ($entry.StartsWith('??')) { $untracked += 1; continue }; $xy = $entry.Substring(0, [Math]::Min(2, $entry.Length)); if ($xy.Contains('D')) { $deleted += 1 } else { $modified += 1 } } }; $parts = @($branch); if ($modified -gt 0) { $parts += "+$modified" }; if ($deleted -gt 0) { $parts += "-$deleted" }; if ($untracked -gt 0) { $parts += "?$untracked" }; $gitLine = $parts -join ' ' } } }; Write-Host -NoNewline "$($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1))"; if ($gitLine) { Write-Host -NoNewline " ($gitLine)" -ForegroundColor Cyan }; " " }"#,
     ]
     .join("; ")
 }
@@ -1918,7 +1918,25 @@ mod tests {
         assert!(
             startup_script.contains("Write-Host -NoNewline \" ($gitLine)\" -ForegroundColor Cyan")
         );
+        // No unconditional blank line: the separator is gated on a command having run since the last prompt.
         assert!(!startup_script.contains("Write-Host ''"));
+        assert!(startup_script.contains(
+            "$gap = ($null -ne $global:JasonShellLastHistoryId) -and ($jid -ne $global:JasonShellLastHistoryId)"
+        ));
+        assert!(startup_script.contains("$global:JasonShellLastHistoryId = $jid"));
+        assert!(startup_script.contains("if ($gap) {"));
+        assert!(startup_script.contains("$Host.UI.RawUI.CursorPosition"));
+        assert!(startup_script.contains("if ($x -ne 0 -or $y -ne 0)"));
+        // Separator is emitted after the 133;D / CurrentDir markers and before 133;A, never inside the output region.
+        let sep = startup_script.find("if ($gap) {").expect("gap block");
+        let end_marker = startup_script
+            .find("Write-Host -NoNewline \"`e]133;D;$last`a`e]133;CurrentDir;$cwd`a\"")
+            .expect("133;D marker write");
+        let prompt_marker = startup_script
+            .find("Write-Host -NoNewline \"`e]133;A`a\"")
+            .expect("133;A marker write");
+        assert!(end_marker < sep);
+        assert!(sep < prompt_marker);
         assert!(!startup_script.contains("$parts = @(\"git\", $branch)"));
         assert!(startup_script.contains("$($executionContext.SessionState.Path.CurrentLocation)"));
         assert!(

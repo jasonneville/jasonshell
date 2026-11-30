@@ -33,12 +33,13 @@ for (const width of menuOnly ? [] : [860, 480, 360, 320]) {
       })()`);
       if (!state || order.some(item => item.label === state.label)) continue;
       order.push({ ...state, painted: hasFocusPaint(state.ring) });
-      if (!state.fits || state.label === 'Open terminal actions menu') {
+      if (!state.fits || state.label === 'Open current directory in') {
         const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
         await writeFile(`${output}/${width}-${i}.png`, Buffer.from(data, 'base64'));
       }
     }
-    rows.push({ width, order });
+    const cwdLabelShown = await page.evaluate(`(() => { const l = document.querySelector('.terminal-open-cwd-label'); return Boolean(l) && getComputedStyle(l).display !== 'none'; })()`);
+    rows.push({ width, order, cwdLabelShown });
   } finally { await page.close(); }
 }
 const page = await connectPage('http://127.0.0.1:9295', 'about:blank');
@@ -50,7 +51,7 @@ try {
   await page.wait('window.openFixtureTerminal');
   await page.evaluate('window.openFixtureTerminal()');
   await page.wait('document.querySelector(".xterm-helper-textarea")');
-  const trigger = `document.querySelector('[aria-label="Open terminal actions menu"]')`;
+  const trigger = `document.querySelector('[aria-label="Open current directory in"]')`;
   const popup = `document.querySelector('.terminal-toolbar-menu:not(.terminal-recent-menu)')`;
   const captureScroll = owner => page.evaluate(`(() => {
       const nodes = new Set();
@@ -86,8 +87,11 @@ try {
   const beforeActions = await captureScroll(trigger);
   await press(page, ' ');
   await page.wait(popup);
-  const eligible = `Array.from(${popup}.querySelectorAll('button:not(:disabled)')).at(-1)`;
-  for (let i = 0; i < 25 && !await page.evaluate(`${eligible} === document.activeElement`); i++) await press(page, 'Tab');
+  const eligible = `Array.from(${popup}.querySelectorAll('[role="menuitem"]:not(:disabled)')).at(-1)`;
+  // Tab leaves a menu (it closes), so move inside it with the arrow keys: ArrowDown focuses the first item, End the last.
+  await press(page, 'ArrowDown');
+  await press(page, 'End');
+  await page.wait(`${eligible} === document.activeElement`);
   menu = await page.evaluate(`(() => {
     const n = ${eligible}, p = ${popup}, r = n.getBoundingClientRect();
     let left = 0, right = innerWidth, top = 0, bottom = innerHeight;
@@ -102,9 +106,17 @@ try {
   const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
   await writeFile(`${output}/menu-320x200.png`, Buffer.from(data, 'base64'));
   menu.escape = await escapeFrom(trigger, popup, beforeActions);
+  // Tab from a menu item closes the popup and returns focus to its trigger.
+  await page.evaluate(`${trigger}.focus()`);
+  await press(page, ' ');
+  await page.wait(popup);
+  await press(page, 'ArrowDown');
+  await page.wait(`${popup}.contains(document.activeElement)`);
+  await press(page, 'Tab');
+  menu.tabClose = await page.evaluate(`({ open: Boolean(${popup}), triggerFocused: ${trigger} === document.activeElement, expanded: ${trigger}.getAttribute('aria-expanded') })`);
   menu.additional = [];
   for (const [kind, owner, dropdown, focusPopup] of [
-    ['actions-trigger', trigger, popup, false],
+    ['cwd-trigger', trigger, popup, false],
     ['recent-trigger', `document.querySelector('[aria-label="Open recent terminal commands"]')`, `document.querySelector('.terminal-recent-menu')`, false],
     ['recent-popup', `document.querySelector('[aria-label="Open recent terminal commands"]')`, `document.querySelector('.terminal-recent-menu')`, true]
   ]) {
@@ -115,7 +127,7 @@ try {
     const source = focusPopup ? `${dropdown}.querySelector('button[role="menuitem"]:not(:disabled)')` : owner;
     if (focusPopup) {
       await page.wait(source);
-      for (let i = 0; i < 12 && !await page.evaluate(`${source} === document.activeElement`); i++) await press(page, 'Tab');
+      await press(page, 'ArrowDown');
     }
     await page.wait(`${source} === document.activeElement`);
     const role = await page.evaluate(`document.activeElement.getAttribute('role')`);
@@ -127,4 +139,4 @@ finally { await page.close(); }
 await writeFile(`${output}/report.json`, JSON.stringify({ rows, menu },null,2));
 console.log(menu);
 const escapedLocally = state => !state.open && state.triggerFocused && state.triggerFits && state.scroll.unchanged && !state.sessionIPC.length;
-if (menu.setup || !menu.focused || !menu.fits || !menu.additional.some(state => state.kind === 'recent-popup' && state.role === 'menuitem' && state.label) || ![menu.escape, ...menu.additional].every(escapedLocally) || rows.some(row => row.order.length !== 6 || row.order.some(item => !item.fits || !item.focus || !item.painted))) process.exitCode = 1;
+if (menu.setup || menu.tabClose?.open !== false || !menu.tabClose.triggerFocused || menu.tabClose.expanded !== 'false' || !menu.focused || !menu.fits || !menu.additional.some(state => state.kind === 'recent-popup' && state.role === 'menuitem' && state.label) || ![menu.escape, ...menu.additional].every(escapedLocally) || rows.some(row => (row.width <= 400 ? row.cwdLabelShown : !row.cwdLabelShown) || row.order.length !== 4 || row.order.some(item => !item.fits || !item.focus || !item.painted))) process.exitCode = 1;
