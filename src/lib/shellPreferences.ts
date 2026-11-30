@@ -1,3 +1,8 @@
+import {
+  normalizeTerminalKeybindings,
+  terminalKeybindingOverrides,
+  type TerminalKeybindingId
+} from '../features/terminal/terminalKeybindings.js';
 import { isStaleError, uiState } from './uiState.js';
 
 /** First-paint cache key; Rust owns the real value (see `uiState.ts`). */
@@ -37,6 +42,8 @@ export interface ShellPreferences {
   showSearchShortcutHint: boolean;
   /** xterm screenReaderMode: accessibility tree + live region for terminal output. Off by default. */
   terminalScreenReaderMode: boolean;
+  /** Terminal pane keybinding overrides only (defaults live in terminalKeybindings.ts); '' = unbound. */
+  terminalKeybindings: Partial<Record<TerminalKeybindingId, string>>;
 }
 
 export interface PreferenceStorageLike {
@@ -122,7 +129,8 @@ export const defaultShellPreferences: ShellPreferences = {
   reducedTransparency: false,
   backdrop: 'auto',
   showSearchShortcutHint: true,
-  terminalScreenReaderMode: false
+  terminalScreenReaderMode: false,
+  terminalKeybindings: {}
 };
 
 const FONT_IDS = new Set<string>(SHELL_FONT_OPTIONS.map((font) => font.id));
@@ -423,7 +431,8 @@ export function normalizeShellPreferences(value: unknown): ShellPreferences {
     showSearchShortcutHint: input.showSearchShortcutHint === undefined
       ? defaultShellPreferences.showSearchShortcutHint
       : Boolean(input.showSearchShortcutHint),
-    terminalScreenReaderMode: input.terminalScreenReaderMode === true
+    terminalScreenReaderMode: input.terminalScreenReaderMode === true,
+    terminalKeybindings: terminalKeybindingOverrides(normalizeTerminalKeybindings(input.terminalKeybindings))
   };
 }
 

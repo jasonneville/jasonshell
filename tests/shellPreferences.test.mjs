@@ -487,3 +487,26 @@ test('refreshCustomFontStylesheet reloads only the matching font link', () => {
   assert.equal(other.href, 'http://font.localhost/ffffffffffffffffffffffffffffffff/font.css');
   refreshCustomFontStylesheet(ROBOTO_URL, null);
 });
+
+test('terminalKeybindings preference defaults to {} and keeps only valid, canonical overrides', () => {
+  assert.deepEqual(defaultShellPreferences.terminalKeybindings, {});
+  assert.deepEqual(normalizeShellPreferences({}).terminalKeybindings, {});
+  assert.deepEqual(normalizeShellPreferences({ terminalKeybindings: 'nope' }).terminalKeybindings, {});
+  assert.deepEqual(normalizeShellPreferences({ terminalKeybindings: null }).terminalKeybindings, {});
+  assert.deepEqual(
+    normalizeShellPreferences({ terminalKeybindings: { closePane: 'ctrl+shift+q', splitRight: '' } }).terminalKeybindings,
+    { closePane: 'Ctrl+Shift+Q', splitRight: '' }
+  );
+  assert.deepEqual(
+    normalizeShellPreferences({
+      terminalKeybindings: { bogus: 'Ctrl+K', splitDown: 'Ctrl+C', focusPaneLeft: 'K', closePane: 5, focusPaneUp: 'Ctrl+Meta+Up' }
+    }).terminalKeybindings,
+    {}
+  );
+});
+
+test('terminalKeybindings preference drops overrides that collide and survives a normalize round trip', () => {
+  const once = normalizeShellPreferences({ terminalKeybindings: { focusPaneLeft: 'Alt+ArrowRight', closePane: 'Ctrl+Shift+Q' } });
+  assert.deepEqual(once.terminalKeybindings, { closePane: 'Ctrl+Shift+Q' });
+  assert.deepEqual(normalizeShellPreferences(once).terminalKeybindings, once.terminalKeybindings);
+});

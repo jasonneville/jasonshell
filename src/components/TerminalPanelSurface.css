@@ -236,6 +236,30 @@
   white-space: nowrap;
 }
 
+/* Label left, shortcut right; the label stays first so it leads the accessible name. */
+.terminal-toolbar-menu button:has(.terminal-menu-label) {
+  align-items: center;
+  display: flex;
+  gap: var(--js-space-3);
+}
+
+.terminal-toolbar-menu .terminal-menu-label {
+  color: inherit;
+  flex: 1 1 auto;
+  font-size: inherit;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  text-overflow: ellipsis;
+}
+
+.terminal-toolbar-menu .terminal-menu-shortcut {
+  color: var(--js-color-text-muted);
+  flex: 0 0 auto;
+  font-family: var(--js-font-mono);
+  font-size: var(--js-text-caption);
+}
+
 .terminal-toolbar-menu button.danger {
   color: var(--js-color-error-text);
 }
@@ -311,13 +335,43 @@
   border-bottom: 1px solid var(--js-color-border-soft);
   box-sizing: border-box;
   color: var(--js-color-text-muted);
+  column-gap: var(--js-space-1);
   display: grid;
   font-size: var(--js-text-caption);
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: minmax(1.3rem, auto);
   min-height: 1.55rem;
   min-width: 0;
-  padding: var(--js-space-0-5) var(--js-space-2);
+  padding: var(--js-space-0-5) var(--js-space-0-5) var(--js-space-0-5) var(--js-space-2);
   z-index: 4;
+}
+
+/* 24px target; the negative block margin keeps the chrome at its compact height. */
+.terminal-pane-close {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--js-radius-sm);
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: var(--js-text-body);
+  height: var(--js-target-min);
+  justify-content: center;
+  line-height: 1;
+  margin-block: calc(-1 * var(--js-space-0-5));
+  padding: 0;
+  width: var(--js-target-min);
+}
+
+.terminal-pane-close:hover,
+.terminal-pane-close:focus-visible {
+  background: var(--js-color-control-hover);
+  color: var(--js-color-text);
+}
+
+.terminal-pane-close:focus-visible {
+  outline-offset: -2px;
 }
 
 .terminal-pane-chrome span {

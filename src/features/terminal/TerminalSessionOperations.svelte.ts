@@ -11,11 +11,15 @@ import type { TerminalSessionStore } from './TerminalSessionStore.svelte';
 import { errorMessage } from './terminalErrors';
 import {
   PRIMARY_PANE_ID,
+  findPaneInDirection,
+  flattenPaneTree,
   mapPaneTree,
   removePaneFromTree,
   replacePaneSessionInTree,
   splitPaneTreeAtLeaf,
+  type TerminalFocusDirection,
   type TerminalPaneModel,
+  type TerminalPaneTreeNode,
   type TerminalSplitDirection
 } from './terminalPaneTree';
 import {
@@ -73,6 +77,55 @@ export class TerminalSessionOperations {
     if (!pane) return;
     this.activatePane(pane.paneId);
     this.host.focusTerminal();
+  }
+
+  focusPaneInDirection(direction: TerminalFocusDirection): void {
+    const target = findPaneInDirection(this.store.tree, this.store.activePaneId, direction);
+    if (!target) return;
+    this.activatePane(target);
+    this.host.focusTerminal();
+  }
+
+  /** Nearest leaf inside the closed pane's sibling subtree (the pane that will take over its space). */
+  private siblingNeighbour(paneId: string): string | null {
+    const find = (node: TerminalPaneTreeNode | null): string | null => {
+      if (!node || node.kind === 'leaf') return null;
+      const closedIsFirst = node.first.kind === 'leaf' && node.first.pane.paneId === paneId;
+      const closedIsSecond = node.second.kind === 'leaf' && node.second.pane.paneId === paneId;
+      if (closedIsFirst || closedIsSecond) {
+        const sibling = closedIsFirst ? node.second : node.first;
+        const ids = flattenPaneTree(sibling).map((pane) => pane.paneId);
+        const direction: TerminalFocusDirection = node.direction === 'right'
+          ? (closedIsFirst ? 'right' : 'left')
+          : (closedIsFirst ? 'down' : 'up');
+        const nearest = findPaneInDirection(this.store.tree, paneId, direction);
+        return nearest && ids.includes(nearest) ? nearest : (ids[0] ?? null);
+      }
+      return find(node.first) ?? find(node.second);
+    };
+    return find(this.store.tree);
+  }
+
+  /** The tab's session is closing but its split stays: a remaining pane's session takes over the tab, at the same position. */
+  private promoteSessionToTab(oldSessionId: string, newSessionId: string): void {
+    const store = this.store;
+    const tabIds = [...store.tabSessionIds].map((id) => (id === oldSessionId ? newSessionId : id));
+    const paneOnly = [...store.paneOnlySessionIds].filter((id) => id !== newSessionId);
+    store.replaceOwnership([...new Set(tabIds)], paneOnly);
+    store.workbenches.delete(oldSessionId);
+    if (store.activeTabSessionId === oldSessionId) store.activeTabSessionId = newSessionId;
+    store.orderSessionsByTabIds([...store.tabSessionIds]);
+  }
+
+  /** The pane that takes focus when `paneId` closes: nearest left, up, right, then down. */
+  private neighbourOf(paneId: string): string | null {
+    const sibling = this.siblingNeighbour(paneId);
+    if (sibling) return sibling;
+    for (const direction of ['up', 'left', 'down', 'right'] as const) {
+      const found = findPaneInDirection(this.store.tree, paneId, direction);
+      if (found) return found;
+    }
+    return null;
   }
 
   activateTab(session: StackTerminalSession): void {
@@ -275,24 +328,38 @@ export class TerminalSessionOperations {
     return stopResult;
   }
 
-  async stopActive(): Promise<void> {
-    const runtime = this.registry.active();
-    if (!runtime) return;
+  stopActive(): Promise<void> {
+    return this.closePane(this.store.activePaneId);
+  }
+
+  /** Closes one pane (not necessarily the active one). Closing the active pane focuses its geometric neighbour. */
+  async closePane(paneId: string): Promise<void> {
     const store = this.store;
+    const pane = store.panes.find((item) => item.paneId === paneId);
+    const runtime = this.registry.runtimes.get(paneId) ?? (!pane && paneId === store.activePaneId ? this.registry.active() : null);
+    if (!runtime) return;
     const noticeGeneration = ++this.stopNoticeGeneration;
     this.notice = null;
     const sessionId = runtime.sessionId;
+    const closingActive = runtime.paneId === store.activePaneId;
     let stopResult: Promise<StopFailure[]>;
-    if (store.tabSessionIds.has(sessionId)) {
+    const isTabSession = store.tabSessionIds.has(sessionId);
+    if (isTabSession && store.panes.length <= 1) {
       stopResult = this.closeTab(sessionId);
     } else {
+      const neighbourId = this.neighbourOf(runtime.paneId);
+      if (isTabSession) {
+        const promoted = store.panes.find((item) => item.paneId === neighbourId) ?? store.panes.find((item) => item.paneId !== paneId);
+        if (promoted) this.promoteSessionToTab(sessionId, promoted.sessionId);
+      }
       store.setTree(removePaneFromTree(store.tree, runtime.paneId));
       stopResult = this.stopAndForget([sessionId]);
       if (!store.panes.length) {
         const next = store.visibleTabs.find((item) => item.running) ?? store.visibleTabs[0] ?? null;
         if (next) this.activateTab(next);
-      } else {
-        this.activatePane(store.panes[0].paneId);
+      } else if (closingActive) {
+        this.activatePane(neighbourId ?? store.panes[0].paneId);
+        this.host.focusTerminal();
       }
     }
     const generation = store.generation;

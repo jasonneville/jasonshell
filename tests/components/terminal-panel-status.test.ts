@@ -107,7 +107,7 @@ function noStartupNotice(view: RenderResult<any>) {
 }
 async function action(view: RenderResult<any>, name: string) {
   await fireEvent.click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-  await fireEvent.click(view.getByRole('menuitem', { name }));
+  await fireEvent.click(view.getByRole('menuitem', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`) }));
   await settle();
 }
 

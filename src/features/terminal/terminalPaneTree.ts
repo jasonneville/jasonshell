@@ -78,6 +78,63 @@ export function splitPaneTreeAtLeaf(
   };
 }
 
+export type TerminalFocusDirection = 'left' | 'right' | 'up' | 'down';
+
+interface PaneRect { paneId: string; x0: number; y0: number; x1: number; y1: number }
+
+const GEOMETRY_EPSILON = 1e-9;
+
+function layoutPaneRects(node: TerminalPaneTreeNode, rect: Omit<PaneRect, 'paneId'>, out: PaneRect[]): void {
+  if (node.kind === 'leaf') {
+    out.push({ paneId: node.pane.paneId, ...rect });
+    return;
+  }
+  if (node.direction === 'right') {
+    const mid = (rect.x0 + rect.x1) / 2;
+    layoutPaneRects(node.first, { ...rect, x1: mid }, out);
+    layoutPaneRects(node.second, { ...rect, x0: mid }, out);
+  } else {
+    const mid = (rect.y0 + rect.y1) / 2;
+    layoutPaneRects(node.first, { ...rect, y1: mid }, out);
+    layoutPaneRects(node.second, { ...rect, y0: mid }, out);
+  }
+}
+
+/** Nearest pane on the `direction` side of `fromPaneId` using the equal-halves layout; null when none (no wrap). */
+export function findPaneInDirection(
+  tree: TerminalPaneTreeNode | null,
+  fromPaneId: string,
+  direction: TerminalFocusDirection
+): string | null {
+  if (!tree) return null;
+  const rects: PaneRect[] = [];
+  layoutPaneRects(tree, { x0: 0, y0: 0, x1: 1, y1: 1 }, rects);
+  const from = rects.find((rect) => rect.paneId === fromPaneId);
+  if (!from) return null;
+  const horizontal = direction === 'left' || direction === 'right';
+  let best: { paneId: string; gap: number; overlap: number; centerDistance: number } | null = null;
+  for (const rect of rects) {
+    if (rect.paneId === fromPaneId) continue;
+    const gap = direction === 'left' ? from.x0 - rect.x1
+      : direction === 'right' ? rect.x0 - from.x1
+      : direction === 'up' ? from.y0 - rect.y1
+      : rect.y0 - from.y1;
+    if (gap < -GEOMETRY_EPSILON) continue;
+    const [a0, a1, b0, b1] = horizontal ? [from.y0, from.y1, rect.y0, rect.y1] : [from.x0, from.x1, rect.x0, rect.x1];
+    const overlap = Math.min(a1, b1) - Math.max(a0, b0);
+    if (overlap <= GEOMETRY_EPSILON) continue;
+    const centerDistance = Math.abs((a0 + a1) / 2 - (b0 + b1) / 2);
+    const better = !best
+      || gap < best.gap - GEOMETRY_EPSILON
+      || (Math.abs(gap - best.gap) <= GEOMETRY_EPSILON && (
+        overlap > best.overlap + GEOMETRY_EPSILON
+        || (Math.abs(overlap - best.overlap) <= GEOMETRY_EPSILON && centerDistance < best.centerDistance - GEOMETRY_EPSILON)
+      ));
+    if (better) best = { paneId: rect.paneId, gap: Math.max(gap, 0), overlap, centerDistance };
+  }
+  return best?.paneId ?? null;
+}
+
 export function replacePaneSessionInTree(
   node: TerminalPaneTreeNode | null,
   paneId: string,

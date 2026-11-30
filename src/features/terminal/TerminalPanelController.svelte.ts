@@ -2,6 +2,7 @@ import { EVENTS } from '../../ipc/events.js';
 import { tick } from 'svelte';
 import { listenHere, subscribeAll } from '../../ipc/subscriptions';
 import { positionScrollableContextMenuInViewport } from '../../lib/contextMenuPosition';
+import { addShellPreferencesChangeListener, getInitialShellPreferences } from '../../lib/shellPreferences';
 import {
   listStackTerminals,
   resizeStackTerminal,
@@ -19,8 +20,21 @@ import { buildTerminalActionState } from './terminalActionState';
 import { getTerminalAction, terminalActions, type TerminalActionId, type TerminalActionState } from './terminalActions';
 import { errorMessage, reportTerminalError } from './terminalErrors';
 import { clampTerminalFontSize, TERMINAL_DEFAULT_FONT_SIZE } from './terminalInput';
-import { handleTerminalKey, type TerminalKeyActions } from './terminalKeyHandler';
-import { PRIMARY_PANE_ID, createPaneId, removePaneFromTree, splitPaneTreeAtLeaf, type TerminalPaneModel } from './terminalPaneTree';
+import { handleTerminalKey, type TerminalKeyActions, type TerminalPaneActionId } from './terminalKeyHandler';
+import {
+  formatTerminalChord,
+  normalizeTerminalKeybindings,
+  type TerminalKeybindingId,
+  type TerminalKeybindings
+} from './terminalKeybindings';
+import {
+  PRIMARY_PANE_ID,
+  createPaneId,
+  removePaneFromTree,
+  splitPaneTreeAtLeaf,
+  type TerminalFocusDirection,
+  type TerminalPaneModel
+} from './terminalPaneTree';
 import type { TerminalQuickSelectTarget } from './terminalQuickSelect';
 import { TopBarTerminalActivity } from './terminalTopBarActivity';
 import { createChannelTransport, type TerminalTransport } from './terminalTransport';
@@ -31,7 +45,13 @@ export const TERMINAL_PANEL_OPEN_EVENT = EVENTS.terminalPanelOpen;
 export const TERMINAL_IDLE_PREWARM_DELAY_MS = 5_000;
 const POST_OPEN_FIT_RETRY_MS = 60;
 const OUTSIDE_POINTER_SAFE_SELECTOR = '.terminal-toolbar, .terminal-toolbar-menu, .terminal-panel-context-menu, .terminal-search, .terminal-quick-select';
-const TOOLBAR_MENU_ACTIONS: readonly TerminalActionId[] = ['search', 'newSession', 'renameSession', 'splitHorizontal', 'splitVertical', 'openCwdInFiles', 'openExternalTerminalHere', 'restartTerminal', 'stopTerminal'];
+const TOOLBAR_MENU_ACTIONS: readonly TerminalActionId[] = ['search', 'newSession', 'renameSession', 'splitHorizontal', 'splitVertical', 'closePane', 'openCwdInFiles', 'openExternalTerminalHere', 'restartTerminal', 'stopTerminal'];
+
+const ACTION_KEYBINDINGS: Partial<Record<TerminalActionId, TerminalKeybindingId>> = {
+  splitVertical: 'splitRight',
+  splitHorizontal: 'splitDown',
+  closePane: 'closePane'
+};
 
 export type TerminalStartupIntent = 'idle-prewarm' | 'first-open' | 'user-action';
 
@@ -58,6 +78,10 @@ export class TerminalPanelController implements TerminalKeyActions {
   private idleTimer: number | null = null;
   private fitTimer: number | null = null;
   private releaseListeners: (() => void) | null = null;
+  private releaseKeybindings: (() => void) | null = null;
+
+  /** Effective pane keybindings; follows the shell preference live. */
+  keybindings: TerminalKeybindings = $state.raw(normalizeTerminalKeybindings(getInitialShellPreferences().terminalKeybindings));
 
   constructor() {
     this.registry = new TerminalRuntimeRegistry(this.store, {
@@ -150,6 +174,11 @@ export class TerminalPanelController implements TerminalKeyActions {
       observer: { sessionClosed: (sessionId, claimed) => this.onSessionClosed(sessionId, claimed) }
     });
     this.releaseListeners = subscribeAll([() => listenHere(TERMINAL_PANEL_OPEN_EVENT, () => this.handlePanelOpen())]);
+    this.keybindings = normalizeTerminalKeybindings(getInitialShellPreferences().terminalKeybindings);
+    this.releaseKeybindings?.();
+    this.releaseKeybindings = addShellPreferencesChangeListener((preferences) => {
+      this.keybindings = normalizeTerminalKeybindings(preferences.terminalKeybindings);
+    });
     this.scheduleIdlePrewarm();
     return () => this.dispose();
   }
@@ -166,6 +195,8 @@ export class TerminalPanelController implements TerminalKeyActions {
     this.transport.dispose();
     this.releaseListeners?.();
     this.releaseListeners = null;
+    this.releaseKeybindings?.();
+    this.releaseKeybindings = null;
   }
 
   private readonly onWindowFocus = () => this.handlePanelOpen();
@@ -352,6 +383,27 @@ export class TerminalPanelController implements TerminalKeyActions {
     this.operations.focusNextPane(direction);
   }
 
+  focusPaneInDirection(direction: TerminalFocusDirection): void {
+    this.operations.focusPaneInDirection(direction);
+  }
+
+  /** Closes the given pane (the pane X button); closing the active pane focuses its neighbour. */
+  closePane(paneId: string): void {
+    void this.operations.closePane(paneId).catch((error) => reportTerminalError('Closing the terminal pane failed', error));
+  }
+
+  /** Key-handler entry for the pane actions that are also menu/toolbar actions. */
+  runPaneAction(id: TerminalPaneActionId): void {
+    void this.runAction(id);
+  }
+
+  /** Display text of the chord that triggers an action, '' when it has none. */
+  shortcutFor(actionId: TerminalActionId): string {
+    const keybindingId = ACTION_KEYBINDINGS[actionId];
+    if (keybindingId) return formatTerminalChord(this.keybindings[keybindingId]);
+    return getTerminalAction(actionId)?.shortcut ?? '';
+  }
+
   activateTab(session: StackTerminalSession): void {
     this.operations.activateTab(session);
   }
@@ -443,7 +495,7 @@ export class TerminalPanelController implements TerminalKeyActions {
       case 'openInVscode': return commands.openCwdInVscode();
       case 'restartTerminal': return operations.restart();
       case 'stopTerminal':
-      case 'closePane': return operations.stopActive();
+      case 'closePane': return operations.closePane(this.store.activePaneId);
       case 'openDetectedTarget': {
         const target = this.ui.quickSelectTargets[0];
         return target ? commands.openQuickSelectTarget(target) : undefined;

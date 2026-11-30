@@ -223,7 +223,8 @@ Quick Command launch requires Windows job assignment at process creation, availa
 
 - ConPTY-backed terminal sessions
 - xterm rendering fed by a per-session raw-byte Channel (coalesced frames, bounded replay buffer for panel reloads, no polling)
-- tabs and splits
+- tabs and splits; every pane header has an **×** that closes just that pane (closing a tab's first pane keeps its other panes and the tab)
+- pane keys (defaults): `Alt+Arrow` moves focus to the pane in that direction, `Alt+Shift+=` split right, `Alt+Shift+-` split down, `Ctrl+Shift+W` close pane, `Ctrl+Up`/`Ctrl+Down` previous/next command (was `Alt+Up/Down`). Rebind them in **Settings → Terminal keybindings**; shortcuts show in button tooltips and the terminal Actions menu. Global shortcuts take precedence.
 - profiles: Windows Terminal, Git Bash, PowerShell
 - command/output history and shell integration support
 

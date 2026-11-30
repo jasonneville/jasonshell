@@ -1,5 +1,27 @@
-import { isTerminalFontZoomKey } from './terminalInput';
+import { isTerminalFontZoomKey } from './terminalInput.js';
+import {
+  chordFromKeyboardEvent,
+  terminalKeybindingForChord,
+  type TerminalKeybindingId,
+  type TerminalKeybindings
+} from './terminalKeybindings.js';
+import type { TerminalFocusDirection } from './terminalPaneTree';
 import type { TerminalQuickSelectTarget } from './terminalQuickSelect';
+
+export type TerminalPaneActionId = 'splitVertical' | 'splitHorizontal' | 'closePane';
+
+const FOCUS_DIRECTIONS: Partial<Record<TerminalKeybindingId, TerminalFocusDirection>> = {
+  focusPaneLeft: 'left',
+  focusPaneRight: 'right',
+  focusPaneUp: 'up',
+  focusPaneDown: 'down'
+};
+
+const PANE_ACTIONS: Partial<Record<TerminalKeybindingId, TerminalPaneActionId>> = {
+  splitRight: 'splitVertical',
+  splitDown: 'splitHorizontal',
+  closePane: 'closePane'
+};
 
 /** The panel operations a key press inside a pane can trigger. */
 export interface TerminalKeyActions {
@@ -12,7 +34,9 @@ export interface TerminalKeyActions {
   openSearch(): void;
   closeSearch(): void;
   zoomFont(delta: number): void;
-  focusNextPane(direction: 1 | -1): void;
+  readonly keybindings: TerminalKeybindings;
+  focusPaneInDirection(direction: TerminalFocusDirection): void;
+  runPaneAction(id: TerminalPaneActionId): void;
   activatePane(paneId: string): void;
   copySelectedCommandOutput(): void;
 }
@@ -46,8 +70,9 @@ export function handleTerminalKey(
     event.preventDefault();
     event.stopPropagation();
   };
-  if (down && event.altKey && event.key === 'ArrowRight') { actions.focusNextPane(1); return false; }
-  if (down && event.altKey && event.key === 'ArrowLeft') { actions.focusNextPane(-1); return false; }
+  const bound = down && !event.isComposing ? terminalKeybindingForChord(actions.keybindings, chordFromKeyboardEvent(event)) : null;
+  const focusDirection = bound ? FOCUS_DIRECTIONS[bound] : undefined;
+  if (focusDirection) { swallow(); actions.focusPaneInDirection(focusDirection); return false; }
   if (runtime.paneId !== actions.activePaneId) actions.activatePane(runtime.paneId);
   if (down && actions.quickSelectOpen) {
     if (event.key === 'Escape') { actions.closeQuickSelect(); return false; }
@@ -68,8 +93,14 @@ export function handleTerminalKey(
     runtime.copySelection().catch((error) => onError('Copying the selection failed', error));
     return false;
   }
-  if (down && event.altKey && event.key === 'ArrowUp') { runtime.jumpToCommand(-1); return false; }
-  if (down && event.altKey && event.key === 'ArrowDown') { runtime.jumpToCommand(1); return false; }
+  if (bound === 'previousCommand') { swallow(); runtime.jumpToCommand(-1); return false; }
+  if (bound === 'nextCommand') { swallow(); runtime.jumpToCommand(1); return false; }
+  const paneAction = bound ? PANE_ACTIONS[bound] : undefined;
+  if (paneAction) {
+    swallow();
+    if (!event.repeat) actions.runPaneAction(paneAction);
+    return false;
+  }
   if (down && event.ctrlKey && event.shiftKey && key === 'c') { actions.copySelectedCommandOutput(); return false; }
   if (down && event.ctrlKey && key === 'v') {
     swallow();

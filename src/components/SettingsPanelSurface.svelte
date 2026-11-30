@@ -14,6 +14,7 @@
   import SearchSection from '../features/settings/SearchSection.svelte';
   import ShellBarsSection from '../features/settings/ShellBarsSection.svelte';
   import SpeechSection from '../features/settings/SpeechSection.svelte';
+  import TerminalKeybindingsSection from '../features/settings/TerminalKeybindingsSection.svelte';
   import { AutomationController } from '../features/settings/automationController.svelte';
   import UpdatesSection from '../features/settings/UpdatesSection.svelte';
   import { HotkeyController } from '../features/settings/hotkeyController.svelte';
@@ -112,6 +113,7 @@
   <JsonSettingsSection {shell} />
   <SpeechSection {speech} />
   <HotkeysSection {hotkeys} settingsLoaded={shell.loaded} />
+  <TerminalKeybindingsSection {shell} />
   <ShellBarsSection {shell} />
   <UpdatesSection {updates} />
   <PowerSection {power} />

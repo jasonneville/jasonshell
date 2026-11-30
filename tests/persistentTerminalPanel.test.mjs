@@ -193,11 +193,14 @@ test('terminal tab close lives in the header and replaces the status dot on hove
   assert.match(terminalPanel, /class="terminal-tab-shell"[\s\S]*role="presentation"/);
   assert.match(terminalPanel, /class="terminal-tab-status"[\s\S]*terminalSession\.running \? '●' : '○'/);
   assert.match(terminalPanel, /class="terminal-tab-close"[\s\S]*aria-label=\{`Close terminal session/);
-  assert.doesNotMatch(terminalPanel, /class="terminal-pane-close"/);
+  // Per-pane close lives in each pane chrome (not in the tab header) and is distinct from the tab close.
+  const terminalPaneSource = read('src/features/terminal/TerminalPane.svelte');
+  assert.match(terminalPaneSource, /class="terminal-pane-close"[\s\S]*aria-label=\{`Close terminal pane/);
   assert.match(terminalPanelCss, /\.terminal-tab-shell:hover \.terminal-tab-status[\s\S]*display:\s*none;/);
   assert.match(terminalPanelCss, /\.terminal-tab-shell:hover \.terminal-tab-close[\s\S]*display:\s*flex;/);
   assert.match(terminalPanelCss, /\.terminal-pane-chrome \{[\s\S]*grid-template-rows/);
-  assert.doesNotMatch(terminalPanelCss, /\.terminal-pane-close/);
+  assert.match(`${terminalPanelCss}
+${read('src/features/terminal/TerminalPane.svelte')}`, /\.terminal-pane-close/);
 });
 
 test('phase 7 terminal panel owns real per-pane xterm runtimes and split resize', () => {

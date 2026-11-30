@@ -243,8 +243,13 @@ export function createTerminalHarness() {
     expect(term, 'log must own a live xterm double').toBeDefined();
     return term;
   };
-  const press = (term: any, init: Partial<{ key: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean; type: string }>) => {
-    const event = { type: 'keydown', key: '', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false,
+  const codeForKey = (key: string) => {
+    if (/^[a-zA-Z]$/.test(key)) return `Key${key.toUpperCase()}`;
+    if (/^[0-9]$/.test(key)) return `Digit${key}`;
+    return ({ '=': 'Equal', '+': 'Equal', '-': 'Minus', '_': 'Minus', ' ': 'Space' } as Record<string, string>)[key] ?? key;
+  };
+  const press = (term: any, init: Partial<{ key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean; type: string }>) => {
+    const event = { type: 'keydown', key: '', code: codeForKey(init.key ?? ''), ctrlKey: false, shiftKey: false, altKey: false, metaKey: false,
       preventDefault: vi.fn(), stopPropagation: vi.fn(), ...init };
     const result = term.keyHandler(event);
     return { result, event };

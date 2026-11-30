@@ -345,14 +345,14 @@ describe('quick select and link activation', () => {
 describe('shell integration, command navigation and top-bar activity', () => {
   const topBarCalls = () => tauriMocks().emitTo.mock.calls.filter((c) => c[1] === 'terminal-panel:activity');
 
-  it('Alt+ArrowUp/Down scroll to earlier/later submitted commands', async () => {
+  it('Ctrl+ArrowUp/Down scroll to earlier/later submitted commands (Alt+Arrow is pane focus now)', async () => {
     const view = await open();
     const term = h.terminalFor(view.getByRole('log'));
     term.buffer.active.cursorY = 3; await submit(term, 'one');
     term.buffer.active.cursorY = 7; await submit(term, 'two');
-    expect(h.press(term, { key: 'ArrowUp', altKey: true }).result).toBe(false);
+    expect(h.press(term, { key: 'ArrowUp', ctrlKey: true }).result).toBe(false);
     expect(term.scrollToLine).toHaveBeenLastCalledWith(3);
-    expect(h.press(term, { key: 'ArrowDown', altKey: true }).result).toBe(false);
+    expect(h.press(term, { key: 'ArrowDown', ctrlKey: true }).result).toBe(false);
     expect(term.scrollToLine).toHaveBeenLastCalledWith(7);
   });
 

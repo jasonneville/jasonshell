@@ -19,7 +19,7 @@ const tabs = (view: any) => view.getAllByRole('tab') as HTMLElement[];
 const newTab = async (view: any) => { await fireEvent.click(view.getByRole('button', { name: 'New terminal tab' })); await settle(); };
 const menuAction = async (view: any, name: string) => {
   await fireEvent.click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-  await fireEvent.click(view.getByRole('menuitem', { name }));
+  await fireEvent.click(view.getByRole('menuitem', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`) }));
   await settle();
 };
 const stops = () => h.calls('stop_stack_terminal').map((c) => c.args.sessionId);
