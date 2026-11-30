@@ -221,7 +221,8 @@ test('stack terminal PowerShell profile loads normal shell affordances, preserve
   assert.match(rustTerminal, /powershell\.to_string_lossy\(\)/);
   assert.ok(rustTerminal.includes('InlinePrediction = \\"`e[38;5;240m\\"'));
   assert.ok(rustTerminal.includes('ListPrediction = \\"`e[38;5;244m\\"'));
-  assert.match(rustTerminal, /Set-PSReadLineKeyHandler -Key RightArrow -Function AcceptSuggestion/);
+  assert.match(rustTerminal, /Set-PSReadLineOption -PredictionSource None/);
+  assert.doesNotMatch(rustTerminal, /Set-PSReadLineKeyHandler -Key RightArrow -Function AcceptSuggestion/);
   assert.match(rustTerminal, /Set-PSReadLineKeyHandler -Key Tab -ScriptBlock/);
   assert.match(rustTerminal, /\$linePrefix = \$beforeLine\.Substring\(0, \$beforeCursor\)/);
   assert.ok(rustTerminal.includes("$currentToken = ($linePrefix -split '\\\\s+')[-1].Trim([char]34, [char]39)"));

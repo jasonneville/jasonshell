@@ -30,10 +30,11 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   disposed = false;
   keyHandler: ((event: any) => boolean) | null = null;
   oscHandlers = new Map<number, (data: string) => boolean>();
+  writeParsedHandlers = new Set<() => void>();
   data: (value: string) => void = () => {};
   buffer = { active: { baseY: 0, cursorY: 0, cursorX: 0, get length() { return 0; }, getLine: (_: number) => undefined as any } };
   parser = { registerOscHandler: vi.fn((id: number, handler: (data: string) => boolean) => { this.oscHandlers.set(id, handler); return { dispose: vi.fn(() => { this.oscHandlers.delete(id); }) }; }) };
-  write = vi.fn((input: string | Uint8Array, done?: () => void) => { const value = typeof input === 'string' ? input : new TextDecoder().decode(input); this.written.push(value); if (this.element) this.element.textContent += value; done?.(); });
+  write = vi.fn((input: string | Uint8Array, done?: () => void) => { const value = typeof input === 'string' ? input : new TextDecoder().decode(input); this.written.push(value); if (this.element) this.element.textContent += value; done?.(); for (const handler of [...this.writeParsedHandlers]) handler(); });
   focus = vi.fn(() => this.element?.focus());
   select = vi.fn((_col: number, _row: number, length: number) => { this.selection = 'x'.repeat(length); });
   clearSelection = vi.fn(() => { this.selection = ''; });
@@ -52,6 +53,7 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   }
   open(host: HTMLElement) { this.element = document.createElement('div'); this.element.className = 'xterm'; this.element.tabIndex = -1; host.append(this.element); }
   loadAddon() {}
+  onWriteParsed(callback: () => void) { this.writeParsedHandlers.add(callback); return { dispose: vi.fn(() => { this.writeParsedHandlers.delete(callback); }) }; }
   onData(callback: (value: string) => void) { this.data = callback; return { dispose: vi.fn() }; }
   attachCustomKeyEventHandler(handler: (event: any) => boolean) { this.keyHandler = handler; }
   hasSelection() { return this.selection.length > 0; }

@@ -46,6 +46,8 @@ export interface TerminalPaneHooks {
   outputObserved(sessionId: string): void;
   commandSubmitted(sessionId: string, commandText: string): void;
   commandEnded(sessionId: string): void;
+  /** The tracked typed line of this pane changed (typing, submit, Ctrl+C, erase, accepted suggestion). */
+  inputChanged?(runtime: TerminalPaneRuntime): void;
   /** Merge into the session list entry and into every runtime of that session. */
   patchSession(sessionId: string, patch: Partial<StackTerminalSession>): void;
   sessionEnded(sessionId: string): void;
@@ -53,6 +55,78 @@ export interface TerminalPaneHooks {
 }
 
 const STARTUP_STILL_WAITING_MS = 1200;
+
+/**
+ * Erases `count` typed characters. DEL (0x7f) is plain Backspace under ConPTY/PSReadLine; 0x08 would arrive
+ * as Ctrl+Backspace (BackwardKillWord) and erase whole words.
+ */
+function eraseTypedInput(count: number): string {
+  return '\u007f'.repeat(Math.max(0, count));
+}
+
+/** End key as xterm sends it (normal cursor mode); moves the shell cursor to the end of the input line. */
+const TERMINAL_END_KEY = '\u001b[F';
+const ACCEPT_ECHO_TIMEOUT_MS = 1000;
+
+/** Control bytes the keystroke tracker cannot model: anything below 0x20 except Enter, line feed and Ctrl+C. */
+function isUntrackedControl(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return code < 0x20 && ch !== '\r' && ch !== '\n' && ch !== '\u0003';
+}
+
+interface TerminalInputAnchor {
+  /** Absolute buffer row (baseY + cursorY) when no marker is available. */
+  row: number;
+  column: number;
+  /** Column count at capture; a resize reflows the buffer and invalidates the anchor. */
+  cols: number;
+  marker: { line: number; isDisposed?: boolean; dispose(): void } | null;
+}
+
+/** The input line as the shell drew it, from the anchor to the end of its logical (wrapped) line. */
+export interface TerminalRealLine {
+  /** Text from the anchor up to the cursor (keeps spaces the user typed before the cursor). */
+  beforeCursor: string;
+  /** Whole logical line from the anchor, right-trimmed. */
+  full: string;
+  /** Only blanks follow the cursor on the logical line. */
+  atEnd: boolean;
+  row: number;
+  column: number;
+}
+
+type BufferLineLike = { translateToString?: (trimRight?: boolean) => string; isWrapped?: boolean };
+type BufferLike = { baseY?: number; cursorY?: number; cursorX?: number; getLine?: (index: number) => BufferLineLike | undefined };
+
+/**
+ * Reads the input line out of an xterm buffer. Null when the buffer cannot confirm it: no line API, anchor row
+ * gone, or the cursor not on the anchor's logical line at or after the anchor. Offsets assume one cell per
+ * character (wide glyphs are not modelled).
+ */
+export function readTerminalInputLine(buffer: BufferLike | undefined, row: number, column: number, cols: number): TerminalRealLine | null {
+  if (!buffer || typeof buffer.getLine !== 'function' || !(row >= 0) || !(column >= 0) || !(cols > 0)) return null;
+  const cursorRow = Number(buffer.baseY) + Number(buffer.cursorY);
+  const cursorX = Number(buffer.cursorX);
+  if (!Number.isFinite(cursorRow) || !Number.isFinite(cursorX)) return null;
+  const first = buffer.getLine(row);
+  if (!first || typeof first.translateToString !== 'function') return null;
+  const parts = [String(first.translateToString(false))];
+  let last = row;
+  for (let guard = 0; guard < 256; guard += 1) {
+    const next = buffer.getLine(last + 1);
+    if (!next || next.isWrapped !== true || typeof next.translateToString !== 'function') break;
+    parts.push(String(next.translateToString(false)));
+    last += 1;
+  }
+  if (cursorRow < row || cursorRow > last) return null;
+  const cursorOffset = (cursorRow - row) * cols + cursorX;
+  if (cursorOffset < column) return null;
+  const logical = parts.map((part, index) => (index < parts.length - 1 ? part.padEnd(cols) : part)).join('');
+  const fromAnchor = logical.padEnd(cursorOffset).slice(column);
+  const beforeCursor = fromAnchor.slice(0, cursorOffset - column);
+  const atEnd = fromAnchor.slice(cursorOffset - column).trim() === '';
+  return { beforeCursor, full: fromAnchor.replace(/\s+$/, ''), atEnd, row, column };
+}
 
 /**
  * One terminal pane: an xterm view bound to a backend session.
@@ -76,6 +150,15 @@ export class TerminalPaneRuntime {
   terminal: Terminal | null = null;
   outputReceived = false;
   currentInputText = '';
+  /**
+   * False once the shell may have edited the line in ways the keystroke tracker cannot follow (Tab completion,
+   * cursor keys, history recall, Ctrl+A/Ctrl+Backspace/undo: any control byte other than Enter, Ctrl+C and
+   * Backspace). A valid read of the real line from the xterm buffer, Enter/Ctrl+C, or this pane replacing the
+   * line makes the tracked text trustworthy again. Autocomplete stays hidden while false.
+   */
+  inputSynced = true;
+  /** False while the real line (read from the buffer) continues past the cursor; autocomplete stays hidden. */
+  inputCursorAtEnd = true;
   currentInputSelectionActive = false;
   shellCwdMarkerSeen = false;
   visibleResizeSettled = false;
@@ -87,6 +170,14 @@ export class TerminalPaneRuntime {
   private startupTimer: number | null = null;
   private subscription: TerminalSubscription | null = null;
   private shellParserDisposers: Array<() => void> = [];
+  /** Where the typed input starts in the buffer; captured at the first keystroke of a fresh line. */
+  private inputAnchor: TerminalInputAnchor | null = null;
+  private writeParsedSubscription: { dispose(): void } | null = null;
+  private bufferReadScheduled = false;
+  /** The line as the screen last confirmed it ('' for a fresh, erased or replaced line); bounds echo-lag skips. */
+  private confirmedLineText = '';
+  /** An accepted suggestion still being echoed: reads are ignored until the screen shows it (or a timeout). */
+  private pendingAccept: { text: string; timer: number } | null = null;
   private disposeTheme: (() => void) | null = null;
   private disposeScreenReaderMode: (() => void) | null = null;
   private visibleResizePromise: Promise<void> | null = null;
@@ -158,6 +249,8 @@ export class TerminalPaneRuntime {
       this.write(data).catch((error) => this.hooks.report('Terminal input write failed', error));
     });
     this.shellParserDisposers = registerShellIntegrationHandlers(xterm, (data) => this.handleShellSequence(data));
+    const onWriteParsed = (xterm as { onWriteParsed?: (listener: () => void) => { dispose(): void } }).onWriteParsed;
+    this.writeParsedSubscription = typeof onWriteParsed === 'function' ? onWriteParsed.call(xterm, () => this.scheduleBufferRead()) : null;
     xterm.attachCustomKeyEventHandler((event) => this.hooks.handleKey(this, event));
     xterm.open(host);
     this.disposeTheme = bindTerminalTheme(xterm);
@@ -183,6 +276,9 @@ export class TerminalPaneRuntime {
     this.resizeObserver = null;
     this.shellParserDisposers.forEach((dispose) => dispose());
     this.shellParserDisposers = [];
+    this.writeParsedSubscription?.dispose();
+    this.writeParsedSubscription = null;
+    this.dropInputAnchor();
     this.disposeTheme?.();
     this.disposeTheme = null;
     this.disposeScreenReaderMode?.();
@@ -424,15 +520,207 @@ export class TerminalPaneRuntime {
   trackInput(data: string): void {
     if (!this.live()) return;
     this.currentInputSelectionActive = false;
-    const reduced = reduceTerminalInput(this.currentInputText, data);
-    for (const submitted of reduced.submitted) {
+    const reduced = this.updateTrackedLine(data);
+    for (const { text: submitted, synced } of reduced.submitted) {
       this.hooks.commandSubmitted(this.session.sessionId, submitted);
-      if (this.commandState) {
+      // An unsynced line is not what the shell ran (e.g. `git st` + Left arrives as `git st[D`): leave the
+      // record to the shell-integration markers rather than store junk that would resurface as a suggestion.
+      if (this.commandState && synced) {
         this.commandState = beginTerminalCommandRecord(this.commandState, submitted.trim(), this.cursorLine());
         this.selectedCommandIndex = this.commandState.records.length - 1;
       }
     }
-    this.currentInputText = reduced.text;
+    this.hooks.inputChanged?.(this);
+  }
+
+  markInputUnsynced(): void {
+    if (!this.live() || !this.inputSynced) return;
+    this.inputSynced = false;
+    this.hooks.inputChanged?.(this);
+  }
+
+  /** Applies typed or pasted bytes to the tracked line and its sync state. */
+  private updateTrackedLine(data: string): { text: string; submitted: Array<{ text: string; synced: boolean }> } {
+    // The first keystroke of a fresh line: the shell has drawn the prompt and the cursor sits at the input start.
+    // The user moved on: an accepted suggestion's echo no longer needs shielding.
+    this.clearPendingAccept();
+    if (!this.inputAnchor && this.currentInputText === '' && this.inputSynced) this.captureInputAnchor();
+    // Per character, so each submitted line carries the sync state of its own segment: an unmodelled control
+    // byte (Tab, ESC, Ctrl+A, Ctrl+Backspace...) desyncs the line it is typed on; Enter and Ctrl+C start a
+    // fresh, trusted line. Typing while the cursor is inside the line inserts there, which the tracker cannot model.
+    const submitted: Array<{ text: string; synced: boolean }> = [];
+    let text = this.currentInputText;
+    let synced = this.inputSynced && this.inputCursorAtEnd;
+    let atEnd = this.inputCursorAtEnd;
+    let readAtSubmit = true;
+    for (const ch of data) {
+      if (isUntrackedControl(ch)) synced = false;
+      const reset = ch === '\r' || ch === '\n' || ch === '\u0003';
+      if ((ch === '\r' || ch === '\n') && !synced && readAtSubmit) {
+        // The shell runs what it shows: prefer the real line over the tracker's guess (only for the line on screen).
+        readAtSubmit = false;
+        const real = this.readRealLine();
+        if (real) {
+          text = real.full;
+          synced = true;
+        }
+      }
+      const reduced = reduceTerminalInput(text, ch);
+      for (const line of reduced.submitted) submitted.push({ text: line, synced });
+      text = reduced.text;
+      if (reset) {
+        synced = true;
+        atEnd = true;
+        readAtSubmit = false;
+        this.confirmedLineText = '';
+        this.dropInputAnchor();
+      }
+    }
+    this.inputSynced = synced;
+    this.inputCursorAtEnd = atEnd;
+    this.currentInputText = text;
+    return { text, submitted };
+  }
+
+  // ---- real input line from the buffer --------------------------------------------------------------
+
+  private captureInputAnchor(): void {
+    const terminal = this.terminal;
+    const buffer = terminal?.buffer?.active as BufferLike | undefined;
+    if (!terminal || !buffer || this.isAlternateBuffer()) return;
+    const row = Number(buffer.baseY) + Number(buffer.cursorY);
+    const column = Number(buffer.cursorX);
+    if (!Number.isFinite(row) || !Number.isFinite(column)) return;
+    const register = (terminal as { registerMarker?: (offset?: number) => TerminalInputAnchor['marker'] | undefined }).registerMarker;
+    let marker: TerminalInputAnchor['marker'] = null;
+    try {
+      marker = typeof register === 'function' ? register.call(terminal, 0) ?? null : null;
+    } catch {
+      marker = null;
+    }
+    // Without a marker the absolute row goes stale once scrollback trims lines; only mocks/exotic builds lack registerMarker.
+    this.inputAnchor = { row, column, cols: terminal.cols, marker };
+  }
+
+  private dropInputAnchor(): void {
+    this.inputAnchor?.marker?.dispose();
+    this.inputAnchor = null;
+    this.clearPendingAccept();
+  }
+
+  private clearPendingAccept(): void {
+    if (!this.pendingAccept) return;
+    window.clearTimeout(this.pendingAccept.timer);
+    this.pendingAccept = null;
+  }
+
+  /** DELs plus the new text often echo in several parse chunks; transient screens must not reopen the list. */
+  private beginPendingAccept(text: string): void {
+    this.clearPendingAccept();
+    const timer = window.setTimeout(() => {
+      if (this.pendingAccept?.timer !== timer) return;
+      this.pendingAccept = null;
+      this.scheduleBufferRead();
+    }, ACCEPT_ECHO_TIMEOUT_MS);
+    this.pendingAccept = { text, timer };
+  }
+
+  /** The input line as drawn by the shell, or null when the buffer cannot confirm it (then the tracker rules). */
+  readRealLine(): TerminalRealLine | null {
+    const anchor = this.inputAnchor;
+    const terminal = this.terminal;
+    if (!anchor || !terminal || this.isAlternateBuffer()) return null;
+    if (anchor.marker?.isDisposed || terminal.cols !== anchor.cols) {
+      this.dropInputAnchor();
+      return null;
+    }
+    const row = anchor.marker ? anchor.marker.line : anchor.row;
+    return readTerminalInputLine(terminal.buffer?.active as BufferLike | undefined, row, anchor.column, terminal.cols);
+  }
+
+  /** Coalesces re-reads: one per burst of parsed output, never per byte. */
+  private scheduleBufferRead(): void {
+    if (this.bufferReadScheduled) return;
+    this.bufferReadScheduled = true;
+    queueMicrotask(() => {
+      this.bufferReadScheduled = false;
+      this.syncInputFromBuffer();
+    });
+  }
+
+  /** After output is parsed: adopt the real line (it is in sync whatever keys produced it). */
+  private syncInputFromBuffer(): void {
+    if (!this.live()) return;
+    const real = this.readRealLine();
+    if (!real) return;
+    const text = real.atEnd ? real.beforeCursor : real.full;
+    if (this.pendingAccept) {
+      if (!real.atEnd || text !== this.pendingAccept.text) return;
+      this.clearPendingAccept();
+    }
+    const current = this.currentInputText;
+    // Echo lag: the screen is still between the last line it confirmed and what was typed since (or an accepted
+    // suggestion being drawn). Any other difference (Ctrl+A+Backspace, Tab completion, recall) is the shell's edit.
+    const lagging = this.inputSynced && this.inputCursorAtEnd && real.atEnd && text.length < current.length
+      && current.startsWith(text) && text.startsWith(this.confirmedLineText);
+    if (lagging) return;
+    this.confirmedLineText = text;
+    if (text === current && this.inputSynced && this.inputCursorAtEnd === real.atEnd) return;
+    this.currentInputText = text;
+    this.inputSynced = true;
+    this.inputCursorAtEnd = real.atEnd;
+    this.hooks.inputChanged?.(this);
+  }
+
+  /** True while xterm shows the alternate screen (full-screen apps such as vim or less). Read on demand. */
+  isAlternateBuffer(): boolean {
+    const buffer = this.terminal?.buffer as { active?: { type?: string }; alternate?: unknown } | undefined;
+    if (!buffer?.active) return false;
+    return buffer.active.type === 'alternate' || (buffer.alternate !== undefined && buffer.active === buffer.alternate);
+  }
+
+  /** Cursor cell in the viewport (column, row), when a view is attached. */
+  cursorCell(): { column: number; row: number } | null {
+    const buffer = this.terminal?.buffer.active;
+    if (!buffer) return null;
+    const column = Number(buffer.cursorX);
+    const row = Number(buffer.cursorY);
+    return { column: Number.isFinite(column) ? column : 0, row: Number.isFinite(row) ? row : 0 };
+  }
+
+  /**
+   * Replaces the typed line with `text` without running it: one write of a DEL (Backspace) per tracked character
+   * followed by the new text, through the same FIFO as every other write.
+   */
+  replaceInput(text: string): Promise<void> {
+    if (!this.live()) return Promise.resolve();
+    // The controller only offers this with the cursor at the end; End first keeps the erase correct regardless.
+    const data = (this.inputCursorAtEnd ? '' : TERMINAL_END_KEY) + eraseTypedInput(this.currentInputText.length) + text;
+    this.currentInputSelectionActive = false;
+    this.currentInputText = text;
+    this.inputSynced = true;
+    this.inputCursorAtEnd = true;
+    this.confirmedLineText = '';
+    this.beginPendingAccept(text);
+    this.hooks.inputChanged?.(this);
+    return this.write(data);
+  }
+
+  /**
+   * Replaces the typed line with `text` and runs it, in one write: (End when the cursor is not at the end) +
+   * one DEL per tracked character + text + Enter. Tracked exactly like a typed Enter: the command is recorded,
+   * the submit hook fires, and the next keystroke starts a fresh line. No accept echo shield is armed.
+   */
+  runInput(text: string): Promise<void> {
+    if (!this.live()) return Promise.resolve();
+    const data = (this.inputCursorAtEnd ? '' : TERMINAL_END_KEY) + eraseTypedInput(this.currentInputText.length) + text + '\r';
+    this.currentInputSelectionActive = false;
+    this.currentInputText = text;
+    this.inputSynced = true;
+    this.inputCursorAtEnd = true;
+    this.confirmedLineText = '';
+    this.trackInput('\r');
+    return this.write(data);
   }
 
   private cursorLine(): number | undefined {
@@ -441,7 +729,24 @@ export class TerminalPaneRuntime {
   }
 
   selectCurrentInput(): void {
-    if (!this.live() || !this.terminal || this.currentInputText.length === 0) return;
+    if (!this.live() || !this.terminal) return;
+    const real = this.readRealLine();
+    if (real) {
+      // Select exactly what the shell shows; the erase that follows uses the same length.
+      const text = real.atEnd ? real.beforeCursor : real.full;
+      if (!text.length) return;
+      this.confirmedLineText = text;
+      if (text !== this.currentInputText || !this.inputSynced || this.inputCursorAtEnd !== real.atEnd) {
+        this.currentInputText = text;
+        this.inputSynced = true;
+        this.inputCursorAtEnd = real.atEnd;
+        this.hooks.inputChanged?.(this);
+      }
+      this.terminal.select(real.column, real.row, text.length);
+      this.currentInputSelectionActive = true;
+      return;
+    }
+    if (this.currentInputText.length === 0) return;
     const buffer = this.terminal.buffer.active;
     const row = buffer.baseY + buffer.cursorY;
     const startColumn = Math.max(0, buffer.cursorX - this.currentInputText.length);
@@ -454,9 +759,15 @@ export class TerminalPaneRuntime {
     const length = this.currentInputText.length;
     this.currentInputSelectionActive = false;
     if (length <= 0) return;
+    // The erase works backwards from the cursor: move to the end of the line first when it is not there.
+    const toEnd = this.inputCursorAtEnd ? '' : TERMINAL_END_KEY;
     this.currentInputText = '';
+    this.confirmedLineText = '';
+    this.inputCursorAtEnd = true;
+    // Erasing the tracked length empties the shell line only if the tracker was in sync; inputSynced stays as is.
+    this.hooks.inputChanged?.(this);
     this.terminal?.clearSelection();
-    await this.write('\u007f'.repeat(length));
+    await this.write(toEnd + eraseTypedInput(length));
   }
 
   // ---- clipboard, commands, text --------------------------------------------------------------------
@@ -472,7 +783,11 @@ export class TerminalPaneRuntime {
       console.debug('Persistent terminal clipboard paste unavailable', error);
       return '';
     });
-    if (text) await this.write(text);
+    if (!text || !this.live()) return;
+    // The pasted text lands on the typed line too (a Tab or escape sequence in it desyncs the tracker).
+    this.updateTrackedLine(text);
+    this.hooks.inputChanged?.(this);
+    await this.write(text);
   }
 
   selectedCommand(): TerminalCommandRecord | null {
@@ -515,6 +830,13 @@ export class TerminalPaneRuntime {
       this.applyCwd(marker.cwd);
     }
     if (marker.kind === 'end') this.hooks.commandEnded(this.session.sessionId);
+    // A new prompt invalidates the input anchor; the command-start marker (when the shell emits one) sits exactly
+    // at the input start, so it re-anchors a line nothing has been typed on yet.
+    if (marker.kind === 'prompt') this.dropInputAnchor();
+    if (marker.kind === 'command' && this.currentInputText === '') {
+      this.dropInputAnchor();
+      this.captureInputAnchor();
+    }
     return true;
   }
 

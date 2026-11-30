@@ -111,6 +111,7 @@
     "src/features/task-preview/previewEmits.ts"
   ],
   "src/components/TerminalPanelSurface.svelte": [
+    "src/features/terminal/TerminalAutocomplete.svelte",
     "src/features/terminal/TerminalCommandActions.ts",
     "src/features/terminal/TerminalContextMenu.svelte",
     "src/features/terminal/TerminalHeaderIcon.svelte",

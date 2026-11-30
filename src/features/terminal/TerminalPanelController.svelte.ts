@@ -10,6 +10,7 @@ import {
   writeStackTerminal,
   type StackTerminalSession
 } from '../../lib/persistentTerminal';
+import { hideTerminalPanel, readTerminalHistory } from '../../lib/terminalPanel';
 import { TerminalCommandActions } from './TerminalCommandActions';
 import type { TerminalPaneRuntime, TerminalPaneHooks } from './TerminalPaneRuntime.svelte';
 import { TerminalRuntimeRegistry, type TerminalPanelNotice } from './TerminalRuntimeRegistry.svelte';
@@ -17,6 +18,8 @@ import { TerminalSessionOperations } from './TerminalSessionOperations.svelte';
 import { TerminalSessionStore } from './TerminalSessionStore.svelte';
 import { TerminalUiState } from './TerminalUiState.svelte';
 import { buildTerminalActionState } from './terminalActionState';
+import { buildTerminalSuggestions, stepSuggestionIndex, type TerminalSuggestion } from './terminalAutocomplete';
+import { recentTerminalCommands, recentTerminalDirectories } from './terminalHistory';
 import { getTerminalAction, type TerminalActionId, type TerminalActionState } from './terminalActions';
 import { errorMessage, reportTerminalError } from './terminalErrors';
 import { clampTerminalFontSize, TERMINAL_DEFAULT_FONT_SIZE } from './terminalInput';
@@ -45,7 +48,8 @@ export const TERMINAL_PANEL_OPEN_EVENT = EVENTS.terminalPanelOpen;
 export const TERMINAL_IDLE_PREWARM_DELAY_MS = 5_000;
 const POST_OPEN_FIT_RETRY_MS = 60;
 // Menu triggers are safe so a press on an open menu's trigger toggles it instead of closing then reopening.
-const OUTSIDE_POINTER_SAFE_SELECTOR = '.terminal-toolbar, .terminal-toolbar-menu, .terminal-menu-trigger, .terminal-panel-context-menu, .terminal-search, .terminal-quick-select';
+const OUTSIDE_POINTER_SAFE_SELECTOR = '.terminal-toolbar, .terminal-toolbar-menu, .terminal-menu-trigger, .terminal-panel-context-menu, .terminal-search, .terminal-quick-select, .terminal-autocomplete';
+const SESSION_HISTORY_LIMIT = 100;
 
 const ACTION_KEYBINDINGS: Partial<Record<TerminalActionId, TerminalKeybindingId>> = {
   splitVertical: 'splitRight',
@@ -69,6 +73,10 @@ export class TerminalPanelController implements TerminalKeyActions {
 
   fontSize = $state(TERMINAL_DEFAULT_FONT_SIZE);
   private selectionRevision = $state(0);
+  /** Shell history file entries (newest first), loaded once per mount; empty when unavailable. */
+  private persistedHistory = $state.raw<string[]>([]);
+  private persistedHistoryRequested = false;
+  private persistedHistoryLoad = 0;
 
   private readonly topBar = new TopBarTerminalActivity();
   private transport!: TerminalTransport;
@@ -105,6 +113,10 @@ export class TerminalPanelController implements TerminalKeyActions {
       outputObserved: (sessionId) => this.topBar.output(sessionId),
       commandSubmitted: (sessionId, text) => this.topBar.commandSubmitted(sessionId, text),
       commandEnded: (sessionId) => this.topBar.clear(sessionId, true),
+      inputChanged: (runtime) => {
+        if (runtime.currentInputText) this.loadPersistedHistory();
+        this.ui.trackSuggestionInput(runtime.runtimeId, runtime.currentInputText, runtime.inputSynced && runtime.inputCursorAtEnd);
+      },
       patchSession: (sessionId, patch) => this.registry.patchSession(sessionId, patch),
       sessionEnded: (sessionId) => this.store.patchSession(sessionId, { running: false }),
       report: reportTerminalError
@@ -129,6 +141,41 @@ export class TerminalPanelController implements TerminalKeyActions {
       sessionCreationInFlight: this.operations.creatingSession
     });
   });
+
+  /**
+   * Autocomplete options for the active pane's typed line; empty whenever the dropdown must stay hidden:
+   * no live pane, the line belongs to another pane, empty input, dismissed, another overlay open, or a
+   * full-screen app on the alternate buffer (read on each recompute; xterm does not report it reactively).
+   */
+  suggestions: TerminalSuggestion[] = $derived.by(() => {
+    const ui = this.ui;
+    const runtime = this.activeRuntime;
+    const input = ui.suggestionInput;
+    if (!runtime || runtime.runtimeId !== ui.suggestionOwner || ui.suggestionsDismissed || !ui.suggestionInputSynced) return [];
+    if (!input.trim() || ui.searchOpen || ui.quickSelectOpen || ui.contextMenu) return [];
+    if (!runtime.live() || runtime.isAlternateBuffer()) return [];
+    const commandState = runtime.commandState;
+    return buildTerminalSuggestions({
+      input,
+      sessionHistory: recentTerminalCommands(commandState, SESSION_HISTORY_LIMIT).map((record) => record.commandText?.trim() ?? ''),
+      persistedHistory: this.persistedHistory,
+      recentDirectories: recentTerminalDirectories(commandState)
+    });
+  });
+
+  get suggestionsOpen(): boolean {
+    return this.suggestions.length > 0;
+  }
+
+  /** Highlighted option index, -1 for none; never past the end of the current list. */
+  get suggestionIndex(): number {
+    const index = this.ui.suggestionIndex;
+    return index >= 0 && index < this.suggestions.length ? index : -1;
+  }
+
+  get suggestionHighlighted(): boolean {
+    return this.suggestionIndex >= 0;
+  }
 
   get panelNotice(): TerminalPanelNotice | null {
     return this.operations.notice;
@@ -183,8 +230,37 @@ export class TerminalPanelController implements TerminalKeyActions {
     this.releaseKeybindings = addShellPreferencesChangeListener((preferences) => {
       this.keybindings = normalizeTerminalKeybindings(preferences.terminalKeybindings);
     });
+    this.persistedHistory = [];
+    this.persistedHistoryRequested = false;
     this.scheduleIdlePrewarm();
     return () => this.dispose();
+  }
+
+  /**
+   * On the first typed character after mount or a panel (re)open, so mount and idle prewarm stay free of extra
+   * IPC and a long-lived hidden window still picks up history written meanwhile. The previous list stays until
+   * the new one arrives; a failure only means no shell-history suggestions (retried after the next open).
+   */
+  private loadPersistedHistory(): void {
+    if (this.persistedHistoryRequested || this.disposedFlag) return;
+    this.persistedHistoryRequested = true;
+    const load = ++this.persistedHistoryLoad;
+    void Promise.resolve()
+      .then(() => readTerminalHistory())
+      .then(
+        (entries) => {
+          if (this.disposedFlag || load !== this.persistedHistoryLoad || !Array.isArray(entries)) return;
+          this.persistedHistory = entries.filter((entry) => typeof entry === 'string');
+        },
+        (error) => console.debug('Terminal shell history unavailable', error)
+      );
+  }
+
+  /** The header close button: hides the panel window; sessions keep running. */
+  hidePanel(): void {
+    void Promise.resolve()
+      .then(() => hideTerminalPanel())
+      .catch((error) => reportTerminalError('Hiding the terminal panel failed', error));
   }
 
   private dispose(): void {
@@ -324,6 +400,7 @@ export class TerminalPanelController implements TerminalKeyActions {
 
   handlePanelOpen(): void {
     this.cancelIdlePrewarm();
+    this.persistedHistoryRequested = false;
     if (!this.activeRuntime) void this.startTerminal('first-open').catch((error) => reportTerminalError('Terminal start failed', error));
     for (const runtime of this.registry.live()) {
       runtime.visibleResizeSettled = false;
@@ -436,6 +513,7 @@ export class TerminalPanelController implements TerminalKeyActions {
     );
     this.ui.closeHeaderMenu();
     this.ui.contextMenu = { x: position.x, y: position.y };
+    this.ui.dismissSuggestions();
     this.selectionRevision += 1;
     this.activeRuntime?.terminal?.focus();
   }
@@ -472,6 +550,47 @@ export class TerminalPanelController implements TerminalKeyActions {
 
   copySelectedCommandOutput(): void {
     void this.commands.copySelectedCommandOutput();
+  }
+
+  // ---- autocomplete dropdown ------------------------------------------------------------------------
+
+  moveSuggestion(delta: 1 | -1): void {
+    const index = stepSuggestionIndex(this.suggestionIndex, delta, this.suggestions.length);
+    this.ui.suggestionIndex = index;
+    this.ui.suggestionHighlightSource = index >= 0 ? 'keyboard' : null;
+  }
+
+  highlightSuggestion(index: number): void {
+    if (index < 0 || index >= this.suggestions.length) return;
+    this.ui.suggestionIndex = index;
+    this.ui.suggestionHighlightSource = 'pointer';
+  }
+
+  /** `run` (Enter) runs only a keyboard highlight; a row highlighted by hovering is filled in, never run. */
+  acceptHighlightedSuggestion(options: { run?: boolean } = {}): void {
+    const index = this.suggestionIndex;
+    if (index < 0) return;
+    const run = Boolean(options.run) && this.ui.suggestionHighlightSource === 'keyboard';
+    this.acceptSuggestion(index, { run });
+  }
+
+  /**
+   * Replaces the typed line with the option and closes the dropdown, keeping terminal focus. With `run` (Enter)
+   * the line is also submitted; otherwise (Tab, click) it is only filled in.
+   */
+  acceptSuggestion(index: number, options: { run?: boolean } = {}): void {
+    const suggestion = this.suggestions[index];
+    const runtime = this.activeRuntime;
+    if (!suggestion || !runtime) return;
+    const done = options.run ? runtime.runInput(suggestion.text) : runtime.replaceInput(suggestion.text);
+    done.catch((error) => reportTerminalError(options.run ? 'Running the terminal suggestion failed' : 'Inserting the terminal suggestion failed', error));
+    // Hidden until the line changes again, so the accepted text does not reopen its own list.
+    this.ui.dismissSuggestions();
+    runtime.terminal?.focus();
+  }
+
+  dismissSuggestions(): void {
+    this.ui.dismissSuggestions();
   }
 
   // ---- actions --------------------------------------------------------------------------------------

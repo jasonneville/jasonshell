@@ -16,3 +16,7 @@ export function showTerminalPanel(request: ShowTerminalPanelRequest): Promise<vo
 export function hideTerminalPanel(): Promise<void> {
   return invoke(IPC_COMMANDS.hideTerminalPanel);
 }
+
+export function readTerminalHistory(): Promise<string[]> {
+  return invoke(IPC_COMMANDS.readTerminalHistory);
+}

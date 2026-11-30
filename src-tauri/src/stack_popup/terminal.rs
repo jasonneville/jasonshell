@@ -1525,7 +1525,7 @@ fn powershell_augmented_path() -> Option<String> {
 fn powershell_startup_script() -> String {
     [
         "$ErrorActionPreference = 'Continue'",
-        "if (Get-Module -ListAvailable -Name PSReadLine) { Import-Module PSReadLine; Set-PSReadLineOption -Colors @{ InlinePrediction = \"`e[38;5;240m\"; ListPrediction = \"`e[38;5;244m\"; ListPredictionSelected = \"`e[48;5;238m\" }; Set-PSReadLineKeyHandler -Key RightArrow -Function AcceptSuggestion; Set-PSReadLineKeyHandler -Key Tab -ScriptBlock { $beforeLine = $null; $beforeCursor = $null; [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$beforeLine, [ref]$beforeCursor); $linePrefix = $beforeLine.Substring(0, $beforeCursor); $currentToken = ($linePrefix -split '\\s+')[-1].Trim([char]34, [char]39); if ($currentToken -and (Test-Path -LiteralPath $currentToken -PathType Container)) { [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext(); return }; [Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion(); $afterLine = $null; $afterCursor = $null; [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$afterLine, [ref]$afterCursor); if ($beforeLine -eq $afterLine -and $beforeCursor -eq $afterCursor) { [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext() } }; Set-PSReadLineKeyHandler -Key Shift+Tab -Function TabCompletePrevious; Set-PSReadLineKeyHandler -Key Ctrl+Spacebar -Function MenuComplete }",
+        "if (Get-Module -ListAvailable -Name PSReadLine) { Import-Module PSReadLine; Set-PSReadLineOption -Colors @{ InlinePrediction = \"`e[38;5;240m\"; ListPrediction = \"`e[38;5;244m\"; ListPredictionSelected = \"`e[48;5;238m\" }; try { Set-PSReadLineOption -PredictionSource None -ErrorAction Stop } catch {}; Set-PSReadLineKeyHandler -Key Tab -ScriptBlock { $beforeLine = $null; $beforeCursor = $null; [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$beforeLine, [ref]$beforeCursor); $linePrefix = $beforeLine.Substring(0, $beforeCursor); $currentToken = ($linePrefix -split '\\s+')[-1].Trim([char]34, [char]39); if ($currentToken -and (Test-Path -LiteralPath $currentToken -PathType Container)) { [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext(); return }; [Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion(); $afterLine = $null; $afterCursor = $null; [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$afterLine, [ref]$afterCursor); if ($beforeLine -eq $afterLine -and $beforeCursor -eq $afterCursor) { [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext() } }; Set-PSReadLineKeyHandler -Key Shift+Tab -Function TabCompletePrevious; Set-PSReadLineKeyHandler -Key Ctrl+Spacebar -Function MenuComplete }",
         "Set-Alias -Name ls -Value Get-ChildItem -Force -ErrorAction SilentlyContinue",
         "Set-Alias -Name ll -Value Get-ChildItem -Force -ErrorAction SilentlyContinue",
         "Set-Alias -Name clear -Value Clear-Host -Force -ErrorAction SilentlyContinue",
@@ -1880,8 +1880,8 @@ mod tests {
         let startup_script = powershell_startup_script();
         assert!(startup_script.contains("InlinePrediction = \"`e[38;5;240m\""));
         assert!(startup_script.contains("ListPrediction = \"`e[38;5;244m\""));
-        assert!(startup_script
-            .contains("Set-PSReadLineKeyHandler -Key RightArrow -Function AcceptSuggestion"));
+        assert!(startup_script.contains("Set-PSReadLineOption -PredictionSource None"));
+        assert!(!startup_script.contains("-Key RightArrow"));
         assert!(startup_script.contains("Set-PSReadLineKeyHandler -Key Tab -ScriptBlock"));
         assert!(startup_script.contains("$linePrefix = $beforeLine.Substring(0, $beforeCursor)"));
         assert!(startup_script

@@ -600,6 +600,7 @@
     "name": "hide_terminal_panel",
     "path": "terminal_panel::hide_terminal_panel",
     "windows": [
+      "terminal-panel",
       "top-bar"
     ],
     "thread": "main",
@@ -951,6 +952,14 @@
     ],
     "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "read_terminal_history",
+    "path": "terminal_panel::read_terminal_history",
+    "windows": [
+      "terminal-panel"
+    ],
+    "thread": "async"
   },
   {
     "name": "record_diagnostic",

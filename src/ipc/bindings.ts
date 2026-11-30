@@ -129,6 +129,11 @@ export const commands = {
 	publishSearchPanel: (payload: SearchPanelPayload, options?: InvokeOptions) => __TAURI_INVOKE<void>("publish_search_panel", { payload }, options),
 	readStackBasicTextFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StackBasicTextFile>("read_stack_basic_text_file", { path }, options),
 	readStackFolder: (path: string, offset: SafeUsize, limit: SafeUsize | null, sessionId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StackFolderPage>("read_stack_folder", { path, offset, limit, sessionId }, options),
+	/**
+	 *  PSReadLine shell history for the autocomplete dropdown, newest first. Missing file or any
+	 *  read failure yields an empty list: history is a convenience, never an error surface.
+	 */
+	readTerminalHistory: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("read_terminal_history", undefined, options),
 	recordDiagnostic: (entry: IncomingDiagnosticEntry, options?: InvokeOptions) => __TAURI_INVOKE<void>("record_diagnostic", { entry }, options),
 	relayShellEvent: (event: ShellRelayEvent, options?: InvokeOptions) => __TAURI_INVOKE<void>("relay_shell_event", { event }, options),
 	renameStackItem: (path: string, newName: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("rename_stack_item", { path, newName }, options),
@@ -2406,6 +2411,7 @@ export const COMMAND_NAMES = {
 	publishSearchPanel: "publish_search_panel",
 	readStackBasicTextFile: "read_stack_basic_text_file",
 	readStackFolder: "read_stack_folder",
+	readTerminalHistory: "read_terminal_history",
 	recordDiagnostic: "record_diagnostic",
 	relayShellEvent: "relay_shell_event",
 	renameStackItem: "rename_stack_item",
@@ -2580,7 +2586,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"hide_task_gallery_on_focus_loss": ["task-gallery"],
 	"hide_task_gallery_window_preview": [],
 	"hide_task_window_preview": ["bottom-bar"],
-	"hide_terminal_panel": ["top-bar"],
+	"hide_terminal_panel": ["terminal-panel", "top-bar"],
 	"hide_tray_panel": ["top-bar", "tray-panel"],
 	"import_speech_model": ["settings-panel"],
 	"import_speech_model_folder": ["settings-panel"],
@@ -2620,6 +2626,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"publish_search_panel": ["top-bar"],
 	"read_stack_basic_text_file": ["stack-popup"],
 	"read_stack_folder": ["stack-popup"],
+	"read_terminal_history": ["terminal-panel"],
 	"record_diagnostic": [],
 	"relay_shell_event": ["bottom-bar", "context-menu-overlay", "search-panel", "task-gallery", "task-preview", "terminal-panel", "top-bar"],
 	"rename_stack_item": ["stack-popup"],

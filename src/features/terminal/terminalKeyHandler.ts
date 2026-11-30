@@ -39,6 +39,14 @@ export interface TerminalKeyActions {
   runPaneAction(id: TerminalPaneActionId): void;
   activatePane(paneId: string): void;
   copySelectedCommandOutput(): void;
+  /** The autocomplete dropdown is showing for the active pane. */
+  readonly suggestionsOpen: boolean;
+  /** An option of the open dropdown is highlighted. */
+  readonly suggestionHighlighted: boolean;
+  moveSuggestion(delta: 1 | -1): void;
+  /** `run`: submit it as if typed and Entered (keyboard highlight only); otherwise only fill the line in. */
+  acceptHighlightedSuggestion(options?: { run?: boolean }): void;
+  dismissSuggestions(): void;
 }
 
 /** What the handler needs from the pane that received the key. */
@@ -51,6 +59,8 @@ export interface TerminalKeyRuntime {
   copySelection(): Promise<void>;
   jumpToCommand(direction: -1 | 1): void;
   paste(): Promise<void>;
+  /** The shell is about to edit the typed line in a way the tracker cannot follow (Tab completion). */
+  markInputUnsynced?(): void;
 }
 
 /**
@@ -80,6 +90,26 @@ export function handleTerminalKey(
     if (target) actions.openQuickSelectTarget(target);
     return false;
   }
+  // Autocomplete dropdown: only plain keys, and only these; everything else (typing included) reaches the shell.
+  // preventDefault on keydown also stops the browser's follow-up keypress (Enter) from reaching xterm.
+  if (down && actions.suggestionsOpen && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      swallow();
+      actions.moveSuggestion(event.key === 'ArrowDown' ? 1 : -1);
+      return false;
+    }
+    if ((event.key === 'Enter' || event.key === 'Tab') && actions.suggestionHighlighted) {
+      swallow();
+      // Enter runs a keyboard-highlighted suggestion (the controller fills in a hovered one); Tab only fills in.
+      actions.acceptHighlightedSuggestion({ run: event.key === 'Enter' });
+      return false;
+    }
+    if (event.key === 'Escape') {
+      swallow();
+      actions.dismissSuggestions();
+      return false;
+    }
+  }
   if (down && isTerminalFontZoomKey(event)) { swallow(); actions.zoomFont(event.key === '-' ? -1 : 1); return false; }
   if (down && event.ctrlKey && key === 'f') { actions.openSearch(); return false; }
   if (down && actions.searchOpen && event.key === 'Escape') { actions.closeSearch(); return false; }
@@ -107,5 +137,7 @@ export function handleTerminalKey(
     runtime.paste().catch((error) => onError('Pasting into the terminal failed', error));
     return false;
   }
+  // Tab reaches the shell, which may complete the line: stop trusting the tracked text right away.
+  if (down && event.key === 'Tab' && !event.isComposing) runtime.markInputUnsynced?.();
   return true;
 }

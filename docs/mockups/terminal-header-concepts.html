@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terminal Header Concepts</title>
+<style>
+/* Source: src/app.css base-dark tokens + src/ui/tokens.css scale; TerminalPanelSurface.css proportions.
+   Pane chrome and split panes below each header are rendered as-is (unchanged) for context.
+   Offline study: no external requests. Icons are inline stand-ins for the app's Material Symbols set. */
+:root{
+  color-scheme:dark;
+  --js-color-bg:#090c13;--js-color-text:#eef3ff;--js-color-text-strong:#fbfdff;--js-color-text-muted:rgba(222,230,248,.7);
+  --js-color-surface:rgba(13,17,27,.985);--js-color-surface-raised:rgba(24,30,43,.985);--js-color-control:rgba(255,255,255,.07);
+  --js-color-control-hover:rgba(138,167,255,.16);--js-color-border:rgba(227,235,255,.14);--js-color-border-soft:rgba(227,235,255,.08);
+  --js-color-accent:#8aa7ff;--js-color-accent-border:rgba(138,167,255,.54);--js-color-accent-soft:rgba(138,167,255,.12);
+  --js-status-success:#5cd695;--js-status-warning:#ffd54f;--js-status-danger:#ff8a80;
+  --js-bg-bar:var(--js-color-surface-raised);--js-bg-control:var(--js-color-control);
+  --js-font-sans:'Segoe UI Variable Text','Google Sans','Segoe UI',system-ui,sans-serif;
+  --js-font-mono:'Google Sans Code','Cascadia Code','Cascadia Mono',Consolas,ui-monospace,monospace;
+  --js-text-caption:12px;--js-text-body:13px;--js-radius-sm:4px;--js-radius-md:8px;
+  --s05:2px;--s1:4px;--s15:6px;--s2:8px;--s3:12px;--js-target-min:24px;
+  --js-elevation-2:0 12px 32px rgba(0,0,0,.45);
+  font-family:var(--js-font-sans);font-size:14px;line-height:1.5;color:var(--js-color-text);background:var(--js-color-bg);
+}
+*{box-sizing:border-box}body{margin:0;background:var(--js-color-bg)}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--js-color-accent);outline-offset:-2px}
+h1,h2,h3,p{margin:0}
+main{max-width:1180px;margin:auto;padding:40px 24px 64px}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.16em;color:var(--js-color-accent);font-weight:700}
+h1{font-size:clamp(26px,4vw,40px);font-weight:650;letter-spacing:-.03em;line-height:1.15;margin:10px 0 12px}
+.lede{color:var(--js-color-text-muted);max-width:70ch;font-size:14px}
+.tag{display:inline-block;border:1px solid var(--js-color-border);border-radius:3px;padding:2px 7px;font-size:11px;color:var(--js-color-text-muted);margin-top:12px}
+section.card{margin-top:36px;background:#0e131d;border:1px solid var(--js-color-border-soft);border-radius:10px;overflow:visible}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:18px 20px 12px;flex-wrap:wrap}
+.card-head h2{font-size:19px;letter-spacing:-.01em}
+.num{font-family:var(--js-font-mono);font-size:12px;color:var(--js-color-accent);display:block;margin-bottom:2px}
+.card-head p{color:var(--js-color-text-muted);font-size:13px;max-width:62ch;margin-top:4px}
+.controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.controls button,.controls label{font-size:12px;min-height:30px;padding:3px 10px;border:1px solid var(--js-color-border);background:var(--js-color-control);border-radius:var(--js-radius-sm);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.controls button[aria-pressed=true]{background:var(--js-color-accent);color:#0b1020;border-color:var(--js-color-accent)}
+.controls input[type=range]{width:160px;accent-color:var(--js-color-accent)}
+.stage{padding:14px 20px 18px;background:#0a0e16;border-top:1px solid var(--js-color-border-soft);border-bottom:1px solid var(--js-color-border-soft);display:flex;justify-content:center}
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding:16px 20px 20px;font-size:13px;color:var(--js-color-text-muted)}
+.notes h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--js-color-text);margin-bottom:6px;font-weight:650}
+.notes ul{margin:0;padding-left:18px}.notes li{margin:2px 0}
+.pros h3{color:var(--js-status-success)}.cons h3{color:var(--js-status-warning)}
+@media(max-width:820px){.notes{grid-template-columns:1fr}}
+
+/* ---------- App frame (faithful) ---------- */
+.frame{container:hdr/inline-size;width:100%;max-width:1040px;background:var(--js-color-bg);border:1px solid var(--js-color-border);border-radius:6px;position:relative;transition:max-width .2s}
+.frame.narrow{max-width:380px}
+@media(prefers-reduced-motion:reduce){.frame{transition:none}*{animation:none!important}}
+.hdr{position:relative;z-index:20;background:var(--js-bg-bar);border-bottom:1px solid var(--js-color-border-soft);border-radius:6px 6px 0 0;font-size:var(--js-text-caption)}
+.body{height:250px;padding:var(--s15);display:flex;gap:var(--s15);overflow:hidden;border-radius:0 0 6px 6px}
+.pane{flex:1 1 0;min-width:0;background:var(--js-color-surface);border:1px solid var(--js-color-border-soft);border-radius:var(--js-radius-md);display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.pane.focused{border-color:var(--js-color-accent-border)}
+.pane-chrome{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;min-height:1.55rem;padding:2px 2px 2px 8px;border-bottom:1px solid var(--js-color-border-soft);color:var(--js-color-text-muted);font-size:var(--js-text-caption)}
+.pane-chrome span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane-close{width:24px;height:24px;margin-block:-2px;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:0;border-radius:var(--js-radius-sm);color:inherit;cursor:pointer}
+.pane-close:hover{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.out{font-family:var(--js-font-mono);font-size:var(--js-text-body);line-height:1.25;padding:6px 8px;white-space:pre;overflow:hidden;color:#d9e2f5}
+.out .p{color:var(--js-color-accent)}.out .g{color:var(--js-status-success)}.out .m{color:var(--js-color-text-muted)}
+.cur{display:inline-block;width:7px;height:14px;background:#d9e2f5;vertical-align:-2px}
+
+/* ---------- shared bits ---------- */
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+svg.i.sm{width:14px;height:14px}
+.ib{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;border-radius:var(--js-radius-sm);color:var(--js-color-text-muted);cursor:pointer;position:relative;flex:none}
+.ib:hover,.ib[aria-expanded=true]{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.ib:disabled{opacity:.4;cursor:default;background:transparent}
+.ib.close:hover{background:rgba(255,138,128,.14);color:var(--js-color-text)}
+.vsep{width:1px;align-self:stretch;margin:6px 4px;background:var(--js-color-border)}
+kbd{font-family:var(--js-font-sans);font-size:11px;color:var(--js-color-text-muted);background:rgba(255,255,255,.05);border:1px solid var(--js-color-border);border-bottom-width:2px;border-radius:3px;padding:0 5px;white-space:nowrap;line-height:16px}
+/* tooltip: label + shortcut, like IconButton tooltips */
+[data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);right:0;z-index:60;white-space:nowrap;background:#1d2433;border:1px solid var(--js-color-border);color:var(--js-color-text);font-size:11px;padding:3px 7px;border-radius:4px;box-shadow:var(--js-elevation-2);pointer-events:none}
+.tl[data-tip]:hover::after,.tl[data-tip]:focus-visible::after{right:auto;left:0}
+/* menus */
+.mw{position:relative;display:inline-flex}
+.menu{position:absolute;top:calc(100% + 4px);right:0;z-index:50;min-width:230px;max-height:300px;overflow:auto;background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);border-radius:var(--js-radius-md);box-shadow:var(--js-elevation-2);padding:4px;display:grid;gap:1px;font-size:var(--js-text-caption)}
+.menu.left{right:auto;left:0}
+.menu[hidden]{display:none}
+.menu .h{color:var(--js-color-text-muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:6px 8px 2px}
+.menu .h:first-child{padding-top:2px}
+.menu hr{border:0;border-top:1px solid var(--js-color-border-soft);margin:3px 2px}
+.mi{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:26px;padding:2px 8px;background:transparent;border:0;border-radius:var(--js-radius-sm);text-align:left;cursor:pointer;color:var(--js-color-text)}
+.mi:hover,.mi:focus-visible{background:var(--js-color-control-hover)}
+.mi .lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi.danger{color:var(--js-status-danger)}
+.mi:disabled{opacity:.45}
+.mi .mono{font-family:var(--js-font-mono)}
+.menu .empty{color:var(--js-color-text-muted);padding:4px 8px}
+
+/* ---------- 00 CURRENT (faithful) ---------- */
+.c0{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:6px 8px;min-height:2.35rem;padding:6px 8px}
+.c0 .tabs{display:flex;align-self:stretch;min-width:0;overflow-x:auto;scrollbar-width:none}
+.c0 .tab{display:grid;grid-template-columns:minmax(0,1fr) 1rem;align-items:center;flex:0 0 auto;min-width:5.5rem;max-width:11rem;background:var(--js-color-surface);border:1px solid var(--js-color-border);color:var(--js-color-text-muted)}
+.c0 .tab.active{background:var(--js-color-surface-raised);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.c0 .tab button{background:transparent;border:0;color:inherit;font-size:12px;padding:4px 4px 4px 8px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.c0 .tab small{color:var(--js-status-success);justify-self:center;font-size:12px}
+.c0 .new{background:var(--js-color-surface);border:1px solid var(--js-color-border);font-weight:600;padding:4px 8px;min-width:1.7rem;color:var(--js-color-text);cursor:pointer}
+.c0 .acts{display:flex;align-items:center;gap:6px}
+.c0 .tb{display:flex;gap:4px;align-items:center;position:relative}
+.c0 .tb>button,.c0 .tb .mw>button{background:var(--js-bg-control);border:1px solid var(--js-color-border);border-radius:var(--js-radius-sm);font-size:12px;min-height:24px;padding:0 6px;cursor:pointer;white-space:nowrap}
+.c0 .tb>button:hover{background:var(--js-color-control-hover)}
+.c0 .x{width:24px;height:24px}
+@container hdr (max-width:400px){
+  .c0{grid-template-columns:minmax(0,1fr)}
+  .c0 .acts{align-items:flex-start}
+  .c0 .tb{flex-wrap:wrap;flex:1 1 auto}
+}
+.anchor{position:relative;display:inline-flex}
+.anno{position:absolute;top:-9px;right:-7px;z-index:30;width:17px;height:17px;border-radius:50%;background:var(--js-status-warning);color:#1a1400;font:700 10px/17px var(--js-font-sans);text-align:center;font-style:normal;pointer-events:none;box-shadow:0 0 0 2px #0a0e16}
+.hide-anno .anno{display:none}
+.issues{padding:16px 20px 20px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 28px;font-size:13px;color:var(--js-color-text-muted)}
+.issues div{display:grid;grid-template-columns:22px 1fr;gap:6px}
+.issues b{color:var(--js-color-text);font-weight:600}
+.issues i{font-style:normal;width:18px;height:18px;border-radius:50%;background:var(--js-status-warning);color:#1a1400;font:700 10px/18px var(--js-font-sans);text-align:center;margin-top:1px}
+@media(max-width:820px){.issues{grid-template-columns:1fr}}
+
+/* ---------- 01 Grouped icon bar ---------- */
+.c1{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 6px 4px 8px}
+.c1 .tabs{display:flex;gap:2px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none;align-items:center}
+.c1 .tab{position:relative;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border-radius:6px;color:var(--js-color-text-muted);flex:0 0 auto;max-width:12rem;cursor:pointer;border:0;background:transparent}
+.c1 .tab:hover{background:var(--js-color-control)}
+.c1 .tab.active{background:var(--js-color-surface);color:var(--js-color-text-strong);box-shadow:inset 0 0 0 1px var(--js-color-border)}
+.c1 .tab.active::after{content:'';position:absolute;left:10px;right:10px;bottom:0;height:2px;border-radius:2px;background:var(--js-color-accent)}
+.c1 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c1 .tab .x{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;opacity:0}
+.c1 .tab:hover .x,.c1 .tab.active .x{opacity:1}.c1 .tab .x:hover{background:var(--js-color-control-hover)}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--js-status-success)}
+.dot.off{background:transparent;box-shadow:inset 0 0 0 1.5px var(--js-color-text-muted)}
+.c1 .grp{display:flex;align-items:center;gap:1px;padding:2px;border-radius:6px;background:rgba(255,255,255,.03);border:1px solid var(--js-color-border-soft)}
+.c1 .bar{display:flex;align-items:center;gap:6px;flex:none}
+.c1 .ovf{display:none}
+@container hdr (max-width:620px){.c1 .g-dir,.c1 .g-tools{display:none}.c1 .ovf{display:flex}}
+@container hdr (max-width:420px){.c1 .g-split{display:none}.c1 .tab{max-width:8rem}}
+
+/* ---------- 02 Split button + grouped overflow ---------- */
+.c2{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 6px 4px 8px}
+.c2 .tabs{display:flex;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none;align-items:center}
+.c2 .tab{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 4px 0 9px;border-radius:var(--js-radius-sm);background:var(--js-color-control);border:1px solid transparent;color:var(--js-color-text-muted);flex:0 0 auto;max-width:12rem;cursor:pointer}
+.c2 .tab.active{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.c2 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c2 .tab .x{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:3px}
+.c2 .tab .x:hover{background:var(--js-color-control-hover)}
+.sbtn{display:inline-flex;border:1px solid var(--js-color-border);border-radius:var(--js-radius-sm);background:var(--js-color-control);height:28px}
+.sbtn>button,.sbtn .mw>button{display:inline-flex;align-items:center;gap:6px;background:transparent;border:0;padding:0 8px;cursor:pointer;color:var(--js-color-text);font-size:12px;position:relative}
+.sbtn>button:hover,.sbtn .mw>button:hover,.sbtn .mw>button[aria-expanded=true]{background:var(--js-color-control-hover)}
+.sbtn .mw>button{border-left:1px solid var(--js-color-border);padding:0 4px}
+.c2 .right{display:flex;align-items:center;gap:4px;flex:none}
+@container hdr (max-width:460px){.c2 .sbtn .lbl{display:none}.c2 .tab{max-width:7.5rem}}
+
+/* ---------- 03 Two-tier context strip ---------- */
+.c3 .row1{display:flex;align-items:flex-end;gap:2px;padding:6px 6px 0 8px;min-height:36px}
+.c3 .tabs{display:flex;gap:2px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none;align-items:flex-end}
+.c3 .tab{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 4px 0 11px;border-radius:7px 7px 0 0;color:var(--js-color-text-muted);flex:0 0 auto;max-width:12rem;cursor:pointer;border:1px solid transparent;border-bottom:0;position:relative;top:1px}
+.c3 .tab:hover{background:var(--js-color-control)}
+.c3 .tab.active{background:var(--js-color-surface);border-color:var(--js-color-border-soft);color:var(--js-color-text-strong)}
+.c3 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c3 .tab .x{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px}
+.c3 .tab .x:hover{background:var(--js-color-control-hover)}
+.c3 .row1 .ib{margin-bottom:2px}
+.c3 .row2{display:flex;align-items:center;gap:6px;padding:3px 6px 3px 10px;background:var(--js-color-surface);border-top:1px solid var(--js-color-border-soft);min-height:34px}
+.c3 .cwd{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;color:var(--js-color-text-muted);font-family:var(--js-font-mono);font-size:12px}
+.c3 .path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.c3 .path b{color:var(--js-color-text);font-weight:500}
+.c3 .cwd-acts{display:flex;gap:1px;flex:none}
+.c3 .find{display:inline-flex;align-items:center;gap:8px;height:26px;padding:0 6px 0 8px;border:1px solid var(--js-color-border);border-radius:var(--js-radius-sm);background:var(--js-color-control);color:var(--js-color-text-muted);cursor:pointer;font-size:12px;min-width:150px;position:relative}
+.c3 .find:hover{border-color:var(--js-color-accent-border)}
+.c3 .find kbd{margin-left:auto}
+.c3 .ovf{display:none}
+@container hdr (max-width:620px){.c3 .find{min-width:0}.c3 .find .lbl,.c3 .find kbd{display:none}}
+@container hdr (max-width:460px){.c3 .cwd-acts,.c3 .r2-tools{display:none}.c3 .ovf{display:inline-flex}}
+
+/* ---------- 04 Segmented tracks ---------- */
+.c4{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 8px}
+.c4 .track{display:flex;align-items:center;gap:2px;padding:3px;border-radius:9px;background:rgba(0,0,0,.28);box-shadow:inset 0 0 0 1px var(--js-color-border-soft)}
+.c4 .tabs{min-width:0;flex:0 1 auto;overflow-x:auto;scrollbar-width:none;mask-image:linear-gradient(90deg,#000 calc(100% - 18px),transparent)}
+.c4 .tab{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 4px 0 10px;border-radius:6px;color:var(--js-color-text-muted);flex:0 0 auto;max-width:12rem;cursor:pointer;border:0;background:transparent}
+.c4 .tab:hover{color:var(--js-color-text)}
+.c4 .tab.active{background:linear-gradient(180deg,#26304a,#1d2538);color:var(--js-color-text-strong);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 2px 8px rgba(0,0,0,.35),0 0 0 1px var(--js-color-accent-border)}
+.c4 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c4 .tab .x{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%}
+.c4 .tab .x:hover{background:var(--js-color-control-hover)}
+.c4 .new{width:26px;height:26px;border-radius:6px}
+.c4 .spacer{flex:1 1 0}
+.c4 .tools .ib{width:26px;height:26px;border-radius:6px}
+.c4 .ovf{display:none}
+@container hdr (max-width:600px){.c4 .t-more{display:none}.c4 .ovf{display:inline-flex}}
+@container hdr (max-width:420px){.c4 .t-split{display:none}.c4 .tab{max-width:6.5rem}}
+
+/* ---------- 05 Action finder ---------- */
+.c5{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 6px 4px 8px}
+.c5 .tabs{display:flex;gap:2px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none;align-items:center}
+.c5 .tab{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border-radius:6px;color:var(--js-color-text-muted);flex:0 0 auto;max-width:11rem;cursor:pointer;border:0;background:transparent}
+.c5 .tab.active{background:var(--js-color-surface);color:var(--js-color-text-strong);box-shadow:inset 0 0 0 1px var(--js-color-accent-border)}
+.c5 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c5 .tab .x{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px}
+.c5 .tab .x:hover{background:var(--js-color-control-hover)}
+.c5 .finder{display:flex;align-items:center;gap:8px;height:28px;width:260px;padding:0 6px 0 9px;border:1px solid var(--js-color-border);border-radius:6px;background:rgba(0,0,0,.25);color:var(--js-color-text-muted);cursor:text;font-size:12px}
+.c5 .finder:hover,.c5 .finder[aria-expanded=true]{border-color:var(--js-color-accent-border)}
+.c5 .finder kbd{margin-left:auto}
+.c5 .fmenu{width:340px;min-width:0}
+.c5 .fmenu input{width:100%;height:30px;border:1px solid var(--js-color-border);background:rgba(0,0,0,.3);border-radius:var(--js-radius-sm);padding:0 8px;margin-bottom:4px;font-size:12px}
+.c5 .fmenu input:focus-visible{outline:2px solid var(--js-color-accent);outline-offset:-1px}
+@container hdr (max-width:620px){.c5 .finder{width:auto}.c5 .finder .lbl,.c5 .finder kbd{display:none}.c5 .finder{border:0;background:transparent;padding:0;width:28px;justify-content:center}}
+@container hdr (max-width:620px){.c5 .fmenu{width:min(340px,calc(100cqw - 16px))}}
+
+/* ---------- 06 Actions where they belong ---------- */
+.c6{display:flex;align-items:center;gap:6px;min-height:40px;padding:4px 6px 4px 8px}
+.c6 .tabs{display:flex;gap:2px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none;align-items:center}
+.c6 .tab{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 2px 0 10px;border-radius:6px;color:var(--js-color-text-muted);flex:0 0 auto;max-width:13rem;cursor:pointer;border:0;background:transparent;position:relative}
+.c6 .tab:hover{background:var(--js-color-control)}
+.c6 .tab.active{background:var(--js-color-surface);color:var(--js-color-text-strong);box-shadow:inset 0 0 0 1px var(--js-color-border)}
+.c6 .tab.active::before{content:'';position:absolute;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:var(--js-color-accent)}
+.c6 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c6 .tab .x,.c6 .tab .cv{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:0;background:transparent;color:inherit;cursor:pointer;padding:0}
+.c6 .tab .x:hover,.c6 .tab .cv:hover,.c6 .tab .cv[aria-expanded=true]{background:var(--js-color-control-hover)}
+.c6 .tab:not(.active) .cv{display:none}
+.c6 .newsplit{display:inline-flex;border-radius:6px;height:28px;flex:none}
+.c6 .newsplit>button,.c6 .newsplit .mw>button{display:inline-flex;align-items:center;justify-content:center;background:transparent;border:0;color:var(--js-color-text-muted);cursor:pointer;height:28px;position:relative}
+.c6 .newsplit>button{width:28px;border-radius:6px 0 0 6px}
+.c6 .newsplit .mw>button{width:18px;border-radius:0 6px 6px 0}
+.c6 .newsplit>button:hover,.c6 .newsplit .mw>button:hover,.c6 .newsplit .mw>button[aria-expanded=true]{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.c6 .openin{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 6px 0 8px;border-radius:6px;border:0;background:transparent;color:var(--js-color-text-muted);cursor:pointer;font-size:12px;position:relative}
+.c6 .openin:hover,.c6 .openin[aria-expanded=true]{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.c6 .right{display:flex;align-items:center;gap:2px;flex:none}
+@container hdr (max-width:520px){.c6 .openin .lbl{display:none}.c6 .r-hist{display:none}.c6 .tab{max-width:8rem}}
+
+/* ---------- 07 Flat underline + priority overflow ---------- */
+.c7{display:flex;align-items:stretch;gap:6px;min-height:38px;padding:0 6px 0 4px}
+.c7 .tabs{display:flex;gap:0;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none;align-items:stretch}
+.c7 .tab{display:inline-flex;align-items:center;gap:7px;padding:0 6px 0 12px;color:var(--js-color-text-muted);flex:0 0 auto;max-width:12rem;cursor:pointer;border:0;background:transparent;position:relative;border-right:1px solid var(--js-color-border-soft)}
+.c7 .tab:hover{color:var(--js-color-text);background:rgba(255,255,255,.025)}
+.c7 .tab.active{color:var(--js-color-text-strong);background:var(--js-color-surface)}
+.c7 .tab.active::after{content:'';position:absolute;left:0;right:0;top:0;height:2px;background:var(--js-color-accent)}
+.c7 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c7 .tab .x{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;visibility:hidden}
+.c7 .tab:hover .x,.c7 .tab.active .x{visibility:visible}.c7 .tab .x:hover{background:var(--js-color-control-hover)}
+.c7 .new{align-self:center}
+.c7 .bar{display:flex;align-items:center;gap:2px;flex:none}
+.c7 .lb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:0;border-radius:var(--js-radius-sm);background:transparent;color:var(--js-color-text-muted);cursor:pointer;font-size:12px;position:relative;white-space:nowrap}
+.c7 .lb:hover,.c7 .lb[aria-expanded=true]{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.c7 .ovf{display:none}
+.c7 .menu .p3,.c7 .menu .p2,.c7 .menu .p1{display:none}
+@container hdr (max-width:900px){.c7 .lb .lbl{display:none}.c7 .lb{padding:0 6px}}
+@container hdr (max-width:700px){.c7 .p3{display:none}.c7 .ovf{display:inline-flex}.c7 .menu .p3{display:grid}}
+@container hdr (max-width:540px){.c7 .p2{display:none}.c7 .menu .p2{display:grid}}
+@container hdr (max-width:420px){.c7 .p1{display:none}.c7 .menu .p1{display:grid}.c7 .tab{max-width:7rem;padding-left:9px}}
+.c7 .menu .mi.p1,.c7 .menu .mi.p2,.c7 .menu .mi.p3{grid-template-columns:16px minmax(0,1fr) auto}
+
+/* ---------- 08 Session-rich tabs ---------- */
+.c8{display:flex;align-items:center;gap:8px;min-height:48px;padding:5px 6px 5px 8px}
+.c8 .tabs{display:flex;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none;align-items:center}
+.c8 .tab{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:8px;align-items:center;height:38px;padding:0 4px 0 10px;border-radius:7px;color:var(--js-color-text-muted);flex:0 0 auto;width:12.5rem;cursor:pointer;border:1px solid transparent;background:transparent;text-align:left}
+.c8 .tab:hover{background:var(--js-color-control)}
+.c8 .tab.active{background:var(--js-color-surface);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.c8 .tab .dot{grid-row:1/3}
+.c8 .tab .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:15px}
+.c8 .tab .sub{grid-column:2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:14px;color:var(--js-color-text-muted);font-family:var(--js-font-mono);direction:rtl;text-align:left}
+.c8 .tab .x{grid-row:1/3;grid-column:3;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px}
+.c8 .tab .x:hover{background:var(--js-color-control-hover)}
+.c8 .badge{font-family:var(--js-font-sans);font-size:10px;padding:0 5px;border-radius:8px;background:rgba(255,255,255,.07);color:var(--js-color-text-muted);margin-left:4px;direction:ltr;display:inline-block}
+.c8 .bar{display:flex;gap:2px;align-items:center;flex:none}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--js-color-text-muted);padding:8px 20px 0;flex-wrap:wrap}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+@container hdr (max-width:520px){.c8 .tab{width:9rem}.c8 .tab .sub{display:none}.c8 .tab{height:30px}.c8 .tab .dot,.c8 .tab .x{grid-row:1}.c8 .b-more{display:none}}
+
+.recommend{margin-top:40px;border-left:2px solid var(--js-color-accent);padding:4px 0 4px 18px;max-width:880px}
+.recommend h2{font-size:20px;margin:6px 0 8px}
+.recommend p{color:var(--js-color-text-muted);font-size:14px;margin-top:8px}
+.foot{margin-top:28px;border-top:1px solid var(--js-color-border-soft);padding-top:16px;font-size:12px;color:var(--js-color-text-muted);display:grid;gap:6px}
+#live{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#1d2433;border:1px solid var(--js-color-border);padding:6px 12px;border-radius:6px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:99}
+#live.on{opacity:1}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></symbol>
+  <symbol id="i-splitr" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-splitd" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 12h17"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+  <symbol id="i-qs" viewBox="0 0 24 24"><path d="M6 4H4v16h2M18 4h2v16h-2"/><path d="M8 9h8M8 15h5"/></symbol>
+  <symbol id="i-hist" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/><path d="M12 8v4.2l3 1.8"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10a6 6 0 0 1-6 6H8"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.6"/><path d="M20 4v4.6h-4.6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></symbol>
+  <symbol id="i-dock" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 14.5h17M9 9.5l3 2.5 3-2.5"/></symbol>
+</svg>
+
+<main>
+<div class="eyebrow">JasonShell / terminal panel / header studies</div>
+<h1>A calmer top bar for the terminal.</h1>
+<p class="lede">Eight directions for the strip above the CLI panes: session tabs, the toolbar and the Close terminal button. The panes, pane chrome and splits below each header are rendered exactly as they ship today and are not part of any concept. Every concept keeps every current action reachable, keeps Search separate, keeps shortcuts in tooltips and menu <kbd>kbd</kbd> hints, and ends with Close terminal (hides the panel; sessions keep running).</p>
+<span class="tag">Standalone mockup · not shipped UX · hover, click tabs, open menus, Escape closes a menu</span>
+
+<!-- ================= CURRENT ================= -->
+<section class="card" id="current">
+  <div class="card-head">
+    <div><span class="num">00 · baseline</span><h2>Current header</h2><p>Reproduced from TerminalTabs.svelte, TerminalToolbar.svelte and TerminalPanelSurface.css. Yellow markers point to the issues listed below.</p></div>
+    <div class="controls">
+      <button type="button" data-width="wide" aria-pressed="true">Wide</button>
+      <button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button>
+      <button type="button" data-anno aria-pressed="true">Issue markers</button>
+    </div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c0">
+      <div class="tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active"><button role="tab" aria-selected="true">pwsh</button><small aria-hidden="true">●</small></div>
+        <div class="tab"><button role="tab" aria-selected="false">npm run dev</button><small aria-hidden="true">●</small></div>
+        <div class="tab"><span class="anchor" style="display:contents"></span><button role="tab" aria-selected="false">git log</button><small aria-hidden="true">○</small></div>
+        <span class="anchor"><button class="new" aria-label="New terminal tab">＋</button><i class="anno" style="top:4px;right:auto;left:calc(100% + 5px)">2</i></span>
+      </div>
+      <div class="acts">
+        <nav class="tb" aria-label="Terminal actions">
+          <span class="anchor"><button aria-label="Search terminal" style="background:var(--js-bg-control);border:1px solid var(--js-color-border);border-radius:4px;font-size:12px;min-height:24px;padding:0 6px">⌕</button><i class="anno">1</i></span>
+          <button>Split right</button><button>Split down</button>
+          <span class="anchor"><button style="background:var(--js-bg-control);border:1px solid var(--js-color-border);border-radius:4px;font-size:12px;min-height:24px;padding:0 6px">Rename</button><i class="anno">4</i></span>
+          <span class="anchor"><button style="background:var(--js-bg-control);border:1px solid var(--js-color-border);border-radius:4px;font-size:12px;min-height:24px;padding:0 6px">QS</button><i class="anno">3</i></span>
+          <span class="mw anchor"><button data-menu="m0r" aria-haspopup="menu" aria-expanded="false" aria-label="Open recent terminal commands">⌘</button><i class="anno">3</i>
+            <div class="menu" id="m0r" role="menu" hidden><div class="h">Recent commands</div><button class="mi" role="menuitem"><span></span><span class="lbl mono">npm run dev</span></button><button class="mi" role="menuitem"><span></span><span class="lbl mono">git status</span></button><div class="h">Recent dirs</div><button class="mi" role="menuitem"><span></span><span class="lbl mono">C:\dev\jasonshell</span></button></div></span>
+          <button>Files</button>
+          <span class="anchor"><button style="background:var(--js-bg-control);border:1px solid var(--js-color-border);border-radius:4px;font-size:12px;min-height:24px;padding:0 6px">Ext</button><i class="anno">3</i></span>
+          <span class="mw anchor"><button data-menu="m0a" aria-haspopup="menu" aria-expanded="false" aria-label="Open terminal actions menu">⋯</button><i class="anno">5</i>
+            <div class="menu" id="m0a" role="menu" hidden>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Search</span><kbd>Ctrl+F</kbd></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">New session</span></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Rename session</span></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Split down</span><kbd>Alt+Shift+-</kbd></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Split right</span><kbd>Alt+Shift+=</kbd></button>
+              <button class="mi danger" role="menuitem"><span></span><span class="lbl">Close pane</span><kbd>Ctrl+Shift+W</kbd></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Reveal cwd in Files</span></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Open external terminal here</span></button>
+              <button class="mi danger" role="menuitem"><span></span><span class="lbl">Restart terminal</span></button>
+              <button class="mi danger" role="menuitem"><span></span><span class="lbl">Stop terminal</span></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Open cwd in VS Code</span></button>
+              <button class="mi" role="menuitem"><span></span><span class="lbl">Run Git status</span></button>
+            </div></span>
+        </nav>
+        <span class="anchor"><button class="ib x" aria-label="Close terminal"><svg class="i"><use href="#i-close"/></svg></button><i class="anno">6</i></span>
+      </div>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="issues">
+    <div><i>1</i><span><b>Three visual languages in one row.</b> Unicode glyphs (⌕ ⌘ ⋯), text buttons (Split right, Files) and an SVG close icon sit side by side. Every other JasonShell IconButton uses Material Symbols.</span></div>
+    <div><i>2</i><span><b>Tabs look like form fields.</b> Square corners, 1px boxes that touch (gap 0, so borders double up), and a full-width ＋ in its own box. Active is only an accent border. Panes below use 8px radii, so the header and panes don't match.</span></div>
+    <div><i>3</i><span><b>Cryptic labels.</b> "QS", "Ext" and the Mac ⌘ key for Recent commands are hard to read. On Windows ⌘ means nothing, and it doesn't hint at history.</span></div>
+    <div><i>4</i><span><b>No grouping or hierarchy.</b> Nine bordered buttons get equal weight. Session (Rename), pane (Split), view (Search, QS, Recent) and directory (Files, Ext) actions are mixed together.</span></div>
+    <div><i>5</i><span><b>Actions menu duplicates the bar.</b> Search, Rename, both Splits, Files and External all appear twice. Restart, Stop and Close pane share one flat red list with Copy-like items. "Run Git status" doesn't match the action's real name, "Open Git workbench".</span></div>
+    <div><i>6</i><span><b>Close sits right next to ⋯.</b> Both have the same weight and no gap. A slip hides the panel. Nothing says that Close only hides the panel and sessions keep running.</span></div>
+    <div><i>·</i><span><b>Width fight.</b> The toolbar is <code>min-width:max-content</code> (~430px), so tabs get squeezed and scroll with a hidden scrollbar. At 400px and below the header becomes 2–3 rows of wrapped buttons. Try Narrow.</span></div>
+    <div><i>·</i><span><b>Status dot is unexplained.</b> ● and ○ are both green, it's unclear what they mean, and on hover they swap with a close button in a 1rem column, so the hit target is tiny.</span></div>
+  </div>
+</section>
+
+<!-- ================= 01 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">01 · lowest risk</span><h2>Grouped icon bar</h2><p>Same layout, cleaned up. Every toolbar control becomes a ghost IconButton with a tooltip (label + shortcut), split into four quiet groups: Find · Layout · History · Directory. Tabs get rounded fills and a short accent underline.</p></div>
+    <div class="controls"><button type="button" data-width="wide" aria-pressed="true">Wide</button><button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button></div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c1">
+      <div class="tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="dot"></span><span class="t">pwsh</span><span class="x" aria-label="Close session"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot off"></span><span class="t">git log</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <button class="ib tl" aria-label="New terminal tab" data-tip="New tab"><svg class="i"><use href="#i-add"/></svg></button>
+      </div>
+      <div class="bar">
+        <div class="grp"><button class="ib" aria-label="Search terminal" data-tip="Search  Ctrl+F"><svg class="i"><use href="#i-search"/></svg></button></div>
+        <div class="grp g-split"><button class="ib" aria-label="Split pane right" data-tip="Split right  Alt+Shift+="><svg class="i"><use href="#i-splitr"/></svg></button><button class="ib" aria-label="Split pane down" data-tip="Split down  Alt+Shift+-"><svg class="i"><use href="#i-splitd"/></svg></button></div>
+        <div class="grp g-tools"><button class="ib" aria-label="Quick Select" data-tip="Quick Select"><svg class="i"><use href="#i-qs"/></svg></button>
+          <span class="mw"><button class="ib" data-menu="m1r" aria-haspopup="menu" aria-expanded="false" aria-label="Recent commands and directories" data-tip="Recent commands"><svg class="i"><use href="#i-hist"/></svg></button>
+          <div class="menu" id="m1r" role="menu" hidden data-recent></div></span></div>
+        <div class="grp g-dir"><button class="ib" aria-label="Reveal cwd in Files" data-tip="Reveal cwd in Files"><svg class="i"><use href="#i-folder"/></svg></button><button class="ib" aria-label="Open external terminal here" data-tip="Open external terminal here"><svg class="i"><use href="#i-ext"/></svg></button></div>
+        <span class="mw"><button class="ib" data-menu="m1a" aria-haspopup="menu" aria-expanded="false" aria-label="More terminal actions" data-tip="More actions"><svg class="i"><use href="#i-more"/></svg></button>
+          <div class="menu" id="m1a" role="menu" hidden data-full="c1"></div></span>
+        <div class="vsep"></div>
+        <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>Uses the IconButton and Material Symbol language the rest of the shell already has. Groups show what each control belongs to without adding labels. A divider and a hover tint separate Close from the menu.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>Same structure as today, so only CSS, markup and icons change</li><li>Header shrinks from ~430px to ~250px</li><li>The ⋯ menu holds only what isn't on the bar (no duplicates)</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>Icon-only controls depend on tooltips, so Quick Select's icon needs testing</li><li>Still one long row of small controls</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Narrow:</b> the Directory and History groups fold into ⋯ first, then Layout. Search and Close always stay.</p></div>
+  </div>
+</section>
+
+<!-- ================= 02 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">02 · minimal</span><h2>Split button + sectioned menu</h2><p>Keeps only the three most-used controls on the bar: Search, a Split split-button (main click = right, caret = right/down) and one sectioned ⋯ menu. Everything else lives in that menu, grouped by what it acts on.</p></div>
+    <div class="controls"><button type="button" data-width="wide" aria-pressed="true">Wide</button><button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button><button type="button" data-open="m2a">Show menu open</button></div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c2">
+      <div class="tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="t">pwsh</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="t">git log</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <button class="ib tl" aria-label="New terminal tab" data-tip="New tab"><svg class="i"><use href="#i-add"/></svg></button>
+      </div>
+      <div class="right">
+        <button class="ib" aria-label="Search terminal" data-tip="Search  Ctrl+F"><svg class="i"><use href="#i-search"/></svg></button>
+        <div class="sbtn"><button aria-label="Split pane right" data-tip="Split right  Alt+Shift+="><svg class="i"><use href="#i-splitr"/></svg><span class="lbl">Split</span></button>
+          <span class="mw"><button data-menu="m2s" aria-haspopup="menu" aria-expanded="false" aria-label="Split options"><svg class="i sm"><use href="#i-chev"/></svg></button>
+            <div class="menu" id="m2s" role="menu" hidden style="min-width:200px">
+              <button class="mi" role="menuitem"><svg class="i"><use href="#i-splitr"/></svg><span class="lbl">Split right</span><kbd>Alt+Shift+=</kbd></button>
+              <button class="mi" role="menuitem"><svg class="i"><use href="#i-splitd"/></svg><span class="lbl">Split down</span><kbd>Alt+Shift+-</kbd></button>
+              <hr><button class="mi danger" role="menuitem"><svg class="i"><use href="#i-close"/></svg><span class="lbl">Close pane</span><kbd>Ctrl+Shift+W</kbd></button>
+            </div></span></div>
+        <span class="mw"><button class="ib" data-menu="m2a" aria-haspopup="menu" aria-expanded="false" aria-label="Terminal actions" data-tip="Terminal actions"><svg class="i"><use href="#i-more"/></svg></button>
+          <div class="menu" id="m2a" role="menu" hidden>
+            <div class="h">Session</div>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-add"/></svg><span class="lbl">New session</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-edit"/></svg><span class="lbl">Rename session</span></button>
+            <div class="h">View</div>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-qs"/></svg><span class="lbl">Quick Select</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-hist"/></svg><span class="lbl">Recent commands and dirs…</span></button>
+            <div class="h">Current directory</div>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-folder"/></svg><span class="lbl">Reveal in Files</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-ext"/></svg><span class="lbl">Open external terminal here</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-code"/></svg><span class="lbl">Open in VS Code</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-git"/></svg><span class="lbl">Open Git workbench</span></button>
+            <hr>
+            <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-restart"/></svg><span class="lbl">Restart terminal</span></button>
+            <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-stop"/></svg><span class="lbl">Stop terminal</span></button>
+          </div></span>
+        <div class="vsep"></div>
+        <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>Tabs get most of the width. The bar answers "find" and "split", and the menu answers everything else in labeled sections. Destructive actions sit at the bottom behind a divider. The status dot only appears for a background tab that is still running.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>The quietest header; three controls plus Close</li><li>The menu teaches the model: Session, View, Directory</li><li>Barely changes at narrow widths</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>Quick Select, Recent, Files and External take one extra click</li><li>Recent needs a submenu or a second popup from the menu</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Narrow:</b> the "Split" text label drops and tabs shrink to 7.5rem. Still one row.</p></div>
+  </div>
+</section>
+
+<!-- ================= 03 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">03 · contextual</span><h2>Tabs + context strip</h2><p>Two rows. Browser-style tabs sit on top, and the active tab joins a slim strip that shows the active pane's working directory. Directory actions sit next to the path they act on. Search becomes a field-like button with its shortcut.</p></div>
+    <div class="controls"><button type="button" data-width="wide" aria-pressed="true">Wide</button><button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button></div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c3">
+      <div class="row1">
+        <div class="tabs" role="tablist" aria-label="Terminal sessions">
+          <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="dot"></span><span class="t">pwsh</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+          <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+          <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot off"></span><span class="t">git log</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+          <button class="ib tl" aria-label="New terminal tab" data-tip="New tab" style="margin-bottom:2px"><svg class="i"><use href="#i-add"/></svg></button>
+        </div>
+        <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="row2">
+        <div class="cwd"><svg class="i sm"><use href="#i-folder"/></svg><span class="path">&lrm;C:\dev\<b>jasonshell</b>&lrm;</span>
+          <span class="cwd-acts">
+            <button class="ib" aria-label="Reveal cwd in Files" data-tip="Reveal in Files"><svg class="i sm"><use href="#i-folder"/></svg></button>
+            <button class="ib" aria-label="Open external terminal here" data-tip="External terminal here"><svg class="i sm"><use href="#i-ext"/></svg></button>
+            <button class="ib" aria-label="Open cwd in VS Code" data-tip="Open in VS Code"><svg class="i sm"><use href="#i-code"/></svg></button>
+            <button class="ib" aria-label="Open Git workbench" data-tip="Git workbench"><svg class="i sm"><use href="#i-git"/></svg></button>
+          </span></div>
+        <button class="find" aria-label="Search terminal" data-tip="Search  Ctrl+F"><svg class="i sm"><use href="#i-search"/></svg><span class="lbl">Find in output</span><kbd>Ctrl+F</kbd></button>
+        <span class="r2-tools" style="display:inline-flex;gap:1px">
+          <button class="ib" aria-label="Split pane right" data-tip="Split right  Alt+Shift+="><svg class="i"><use href="#i-splitr"/></svg></button>
+          <button class="ib" aria-label="Split pane down" data-tip="Split down  Alt+Shift+-"><svg class="i"><use href="#i-splitd"/></svg></button>
+          <button class="ib" aria-label="Quick Select" data-tip="Quick Select"><svg class="i"><use href="#i-qs"/></svg></button>
+          <span class="mw"><button class="ib" data-menu="m3r" aria-haspopup="menu" aria-expanded="false" aria-label="Recent commands" data-tip="Recent"><svg class="i"><use href="#i-hist"/></svg></button><div class="menu" id="m3r" role="menu" hidden data-recent></div></span>
+        </span>
+        <span class="mw"><button class="ib" data-menu="m3a" aria-haspopup="menu" aria-expanded="false" aria-label="More terminal actions" data-tip="More actions"><svg class="i"><use href="#i-more"/></svg></button><div class="menu" id="m3a" role="menu" hidden data-full="all"></div></span>
+      </div>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>Directory actions only make sense once you know which directory, so the path comes first. Close moves to the tab row, like the app's other panel headers, and is far from the menus. The strip uses the pane surface color, so the active tab looks like it opens onto the panes.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>Uses the cwd the app already tracks to make the directory actions clear</li><li>Close is well away from everything else</li><li>Prettiest tab treatment; the active tab joins the strip below</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>About 70px tall instead of 38px, which costs terminal rows</li><li>Shows the cwd of the focused pane, so the path changes as focus moves between splits</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Narrow:</b> the path truncates from the left so the folder name stays visible, Find shrinks to an icon, and directory and layout tools fold into ⋯.</p></div>
+  </div>
+</section>
+
+<!-- ================= 04 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">04 · prettiest</span><h2>Segmented tracks</h2><p>Tabs sit in a recessed rounded track, and the active session is a raised chip with a soft accent ring. The toolbar sits in a matching track on the right. Calm, compact and a little more polished.</p></div>
+    <div class="controls"><button type="button" data-width="wide" aria-pressed="true">Wide</button><button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button></div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c4">
+      <div class="track tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="dot"></span><span class="t">pwsh</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot off"></span><span class="t">git log</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <button class="ib new tl" aria-label="New terminal tab" data-tip="New tab"><svg class="i"><use href="#i-add"/></svg></button>
+      </div>
+      <div class="spacer"></div>
+      <div class="track tools">
+        <button class="ib" aria-label="Search terminal" data-tip="Search  Ctrl+F"><svg class="i"><use href="#i-search"/></svg></button>
+        <button class="ib t-split" aria-label="Split pane right" data-tip="Split right  Alt+Shift+="><svg class="i"><use href="#i-splitr"/></svg></button>
+        <button class="ib t-split" aria-label="Split pane down" data-tip="Split down  Alt+Shift+-"><svg class="i"><use href="#i-splitd"/></svg></button>
+        <button class="ib t-more" aria-label="Quick Select" data-tip="Quick Select"><svg class="i"><use href="#i-qs"/></svg></button>
+        <span class="mw t-more"><button class="ib" data-menu="m4r" aria-haspopup="menu" aria-expanded="false" aria-label="Recent commands" data-tip="Recent"><svg class="i"><use href="#i-hist"/></svg></button><div class="menu" id="m4r" role="menu" hidden data-recent></div></span>
+        <button class="ib t-more" aria-label="Reveal cwd in Files" data-tip="Reveal cwd in Files"><svg class="i"><use href="#i-folder"/></svg></button>
+        <span class="mw"><button class="ib" data-menu="m4a" aria-haspopup="menu" aria-expanded="false" aria-label="More terminal actions" data-tip="More actions"><svg class="i"><use href="#i-more"/></svg></button><div class="menu" id="m4a" role="menu" hidden data-full="all"></div></span>
+      </div>
+      <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-dock"/></svg></button>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>The tracks give the header two clear zones (sessions | tools) without dividers. The raised chip echoes the focused pane's accent border below. Close uses a "hide panel" glyph instead of ✕, which signals that sessions survive.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>Most polished look, still one 44px row</li><li>A fade mask shows that more tabs are off-screen</li><li>The hide glyph removes the "will this kill my shells?" doubt</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>The gradient chip is a new surface treatment for the design system</li><li>A non-✕ close breaks consistency with other panels unless they adopt it too</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Narrow:</b> Quick Select, Recent and Files fold into ⋯ first, then the splits. Tabs cap at 6.5rem behind the fade.</p></div>
+  </div>
+</section>
+
+<!-- ================= 05 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">05 · keyboard-first</span><h2>Action finder</h2><p>Replaces the button row with one field-like control that opens a filterable list of every terminal action with its shortcut. Search stays a separate icon, as the spec requires. Type in the open list to filter it.</p></div>
+    <div class="controls"><button type="button" data-width="wide" aria-pressed="true">Wide</button><button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button><button type="button" data-open="m5a">Show finder open</button></div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c5">
+      <div class="tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="dot"></span><span class="t">pwsh</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot off"></span><span class="t">git log</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <button class="ib tl" aria-label="New terminal tab" data-tip="New tab"><svg class="i"><use href="#i-add"/></svg></button>
+      </div>
+      <button class="ib" aria-label="Search terminal" data-tip="Search output  Ctrl+F"><svg class="i"><use href="#i-search"/></svg></button>
+      <span class="mw"><button class="finder" data-menu="m5a" aria-haspopup="dialog" aria-expanded="false" aria-label="Terminal actions"><svg class="i sm"><use href="#i-term"/></svg><span class="lbl">Terminal actions…</span><kbd>new key</kbd></button>
+        <div class="menu fmenu" id="m5a" role="menu" hidden><input type="text" placeholder="Filter actions" aria-label="Filter terminal actions" data-filter><div data-full="flat"></div></div></span>
+      <div class="vsep"></div>
+      <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>A terminal's users already live on the keyboard. One list that you can filter scales to every action (including Copy, Clear and the pane focus actions) without crowding the bar, and it teaches shortcuts every time it opens.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>Fewest header pixels; tabs get almost the full width</li><li>Adding future actions costs no header space</li><li>Narrow and wide look the same</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>Hides one-click Split and Files from mouse users</li><li>Needs a new keybinding (none exists today; shown as "new key"); the list also needs combobox semantics, not role=menu</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Narrow:</b> the field collapses to an icon, and the popup fits the panel width.</p></div>
+  </div>
+</section>
+
+<!-- ================= 06 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">06 · recommended</span><h2>Actions where they belong</h2><p>Puts each action where it applies. Session actions live in the active tab's caret menu, and pane actions live on a New/Split split-button beside ＋. Directory actions go in one "Open cwd in ▾" menu. Search, Quick Select and Recent stay as icons.</p></div>
+    <div class="controls"><button type="button" data-width="wide" aria-pressed="true">Wide</button><button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button><button type="button" data-open="m6t">Show tab menu</button><button type="button" data-open="m6n">Show split menu</button></div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c6">
+      <div class="tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="dot"></span><span class="t">pwsh</span>
+          <span class="mw"><button class="cv" data-menu="m6t" aria-haspopup="menu" aria-expanded="false" aria-label="Session options for pwsh" tabindex="-1"><svg class="i sm"><use href="#i-chev"/></svg></button>
+            <div class="menu left" id="m6t" role="menu" hidden style="min-width:210px">
+              <div class="h">Session · pwsh</div>
+              <button class="mi" role="menuitem"><svg class="i"><use href="#i-edit"/></svg><span class="lbl">Rename session</span></button>
+              <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-restart"/></svg><span class="lbl">Restart terminal</span></button>
+              <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-stop"/></svg><span class="lbl">Stop terminal</span></button>
+              <hr><button class="mi" role="menuitem"><svg class="i"><use href="#i-close"/></svg><span class="lbl">Close tab</span></button>
+            </div></span>
+          <span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="mw"><button class="cv" tabindex="-1" aria-label="Session options"><svg class="i sm"><use href="#i-chev"/></svg></button></span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot off"></span><span class="t">git log</span><span class="mw"><button class="cv" tabindex="-1" aria-label="Session options"><svg class="i sm"><use href="#i-chev"/></svg></button></span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="newsplit">
+          <button aria-label="New terminal tab" data-tip="New tab" class="tl"><svg class="i"><use href="#i-add"/></svg></button>
+          <span class="mw"><button data-menu="m6n" aria-haspopup="menu" aria-expanded="false" aria-label="New tab or split"><svg class="i sm"><use href="#i-chev"/></svg></button>
+            <div class="menu left" id="m6n" role="menu" hidden style="min-width:220px">
+              <button class="mi" role="menuitem"><svg class="i"><use href="#i-add"/></svg><span class="lbl">New tab</span></button>
+              <hr>
+              <button class="mi" role="menuitem"><svg class="i"><use href="#i-splitr"/></svg><span class="lbl">Split pane right</span><kbd>Alt+Shift+=</kbd></button>
+              <button class="mi" role="menuitem"><svg class="i"><use href="#i-splitd"/></svg><span class="lbl">Split pane down</span><kbd>Alt+Shift+-</kbd></button>
+              <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-close"/></svg><span class="lbl">Close pane</span><kbd>Ctrl+Shift+W</kbd></button>
+            </div></span>
+        </div>
+      </div>
+      <div class="right">
+        <button class="ib" aria-label="Search terminal" data-tip="Search  Ctrl+F"><svg class="i"><use href="#i-search"/></svg></button>
+        <button class="ib" aria-label="Quick Select" data-tip="Quick Select"><svg class="i"><use href="#i-qs"/></svg></button>
+        <span class="mw r-hist"><button class="ib" data-menu="m6r" aria-haspopup="menu" aria-expanded="false" aria-label="Recent commands" data-tip="Recent commands"><svg class="i"><use href="#i-hist"/></svg></button><div class="menu" id="m6r" role="menu" hidden data-recent></div></span>
+        <span class="mw"><button class="openin" data-menu="m6o" aria-haspopup="menu" aria-expanded="false" aria-label="Open current directory in"><svg class="i sm"><use href="#i-folder"/></svg><span class="lbl">Open cwd in</span><svg class="i sm"><use href="#i-chev"/></svg></button>
+          <div class="menu" id="m6o" role="menu" hidden>
+            <div class="h">C:\dev\jasonshell</div>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-folder"/></svg><span class="lbl">Files</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-ext"/></svg><span class="lbl">External terminal</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-code"/></svg><span class="lbl">VS Code</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-git"/></svg><span class="lbl">Git workbench</span></button>
+            <hr class="narrow-only"><button class="mi" role="menuitem" data-narrow-hist><svg class="i"><use href="#i-hist"/></svg><span class="lbl">Recent commands…</span></button>
+          </div></span>
+        <div class="vsep"></div>
+        <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>You find an action by looking at the thing it changes. Rename, Restart and Stop belong to a session, so they live on its tab. Split and Close pane go beside ＋, which already means "make more terminal". The four "open cwd in X" actions share one verb, so they share one menu. No ⋯ junk drawer.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>Every action appears exactly once, with no duplicates</li><li>Restart and Stop are scoped to a named session instead of an ambiguous global list</li><li>Matches Windows Terminal (＋▾) and browser tab habits</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>The tab caret adds a nested control inside role=tab, so it needs care (keep it out of the tab sequence and reach it with Shift+F10 or a menu key)</li><li>A bigger markup change than 01 or 02</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Narrow:</b> "Open cwd in" shrinks to a folder icon, and Recent moves into that menu. Still one row.</p></div>
+  </div>
+</section>
+
+<!-- ================= 07 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">07 · adaptive</span><h2>Flat tabs + priority overflow</h2><p>Flat, editor-style tabs that sit flush on the header edge, with a top accent rule on the active one. The toolbar uses labeled icons that degrade step by step: labels drop first, then low-priority actions move into ⋯ in a fixed order. Drag the width slider to watch.</p></div>
+    <div class="controls"><label>Width <input type="range" min="340" max="1040" value="1040" data-slider aria-label="Header width"><span data-slider-out>1040px</span></label></div>
+  </div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c7">
+      <div class="tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="dot"></span><span class="t">pwsh</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot off"></span><span class="t">git log</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span></div>
+        <button class="ib new tl" aria-label="New terminal tab" data-tip="New tab"><svg class="i"><use href="#i-add"/></svg></button>
+      </div>
+      <div class="bar">
+        <button class="lb" aria-label="Search terminal" data-tip="Search  Ctrl+F"><svg class="i"><use href="#i-search"/></svg><span class="lbl">Search</span></button>
+        <button class="lb p1" aria-label="Split pane right" data-tip="Split right  Alt+Shift+="><svg class="i"><use href="#i-splitr"/></svg><span class="lbl">Split right</span></button>
+        <button class="lb p1" aria-label="Split pane down" data-tip="Split down  Alt+Shift+-"><svg class="i"><use href="#i-splitd"/></svg><span class="lbl">Split down</span></button>
+        <button class="lb p2" aria-label="Quick Select" data-tip="Quick Select"><svg class="i"><use href="#i-qs"/></svg><span class="lbl">Quick Select</span></button>
+        <span class="mw p2"><button class="lb" data-menu="m7r" aria-haspopup="menu" aria-expanded="false" aria-label="Recent commands" data-tip="Recent"><svg class="i"><use href="#i-hist"/></svg><span class="lbl">Recent</span></button><div class="menu" id="m7r" role="menu" hidden data-recent></div></span>
+        <button class="lb p3" aria-label="Reveal cwd in Files" data-tip="Reveal cwd in Files"><svg class="i"><use href="#i-folder"/></svg><span class="lbl">Files</span></button>
+        <button class="lb p3" aria-label="Open external terminal here" data-tip="Open external terminal here"><svg class="i"><use href="#i-ext"/></svg><span class="lbl">External</span></button>
+        <span class="mw"><button class="ib" data-menu="m7a" aria-haspopup="menu" aria-expanded="false" aria-label="More terminal actions" data-tip="More actions"><svg class="i"><use href="#i-more"/></svg></button>
+          <div class="menu" id="m7a" role="menu" hidden>
+            <button class="mi p1" role="menuitem"><svg class="i"><use href="#i-splitr"/></svg><span class="lbl">Split right</span><kbd>Alt+Shift+=</kbd></button>
+            <button class="mi p1" role="menuitem"><svg class="i"><use href="#i-splitd"/></svg><span class="lbl">Split down</span><kbd>Alt+Shift+-</kbd></button>
+            <button class="mi p2" role="menuitem"><svg class="i"><use href="#i-qs"/></svg><span class="lbl">Quick Select</span></button>
+            <button class="mi p2" role="menuitem"><svg class="i"><use href="#i-hist"/></svg><span class="lbl">Recent commands…</span></button>
+            <button class="mi p3" role="menuitem"><svg class="i"><use href="#i-folder"/></svg><span class="lbl">Reveal cwd in Files</span></button>
+            <button class="mi p3" role="menuitem"><svg class="i"><use href="#i-ext"/></svg><span class="lbl">Open external terminal here</span></button>
+            <div class="h">Session</div>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-add"/></svg><span class="lbl">New session</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-edit"/></svg><span class="lbl">Rename session</span></button>
+            <div class="h">Current directory</div>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-code"/></svg><span class="lbl">Open in VS Code</span></button>
+            <button class="mi" role="menuitem"><svg class="i"><use href="#i-git"/></svg><span class="lbl">Open Git workbench</span></button>
+            <hr>
+            <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-close"/></svg><span class="lbl">Close pane</span><kbd>Ctrl+Shift+W</kbd></button>
+            <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-restart"/></svg><span class="lbl">Restart terminal</span></button>
+            <button class="mi danger" role="menuitem"><svg class="i"><use href="#i-stop"/></svg><span class="lbl">Stop terminal</span></button>
+          </div></span>
+        <div class="vsep"></div>
+        <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>Wide windows get readable labels (no more guessing "QS"), and narrow windows lose them gracefully instead of wrapping into extra rows. Overflow order is fixed and predictable: Directory → History → Layout. Search and Close never move.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>Best wide-window clarity of any concept</li><li>Replaces today's wrap-to-three-rows with a stable single row</li><li>Flat tabs read as part of the panel frame</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>Controls move between the bar and ⋯ as the panel resizes, which can surprise people</li><li>Needs container queries or a ResizeObserver; tests must cover each breakpoint</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Breakpoints:</b> &lt;900 icons only · &lt;700 Directory → ⋯ · &lt;540 History → ⋯ · &lt;420 Layout → ⋯.</p></div>
+  </div>
+</section>
+
+<!-- ================= 08 ================= -->
+<section class="card">
+  <div class="card-head">
+    <div><span class="num">08 · informative</span><h2>Session-rich tabs</h2><p>Two-line tabs: the title on top and the working directory below (truncated from the left), with a pane-count badge when a session is split. The status dot gets real meaning and a legend. The toolbar stays as small as concept 02.</p></div>
+    <div class="controls"><button type="button" data-width="wide" aria-pressed="true">Wide</button><button type="button" data-width="narrow" aria-pressed="false">Narrow 380px</button></div>
+  </div>
+  <div class="legend"><span><i class="dot"></i>Running</span><span><i class="dot off"></i>Exited / stopped</span><span><span class="c8"><span class="badge" style="margin:0">2 panes</span></span>Split session</span></div>
+  <div class="stage"><div class="frame">
+    <header class="hdr c8">
+      <div class="tabs" role="tablist" aria-label="Terminal sessions">
+        <div class="tab active" role="tab" aria-selected="true" tabindex="0"><span class="dot"></span><span class="t">pwsh<span class="badge">2 panes</span></span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span><span class="sub">&lrm;C:\dev\jasonshell&lrm;</span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot"></span><span class="t">npm run dev</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span><span class="sub">&lrm;C:\dev\jasonshell&lrm;</span></div>
+        <div class="tab" role="tab" aria-selected="false" tabindex="-1"><span class="dot off"></span><span class="t">git log</span><span class="x"><svg class="i sm"><use href="#i-close"/></svg></span><span class="sub">&lrm;C:\dev\other-repo\packages\cli&lrm;</span></div>
+        <button class="ib tl" aria-label="New terminal tab" data-tip="New tab"><svg class="i"><use href="#i-add"/></svg></button>
+      </div>
+      <div class="bar">
+        <button class="ib" aria-label="Search terminal" data-tip="Search  Ctrl+F"><svg class="i"><use href="#i-search"/></svg></button>
+        <button class="ib b-more" aria-label="Split pane right" data-tip="Split right  Alt+Shift+="><svg class="i"><use href="#i-splitr"/></svg></button>
+        <button class="ib b-more" aria-label="Split pane down" data-tip="Split down  Alt+Shift+-"><svg class="i"><use href="#i-splitd"/></svg></button>
+        <span class="mw"><button class="ib" data-menu="m8a" aria-haspopup="menu" aria-expanded="false" aria-label="More terminal actions" data-tip="More actions"><svg class="i"><use href="#i-more"/></svg></button><div class="menu" id="m8a" role="menu" hidden data-full="all"></div></span>
+        <div class="vsep"></div>
+        <button class="ib close" aria-label="Close terminal" data-tip="Hide terminal · sessions keep running"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+    <div class="body" data-panes></div>
+  </div></div>
+  <div class="notes">
+    <div><h3>Rationale</h3>With several shells open, the question is usually "which one was in that repo?" The tab can answer that from data the app already has: cwd, running state and pane count. The dot stops being decoration.</div>
+    <div class="pros"><h3>Pros</h3><ul><li>Tells sessions apart at a glance without hovering for a title tooltip</li><li>Gives the running/exited dot a clear meaning</li><li>Pairs well with 02's toolbar or 06's placement</li></ul></div>
+    <div class="cons"><h3>Cons</h3><ul><li>Fixed-width, 48px-tall tabs fit fewer per row</li><li>Background tabs need a live cwd per session, and a split session's cwd depends on which pane is focused</li></ul><p style="margin-top:6px"><b style="color:var(--js-color-text)">Narrow:</b> drops to single-line tabs (title + dot), and the splits fold into ⋯.</p></div>
+  </div>
+</section>
+
+<aside class="recommend">
+  <div class="eyebrow">Suggested path</div>
+  <h2>Ship 01 now. Grow toward 06, styled like 04.</h2>
+  <p><b style="color:var(--js-color-text)">01 Grouped icon bar</b> fixes every annotated issue with almost no behavior change: one icon language, readable tooltips, no duplicated menu items, corrected "Open Git workbench" label, a gap before Close, and a narrow mode that folds instead of wrapping.</p>
+  <p>Next, <b style="color:var(--js-color-text)">06 Actions where they belong</b> removes the ⋯ junk drawer by moving each action next to what it changes, and <b style="color:var(--js-color-text)">04</b>'s track styling is the prettiest skin for it. 03 (cwd strip) and 08 (rich tabs) are worth it only if session identity matters more than vertical space. 07's adaptive overflow can be added to any of them.</p>
+</aside>
+
+<footer class="foot">
+  <p><b>Grounded in source.</b> Colors are base-dark tokens from src/app.css; sizes come from src/ui/tokens.css (12px caption, 13px body, 4/8px radii, 24px minimum target). Pane chrome, split gap (6px), focused-pane accent border and mono output match TerminalPanelSurface.css and TerminalPane.svelte unchanged.</p>
+  <p><b>Actions kept in every concept:</b> new session, close tab, switch tab, Search (separate), Split right/down, Close pane, Rename, Quick Select, Recent commands and dirs, Reveal cwd in Files, Open external terminal here, Open cwd in VS Code, Open Git workbench, Restart terminal, Stop terminal, Close terminal (hide). Shortcuts shown are the current defaults from terminalActions.ts and terminalKeybindings.ts.</p>
+  <p><b>Boundaries.</b> All content is a fixed example. Nothing runs, no IPC. "new key" in concept 05 is a placeholder; no binding exists today. Icons are inline stand-ins for Material Symbols.</p>
+</footer>
+</main>
+<div id="live" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+const PANES = `<section class="pane focused"><div class="pane-chrome"><span>pwsh — C:\\dev\\jasonshell</span><button class="pane-close" aria-label="Close terminal pane"><svg class="i sm"><use href="#i-close"/></svg></button></div><div class="out"><span class="p">PS C:\\dev\\jasonshell&gt;</span> git status
+On branch master
+Changes not staged for commit:
+  <span class="g">modified:   src/components/TerminalPanelSurface.svelte</span>
+  <span class="g">modified:   src/features/terminal/TerminalToolbar.svelte</span>
+
+<span class="p">PS C:\\dev\\jasonshell&gt;</span> <span class="cur"></span></div></section><section class="pane"><div class="pane-chrome"><span>pwsh — C:\\dev\\jasonshell</span><button class="pane-close" aria-label="Close terminal pane"><svg class="i sm"><use href="#i-close"/></svg></button></div><div class="out"><span class="p">PS C:\\dev\\jasonshell&gt;</span> npm test
+<span class="m">&gt; jasonshell@0.1.0 test</span>
+<span class="m">&gt; node --test tests</span>
+
+<span class="g">✔</span> stackBrowserTerminal (412ms)
+<span class="g">✔</span> terminalAutocomplete (88ms)
+<span class="m">ℹ tests 214  pass 214</span></div></section>`;
+document.querySelectorAll('[data-panes]').forEach(el => el.innerHTML = PANES);
+
+const RECENT = `<div class="h">Recent commands</div>
+<button class="mi" role="menuitem"><svg class="i"><use href="#i-restart"/></svg><span class="lbl mono">npm run dev</span></button>
+<button class="mi" role="menuitem"><svg class="i"><use href="#i-restart"/></svg><span class="lbl mono">git status</span></button>
+<button class="mi" role="menuitem"><svg class="i"><use href="#i-restart"/></svg><span class="lbl mono">npm test -- terminal</span></button>
+<div class="h">Recent dirs</div>
+<button class="mi" role="menuitem"><svg class="i"><use href="#i-folder"/></svg><span class="lbl mono">C:\\dev\\jasonshell</span></button>
+<button class="mi" role="menuitem"><svg class="i"><use href="#i-folder"/></svg><span class="lbl mono">C:\\dev\\other-repo</span></button>`;
+document.querySelectorAll('[data-recent]').forEach(el => el.innerHTML = RECENT);
+
+const mi = (icon, label, kbd, danger, cls='') => `<button class="mi${danger?' danger':''}${cls?' '+cls:''}" role="menuitem"><svg class="i"><use href="#i-${icon}"/></svg><span class="lbl">${label}</span>${kbd?`<kbd>${kbd}</kbd>`:''}</button>`;
+const SECTIONS = {
+  session:['Session',[['add','New session'],['edit','Rename session']]],
+  pane:['Panes',[['splitr','Split right','Alt+Shift+='],['splitd','Split down','Alt+Shift+-']]],
+  view:['View',[['search','Search','Ctrl+F'],['qs','Quick Select'],['hist','Recent commands and dirs…']]],
+  dir:['Current directory',[['folder','Reveal in Files'],['ext','Open external terminal here'],['code','Open in VS Code'],['git','Open Git workbench']]],
+  danger:[null,[['close','Close pane','Ctrl+Shift+W',1],['restart','Restart terminal',null,1],['stop','Stop terminal',null,1]]]
+};
+function build(keys, cls){return keys.map(k=>{const [h,items]=SECTIONS[k];return (h?`<div class="h">${h}</div>`:'<hr>')+items.map(i=>mi(i[0],i[1],i[2],i[3],cls)).join('')}).join('')}
+document.querySelectorAll('[data-full]').forEach(el=>{
+  const m=el.dataset.full;
+  if(m==='c1'){ // only what is not on the bar; narrow-folded items added with markers
+    el.innerHTML=`<div class="h c1fold">On bar when wide</div>`+[['splitr','Split right','Alt+Shift+='],['splitd','Split down','Alt+Shift+-'],['qs','Quick Select'],['hist','Recent commands…'],['folder','Reveal cwd in Files'],['ext','Open external terminal here']].map(i=>mi(i[0],i[1],i[2],0,'c1fold')).join('')+build(['session']).replace('<div class="h">Session</div>','<div class="h">Session</div>')+`<div class="h">Current directory</div>`+mi('code','Open in VS Code')+mi('git','Open Git workbench')+build(['danger']);
+  } else if(m==='flat'){
+    el.innerHTML=build(['view','pane','session','dir','danger']);
+  } else el.innerHTML=build(['session','pane','view','dir','danger']);
+});
+// c1 fold rows only visible when the bar has folded them
+const st=document.createElement('style');
+st.textContent='.c1 .menu .c1fold{display:none}@container hdr (max-width:620px){.c1 .menu .c1fold{display:grid}.c1 .menu div.c1fold{display:block}}.c6 .menu .narrow-only,.c6 .menu [data-narrow-hist]{display:none}@container hdr (max-width:520px){.c6 .menu .narrow-only{display:block}.c6 .menu [data-narrow-hist]{display:grid}}';
+document.head.appendChild(st);
+
+/* Menus: click toggles, outside click closes, Escape closes only the open menu and returns focus to its trigger. */
+let open=null;
+// Menus inside the scrolling tab strip would be clipped, so every menu is placed with fixed coordinates.
+function placeMenu(trigger,menu){const r=trigger.getBoundingClientRect();menu.style.position='fixed';menu.style.top=(r.bottom+4)+'px';const w=menu.offsetWidth;let left=menu.classList.contains('left')?r.left:r.right-w;left=Math.max(8,Math.min(left,innerWidth-w-8));menu.style.left=left+'px';menu.style.right='auto'}
+addEventListener('scroll',()=>closeMenu(false),{passive:true});addEventListener('resize',()=>closeMenu(false));
+function closeMenu(focusTrigger){if(!open)return;open.menu.hidden=true;open.trigger.setAttribute('aria-expanded','false');if(focusTrigger)open.trigger.focus({preventScroll:true});open=null}
+function openMenu(trigger){const menu=document.getElementById(trigger.dataset.menu);if(!menu)return;closeMenu(false);menu.hidden=false;placeMenu(trigger,menu);trigger.setAttribute('aria-expanded','true');open={trigger,menu};const f=menu.querySelector('[data-filter]');if(f){f.value='';filter(menu,'');f.focus({preventScroll:true})}else{menu.querySelector('.mi:not(:disabled)')?.focus({preventScroll:true})}}
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-menu]');
+  if(t){e.stopPropagation();if(open&&open.trigger===t)closeMenu(false);else openMenu(t);return}
+  const item=e.target.closest('.mi');
+  if(item&&open&&open.menu.contains(item)){toast('Mockup: “'+item.querySelector('.lbl').textContent+'”');closeMenu(true);return}
+  if(open&&!open.menu.contains(e.target))closeMenu(false);
+  const tab=e.target.closest('[role=tab]');
+  if(tab&&!e.target.closest('.x')){selectTab(tab)}
+  if(e.target.closest('.tab .x')){toast('Mockup: close session tab')}
+});
+document.addEventListener('keydown',e=>{
+  if(open&&e.key==='Escape'){e.preventDefault();closeMenu(true);return}
+  if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){const items=[...open.menu.querySelectorAll('.mi')].filter(i=>i.offsetParent);if(!items.length)return;e.preventDefault();let i=items.indexOf(document.activeElement);i=e.key==='ArrowDown'?(i+1)%items.length:(i-1+items.length)%items.length;items[i].focus()}
+  const tab=e.target.closest&&e.target.closest('[role=tab]');
+  if(tab&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){const list=[...tab.parentElement.querySelectorAll('[role=tab]')];let i=list.indexOf(tab)+(e.key==='ArrowRight'?1:-1);i=(i+list.length)%list.length;selectTab(list[i]);list[i].focus();e.preventDefault()}
+});
+function selectTab(tab){const list=tab.closest('[role=tablist]');list.querySelectorAll('[role=tab]').forEach(t=>{const on=t===tab;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;(t.classList.contains('tab')?t:t.closest('.tab'))?.classList.toggle('active',on)})}
+// The current-header tab buttons are inside .tab wrappers
+document.querySelectorAll('.c0 .tab button').forEach(b=>b.addEventListener('click',()=>{b.closest('.tabs').querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.contains(b)))}));
+
+function filter(menu,q){q=q.toLowerCase();menu.querySelectorAll('.mi').forEach(m=>m.style.display=m.textContent.toLowerCase().includes(q)?'':'none');menu.querySelectorAll('.h,hr').forEach(h=>h.style.display=q?'none':'')}
+document.querySelectorAll('[data-filter]').forEach(f=>f.addEventListener('input',()=>filter(f.closest('.menu'),f.value)));
+
+/* Stage controls */
+document.querySelectorAll('.card').forEach(card=>{
+  const frame=card.querySelector('.frame');
+  card.querySelectorAll('[data-width]').forEach(b=>b.addEventListener('click',()=>{card.querySelectorAll('[data-width]').forEach(x=>x.setAttribute('aria-pressed',x===b));frame.classList.toggle('narrow',b.dataset.width==='narrow')}));
+  card.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();const t=card.querySelector(`[data-menu="${b.dataset.open}"]`);openMenu(t)}));
+  const s=card.querySelector('[data-slider]');
+  if(s){const out=card.querySelector('[data-slider-out]');s.addEventListener('input',()=>{frame.style.maxWidth=s.value+'px';frame.style.transition='none';out.textContent=s.value+'px'})}
+  card.querySelector('[data-anno]')?.addEventListener('click',e=>{const b=e.currentTarget;const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);card.classList.toggle('hide-anno',!on)});
+});
+let tt;function toast(m){const l=document.getElementById('live');l.textContent=m;l.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>l.classList.remove('on'),1400)}
+document.querySelectorAll('.pane-close,.ib:not([data-menu]),.c0 .tb>button,.sbtn>button,.newsplit>button,.find').forEach(b=>b.addEventListener('click',()=>toast('Mockup: '+(b.getAttribute('aria-label')||b.textContent.trim()))));
+</script>
+</body>
+</html>

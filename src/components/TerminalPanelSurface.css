@@ -8,8 +8,8 @@
   width: 100vw;
 }
 
-/* Header: [tabs, +, split caret] then the toolbar icons. The toolbar column sizes to its
-   content without forcing max-content, so a narrow panel keeps room for the tab strip. */
+/* Header: [tabs, +, split caret], the toolbar icons, a divider, then Close terminal. The trailing
+   columns size to their content without forcing max-content, so a narrow panel keeps room for the tab strip. */
 .terminal-panel-header {
   align-items: center;
   background: var(--js-bg-bar);
@@ -17,7 +17,7 @@
   box-sizing: border-box;
   display: grid;
   gap: var(--js-space-1-5);
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   min-height: 2.5rem;
   overflow: visible;
   padding: var(--js-space-1) var(--js-space-1-5) var(--js-space-1) var(--js-space-2);
@@ -296,6 +296,29 @@
   .terminal-tab-shell {
     max-width: 8rem;
   }
+}
+
+/* Header end: a hairline divider, then Close terminal (hides the panel; sessions keep running). */
+.terminal-panel-header-divider {
+  align-self: stretch;
+  background: var(--js-color-border);
+  margin: var(--js-space-1) 0;
+  width: 1px;
+}
+
+.terminal-panel-header .terminal-panel-close-button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--js-color-text-muted);
+  min-height: var(--js-control-md);
+  min-width: var(--js-control-md);
+}
+
+.terminal-panel-header .terminal-panel-close-button:hover:not(:disabled),
+.terminal-panel-header .terminal-panel-close-button:focus-visible {
+  background: var(--js-color-error);
+  border-color: transparent;
+  color: var(--js-color-text);
 }
 
 .terminal-search button,
@@ -730,4 +753,98 @@
 .terminal-panel-context-menu button:hover:not(:disabled),
 .terminal-panel-context-menu button:focus-visible {
   background: var(--js-color-control-hover);
+}
+
+/* Autocomplete dropdown: positioned by the component under the cursor cell of the active pane. */
+.terminal-autocomplete {
+  background: var(--js-color-surface-raised);
+  border: 1px solid var(--js-color-border);
+  border-radius: var(--js-radius-md);
+  box-shadow: var(--js-elevation-2);
+  box-sizing: border-box;
+  display: grid;
+  gap: 1px;
+  left: 0.65rem;
+  max-width: calc(100% - 1.3rem);
+  min-width: min(16rem, calc(100% - 1.3rem));
+  overflow: hidden;
+  padding: var(--js-space-1);
+  position: absolute;
+  top: 0.65rem;
+  width: max-content;
+  z-index: 26;
+  animation: terminal-autocomplete-in var(--js-duration-fast) var(--js-ease-decelerate);
+}
+
+.terminal-autocomplete.above {
+  animation-name: terminal-autocomplete-in-above;
+}
+
+.terminal-autocomplete-option {
+  align-items: center;
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text);
+  cursor: pointer;
+  display: flex;
+  gap: var(--js-space-3);
+  min-height: 1.6rem;
+  min-width: 0;
+  padding: 0 var(--js-space-2);
+  user-select: none;
+}
+
+.terminal-autocomplete-option[aria-selected="true"] {
+  background: var(--js-color-control-hover);
+}
+
+.terminal-autocomplete-text {
+  color: var(--js-color-text-muted);
+  flex: 1 1 auto;
+  font-family: var(--js-font-mono);
+  font-size: var(--js-text-caption);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.terminal-autocomplete-match,
+.terminal-autocomplete-option[aria-selected="true"] .terminal-autocomplete-text {
+  color: var(--js-color-text);
+}
+
+.terminal-autocomplete-kind {
+  color: var(--js-color-text-muted);
+  flex: 0 0 auto;
+  font-size: var(--js-text-caption);
+  opacity: 0.8;
+}
+
+@keyframes terminal-autocomplete-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes terminal-autocomplete-in-above {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .terminal-autocomplete {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .terminal-autocomplete-option[aria-selected="true"] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .terminal-autocomplete-option[aria-selected="true"] .terminal-autocomplete-text,
+  .terminal-autocomplete-option[aria-selected="true"] .terminal-autocomplete-kind {
+    color: HighlightText;
+  }
 }
