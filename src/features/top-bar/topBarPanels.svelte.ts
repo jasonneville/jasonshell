@@ -126,9 +126,8 @@ export class PanelsController {
     if (!rect) return;
     const plan = TOGGLE_PLANS[kind];
     if (plan.searchFirst) await this.#deps.closeSearch();
-    for (const other of plan.closes) {
-      if (!plan.onlyIfOpen || this.isOpen(other)) await this.close(other);
-    }
+    const closing = plan.closes.filter((other) => !plan.onlyIfOpen || this.isOpen(other));
+    await Promise.all(closing.map((other) => this.close(other)));
     if (!plan.searchFirst) await this.#deps.closeSearch();
     this.#setOpen(kind, true);
     await PANELS[kind].show({ anchorLeft: rect.left, anchorWidth: rect.width }).catch((error) => {
@@ -153,10 +152,12 @@ export class PanelsController {
     const revision = ++this.#commandRevision;
     // Search asked for this command: keep it open until the panel shows, to report a refusal.
     if (commandId === undefined) await this.#deps.closeSearch();
-    await this.close('audio');
-    await this.close('tray');
-    await this.close('terminal');
-    await this.close('calendar');
+    await Promise.all([
+      this.close('audio'),
+      this.close('tray'),
+      this.close('terminal'),
+      this.close('calendar')
+    ]);
     if (this.disposed || revision !== this.#commandRevision) return;
     const wasOpen = this.commandOpen;
     this.commandOpen = true;
@@ -228,11 +229,13 @@ export class PanelsController {
       this.stackBrowserOpen = isOpen;
       if (isOpen) {
         await this.#deps.closeSearch();
-        await this.close('audio');
-        await this.close('tray');
-        await this.close('command');
-        await this.close('terminal');
-        await this.close('calendar');
+        await Promise.all([
+          this.close('audio'),
+          this.close('tray'),
+          this.close('command'),
+          this.close('terminal'),
+          this.close('calendar')
+        ]);
       }
     } catch (error) {
       this.stackBrowserOpen = false;

@@ -377,7 +377,7 @@ Build an installer with `npm run release:build` (add `-- --dry-run` to print the
 
 Other tooling: `npm run motion:check` verifies the generated spring-motion tokens in `src/ui/tokens.css` against `scripts/generate-motion-tokens.mjs` (`npm run motion:generate` rewrites them; `npm run check` runs the check).
 
-Startup memory: only six of the eighteen shell windows are created at startup; the rest are created on first use (first open is about 160-250 ms) and the stateless flyouts are destroyed after 10 minutes hidden. In an isolated measurement 17 hidden windows used about 1060 MiB against about 479 MiB for the startup set ([details](docs/performance/2026-11-24-tier3-windows.md)).
+Startup memory: only six of the eighteen shell windows are created at startup; the rest are created on first use (first open is about 160-250 ms). The Stack browser and Quick Commands are built hidden in the background a few seconds after startup, so their first click is not slowed; the stateless flyouts are created on first use and the stateless flyouts are destroyed after 10 minutes hidden. In an isolated measurement 17 hidden windows used about 1060 MiB against about 479 MiB for the startup set ([details](docs/performance/2026-11-24-tier3-windows.md)).
 
 ## Project layout
 

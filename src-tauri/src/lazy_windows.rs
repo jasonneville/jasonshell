@@ -35,6 +35,14 @@
 //! everything is shown, ready or absent), re-checks on the UI thread that the window is
 //! hidden and no surface-specific hold is active, and stops when graceful exit begins.
 //!
+//! # Prewarm
+//!
+//! [`schedule_prewarm`] (called once, last in setup, after every state the create path needs is managed) builds the kept-alive windows the
+//! user opens from the bar ([`policy::PREWARM_LABELS`]) hidden, after an idle delay and staggered, so
+//! the first click finds a ready renderer. It goes through [`prepare`], so it shares single flight with
+//! user opens; a label that exists or is being created is skipped, an error is logged and the next
+//! label still runs, and nothing is built once exit began. Stateless flyouts are never prewarmed.
+//!
 //! # Locks
 //!
 //! One mutex guards the registry. It is held only for state transitions: never across a
@@ -482,6 +490,7 @@ async fn create<R: Runtime>(
 ) -> Result<(), IpcError> {
     let ui = app.clone();
     let ui_shared = shared.clone();
+    let started = Instant::now();
     let built = run_on_main(app, "create_lazy_window", move || {
         // Opaque windows start in the saved theme's surface color, not WebView2's white.
         let background = ui.try_state::<Background>().and_then(|source| (source.0)());
@@ -525,6 +534,12 @@ async fn create<R: Runtime>(
         Ok(())
     })
     .await;
+    tracing::debug!(
+        label,
+        build_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        ok = built.is_ok(),
+        "lazy window build"
+    );
     if let Err(error) = built {
         // Never leave a slot stuck in `Creating`: the next open retries from scratch.
         drop(shared.update(|registry, _| registry.create_failed(label, instance)));
@@ -573,6 +588,64 @@ pub(crate) async fn prepare<R: Runtime>(
     Err(IpcError::unavailable(format!(
         "{label} window is still closing"
     )))
+}
+
+/// Builds each of `labels` hidden, in order, without opening anything. A label that exists or is being
+/// created is skipped without waiting; an error is logged and the next label still runs; after a window
+/// this call built, it sleeps `stagger` (off the async threads) before the next. Never fails.
+pub(crate) async fn prewarm<R: Runtime>(
+    app: &AppHandle<R>,
+    labels: &[&'static str],
+    stagger: Duration,
+) {
+    let Ok(shared) = shared(app) else {
+        return;
+    };
+    for (index, label) in labels.iter().copied().enumerate() {
+        let skip = {
+            let registry = shared.lock();
+            if registry.is_exiting() {
+                return;
+            }
+            registry.query(label).exists || registry.is_creating(label)
+        };
+        if skip {
+            continue;
+        }
+        let started = Instant::now();
+        match prepare(app, label).await {
+            Ok(()) => tracing::debug!(
+                label,
+                prewarm_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "lazy window prewarmed"
+            ),
+            Err(error) => tracing::warn!(label, "lazy window prewarm failed: {error:?}"),
+        }
+        if !stagger.is_zero() && index + 1 < labels.len() {
+            let _ = crate::ipc::blocking::run_blocking_value("prewarm_stagger", move || {
+                std::thread::sleep(stagger);
+            })
+            .await;
+        }
+    }
+}
+
+/// Starts the idle prewarm of [`policy::PREWARM_LABELS`]. Creates nothing synchronously: the task waits
+/// [`policy::PREWARM_DELAY_MS`] first.
+pub(crate) fn schedule_prewarm<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = crate::ipc::blocking::run_blocking_value("prewarm_delay", || {
+            std::thread::sleep(Duration::from_millis(policy::PREWARM_DELAY_MS));
+        })
+        .await;
+        prewarm(
+            &app,
+            policy::PREWARM_LABELS,
+            Duration::from_millis(policy::PREWARM_STAGGER_MS),
+        )
+        .await;
+    });
 }
 
 /// Waits (off the async threads) until `label` is no longer being destroyed.
