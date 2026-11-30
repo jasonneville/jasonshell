@@ -1,6 +1,7 @@
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { advance, createTerminalHarness, deferred, makeSession, settle, xterms } from '../support/terminalHarness';
+import { headerAction } from '../support/terminalHeader';
 import TerminalPanelSurface from '../../src/components/TerminalPanelSurface.svelte';
 
 const h = createTerminalHarness();
@@ -17,11 +18,7 @@ function distinctSessions() {
 }
 const tabs = (view: any) => view.getAllByRole('tab') as HTMLElement[];
 const newTab = async (view: any) => { await fireEvent.click(view.getByRole('button', { name: 'New terminal tab' })); await settle(); };
-const menuAction = async (view: any, name: string) => {
-  await fireEvent.click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-  await fireEvent.click(view.getByRole('menuitem', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`) }));
-  await settle();
-};
+const menuAction = headerAction;
 const stops = () => h.calls('stop_stack_terminal').map((c) => c.args.sessionId);
 
 beforeEach(() => { vi.useFakeTimers(); h.install(); distinctSessions(); });
@@ -177,7 +174,7 @@ describe('terminal tab rename', () => {
   it('prompts with the current title, sends rename_stack_terminal, and shows the manual title', async () => {
     const prompt = vi.spyOn(window, 'prompt').mockReturnValue('Build box');
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Rename terminal session' }));
+    await headerAction(view, 'Rename session');
     await settle();
     expect(prompt).toHaveBeenCalledWith('Rename terminal session', expect.any(String));
     expect(h.calls('rename_stack_terminal').map((c) => c.args)).toEqual([{ sessionId: 'session-1', title: 'Build box' }]);
@@ -188,7 +185,7 @@ describe('terminal tab rename', () => {
   it.each([null, ''])('does nothing when the prompt returns %j', async (answer) => {
     vi.spyOn(window, 'prompt').mockReturnValue(answer as any);
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Rename terminal session' }));
+    await headerAction(view, 'Rename session');
     await settle();
     expect(h.calls('rename_stack_terminal')).toHaveLength(0);
   });
@@ -196,7 +193,7 @@ describe('terminal tab rename', () => {
   it('a manual title survives later cwd changes', async () => {
     vi.spyOn(window, 'prompt').mockReturnValue('Pinned');
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Rename terminal session' }));
+    await headerAction(view, 'Rename session');
     await settle();
     await h.deliverCwd('session-1', 'D:\elsewhere');
     expect(tabs(view)[0].getAttribute('aria-label')).toBe('Switch to terminal session Pinned');
@@ -224,10 +221,9 @@ describe('terminal tab rename', () => {
 });
 
 describe('terminal splits', () => {
-  it.each([['Split terminal pane right'], ['Split terminal pane down']])('%s starts a session in the active cwd and shows two panes', async (label) => {
+  it.each([['Split pane right'], ['Split pane down']])('%s starts a session in the active cwd and shows two panes', async (label) => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: label }));
-    await settle();
+    await headerAction(view, label);
     expect(h.state.startRequests.at(-1).request).toMatchObject({ folderPath: 'C:\\proj1', targetLabel: 'terminal-panel' });
     expect(view.getAllByRole('log')).toHaveLength(2);
     // Split sessions are panes, not tabs.
@@ -237,7 +233,7 @@ describe('terminal splits', () => {
 
   it('split from an empty panel bootstraps the first terminal then splits', async () => {
     const view = render(TerminalPanelSurface); await settle();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await advance(50);
     expect(h.starts()).toHaveLength(2);
     expect(view.getAllByRole('log')).toHaveLength(2);
@@ -245,7 +241,7 @@ describe('terminal splits', () => {
 
   it('split output routes to the pane that owns each session', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     await h.deliverOutput('session-1', 'left', 1);
     await h.deliverOutput('session-2', 'right', 1);
@@ -256,7 +252,7 @@ describe('terminal splits', () => {
 
   it('Alt+ArrowLeft / Alt+ArrowRight move pane focus and input follows the focused pane', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     const [left, right] = view.getAllByRole('log');
     const rightTerm = h.terminalFor(right);
@@ -278,7 +274,7 @@ describe('terminal splits', () => {
 
   it('Stop terminal on a split pane removes only that pane and its session, keeping the tab', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     await menuAction(view, 'Stop terminal');
     expect(stops()).toEqual(['session-2']);
@@ -291,7 +287,7 @@ describe('terminal splits', () => {
 
   it('a split layout is preserved across tab switches without stopping any pane', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     await h.deliverOutput('session-2', 'pane-two', 1);
     await newTab(view);
@@ -305,7 +301,7 @@ describe('terminal splits', () => {
 
   it('closing a split tab stops every session it owned and nothing else', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     await newTab(view);
     await fireEvent.click(view.getByRole('button', { name: /^Close terminal session .*proj1/ }));
@@ -319,7 +315,7 @@ describe('terminal splits', () => {
     await newTab(view);
     const pending = deferred<any>();
     h.state.start = () => pending.promise;
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     await fireEvent.click(tabs(view)[0]);
     await settle();
@@ -332,7 +328,7 @@ describe('terminal splits', () => {
 
   it('exit of a split pane is scoped: the other pane keeps running and accepting input', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     await h.deliverOutput('session-1', 'x', 1);
     await h.deliverExit('session-2');
@@ -362,7 +358,7 @@ describe('terminal restart', () => {
 
   it('Restart on a split pane keeps the pane count and sibling', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     await menuAction(view, 'Restart terminal');
     expect(stops()).toEqual(['session-2']);
@@ -382,9 +378,7 @@ describe('terminal restart', () => {
     const view = await open();
     const pending = deferred<any>();
     h.state.start = () => pending.promise;
-    await fireEvent.click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-    await fireEvent.click(view.getByRole('menuitem', { name: 'Restart terminal' }));
-    await settle();
+    await headerAction(view, 'Restart terminal');
     view.unmount();
     const late = makeSession('session-late'); h.state.sessions.push(late);
     pending.resolve(late);

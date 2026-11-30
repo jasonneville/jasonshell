@@ -175,8 +175,9 @@ test('terminal recursive split panes keep a source-contract tree and pane focus 
   assert.match(terminalPanelCss, /\.terminal-pane-split\[data-split-direction="down"\][\s\S]*flex-direction:\s*column;/);
 });
 
-test('terminal tabs are horizontal rectangular tabs', () => {
-  assert.match(terminalPanelCss, /\.terminal-panel-header \{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) max-content;/);
+test('terminal tabs are horizontal rounded tabs and the header does not squeeze them (concept 06)', () => {
+  assert.match(terminalPanelCss, /\.terminal-panel-header \{(?![^}]*grid-template-columns:[^;]*max-content)[^}]*display:\s*grid;/);
+
   assert.doesNotMatch(terminalPanelCss, /\.terminal-panel-header \{[^}]*flex-wrap:\s*wrap\b/);
   assert.doesNotMatch(terminalPanel, /class="terminal-panel-title"/);
   assert.doesNotMatch(terminalPanelCss, /\.terminal-panel-header div \{/);
@@ -184,8 +185,11 @@ test('terminal tabs are horizontal rectangular tabs', () => {
   assert.match(terminalPanelCss, /\.terminal-session-tabs \{[^}]*display:\s*flex;[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*nowrap;[^}]*justify-self:\s*stretch;[^}]*overflow-x:\s*auto;[^}]*width:\s*100%;/);
   assert.doesNotMatch(terminalPanelCss, /\.terminal-session-tabs \{[^}]*flex-wrap:\s*wrap\b/);
   assert.match(terminalPanelCss, /\.terminal-toolbar \{[^}]*flex-wrap:\s*nowrap;/);
-  assert.match(terminalPanelCss, /@media \(max-width: 400px\) \{\s*\.terminal-panel-header \{[^}]*\}\s*\.terminal-toolbar \{[^}]*flex-wrap:\s*wrap;/);
-  assert.match(terminalPanelCss, /\.terminal-tab-shell \{[\s\S]*border-radius:\s*0;/);
+  // Narrow: the Open cwd in text label collapses (icon + caret remain; aria-label is asserted in the component suite).
+  assert.match(terminalPanelCss, /@media \(max-width: \d+px\) \{[\s\S]*?\.terminal-open-cwd-label \{[^}]*display:\s*none;/);
+
+  assert.match(terminalPanelCss, /\.terminal-tab-shell \{[^}]*border-radius:\s*(?!0[;\s])/);
+
   assert.doesNotMatch(terminalPanelCss, /\.terminal-tab-shell \{[\s\S]{0,260}border-radius:\s*999px/);
 });
 

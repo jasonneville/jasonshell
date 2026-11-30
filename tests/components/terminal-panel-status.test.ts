@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalPanelSurface from '../../src/components/TerminalPanelSurface.svelte';
+import { headerAction } from '../support/terminalHeader';
 import type { StackTerminalSession } from '../../src/lib/persistentTerminal';
 import { tauriMocks } from './setup';
 import { encodeTerminalFrame } from '../../src/features/terminal/terminalFrames';
@@ -105,11 +106,7 @@ function noStartupNotice(view: RenderResult<any>) {
   expect(view.queryAllByRole('status')).toHaveLength(0);
   expect(view.container.textContent).not.toMatch(/starting terminal|prewarming|attaching terminal|waiting for terminal output|idle prewarm|starts with the app/i);
 }
-async function action(view: RenderResult<any>, name: string) {
-  await fireEvent.click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-  await fireEvent.click(view.getByRole('menuitem', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`) }));
-  await settle();
-}
+const action = headerAction;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -428,7 +425,7 @@ describe('persistent terminal presentation preserves workbench contracts', () =>
     if (failure === 'attach-error') {
       attach = async (sessionId) => { if (sessionId === 'session-2') throw new Error('Secondary PTY attach failed'); };
     }
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     if (failure === 'exit') await output('session-2', 'secondary output');
     const [primaryLog, secondaryLog] = view.getAllByRole('log');
@@ -459,7 +456,7 @@ describe('persistent terminal presentation preserves workbench contracts', () =>
 
   it('targets the newly active split session and then the explicitly activated primary pane for input', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
     const [primaryLog, secondaryLog] = view.getAllByRole('log');
     const attachedTerminal = (log: HTMLElement) => {
@@ -547,9 +544,9 @@ describe('persistent terminal presentation preserves workbench contracts', () =>
     await fireEvent.click(view.getAllByRole('tab')[0]);
     await settle();
     expect(view.getByRole('log').textContent).toBe('original transcript hidden output');
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' }));
+    await headerAction(view, 'Split pane right');
     await settle();
-    await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane down' }));
+    await headerAction(view, 'Split pane down');
     await settle();
     expect(view.getAllByRole('log')).toHaveLength(3);
     expect(view.getAllByRole('tab')).toHaveLength(2);

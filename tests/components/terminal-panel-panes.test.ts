@@ -3,6 +3,7 @@
 import { fireEvent, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTerminalHarness, makeSession, settle } from '../support/terminalHarness';
+import { headerAction, openHeaderMenu } from '../support/terminalHeader';
 import { createUiStateIpc, type UiStateIpc } from '../support/uiStateIpc';
 import { TerminalPanelController } from '../../src/features/terminal/TerminalPanelController.svelte';
 import TerminalPanelSurface from '../../src/components/TerminalPanelSurface.svelte';
@@ -27,8 +28,8 @@ const stops = () => h.calls('stop_stack_terminal').map((c) => c.args.sessionId);
 const termOf = (view: any, index: number) => h.terminalFor(within(regions(view)[index]).getByRole('log'));
 const tabs = (view: any) => view.getAllByRole('tab') as HTMLElement[];
 
-async function splitRight(view: any) { await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane right' })); await settle(); }
-async function splitDown(view: any) { await fireEvent.click(view.getByRole('button', { name: 'Split terminal pane down' })); await settle(); }
+async function splitRight(view: any) { await headerAction(view, 'Split pane right'); }
+async function splitDown(view: any) { await headerAction(view, 'Split pane down'); }
 /** A | [B over C], C active. */
 async function openLShape() {
   const view = await open();
@@ -274,20 +275,17 @@ describe('directional pane focus with Alt+Arrow', () => {
 });
 
 describe('visible shortcuts', () => {
-  it('split buttons advertise their shortcut in the title', async () => {
+  it('the new/split menu shows shortcut text next to bound pane actions', async () => {
     const view = await open();
-    expect(view.getByRole('button', { name: 'Split terminal pane right' }).getAttribute('title')).toContain('Split pane right (Alt+Shift+=)');
-    expect(view.getByRole('button', { name: 'Split terminal pane down' }).getAttribute('title')).toContain('Split pane down (Alt+Shift+-)');
+    const menu = within(await openHeaderMenu(view, 'split'));
+    expect(menu.getByRole('menuitem', { name: /^Split pane right/ }).textContent).toContain('Alt+Shift+=');
+    expect(menu.getByRole('menuitem', { name: /^Split pane down/ }).textContent).toContain('Alt+Shift+-');
+    expect(menu.getByRole('menuitem', { name: /^Close pane/ }).textContent).toContain('Ctrl+Shift+W');
   });
 
-  it('the actions menu shows shortcut text next to bound pane actions', async () => {
+  it('the toolbar Search button advertises Ctrl+F in its tooltip', async () => {
     const view = await open();
-    await fireEvent.click(view.getByRole('button', { name: 'Open terminal actions menu' }));
-    const menu = within(view.getByRole('menu'));
-    expect(menu.getByRole('menuitem', { name: /^Split right/ }).textContent).toContain('Alt+Shift+=');
-    expect(menu.getByRole('menuitem', { name: /^Split down/ }).textContent).toContain('Alt+Shift+-');
-    expect(menu.getByRole('menuitem', { name: /^Close pane/ }).textContent).toContain('Ctrl+Shift+W');
-    expect(menu.getByRole('menuitem', { name: /^Search/ }).textContent).toContain('Ctrl+F');
+    expect(view.getByRole('button', { name: 'Search terminal' }).getAttribute('title')).toContain('Ctrl+F');
   });
 });
 
@@ -295,7 +293,7 @@ describe('customized keybindings', () => {
   it('a stored override applies at startup and shows in the UI', async () => {
     localStorage.setItem(SHELL_PREFERENCES_STORAGE_KEY, JSON.stringify({ terminalKeybindings: { splitRight: 'Ctrl+Shift+R' } }));
     const view = await open();
-    expect(view.getByRole('button', { name: 'Split terminal pane right' }).getAttribute('title')).toContain('Ctrl+Shift+R');
+    expect(within(await openHeaderMenu(view, 'split')).getByRole('menuitem', { name: /^Split pane right/ }).textContent).toContain('Ctrl+Shift+R');
     const term = h.terminalFor(view.getByRole('log'));
     expect(h.press(term, { key: '=', altKey: true, shiftKey: true }).result).toBe(true);
     expect(regions(view)).toHaveLength(1);
