@@ -65,6 +65,16 @@ pub const IDLE_TEARDOWN_LABELS: &[&str] = &[
     "task-preview",
 ];
 
+/// Kept-alive windows (not in [`IDLE_TEARDOWN_LABELS`]) that the user opens from the bar and that
+/// are built shortly after startup, hidden, so the first click finds a ready renderer. This restores
+/// the pre-lazy first-click latency for roughly 50 MiB each. Never a stateless flyout: an idle
+/// teardown would destroy the prewarmed window again.
+pub const PREWARM_LABELS: &[&str] = &["stack-popup", "command-panel"];
+/// Quiet period after startup before the first prewarm, so it never competes with the eager windows.
+pub const PREWARM_DELAY_MS: Millis = 4_000;
+/// Pause after each window a prewarm actually built, so two WebView2 boots never overlap.
+pub const PREWARM_STAGGER_MS: Millis = 1_500;
+
 /// Whether `label` is a stateless flyout (nothing in it outlives a close), so it may be torn down
 /// and rebuilt without losing anything.
 pub fn is_stateless(label: &str) -> bool {
@@ -476,6 +486,12 @@ impl<P> Registry<P> {
 
     pub fn is_exiting(&self) -> bool {
         self.exiting
+    }
+
+    /// True while `label`'s window is being built (`Creating`), before it is registered as created.
+    pub fn is_creating(&self, label: &str) -> bool {
+        self.slot(label)
+            .is_some_and(|slot| matches!(slot.phase, Phase::Creating))
     }
 
     /// True while `label`'s window is being torn down (creation must wait for `destroyed`).

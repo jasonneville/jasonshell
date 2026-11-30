@@ -163,6 +163,15 @@ fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
+/// Waits until the registry recorded the window (`created`), not merely until the mock window exists:
+/// the window is built before `registry.created()` runs, and until then `instance_of` has no instance
+/// and `on_ready` is ignored.
+fn wait_registered(app: &AppHandle<MockRuntime>, label: &str) {
+    wait_until("registered window", || {
+        shared(app).expect("registry").lock().query(label).exists
+    });
+}
+
 fn instance_of(app: &AppHandle<MockRuntime>, label: &str) -> InstanceId {
     shared(app)
         .expect("registry")
@@ -219,7 +228,7 @@ fn first_open_of_every_lazy_panel_runs_once_and_only_after_its_renderer_is_ready
         let handle = app.handle().clone();
         let order = Arc::new(Mutex::new(Vec::new()));
         let opener = spawn_open(&handle, spec.label, 1, order.clone());
-        wait_until("window", || handle.get_webview_window(spec.label).is_some());
+        wait_registered(&handle, spec.label);
         assert!(
             order.lock().expect("order").is_empty(),
             "{}: ran before ready",
@@ -249,7 +258,7 @@ fn an_open_on_a_ready_window_runs_without_recreating_it() {
     let handle = app.handle().clone();
     let order = Arc::new(Mutex::new(Vec::new()));
     let first = spawn_open(&handle, AUDIO, 1, order.clone());
-    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    wait_registered(&handle, AUDIO);
     report_ready(&handle, AUDIO);
     first.join().expect("first").expect("open");
     let second = spawn_open(&handle, AUDIO, 2, order.clone());
@@ -272,9 +281,7 @@ fn concurrent_first_opens_create_one_window_and_resolve_every_caller() {
     let openers: Vec<_> = (0..8)
         .map(|tag| spawn_open(&handle, TASK_PREVIEW, tag, order.clone()))
         .collect();
-    wait_until("window", || {
-        handle.get_webview_window(TASK_PREVIEW).is_some()
-    });
+    wait_registered(&handle, TASK_PREVIEW);
     // Let every opener reach the registry before the renderer reports ready.
     std::thread::sleep(Duration::from_millis(150));
     report_ready(&handle, TASK_PREVIEW);
@@ -305,7 +312,7 @@ fn a_newer_open_supersedes_an_older_pending_one() {
     let handle = app.handle().clone();
     let order = Arc::new(Mutex::new(Vec::new()));
     let older = spawn_open(&handle, SETTINGS, 1, order.clone());
-    wait_until("window", || handle.get_webview_window(SETTINGS).is_some());
+    wait_registered(&handle, SETTINGS);
     let newer = spawn_open(&handle, SETTINGS, 2, order.clone());
     // The older caller is released as soon as it is superseded (its closure is dropped).
     assert_eq!(older.join().expect("older").expect("open"), None);
@@ -335,7 +342,7 @@ fn hide_during_creation_cancels_the_open_and_the_window_stays_hidden() {
         None,
         "cancelled open completes with None"
     );
-    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    wait_registered(&handle, AUDIO);
     report_ready(&handle, AUDIO);
     assert!(order.lock().expect("order").is_empty(), "never revealed");
     assert_eq!(
@@ -435,7 +442,7 @@ fn a_stale_destroyed_event_or_ready_of_an_old_instance_cannot_touch_the_live_win
     let handle = app.handle().clone();
     let order = Arc::new(Mutex::new(Vec::new()));
     let first = spawn_open(&handle, AUDIO, 1, order.clone());
-    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    wait_registered(&handle, AUDIO);
     report_ready(&handle, AUDIO);
     first.join().expect("first").expect("open");
     let live = instance_of(&handle, AUDIO);
@@ -457,7 +464,7 @@ fn a_stale_destroyed_event_or_ready_of_an_old_instance_cannot_touch_the_live_win
 fn shown_then_hidden(handle: &AppHandle<MockRuntime>, label: &'static str) {
     let order = Arc::new(Mutex::new(Vec::new()));
     let opener = spawn_open(handle, label, 1, order);
-    wait_until("window", || handle.get_webview_window(label).is_some());
+    wait_registered(&handle, label);
     report_ready(handle, label);
     opener.join().expect("opener").expect("open");
     hide_window(handle, label).expect("hide");
@@ -689,7 +696,7 @@ fn a_job_taken_by_ready_is_cancelled_when_a_hide_lands_before_its_ui_turn() {
     let handle = app.handle().clone();
     let order = Arc::new(Mutex::new(Vec::new()));
     let opener = spawn_open(&handle, AUDIO, 1, order.clone());
-    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    wait_registered(&handle, AUDIO);
     let instance = instance_of(&handle, AUDIO);
     let registry = shared(&handle).expect("registry");
     // Take the job exactly as `on_ready` would, then hide before dispatching it.
@@ -720,7 +727,7 @@ fn a_failed_open_leaves_no_visible_intent_so_the_next_toggle_opens() {
             })
         }
     });
-    wait_until("window", || handle.get_webview_window(SETTINGS).is_some());
+    wait_registered(&handle, SETTINGS);
     report_ready(&handle, SETTINGS);
     assert!(failing.join().expect("failing").is_err());
     assert!(
@@ -783,7 +790,7 @@ fn a_dismissed_window_is_reported_dismissed_while_it_is_still_on_screen_and_open
     let handle = app.handle().clone();
     let order = Arc::new(Mutex::new(Vec::new()));
     let opener = spawn_open(&handle, AUDIO, 1, order);
-    wait_until("window", || handle.get_webview_window(AUDIO).is_some());
+    wait_registered(&handle, AUDIO);
     report_ready(&handle, AUDIO);
     assert_eq!(opener.join().expect("opener").expect("open"), Some(1));
     assert!(is_open(&handle, AUDIO));
@@ -821,4 +828,188 @@ fn a_label_that_was_never_opened_and_one_without_a_registry_are_not_acting_panel
         .expect("bare app");
     // A harness without the registry has no dismissals at all.
     assert!(!is_dismissed(bare.handle(), SETTINGS));
+}
+
+// ------------------------------------------------------------------ idle prewarm
+
+const STACK: &str = "stack-popup";
+const COMMAND: &str = "command-panel";
+
+/// Runs `prewarm` on its own thread (it waits for the renderer handshake, like `prepare`).
+fn spawn_prewarm(
+    app: &AppHandle<MockRuntime>,
+    labels: &'static [&'static str],
+    stagger: Duration,
+) -> std::thread::JoinHandle<()> {
+    let app = app.clone();
+    std::thread::spawn(move || tauri::async_runtime::block_on(prewarm(&app, labels, stagger)))
+}
+
+fn wait_for_window(app: &AppHandle<MockRuntime>, label: &str) {
+    wait_registered(&app, label);
+}
+
+fn created(app: &AppHandle<MockRuntime>) -> usize {
+    controls(app).created.load(Ordering::SeqCst)
+}
+
+#[test]
+fn prewarm_creates_each_label_hidden_with_no_pending_open() {
+    let app = app();
+    let handle = app.handle().clone();
+    let prewarming = spawn_prewarm(&handle, &[STACK, COMMAND], Duration::from_millis(10));
+    for label in [STACK, COMMAND] {
+        wait_for_window(&handle, label);
+        report_ready(&handle, label);
+    }
+    prewarming.join().expect("prewarm");
+    assert_eq!(created(&handle), 2, "one window per label");
+    for label in [STACK, COMMAND] {
+        let query = shared(&handle).expect("registry").lock().query(label);
+        assert!(query.exists && query.ready, "{label}: created and ready");
+        assert!(!query.visible, "{label}: not opened");
+        assert!(!is_open(&handle, label), "{label}: no visible intent");
+        assert!(
+            !is_opening(&handle, label),
+            "{label}: no pending open or show"
+        );
+        // The mock runtime reports every window visible, so hidden-ness is asserted on the registry above.
+        assert!(handle.get_webview_window(label).is_some(), "{label}: window exists");
+    }
+}
+
+#[test]
+fn an_open_after_prewarm_delivers_at_once_without_creating() {
+    let app = app();
+    let handle = app.handle().clone();
+    let prewarming = spawn_prewarm(&handle, &[STACK], Duration::ZERO);
+    wait_for_window(&handle, STACK);
+    report_ready(&handle, STACK);
+    prewarming.join().expect("prewarm");
+    let order = Arc::new(Mutex::new(Vec::new()));
+    // No report_ready here: a prewarmed window is already ready, so the job runs by itself.
+    let outcome = spawn_open(&handle, STACK, 5, order.clone());
+    assert_eq!(outcome.join().expect("open").expect("open"), Some(5));
+    assert_eq!(*order.lock().expect("order"), vec![5], "ran exactly once");
+    assert_eq!(created(&handle), 1, "no second creation");
+}
+
+#[test]
+fn a_user_open_during_prewarm_creation_shares_the_one_window_and_runs_once() {
+    let app = app();
+    let handle = app.handle().clone();
+    controls(&handle).close_gate();
+    let prewarming = spawn_prewarm(&handle, &[STACK], Duration::ZERO);
+    wait_until("prewarm creation started", || created(&handle) == 1);
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let opener = spawn_open(&handle, STACK, 9, order.clone());
+    // Let the open reach the registry while the build is still parked.
+    std::thread::sleep(Duration::from_millis(150));
+    controls(&handle).open_gate();
+    wait_for_window(&handle, STACK);
+    report_ready(&handle, STACK);
+    assert_eq!(opener.join().expect("opener").expect("open"), Some(9));
+    prewarming.join().expect("prewarm");
+    assert_eq!(created(&handle), 1, "single flight: exactly one instance");
+    assert_eq!(*order.lock().expect("order"), vec![9], "job ran exactly once");
+}
+
+#[test]
+fn prewarm_after_exit_began_creates_nothing() {
+    let app = app();
+    let handle = app.handle().clone();
+    begin_exit(&handle);
+    tauri::async_runtime::block_on(prewarm(&handle, &[STACK, COMMAND], Duration::ZERO));
+    assert!(handle.get_webview_window(STACK).is_none());
+    assert!(handle.get_webview_window(COMMAND).is_none());
+    assert_eq!(created(&handle), 0);
+}
+
+#[test]
+fn exit_beginning_mid_sequence_stops_the_later_labels() {
+    let app = app();
+    let handle = app.handle().clone();
+    let prewarming = spawn_prewarm(&handle, &[STACK, COMMAND], Duration::from_millis(400));
+    wait_for_window(&handle, STACK);
+    report_ready(&handle, STACK);
+    // Inside the stagger pause that follows the first label.
+    begin_exit(&handle);
+    prewarming.join().expect("prewarm");
+    assert_eq!(created(&handle), 1);
+    assert!(
+        handle.get_webview_window(COMMAND).is_none(),
+        "the second label is never created after exit began"
+    );
+}
+
+#[test]
+fn prewarm_skips_a_label_that_already_exists_without_waiting_or_duplicating() {
+    // Fallback is 4 s: waiting on an unready window would take longer than the bound below.
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    // A user open created STACK and is still waiting for its renderer.
+    let opener = spawn_open(&handle, STACK, 1, order.clone());
+    wait_for_window(&handle, STACK);
+    let started = Instant::now();
+    tauri::async_runtime::block_on(prewarm(&handle, &[STACK], Duration::ZERO));
+    assert!(
+        started.elapsed() < Duration::from_millis(1_500),
+        "skipped, not waited on: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(created(&handle), 1, "no second instance");
+    report_ready(&handle, STACK);
+    assert_eq!(opener.join().expect("opener").expect("open"), Some(1));
+    // Already existing and ready: skipped as well, and the window is the same instance.
+    let instance = instance_of(&handle, STACK);
+    tauri::async_runtime::block_on(prewarm(&handle, &[STACK], Duration::ZERO));
+    assert_eq!(created(&handle), 1);
+    assert_eq!(instance_of(&handle, STACK), instance);
+}
+
+#[test]
+fn a_renderer_that_never_reports_ready_does_not_stop_the_next_label() {
+    let app = app_with(300, 600_000);
+    let handle = app.handle().clone();
+    let started = Instant::now();
+    let prewarming = spawn_prewarm(&handle, &[STACK, COMMAND], Duration::from_millis(10));
+    // STACK never reports ready: the bounded fallback must release the sequence.
+    wait_for_window(&handle, COMMAND);
+    report_ready(&handle, COMMAND);
+    prewarming.join().expect("prewarm");
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(created(&handle), 2);
+    let registry = shared(&handle).expect("registry");
+    assert!(!registry.lock().query(STACK).ready);
+    assert!(registry.lock().query(COMMAND).ready);
+}
+
+#[test]
+fn prewarm_logs_and_continues_past_a_label_that_cannot_be_prepared() {
+    let app = app();
+    let handle = app.handle().clone();
+    // "top-bar" is eager (NotLazy refusal): an error must neither propagate nor stop COMMAND.
+    let prewarming = spawn_prewarm(&handle, &["top-bar", COMMAND], Duration::ZERO);
+    wait_for_window(&handle, COMMAND);
+    report_ready(&handle, COMMAND);
+    prewarming
+        .join()
+        .expect("prewarm never panics or returns an error");
+    assert_eq!(created(&handle), 1);
+}
+
+#[test]
+fn schedule_prewarm_creates_nothing_before_its_startup_delay() {
+    let app = app();
+    let handle = app.handle().clone();
+    schedule_prewarm(&handle);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(handle.get_webview_window(STACK).is_none());
+    assert!(handle.get_webview_window(COMMAND).is_none());
+    assert_eq!(created(&handle), 0, "the prewarm waits out its idle delay");
 }

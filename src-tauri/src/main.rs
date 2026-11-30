@@ -778,6 +778,8 @@ fn main() {
                 windows.bottom.show()?;
             }
 
+            // Last: every state the lazy create path needs (snip runtime, quick-command notification) is managed by now.
+            lazy_windows::schedule_prewarm(app.handle());
             Ok(())
         });
 
