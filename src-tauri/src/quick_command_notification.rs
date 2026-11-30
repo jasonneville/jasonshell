@@ -1,5 +1,6 @@
 //! Completion admission, notification-window lifecycle, and scoped IPC.
 
+use crate::completion_sound::completion_sound_resource;
 use crate::ipc::IpcError;
 use crate::sync_ext::LockExt;
 use crate::{
@@ -51,7 +52,7 @@ struct Renderer {
 }
 
 struct AudioWorker {
-    send: mpsc::SyncSender<()>,
+    send: mpsc::SyncSender<String>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -343,8 +344,15 @@ fn show_candidate(app: &AppHandle, runtime: &Runtime, id: &str) -> bool {
         hide(app);
         return false;
     }
+    if graceful_exit::is_exit_accepted(app) {
+        return true;
+    }
     if let Some(audio) = runtime.audio.lock_or_recover().as_ref() {
-        let _ = audio.send.try_send(());
+        // Cached settings only: no disk I/O on the playback path. Missing cache plays the default.
+        let selected = crate::settings::cached_shell_settings(app)
+            .map(|settings| settings.quick_commands.completion_sound.clone())
+            .unwrap_or_default();
+        let _ = audio.send.try_send(selected);
     }
     true
 }
@@ -463,10 +471,14 @@ fn position_window(app: &AppHandle, initial: bool) -> bool {
 
 fn start_audio_worker(app: &AppHandle) -> Option<AudioWorker> {
     // One worker serializes accepted cues; slow/missing audio never blocks UI.
-    let (send, receive) = mpsc::sync_channel(4);
+    let (send, receive) = mpsc::sync_channel::<String>(4);
     let cancelled = Arc::new(AtomicBool::new(false));
     let stop = cancelled.clone();
-    let app = app.clone();
+    // Resolve the bundled resource base once; the thread must not keep the app handle alive.
+    let base = app
+        .path()
+        .resolve("resources", tauri::path::BaseDirectory::Resource)
+        .ok()?;
     std::thread::Builder::new()
         .name("jasonshell-command-banner-audio".into())
         .spawn(move || {
@@ -475,18 +487,11 @@ fn start_audio_worker(app: &AppHandle) -> Option<AudioWorker> {
                 core::PCWSTR,
                 Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT, SND_SYNC},
             };
-            if graceful_exit::is_exit_accepted(&app) {
-                return;
-            }
-            let Ok(path) = app.path().resolve(
-                "resources/quick-command-complete.wav",
-                tauri::path::BaseDirectory::Resource,
-            ) else {
-                return;
-            };
-            drop(app);
-            let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-            while receive.recv().is_ok() && !stop.load(Ordering::Acquire) {
+            let mut selected = String::new();
+            while receive.recv().map(|id| selected = id).is_ok() && !stop.load(Ordering::Acquire) {
+                let resource = completion_sound_resource(&selected);
+                let path = base.join(resource.strip_prefix("resources/").unwrap_or(resource));
+                let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
                 // SAFETY: the terminated filename buffer stays valid for synchronous playback.
                 let _ = unsafe {
                     PlaySoundW(

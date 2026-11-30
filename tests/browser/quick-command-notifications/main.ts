@@ -27,7 +27,7 @@ if (label) {
 } else {
   const host = window as unknown as Window & { __sevenNative: Fixture; runJourney: () => Promise<string>; beginHover: () => Promise<any>; hoverStatus: () => any; endHover: () => Promise<void> };
   const n = host.__sevenNative = createFixture();
-  n.settings.quickCommands = { orderVersion: 1, listWidth: 180, history: [], entries: [{ id: 'build', label: 'Build', mode: 'direct', targetPath: 'fixture.exe', args: [], commands: [], cwd: null, artifactLocation: null }] };
+  n.settings.quickCommands = { orderVersion: 1, listWidth: 180, completionSound: 'droplet', history: [], entries: [{ id: 'build', label: 'Build', mode: 'direct', targetPath: 'fixture.exe', args: [], commands: [], cwd: null, artifactLocation: null }] };
   const frames = Object.fromEntries(Object.keys(loaders).map(key => {
     const frame = document.createElement('iframe');
     frame.title = key;

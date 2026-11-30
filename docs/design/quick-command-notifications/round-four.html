@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quick Commands · Round four</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, sans-serif; background: #f4f4ec; color: #162326; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body, h1, h2, h3, p { margin: 0; }
+    main { width: min(100% - 32px, 1136px); margin: auto; padding-block: clamp(24px, 6vw, 68px); }
+    h1 { margin-block: 10px; font-size: clamp(2.3rem, 7vw, 5.1rem); line-height: 1; letter-spacing: -.065em; }
+    h2 { font-size: 1.65rem; letter-spacing: -.035em; }
+    a { color: #24554e; text-underline-offset: .18em; }
+    .intro, .desc { color: #455654; }
+    .intro { max-width: 63ch; }
+    .kicker, .tag { font: 700 .7rem/1.5 ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; color: #3e6156; }
+    .nav { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; }
+    section { margin-top: 26px; padding-top: 14px; border-top: 1px solid #bac7b9; }
+    .controls { display: flex; justify-content: space-between; align-items: end; gap: 10px; flex-wrap: wrap; }
+    .volume { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; border: 1px solid #a8b9ad; border-radius: 7px; font-size: .85rem; }
+    .volume input { width: min(48vw, 180px); accent-color: #24554e; }
+    .volume output { min-width: 4ch; font: 700 .8rem ui-monospace, monospace; }
+    .tracks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+    .tracks li { min-width: 0; display: flex; flex-direction: column; gap: 6px; border: 1px solid #c3cdc1; border-radius: 8px; background: #fbfbf5; padding: 9px; }
+    .tracks li.current { border-color: #24554e; box-shadow: inset 4px 0 #24554e; }
+    .tracks li.playing { background: #eef5ee; }
+    .track-title { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-weight: 700; }
+    .desc { font-size: .84rem; }
+    .meta { font: .72rem/1.4 ui-monospace, monospace; color: #5a6b68; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+    button { font: inherit; cursor: pointer; min-height: 36px; padding-inline: 12px; border: 1px solid #adc4cc; border-radius: 4px; background: #fff; color: #162326; font-size: .82rem; }
+    button:hover { background: #e7efe9; }
+    button.primary { background: #24554e; border-color: #24554e; color: #fff; }
+    button.primary:hover { background: #1b443e; }
+    :focus-visible { outline: 3px solid #af5009; outline-offset: 3px; }
+    audio { display: block; width: 100%; height: 42px; }
+    .status { min-height: 1.5em; margin-top: 8px; font-size: .8rem; color: #455654; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="kicker">JasonShell / design preview / round 04</p>
+      <h1>Twelve chimes against the trill</h1>
+      <p class="intro">Each candidate sits next to the current Quick Command completion sound. Use <strong>A/B</strong> to hear the current trill and then the candidate back to back. New files peak at −3 dBFS; the shipped trill peaks near −12 dBFS, so the new ones play louder at the same volume. Judge character first, then level.</p>
+      <nav class="nav" aria-label="Gallery navigation"><a href="round-three.html">Round three</a><a href="#candidates">Jump to candidates ↓</a></nav>
+    </header>
+
+    <section aria-labelledby="current-heading">
+      <div class="controls">
+        <div><p class="kicker">Reference / shipped today</p><h2 id="current-heading">Current sound</h2></div>
+        <label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="60" aria-describedby="volume-value"><output id="volume-value" for="volume">60%</output></label>
+      </div>
+      <ul class="tracks">
+        <li class="current" data-src="audio/17-confirmation-trill.wav">
+          <div class="track-title">17 · Confirmation Trill <a class="tag" aria-label="Confirmation Trill WAV" href="audio/17-confirmation-trill.wav">WAV</a></div>
+          <p class="desc">Three quick rising sine notes (about D–F♯–A). Bright and clear, but each step has the same weight.</p>
+          <p class="meta">313 ms · 24 kHz · peak ≈ −12 dBFS</p>
+          <audio controls preload="none" aria-label="Confirmation Trill" src="audio/17-confirmation-trill.wav"></audio>
+        </li>
+      </ul>
+    </section>
+
+    <section id="candidates" aria-labelledby="candidates-heading">
+      <p class="kicker">Sound / 12 new</p><h2 id="candidates-heading">Candidates</h2>
+      <p class="intro">Ordered from soft to bright, then minimal. All are 16-bit mono 44.1 kHz PCM WAVs, short enough for the native player.</p>
+      <ul class="tracks" id="candidate-list">
+        <li data-src="audio/18-velvet-drop.wav">
+          <div class="track-title">18 · Velvet Drop <a class="tag" aria-label="Velvet Drop WAV" href="audio/18-velvet-drop.wav">WAV</a></div>
+          <p class="desc">One low E5 with a slow attack. Gentler than the trill and doesn't move in pitch.</p>
+          <p class="meta">520 ms · single note · soft</p>
+          <audio controls preload="none" aria-label="Velvet Drop" src="audio/18-velvet-drop.wav"></audio>
+        </li>
+        <li data-src="audio/26-soft-chord-bloom.wav">
+          <div class="track-title">26 · Soft Chord Bloom <a class="tag" aria-label="Soft Chord Bloom WAV" href="audio/26-soft-chord-bloom.wav">WAV</a></div>
+          <p class="desc">C-major triad struck at once in an electric-piano tone, swelling in. Warm, the trill's notes stacked instead of stepped.</p>
+          <p class="meta">700 ms · chord · warm</p>
+          <audio controls preload="none" aria-label="Soft Chord Bloom" src="audio/26-soft-chord-bloom.wav"></audio>
+        </li>
+        <li data-src="audio/22-glass-harmonic.wav">
+          <div class="track-title">22 · Glass Harmonic <a class="tag" aria-label="Glass Harmonic WAV" href="audio/22-glass-harmonic.wav">WAV</a></div>
+          <p class="desc">High detuned sines with a slow shimmer and a breath of air. Glassy and floating rather than stepped.</p>
+          <p class="meta">600 ms · airy · shimmer</p>
+          <audio controls preload="none" aria-label="Glass Harmonic" src="audio/22-glass-harmonic.wav"></audio>
+        </li>
+        <li data-src="audio/21-warm-fm-bell.wav">
+          <div class="track-title">21 · Warm FM Bell <a class="tag" aria-label="Warm FM Bell WAV" href="audio/21-warm-fm-bell.wav">WAV</a></div>
+          <p class="desc">One inharmonic FM bell on A5 with a low octave underneath. Rich metallic strike that mellows. One event instead of three.</p>
+          <p class="meta">700 ms · single strike · bell</p>
+          <audio controls preload="none" aria-label="Warm FM Bell" src="audio/21-warm-fm-bell.wav"></audio>
+        </li>
+        <li data-src="audio/19-kalimba-pluck.wav">
+          <div class="track-title">19 · Kalimba Pluck <a class="tag" aria-label="Kalimba Pluck WAV" href="audio/19-kalimba-pluck.wav">WAV</a></div>
+          <p class="desc">Two thumb-piano tines, G5 to D6, each with a short metallic click on top. More organic and tactile than pure sines.</p>
+          <p class="meta">600 ms · two notes · plucked</p>
+          <audio controls preload="none" aria-label="Kalimba Pluck" src="audio/19-kalimba-pluck.wav"></audio>
+        </li>
+        <li data-src="audio/20-marimba-fifth.wav">
+          <div class="track-title">20 · Marimba Fifth <a class="tag" aria-label="Marimba Fifth WAV" href="audio/20-marimba-fifth.wav">WAV</a></div>
+          <p class="desc">Wooden bars rising a fifth, C5 to G5. Lower and rounder than the trill, with a short woody knock.</p>
+          <p class="meta">550 ms · two notes · wood</p>
+          <audio controls preload="none" aria-label="Marimba Fifth" src="audio/20-marimba-fifth.wav"></audio>
+        </li>
+        <li data-src="audio/27-settle.wav">
+          <div class="track-title">27 · Settle <a class="tag" aria-label="Settle WAV" href="audio/27-settle.wav">WAV</a></div>
+          <p class="desc">Two notes falling a fourth, C6 to G5. Sounds like closure where the trill sounds like lift.</p>
+          <p class="meta">500 ms · two notes · resolving</p>
+          <audio controls preload="none" aria-label="Settle" src="audio/27-settle.wav"></audio>
+        </li>
+        <li data-src="audio/29-music-box.wav">
+          <div class="track-title">29 · Music Box <a class="tag" aria-label="Music Box WAV" href="audio/29-music-box.wav">WAV</a></div>
+          <p class="desc">Three tiny high comb tines falling E7–B6–G♯6. Delicate and sparkly, the trill's three notes reversed and an octave higher.</p>
+          <p class="meta">550 ms · three notes · delicate</p>
+          <audio controls preload="none" aria-label="Music Box" src="audio/29-music-box.wav"></audio>
+        </li>
+        <li data-src="audio/25-upward-glide.wav">
+          <div class="track-title">25 · Upward Glide <a class="tag" aria-label="Upward Glide WAV" href="audio/25-upward-glide.wav">WAV</a></div>
+          <p class="desc">One continuous swoop from E5 up to B5. Same rising "success" idea as the trill, as a single gesture.</p>
+          <p class="meta">360 ms · glide · smooth</p>
+          <audio controls preload="none" aria-label="Upward Glide" src="audio/25-upward-glide.wav"></audio>
+        </li>
+        <li data-src="audio/23-bright-beacon.wav">
+          <div class="track-title">23 · Bright Beacon <a class="tag" aria-label="Bright Beacon WAV" href="audio/23-bright-beacon.wav">WAV</a></div>
+          <p class="desc">Two quick reedy pulses, C6 up to E6. The most noticeable here: easy to hear over music or from across the room.</p>
+          <p class="meta">320 ms · two pulses · bright</p>
+          <audio controls preload="none" aria-label="Bright Beacon" src="audio/23-bright-beacon.wav"></audio>
+        </li>
+        <li data-src="audio/28-droplet.wav">
+          <div class="track-title">28 · Droplet <a class="tag" aria-label="Droplet WAV" href="audio/28-droplet.wav">WAV</a></div>
+          <p class="desc">A water-drop blip with a faint second drop. Playful and very short, with no musical pitch to tire of.</p>
+          <p class="meta">200 ms · blip · minimal</p>
+          <audio controls preload="none" aria-label="Droplet" src="audio/28-droplet.wav"></audio>
+        </li>
+        <li data-src="audio/24-quiet-tick.wav">
+          <div class="track-title">24 · Quiet Tick <a class="tag" aria-label="Quiet Tick WAV" href="audio/24-quiet-tick.wav">WAV</a></div>
+          <p class="desc">A tiny wooden tock. The least distracting option, for frequent runs where a full chime would get tiring.</p>
+          <p class="meta">160 ms · tick · low-distraction</p>
+          <audio controls preload="none" aria-label="Quiet Tick" src="audio/24-quiet-tick.wav"></audio>
+        </li>
+      </ul>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </section>
+    <noscript><p>Enable JavaScript for Play, A/B, and the shared volume. Native audio controls work without it.</p></noscript>
+  </main>
+  <script>
+    const volume = document.getElementById('volume');
+    const volumeValue = document.getElementById('volume-value');
+    const status = document.getElementById('status');
+    const audios = [...document.querySelectorAll('audio')];
+    const player = new Audio();
+    player.preload = 'none';
+    let queue = [];
+    let token = 0;
+
+    function level() { return volume.value / 100; }
+    function applyVolume() {
+      volumeValue.textContent = `${volume.value}%`;
+      for (const a of audios) a.volume = level();
+      player.volume = level();
+    }
+    function nameOf(item) { return item.querySelector('audio').getAttribute('aria-label'); }
+    function clearPlaying() { for (const li of document.querySelectorAll('.tracks li.playing')) li.classList.remove('playing'); }
+    function stopAll() {
+      token++;
+      queue = [];
+      player.pause();
+      for (const a of audios) a.pause();
+      clearPlaying();
+    }
+    function playSequence(items) {
+      stopAll();
+      const run = token;
+      queue = items.slice();
+      const next = () => {
+        if (run !== token) return;
+        clearPlaying();
+        const item = queue.shift();
+        if (!item) { status.textContent = ''; return; }
+        item.classList.add('playing');
+        status.textContent = `Playing ${nameOf(item)}`;
+        player.src = item.dataset.src;
+        player.volume = level();
+        player.onended = () => setTimeout(next, queue.length ? 350 : 0);
+        player.play().catch(() => { status.textContent = `Could not play ${nameOf(item)}.`; clearPlaying(); });
+      };
+      next();
+    }
+
+    const currentItem = document.querySelector('.tracks li.current');
+    for (const item of document.querySelectorAll('.tracks li')) {
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'primary';
+      play.textContent = 'Play';
+      play.setAttribute('aria-label', `Play ${nameOf(item)}`);
+      play.addEventListener('click', () => playSequence([item]));
+      actions.append(play);
+      if (item !== currentItem) {
+        const ab = document.createElement('button');
+        ab.type = 'button';
+        ab.textContent = 'A/B';
+        ab.title = 'Play the current trill, then this candidate';
+        ab.setAttribute('aria-label', `Play Confirmation Trill, then ${nameOf(item)}`);
+        ab.addEventListener('click', () => playSequence([currentItem, item]));
+        actions.append(ab);
+      }
+      item.querySelector('audio').before(actions);
+    }
+    // Native controls: one sound at a time.
+    for (const a of audios) a.addEventListener('play', () => {
+      if (!player.paused) stopAll();
+      for (const other of audios) if (other !== a) other.pause();
+    });
+    volume.addEventListener('input', applyVolume);
+    applyVolume();
+  </script>
+</body>
+</html>

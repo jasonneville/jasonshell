@@ -9,6 +9,27 @@ export const QUICK_COMMAND_ORDER_LEGACY = 0 as const;
 export const QUICK_COMMAND_ORDER_VERSION = 1 as const;
 export type QuickCommandOrderVersion = typeof QUICK_COMMAND_ORDER_LEGACY | typeof QUICK_COMMAND_ORDER_VERSION;
 
+export const QUICK_COMMAND_COMPLETION_SOUNDS = [
+  'droplet',
+  'confirmation-trill',
+  'quiet-tick',
+  'kalimba-pluck',
+  'marimba-fifth',
+  'warm-fm-bell',
+  'settle'
+] as const;
+export type QuickCommandCompletionSound = (typeof QUICK_COMMAND_COMPLETION_SOUNDS)[number];
+export const DEFAULT_QUICK_COMMAND_COMPLETION_SOUND: QuickCommandCompletionSound = 'droplet';
+export const QUICK_COMMAND_COMPLETION_SOUND_OPTIONS: readonly { value: QuickCommandCompletionSound; label: string }[] = [
+  { value: 'droplet', label: 'Droplet' },
+  { value: 'confirmation-trill', label: 'Confirmation Trill' },
+  { value: 'quiet-tick', label: 'Quiet Tick' },
+  { value: 'kalimba-pluck', label: 'Kalimba Pluck' },
+  { value: 'marimba-fifth', label: 'Marimba Fifth' },
+  { value: 'warm-fm-bell', label: 'Warm FM Bell' },
+  { value: 'settle', label: 'Settle' }
+];
+
 export type QuickCommandRunId = string;
 
 export interface QuickCommandEntry {
@@ -55,6 +76,7 @@ export interface QuickCommandsSettings {
   entries: QuickCommandEntry[];
   history: QuickCommandRunHistoryEntry[];
   listWidth: number;
+  completionSound: QuickCommandCompletionSound;
 }
 
 export interface RunQuickCommandRequest {
@@ -113,7 +135,8 @@ const DEFAULT_QUICK_COMMANDS_SETTINGS: QuickCommandsSettings = {
   orderVersion: QUICK_COMMAND_ORDER_VERSION,
   entries: [],
   history: [],
-  listWidth: 180
+  listWidth: 180,
+  completionSound: DEFAULT_QUICK_COMMAND_COMPLETION_SOUND
 };
 const MIN_QUICK_COMMANDS_LIST_WIDTH = 128;
 const MAX_QUICK_COMMANDS_LIST_WIDTH = 420;
@@ -159,8 +182,13 @@ export function coerceQuickCommandsSettings(value: unknown): QuickCommandsSettin
     orderVersion: normalizeQuickCommandOrderVersion(record?.orderVersion),
     entries,
     history,
-    listWidth: normalizeQuickCommandsListWidth(record?.listWidth)
+    listWidth: normalizeQuickCommandsListWidth(record?.listWidth),
+    completionSound: normalizeQuickCommandCompletionSound(record?.completionSound)
   };
+}
+
+export function normalizeQuickCommandCompletionSound(value: unknown): QuickCommandCompletionSound {
+  return QUICK_COMMAND_COMPLETION_SOUNDS.find((id) => id === value) ?? DEFAULT_QUICK_COMMAND_COMPLETION_SOUND;
 }
 
 export function normalizeQuickCommandOrderVersion(value: unknown): QuickCommandOrderVersion {
@@ -263,7 +291,10 @@ export async function loadQuickCommandsSettings(): Promise<QuickCommandsSettings
   return coerceQuickCommandsSettings(settings.quickCommands ?? DEFAULT_QUICK_COMMANDS_SETTINGS);
 }
 
-export async function saveQuickCommandsSettings(quickCommands: QuickCommandsSettings): Promise<QuickCommandsSettings> {
+// Rust persists only entries and listWidth from this call; the completion sound is owned by Settings.
+export async function saveQuickCommandsSettings(
+  quickCommands: Omit<QuickCommandsSettings, 'completionSound'> & Partial<Pick<QuickCommandsSettings, 'completionSound'>>
+): Promise<QuickCommandsSettings> {
   const normalized = {
     ...coerceQuickCommandsSettings(quickCommands),
     orderVersion: QUICK_COMMAND_ORDER_VERSION

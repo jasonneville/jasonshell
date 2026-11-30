@@ -23,6 +23,7 @@
     "allow-list-hotkey-action-targets",
     "allow-list-search-plugins",
     "allow-migrate-ui-state-if-absent",
+    "allow-preview-completion-sound",
     "allow-renew-standard-hotkey-capture",
     "allow-request-shell-exit",
     "allow-save-shell-bar-lock",

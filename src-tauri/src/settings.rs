@@ -440,6 +440,10 @@ pub struct QuickCommandsSettings {
     pub history: Vec<QuickCommandRunHistoryEntry>,
     #[serde(default = "default_quick_commands_list_width")]
     pub list_width: u32,
+    /// Completion chime id (see `completion_sound`). Unknown or malformed values load as the default.
+    #[serde(default = "default_completion_sound", deserialize_with = "lenient_completion_sound")]
+    #[specta(type = String)]
+    pub completion_sound: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
@@ -620,8 +624,23 @@ impl Default for QuickCommandsSettings {
             entries: Vec::new(),
             history: Vec::new(),
             list_width: default_quick_commands_list_width(),
+            completion_sound: default_completion_sound(),
         }
     }
+}
+
+fn default_completion_sound() -> String {
+    crate::completion_sound::DEFAULT_COMPLETION_SOUND.to_string()
+}
+
+fn lenient_completion_sound<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some(id) if crate::completion_sound::is_known_completion_sound(id) => id.to_string(),
+        _ => default_completion_sound(),
+    })
 }
 
 fn default_search_result_limit() -> usize {
@@ -3244,3 +3263,50 @@ mod automation_tier3_tests;
 #[cfg(test)]
 #[path = "settings_atomic_tests.rs"]
 mod atomic_tests;
+
+/// Settings "Preview": plays one bundled chime. Best effort: playback runs on its own thread so a slow
+/// or missing audio device never blocks the IPC reply or the UI.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_completion_sound(
+    window: WebviewWindow,
+    sound: String,
+) -> Result<(), String> {
+    crate::ipc::policy::authorize(&window, "preview_completion_sound")?;
+    let resource = crate::completion_sound::validate_preview_sound(&sound)?;
+    let app = window.app_handle().clone();
+    if crate::graceful_exit::is_exit_accepted(&app) {
+        return Err("JasonShell is closing".to_string());
+    }
+    crate::ipc::blocking::run_blocking("preview_completion_sound", move || {
+        let path = app
+            .path()
+            .resolve(resource, tauri::path::BaseDirectory::Resource)
+            .map_err(|error| format!("Completion sound is unavailable: {error}"))?;
+        std::thread::Builder::new()
+            .name("jasonshell-completion-sound-preview".into())
+            .spawn(move || {
+                use std::os::windows::ffi::OsStrExt;
+                use windows::{
+                    core::PCWSTR,
+                    Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT, SND_SYNC},
+                };
+                let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+                // SAFETY: the terminated filename buffer stays valid for synchronous playback.
+                let _ = unsafe {
+                    PlaySoundW(
+                        PCWSTR(path.as_ptr()),
+                        None,
+                        SND_SYNC | SND_FILENAME | SND_NODEFAULT,
+                    )
+                };
+            })
+            .map_err(|error| format!("Could not start preview playback: {error}"))?;
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "settings_completion_sound_tests.rs"]
+mod completion_sound_tests;

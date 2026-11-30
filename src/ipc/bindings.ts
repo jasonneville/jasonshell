@@ -121,6 +121,11 @@ export const commands = {
 	pickQuickCommandArtifactLocation: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_quick_command_artifact_location", undefined, options),
 	pinStackFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PinnedStackFolder[]>("pin_stack_folder", { path }, options),
 	prepareStackLocalDrop: (paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<PreparedStackLocalDrop>("prepare_stack_local_drop", { paths }, options),
+	/**
+	 *  Settings "Preview": plays one bundled chime. Best effort: playback runs on its own thread so a slow
+	 *  or missing audio device never blocks the IPC reply or the UI.
+	 */
+	previewCompletionSound: (sound: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_completion_sound", { sound }, options),
 	publishSearchPanel: (payload: SearchPanelPayload, options?: InvokeOptions) => __TAURI_INVOKE<void>("publish_search_panel", { payload }, options),
 	readStackBasicTextFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StackBasicTextFile>("read_stack_basic_text_file", { path }, options),
 	readStackFolder: (path: string, offset: SafeUsize, limit: SafeUsize | null, sessionId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StackFolderPage>("read_stack_folder", { path, offset, limit, sessionId }, options),
@@ -953,6 +958,8 @@ export type QuickCommandsSettings = {
 	entries?: QuickCommandEntry[],
 	history?: QuickCommandRunHistoryEntry[],
 	listWidth?: number,
+	/**  Completion chime id (see `completion_sound`). Unknown or malformed values load as the default. */
+	completionSound?: string,
 };
 
 export type QuickLaunchPanelRow = {
@@ -2395,6 +2402,7 @@ export const COMMAND_NAMES = {
 	pickQuickCommandArtifactLocation: "pick_quick_command_artifact_location",
 	pinStackFolder: "pin_stack_folder",
 	prepareStackLocalDrop: "prepare_stack_local_drop",
+	previewCompletionSound: "preview_completion_sound",
 	publishSearchPanel: "publish_search_panel",
 	readStackBasicTextFile: "read_stack_basic_text_file",
 	readStackFolder: "read_stack_folder",
@@ -2608,6 +2616,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"pick_quick_command_artifact_location": ["command-panel"],
 	"pin_stack_folder": ["stack-popup", "top-bar"],
 	"prepare_stack_local_drop": ["stack-popup"],
+	"preview_completion_sound": ["settings-panel"],
 	"publish_search_panel": ["top-bar"],
 	"read_stack_basic_text_file": ["stack-popup"],
 	"read_stack_folder": ["stack-popup"],

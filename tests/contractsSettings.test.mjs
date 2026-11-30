@@ -219,7 +219,8 @@ test('settings wrapper declares versioned schema and stable command names', () =
       orderVersion: 1,
       entries: [],
       history: [],
-      listWidth: 180
+      listWidth: 180,
+      completionSound: 'droplet'
     },
     stackBrowser: {
       terminalProfile: 'windowsTerminal'

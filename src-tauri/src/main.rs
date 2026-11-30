@@ -28,6 +28,7 @@ mod clipboard_history_tier3c_tests;
 #[cfg(target_os = "windows")]
 mod clipboard_listener;
 mod command_panel;
+mod completion_sound;
 mod context_menu_overlay;
 mod contracts;
 mod custom_fonts;

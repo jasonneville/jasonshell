@@ -24,6 +24,12 @@ import {
   type ShellSettings
 } from '../../lib/settings';
 import { DEFAULT_SEARCH_SETTINGS, WEB_SEARCH_ENGINES, type WebSearchEngine } from '../../lib/searchSettings';
+import { previewCompletionSound } from '../../lib/completionSoundPreview';
+import {
+  normalizeQuickCommandCompletionSound,
+  QUICK_COMMAND_COMPLETION_SOUNDS,
+  type QuickCommandCompletionSound
+} from '../../lib/quickCommands';
 import { normalizeStackTerminalProfile, type StackTerminalProfile } from '../../lib/stackPopup';
 
 export type ShellSettingsApi = {
@@ -49,6 +55,8 @@ export class ShellSettingsController {
   shellSettings = $state.raw<ShellSettings>(defaultShellSettings());
   selectedStackTerminalProfile = $state<StackTerminalProfile>('windowsTerminal');
   selectedWebEngine = $state<WebSearchEngine>(DEFAULT_SEARCH_SETTINGS.search.webEngine);
+  selectedCompletionSound = $state<QuickCommandCompletionSound>('droplet');
+  completionSoundPreviewError = $state('');
   loaded = $state(false);
   settingsError = $state('');
   searchError = $state('');
@@ -156,6 +164,7 @@ export class ShellSettingsController {
     this.#onLoaded(settings);
     this.selectedStackTerminalProfile = normalizeStackTerminalProfile(settings.stackBrowser?.terminalProfile);
     this.selectedWebEngine = settings.search?.webEngine ?? DEFAULT_SEARCH_SETTINGS.search.webEngine;
+    this.selectedCompletionSound = normalizeQuickCommandCompletionSound(settings.quickCommands?.completionSound);
     this.loaded = true;
     this.settingsError = '';
   }
@@ -278,6 +287,35 @@ export class ShellSettingsController {
     } catch (error) {
       console.error('Failed to save web search engine', error);
       this.settingsError = errorMessage(error, 'Web search engine unavailable.');
+    }
+  };
+
+  handleCompletionSoundChange = async (value: string) => {
+    const sound = QUICK_COMMAND_COMPLETION_SOUNDS.find((candidate) => candidate === value);
+    if (!this.loaded || !sound) return;
+
+    this.selectedCompletionSound = sound;
+    try {
+      const saved = await this.#saveOntoFreshSettings((current) => ({
+        ...current,
+        quickCommands: { ...current.quickCommands, completionSound: sound }
+      }));
+      if (!this.#mounted) return;
+      this.#acceptSaved(saved);
+      this.settingsError = '';
+    } catch (error) {
+      console.error('Failed to save completion sound', error);
+      this.settingsError = errorMessage(error, 'Completion sound unavailable.');
+    }
+  };
+
+  /** Plays the selected sound without saving. A failure is shown beside the control and never blocks it. */
+  previewCompletionSound = async () => {
+    try {
+      await previewCompletionSound(this.selectedCompletionSound);
+      if (this.#mounted) this.completionSoundPreviewError = '';
+    } catch (error) {
+      if (this.#mounted) this.completionSoundPreviewError = errorMessage(error, 'Preview unavailable.');
     }
   };
 

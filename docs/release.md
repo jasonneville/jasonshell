@@ -40,7 +40,7 @@ Unset means: unsigned installer, updater disabled (Settings then reports that up
 
 ## Installer behavior
 
-- Per-user NSIS installer (`currentUser`, no administrator), real multi-size icon, LZMA, no downgrades, WebView2 via the silent bootstrapper. Payload: `jason-shell.exe` and `resources/quick-command-complete.wav`.
+- Per-user NSIS installer (`currentUser`, no administrator), real multi-size icon, LZMA, no downgrades, WebView2 via the silent bootstrapper. Payload: `jason-shell.exe` and the seven `resources/completion-sounds/*.wav` chimes.
 - It does not register startup and does not launch the shell by itself. Speech models and app data are never bundled and never deleted by uninstall.
 - `installer-hooks.nsh` runs before the stock template's kill step. It runs the installed image as `jason-shell.exe --internal-installer-exit-request` (exit 10: a shell is running), asks the user in interactive installs, then sends the confirmed request so the shell exits through the graceful exit, and waits up to 15 s for every `jason-shell.exe` of the user to disappear. Exit 0 continues; any other result aborts before anything changes. Silent and passive installs refuse. The helper has no capability to terminate a process.
 - Because the helper is the already-installed image, an installed build that predates the helper would not understand the verb. Every build from the first release on must keep it.

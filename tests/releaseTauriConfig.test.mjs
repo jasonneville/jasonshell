@@ -89,7 +89,16 @@ test('icons: an ICO with every Windows size, plus a square PNG; installer icon e
 });
 
 test('resources are exactly the shipped files; user data (speech models) is never bundled and no helper binaries are expected', () => {
-  assert.deepEqual(bundle.resources, ['resources/quick-command-complete.wav']);
+  assert.deepEqual(bundle.resources, [
+    'resources/completion-sounds/droplet.wav',
+    'resources/completion-sounds/confirmation-trill.wav',
+    'resources/completion-sounds/quiet-tick.wav',
+    'resources/completion-sounds/kalimba-pluck.wav',
+    'resources/completion-sounds/marimba-fifth.wav',
+    'resources/completion-sounds/warm-fm-bell.wav',
+    'resources/completion-sounds/settle.wav'
+  ]);
+  assert.ok(!existsSync(inTauriDir('resources/quick-command-complete.wav')), 'the single legacy chime is replaced by completion-sounds/');
   let total = 0;
   for (const resource of bundle.resources) {
     assert.ok(existsSync(inTauriDir(resource)), `${resource} exists`);

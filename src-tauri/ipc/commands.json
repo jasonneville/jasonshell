@@ -918,6 +918,14 @@
     "thread": "async"
   },
   {
+    "name": "preview_completion_sound",
+    "path": "settings::preview_completion_sound",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "publish_search_panel",
     "path": "search_panel::publish_search_panel",
     "windows": [

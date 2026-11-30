@@ -39,7 +39,7 @@ test('quick command wrapper exposes stable mode contract and defaults', () => {
   assert.deepEqual(QUICK_COMMAND_MODES, ['direct', 'commandBlock']);
   assert.equal(QUICK_COMMAND_ORDER_LEGACY, 0);
   assert.equal(QUICK_COMMAND_ORDER_VERSION, 1);
-  assert.deepEqual(defaultQuickCommandsSettings(), { orderVersion: 1, entries: [], history: [], listWidth: 180 });
+  assert.deepEqual(defaultQuickCommandsSettings(), { orderVersion: 1, entries: [], history: [], listWidth: 180, completionSound: 'droplet' });
   assert.equal(normalizeQuickCommandsListWidth(99), 128);
   assert.equal(normalizeQuickCommandsListWidth(999), 420);
 });

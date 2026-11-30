@@ -18,7 +18,7 @@
     "shortDescription": "Windows shell companion with top and bottom bars",
     "longDescription": "JasonShell is a Windows shell companion: top and bottom bars, search, a task gallery, quick commands, a stack browser and a terminal. It reserves screen edges with AppBars and restores the Windows taskbar when it exits.",
     "icon": ["icons/icon.ico", "icons/icon.png"],
-    "resources": ["resources/quick-command-complete.wav"],
+    "resources": ["resources/completion-sounds/droplet.wav", "resources/completion-sounds/confirmation-trill.wav", "resources/completion-sounds/quiet-tick.wav", "resources/completion-sounds/kalimba-pluck.wav", "resources/completion-sounds/marimba-fifth.wav", "resources/completion-sounds/warm-fm-bell.wav", "resources/completion-sounds/settle.wav"],
     "windows": {
       "allowDowngrades": false,
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },

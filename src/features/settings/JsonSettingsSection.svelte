@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Select } from '../../ui';
+  import { Button, Select } from '../../ui';
+  import { QUICK_COMMAND_COMPLETION_SOUND_OPTIONS } from '../../lib/quickCommands';
   import { WEB_SEARCH_ENGINES, type WebSearchEngine } from '../../lib/searchSettings';
   import { STACK_TERMINAL_PROFILE_OPTIONS } from '../../lib/stackPopup';
   import type { ShellSettingsController } from './shellSettingsController.svelte';
@@ -12,6 +13,7 @@
   }));
   const webEngineLabels: Record<WebSearchEngine, string> = { google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing', brave: 'Brave' };
   const webEngineOptions = WEB_SEARCH_ENGINES.map((engine) => ({ value: engine, label: webEngineLabels[engine] }));
+  const completionSoundOptions = QUICK_COMMAND_COMPLETION_SOUND_OPTIONS.map((option) => ({ ...option }));
 </script>
 
 <section class="settings-section" aria-labelledby="json-shell-heading">
@@ -29,6 +31,16 @@
       options={webEngineOptions}
       onchange={shell.handleWebEngineChange}
     />
+    <Select
+      label="Completion sound"
+      value={shell.selectedCompletionSound}
+      options={completionSoundOptions}
+      onchange={shell.handleCompletionSoundChange}
+    />
+    <Button size="sm" onclick={() => void shell.previewCompletionSound()}>Preview</Button>
+    {#if shell.completionSoundPreviewError}
+      <p class="settings-error" role="status">{shell.completionSoundPreviewError}</p>
+    {/if}
   </fieldset>
   {#if shell.settingsError}
     <p class="settings-error" role="alert">{shell.settingsError}</p>
