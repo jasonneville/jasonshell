@@ -26,7 +26,7 @@ host.__runPanelToggles = async () => {
   await until(() => n.listeners.size > 15 && !!doc('process-manager').querySelector('[role="tab"]'), 'Surfaces not ready');
   for (const action of ['settings', 'processManager'] as const) {
     const label = action === 'settings' ? 'settings-panel' : 'process-manager';
-    const origin = action === 'settings' ? 'top-bar' : 'bottom-bar';
+    const origin = 'top-bar';
     const launcher = action === 'settings' ? 'Open JasonShell settings' : 'Open process manager';
     for (const input of ['hotkey', 'launcher'] as const) {
       await run(`${action} ${input}: open → hide → reopen`, async () => {
@@ -62,12 +62,12 @@ host.__runPanelToggles = async () => {
     });
   }
   await run('explicit show wrappers never toggle visible panels and retain PM target PID', async () => {
-    const explicit = (label: string, request: object) => (doc(label).defaultView as any).__explicitPanelShow(request);
+    const explicit = (label: string, request: object, entry = '__explicitPanelShow') => (doc(label).defaultView as any)[entry](request);
     const request = { anchorLeft: 0, anchorWidth: 30 };
     await explicit('top-bar', request); await explicit('top-bar', request);
     assert(n.visible['settings-panel'], 'Explicit Settings show toggled closed');
-    await explicit('bottom-bar', { ...request, focusPid: 101 });
-    await explicit('bottom-bar', { ...request, focusPid: 101 });
+    await explicit('top-bar', { ...request, focusPid: 101 }, '__explicitProcessManagerShow');
+    await explicit('top-bar', { ...request, focusPid: 101 }, '__explicitProcessManagerShow');
     assert(n.visible['process-manager'] && n.context.focusPid === 101, 'Explicit PM show lost target or toggled closed');
     await until(() => !!doc('process-manager').querySelector('input') && Array.from(doc('process-manager').querySelectorAll('input')).some(input => input.value === '101'), 'PM renderer did not apply targeted process filter');
   });
@@ -81,7 +81,7 @@ host.__runPanelToggles = async () => {
   });
   for (const action of ['settings', 'processManager'] as const) {
     const label = action === 'settings' ? 'settings-panel' : 'process-manager';
-    const origin = action === 'settings' ? 'top-bar' : 'bottom-bar';
+    const origin = 'top-bar';
     const name = action === 'settings' ? 'Open JasonShell settings' : 'Open process manager';
     const command = action === 'settings' ? 'show_settings_panel' : 'show_process_manager';
     const calls = () => n.trace.filter(e => e.type === 'invoke' && e.command === command).length;

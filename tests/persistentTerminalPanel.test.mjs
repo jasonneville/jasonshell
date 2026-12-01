@@ -16,6 +16,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 const app = read('src/App.svelte');
 const surfaceLoader = read('src/lib/surfaceLoader.ts');
 const topBar = read('src/components/TopBar.svelte');
+const topBarControls = read('src/components/TopBarControls.svelte');
 const topBarCss = read('src/components/TopBar.css');
 const materialSymbolIcon = read('src/components/icons/MaterialSymbolIcon.svelte');
 const materialSymbolIcons = read('src/components/icons/materialSymbolIcons.ts');
@@ -157,7 +158,7 @@ test('material symbol icon set keeps official 960-grid paths and equal inline si
   assert.match(topBar, /<MaterialSymbolIcon name="terminal" \/>/);
   assert.match(topBar, /<MaterialSymbolIcon name="code_blocks" \/>/);
   assert.match(topBar, /<MaterialSymbolIcon name="speaker" \/>/);
-  assert.match(bottomBar, /<MaterialSymbolIcon name="monitor_heart" \/>/);
+  assert.match(topBarControls, /<MaterialSymbolIcon name="monitor_heart" \/>/);
   assert.match(topBarCss, /\.top-bar \.terminal-button\.terminal-complete \{[\s\S]*color: var\(--js-color-accent\);/);
 });
 

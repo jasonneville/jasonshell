@@ -22,7 +22,7 @@ function actualNativeClosePayload(retired: Context) {
   // versioned test-only close previously hid the native unit-payload defect.
   // The separate Node contract requires every native producer to be versioned.
   const native=readFileSync('src-tauri/src/process_manager.rs','utf8');
-  const argument=native.match(/to_label\(\s*&popup,\s*popup\.label\(\),\s*PROCESS_MANAGER_CLOSED_EVENT,\s*([\s\S]*?)\)\s*;/)?.[1]?.trim();
+  const argument=native.match(/to_labels?\(\s*(?:&popup,\s*popup\.label\(\)|app,\s*&\[[^\]]*\]),\s*PROCESS_MANAGER_CLOSED_EVENT,\s*([\s\S]*?)\)\s*;/)?.[1]?.trim();
   if (argument==='()') return null; // Rust unit's actual JSON encoding.
   if (argument && /\bcontext\b/.test(argument)) return {context:{...retired}};
   throw new Error('Native closed-event encoding changed: inspect producer and update the faithful test bridge');

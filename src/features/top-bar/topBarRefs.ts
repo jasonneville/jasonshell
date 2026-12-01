@@ -7,6 +7,7 @@ export class TopBarRefs {
   terminal: HTMLElement | null = null;
   command: HTMLElement | null = null;
   tray: HTMLElement | null = null;
+  processes: HTMLElement | null = null;
   sound: HTMLElement | null = null;
 }
 

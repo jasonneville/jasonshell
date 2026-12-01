@@ -2,6 +2,7 @@ import { EVENTS } from '../../ipc/events.js';
 import { AUDIO_PANEL_CLOSED_EVENT, hideAudioPanel, showAudioPanel } from '../../lib/audio';
 import { CALENDAR_PANEL_CLOSED_EVENT, hideCalendarPanel, showCalendarPanel } from '../../lib/calendarPanel';
 import { COMMAND_PANEL_CLOSED_EVENT, hideCommandPanel, showCommandPanel } from '../../lib/commandPanel';
+import { showProcessManager } from '../../lib/processManager';
 import { showSettingsPanel } from '../../lib/settingsPanel';
 import { showStackPopup, requestStackPopupClose, toggleStackPopup } from '../../lib/stackPopup';
 import { TERMINAL_PANEL_CLOSED_EVENT, hideTerminalPanel, showTerminalPanel } from '../../lib/terminalPanel';
@@ -16,7 +17,10 @@ import type { TopBarRefs } from './topBarRefs';
 
 export type AnchoredPanelKind = 'audio' | 'tray' | 'terminal' | 'command' | 'calendar';
 
-type AnchorArgs = { anchorLeft: number; anchorWidth: number };
+/** How long a press waits for a reorder drag to start before it opens the Process Manager. */
+const PROCESS_MANAGER_PRESS_DELAY_MS = 120;
+
+type AnchorArgs ={ anchorLeft: number; anchorWidth: number };
 
 type PanelDescriptor = {
   label: string;
@@ -72,9 +76,12 @@ export class PanelsController {
   /** closed, previewed by hover (non-activating, leaves on its own), or pinned (stays until closed). */
   trayMode = $state<'closed' | 'hover' | 'pinned'>('closed');
   disposed = false;
+  /** Follows the Process Manager's open/closed notifications (any opener, any dismissal). */
+  processManagerOpen = false;
   #trayShowTimer: ReturnType<typeof setTimeout> | undefined;
   #trayHideTimer: ReturnType<typeof setTimeout> | undefined;
   #commandRevision = 0;
+  #processPress: { dragStarted: () => boolean; target: EventTarget | null; timer: ReturnType<typeof setTimeout> } | undefined;
   #transitions: Promise<void> = Promise.resolve();
   readonly #deps: PanelsDeps;
 
@@ -314,6 +321,66 @@ export class PanelsController {
     if (event.detail === 0) void this.openSettings(event.currentTarget);
   };
 
+  /** Opens (or toggles) the Process Manager anchored under the bar button; Search closes first. */
+  async openProcessManager(target: EventTarget | null) {
+    const rect = PanelsController.#anchorRect(target);
+    if (!rect) return;
+    await this.#deps.closeSearch();
+    await showProcessManager({ anchorLeft: rect.left, anchorWidth: rect.width, focusPid: null, toggle: true }).catch((error) => {
+      console.error('Failed to open process manager', error);
+    });
+  }
+
+  /** Hotkey/automation request: anchor to the bar button, falling back to the search field. */
+  openProcessManagerFromRequest() {
+    return this.openProcessManager(document.querySelector('.process-manager-button') ?? this.#deps.refs.search);
+  }
+
+  /**
+   * Press activates like Settings (so a cancelled long press still toggles), but the control is also
+   * draggable: the open waits a short moment and is dropped when a reorder drag starts first. A release
+   * with no drag opens at once.
+   */
+  handleProcessManagerPointerDown = (event: PointerEvent, dragStarted: () => boolean) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    this.cancelProcessManagerPress();
+    const target = event.currentTarget;
+    if (this.processManagerOpen) {
+      // The press already blurred the open manager and its blur dismissal is only 150ms away: close it now,
+      // before a delayed toggle could land after that dismissal and reopen it. Closing is safe even if a
+      // reorder drag follows.
+      void this.openProcessManager(target);
+      return;
+    }
+    this.#processPress = {
+      dragStarted,
+      target,
+      timer: setTimeout(() => this.#firePress(), PROCESS_MANAGER_PRESS_DELAY_MS)
+    };
+  };
+
+  handleProcessManagerPointerUp = () => this.#firePress();
+
+  cancelProcessManagerPress() {
+    if (!this.#processPress) return;
+    clearTimeout(this.#processPress.timer);
+    this.#processPress = undefined;
+  }
+
+  #firePress() {
+    const press = this.#processPress;
+    if (!press) return;
+    this.cancelProcessManagerPress();
+    if (this.disposed || press.dragStarted()) return;
+    void this.openProcessManager(press.target);
+  }
+
+  handleProcessManagerClick = (event: MouseEvent) => {
+    // Pointer activation already happened on press; keyboard and assistive clicks have detail 0.
+    if (event.detail === 0) void this.openProcessManager(event.currentTarget);
+  };
+
   async toggleStackBrowser(target: EventTarget | null) {
     if (this.stackBrowserOpen) {
       // Native toggle sends a close request to the mounted popup. Only its
@@ -409,6 +476,7 @@ export class PanelsController {
   /** Teardown: ask native to hide every panel this bar may have opened (calendar closes itself). */
   hideAllNative() {
     this.#clearTrayTimers();
+    this.cancelProcessManagerPress();
     for (const kind of ['audio', 'tray', 'terminal', 'command'] as const) {
       void PANELS[kind].hide().catch(() => undefined);
     }

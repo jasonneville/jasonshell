@@ -13,7 +13,7 @@ use crate::shell_action::{
     Governed, Governor, Invoker, ListEntry, MutationGate, ShellAction, ShellActionKind,
     ShellExecutor, StatusData, ThemeEntry, MUTATION_RATE_LIMIT, MUTATION_RATE_WINDOW,
 };
-use crate::shell_windows::{BOTTOM_BAR_LABEL, TOP_BAR_LABEL};
+use crate::shell_windows::TOP_BAR_LABEL;
 use crate::voice_command::{
     plan_voice, Grammar, GrammarSource, NamedEntry, VoiceFeedback, VoiceMatch, VoicePlan,
 };
@@ -643,7 +643,7 @@ impl ShellExecutor for AppExecutor {
                 "settings requested",
             ),
             ShellActionKind::ShowProcessManager => self.emit_unit(
-                BOTTOM_BAR_LABEL,
+                TOP_BAR_LABEL,
                 events::PROCESS_MANAGER_OPEN_REQUESTED,
                 "process manager requested",
             ),

@@ -2685,7 +2685,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"show_centered_search_panel": ["top-bar"],
 	"show_command_panel": ["top-bar"],
 	"show_context_menu_overlay": ["bottom-bar", "top-bar"],
-	"show_process_manager": ["bottom-bar"],
+	"show_process_manager": ["top-bar"],
 	"show_quick_launch_panel": ["bottom-bar"],
 	"show_search_panel": ["top-bar"],
 	"show_settings_panel": ["top-bar"],

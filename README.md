@@ -190,7 +190,7 @@ Quick Command launch requires Windows job assignment at process creation, availa
 - grouped tiles (two or more windows) offer **Open in Process Manager**, **Pin to taskbar**, and **Close all windows** on right-click, without opening the gallery first
 - **Close all windows** sends normal close requests to the selected group's captured, still-current windows; apps can keep unsaved-work prompts open, and this action does not force-kill processes
 - the window Close action is request-only: it asks the app to close (apps may keep a save prompt open) and never force-kills or elevates; use Process Manager to end a process
-- includes process manager access
+- holds only Quick Launch and the task strip; the Process Manager launcher is a reorderable top-bar icon next to the microphone
 - reserves AppBar work area on the primary monitor
 
 ### Quick Launch

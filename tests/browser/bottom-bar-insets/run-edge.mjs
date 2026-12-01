@@ -29,8 +29,10 @@ const clear = () => evaluate('window.edgeFixture.clear()');
 const move = (x, y) => browser(['mouse', 'move', String(Math.round(x)), String(Math.round(y))]);
 const click = (button = 'left') => { browser(['mouse', 'down', button]); browser(['mouse', 'up', button]); };
 const actionNames = { quick: ['show_quick_launch_panel', 'hide_quick_launch_panel'], direct: ['activate_task_window'],
-  group: ['show_task_gallery', 'hide_task_gallery'], process: ['show_process_manager'] };
-const allActions = Object.values(actionNames).flat();
+  group: ['show_task_gallery', 'hide_task_gallery'] };
+// The Process Manager launcher lives in the top bar now: the bottom bar must never emit show_process_manager.
+const processManagerAction = ['show_process_manager'];
+const allActions = [...Object.values(actionNames).flat(), ...processManagerAction];
 // A focused gallery open may retire its previous hover nonce first. That
 // cleanup hide is not a second activation. Reject duplicate show OR hide.
 const actionCount = name => name === 'group' ? evaluate(`(() => {const l=window.edgeFixture.ledger;return Math.max(l.filter(x=>x.name==='show_task_gallery' && x.args.args.focusGallery===true).length,l.filter(x=>x.name==='hide_task_gallery').length)})()`) : count(actionNames[name]);
@@ -91,7 +93,7 @@ try {
     }
     // Inactive horizontal gutters and margins must never become surrogate buttons.
     browser(['press', 'Escape']); move(2, 20); pause(450);
-    const inactive = evaluate(`(() => {const f=window.edgeFixture; const r=s=>document.querySelector(s).getBoundingClientRect();const q=r(f.selectors.quick),d=r(f.selectors.direct),g=r(f.selectors.group),p=r(f.selectors.process);return [0,innerWidth-1,(q.right+d.left)/2,(d.right+g.left)/2,(g.right+p.left)/2]})()`);
+    const inactive = evaluate(`(() => {const f=window.edgeFixture; const r=s=>document.querySelector(s).getBoundingClientRect();const q=r(f.selectors.quick),d=r(f.selectors.direct),g=r(f.selectors.group);return [0,innerWidth-1,(q.right+d.left)/2,(d.right+g.left)/2]})()`);
     for (const x of inactive) {
       clear(); move(x, 599); click();
       check(`${key}: inactive bottom x=${x} stays inert`, count(allActions) === 0, evaluate('window.edgeFixture.ledger'));
@@ -115,7 +117,7 @@ try {
       && JSON.stringify(geometry[overflowKey][name].children) === JSON.stringify(previous[overflowKey][name].children)), { before: previous[overflowKey], after: geometry[overflowKey] });
     browser(['screenshot', join(artifacts, `${baseline ? 'baseline' : 'current'}-overflow-${height}-${theme}.png`)]);
     check(`${height}/${theme}: actual narrow task-strip overflow exercised`, overflow.scrollWidth > overflow.width && overflow.overflow && overflow.status, overflow);
-    for (const name of ['quick', 'process']) {
+    for (const name of ['quick']) {
       moveTo(point(name)); clear(); click();
       check(`${height}/${theme}/${name}: overflow cannot steal edge action`, actionCount(name) === 1, evaluate('window.edgeFixture.ledger'));
     }

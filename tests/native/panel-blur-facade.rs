@@ -8,11 +8,12 @@ impl<T> LockExt<T> for Mutex<T> { fn lock_or_recover(&self) -> std::sync::MutexG
 /* ACTUAL_SYSTEM_INFO_MODULE */
 use system_info::{RuntimeInner, ProcessManagerContext, ProcessManagerTab, Lane};
 const PROCESS_MANAGER_LABEL: &str = "process-manager";
+const TOP_BAR_LABEL: &str = "top-bar";
 const PROCESS_MANAGER_CLOSED_EVENT: &str = "process-manager:closed";
 mod shell_windows { pub const PROCESS_MANAGER_LABEL: &str = "process-manager"; pub const SETTINGS_PANEL_LABEL: &str = "settings-panel"; }
 // This fixture exercises the Process Manager blur branch only. Settings exit
 // retention is covered by the dedicated actual coordinator/window fixture.
-mod ipc { pub mod emit { pub fn to_label<T>(window: &super::super::Window, _label: &str, event: &str, payload: T) -> Result<(), ()> { window.emit(event, payload) } } }
+mod ipc { pub mod emit { pub fn to_label<T>(window: &super::super::Window, _label: &str, event: &str, payload: T) -> Result<(), ()> { window.emit(event, payload) } pub fn to_labels<T>(window: &super::super::Window, _labels: &[&str], event: &str, payload: T) -> Result<(), ()> { window.emit(event, payload) } } }
 mod graceful_exit { pub fn holds_settings(_: &super::Window) -> bool { false } }
 // The lazy registry's hide: the facade's single window is the process manager, so hiding it is hiding the window.
 mod lazy_windows { pub fn hide_window(app: &super::Window, _label: &str) -> Result<(), ()> { app.hide() } pub fn is_dismissed(_: &super::Window, _label: &str) -> bool { false } }

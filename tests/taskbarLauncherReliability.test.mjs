@@ -94,12 +94,11 @@ test('active task window context menu exposes PID lookup and taskbar pin actions
   assert.match(normalizeRust(taskbarMenuTs), /invoke\(IPC_COMMANDS\.runTaskWindowAction, \{ request: \{ hwnd, action, processId \} \}\)/);
   assert.match(normalizeRust(bottomBarSource), /const processId = normalizeTaskGalleryProcessId\(taskWindow\.processId\)/);
   assert.match(normalizeRust(bottomBarSource), /if \(selection\.action === 'process'\) \{\s*if \(processId\) await runTaskWindowAction\(taskWindow\.hwnd, 'process', processId\)/);
-  assert.match(normalizeRust(bottomBarSource), /showProcessManager\(\{ anchorLeft: rect\.left, anchorWidth: rect\.width, focusPid, toggle: focusPid === null \}\)/);
   assert.match(normalizeRust(bottomBarSource), /selection\.action === 'pin'[\s\S]*?runTaskWindowAction\(taskWindow\.hwnd, selection\.action\)/);
   assert.match(normalizeRust(taskbarMenuRs), /pub async fn run_task_window_action\([\s\S]*?if window\.label\(\) != BOTTOM_BAR_LABEL \{[\s\S]*?"pin" => launchers::pin_task_window_to_taskbar\(request\.hwnd\)/);
   assert.match(normalizeRust(taskbarMenuRs), /_ => Err\("Unknown task window action"\.to_string\(\)\)/);
   assert.match(normalizeRust(processManagerRust), /pub focus_pid: Option<u32>/);
-  assert.match(normalizeRust(processManagerRust), /ipc::emit::to_label\(popup, popup\.label\(\), PROCESS_MANAGER_OPEN_EVENT, OpenPayload \{ focus_pid: request\.focus_pid, context \}\)/);
+  assert.match(normalizeRust(processManagerRust), /ipc::emit::to_labels\(\s*popup\.app_handle\(\), &\[PROCESS_MANAGER_LABEL, TOP_BAR_LABEL\], PROCESS_MANAGER_OPEN_EVENT, OpenPayload \{ focus_pid: request\.focus_pid, context \}\)/);
   assert.match(normalizeRust(processManagerRust), /struct OpenPayload \{ focus_pid: Option<u32>, context: ProcessManagerContext \}/);
   assert.match(normalizeRust(processManagerSurface), /processFilter = focusPid === null \? '' : String\(focusPid\)/);
   assert.match(normalizeRust(processManagerSurface), /sortState = focusPid === null \? \{ column: 'cpuPercent', direction: 'desc' \} : \{ column: 'pid', direction: 'asc' \}/);

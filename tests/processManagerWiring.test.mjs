@@ -22,8 +22,9 @@ test('process manager surface and commands are routed through app and Rust comma
   assert.match(main, /process_manager::show_process_manager/);
   assert.match(main, /process_manager::list_processes/);
   assert.match(main, /process_manager::kill_process/);
-  assert.match(bottomBar, /showProcessManager/);
-  assert.match(bottomBar, /process-manager-button/);
+  // The launcher moved to the top bar (see processManagerTopBarContracts.test.mjs); the bottom bar owns none of it.
+  assert.doesNotMatch(bottomBar, /showProcessManager|process-manager-button/);
+  assert.match(readFileSync('src/components/TopBarControls.svelte', 'utf8'), /process-manager-button/);
   assert.match(processSurface, /sortBy\('startTimeMs'\)/);
   assert.match(processSurface, /formatProcessStartTime\(process\.startTimeMs\)/);
   assert.match(processSurface, /processDeveloperSummary\(process\)/);

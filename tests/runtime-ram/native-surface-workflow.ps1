@@ -25,7 +25,7 @@ function Wait-For($predicate,$description) {
  throw "UIA deadline: $description"
 }
 function Invoke-Button($title,$name) {
- $allowed=@('JasonShell Bottom Bar|Open process manager','JasonShell Process Manager|Close process manager','JasonShell Top Bar|Open persistent terminal')
+ $allowed=@('JasonShell Top Bar|Open process manager','JasonShell Process Manager|Close process manager','JasonShell Top Bar|Open persistent terminal')
  if("$title|$name" -notin $allowed) { throw 'Workflow action not allowlisted' }
  $button=Wait-For { Named (Window $title) $name } $name
  Assert-Root
@@ -49,7 +49,7 @@ $failure=$null
 try {
  for($i=1;$i -le 3;$i++) {
   $timer=[Diagnostics.Stopwatch]::StartNew()
-  Invoke-Button 'JasonShell Bottom Bar' 'Open process manager'
+  Invoke-Button 'JasonShell Top Bar' 'Open process manager'
   $rows=Wait-For { Loaded-ProcessRows } 'positive production process snapshot rows'
   $timer.Stop()
   Record "process-open-$i" $timer.Elapsed.TotalMilliseconds

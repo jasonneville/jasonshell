@@ -62,6 +62,9 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
   return [
     // Requests addressed to the bar.
     () => listenHere(IPC_EVENTS.settingsOpenRequested, onUi(() => void panels.openSettings(document.querySelector('.shell-home-button')))),
+    () => listenHere(IPC_EVENTS.processManagerOpenRequested, onUi(() => void panels.openProcessManagerFromRequest())),
+    () => listenHere(EVENTS.processManagerOpen, () => { panels.processManagerOpen = true; }),
+    () => listenHere(EVENTS.processManagerClosed, () => { panels.processManagerOpen = false; }),
     () => listenHere(IPC_EVENTS.quickCommandsToggle, onUi(() => void panels.toggleCommand(command()))),
     () => listenHere<{ id: string }>(IPC_EVENTS.quickCommandNotificationOpenPanel, ({ payload }) => {
       if (!target.isDisposed() && typeof payload?.id === 'string' && payload.id) {

@@ -1363,7 +1363,7 @@
     "name": "show_process_manager",
     "path": "process_manager::show_process_manager",
     "windows": [
-      "bottom-bar"
+      "top-bar"
     ],
     "thread": "async",
     "note": "Rust also verifies the exact registered window instance."

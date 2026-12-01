@@ -15,7 +15,7 @@ const PINS = [
   { id: 'b', name: 'Beta', path: 'C:\\work\\beta' },
   { id: 'c', name: 'Gamma', path: 'C:\\work\\gamma' }
 ];
-const DEFAULT = ['terminal', 'command', 'tray', 'mic', 'sound', 'snip'];
+const DEFAULT = ['terminal', 'command', 'tray', 'mic', 'processes', 'sound', 'snip'];
 let env: TopBarEnv;
 
 beforeEach(() => { env = installTopBarEnv({ pins: PINS }); });
@@ -57,10 +57,10 @@ describe('VIS-13 top-bar controls', () => {
     const terminal = control('Open persistent terminal');
     terminal.focus();
     expect(await key(terminal, 'ArrowRight')).toBe(false);
-    await waitFor(() => expect(stored()).toEqual(['command', 'terminal', 'tray', 'mic', 'sound', 'snip']));
-    expect(itemOrder()).toEqual(['command', 'terminal', 'tray', 'mic', 'sound', 'snip']);
+    await waitFor(() => expect(stored()).toEqual(['command', 'terminal', 'tray', 'mic', 'processes', 'sound', 'snip']));
+    expect(itemOrder()).toEqual(['command', 'terminal', 'tray', 'mic', 'processes', 'sound', 'snip']);
     expect(document.activeElement).toBe(control('Open persistent terminal'));
-    await waitFor(() => expect(liveText()).toMatch(/Terminal moved to position 2 of 6/));
+    await waitFor(() => expect(liveText()).toMatch(/Terminal moved to position 2 of 7/));
     expect(controlSaves()).toHaveLength(1);
   });
 
@@ -69,11 +69,26 @@ describe('VIS-13 top-bar controls', () => {
     const sound = control('Open sound controls');
     sound.focus();
     await key(sound, 'ArrowLeft');
-    await waitFor(() => expect(stored()).toEqual(['terminal', 'command', 'tray', 'sound', 'mic', 'snip']));
+    await waitFor(() => expect(stored()).toEqual(['terminal', 'command', 'tray', 'mic', 'sound', 'processes', 'snip']));
     expect(document.activeElement).toBe(control('Open sound controls'));
     await key(document.activeElement as Element, 'ArrowLeft');
-    await waitFor(() => expect(stored()).toEqual(['terminal', 'command', 'sound', 'tray', 'mic', 'snip']));
+    await waitFor(() => expect(stored()).toEqual(['terminal', 'command', 'tray', 'sound', 'mic', 'processes', 'snip']));
     expect(document.activeElement).toBe(control('Open sound controls'));
+  });
+
+  it('Alt+Shift+Arrow moves the Process Manager control, persists, keeps focus and announces it', async () => {
+    await mount();
+    const processes = control('Open process manager');
+    processes.focus();
+    expect(await key(processes, 'ArrowRight')).toBe(false);
+    await waitFor(() => expect(stored()).toEqual(['terminal', 'command', 'tray', 'mic', 'sound', 'processes', 'snip']));
+    expect(itemOrder()).toEqual(['terminal', 'command', 'tray', 'mic', 'sound', 'processes', 'snip']);
+    expect(document.activeElement).toBe(control('Open process manager'));
+    await waitFor(() => expect(liveText()).toMatch(/Process Manager moved to position 6 of 7/));
+    await key(document.activeElement as Element, 'ArrowLeft');
+    await key(document.activeElement as Element, 'ArrowLeft');
+    await waitFor(() => expect(stored()).toEqual(['terminal', 'command', 'tray', 'processes', 'mic', 'sound', 'snip']));
+    expect(env.ipc.argsOf('show_process_manager')).toHaveLength(0);
   });
 
   it('clamps at both ends without wrapping, saving or announcing', async () => {
@@ -233,8 +248,8 @@ describe('VIS-13 rapid moves against stale feed frames', () => {
     await key(terminal, 'ArrowRight');
     env.uiState.seed('controlOrder', DEFAULT); // a frame from before the first move
     await key(document.activeElement ?? control('Open persistent terminal'), 'ArrowRight');
-    await waitFor(() => expect(stored()).toEqual(['command', 'tray', 'terminal', 'mic', 'sound', 'snip']));
-    expect(itemOrder()).toEqual(['command', 'tray', 'terminal', 'mic', 'sound', 'snip']);
+    await waitFor(() => expect(stored()).toEqual(['command', 'tray', 'terminal', 'mic', 'processes', 'sound', 'snip']));
+    expect(itemOrder()).toEqual(['command', 'tray', 'terminal', 'mic', 'processes', 'sound', 'snip']);
     expect(finalPosition(liveText(), 'Terminal')).toBe(3);
     expect(document.activeElement).toBe(control('Open persistent terminal'));
   });
@@ -304,9 +319,9 @@ describe('VIS-13 a save that never settles must not freeze the feed', () => {
     await key(terminal, 'ArrowRight');
     await vi.advanceTimersByTimeAsync(50);
     expect(controlSaves()).toHaveLength(1);
-    env.uiState.seed('controlOrder', ['snip', 'terminal', 'command', 'tray', 'mic', 'sound']);
+    env.uiState.seed('controlOrder', ['snip', 'terminal', 'command', 'tray', 'mic', 'processes', 'sound']);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(itemOrder()).toEqual(['snip', 'terminal', 'command', 'tray', 'mic', 'sound']);
+    expect(itemOrder()).toEqual(['snip', 'terminal', 'command', 'tray', 'mic', 'processes', 'sound']);
     errors.mockRestore();
   });
 });

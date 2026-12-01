@@ -78,10 +78,12 @@ pub fn retire_system_info(app: &AppHandle) -> Result<ProcessManagerContext, Stri
     struct ClosedPayload {
         context: ProcessManagerContext,
     }
-    if let Some(popup) = app.get_webview_window(PROCESS_MANAGER_LABEL) {
-        let _ = crate::ipc::emit::to_label(
-            &popup,
-            popup.label(),
+    if app.get_webview_window(PROCESS_MANAGER_LABEL).is_some() {
+        // The top bar launcher also follows closes (including blur dismissals) so a press knows whether
+        // it is closing or opening.
+        let _ = crate::ipc::emit::to_labels(
+            app,
+            &[PROCESS_MANAGER_LABEL, TOP_BAR_LABEL],
             PROCESS_MANAGER_CLOSED_EVENT,
             ClosedPayload {
                 context: context.clone(),
@@ -172,11 +174,10 @@ pub fn get_system_info_snapshot(
 }
 
 use crate::shell_windows::{
-    BOTTOM_BAR_LABEL, PROCESS_MANAGER_HEIGHT_LOGICAL, PROCESS_MANAGER_LABEL,
-    PROCESS_MANAGER_WIDTH_LOGICAL,
+    PROCESS_MANAGER_HEIGHT_LOGICAL, PROCESS_MANAGER_LABEL, PROCESS_MANAGER_WIDTH_LOGICAL,
+    TOP_BAR_LABEL,
 };
 
-const PROCESS_MANAGER_MARGIN_PHYSICAL: i32 = 0;
 const PROCESS_MANAGER_EDGE_PADDING_PHYSICAL: i32 = 8;
 const PROCESS_MANAGER_OPEN_EVENT: &str = "process-manager:open";
 pub const PROCESS_MANAGER_CLOSED_EVENT: &str = "process-manager:closed";
@@ -308,7 +309,7 @@ pub async fn show_process_manager(
 ) -> Result<(), IpcError> {
     // The arrival ticket is claimed before anything can fail, so no outcome leaves it behind.
     let intent = crate::lazy_windows::begin_intent(&app_handle, PROCESS_MANAGER_LABEL);
-    if window.label() != BOTTOM_BAR_LABEL || !same_registered_instance(&window, BOTTOM_BAR_LABEL) {
+    if window.label() != TOP_BAR_LABEL || !same_registered_instance(&window, TOP_BAR_LABEL) {
         return Err(IpcError::unauthorized(
             "Unauthorized caller for show_process_manager",
         ));
@@ -361,23 +362,23 @@ fn place_and_show(
     request: &ShowProcessManagerRequest,
 ) -> Result<(), IpcError> {
     let app_handle = popup.app_handle();
-    let bottom_bar = app_handle
-        .get_webview_window(BOTTOM_BAR_LABEL)
-        .ok_or_else(|| "Bottom bar window is unavailable".to_string())?;
-    let monitor = bottom_bar
+    let top_bar = app_handle
+        .get_webview_window(TOP_BAR_LABEL)
+        .ok_or_else(|| "Top bar window is unavailable".to_string())?;
+    let monitor = top_bar
         .current_monitor()
-        .map_err(|error| format!("Failed to inspect bottom-bar monitor: {error}"))?
+        .map_err(|error| format!("Failed to inspect top-bar monitor: {error}"))?
         .or_else(|| app_handle.primary_monitor().ok().flatten())
         .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
     let scale_factor = monitor.scale_factor();
     let monitor_position = monitor.position();
     let monitor_size = monitor.size();
-    let bottom_position = bottom_bar
+    let top_position = top_bar
         .outer_position()
-        .map_err(|error| format!("Failed to read bottom-bar position: {error}"))?;
-    let bottom_size = bottom_bar
+        .map_err(|error| format!("Failed to read top-bar position: {error}"))?;
+    let top_size = top_bar
         .outer_size()
-        .map_err(|error| format!("Failed to read bottom-bar size: {error}"))?;
+        .map_err(|error| format!("Failed to read top-bar size: {error}"))?;
 
     let width = ((PROCESS_MANAGER_WIDTH_LOGICAL * scale_factor).round() as u32).min(
         monitor_size
@@ -389,17 +390,22 @@ fn place_and_show(
             .height
             .saturating_sub((PROCESS_MANAGER_EDGE_PADDING_PHYSICAL * 2) as u32),
     );
-    let anchor_right = bottom_position.x
+    let anchor_right = top_position.x
         + ((request.anchor_left + request.anchor_width) * scale_factor).round() as i32;
     let min_x = monitor_position.x + PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
     let max_x = monitor_position.x + monitor_size.width as i32
         - width as i32
         - PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
-    let x = (anchor_right - width as i32).clamp(min_x, max_x.max(min_x));
-    let min_y = monitor_position.y + PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
-    let y = (bottom_position.y - height as i32 - PROCESS_MANAGER_MARGIN_PHYSICAL)
-        .max(min_y)
-        .min(bottom_position.y + bottom_size.height as i32);
+    // Native callers (the taskbar menu's "Open in Process Manager") have no anchor button and send 0/0:
+    // the launcher sits at the right end of the top bar, so park the window at the right monitor edge
+    // instead of letting the zero anchor pull it to the left edge.
+    let x = if request.anchor_width > 0.0 {
+        (anchor_right - width as i32).clamp(min_x, max_x.max(min_x))
+    } else {
+        max_x.max(min_x)
+    };
+    // Directly under the top bar, flush with its bottom edge.
+    let y = top_position.y + top_size.height as i32;
 
     popup
         .set_size(PhysicalSize::new(width, height))
@@ -439,9 +445,9 @@ fn place_and_show(
         focus_pid: Option<u32>,
         context: ProcessManagerContext,
     }
-    crate::ipc::emit::to_label(
-        popup,
-        popup.label(),
+    crate::ipc::emit::to_labels(
+        popup.app_handle(),
+        &[PROCESS_MANAGER_LABEL, TOP_BAR_LABEL],
         PROCESS_MANAGER_OPEN_EVENT,
         OpenPayload {
             focus_pid: request.focus_pid,

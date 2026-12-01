@@ -109,7 +109,7 @@ test('top-bar action and pinned-folder controls use Melt-backed buttons without 
 
 test('bottom-bar command buttons use Melt-backed action buttons without changing taskbar semantics', () => {
   assert.match(bottomBarSource, /import MeltActionButton from '\.\/melt\/MeltActionButton\.svelte'/);
-  assert.equal((bottomBarSource.match(/<MeltActionButton/g) ?? []).length, 5);
+  assert.equal((bottomBarSource.match(/<MeltActionButton/g) ?? []).length, 4);
   assert.doesNotMatch(
     bottomBarSource,
     /import\s+\{[^}]*\b(?:Toggle|Tabs|Popover|SpatialMenu)\b[^}]*\}\s+from 'melt\/builders'/
@@ -133,7 +133,7 @@ test('bottom-bar command buttons use Melt-backed action buttons without changing
   assert.match(bottomBarSource, /<span class="task-label"><OverflowTicker text=\{taskWindowLabel\(taskWindow\)\} \/><\/span>/);
   assert.match(bottomBarSource, /querySelectorAll<HTMLButtonElement>\('\.task-button'\)/);
   assert.match(bottomBarSource, /event\.currentTarget as HTMLButtonElement \| null/);
-  assert.match(bottomBarSource, /showProcessManager\(\{ anchorLeft: rect\.left, anchorWidth: rect\.width, focusPid, toggle: focusPid === null \}\)/);
+  assert.doesNotMatch(bottomBarSource, /showProcessManager/);
 
   assert.doesNotMatch(bottomBarSource, /<button[\s\S]*class="launcher-button"/);
   assert.doesNotMatch(bottomBarSource, /<button[\s\S]*class="task-button"/);

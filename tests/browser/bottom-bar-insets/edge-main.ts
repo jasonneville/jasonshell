@@ -9,7 +9,7 @@ const rect = (element: Element) => {
   const r = element.getBoundingClientRect();
   return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
 };
-const selectors = { quick: '.quick-launch-button', direct: '.task-group-direct .task-button', group: '.task-capsule', process: '.process-manager-button' };
+const selectors = { quick: '.quick-launch-button', direct: '.task-group-direct .task-button', group: '.task-capsule' };
 Object.assign(window, { edgeFixture: { ledger, rows, settings, publish, control, selectors,
   clear: () => { ledger.length = 0; },
   measure: () => Object.fromEntries(Object.entries(selectors).map(([name, selector]) => {

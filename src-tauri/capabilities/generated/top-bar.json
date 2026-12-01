@@ -42,6 +42,7 @@
     "allow-show-centered-search-panel",
     "allow-show-command-panel",
     "allow-show-context-menu-overlay",
+    "allow-show-process-manager",
     "allow-show-search-panel",
     "allow-show-settings-panel",
     "allow-show-speech-history-panel",

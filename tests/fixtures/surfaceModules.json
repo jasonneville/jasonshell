@@ -1,7 +1,6 @@
 {
   "src/components/BottomBar.svelte": [
     "src/components/TaskGroupView.svelte",
-    "src/features/bottom-bar/processManagerLauncher.ts",
     "src/features/bottom-bar/sizeTaskGroupGlyph.ts",
     "src/features/bottom-bar/taskGroupDrag.svelte.ts",
     "src/features/bottom-bar/taskStrip.svelte.ts",

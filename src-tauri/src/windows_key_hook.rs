@@ -2209,7 +2209,7 @@ fn dispatch_hotkey(app_handle: &AppHandle, id: i32, registry: &ActiveBindings, s
             tauri::async_runtime::spawn_blocking(move || { let _ = runtime.run_native_start(ticket); });
         }
         ConfiguredHotkeyAction::ProcessManager => {
-            let _ = app_handle.emit_to(tauri::EventTarget::webview_window(crate::contracts::surfaces::BOTTOM_BAR), crate::contracts::events::PROCESS_MANAGER_OPEN_REQUESTED, ());
+            let _ = app_handle.emit_to(tauri::EventTarget::webview_window(crate::contracts::surfaces::TOP_BAR), crate::contracts::events::PROCESS_MANAGER_OPEN_REQUESTED, ());
         }
         ConfiguredHotkeyAction::Settings => {
             let _ = app_handle.emit_to(tauri::EventTarget::webview_window(crate::contracts::surfaces::TOP_BAR), crate::contracts::events::SETTINGS_OPEN_REQUESTED, ());

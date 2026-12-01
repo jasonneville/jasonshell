@@ -22,14 +22,15 @@ test('snipping routes canonical generation-local labels only, bounded to u64 and
 });
 
 test('snipping appends after sound by default without changing persisted v1 order key', () => {
-  assert.deepEqual(DEFAULT_TOP_BAR_CONTROL_ORDER, ['terminal', 'command', 'tray', 'mic', 'sound', 'snip']);
+  assert.deepEqual(DEFAULT_TOP_BAR_CONTROL_ORDER, ['terminal', 'command', 'tray', 'mic', 'processes', 'sound', 'snip']);
   assert.equal(TOP_BAR_CONTROL_ORDER_STORAGE_KEY, 'jasonshell:top-bar:control-order:v1');
 });
 
 test('snipping migrates reordered legacy controls and duplicate snip exactly once', () => {
-  assert.deepEqual(normalizeTopBarControlOrder(JSON.stringify(['sound', 'mic', 'tray', 'command', 'terminal'])),
+  const noProcesses = (order) => order.filter((id) => id !== 'processes');
+  assert.deepEqual(noProcesses(normalizeTopBarControlOrder(JSON.stringify(['sound', 'mic', 'tray', 'command', 'terminal']))),
     ['sound', 'mic', 'tray', 'command', 'terminal', 'snip']);
-  assert.deepEqual(normalizeTopBarControlOrder(JSON.stringify(['snip', 'snip', 'sound', 'unknown'])),
+  assert.deepEqual(noProcesses(normalizeTopBarControlOrder(JSON.stringify(['snip', 'snip', 'sound', 'unknown']))),
     ['snip', 'sound', 'terminal', 'command', 'tray', 'mic']);
 });
 
