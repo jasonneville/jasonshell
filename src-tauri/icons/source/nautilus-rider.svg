@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<title>JasonShell - Nautilus Rider</title>
+<defs><linearGradient id="shell" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ee6c8"/><stop offset="1" stop-color="#14b8a6"/></linearGradient></defs>
+<g transform="translate(-12 -6)">
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M110 212 L100 238" stroke="#c2410c" stroke-width="11"/>
+<path d="M140 212 L130 238" stroke="#c2410c" stroke-width="11"/>
+<path d="M170 212 L178 238" stroke="#c2410c" stroke-width="11"/>
+<path d="M200 212 L208 238" stroke="#c2410c" stroke-width="11"/>
+</g>
+<rect x="80" y="160" width="156" height="56" rx="28" fill="#ff7a59"/>
+<g fill="none" stroke="#ff7a59" stroke-width="12" stroke-linecap="round">
+<path d="M186 166 L184 112"/><path d="M224 166 L228 118"/>
+</g>
+<circle cx="184" cy="104" r="20" fill="#f4f7fb"/><circle cx="189" cy="101" r="9" fill="#0b0f17"/>
+<circle cx="228" cy="110" r="20" fill="#f4f7fb"/><circle cx="233" cy="107" r="9" fill="#0b0f17"/>
+<path d="M67.9 28 A90.9 90.9 0 0 1 158.8 118.9 A69.1 69.1 0 0 1 89.7 188 A52.5 52.5 0 0 1 37.2 135.5 A39.9 39.9 0 0 1 77.1 95.6 A30.3 30.3 0 0 1 107.4 125.9 A23.1 23.1 0 0 1 84.4 149 A17.5 17.5 0 0 1 66.9 131.4 A13.3 13.3 0 0 1 80.2 118.1 A10.1 10.1 0 0 1 90.3 128.2 A7.7 7.7 0 0 1 82.6 135.9 A5.8 5.8 0 0 1 76.8 130.1 A4.4 4.4 0 0 1 81.2 125.7 A3.4 3.4 0 0 1 84.6 129 A2.6 2.6 0 0 1 82 131.6 Z" fill="url(#shell)"/>
+<g fill="none" stroke="#0f766e" stroke-width="4.8" stroke-linecap="round" stroke-opacity=".75">
+<path d="M158.8 118.9 L104.3 118.9"/><path d="M89.7 188 L89.7 146.5"/><path d="M37.2 135.5 L68.7 135.5"/><path d="M77.1 95.6 L77.1 119.5"/>
+</g>
+<path d="M67.9 28 A90.9 90.9 0 0 1 158.8 118.9 A69.1 69.1 0 0 1 89.7 188 A52.5 52.5 0 0 1 37.2 135.5 A39.9 39.9 0 0 1 77.1 95.6 A30.3 30.3 0 0 1 107.4 125.9 A23.1 23.1 0 0 1 84.4 149 A17.5 17.5 0 0 1 66.9 131.4 A13.3 13.3 0 0 1 80.2 118.1 A10.1 10.1 0 0 1 90.3 128.2 A7.7 7.7 0 0 1 82.6 135.9 A5.8 5.8 0 0 1 76.8 130.1 A4.4 4.4 0 0 1 81.2 125.7 A3.4 3.4 0 0 1 84.6 129 A2.6 2.6 0 0 1 82 131.6" fill="none" stroke="#0f766e" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="82" cy="131.6" r="6.4" fill="#ffb547"/>
+</g>
+</svg>
