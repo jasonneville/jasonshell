@@ -1,7 +1,11 @@
+/* Native placement always docks this window flush under the top bar (popup_window.rs: y = bar
+   bottom), so the top edge is open: bar background, no top rule, square top corners. Sides and
+   bottom keep the dropdown frame. */
 .stack-popup {
-  background: var(--js-bg-surface);
+  background: var(--js-bg-bar);
   border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-lg);
+  border-radius: 0 0 var(--js-radius-lg) var(--js-radius-lg);
+  border-top: 0;
   box-shadow: var(--js-elevation-3);
   color: var(--js-color-text);
   display: grid;

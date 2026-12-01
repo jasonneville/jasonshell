@@ -215,14 +215,20 @@ describe('Stack Browser button', () => {
 
   it('while open, a click only requests a close; the control collapses when the popup says it closed', async () => {
     await mount();
+    const bar = document.querySelector('.top-bar');
+    expect(bar).not.toBeNull();
+    expect(bar!.classList.contains('stack-browser-docked')).toBe(false);
     await fireEvent.click(button('Toggle Stack Browser'));
     await waitFor(() => expect(expanded('Toggle Stack Browser')).toBe('true'));
+    await waitFor(() => expect(bar!.classList.contains('stack-browser-docked')).toBe(true));
     env.ipc.reset();
     await fireEvent.click(button('Toggle Stack Browser'));
     await waitFor(() => expect(count('toggle_stack_popup')).toBe(1));
     expect(expanded('Toggle Stack Browser')).toBe('true');
+    expect(bar!.classList.contains('stack-browser-docked')).toBe(true);
     await env.events.emit('stack-popup:closed');
     await waitFor(() => expect(expanded('Toggle Stack Browser')).toBe('false'));
+    await waitFor(() => expect(bar!.classList.contains('stack-browser-docked')).toBe(false));
   });
 
   it('when the shell has no popup to toggle, the first pinned folder is opened instead', async () => {
@@ -241,6 +247,7 @@ describe('Stack Browser button', () => {
     await fireEvent.click(button('Toggle Stack Browser'));
     await waitFor(() => expect(count('toggle_stack_popup')).toBe(1));
     expect(expanded('Toggle Stack Browser')).toBe('false');
+    expect(document.querySelector('.top-bar')!.classList.contains('stack-browser-docked')).toBe(false);
     errors.mockRestore();
   });
 

@@ -14,6 +14,12 @@
   width: 100%;
 }
 
+/* The stack popup window docks flush under the bar; drop the bar's bottom rule while it is open so
+   the popup reads as the bar extending down (the border keeps its 1px so the bar never shifts). */
+.top-bar.surface.stack-browser-docked {
+  border-bottom-color: transparent;
+}
+
 .top-bar.snip-preparing .melt-action-button-tooltip {
   display: none !important;
 }
