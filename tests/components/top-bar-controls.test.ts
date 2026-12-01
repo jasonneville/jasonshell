@@ -572,3 +572,28 @@ describe('control reordering', () => {
     expect(count('start_snip')).toBe(0);
   });
 });
+
+describe('tray hover preview events', () => {
+  const trayControl = () => button('Open notification area icons').closest('.tray-control') as HTMLElement;
+
+  it('a tray-panel:hover pin event from the panel keeps a hover-opened panel', async () => {
+    await mount();
+    await waitFor(() => expect(env.events.listenerCount('tray-panel:hover')).toBe(1));
+    trayControl().dispatchEvent(new MouseEvent('pointerenter'));
+    await waitFor(() => expect(env.commands()).toContain('show_tray_panel'), { timeout: 1000 });
+    trayControl().dispatchEvent(new MouseEvent('pointerleave'));
+    await env.events.emit('tray-panel:hover', { state: 'pin' });
+    await settle(400);
+    expect(env.commands()).not.toContain('hide_tray_panel');
+  });
+
+  it('a tray-panel:hover leave event hides a hover-opened panel', async () => {
+    await mount();
+    await waitFor(() => expect(env.events.listenerCount('tray-panel:hover')).toBe(1));
+    trayControl().dispatchEvent(new MouseEvent('pointerenter'));
+    await waitFor(() => expect(env.commands()).toContain('show_tray_panel'), { timeout: 1000 });
+    await env.events.emit('tray-panel:hover', { state: 'enter' });
+    await env.events.emit('tray-panel:hover', { state: 'leave' });
+    await waitFor(() => expect(env.commands()).toContain('hide_tray_panel'), { timeout: 1000 });
+  });
+});

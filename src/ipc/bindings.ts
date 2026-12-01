@@ -1359,7 +1359,7 @@ export type ShellRelayEvent = { event: "context-menu-overlay:open"; payload: Con
 /**  A Ctrl+K action chosen in the panel; the top bar runs it (the panel only lists actions). */
 { event: "search-panel:action"; payload: SearchActionRequest } | 
 /**  The top bar's answer to a `search-panel:action`, delivered to the panel that asked. */
-{ event: "search-panel:action-result"; payload: SearchActionResultPayload } | { event: "search-panel:activate"; payload: SearchRowIdentity } | { event: "search-panel:select"; payload: SearchRowIdentity } | { event: "search-panel:key"; payload: string } | { event: "search-panel:interaction" } | { event: "search-panel:pin-folder"; payload: string } | { event: "search-panel:query"; payload: SearchQueryPayload } | { event: "terminal-panel:activity"; payload: TerminalActivity };
+{ event: "search-panel:action-result"; payload: SearchActionResultPayload } | { event: "search-panel:activate"; payload: SearchRowIdentity } | { event: "search-panel:select"; payload: SearchRowIdentity } | { event: "search-panel:key"; payload: string } | { event: "search-panel:interaction" } | { event: "search-panel:pin-folder"; payload: string } | { event: "search-panel:query"; payload: SearchQueryPayload } | { event: "terminal-panel:activity"; payload: TerminalActivity } | { event: "tray-panel:hover"; payload: TrayHover };
 
 export type ShellSettings = {
 	schema: string,
@@ -1473,6 +1473,11 @@ export type ShowTopBarPinContextMenuRequest = {
 export type ShowTrayPanelRequest = {
 	anchorLeft: number | null,
 	anchorWidth: number | null,
+	/**
+	 *  Omitted or `true`: show and focus the panel (a pinned open). `false`: a hover preview that
+	 *  shows without taking focus from the window the user is working in.
+	 */
+	activate?: boolean | null,
 };
 
 export type SnapAction = "left" | "right" | "top" | "bottom" | "topLeft" | "topRight" | "bottomLeft" | "bottomRight" | "leftThird" | "centerThird" | "rightThird" | "leftTwoThirds" | "rightTwoThirds" | "maximize" | "center" | "restore";
@@ -2199,6 +2204,16 @@ export type TokenView = {
 	captureId: string,
 };
 
+export type TrayHover = {
+	state: TrayHoverState,
+};
+
+/**
+ *  What the tray panel's pointer is doing, reported to the top bar so a hover preview can
+ *  stay open while the pointer is over the panel and become pinned once the panel is used.
+ */
+export type TrayHoverState = "enter" | "leave" | "pin";
+
 /**  One stored section; revision 0 means "never written". */
 export type UiStateSection = {
 	revision: number,
@@ -2628,7 +2643,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"read_stack_folder": ["stack-popup"],
 	"read_terminal_history": ["terminal-panel"],
 	"record_diagnostic": [],
-	"relay_shell_event": ["bottom-bar", "context-menu-overlay", "search-panel", "task-gallery", "task-preview", "terminal-panel", "top-bar"],
+	"relay_shell_event": ["bottom-bar", "context-menu-overlay", "search-panel", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"rename_stack_item": ["stack-popup"],
 	"rename_stack_terminal": ["terminal-panel"],
 	"renew_standard_hotkey_capture": ["settings-panel"],
@@ -2796,6 +2811,7 @@ export const EVENTS = {
 	speechVoiceLevel: "speech:voice-level",
 	trayPanelClosed: "tray-panel:closed",
 	trayPanelOpen: "tray-panel:open",
+	trayPanelHover: "tray-panel:hover",
 	processManagerOpenRequested: "process-manager:open-requested",
 	settingsOpenRequested: "settings:open-requested",
 	searchPrefillRequested: "search:prefill-requested",

@@ -118,3 +118,32 @@ describe('TopBar other controls', () => {
     expect(screen.getByRole('button', { name: 'Start recording and transcribe' })).toBeTruthy();
   });
 });
+
+describe('TopBar tray hover preview', () => {
+  const trayButton = () => screen.getByRole('button', { name: 'Open notification area icons' });
+  const hover = (type: 'pointerenter' | 'pointerleave') => (trayButton().closest('.tray-control') as HTMLElement).dispatchEvent(new MouseEvent(type));
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('hovering the tray control shows the tray panel non-activating; leaving hides it', async () => {
+    await mount();
+    hover('pointerenter');
+    await waitFor(() => expect(commands()).toContain('show_tray_panel'), { timeout: 1000 });
+    expect((argsOf('show_tray_panel')[0] as { request: { activate?: boolean } }).request.activate).toBe(false);
+    expect(commands()).not.toContain('hide_calendar_panel');
+    hover('pointerleave');
+    await waitFor(() => expect(commands()).toContain('hide_tray_panel'), { timeout: 1000 });
+  });
+
+  it('clicking during the hover keeps the panel: activating show, no hide after leaving', async () => {
+    await mount();
+    hover('pointerenter');
+    await waitFor(() => expect(commands()).toContain('show_tray_panel'), { timeout: 1000 });
+    await fireEvent.click(trayButton());
+    await waitFor(() => expect(argsOf('show_tray_panel')).toHaveLength(2));
+    expect((argsOf('show_tray_panel')[1] as { request: { activate?: boolean } }).request.activate).not.toBe(false);
+    hover('pointerleave');
+    await wait(400);
+    expect(commands()).not.toContain('hide_tray_panel');
+    expect(trayButton().getAttribute('aria-expanded')).toBe('true');
+  });
+});
