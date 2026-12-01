@@ -5,7 +5,13 @@ import { COMMAND_PANEL_CLOSED_EVENT, hideCommandPanel, showCommandPanel } from '
 import { showSettingsPanel } from '../../lib/settingsPanel';
 import { showStackPopup, requestStackPopupClose, toggleStackPopup } from '../../lib/stackPopup';
 import { TERMINAL_PANEL_CLOSED_EVENT, hideTerminalPanel, showTerminalPanel } from '../../lib/terminalPanel';
-import { TRAY_PANEL_CLOSED_EVENT, hideTrayPanel, showTrayPanel } from '../../lib/trayPanel';
+import {
+  TRAY_HOVER_HIDE_DELAY_MS,
+  TRAY_HOVER_SHOW_DELAY_MS,
+  TRAY_PANEL_CLOSED_EVENT,
+  hideTrayPanel,
+  showTrayPanel
+} from '../../lib/trayPanel';
 import type { TopBarRefs } from './topBarRefs';
 
 export type AnchoredPanelKind = 'audio' | 'tray' | 'terminal' | 'command' | 'calendar';
@@ -63,7 +69,11 @@ export class PanelsController {
   calendarOpen = $state(false);
   stackBrowserOpen = $state(false);
   terminalCompletionPending = $state(false);
+  /** closed, previewed by hover (non-activating, leaves on its own), or pinned (stays until closed). */
+  trayMode = $state<'closed' | 'hover' | 'pinned'>('closed');
   disposed = false;
+  #trayShowTimer: ReturnType<typeof setTimeout> | undefined;
+  #trayHideTimer: ReturnType<typeof setTimeout> | undefined;
   #commandRevision = 0;
   #transitions: Promise<void> = Promise.resolve();
   readonly #deps: PanelsDeps;
@@ -78,6 +88,86 @@ export class PanelsController {
 
   #setOpen(kind: AnchoredPanelKind, open: boolean) {
     this[`${kind}Open`] = open;
+    if (kind !== 'tray') return;
+    // Every close path resets the hover state; an explicit open is a pinned one.
+    this.#clearTrayTimers();
+    this.trayMode = open ? 'pinned' : 'closed';
+  }
+
+  #clearTrayTimers() {
+    clearTimeout(this.#trayShowTimer);
+    clearTimeout(this.#trayHideTimer);
+    this.#trayShowTimer = undefined;
+    this.#trayHideTimer = undefined;
+  }
+
+  #trayHoverBlocked(): boolean {
+    return this.trayOpen || this.audioOpen || this.terminalOpen || this.commandOpen || this.calendarOpen
+      || this.#deps.isSearchOpen();
+  }
+
+  /** Pointer entered the tray button: preview the panel after a short delay, unless something else is open. */
+  hoverEnterTray(target: EventTarget | null) {
+    clearTimeout(this.#trayHideTimer);
+    this.#trayHideTimer = undefined;
+    clearTimeout(this.#trayShowTimer);
+    this.#trayShowTimer = undefined;
+    if (this.disposed || this.#trayHoverBlocked()) return;
+    this.#trayShowTimer = setTimeout(() => {
+      this.#trayShowTimer = undefined;
+      void this.#showTrayPreview(target);
+    }, TRAY_HOVER_SHOW_DELAY_MS);
+  }
+
+  async #showTrayPreview(target: EventTarget | null) {
+    if (this.disposed || this.#trayHoverBlocked()) return;
+    const rect = PanelsController.#anchorRect(target);
+    if (!rect) return;
+    this.trayOpen = true;
+    this.trayMode = 'hover';
+    await showTrayPanel({ anchorLeft: rect.left, anchorWidth: rect.width, activate: false }).catch((error) => {
+      if (this.trayMode === 'hover') {
+        this.trayOpen = false;
+        this.trayMode = 'closed';
+        this.#clearTrayTimers();
+      }
+      console.error('Failed to show tray panel preview', error);
+    });
+  }
+
+  /** Pointer left the tray button: drop a pending preview, or start the grace period of a shown one. */
+  hoverLeaveTray() {
+    clearTimeout(this.#trayShowTimer);
+    this.#trayShowTimer = undefined;
+    this.#scheduleTrayHide();
+  }
+
+  #scheduleTrayHide() {
+    if (this.trayMode !== 'hover') return;
+    clearTimeout(this.#trayHideTimer);
+    this.#trayHideTimer = setTimeout(() => {
+      this.#trayHideTimer = undefined;
+      if (this.trayMode === 'hover') void this.close('tray');
+    }, TRAY_HOVER_HIDE_DELAY_MS);
+  }
+
+  /** EVENTS.trayPanelHover from the tray panel webview: its pointer, or a press/focus that pins it. */
+  receiveTrayHover(payload: unknown) {
+    const state = (payload as { state?: unknown } | null | undefined)?.state;
+    if (state !== 'enter' && state !== 'leave' && state !== 'pin') return;
+    if (this.trayMode === 'closed') return;
+    if (state === 'pin') {
+      clearTimeout(this.#trayHideTimer);
+      this.#trayHideTimer = undefined;
+      this.trayMode = 'pinned';
+    } else if (state === 'enter') {
+      if (this.trayMode === 'hover') {
+        clearTimeout(this.#trayHideTimer);
+        this.#trayHideTimer = undefined;
+      }
+    } else {
+      this.#scheduleTrayHide();
+    }
   }
 
   /** Native close notification: the panel closed itself. */
@@ -118,11 +208,16 @@ export class PanelsController {
   }
 
   async #togglePlanned(kind: Exclude<AnchoredPanelKind, 'command'>, target: EventTarget | null) {
+    const rect = PanelsController.#anchorRect(target);
+    if (kind === 'tray' && this.trayMode === 'hover') {
+      // A click on a previewed panel keeps it: pin it and activate the already-visible window.
+      await this.#pinTrayPreview(rect);
+      return;
+    }
     if (this.isOpen(kind)) {
       await this.close(kind);
       return;
     }
-    const rect = PanelsController.#anchorRect(target);
     if (!rect) return;
     const plan = TOGGLE_PLANS[kind];
     if (plan.searchFirst) await this.#deps.closeSearch();
@@ -133,6 +228,16 @@ export class PanelsController {
     await PANELS[kind].show({ anchorLeft: rect.left, anchorWidth: rect.width }).catch((error) => {
       this.#setOpen(kind, false);
       console.error(`Failed to show ${PANELS[kind].label} panel`, error);
+    });
+  }
+
+  async #pinTrayPreview(rect: DOMRect | undefined) {
+    this.#clearTrayTimers();
+    this.trayMode = 'pinned';
+    if (!rect) return;
+    await showTrayPanel({ anchorLeft: rect.left, anchorWidth: rect.width }).catch((error) => {
+      this.#setOpen('tray', false);
+      console.error('Failed to focus tray panel', error);
     });
   }
 
@@ -303,6 +408,7 @@ export class PanelsController {
 
   /** Teardown: ask native to hide every panel this bar may have opened (calendar closes itself). */
   hideAllNative() {
+    this.#clearTrayTimers();
     for (const kind of ['audio', 'tray', 'terminal', 'command'] as const) {
       void PANELS[kind].hide().catch(() => undefined);
     }

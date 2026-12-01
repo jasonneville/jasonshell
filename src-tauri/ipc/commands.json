@@ -980,7 +980,8 @@
       "task-gallery",
       "task-preview",
       "terminal-panel",
-      "top-bar"
+      "top-bar",
+      "tray-panel"
     ],
     "thread": "main",
     "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",

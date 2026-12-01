@@ -6,6 +6,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+#[cfg(target_os = "windows")]
+use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
 
 use crate::shell_windows::{TOP_BAR_LABEL, TRAY_PANEL_LABEL, TRAY_PANEL_WIDTH_LOGICAL};
 
@@ -21,6 +23,38 @@ static SUPPRESS_TRAY_PANEL_FOCUS_LOSS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 pub struct ShowTrayPanelRequest {
     pub anchor_left: f64,
     pub anchor_width: f64,
+    /// Omitted or `true`: show and focus the panel (a pinned open). `false`: a hover preview that
+    /// shows without taking focus from the window the user is working in.
+    #[serde(default)]
+    pub activate: Option<bool>,
+}
+
+fn activates(request: &ShowTrayPanelRequest) -> bool {
+    request.activate.unwrap_or(true)
+}
+
+/// Shows the panel; a non-activating show leaves the foreground window and focus alone.
+fn show_panel_window(panel: &WebviewWindow, activate: bool) -> Result<(), String> {
+    if activate {
+        return panel
+            .show()
+            .map_err(|error| format!("Failed to show the tray panel: {error}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd = panel
+            .hwnd()
+            .map_err(|error| format!("Failed to read the tray panel HWND: {error}"))?;
+        // SAFETY: `hwnd` is the live tray panel window, used on the UI thread.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    panel
+        .show()
+        .map_err(|error| format!("Failed to show the tray panel: {error}"))
 }
 
 /// Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
@@ -73,13 +107,14 @@ fn place_and_show(panel: &WebviewWindow, request: &ShowTrayPanelRequest) -> Resu
         .set_position(PhysicalPosition::new(panel_x, panel_y))
         .map_err(|error| format!("Failed to position the tray panel: {error}"))?;
     let was_visible = panel.is_visible().unwrap_or(false);
-    panel
-        .show()
-        .map_err(|error| format!("Failed to show the tray panel: {error}"))?;
+    let activate = activates(request);
+    show_panel_window(panel, activate)?;
     crate::surface_hide::announce_shown(app_handle, TRAY_PANEL_LABEL, was_visible);
-    panel
-        .set_focus()
-        .map_err(|error| format!("Failed to focus the tray panel: {error}"))?;
+    if activate {
+        panel
+            .set_focus()
+            .map_err(|error| format!("Failed to focus the tray panel: {error}"))?;
+    }
     (app_handle
         .emit_to(TRAY_PANEL_LABEL, TRAY_PANEL_OPEN_EVENT, ())
         .map_err(|error| format!("Failed to publish tray panel open event: {error}")))
@@ -157,11 +192,37 @@ fn anchored_panel_x(
 #[cfg(test)]
 mod tests {
     use super::{
-        anchored_panel_x, clear_tray_panel_focus_loss_suppression,
+        activates, anchored_panel_x, clear_tray_panel_focus_loss_suppression,
         suppress_next_tray_panel_focus_loss, take_tray_panel_focus_loss_suppression,
-        SUPPRESS_TRAY_PANEL_FOCUS_LOSS_UNTIL_MS,
+        ShowTrayPanelRequest, SUPPRESS_TRAY_PANEL_FOCUS_LOSS_UNTIL_MS,
     };
     use std::sync::atomic::Ordering;
+
+    fn request(activate: Option<bool>) -> ShowTrayPanelRequest {
+        ShowTrayPanelRequest {
+            anchor_left: 0.0,
+            anchor_width: 0.0,
+            activate,
+        }
+    }
+
+    #[test]
+    fn show_request_activates_unless_explicitly_disabled() {
+        assert!(activates(&request(None)));
+        assert!(activates(&request(Some(true))));
+        assert!(!activates(&request(Some(false))));
+    }
+
+    #[test]
+    fn show_request_activate_is_optional_on_the_wire() {
+        let plain: ShowTrayPanelRequest =
+            serde_json::from_str(r#"{"anchorLeft":1.0,"anchorWidth":2.0}"#).expect("plain");
+        assert_eq!(plain.activate, None);
+        let hover: ShowTrayPanelRequest =
+            serde_json::from_str(r#"{"anchorLeft":1.0,"anchorWidth":2.0,"activate":false}"#)
+                .expect("hover");
+        assert_eq!(hover.activate, Some(false));
+    }
 
     #[test]
     fn anchors_tray_panel_to_button_right_edge() {
