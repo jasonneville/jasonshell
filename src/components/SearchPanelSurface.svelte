@@ -564,6 +564,7 @@
 
 <section
   class="search-panel"
+  class:search-panel-docked={presentation === 'anchored'}
   {@attach panelEnter()}
   {@attach panelExit()}
   aria-label="Search results"

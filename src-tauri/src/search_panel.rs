@@ -1,6 +1,7 @@
 use crate::ipc::IpcError;
 use crate::shell_windows::{
-    SEARCH_PANEL_HEIGHT_LOGICAL, SEARCH_PANEL_LABEL, SEARCH_PANEL_WIDTH_LOGICAL, TOP_BAR_LABEL,
+    search_panel_shadow, SearchPanelBackdrop, SEARCH_PANEL_HEIGHT_LOGICAL, SEARCH_PANEL_LABEL,
+    SEARCH_PANEL_WIDTH_LOGICAL, TOP_BAR_LABEL,
 };
 use crate::surface_hide::{request_hide, Outcome, Reason};
 use serde::{Deserialize, Serialize};
@@ -338,6 +339,7 @@ pub fn show_search_panel(
     let panel_y = top_position.y + top_size.height as i32 + SEARCH_PANEL_MARGIN_PHYSICAL;
 
     remember_previous_window(&panel);
+    sync_search_panel_shadow(&app_handle, &panel, true);
     panel
         .set_size(PhysicalSize::new(panel_width as u32, panel_height))
         .map_err(|error| format!("Failed to size the search panel: {error}"))?;
@@ -388,6 +390,7 @@ pub fn show_centered_search_panel(
     );
 
     remember_previous_window(&panel);
+    sync_search_panel_shadow(&app_handle, &panel, false);
     panel
         .set_size(PhysicalSize::new(width, height))
         .map_err(|error| format!("Failed to size centered search panel: {error}"))?;
@@ -741,6 +744,15 @@ fn bounded_centered_dimension(value: f64, min: f64, max: f64, default: f64) -> f
     } else {
         default
     }
+}
+
+/// Docked search drops the native shadow; centered search keeps it (see [`search_panel_shadow`]).
+/// Cosmetic, so a failure leaves the previous shadow rather than failing the show.
+fn sync_search_panel_shadow(app_handle: &AppHandle, panel: &WebviewWindow, docked: bool) {
+    let backdrop_capable = app_handle
+        .try_state::<SearchPanelBackdrop>()
+        .is_some_and(|state| state.0.transparent);
+    let _ = panel.set_shadow(search_panel_shadow(backdrop_capable, docked));
 }
 
 fn anchored_panel_x(

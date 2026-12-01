@@ -14,9 +14,10 @@
   width: 100%;
 }
 
-/* The stack popup window docks flush under the bar; drop the bar's bottom rule while it is open so
-   the popup reads as the bar extending down (the border keeps its 1px so the bar never shifts). */
-.top-bar.surface.stack-browser-docked {
+/* The stack popup and the anchored search panel dock flush under the bar; drop the bar's bottom
+   rule while either is open so it reads as the bar extending down (the border keeps its 1px so the
+   bar never shifts). */
+.top-bar.surface:is(.stack-browser-docked, .search-panel-docked) {
   border-bottom-color: transparent;
 }
 

@@ -76,7 +76,9 @@ export class SearchController implements SearchEngineHost {
   resultsSequence = 0;
   scope: SearchScopeHint | null = null;
   status = 'Type to search apps, settings, and Everything';
-  presentation: 'anchored' | 'centered' = 'centered';
+  presentation = $state<'anchored' | 'centered'>('centered');
+  /** The anchored panel docks flush under the bar, so the bar drops its bottom rule while it is open. */
+  docked = $derived(this.open && this.presentation === 'anchored');
   chosenRow: SearchPanelResult | null = null;
   /** Open windows from the `taskbar-windows` feed (window results resolve against them). */
   openWindows: TaskbarWindow[] = [];
