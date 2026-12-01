@@ -620,6 +620,227 @@ fn speech_buffering_over_the_cap_fails_closed_and_exactly_at_the_cap_succeeds() 
     assert_eq!(window.backlog_samples, MAX_BUFFERED_SAMPLES);
 }
 
+// ---------- unload right after a session ----------
+
+#[test]
+fn speech_idle_fallback_unload_is_sixty_seconds_now_that_sessions_unload_themselves() {
+    assert_eq!(MODEL_IDLE_UNLOAD, Duration::from_secs(60));
+}
+
+#[test]
+fn speech_press_after_a_session_end_unload_reloads_exactly_once_and_never_loops() {
+    // Session N ends: model leased, released, then unloaded by the session-end hook.
+    let pool = fake_pool();
+    let ticket = begin(&pool);
+    pool.finish_load(ticket, Ok(1));
+    let lease = pool.acquire(AcquireWait { deadline: None, cancelled: &no_cancel }).unwrap();
+    lease.release();
+    drop(pool.unload_now().expect("session end unloads the unleased model"));
+    assert_eq!(pool.state(), PoolState::NotLoaded);
+    // Session N+1: the waiting worker finds NotLoaded and reloads once.
+    let (intake, receiver) = new_intake();
+    let mut window = StreamingWindow::default();
+    let reloads = std::cell::Cell::new(0);
+    let mut reload = || {
+        reloads.set(reloads.get() + 1);
+        let ticket = begin(&pool);
+        pool.finish_load(ticket, Ok(2));
+        Ok(())
+    };
+    let result = buffering_run(&pool, &intake, &receiver, &mut window, buffering_wait(&no_cancel, FINALIZATION_TIMEOUT), &mut reload);
+    assert_eq!(result, Ok(2));
+    assert_eq!(reloads.get(), 1);
+}
+
+#[test]
+fn speech_session_end_unload_cannot_rob_a_newer_session_that_already_holds_the_lease() {
+    let pool = fake_pool();
+    let ticket = begin(&pool);
+    pool.finish_load(ticket, Ok(3));
+    // Session N+1 acquired the model before session N's tail ran its unload.
+    let newer = pool.acquire(AcquireWait { deadline: None, cancelled: &no_cancel }).unwrap();
+    assert!(pool.unload_now().is_none());
+    assert_eq!(*newer, 3, "newer session keeps a live model");
+    newer.release();
+    assert_eq!(pool.state(), PoolState::Ready);
+}
+
+// ---------- unload_after_session seam ----------
+
+fn ready_pool(model: u32) -> FakePool {
+    let pool = fake_pool();
+    let ticket = begin(&pool);
+    pool.finish_load(ticket, Ok(model));
+    pool
+}
+
+#[test]
+fn speech_unload_after_session_runs_publish_then_allowed_then_unload_in_order() {
+    let pool = ready_pool(1);
+    let log = std::cell::RefCell::new(Vec::<&str>::new());
+    let (result, retired) = unload_after_session(
+        &pool,
+        || { log.borrow_mut().push("publish"); assert_eq!(pool.state(), PoolState::Ready, "model still loaded during publish"); 7 },
+        || { log.borrow_mut().push("allowed"); assert_eq!(pool.state(), PoolState::Ready, "allowed() is evaluated before unload"); true },
+    );
+    assert_eq!(*log.borrow(), vec!["publish", "allowed"]);
+    assert_eq!(result, 7);
+    assert!(retired.is_some_and(|retired| !retired.is_empty()));
+    assert_eq!(pool.state(), PoolState::NotLoaded);
+}
+
+#[test]
+fn speech_unload_after_session_keeps_the_model_when_not_allowed_and_still_runs_publish() {
+    let pool = ready_pool(1);
+    let published = std::cell::Cell::new(0);
+    let (_, retired) = unload_after_session(&pool, || published.set(published.get() + 1), || false);
+    assert_eq!(published.get(), 1);
+    assert!(retired.is_none());
+    assert_eq!(pool.state(), PoolState::Ready);
+}
+
+#[test]
+fn speech_unload_after_session_returns_ok_and_err_results_unchanged_and_unloads_for_both() {
+    for outcome in [Ok(5u8), Err(SpeechFailure::AsrFailed)] {
+        let pool = ready_pool(1);
+        let (result, retired) = unload_after_session(&pool, || outcome, || true);
+        assert_eq!(result, outcome);
+        assert!(retired.is_some(), "failure sessions unload too: {outcome:?}");
+        assert_eq!(pool.state(), PoolState::NotLoaded);
+    }
+}
+
+#[test]
+fn speech_unload_after_session_never_unloads_a_leased_or_unready_pool() {
+    let pool = ready_pool(1);
+    let lease = pool.acquire(AcquireWait { deadline: None, cancelled: &no_cancel }).unwrap();
+    let (_, retired) = unload_after_session(&pool, || (), || true);
+    assert!(retired.is_none());
+    assert_eq!(pool.state(), PoolState::InUse);
+    lease.release();
+    assert_eq!(pool.state(), PoolState::Ready);
+
+    let loading = fake_pool();
+    let ticket = begin(&loading);
+    let (_, retired) = unload_after_session(&loading, || (), || true);
+    assert!(retired.is_none());
+    assert_eq!(loading.state(), PoolState::Loading);
+    assert!(matches!(loading.finish_load(ticket, Ok(2)), crate::speech_model_pool::FinishOutcome::Installed));
+
+    let empty = fake_pool();
+    assert!(unload_after_session(&empty, || (), || true).1.is_none());
+}
+
+#[test]
+fn speech_unload_after_session_evaluates_allowed_only_after_publish_finished() {
+    // A newer press that lands during publish must be seen by allowed().
+    let pool = ready_pool(1);
+    let publish_done = std::cell::Cell::new(false);
+    let (_, retired) = unload_after_session(
+        &pool,
+        || publish_done.set(true),
+        || { assert!(publish_done.get(), "allowed() ran before publish completed"); false },
+    );
+    assert!(retired.is_none());
+}
+
+#[test]
+fn speech_unload_after_session_propagates_a_publish_panic_without_unloading() {
+    // Documents the contract: a panicking publish propagates and nothing is unloaded here
+    // (the pool keeps the model; the 60 s idle fallback reclaims it).
+    let pool = ready_pool(1);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unload_after_session(&pool, || -> () { panic!("publish unwinds") }, || true)
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(pool.state(), PoolState::Ready);
+}
+
+// ---------- session_end_unload_allowed seam ----------
+
+const END_NONCE: SpeechSessionNonce = SpeechSessionNonce(1);
+
+fn state_in(phase: &str) -> SpeechRuntimeState {
+    let state = SpeechRuntimeState::default();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let now = std::time::Duration::from_millis(1);
+        match phase {
+            "idle" => {}
+            "recording" => { inner.controller.start(now).unwrap(); }
+            "transcribing" => { inner.controller.start(now).unwrap(); inner.controller.stop(END_NONCE, now).unwrap(); }
+            "copied" => { inner.controller.start(now).unwrap(); inner.controller.stop(END_NONCE, now).unwrap(); inner.controller.complete_copied(END_NONCE, now).unwrap(); }
+            "error" => { inner.controller.start(now).unwrap(); inner.controller.stop(END_NONCE, now).unwrap(); inner.controller.complete_error(END_NONCE, now).unwrap(); }
+            "command-done" => { inner.controller.start(now).unwrap(); inner.controller.stop(END_NONCE, now).unwrap();
+                inner.controller.complete_command(END_NONCE, now, crate::voice_command::VoiceFeedback::Error).unwrap(); }
+            other => panic!("unknown phase {other}"),
+        }
+    }
+    state
+}
+
+#[test]
+fn speech_session_end_unload_is_allowed_for_idle_and_every_terminal_state_of_its_own_session() {
+    for phase in ["idle", "copied", "error", "command-done"] {
+        let state = state_in(phase);
+        assert!(session_end_unload_allowed(&state, END_NONCE), "{phase}");
+    }
+}
+
+#[test]
+fn speech_session_end_unload_is_allowed_while_the_ending_session_is_itself_recording_or_transcribing() {
+    // fail_recording_session / early failure exits can run while the controller still shows this nonce.
+    for phase in ["recording", "transcribing"] {
+        let state = state_in(phase);
+        assert!(session_end_unload_allowed(&state, END_NONCE), "{phase}");
+    }
+}
+
+#[test]
+fn speech_session_end_unload_is_denied_when_a_newer_session_is_recording_or_transcribing() {
+    for phase in ["recording", "transcribing"] {
+        let state = state_in(phase);
+        assert!(!session_end_unload_allowed(&state, SpeechSessionNonce(0)), "older nonce vs {phase}");
+        assert!(!session_end_unload_allowed(&state, SpeechSessionNonce(99)), "other nonce vs {phase}");
+    }
+    // Real back-to-back: session 1 finished (Copied), session 2 pressed.
+    let state = state_in("copied");
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.controller.start(std::time::Duration::from_millis(2)).unwrap();
+        assert_eq!(inner.controller.status().nonce, Some(SpeechSessionNonce(2)));
+    }
+    assert!(!session_end_unload_allowed(&state, END_NONCE), "session 1's tail must not unload for session 2");
+    assert!(session_end_unload_allowed(&state, SpeechSessionNonce(2)), "session 2's own tail may");
+}
+
+#[test]
+fn speech_session_end_unload_is_denied_during_shutdown_or_with_a_poisoned_lock() {
+    let state = state_in("copied");
+    state.shutting_down.store(true, std::sync::atomic::Ordering::Release);
+    assert!(!session_end_unload_allowed(&state, END_NONCE));
+
+    let state = std::sync::Arc::new(state_in("copied"));
+    let poisoner = std::sync::Arc::clone(&state);
+    assert!(std::thread::spawn(move || { let _guard = poisoner.inner.lock().unwrap(); panic!("poison inner"); }).join().is_err());
+    assert!(!session_end_unload_allowed(&state, END_NONCE));
+}
+
+#[test]
+fn speech_session_end_unload_ignores_generation_bumps_from_cancel_without_a_newer_session() {
+    // cancel / invalidate / recover_failed_stop_with bump the generation but start no session:
+    // a generation == nonce check would wrongly keep the model loaded after an error or cancel.
+    let state = state_in("error");
+    state.generation.store(END_NONCE.0 + 5, std::sync::atomic::Ordering::Release);
+    assert!(session_end_unload_allowed(&state, END_NONCE));
+    let state = state_in("idle");
+    state.invalidate();
+    assert!(session_end_unload_allowed(&state, END_NONCE));
+}
+
+// An active `inner.capture` cannot be constructed here: `Capture` owns a live CPAL stream.
+// The `capture.is_some()` arm of the predicate is therefore asserted only by code review.
+
 // ---------- load guard ----------
 
 #[test]

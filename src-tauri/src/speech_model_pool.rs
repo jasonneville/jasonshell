@@ -295,6 +295,26 @@ impl<M: Send + 'static> ModelPool<M> {
         self.take_if_idle(&mut inner, idle_after)
     }
 
+    /// Unloads a ready, unleased model at once (end of a dictation session). Never touches a
+    /// leased, loading, failed or shut-down slot and never bumps the epoch, so an in-flight
+    /// load ticket still installs. The caller drops the returned model outside the pool lock.
+    pub(crate) fn unload_now(&self) -> Option<Retired<M>> {
+        let mut inner = self.lock();
+        if inner.shutdown || !matches!(inner.slot, Slot::Ready(_)) {
+            return None;
+        }
+        let retired = match std::mem::replace(&mut inner.slot, Slot::NotLoaded) {
+            Slot::Ready(model) => Retired(Some(model)),
+            other => {
+                inner.slot = other;
+                return None;
+            }
+        };
+        drop(inner);
+        self.changed.notify_all();
+        Some(retired)
+    }
+
     fn take_if_idle(&self, inner: &mut Inner<M>, idle_after: Duration) -> Option<Retired<M>> {
         if inner.shutdown || !matches!(inner.slot, Slot::Ready(_)) {
             return None;

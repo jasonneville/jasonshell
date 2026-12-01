@@ -214,7 +214,7 @@ Status: automated evidence only (unit, mock-runtime, hidden-window and isolated-
 ### Speech
 
 - [ ] Cold press: after a fresh start, press the speech hotkey: recording starts at once (indicator visible) while the model loads; speak, release: text is transcribed and pasted. Record the delay compared with a warm press.
-- [ ] Idle unload: after 5 minutes without speech, memory drops (the model is unloaded) and Settings shows the model as installed/loads on first use, not as an error; a press after that still works.
+- [ ] Session-end unload: right after a dictation is copied/pasted, memory drops (the model is unloaded); back-to-back presses each reload without getting stuck; a press cancelled during load is reclaimed within about 60 s and Settings shows the model as installed/loads on first use, not as an error; a press after that still works.
 - [ ] Remove or rename one model file, press the hotkey: a safe failure is shown, nothing hangs; restore the file and the next press loads it.
 
 ### Search
