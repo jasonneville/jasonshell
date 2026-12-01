@@ -221,13 +221,14 @@
   opacity: 0.55;
 }
 
+/* Size to the text so the hover fill has equal padding on both sides. */
 .top-bar .time-control {
-  flex: 0 0 10.5rem;
-  width: 10.5rem;
+  flex: 0 0 auto;
+  width: auto;
 }
 
 .top-bar .time-pill {
-  align-items: flex-end;
+  align-items: center;
   background: transparent;
   border: none;
   border-radius: var(--js-radius-sm);
@@ -237,10 +238,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--js-space-0-5);
-  width: 100%;
-  min-width: 5.6rem;
+  width: auto;
   padding: var(--js-space-0-5) var(--js-space-2);
-  text-align: right;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .top-bar .time-pill:hover,
@@ -251,6 +252,7 @@
 
 .top-bar .time-pill strong {
   font-size: var(--js-text-body);
+  font-variant-numeric: tabular-nums;
   font-weight: var(--js-weight-semibold);
   letter-spacing: 0;
 }
@@ -611,13 +613,7 @@
     padding: 0 var(--js-space-1-5);
   }
 
-  .top-bar .time-control {
-    flex-basis: 4.8rem;
-    width: 4.8rem;
-  }
-
   .top-bar .time-pill {
-    min-width: 4.8rem;
     padding-inline: var(--js-space-1-5);
   }
 
