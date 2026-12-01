@@ -23,6 +23,7 @@ import {
   SEARCH_PANEL_SELECT_EVENT,
   type SearchPanelQueryPayload
 } from '../../lib/searchPanel';
+import { TRAY_PANEL_HOVER_EVENT } from '../../lib/trayPanel';
 import type { SearchExpandableGroupId, SearchVisibleRowIdentity } from '../search/searchUxState';
 import type { AnchoredPanelKind, PanelsController } from './topBarPanels.svelte';
 import type { PinsController } from './topBarPins.svelte';
@@ -108,6 +109,7 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
     // Panels and popups closing themselves.
     () => listenHere(STACK_POPUP_CLOSED_EVENT, () => { panels.stackBrowserOpen = false; }),
     ...ANCHORED_PANELS.map((kind): ListenerRegistration => () => listenHere(panels.closedEvent(kind), () => panels.markClosed(kind))),
+    () => listenHere<unknown>(TRAY_PANEL_HOVER_EVENT, (event) => panels.receiveTrayHover(event.payload)),
     () => listenHere<{ active?: boolean; completed?: boolean }>(TOP_BAR_TERMINAL_ACTIVITY_EVENT, (event) => panels.receiveTerminalActivity(event.payload)),
     // Pins and their menu.
     () => listenHere<ContextMenuOverlaySelection>(CONTEXT_MENU_OVERLAY_SELECT_EVENT, (event) => {

@@ -62,18 +62,22 @@ const EAGER_LABELS: [&str; 17] = [
     "speech-indicator",
 ];
 /// Labels the shell builds with `.transparent(true)`.
-const TRANSPARENT: [&str; 4] = [
+const TRANSPARENT: [&str; 6] = [
+    "search-panel",
     "task-preview",
     "task-gallery",
+    "stack-popup",
     "context-menu-overlay",
     "speech-indicator",
 ];
 /// Labels the shell builds with `.shadow(false)` (everything else keeps the native shadow).
-const NO_SHADOW: [&str; 7] = [
+const NO_SHADOW: [&str; 9] = [
     "top-bar",
     "bottom-bar",
+    "search-panel", // opaque build (no backdrop), docked presentation
     "task-preview",
     "task-gallery",
+    "stack-popup",
     "context-menu-overlay",
     "speech-indicator",
     "quick-command-notification",

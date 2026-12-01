@@ -215,14 +215,20 @@ describe('Stack Browser button', () => {
 
   it('while open, a click only requests a close; the control collapses when the popup says it closed', async () => {
     await mount();
+    const bar = document.querySelector('.top-bar');
+    expect(bar).not.toBeNull();
+    expect(bar!.classList.contains('stack-browser-docked')).toBe(false);
     await fireEvent.click(button('Toggle Stack Browser'));
     await waitFor(() => expect(expanded('Toggle Stack Browser')).toBe('true'));
+    await waitFor(() => expect(bar!.classList.contains('stack-browser-docked')).toBe(true));
     env.ipc.reset();
     await fireEvent.click(button('Toggle Stack Browser'));
     await waitFor(() => expect(count('toggle_stack_popup')).toBe(1));
     expect(expanded('Toggle Stack Browser')).toBe('true');
+    expect(bar!.classList.contains('stack-browser-docked')).toBe(true);
     await env.events.emit('stack-popup:closed');
     await waitFor(() => expect(expanded('Toggle Stack Browser')).toBe('false'));
+    await waitFor(() => expect(bar!.classList.contains('stack-browser-docked')).toBe(false));
   });
 
   it('when the shell has no popup to toggle, the first pinned folder is opened instead', async () => {
@@ -241,6 +247,7 @@ describe('Stack Browser button', () => {
     await fireEvent.click(button('Toggle Stack Browser'));
     await waitFor(() => expect(count('toggle_stack_popup')).toBe(1));
     expect(expanded('Toggle Stack Browser')).toBe('false');
+    expect(document.querySelector('.top-bar')!.classList.contains('stack-browser-docked')).toBe(false);
     errors.mockRestore();
   });
 
@@ -570,5 +577,30 @@ describe('control reordering', () => {
     await fireEvent.click(snip, { detail: 1 });
     await settle();
     expect(count('start_snip')).toBe(0);
+  });
+});
+
+describe('tray hover preview events', () => {
+  const trayControl = () => button('Open notification area icons').closest('.tray-control') as HTMLElement;
+
+  it('a tray-panel:hover pin event from the panel keeps a hover-opened panel', async () => {
+    await mount();
+    await waitFor(() => expect(env.events.listenerCount('tray-panel:hover')).toBe(1));
+    trayControl().dispatchEvent(new MouseEvent('pointerenter'));
+    await waitFor(() => expect(env.commands()).toContain('show_tray_panel'), { timeout: 1000 });
+    trayControl().dispatchEvent(new MouseEvent('pointerleave'));
+    await env.events.emit('tray-panel:hover', { state: 'pin' });
+    await settle(400);
+    expect(env.commands()).not.toContain('hide_tray_panel');
+  });
+
+  it('a tray-panel:hover leave event hides a hover-opened panel', async () => {
+    await mount();
+    await waitFor(() => expect(env.events.listenerCount('tray-panel:hover')).toBe(1));
+    trayControl().dispatchEvent(new MouseEvent('pointerenter'));
+    await waitFor(() => expect(env.commands()).toContain('show_tray_panel'), { timeout: 1000 });
+    await env.events.emit('tray-panel:hover', { state: 'enter' });
+    await env.events.emit('tray-panel:hover', { state: 'leave' });
+    await waitFor(() => expect(env.commands()).toContain('hide_tray_panel'), { timeout: 1000 });
   });
 });

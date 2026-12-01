@@ -14,6 +14,13 @@
   width: 100%;
 }
 
+/* The stack popup and the anchored search panel dock flush under the bar; drop the bar's bottom
+   rule while either is open so it reads as the bar extending down (the border keeps its 1px so the
+   bar never shifts). */
+.top-bar.surface:is(.stack-browser-docked, .search-panel-docked) {
+  border-bottom-color: transparent;
+}
+
 .top-bar.snip-preparing .melt-action-button-tooltip {
   display: none !important;
 }

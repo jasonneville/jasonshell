@@ -15,6 +15,27 @@
   width: 100%;
 }
 
+/* Anchored search docks flush under the top bar (search_panel.rs: y = bar bottom, x inside the
+   bar), so the top edge is open: bar background, no top rule, square top corners. Sides and bottom
+   keep the dropdown frame. Over a system backdrop the panel keeps its tint and the native window's
+   corners (app.css). */
+.search-panel.search-panel-docked {
+  background: var(--js-bg-surface-backdrop, var(--js-bg-bar));
+  border-radius: 0 0 var(--js-radius-lg) var(--js-radius-lg);
+  border-top: 0;
+}
+
+/* The panel plate (panelMotion) paints the whole document. Docked, it takes the bar colour, and
+   without a backdrop it is dropped: the native window is transparent with no native shadow while
+   docked (shell_windows.rs), so nothing square paints outside the rounded bottom corners. */
+:root:has(.search-panel.search-panel-docked) {
+  --js-panel-plate: var(--js-bg-bar);
+}
+
+:root[data-shell-panel]:not([data-shell-backdrop-active]):has(.search-panel.search-panel-docked) {
+  background: transparent;
+}
+
 .search-panel-header {
   align-items: center;
   border-bottom: 1px solid var(--js-color-border-soft);

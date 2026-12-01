@@ -16,7 +16,7 @@
 use super::{emit, IpcError};
 use crate::contracts::surfaces::{
     BOTTOM_BAR, CONTEXT_MENU_OVERLAY, SEARCH_PANEL, TASK_GALLERY, TASK_PREVIEW, TERMINAL_PANEL,
-    TOP_BAR,
+    TOP_BAR, TRAY_PANEL,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -156,6 +156,22 @@ pub struct TerminalActivity {
     pub completed: bool,
 }
 
+/// What the tray panel's pointer is doing, reported to the top bar so a hover preview can
+/// stay open while the pointer is over the panel and become pinned once the panel is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum TrayHoverState {
+    Enter,
+    Leave,
+    Pin,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrayHover {
+    pub state: TrayHoverState,
+}
+
 /// Every event a renderer may ask Rust to deliver to another window.
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(tag = "event", content = "payload", deny_unknown_fields)]
@@ -188,6 +204,8 @@ pub enum ShellRelayEvent {
     SearchPanelQuery(SearchQueryPayload),
     #[serde(rename = "terminal-panel:activity")]
     TerminalPanelActivity(TerminalActivity),
+    #[serde(rename = "tray-panel:hover")]
+    TrayPanelHover(TrayHover),
 }
 
 #[derive(Clone, Debug)]
@@ -492,6 +510,14 @@ pub fn route(
                 payload: to_json(&activity)?,
             })
         }
+        ShellRelayEvent::TrayPanelHover(hover) => {
+            require_source(caller, &[TRAY_PANEL], names::TRAY_PANEL_HOVER)?;
+            Ok(Delivery {
+                event: names::TRAY_PANEL_HOVER,
+                targets: &[TOP_BAR],
+                payload: to_json(&hover)?,
+            })
+        }
     }
 }
 
@@ -673,6 +699,42 @@ mod tests {
             nonce: Some("x".repeat(MAX_NONCE_CHARS + 1)),
         });
         assert!(route(TASK_GALLERY, long_nonce, &state).is_err());
+    }
+
+    #[test]
+    fn tray_hover_parses_and_routes_from_the_tray_panel_to_the_top_bar() {
+        let state = RelayState::default();
+        let event: ShellRelayEvent = serde_json::from_value(
+            serde_json::json!({ "event": "tray-panel:hover", "payload": { "state": "pin" } }),
+        )
+        .expect("parses");
+        let delivery = route(TRAY_PANEL, event.clone(), &state).expect("routes");
+        assert_eq!(delivery.event, names::TRAY_PANEL_HOVER);
+        assert_eq!(delivery.targets, &[TOP_BAR]);
+        assert_eq!(delivery.payload, serde_json::json!({ "state": "pin" }));
+        for sender in [
+            TOP_BAR,
+            BOTTOM_BAR,
+            SEARCH_PANEL,
+            TASK_PREVIEW,
+            TERMINAL_PANEL,
+        ] {
+            assert!(route(sender, event.clone(), &state).is_err(), "{sender}");
+        }
+    }
+
+    #[test]
+    fn tray_hover_rejects_unknown_states_and_fields() {
+        for payload in [
+            serde_json::json!({ "state": "bogus" }),
+            serde_json::json!({}),
+            serde_json::json!({ "state": "enter", "extra": 1 }),
+        ] {
+            let parsed = serde_json::from_value::<ShellRelayEvent>(
+                serde_json::json!({ "event": "tray-panel:hover", "payload": payload }),
+            );
+            assert!(parsed.is_err());
+        }
     }
 
     #[test]

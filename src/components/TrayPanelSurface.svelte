@@ -9,6 +9,8 @@
     invokeTrayPanelIcon,
     TRAY_PANEL_CLOSED_EVENT,
     TRAY_PANEL_OPEN_EVENT,
+    emitTrayHover,
+    type TrayHoverState,
     type SystemTrayIconSnapshot
   } from '../lib/trayPanel';
   import { normalizeTrayIcons } from '../lib/systemTray';
@@ -82,6 +84,19 @@
     stopFollowingTrayIcons();
   }
 
+  /** Tells the top bar what the pointer is doing here; a hover preview stays open while it is over the panel. */
+  function reportHover(state: TrayHoverState) {
+    if (disposed) return;
+    void emitTrayHover(state).catch((error) => {
+      console.warn(`Failed to report tray panel ${state}`, error);
+    });
+  }
+
+  function handleTrayPanelPointerLeave() {
+    // A focused panel is pinned: leaving it must not start the hover-hide.
+    if (!document.hasFocus()) reportHover('leave');
+  }
+
   function handleTrayPanelKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -123,9 +138,20 @@
   });
 </script>
 
-<svelte:window onkeydown={handleTrayPanelKeydown} />
+<svelte:window onkeydown={handleTrayPanelKeydown} onfocus={() => { if (document.hasFocus()) reportHover('pin'); }} />
 
-<div class="tray-panel" {@attach panelEnter()} {@attach panelExit()} id="tray-panel" role="dialog" tabindex="-1" aria-label="Notification area icons">
+<div
+  class="tray-panel"
+  {@attach panelEnter()}
+  {@attach panelExit()}
+  id="tray-panel"
+  role="dialog"
+  tabindex="-1"
+  aria-label="Notification area icons"
+  onpointerenter={() => reportHover('enter')}
+  onpointerleave={handleTrayPanelPointerLeave}
+  onpointerdowncapture={() => reportHover('pin')}
+>
   <header class="tray-header">
     <AnchoredPanelCloseButton label="Close notification area icons" onClick={() => void closeTrayPanel()} />
   </header>

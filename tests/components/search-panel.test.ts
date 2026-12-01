@@ -210,6 +210,19 @@ it('leaves anchored presentation unfiltered and without the centered scope picke
   expect(within(view.getByRole('listbox', { name: 'Search results' })).getAllByRole('option')).toHaveLength(scopedResults.length);
 });
 
+it('marks the panel docked only in the anchored presentation, following later payloads', async () => {
+  const centered = await mountScopedSearch('centered');
+  const section = () => centered.view.getByRole('region', { name: 'Search results' });
+  expect(section().classList.contains('search-panel-docked')).toBe(false);
+  centered.refresh({ presentation: 'anchored' });
+  await waitFor(() => expect(section().classList.contains('search-panel-docked')).toBe(true));
+  centered.refresh({ presentation: 'centered' });
+  await waitFor(() => expect(section().classList.contains('search-panel-docked')).toBe(false));
+  centered.view.unmount();
+  const anchored = await mountScopedSearch('anchored');
+  expect(anchored.view.getByRole('region', { name: 'Search results' }).classList.contains('search-panel-docked')).toBe(true);
+});
+
 it('keeps the open project scope popup focused across refresh and Escape dismisses only the popup', async () => {
   const { view, refresh, tauri } = await mountScopedSearch();
   const trigger = view.getByRole('combobox', { name: 'Search scope' });

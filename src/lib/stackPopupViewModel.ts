@@ -10,7 +10,8 @@ export const STACK_BROWSER_BACKGROUND_CONTEXT_MENU_IGNORE_SELECTORS = [
   '.delete-confirm-dialog',
   '.inline-editor',
   '.stack-toolbar',
-  '.stack-resize-grip'
+  '.stack-resize-grip',
+  '[data-native-copy-region]'
 ] as const;
 
 export const STACK_BROWSER_FRONTEND_EVENTS = {

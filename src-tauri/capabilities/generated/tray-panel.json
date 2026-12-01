@@ -11,6 +11,7 @@
     "allow-get-backdrop-status",
     "allow-hide-tray-panel",
     "allow-invoke-system-tray-icon",
+    "allow-relay-shell-event",
     "allow-subscribe-state",
     "allow-surface-closed-ack",
     "allow-surface-ready",

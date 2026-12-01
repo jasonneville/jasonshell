@@ -60,6 +60,38 @@ describe('opening and closing Search', () => {
     await waitFor(() => expect(lastPublished().presentation).toBe('anchored'));
   });
 
+  it('the bar drops its bottom rule (search-panel-docked) only while the anchored panel is open', async () => {
+    env = installTopBarEnv({ settings: { ui: { searchMode: 'topRight' } } });
+    const button = await mount();
+    const bar = document.querySelector('.top-bar')!;
+    expect(bar.classList.contains('search-panel-docked')).toBe(false);
+    await type('abc', 1);
+    await waitFor(() => expect(env.commands()).toContain('show_search_panel'));
+    await waitFor(() => expect(bar.classList.contains('search-panel-docked')).toBe(true));
+    await env.events.emit('search-panel:closed');
+    await waitFor(() => expect(button.getAttribute('aria-expanded')).toBe('false'));
+    await waitFor(() => expect(bar.classList.contains('search-panel-docked')).toBe(false));
+    // Reopen, then close through the hotkey-free Escape path.
+    await type('abd', 2);
+    await waitFor(() => expect(bar.classList.contains('search-panel-docked')).toBe(true));
+    await env.events.emit('search-panel:key', 'Escape');
+    await waitFor(() => expect(bar.classList.contains('search-panel-docked')).toBe(false));
+  });
+
+  it('the bar never docks for the centered panel, whether opened from the button or the hotkey', async () => {
+    const button = await mount();
+    const bar = document.querySelector('.top-bar')!;
+    await fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute('aria-expanded')).toBe('true'));
+    expect(env.commands()).toContain('show_centered_search_panel');
+    expect(bar.classList.contains('search-panel-docked')).toBe(false);
+    await env.events.emit('search-panel:closed');
+    await waitFor(() => expect(button.getAttribute('aria-expanded')).toBe('false'));
+    await env.events.emit('search:toggle-centered');
+    await waitFor(() => expect(button.getAttribute('aria-expanded')).toBe('true'));
+    expect(bar.classList.contains('search-panel-docked')).toBe(false);
+  });
+
   it('the search hotkey toggles: first press opens centered, second press blanks then hides', async () => {
     const button = await mount();
     await env.events.emit('search:toggle-centered');

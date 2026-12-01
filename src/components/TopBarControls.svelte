@@ -59,7 +59,12 @@
           </MeltActionButton>
         </div>
       {:else if id === 'tray'}
-        <div class="tray-control" {@attach trackRef(refs, 'tray')}>
+        <div
+          class="tray-control"
+          {@attach trackRef(refs, 'tray')}
+          onpointerenter={(event) => panels.hoverEnterTray(event.currentTarget)}
+          onpointerleave={() => panels.hoverLeaveTray()}
+        >
           <MeltActionButton class="tray-button" ariaLabel="Open notification area icons" ariaHaspopup="dialog" ariaExpanded={panels.trayOpen} ariaControls="tray-panel" tooltip="Notification area icons" onClick={toggle('tray')}>
             <span class="tray-arrow" aria-hidden="true">▾</span>
           </MeltActionButton>

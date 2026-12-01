@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeStateFeed, type FakeStateFeed } from '../support/mockStateFeed';
 import { createMockEvents, createMockIpc } from '../support/mockIpc';
 import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
@@ -152,4 +152,34 @@ it('an open that follows a missed closed event still subscribes afresh instead o
   await waitFor(() => expect(server.subscribeCalls).toHaveLength(2));
   expect(server.owner('tray-icons', 'tray-panel')).toBeGreaterThan(firstOwner);
   expect(server.subscribers('tray-icons')).toHaveLength(1);
+});
+
+describe('hover relay to the top bar', () => {
+  const dispatch = (el: Element | Window, type: string) => el.dispatchEvent(new MouseEvent(type));
+  const relayed = () => tauriMocks().emitTo.mock.calls.filter(([target, event]) => target === 'top-bar' && event === 'tray-panel:hover').map(([, , payload]) => (payload as { state: string }).state);
+
+  it('pointerenter reports enter; leave reports leave only while the window is unfocused', async () => {
+    await open();
+    const panel = await screen.findByRole('dialog', { name: 'Notification area icons' });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    dispatch(panel, 'pointerenter');
+    dispatch(panel, 'pointerleave');
+    await waitFor(() => expect(relayed()).toEqual(['enter', 'leave']));
+    focus.mockReturnValue(true);
+    dispatch(panel, 'pointerleave');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(relayed()).toEqual(['enter', 'leave']);
+    focus.mockRestore();
+  });
+
+  it('pointerdown inside the panel and window focus report pin', async () => {
+    await open();
+    const panel = await screen.findByRole('dialog', { name: 'Notification area icons' });
+    dispatch(panel, 'pointerdown');
+    await waitFor(() => expect(relayed()).toEqual(['pin']));
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    dispatch(window, 'focus');
+    await waitFor(() => expect(relayed()).toEqual(['pin', 'pin']));
+    focus.mockRestore();
+  });
 });

@@ -103,7 +103,7 @@
 
 <svelte:window onpointerdown={panels.handleWindowPointerDown} onkeydown={pins.handleWindowKeydown} />
 
-<div class="surface top-bar" class:snip-preparing={snip.preparing !== null} {@attach trackRef(refs, 'root')} style={`--top-bar-height-logical: ${resize.heightLogical}px;`}>
+<div class="surface top-bar" class:snip-preparing={snip.preparing !== null} class:stack-browser-docked={panels.stackBrowserOpen} class:search-panel-docked={search.docked} {@attach trackRef(refs, 'root')} style={`--top-bar-height-logical: ${resize.heightLogical}px;`}>
   <MeltActionButton
     class="shell-home-button"
     ariaHaspopup="dialog"

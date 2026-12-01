@@ -257,14 +257,16 @@ pub(crate) const LAZY_SPECS: [LazySpec; 12] = [
         shadow: false,
         transparent: true,
     },
+    // CSS owns the Stack's rounded bottom corners. An opaque window paints its surface colour, and
+    // the Windows native shadow paints a rectangular 1px border, as a square outside that curve.
     LazySpec {
         label: STACK_POPUP_LABEL,
         title: "JasonShell Stack",
         width: STACK_POPUP_WIDTH_LOGICAL,
         height: STACK_POPUP_HEIGHT_LOGICAL,
         resizable: false,
-        shadow: true,
-        transparent: false,
+        shadow: false,
+        transparent: true,
     },
     LazySpec {
         label: PROCESS_MANAGER_LABEL,
@@ -482,8 +484,18 @@ fn build_shell_window<R: Runtime>(
     Ok(window)
 }
 
+/// Whether the search panel keeps the Windows native shadow. Docked (anchored) search sits flush under
+/// the top bar and CSS rounds its bottom corners: the native shadow paints a rectangular 1px DWM edge at
+/// the join and a square outside those corners, so it is off. Centered search keeps it. A window built
+/// for a system backdrop always keeps it, since the backdrop's frame and corners come from DWM.
+pub(crate) fn search_panel_shadow(backdrop_capable: bool, docked: bool) -> bool {
+    backdrop_capable || !docked
+}
+
 /// The eager search panel, built as [`SearchPanelBackdrop`] says (a later change that needs a different
-/// build applies after a restart).
+/// build applies after a restart). It is always transparent so docked search's rounded corners show
+/// nothing square behind them; without a backdrop the renderer's panel plate paints centered search
+/// opaque. Each show sets the native shadow for its presentation ([`search_panel_shadow`]).
 fn build_search_panel_window<R: Runtime>(app: &App<R>) -> AppResult<WebviewWindow<R>> {
     let backdrop = app
         .try_state::<SearchPanelBackdrop>()
@@ -502,11 +514,11 @@ fn build_search_panel_window<R: Runtime>(app: &App<R>) -> AppResult<WebviewWindo
     .maximizable(false)
     .minimizable(false)
     .resizable(false)
-    .shadow(true)
+    .shadow(search_panel_shadow(backdrop.transparent, true))
     .skip_taskbar(true)
     .theme(Some(Theme::Dark))
     .title("JasonShell Search")
-    .transparent(backdrop.transparent)
+    .transparent(true)
     .visible(false);
     if let Some(script) = backdrop.init_script {
         builder = builder.initialization_script(script);
@@ -698,5 +710,25 @@ mod tests {
         assert!(!shell_ex_style_is_alt_tab_excluded(forced_appwindow));
         assert!(!shell_ex_style_is_alt_tab_excluded(noactivate_helper));
         assert!(!shell_ex_style_is_alt_tab_excluded(regular_window));
+    }
+
+    #[test]
+    fn stack_popup_window_is_transparent_without_native_shadow() {
+        // CSS rounds the Stack's bottom corners; a native shadow border or opaque surface would paint square.
+        let spec = LAZY_SPECS
+            .iter()
+            .find(|spec| spec.label == STACK_POPUP_LABEL)
+            .expect("the Stack popup has a lazy window spec");
+
+        assert!(!spec.shadow);
+        assert!(spec.transparent);
+    }
+
+    #[test]
+    fn search_panel_drops_native_shadow_only_when_docked_without_backdrop() {
+        assert!(!search_panel_shadow(false, true));
+        assert!(search_panel_shadow(false, false));
+        assert!(search_panel_shadow(true, true));
+        assert!(search_panel_shadow(true, false));
     }
 }

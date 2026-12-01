@@ -7,7 +7,7 @@
 
 {#snippet inline(parts: MarkdownInline[])}{#each parts as part}{#if part.type === 'strong'}<strong>{part.text}</strong>{:else if part.type === 'code'}<code>{part.text}</code>{:else}{part.text}{/if}{/each}{/snippet}
 
-<article class="markdown-preview" aria-label="Markdown preview">
+<article class="markdown-preview" data-native-copy-region aria-label="Markdown preview">
   {#if blocks.length === 0}<p class="empty">Nothing to preview</p>{/if}
   {#each blocks as block}
     {#if block.type === 'heading'}
@@ -21,7 +21,7 @@
 </article>
 
 <style>
-  .markdown-preview{box-sizing:border-box;color:var(--js-color-text);font-family:var(--js-font-sans);font-size:var(--js-text-body-strong);line-height:1.6;max-width:80rem;min-height:100%;padding:clamp(1.5rem,5vw,4rem) clamp(1rem,4vw,2.5rem);width:100%}
+  .markdown-preview{-webkit-user-select:text;cursor:text;user-select:text;box-sizing:border-box;color:var(--js-color-text);font-family:var(--js-font-sans);font-size:var(--js-text-body-strong);line-height:1.6;max-width:80rem;min-height:100%;padding:clamp(1.5rem,5vw,4rem) clamp(1rem,4vw,2.5rem);width:100%}
   h1,h2,h3{color:var(--js-color-text-strong);font-family:var(--js-font-sans);letter-spacing:-.025em;line-height:1.15} h1{border-bottom:1px solid var(--js-color-border);font-size:var(--js-text-display);margin:0 0 2rem;padding-bottom:1rem} h2{font-size:var(--js-text-display);line-height:var(--js-leading-display);margin:2.5rem 0 .75rem} h3{font-size:var(--js-text-subtitle);line-height:var(--js-leading-subtitle);margin:2rem 0 .6rem}
   p,ul,ol{margin:0 0 1.2rem} li{margin-block:.28rem;padding-left:.25rem} li::marker{color:var(--js-color-accent);font-weight:var(--js-weight-semibold)}
   code{background:var(--js-color-accent-soft);border:1px solid var(--js-color-border);border-radius:var(--js-radius-sm);font-family:var(--js-font-mono);font-size:.88em;padding:.12em .34em}.code-frame{background:var(--js-bg-surface);border:1px solid var(--js-color-border);border-radius:var(--js-radius-md);box-shadow:0 .8rem 2rem color-mix(in srgb,var(--js-color-text) 10%,transparent);margin:1.5rem 0;overflow:hidden}.code-frame>span{border-bottom:1px solid var(--js-color-border);color:var(--js-color-text-muted);display:block;font:600 var(--js-text-caption)/1 sans-serif;padding:.65rem 1rem}pre{margin:0;max-width:100%;overflow:auto;padding:1rem}pre code{background:transparent;border:0;padding:0}
