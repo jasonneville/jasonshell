@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JasonShell Logo Concepts</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0b0e14;--panel:#141a25;--panel2:#1a2130;--edge:#ffffff1a;--ink:#eef3ff;--muted:#a9b4c8;--faint:#6f7a8f;
+  --accent:#4a9bff;--teal:#2ee6c8;
+  --sw-dark:#1f1f1f;--sw-mid:#7a7a7a;--sw-light:#f3f3f3;
+  font:15px/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+a{color:var(--accent)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1320px;margin:0 auto;padding:32px 16px 80px}
+header.top{display:grid;gap:12px;margin-bottom:28px}
+header.top h1{margin:0;font-size:30px;letter-spacing:-.01em}
+header.top p{margin:0;color:var(--muted);max-width:900px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:8px}
+.fact{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:12px 14px;font-size:13.5px;color:var(--muted)}
+.fact b{color:var(--ink);display:block;margin-bottom:2px;font-size:14px}
+nav.chips{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 28px}
+nav.chips a{display:inline-flex;align-items:center;gap:8px;padding:6px 10px 6px 6px;border-radius:999px;background:var(--panel);border:1px solid var(--edge);color:var(--ink);text-decoration:none;font-size:13px}
+nav.chips a:hover{background:var(--panel2)}
+nav.chips svg{display:block}
+
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:18px;padding:20px;margin-bottom:24px;scroll-margin-top:16px}
+.card-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 14px;margin-bottom:4px}
+.num{font:600 12px/1 ui-monospace,'Cascadia Mono',Consolas,monospace;color:var(--faint)}
+.card h2{margin:0;font-size:21px}
+.tag{font-size:11.5px;padding:2px 8px;border-radius:999px;background:#ffffff10;color:var(--muted);border:1px solid var(--edge)}
+.rationale{color:var(--muted);margin:2px 0 16px;max-width:880px}
+.body{display:grid;grid-template-columns:288px 1fr;gap:20px}
+@media (max-width:900px){.body{grid-template-columns:1fr}}
+.hero{background:radial-gradient(circle at 50% 40%,#1d2535,#0e121a);border:1px solid var(--edge);border-radius:14px;display:grid;place-items:center;min-height:288px;padding:16px;position:relative}
+.hero svg{max-width:100%;height:auto}
+.hero .lbl{position:absolute;left:10px;top:8px}
+.lbl{font:11px/1.2 ui-monospace,'Cascadia Mono',Consolas,monospace;color:var(--faint)}
+.dl{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.dl button{background:var(--panel2);border:1px solid var(--edge);border-radius:8px;padding:5px 10px;font-size:12.5px;min-height:32px}
+.dl button:hover{border-color:#ffffff40}
+.right{display:grid;gap:14px;min-width:0}
+.section-title{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin:0 0 6px}
+
+.swatches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (max-width:700px){.swatches{grid-template-columns:1fr}}
+.sw{border-radius:10px;padding:10px 12px;display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;border:1px solid var(--edge);min-width:0}
+.sw.dark{background:var(--sw-dark)}.sw.mid{background:var(--sw-mid)}.sw.light{background:var(--sw-light)}
+.sz{display:grid;justify-items:center;gap:4px}
+.sz svg{display:block}
+.sz .lbl{font-size:10px}
+.sw.light .lbl{color:#555}.sw.mid .lbl{color:#222}
+.sz.alt .lbl{color:var(--teal)}
+.sw.light .sz.alt .lbl,.sw.mid .sz.alt .lbl{color:#0b6e60;font-weight:600}
+
+.mag{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}
+.mag canvas{width:64px;height:64px;image-rendering:pixelated;border-radius:4px;display:block}
+.mag .pair{display:grid;gap:4px;justify-items:center}
+.mag .bgs{display:flex;gap:4px}
+.mag .bgs canvas:nth-child(1){background:var(--sw-dark)}
+.mag .bgs canvas:nth-child(2){background:var(--sw-light)}
+
+.note{font-size:13px;color:var(--muted);background:#ffffff08;border-left:3px solid var(--teal);padding:8px 12px;border-radius:0 8px 8px 0}
+.note b{color:var(--ink)}
+
+.ctx{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (max-width:760px){.ctx{grid-template-columns:1fr}}
+.theme{border-radius:12px;padding:12px;display:grid;gap:10px;border:1px solid var(--edge);min-width:0}
+.theme.dk{background:#202020;color:#fff}
+.theme.lt{background:#f3f3f3;color:#1b1b1b}
+.theme .lbl{color:inherit;opacity:.6}
+
+/* Taskbar */
+.taskbar{height:40px;display:flex;align-items:stretch;gap:2px;padding:0 4px;border-radius:6px;overflow:hidden}
+.dk .taskbar{background:#1c1c1c;box-shadow:inset 0 1px 0 #ffffff14}
+.lt .taskbar{background:#e8e8e8;box-shadow:inset 0 1px 0 #00000014}
+.tbb{width:44px;display:grid;place-items:center;position:relative;flex:none}
+.tbb.on{background:#ffffff14}.lt .tbb.on{background:#00000010}
+.tbb.on::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;background:var(--accent)}
+.ghost{width:22px;height:22px;border-radius:5px;background:#5a5f6a}
+.lt .ghost{background:#a9adb5}
+.ghost.r{border-radius:50%}
+.tray{margin-left:auto;display:flex;align-items:center;gap:10px;padding:0 6px;font-size:11.5px;line-height:1.15;text-align:right}
+.tray .up{font-size:11px;opacity:.75}
+.tray .g16{width:14px;height:14px;border-radius:3px;background:#8a8f99}
+.lt .tray .g16{background:#7b7f88}
+.tray .ours{display:grid;place-items:center;width:24px;height:24px;border-radius:4px}
+.tray .ours:hover{background:#ffffff18}
+
+/* Task manager */
+.tm{border-radius:6px;overflow:hidden;font-size:12px}
+.dk .tm{background:#191919;border:1px solid #2c2c2c}
+.lt .tm{background:#fff;border:1px solid #dedede}
+.tm-row{display:grid;grid-template-columns:14px 16px minmax(0,1fr) 46px 66px;align-items:center;gap:8px;padding:0 10px;height:26px;white-space:nowrap}
+.tm-row>span:nth-child(3){overflow:hidden;text-overflow:ellipsis}
+.tm-row .c{text-align:right;font-variant-numeric:tabular-nums}
+.tm-h{opacity:.6;font-size:11px;height:24px}
+.dk .tm-h{border-bottom:1px solid #2c2c2c}.lt .tm-h{border-bottom:1px solid #e3e3e3}
+.dk .tm-row.sel{background:#2d3747}.lt .tm-row.sel{background:#cce4f7}
+.dk .tm-row .heat{background:#3a3110}.lt .tm-row .heat{background:#fff4c4}
+.tm-row .heat{padding:0 4px;border-radius:2px}
+.chev{opacity:.6;font-size:10px}
+.tm .gico{width:16px;height:16px;border-radius:3px;background:#6c7280}
+
+/* Explorer */
+.explorer{display:flex;gap:6px;align-items:flex-start;padding:6px;border-radius:6px}
+.dk .explorer{background:#191919;border:1px solid #2c2c2c}
+.lt .explorer{background:#fff;border:1px solid #dedede}
+.ftile{width:88px;display:grid;justify-items:center;gap:4px;padding:6px 4px;border-radius:4px;font-size:12px;text-align:center;line-height:1.2;border:1px solid transparent}
+.ftile.sel{background:#cce8ff55;border-color:#99d1ff88}
+.dk .ftile.sel{background:#77777740;border-color:#99999966}
+.ftile .gfile{width:48px;height:48px;display:grid;place-items:center}
+.ftile .gfile i{display:block;width:34px;height:42px;border-radius:3px;background:#6c7280}
+.lt .ftile .gfile i{background:#c4c8cf}
+.ftile svg{display:block}
+
+/* Compare */
+.compare{background:var(--panel);border:1px solid var(--edge);border-radius:18px;padding:20px}
+.compare h2{margin:0 0 4px}
+.cmp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;margin-top:14px}
+.cmp{display:grid;gap:6px;justify-items:center;text-align:center;font-size:11.5px;color:var(--muted)}
+.cmp .row{display:flex;width:100%;justify-content:center;gap:0;border-radius:8px;overflow:hidden;border:1px solid var(--edge)}
+.cmp .row>div{flex:1;height:36px;display:grid;place-items:center}
+.cmp .row .d{background:#1c1c1c}.cmp .row .m{background:var(--sw-mid)}.cmp .row .l{background:#e8e8e8}
+.cmp canvas{width:48px;height:48px;image-rendering:pixelated;background:#1c1c1c;border-radius:4px}
+.cmp a{color:var(--ink);text-decoration:none;font-weight:600}
+.strip{display:flex;align-items:center;gap:0;margin-top:14px;border-radius:8px;overflow:hidden;flex-wrap:wrap}
+.strip .tbb{height:40px}
+.strip.dk{background:#1c1c1c}.strip.lt{background:#e8e8e8}
+.short{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:16px}
+.short .fact b{display:flex;align-items:center;gap:8px}
+footer{color:var(--faint);font-size:12.5px;margin-top:28px}
+@media (prefers-reduced-motion:no-preference){.card{transition:border-color .15s}.card:target{border-color:var(--accent)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="lbl">docs/mockups · app icon exploration</div>
+    <h1>JasonShell app icon concepts</h1>
+    <p>Fourteen directions to replace the default Tauri icon (<code>src-tauri/icons/icon.ico</code> / <code>icon.png</code>) across Task Manager, the .exe, taskbar, tray and the NSIS installer. Each card shows the full mark at 256, 64, 48, 32, 24 and 16 px on dark, mid-gray and light swatches, then a hand-tuned 16&nbsp;px pixel variant where the full mark gets muddy, then in-context previews for dark and light Windows themes.</p>
+    <div class="facts">
+      <div class="fact"><b>ICO frames to ship</b>16, 24, 32, 48, 64, 256. Windows picks the closest frame; the 16 frame is what Task Manager, the tray and Explorer details view show.</div>
+      <div class="fact"><b>Hand-tuned 16 px</b>Pixel variants (teal label "16 tuned") are drawn on a 16&times;16 grid with crisp edges. The <code>tauri icon</code> generator scales one PNG down, so a tuned 16 frame needs manual ICO assembly.</div>
+      <div class="fact"><b>True-pixel check</b>On high-DPI screens a "16 px" CSS box gets 32 device pixels and looks better than it is. The magnified canvases rasterize at exactly 16&times;16 device pixels, then scale up with nearest-neighbor.</div>
+      <div class="fact"><b>Export</b>Every mark is inline SVG generated from source in this file. Use the buttons to save the 256 vector and the 16 grid as <code>.svg</code> for conversion to PNG/ICO.</div>
+    </div>
+  </header>
+
+  <nav class="chips" id="chips" aria-label="Jump to concept"></nav>
+  <main id="cards"></main>
+
+  <section class="compare" id="compare" aria-labelledby="cmp-h">
+    <h2 id="cmp-h">16 px comparison</h2>
+    <p class="rationale" style="margin:0">Every concept at its shipped 16&nbsp;px frame (tuned grid where one exists), on dark, mid-gray and light taskbar backgrounds, plus the true-pixel 16&times;16 raster magnified 3&times;.</p>
+    <div class="cmp-grid" id="cmpGrid"></div>
+    <div class="section-title" style="margin-top:18px">Taskbar strip, 24 px, dark then light</div>
+    <div class="strip dk" id="stripDk"></div>
+    <div class="strip lt" id="stripLt"></div>
+    <div class="section-title" style="margin-top:20px">Designer shortlist</div>
+    <div class="short" id="short"></div>
+  </section>
+
+  <footer>Concept sheet only. No production assets changed. Colors draw from the app's accent range (blue #3b82f6 / #4a9bff, teal #2ee6c8) with amber #ffb547 as the cursor highlight.</footer>
+</div>
+
+<script>
+(() => {
+'use strict';
+const C = {
+  plate1:'#243047', plate2:'#121827', blue1:'#4a9bff', blue2:'#2563eb', teal:'#2ee6c8', teal2:'#14b8a6',
+  tealDk:'#0f766e', amber:'#ffb547', white:'#f4f7fb', ink:'#0b0f17', coral:'#ff7a59', coralDk:'#c2410c',
+  slate:'#3a4a66', indigo:'#818cf8', sand:'#ffc074'
+};
+let uid = 0;
+const nid = () => 'g' + (++uid);
+const grad = (id, c1, c2, dir = 'v') => {
+  const [x2, y2] = dir === 'v' ? [0, 1] : dir === 'h' ? [1, 0] : [1, 1];
+  return `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient>`;
+};
+const plate = (c1 = C.plate1, c2 = C.plate2) => {
+  const id = nid();
+  return `<defs>${grad(id, c1, c2)}</defs><rect x="16" y="16" width="224" height="224" rx="52" fill="url(#${id})"/>` +
+    `<rect x="17" y="17" width="222" height="222" rx="51" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="2"/>`;
+};
+const S = (d, color, w, extra = '') => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const svgEl = (markup, vb, size, crisp) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${size}" height="${size}"${crisp ? ' shape-rendering="crispEdges"' : ''} aria-hidden="true">${markup}</svg>`;
+
+function pixel(rows, map) {
+  let out = '';
+  rows.forEach((r, y) => {
+    let x = 0;
+    while (x < 16) {
+      const ch = r[x];
+      if (!map[ch]) { x++; continue; }
+      let w = 1;
+      while (x + w < 16 && r[x + w] === ch) w++;
+      out += `<rect x="${x}" y="${y}" width="${w}" height="1" fill="${map[ch]}"/>`;
+      x += w;
+    }
+  });
+  return out;
+}
+
+// Programmatic iso-stack grid (3 diamonds with 1px separators)
+function stackGrid() {
+  const g = Array.from({ length: 16 }, () => Array(16).fill('.'));
+  const widths = [2, 6, 10, 14, 14, 10, 6, 2];
+  const paint = (top, ch, gap) => {
+    if (gap) widths.forEach((w, i) => { const y = top + i + 1; if (y < 16) for (let x = 8 - w / 2; x < 8 + w / 2; x++) g[y][x] = '.'; });
+    widths.forEach((w, i) => { const y = top + i; if (y < 16) for (let x = 8 - w / 2; x < 8 + w / 2; x++) g[y][x] = ch; });
+  };
+  paint(7, 'L', false); paint(4, 'B', true); paint(1, 'T', true);
+  return g.map(r => r.join(''));
+}
+
+const hexPts = (R, cx = 128, cy = 128) => Array.from({ length: 6 }, (_, i) => { const a = Math.PI / 3 * i; return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
+const pts = a => a.map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
+
+function scallopPath() {
+  const cx = 128, cy = 140, r = 96, n = 7, hinge = [128, 210];
+  const p = [];
+  for (let i = 0; i <= n; i++) { const t = (165 - i * (150 / n)) * Math.PI / 180; p.push([cx + r * Math.cos(t), cy - r * Math.sin(t)]); }
+  let d = `M${hinge} L${p[0].map(v => v.toFixed(1))}`;
+  for (let i = 0; i < n; i++) {
+    const ch = Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]);
+    const br = (ch / 2) * 1.08;
+    d += ` A${br.toFixed(1)} ${br.toFixed(1)} 0 0 1 ${p[i + 1].map(v => v.toFixed(1))}`;
+  }
+  d += ' Z';
+  const ribs = p.slice(1, n).map(q => `M${hinge} L${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ');
+  return { d, ribs };
+}
+
+const concepts = [
+{
+  key:'work-area', name:'Work Area', tags:['frame','product-literal'],
+  why:'Top bar plus bottom bar reserving the desktop work area, with a prompt living in between. It is literally what JasonShell does to the screen.',
+  full:() => { const b = nid(); return plate() + `<defs>${grad(b, C.blue1, C.blue2, 'h')}</defs>` +
+    `<rect x="44" y="46" width="168" height="32" rx="10" fill="url(#${b})"/><rect x="44" y="178" width="168" height="32" rx="10" fill="url(#${b})"/>` +
+    S('M84 106 L108 128 L84 150', C.teal, 15) + S('M124 150 H164', C.amber, 15); },
+  map:{P:'#1c2536',B:C.blue1,T:C.teal,A:C.amber},
+  small:[".PPPPPPPPPPPPPP.","PBBBBBBBBBBBBBBP","PBBBBBBBBBBBBBBP","PPPPPPPPPPPPPPPP","PPPPPPPPPPPPPPPP","PPPPPPPPPPPPPPPP",
+    "PPPTTPPPPPPPPPPP","PPPPTTPPPPPPPPPP","PPPPPTTPPPPPPPPP","PPPPTTPPPPPPPPPP","PPPTTPPAAAAPPPPP",
+    "PPPPPPPPPPPPPPPP","PPPPPPPPPPPPPPPP","PBBBBBBBBBBBBBBP","PBBBBBBBBBBBBBBP",".PPPPPPPPPPPPPP."],
+  note:'Full mark holds to 24 px. At 16 the 15 px strokes go soft, so the tuned grid keeps 2 px bars and a 2 px-wide chevron.'
+},
+{
+  key:'j-prompt', name:'J-Prompt', tags:['terminal','monogram'],
+  why:'A shell prompt chevron followed by a J whose hook runs out as the underscore cursor. Reads as ">_" and as "J" at once.',
+  full:() => plate() + S('M60 92 L100 128 L60 164', C.teal, 26) + S('M178 64 V146 Q178 192 132 192 H116', C.white, 26),
+  map:{P:'#1c2536',T:C.teal,W:C.white},
+  small:[".PPPPPPPPPPPPPP.","PPPPPPPPPPPPPPPP","PPPPPPPPPPPWWPPP","PPPPPPPPPPPWWPPP","PTTPPPPPPPPWWPPP","PPTTPPPPPPPWWPPP",
+    "PPPTTPPPPPPWWPPP","PPPPTTPPPPPWWPPP","PPPTTPPPPPPWWPPP","PPTTPPPPPPPWWPPP","PTTPPPPPPPPWWPPP","PPPPPPPPPPWWWPPP",
+    "PPPPPPWWWWWWPPPP","PPPPPPWWWWWPPPPP","PPPPPPPPPPPPPPPP",".PPPPPPPPPPPPPP."],
+  note:'Bold strokes survive scaling well; the tuned grid only squares off the hook so it stays sharp.'
+},
+{
+  key:'js-monogram', name:'JS Monogram', tags:['monogram','classic'],
+  why:'Straight initials on a blue tile. Familiar, brandable, easy to recognise in a crowded taskbar.',
+  full:() => plate('#3b82f6', '#1d4ed8') + S('M108 68 V150 Q108 188 72 188 Q56 188 50 178', C.white, 24) +
+    S('M200 84 Q190 68 168 68 Q140 68 140 96 Q140 120 170 126 Q200 132 200 158 Q200 188 168 188 Q146 188 136 172', C.white, 24),
+  map:{B:'#2f6fe8',W:C.white},
+  small:[".BBBBBBBBBBBBBB.","BBBBBBBBBBBBBBBB","BBBBBBBBBBBBBBBB","BBBBBWWBBWWWWWBB","BBBBBWWBWWBBBBBB","BBBBBWWBWWBBBBBB",
+    "BBBBBWWBWWBBBBBB","BBBBBWWBBWWWWBBB","BBBBBWWBBBBBWWBB","BBBBBWWBBBBBWWBB","BBBBBWWBBBBBWWBB","BWWBBWWBBBBBWWBB",
+    "BWWWWWBBWWWWWBBB","BBWWWBBBBBBBBBBB","BBBBBBBBBBBBBBBB",".BBBBBBBBBBBBBB."],
+  note:'Two letters in 16 px is tight: the S curves blur at full size. The tuned grid uses blocky 2 px letterforms; still the busiest of the monograms.'
+},
+{
+  key:'nautilus', name:'Nautilus Bar', tags:['seashell','organic'],
+  why:'A quarter-arc spiral shell resting on a taskbar. The pun on "shell" without losing the desktop context.',
+  full:() => { const t = nid(); return `<defs>${grad(t, C.teal, C.blue1, 'd')}</defs>` +
+    `<g transform="translate(8 8)">` + S('M40 150 A96 96 0 0 1 136 54 A64 64 0 0 1 200 118 A40 40 0 0 1 160 158 A24 24 0 0 1 136 134 A14 14 0 0 1 150 120', `url(#${t})`, 20) +
+    `<circle cx="152" cy="128" r="9" fill="${C.amber}"/></g>` +
+    `<rect x="32" y="198" width="192" height="26" rx="13" fill="${C.blue2}"/>`; },
+  map:{T:C.teal,A:C.amber,B:C.blue2},
+  small:["................","....TTTTTTT.....","..TTT.....TTT...",".TT.........TT..",".T....TTTT...T..","TT...TT..TT..TT.",
+    "T...TT....T...T.","T...T..AA.T...T.","T...T..AA.T...T.","T...TT...TT..TT.","TT...TTTTT...T..","............TT..",
+    "...........TT...","...TTTTTTTTT....","BBBBBBBBBBBBBBBB","BBBBBBBBBBBBBBBB"],
+  note:'The full spiral turns to mush below 32 px. The tuned grid reduces it to a coiled ring with an amber core on the bar; plate-less, so it relies on teal contrast.'
+},
+{
+  key:'shield', name:'Shell Shield', tags:['protective','terminal'],
+  why:'A shell as the protective layer over Windows: a shield holding a prompt. Feels stable and system-level.',
+  full:() => { const g = nid(); return `<defs>${grad(g, C.blue1, C.blue2)}</defs>` +
+    `<path d="M128 26 L214 58 V122 C214 176 178 212 128 232 C78 212 42 176 42 122 V58 Z" fill="url(#${g})"/>` +
+    `<path d="M128 26 L214 58 V122 C214 176 178 212 128 232 C78 212 42 176 42 122 V58 Z" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="3"/>` +
+    S('M88 100 L122 130 L88 160', C.white, 20) + S('M136 160 H174', C.teal, 20); },
+  map:{B:'#3b82f6',W:C.white,T:C.teal},
+  small:[".......BB.......","....BBBBBBBB....",".BBBBBBBBBBBBBB.",".BBBBBBBBBBBBBB.",".BBBBBBBBBBBBBB.",".BBBWWBBBBBBBBB.",
+    ".BBBBWWBBBBBBBB.",".BBBBBWWBBBBBBB.",".BBBBWWBBBBBBBB.","..BWWBBTTTTBBB..","..BBBBBBBBBBBB..","...BBBBBBBBBB...",
+    "....BBBBBBBB....",".....BBBBBB.....","......BBBB......",".......BB......."],
+  note:'Silhouette is strong at every size. Tuned grid tightens the chevron to 2 px steps; the shield tip is 2 px so it does not vanish.'
+},
+{
+  key:'stack', name:'Stack Layers', tags:['layers','stack browser'],
+  why:'Three isometric layers: shell over desktop over system, and a nod to the Stack Browser. Color steps keep layers apart.',
+  full:() => { const t = nid(), b = nid(), l = nid();
+    const dm = y => `M128 ${y} L218 ${y + 46} L128 ${y + 92} L38 ${y + 46} Z`;
+    return `<defs>${grad(t, C.teal, C.teal2)}${grad(b, C.blue1, C.blue2)}${grad(l, C.indigo, '#4f46e5')}</defs>` +
+      `<path d="${dm(124)}" fill="url(#${l})" stroke="${C.ink}" stroke-width="8" stroke-linejoin="round" paint-order="stroke"/>` +
+      `<path d="${dm(82)}" fill="url(#${b})" stroke="${C.ink}" stroke-width="8" stroke-linejoin="round" paint-order="stroke"/>` +
+      `<path d="${dm(40)}" fill="url(#${t})" stroke="${C.ink}" stroke-width="8" stroke-linejoin="round" paint-order="stroke"/>`; },
+  map:{T:C.teal,B:C.blue1,L:C.indigo},
+  small: stackGrid(),
+  note:'Dark separators between layers vanish at 16 when scaled. The tuned grid cuts real 1 px transparent gaps so the three layers still count.'
+},
+{
+  key:'pixel-j', name:'Pixel J', tags:['pixel-native','retro terminal'],
+  why:'Designed on the 16 px grid first: a terminal-green J with a blinking amber block cursor. Perfectly crisp at 16, 32, 64, 256.',
+  fullGrid:[".PPPPPPPPPPPPPP.","PPPPPPPPPPPPPPPP","PPPPPTTTTTTTPPPP","PPPPPTTTTTTTPPPP","PPPPPPPPPTTPPPPP","PPPPPPPPPTTPPPPP",
+    "PPPPPPPPPTTPPPPP","PPPPPPPPPTTPPPPP","PPPPPPPPPTTPPPPP","PPPPPPPPPTTPPPPP","PPPTTPPPPTTPPPPP","PPPTTPPPPTTPPPPP",
+    "PPPPTTTTTTPPAAPP","PPPPPTTTTPPPAAPP","PPPPPPPPPPPPPPPP",".PPPPPPPPPPPPPP."],
+  map:{P:'#1c2536',T:C.teal,A:C.amber},
+  note:'No simplification needed: the master is the 16 grid. Integer multiples are sharp; 24 and 48 frames are 1.5x and 3x (48 is clean, 24 shows slight softening).'
+},
+{
+  key:'core', name:'Core', tags:['geometric','minimal'],
+  why:'A shell ring wrapped around a bright kernel holding a tiny prompt. Minimal, very legible, scales like a road sign.',
+  full:() => { const b = nid(); return `<defs>${grad(b, C.blue1, C.blue2, 'd')}</defs>` +
+    `<rect x="30" y="30" width="196" height="196" rx="50" fill="none" stroke="url(#${b})" stroke-width="24"/>` +
+    `<rect x="82" y="82" width="92" height="92" rx="20" fill="${C.teal}"/>` + S('M108 110 L130 128 L108 146', C.ink, 12); },
+  map:{B:C.blue1,T:C.teal,K:C.ink},
+  small:[".BBBBBBBBBBBBBB.","BBBBBBBBBBBBBBBB","BB............BB","BB............BB","BB..TTTTTTTT..BB","BB..TTTTTTTT..BB",
+    "BB..TKKTTTTT..BB","BB..TTKKTTTT..BB","BB..TKKTTTTT..BB","BB..TTTTTTTT..BB","BB..TTTTTTTT..BB","BB..TTTTTTTT..BB",
+    "BB............BB","BB............BB","BBBBBBBBBBBBBBBB",".BBBBBBBBBBBBBB."],
+  note:'Holds up untuned down to 16; the tuned frame just snaps ring and kernel to whole pixels.'
+},
+{
+  key:'hermit', name:'Hermit', tags:['mascot','playful'],
+  why:'A hermit crab carrying its shell: something that moves into a home and makes it its own, which is what a shell replacement does.',
+  full:() => { const t = nid();
+    const legs = [[108,204,94,228],[134,208,126,232],[162,208,166,232],[188,204,198,228]].map(([a,b,c,d]) => S(`M${a} ${b} L${c} ${d}`, C.coralDk, 10)).join('');
+    return `<defs>${grad(t, C.teal, C.teal2, 'd')}</defs>` + legs +
+      S('M176 172 L180 112', C.coral, 8) + S('M204 174 L214 118', C.coral, 8) +
+      `<ellipse cx="152" cy="190" rx="70" ry="24" fill="${C.coral}"/><circle cx="222" cy="194" r="17" fill="${C.coral}"/>` +
+      `<path d="M226 186 L240 180" stroke="${C.coralDk}" stroke-width="5" stroke-linecap="round"/>` +
+      `<circle cx="180" cy="108" r="14" fill="${C.white}"/><circle cx="183" cy="106" r="6" fill="${C.ink}"/>` +
+      `<circle cx="214" cy="114" r="14" fill="${C.white}"/><circle cx="217" cy="112" r="6" fill="${C.ink}"/>` +
+      `<circle cx="104" cy="126" r="72" fill="url(#${t})"/>` +
+      S('M100 132 A8 8 0 0 1 116 132 A12 12 0 0 1 92 132 A16 16 0 0 1 124 132 A20 20 0 0 1 84 132 A24 24 0 0 1 132 132 A28 28 0 0 1 76 132 A32 32 0 0 1 140 132 A36 36 0 0 1 68 132 A40 40 0 0 1 148 132', C.tealDk, 7); },
+  map:{T:C.teal,D:C.tealDk,A:C.coral,W:C.white},
+  small:["................","................",".....TTTTT......","...TTDDDDDTT....","..TDDTTTTDDT....",".TDDTDDDTDDT.W.W",
+    ".TDTDDTDTDDT.A.A",".TDTDDDTDDDT.A.A",".TDDTTTDDDT..A.A","..TDDDDDDTAAAAA.","...TTTTTTAAAAAAA","..AAAAAAAAAAAAA.",
+    ".AA.A..A..A.AAA.","................","................","................"],
+  note:'Charming at 64+, unreadable as a crab at 16: legs, claw and pupils disappear. The tuned frame keeps shell + eye stalks; still the weakest at tray size.'
+},
+{
+  key:'scallop', name:'Scallop', tags:['seashell','warm'],
+  why:'A scallop fan whose ribs radiate from a hinge like launch tiles fanning out. Warm accent sets it apart from blue taskbar icons.',
+  full:() => { const g = nid(), s = scallopPath(); return `<defs>${grad(g, C.sand, C.coral)}</defs>` +
+    `<path d="${s.d}" fill="url(#${g})" stroke="${C.coralDk}" stroke-width="4" stroke-linejoin="round"/>` +
+    `<path d="${s.ribs}" stroke="${C.coralDk}" stroke-opacity=".75" stroke-width="6" stroke-linecap="round" fill="none"/>` +
+    `<path d="M92 204 L128 194 L164 204 L156 226 L100 226 Z" fill="${C.coralDk}"/>`; },
+  map:{S:C.sand,R:C.coralDk},
+  small:["................","................",".....SSSSSS.....","...SSRSSSSRSS...","..SRSSRSSRSSRS..",".SSRSSRSSRSSRSS.",
+    ".SSSRSSRRSSRSSS.",".SSSRSSRRSSRSSS.","..SSSRSRRSRSSS..","...SSRSRRSRSS...","....SSRRRRSS....",".....SSRRSS.....",
+    "....RRRRRRRR....","....RRRRRRRR....","................","................"],
+  note:'Ribs alias into moire at 16 when scaled. The tuned grid keeps four 1 px rib lines converging on the hinge.'
+},
+{
+  key:'split-pane', name:'Split Pane', tags:['frame','terminal panel'],
+  why:'The JasonShell layout in miniature: top bar, task tiles, and the persistent terminal panel docked at the bottom.',
+  full:() => plate() + `<rect x="40" y="42" width="176" height="20" rx="8" fill="${C.blue1}"/>` +
+    `<rect x="48" y="78" width="72" height="52" rx="10" fill="${C.slate}"/><rect x="136" y="78" width="72" height="52" rx="10" fill="${C.slate}"/>` +
+    `<rect x="40" y="144" width="176" height="70" rx="10" fill="${C.ink}"/><rect x="40" y="144" width="176" height="7" rx="3" fill="${C.teal}"/>` +
+    S('M62 168 L80 182 L62 196', C.teal, 10) + S('M92 196 H122', C.amber, 10),
+  map:{P:'#1c2536',B:C.blue1,L:'#4a5d80',T:C.teal,K:C.ink,W:C.amber},
+  small:[".PPPPPPPPPPPPPP.","PBBBBBBBBBBBBBBP","PPPPPPPPPPPPPPPP","PPLLLLLPPLLLLLPP","PPLLLLLPPLLLLLPP","PPLLLLLPPLLLLLPP",
+    "PPPPPPPPPPPPPPPP","PTTTTTTTTTTTTTTP","PKKKKKKKKKKKKKKP","PKTTKKKKKKKKKKKP","PKKTTKKKKKKKKKKP","PKTTKKWWWWKKKKKP",
+    "PKKKKKKKKKKKKKKP","PKKKKKKKKKKKKKKP","PKKKKKKKKKKKKKKP",".PPPPPPPPPPPPPP."],
+  note:'Too much detail for 16 untuned: tiles and prompt merge. Tuned frame keeps bar, two tile blocks and a 2 px chevron; reads as "app window" more than "J".'
+},
+{
+  key:'tittle', name:'Tittle Cursor', tags:['monogram','minimal'],
+  why:'A lowercase j on a blue disc whose dot is an amber block cursor. Friendly, round, distinct from square app tiles.',
+  full:() => { const g = nid(); return `<defs>${grad(g, C.blue1, C.blue2, 'd')}</defs><circle cx="128" cy="128" r="112" fill="url(#${g})"/>` +
+    `<rect x="136" y="42" width="38" height="38" rx="7" fill="${C.amber}"/>` + S('M155 104 V172 Q155 208 118 208 Q98 208 86 196', C.white, 30); },
+  map:{B:'#3b82f6',W:C.white,A:C.amber},
+  small:[".....BBBBBB.....","...BBBBBBBBBB...","..BBBBBBBAABBB..",".BBBBBBBBAABBBB.",".BBBBBBBBBBBBBB.","BBBBBBBBWWBBBBBB",
+    "BBBBBBBBWWBBBBBB","BBBBBBBBWWBBBBBB","BBBBBBBBWWBBBBBB","BBBBBBBBWWBBBBBB","BBBBBBBBWWBBBBBB",".BBBBBBBWWBBBBB.",
+    ".BBBWWWWWBBBBBB.","..BBBWWWBBBBBB..","...BBBBBBBBBB...",".....BBBBBB....."],
+  note:'Untuned 16 is acceptable. Tuned frame gives the stem a full 2 px and keeps the cursor dot square.'
+},
+{
+  key:'carapace', name:'Carapace', tags:['protective','geometric'],
+  why:'Turtle-shell scutes as a hexagonal armor plate around a glowing core. The "shell" as structure rather than seashell.',
+  full:() => { const g = nid(), o = hexPts(104), i = hexPts(42), m = hexPts(100);
+    const seams = i.map((p, k) => `M${p[0].toFixed(1)},${p[1].toFixed(1)} L${m[k][0].toFixed(1)},${m[k][1].toFixed(1)}`).join(' ');
+    return `<defs>${grad(g, C.blue1, '#1e40af', 'd')}</defs>` +
+      `<polygon points="${pts(o)}" fill="url(#${g})" stroke="url(#${g})" stroke-width="14" stroke-linejoin="round"/>` +
+      `<path d="${seams}" stroke="${C.ink}" stroke-width="8" stroke-linecap="round"/>` +
+      `<polygon points="${pts(hexPts(72))}" fill="none" stroke="${C.ink}" stroke-width="6" stroke-opacity=".55" stroke-linejoin="round"/>` +
+      `<polygon points="${pts(i)}" fill="${C.teal}" stroke="${C.ink}" stroke-width="8" stroke-linejoin="round" paint-order="stroke"/>`; },
+  map:{B:'#2563eb',T:C.teal,N:'#13223f'},
+  small:["................",".....BBBBBB.....","....BTTTTTTB....","...BTTBBBBTTB...","..BTTBNNNNBTTB..",".BTTBNNTTNNBTTB.",
+    "BTTBNNTTTTNNBTTB","BTTBNNTTTTNNBTTB",".BTTBNNTTNNBTTB.","..BTTBNNNNBTTB..","...BTTBBBBTTB...","....BTTTTTTB....",
+    ".....BBBBBB.....","................","................","................"],
+  note:'Seams disappear below 32. The tuned frame is a hex ring plus a teal core; different idea at 16, so consider it a distinct small mark.'
+},
+{
+  key:'snip-frame', name:'Snip Frame', tags:['frame','tools'],
+  why:'Crop corners like the screen-snip overlay framing a J. Says "shell around your screen" and hints at the built-in tools.',
+  full:() => S('M40 96 V40 H96', C.teal, 22) + S('M160 40 H216 V96', C.teal, 22) + S('M216 160 V216 H160', C.teal, 22) + S('M96 216 H40 V160', C.teal, 22) +
+    S('M114 80 H166', C.blue1, 24) + S('M152 80 V150 Q152 186 118 186 Q102 186 94 174', C.blue1, 24),
+  map:{T:C.teal,B:C.blue1},
+  small:["TTTTT......TTTTT","TTTTT......TTTTT","TT............TT","TT...BBBBBB...TT","TT...BBBBBB...TT",".........BB.....",
+    ".........BB.....",".........BB.....",".........BB.....",".........BB.....",".........BB.....","TT...BB..BB...TT",
+    "TT....BBBB....TT","TT............TT","TTTTT......TTTTT","TTTTT......TTTTT"],
+  note:'Plate-less, so at 16 it relies on bright teal and blue; fine on dark and light, weakest on mid-gray. Tuned frame uses 2 px corner arms.'
+}
+];
+
+const fullSvg = (c, size) => c.fullGrid ? svgEl(pixel(c.fullGrid, c.map), '0 0 16 16', size, true) : svgEl(c.full(), '0 0 256 256', size);
+const smallSvg = (c, size) => c.small ? svgEl(pixel(c.small, c.map), '0 0 16 16', size, true) : fullSvg(c, size);
+const iconAt = (c, size) => size <= 16 ? smallSvg(c, size) : fullSvg(c, size);
+
+// Grid validation
+concepts.forEach(c => [c.small, c.fullGrid].forEach(g => {
+  if (!g) return;
+  if (g.length !== 16) console.warn(`[logo] ${c.key}: grid has ${g.length} rows`);
+  g.forEach((r, i) => { if (r.length !== 16) console.warn(`[logo] ${c.key}: row ${i} length ${r.length}`); });
+}));
+
+function sizesRow(c, cls) {
+  const sizes = [64, 48, 32, 24, 16];
+  let h = sizes.map(s => `<div class="sz">${fullSvg(c, s)}<span class="lbl">${s}</span></div>`).join('');
+  if (c.small) h += `<div class="sz alt">${smallSvg(c, 16)}<span class="lbl">16 tuned</span></div>`;
+  return `<div class="sw ${cls}">${h}</div>`;
+}
+
+function ctxTheme(c, cls, label) {
+  return `<div class="theme ${cls}"><span class="lbl">${label}</span>
+    <div class="taskbar" role="img" aria-label="Taskbar preview">
+      <div class="tbb"><div class="ghost r"></div></div><div class="tbb"><div class="ghost"></div></div>
+      <div class="tbb on">${iconAt(c, 24)}</div>
+      <div class="tray"><span class="up">&#x2303;</span><span class="g16"></span><span class="ours" title="JasonShell tray">${iconAt(c, 16)}</span><span style="white-space:nowrap">10:42 PM</span></div>
+    </div>
+    <div class="tm" role="img" aria-label="Task Manager preview">
+      <div class="tm-row tm-h"><span></span><span></span><span>Name</span><span class="c">CPU</span><span class="c">Memory</span></div>
+      <div class="tm-row sel"><span class="chev">&#x25B8;</span>${iconAt(c, 16)}<span>JasonShell (4)</span><span class="c"><span class="heat">0.6%</span></span><span class="c"><span class="heat">142.3 MB</span></span></div>
+      <div class="tm-row"><span class="chev">&#x25B8;</span><span class="gico"></span><span>Windows Explorer</span><span class="c">0.2%</span><span class="c">88.1 MB</span></div>
+    </div>
+    <div class="explorer" role="img" aria-label="Explorer medium icons preview">
+      <div class="ftile sel">${iconAt(c, 48)}<span>JasonShell.exe</span></div>
+      <div class="ftile"><span class="gfile"><i></i></span><span>resources</span></div>
+      <div class="ftile">${iconAt(c, 48)}<span>JasonShell setup.exe</span></div>
+    </div></div>`;
+}
+
+function card(c, i) {
+  return `<article class="card" id="${c.key}" aria-labelledby="${c.key}-h">
+    <div class="card-head"><span class="num">${String(i + 1).padStart(2, '0')}</span><h2 id="${c.key}-h">${c.name}</h2>${c.tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>
+    <p class="rationale">${c.why}</p>
+    <div class="body">
+      <div><div class="hero"><span class="lbl">256</span>${fullSvg(c, 256)}</div>
+        <div class="dl"><button type="button" data-dl="${c.key}" data-v="full">Save 256 SVG</button>${c.small ? `<button type="button" data-dl="${c.key}" data-v="small">Save 16 grid SVG</button>` : ''}</div></div>
+      <div class="right">
+        <div><div class="section-title">Sizes on dark / mid-gray / light</div>
+          <div class="swatches">${sizesRow(c, 'dark')}${sizesRow(c, 'mid')}${sizesRow(c, 'light')}</div></div>
+        <div><div class="section-title">True 16&times;16 device pixels, magnified 4&times; (dark | light)</div>
+          <div class="mag">
+            <div class="pair"><div class="bgs"><canvas data-r="${c.key}" data-v="full"></canvas><canvas data-r="${c.key}" data-v="full"></canvas></div><span class="lbl">full mark</span></div>
+            ${c.small ? `<div class="pair"><div class="bgs"><canvas data-r="${c.key}" data-v="small"></canvas><canvas data-r="${c.key}" data-v="small"></canvas></div><span class="lbl">tuned grid</span></div>` : ''}
+          </div></div>
+        <div class="note"><b>Small-size:</b> ${c.note}</div>
+        <div><div class="section-title">In context</div>
+          <div class="ctx">${ctxTheme(c, 'dk', 'Dark Windows theme')}${ctxTheme(c, 'lt', 'Light Windows theme')}</div></div>
+      </div>
+    </div></article>`;
+}
+
+document.getElementById('chips').innerHTML = concepts.map(c => `<a href="#${c.key}">${iconAt(c, 24)}${c.name}</a>`).join('') + `<a href="#compare">16 px comparison</a>`;
+document.getElementById('cards').innerHTML = concepts.map(card).join('');
+
+document.getElementById('cmpGrid').innerHTML = concepts.map(c => `<div class="cmp">
+  <div class="row"><div class="d">${iconAt(c, 16)}</div><div class="m">${iconAt(c, 16)}</div><div class="l">${iconAt(c, 16)}</div></div>
+  <canvas data-r="${c.key}" data-v="${c.small ? 'small' : 'full'}"></canvas><a href="#${c.key}">${c.name}</a></div>`).join('');
+const strip = concepts.map(c => `<div class="tbb" title="${c.name}">${iconAt(c, 24)}</div>`).join('');
+document.getElementById('stripDk').innerHTML = strip;
+document.getElementById('stripLt').innerHTML = strip;
+
+const shortlist = [
+  ['work-area', 'Most product-specific. Bars + prompt describe the app; strong at every size with the tuned 16 frame.'],
+  ['j-prompt', 'Best blend of identity and terminal. Bold strokes need almost no tuning.'],
+  ['pixel-j', 'Safest at tray / Task Manager size since it is drawn natively at 16. Pairs well as the 16/24 frames under J-Prompt.'],
+  ['shield', 'Most "system component" feel; clear silhouette on any theme.']
+];
+const byKey = Object.fromEntries(concepts.map(c => [c.key, c]));
+document.getElementById('short').innerHTML = shortlist.map(([k, t]) => `<div class="fact"><b>${iconAt(byKey[k], 24)}${byKey[k].name}</b>${t}</div>`).join('');
+
+// True-pixel rasterization
+const srcFor = (c, v) => {
+  const markup = v === 'small' && c.small ? svgEl(pixel(c.small, c.map), '0 0 16 16', 16, true) : fullSvg(c, 16);
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+};
+document.querySelectorAll('canvas[data-r]').forEach(cv => {
+  const c = byKey[cv.dataset.r];
+  cv.width = 16; cv.height = 16;
+  const img = new Image();
+  img.onload = () => { const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, 16, 16); ctx.drawImage(img, 0, 0, 16, 16); };
+  img.onerror = () => console.error('[logo] raster failed', c.key);
+  img.src = srcFor(c, cv.dataset.v);
+});
+
+// SVG export
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-dl]');
+  if (!b) return;
+  const c = byKey[b.dataset.dl];
+  const small = b.dataset.v === 'small';
+  const markup = small ? svgEl(pixel(c.small, c.map), '0 0 16 16', 16, true) : fullSvg(c, 256);
+  const url = URL.createObjectURL(new Blob([markup.replace(' aria-hidden="true"', '')], { type: 'image/svg+xml' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: `jasonshell-${c.key}-${small ? '16' : '256'}.svg` });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+})();
+</script>
+</body>
+</html>

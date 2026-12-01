@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JasonShell Icons Round 2</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0b0e14;--panel:#141a25;--panel2:#1a2130;--edge:#ffffff1a;--ink:#eef3ff;--muted:#a9b4c8;--faint:#6f7a8f;
+  --accent:#4a9bff;--teal:#2ee6c8;--coral:#ff7a59;
+  --sw-dark:#1f1f1f;--sw-mid:#7a7a7a;--sw-light:#f3f3f3;
+  font:15px/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+a{color:var(--accent)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1320px;margin:0 auto;padding:32px 16px 80px}
+header.top{display:grid;gap:12px;margin-bottom:28px}
+header.top h1{margin:0;font-size:30px;letter-spacing:-.01em}
+header.top p{margin:0;color:var(--muted);max-width:920px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:8px}
+.fact{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:12px 14px;font-size:13.5px;color:var(--muted)}
+.fact b{color:var(--ink);display:block;margin-bottom:2px;font-size:14px}
+nav.chips{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 12px}
+nav.chips a{display:inline-flex;align-items:center;gap:8px;padding:6px 10px 6px 6px;border-radius:999px;background:var(--panel);border:1px solid var(--edge);color:var(--ink);text-decoration:none;font-size:13px}
+nav.chips a:hover{background:var(--panel2)}
+nav.chips a.base{border-style:dashed;color:var(--muted)}
+nav.chips svg{display:block}
+.group-title{font-size:13px;text-transform:uppercase;letter-spacing:.1em;color:var(--faint);margin:34px 0 12px;display:flex;align-items:center;gap:10px}
+.group-title::after{content:"";flex:1;height:1px;background:var(--edge)}
+
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:18px;padding:20px;margin-bottom:24px;scroll-margin-top:16px}
+.card.base{border-style:dashed;background:#11161f}
+.card-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 14px;margin-bottom:4px}
+.num{font:600 12px/1 ui-monospace,'Cascadia Mono',Consolas,monospace;color:var(--faint)}
+.card h2{margin:0;font-size:21px}
+.tag{font-size:11.5px;padding:2px 8px;border-radius:999px;background:#ffffff10;color:var(--muted);border:1px solid var(--edge)}
+.tag.b{color:#ffd28a;border-color:#ffd28a55}
+.rationale{color:var(--muted);margin:2px 0 16px;max-width:880px}
+.body{display:grid;grid-template-columns:288px 1fr;gap:20px}
+@media (max-width:900px){.body{grid-template-columns:1fr}}
+.hero{background:radial-gradient(circle at 50% 40%,#1d2535,#0e121a);border:1px solid var(--edge);border-radius:14px;display:grid;place-items:center;min-height:288px;padding:16px;position:relative}
+.hero svg{max-width:100%;height:auto}
+.hero .lbl{position:absolute;left:10px;top:8px}
+.lbl{font:11px/1.2 ui-monospace,'Cascadia Mono',Consolas,monospace;color:var(--faint)}
+.dl{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.dl button{background:var(--panel2);border:1px solid var(--edge);border-radius:8px;padding:5px 10px;font-size:12.5px;min-height:32px}
+.dl button:hover{border-color:#ffffff40}
+.right{display:grid;gap:14px;min-width:0}
+.section-title{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin:0 0 6px}
+
+.swatches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (max-width:700px){.swatches{grid-template-columns:1fr}}
+.sw{border-radius:10px;padding:10px 12px;display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;border:1px solid var(--edge);min-width:0}
+.sw.dark{background:var(--sw-dark)}.sw.mid{background:var(--sw-mid)}.sw.light{background:var(--sw-light)}
+.sz{display:grid;justify-items:center;gap:4px}
+.sz svg{display:block}
+.sz .lbl{font-size:10px}
+.sw.light .lbl{color:#555}.sw.mid .lbl{color:#222}
+.sz.alt .lbl{color:var(--teal)}
+.sw.light .sz.alt .lbl,.sw.mid .sz.alt .lbl{color:#0b6e60;font-weight:600}
+
+.mag{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}
+.mag canvas{width:64px;height:64px;image-rendering:pixelated;border-radius:4px;display:block}
+.mag .pair{display:grid;gap:4px;justify-items:center}
+.mag .bgs{display:flex;gap:4px}
+.mag .bgs canvas:nth-child(1){background:var(--sw-dark)}
+.mag .bgs canvas:nth-child(2){background:var(--sw-light)}
+
+.note{font-size:13px;color:var(--muted);background:#ffffff08;border-left:3px solid var(--teal);padding:8px 12px;border-radius:0 8px 8px 0}
+.note b{color:var(--ink)}
+
+.ctx{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px}
+@media (max-width:760px){.ctx{grid-template-columns:1fr}}
+.theme{border-radius:12px;padding:12px;display:grid;gap:10px;border:1px solid var(--edge);min-width:0;overflow:hidden}
+.theme.dk{background:#202020;color:#fff}
+.theme.lt{background:#f3f3f3;color:#1b1b1b}
+.theme .lbl{color:inherit;opacity:.6}
+
+.taskbar{height:40px;display:flex;align-items:stretch;gap:2px;padding:0 4px;border-radius:6px;overflow:hidden}
+.dk .taskbar{background:#1c1c1c;box-shadow:inset 0 1px 0 #ffffff14}
+.lt .taskbar{background:#e8e8e8;box-shadow:inset 0 1px 0 #00000014}
+.tbb{width:44px;display:grid;place-items:center;position:relative;flex:none}
+.tbb.on{background:#ffffff14}.lt .tbb.on{background:#00000010}
+.tbb.on::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;background:var(--accent)}
+.ghost{width:22px;height:22px;border-radius:5px;background:#5a5f6a}
+.lt .ghost{background:#a9adb5}
+.ghost.r{border-radius:50%}
+.tray{margin-left:auto;display:flex;align-items:center;gap:10px;padding:0 6px;font-size:11.5px;line-height:1.15;text-align:right}
+.tray .up{font-size:11px;opacity:.75}
+.tray .g16{width:14px;height:14px;border-radius:3px;background:#8a8f99}
+.lt .tray .g16{background:#7b7f88}
+.tray .ours{display:grid;place-items:center;width:24px;height:24px;border-radius:4px}
+
+.tm{border-radius:6px;overflow:hidden;font-size:12px}
+.dk .tm{background:#191919;border:1px solid #2c2c2c}
+.lt .tm{background:#fff;border:1px solid #dedede}
+.tm-row{display:grid;grid-template-columns:14px 16px minmax(0,1fr) 46px 66px;align-items:center;gap:8px;padding:0 10px;height:26px;white-space:nowrap}
+.tm-row>span:nth-child(3){overflow:hidden;text-overflow:ellipsis}
+.tm-row .c{text-align:right;font-variant-numeric:tabular-nums}
+.tm-h{opacity:.6;font-size:11px;height:24px}
+.dk .tm-h{border-bottom:1px solid #2c2c2c}.lt .tm-h{border-bottom:1px solid #e3e3e3}
+.dk .tm-row.sel{background:#2d3747}.lt .tm-row.sel{background:#cce4f7}
+.dk .tm-row .heat{background:#3a3110}.lt .tm-row .heat{background:#fff4c4}
+.tm-row .heat{padding:0 4px;border-radius:2px}
+.chev{opacity:.6;font-size:10px}
+.tm .gico{width:16px;height:16px;border-radius:3px;background:#6c7280}
+
+.explorer{display:flex;gap:6px;align-items:flex-start;padding:6px;border-radius:6px}
+.dk .explorer{background:#191919;border:1px solid #2c2c2c}
+.lt .explorer{background:#fff;border:1px solid #dedede}
+.ftile{width:88px;display:grid;justify-items:center;gap:4px;padding:6px 4px;border-radius:4px;font-size:12px;text-align:center;line-height:1.2;border:1px solid transparent}
+.ftile.sel{background:#cce8ff55;border-color:#99d1ff88}
+.dk .ftile.sel{background:#77777740;border-color:#99999966}
+.ftile .gfile{width:48px;height:48px;display:grid;place-items:center}
+.ftile .gfile i{display:block;width:34px;height:42px;border-radius:3px;background:#6c7280}
+.lt .ftile .gfile i{background:#c4c8cf}
+.ftile svg{display:block}
+
+/* Palette section */
+.pal-card{background:var(--panel);border:1px solid var(--edge);border-radius:18px;padding:20px;margin-bottom:24px}
+.pal-card h3{margin:0 0 4px;font-size:19px}
+.pal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px;margin-top:12px}
+.pal{border:1px solid var(--edge);border-radius:14px;padding:12px;display:grid;gap:10px;background:#10151e;min-width:0}
+.pal-head{display:flex;align-items:center;gap:12px}
+.pal-head .hero-s{width:112px;height:112px;border-radius:12px;background:radial-gradient(circle at 50% 40%,#1d2535,#0e121a);display:grid;place-items:center;border:1px solid var(--edge);flex:none}
+.pal-head b{display:block}
+.pal-head span{font-size:12.5px;color:var(--muted)}
+.dots{display:flex;gap:4px;margin-top:6px}
+.dots i{width:14px;height:14px;border-radius:50%;display:block;border:1px solid #ffffff30}
+.pal .sw{padding:8px 10px;gap:10px}
+.mini-tb{display:flex;border-radius:6px;overflow:hidden}
+.mini-tb>div{flex:1;height:36px;display:flex;align-items:center;justify-content:center;gap:10px}
+.mini-tb .d{background:#1c1c1c}.mini-tb .l{background:#e8e8e8}
+
+/* Compare */
+.compare{background:var(--panel);border:1px solid var(--edge);border-radius:18px;padding:20px}
+.compare h2{margin:0 0 4px}
+.cmp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px;margin-top:14px}
+.cmp{display:grid;gap:6px;justify-items:center;text-align:center;font-size:11.5px;color:var(--muted)}
+.cmp .row{display:flex;width:100%;border-radius:8px;overflow:hidden;border:1px solid var(--edge)}
+.cmp .row>div{flex:1;height:36px;display:grid;place-items:center}
+.cmp .row .d{background:#1c1c1c}.cmp .row .m{background:var(--sw-mid)}.cmp .row .l{background:#e8e8e8}
+.cmp canvas{width:48px;height:48px;image-rendering:pixelated;background:#1c1c1c;border-radius:4px}
+.cmp a{color:var(--ink);text-decoration:none;font-weight:600}
+.cmp.base a{color:var(--muted);font-weight:400}
+.strip{display:flex;align-items:center;margin-top:10px;border-radius:8px;overflow:hidden;flex-wrap:wrap}
+.strip .tbb{height:40px}
+.strip.dk{background:#1c1c1c}.strip.lt{background:#e8e8e8}
+.short{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:12px}
+.short .fact b{display:flex;align-items:center;gap:8px}
+.short .fact .rank{font:600 11px ui-monospace,Consolas,monospace;color:var(--teal)}
+footer{color:var(--faint);font-size:12.5px;margin-top:28px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="lbl">docs/mockups · app icon exploration · round 2</div>
+    <h1>JasonShell icons, round 2: Hermit and Nautilus</h1>
+    <p>Round 1's favourites were <b>Hermit</b> (crab mascot) and <b>Nautilus Bar</b> (spiral shell on a taskbar). This round pushes both: bolder hermits that survive 16&nbsp;px, real golden-spiral nautiluses, crab-and-shell hybrids, and palette variants of the strongest three. The two round-1 marks sit at the top as baselines.</p>
+    <div class="facts">
+      <div class="fact"><b>What fixes Hermit at 16 px</b>Fewer parts. Round 1 had 4 legs, a claw, pupils and a 9-turn swirl. These concepts keep at most three readable things: a shell blob, a body bar, and eyes as 2&times;2 blocks.</div>
+      <div class="fact"><b>Same treatment as round 1</b>Sizes 256, 64, 48, 32, 24, 16 on dark, mid-gray and light; a hand-tuned 16&times;16 grid ("16 tuned"); a true 16-device-pixel raster; Windows previews; Save SVG.</div>
+      <div class="fact"><b>Spiral geometry</b>Spirals are chains of quarter arcs generated in code and fitted to the icon box. Chamber Tiles uses strict Fibonacci squares; Log Nautilus uses a 0.76 ratio per quarter turn (real nautilus growth) because a strict golden spiral reads as a horn.</div>
+      <div class="fact"><b>Palettes</b>Default is teal shell + coral body. The palette section near the end runs the top three in warm coral/amber, teal/ocean and mono. Mono gets a dark plate so it holds on light themes.</div>
+    </div>
+  </header>
+
+  <nav class="chips" id="chips" aria-label="Jump to concept"></nav>
+  <main id="cards"></main>
+
+  <div class="group-title" id="palettes">Palette variations</div>
+  <div id="palCards"></div>
+
+  <section class="compare" id="compare" aria-labelledby="cmp-h">
+    <h2 id="cmp-h">16 px comparison</h2>
+    <p class="rationale" style="margin:0">Every concept at its shipped 16&nbsp;px frame on dark, mid-gray and light, plus the true-pixel 16&times;16 raster. Baselines are labelled R1.</p>
+    <div class="cmp-grid" id="cmpGrid"></div>
+    <div class="section-title" style="margin-top:18px">Taskbar strip, 24 px, dark then light</div>
+    <div class="strip dk" id="stripDk"></div>
+    <div class="strip lt" id="stripLt"></div>
+    <div class="section-title" style="margin-top:22px">Designer shortlist</div>
+    <div class="short" id="short"></div>
+  </section>
+
+  <footer>Concept sheet only. No production assets changed. Round 1 lives at docs/mockups/jasonshell-logo-mockups.html.</footer>
+</div>
+
+<script>
+(() => {
+'use strict';
+const PAL = {
+  default:{label:'Default', desc:'Teal shell, coral body, amber cursor',
+    shell1:'#2ee6c8', shell2:'#14b8a6', swirl:'#0f766e', body:'#ff7a59', bodyDk:'#c2410c', eye:'#f4f7fb', pupil:'#0b0f17',
+    bar:'#2563eb', bar2:'#4a9bff', accent:'#ffb547', ui:'#2b3850'},
+  warm:{label:'Warm coral / amber', desc:'Sand shell, red-coral body, no blue',
+    shell1:'#ffc074', shell2:'#ff8a4c', swirl:'#9a3412', body:'#ef4444', bodyDk:'#991b1b', eye:'#fff7ed', pupil:'#1c0a04',
+    bar:'#ea580c', bar2:'#fb923c', accent:'#fde047', ui:'#3b2418'},
+  ocean:{label:'Teal / ocean', desc:'Aqua shell, sea-green body, deep blue',
+    shell1:'#67e8f9', shell2:'#0ea5e9', swirl:'#0c4a6e', body:'#2dd4bf', bodyDk:'#0f766e', eye:'#f0fdfa', pupil:'#042f2e',
+    bar:'#1d4ed8', bar2:'#3b82f6', accent:'#ffb547', ui:'#16304a'},
+  mono:{label:'Mono', desc:'Grays on a dark plate, theme-proof',
+    shell1:'#f1f5f9', shell2:'#94a3b8', swirl:'#1e293b', body:'#cbd5e1', bodyDk:'#64748b', eye:'#ffffff', pupil:'#0b0f17',
+    bar:'#64748b', bar2:'#94a3b8', accent:'#ffffff', ui:'#334155', plate:['#2a313d','#12161d']}
+};
+let uid = 0;
+const nid = () => 'g' + (++uid);
+const grad = (id, c1, c2, dir = 'v') => {
+  const [x2, y2] = dir === 'v' ? [0, 1] : dir === 'h' ? [1, 0] : [1, 1];
+  return `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient>`;
+};
+const G = (c1, c2, dir) => { const id = nid(); return { def: `<defs>${grad(id, c1, c2, dir)}</defs>`, url: `url(#${id})` }; };
+const plate = (c1, c2) => {
+  const g = G(c1, c2);
+  return g.def + `<rect x="16" y="16" width="224" height="224" rx="52" fill="${g.url}"/>` +
+    `<rect x="17" y="17" width="222" height="222" rx="51" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="2"/>`;
+};
+const S = (d, color, w, extra = '') => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const f = n => +n.toFixed(1);
+const svgEl = (markup, vb, size, crisp) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${size}" height="${size}"${crisp ? ' shape-rendering="crispEdges"' : ''} aria-hidden="true">${markup}</svg>`;
+
+const mapFor = P => ({S:P.shell1,T:P.shell1,s:P.shell2,D:P.swirl,A:P.body,R:P.bodyDk,W:P.eye,K:P.pupil,B:P.bar,b:P.bar2,Y:P.accent,P:P.ui});
+
+function pixel(rows, P, plated) {
+  const map = mapFor(P);
+  let out = '';
+  if (P.plate && !plated) out += `<rect x="1" y="0" width="14" height="16" fill="${P.plate[0]}"/><rect x="0" y="1" width="16" height="14" fill="${P.plate[0]}"/>`;
+  rows.forEach((r, y) => {
+    let x = 0;
+    while (x < 16) {
+      const ch = r[x];
+      if (!map[ch]) { x++; continue; }
+      let w = 1;
+      while (x + w < 16 && r[x + w] === ch) w++;
+      out += `<rect x="${x}" y="${y}" width="${w}" height="1" fill="${map[ch]}"/>`;
+      x += w;
+    }
+  });
+  return out;
+}
+
+// ---------- geometry helpers ----------
+function spiralSegs(n, r0, k, p0 = [0, 0], h0 = [1, 0]) {
+  const segs = []; let p = p0, h = h0, r = r0;
+  for (let i = 0; i < n; i++) {
+    const rn = [-h[1], h[0]];
+    const c = [p[0] + r * rn[0], p[1] + r * rn[1]];
+    const p1 = [c[0] + r * h[0], c[1] + r * h[1]];
+    segs.push({ p0: p, c, r, p1 }); p = p1; h = rn; r *= k;
+  }
+  return segs;
+}
+function fitSegs(segs, [x0, y0, x1, y1]) {
+  const xs = [], ys = [];
+  segs.forEach(s => { xs.push(s.p0[0], s.p1[0]); ys.push(s.p0[1], s.p1[1]); });
+  const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
+  const sc = Math.min((x1 - x0) / (bx1 - bx0), (y1 - y0) / (by1 - by0));
+  const ox = x0 + ((x1 - x0) - (bx1 - bx0) * sc) / 2 - bx0 * sc;
+  const oy = y0 + ((y1 - y0) - (by1 - by0) * sc) / 2 - by0 * sc;
+  const T = p => [p[0] * sc + ox, p[1] * sc + oy];
+  return segs.map(s => ({ p0: T(s.p0), c: T(s.c), r: s.r * sc, p1: T(s.p1) }));
+}
+const segPath = segs => `M${f(segs[0].p0[0])} ${f(segs[0].p0[1])}` + segs.map(s => ` A${f(s.r)} ${f(s.r)} 0 0 1 ${f(s.p1[0])} ${f(s.p1[1])}`).join('');
+
+function nautilus(P, box, { septa = 5, strokeW = 9, eye = true, grad: useGrad = true } = {}) {
+  const segs = fitSegs(spiralSegs(14, 100, 0.76), box);
+  const d = segPath(segs);
+  const g = G(P.shell1, P.shell2, 'd');
+  let out = (useGrad ? g.def : '') + `<path d="${d} Z" fill="${useGrad ? g.url : P.shell1}"/>`;
+  out += segs.slice(0, septa).map(s => {
+    const q = [s.p1[0] + 0.6 * (s.c[0] - s.p1[0]), s.p1[1] + 0.6 * (s.c[1] - s.p1[1])];
+    return S(`M${f(s.p1[0])} ${f(s.p1[1])} L${f(q[0])} ${f(q[1])}`, P.swirl, Math.max(4, strokeW * 0.6), 'stroke-opacity=".75"');
+  }).join('');
+  out += S(d, P.swirl, strokeW);
+  if (eye) { const e = segs[segs.length - 1].p1; out += `<circle cx="${f(e[0])}" cy="${f(e[1])}" r="${f(strokeW * 0.8)}" fill="${P.accent}"/>`; }
+  return out;
+}
+
+function crabSide(P, { bx = 80, by = 160, bw = 156, bh = 56, e1 = [184, 104], e2 = [228, 110], legs = true } = {}) {
+  let o = '';
+  if (legs) {
+    const lx = [bx + 30, bx + 60, bx + 90, bx + 120];
+    o += lx.map((x, i) => S(`M${x} ${by + bh - 4} L${x + (i < 2 ? -10 : 8)} ${by + bh + 22}`, P.bodyDk, 11)).join('');
+  }
+  o += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="${bh / 2}" fill="${P.body}"/>`;
+  o += S(`M${e1[0] + 2} ${by + 6} L${e1[0]} ${e1[1] + 8}`, P.body, 12) + S(`M${e2[0] - 4} ${by + 6} L${e2[0]} ${e2[1] + 8}`, P.body, 12);
+  [e1, e2].forEach(e => { o += `<circle cx="${e[0]}" cy="${e[1]}" r="20" fill="${P.eye}"/><circle cx="${e[0] + 5}" cy="${e[1] - 3}" r="9" fill="${P.pupil}"/>`; });
+  return o;
+}
+
+function chamberGrid() {
+  const g = Array.from({ length: 16 }, () => Array(16).fill('.'));
+  [[0,0,8,'s'],[8,0,5,'B'],[10,5,3,'S'],[8,6,2,'b'],[8,5,1,'Y'],[9,5,1,'A']].forEach(([x, y, n, ch]) => {
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) g[4 + y + j][1 + x + i] = ch;
+  });
+  return g.map(r => r.join(''));
+}
+
+const SWIRL_BIG = 'M92 112 A8 8 0 0 1 108 112 A16 16 0 0 1 76 112 A24 24 0 0 1 124 112 A32 32 0 0 1 60 112 A40 40 0 0 1 140 112';
+
+// ---------- concepts ----------
+const concepts = [
+{
+  key:'r1-hermit', base:true, name:'Hermit (R1 baseline)', tags:['round 1','baseline'],
+  why:'Round 1 mascot, unchanged. Charming at 64+, but legs, claw, pupils and a long swirl all collapse at tray size.',
+  full:P => { const g = G(P.shell1, P.shell2, 'd');
+    const legs = [[108,204,94,228],[134,208,126,232],[162,208,166,232],[188,204,198,228]].map(([a,b,c,d]) => S(`M${a} ${b} L${c} ${d}`, P.bodyDk, 10)).join('');
+    return g.def + legs + S('M176 172 L180 112', P.body, 8) + S('M204 174 L214 118', P.body, 8) +
+      `<ellipse cx="152" cy="190" rx="70" ry="24" fill="${P.body}"/><circle cx="222" cy="194" r="17" fill="${P.body}"/>` +
+      S('M226 186 L240 180', P.bodyDk, 5) +
+      `<circle cx="180" cy="108" r="14" fill="${P.eye}"/><circle cx="183" cy="106" r="6" fill="${P.pupil}"/>` +
+      `<circle cx="214" cy="114" r="14" fill="${P.eye}"/><circle cx="217" cy="112" r="6" fill="${P.pupil}"/>` +
+      `<circle cx="104" cy="126" r="72" fill="${g.url}"/>` +
+      S('M100 132 A8 8 0 0 1 116 132 A12 12 0 0 1 92 132 A16 16 0 0 1 124 132 A20 20 0 0 1 84 132 A24 24 0 0 1 132 132 A28 28 0 0 1 76 132 A32 32 0 0 1 140 132 A36 36 0 0 1 68 132 A40 40 0 0 1 148 132', P.swirl, 7); },
+  small:["................","................",".....TTTTT......","...TTDDDDDTT....","..TDDTTTTDDT....",".TDDTDDDTDDT.W.W",
+    ".TDTDDTDTDDT.A.A",".TDTDDDTDDDT.A.A",".TDDTTTDDDT..A.A","..TDDDDDDTAAAAA.","...TTTTTTAAAAAAA","..AAAAAAAAAAAAA.",
+    ".AA.A..A..A.AAA.","................","................","................"],
+  note:'Baseline. Fine swirl and thin legs turn to noise at 16 px; the round-1 tuned grid is busy and the eyes are 1 px.'
+},
+{
+  key:'r1-nautilus', base:true, name:'Nautilus Bar (R1 baseline)', tags:['round 1','baseline'],
+  why:'Round 1 spiral on a taskbar, unchanged. Clean at large sizes; the spiral is hand-drawn rather than golden.',
+  full:P => { const g = G(P.shell1, P.bar2, 'd'); return g.def + `<g transform="translate(8 8)">` +
+    S('M40 150 A96 96 0 0 1 136 54 A64 64 0 0 1 200 118 A40 40 0 0 1 160 158 A24 24 0 0 1 136 134 A14 14 0 0 1 150 120', g.url, 20) +
+    `<circle cx="152" cy="128" r="9" fill="${P.accent}"/></g><rect x="32" y="198" width="192" height="26" rx="13" fill="${P.bar}"/>`; },
+  small:["................","....TTTTTTT.....","..TTT.....TTT...",".TT.........TT..",".T....TTTT...T..","TT...TT..TT..TT.",
+    "T...TT....T...T.","T...T..YY.T...T.","T...T..YY.T...T.","T...TT...TT..TT.","TT...TTTTT...T..","............TT..",
+    "...........TT...","...TTTTTTTTT....","BBBBBBBBBBBBBBBB","BBBBBBBBBBBBBBBB"],
+  note:'Baseline. The spiral becomes a ring at 16 px; the bar carries recognition.'
+},
+
+// ---- Hermit refinements
+{
+  key:'bold-hermit', name:'Bold Hermit', tags:['hermit','flat','16px fix'],
+  why:'Round 1 hermit cut down to three shapes: a flat shell disc with one thick swirl, a pill body, and two big eyes. Built to read at 16 px.',
+  full:P => crabSide(P) + `<circle cx="100" cy="112" r="84" fill="${P.shell1}"/>` + S(SWIRL_BIG, P.swirl, 14),
+  small:["................","..SSSSSS........",".SSSSSSSS.WW..WW","SSSDDDDSSSWK..WK","SSDSSSSDSS.A...A","SDSSDDSSDS.A...A",
+    "SDSSDSSSDS.A...A","SSDSSSSDSS.A...A","SSSDDDDSSSAAAAAA",".SSSSSSSSAAAAAAA","..SSSSSSAAAAAAAA","...AAAAAAAAAAAA.",
+    "....R..R..R..R..","................","................","................"],
+  note:'Holds untuned to 24 px. The tuned grid has 2&times;2 eyes, a 1 px swirl ring with a hook, and a 3-row body; the shell plus eyes read as a crab even in the tray.'
+},
+{
+  key:'front-hermit', name:'Front Hermit', tags:['hermit','front view','mascot'],
+  why:'Face-on and symmetric: shell dome behind, eyes on stalks, two claws, a small smile. Symmetry makes it the easiest crab to read in a square.',
+  full:P => { const g = G(P.shell1, P.shell2);
+    const legs = [[96,224,88,244],[116,228,112,246],[140,228,144,246],[160,224,168,244]].map(([a,b,c,d]) => S(`M${a} ${b} L${c} ${d}`, P.bodyDk, 9)).join('');
+    return g.def + `<circle cx="128" cy="112" r="100" fill="${g.url}"/>` + S('M64 112 A64 64 0 0 1 192 112', P.swirl, 12) + S('M96 112 A32 32 0 0 1 160 112', P.swirl, 12) +
+      legs + S('M56 196 L84 192', P.body, 14) + S('M200 196 L172 192', P.body, 14) +
+      `<circle cx="40" cy="190" r="26" fill="${P.body}"/><circle cx="216" cy="190" r="26" fill="${P.body}"/>` +
+      S('M24 174 L42 188', P.bodyDk, 6) + S('M232 174 L214 188', P.bodyDk, 6) +
+      `<ellipse cx="128" cy="192" rx="64" ry="38" fill="${P.body}"/>` +
+      S('M110 162 L102 110', P.body, 12) + S('M146 162 L154 110', P.body, 12) +
+      `<circle cx="100" cy="98" r="22" fill="${P.eye}"/><circle cx="104" cy="100" r="10" fill="${P.pupil}"/>` +
+      `<circle cx="156" cy="98" r="22" fill="${P.eye}"/><circle cx="152" cy="100" r="10" fill="${P.pupil}"/>` +
+      S('M110 202 Q128 216 146 202', P.bodyDk, 8); },
+  small:["................",".....SSSSSS.....","...SSSSSSSSSS...","..SSSDDDDDDSSS..",".SSSDSSSSSSDSSS.",".SSWWSSSSSSWWSS.",
+    ".SSWKSSSSSSKWSS.","SSSSASSSSSSASSSS","SSSSASSSSSSASSSS",".AA.AAAAAAAA.AA.","AAA.AAAAAAAA.AAA","AA..AARRRRAA..AA",
+    ".....AAAAAA.....","....R.R..R.R....","................","................"],
+  note:'Untuned 16 is soft but readable. Tuned grid: shell dome fills the top half, 2&times;2 eyes, claws as 3-pixel blocks either side.'
+},
+{
+  key:'peek', name:'Peek-a-Shell', tags:['hermit','nautilus','hybrid'],
+  why:'A big spiral shell with only the crab\'s eyes and one claw peeking out of the dark aperture. Shy, curious, and mostly shell.',
+  full:P => { const g = G(P.shell1, P.shell2, 'd');
+    return g.def + `<circle cx="116" cy="116" r="100" fill="${g.url}"/>` +
+      S('M90 100 A6 6 0 0 1 102 100 A12 12 0 0 1 78 100 A18 18 0 0 1 114 100 A24 24 0 0 1 66 100 A30 30 0 0 1 126 100', P.swirl, 9) +
+      `<ellipse cx="172" cy="172" rx="62" ry="52" fill="${P.pupil}" stroke="${P.shell2}" stroke-width="8"/>` +
+      `<circle cx="150" cy="160" r="17" fill="${P.eye}"/><circle cx="155" cy="157" r="7" fill="${P.pupil}"/>` +
+      `<circle cx="190" cy="154" r="17" fill="${P.eye}"/><circle cx="195" cy="151" r="7" fill="${P.pupil}"/>` +
+      `<circle cx="208" cy="198" r="18" fill="${P.body}"/>` + S('M214 186 L226 178', P.bodyDk, 5); },
+  small:["................","....SSSSSS......","..SSSSSSSSSS....",".SSSDDDDDSSSS...",".SSDSSSSSDSSSS..","SSDSSDDDSSDSSSS.",
+    "SSDSDSSSDSDSSSSS","SSSDSSSSDSSKKKK.","SSSSDDDDSKWWKWWK",".SSSSSSSSKWKKWKK",".SSSSSSSKKKKKKAA","..SSSSSKKKKKKAAA",
+    "...SSSSSKKKKK.A.","....SSSSS.......","................","................"],
+  note:'The aperture is near-black, so on dark taskbars the eyes appear to float, which is the intended effect. Tuned grid keeps 2 px eyes and a 3 px claw.'
+},
+{
+  key:'terminal-shell', name:'Terminal Shell', tags:['hermit','terminal','hybrid'],
+  why:'The crab carries a terminal window as its shell. A shell program living in a shell, with the prompt inside.',
+  full:P => crabSide(P, { bx:70, by:164, bw:166, bh:52, e1:[196,104], e2:[230,112] }) +
+    `<rect x="24" y="34" width="160" height="136" rx="22" fill="${P.pupil}" stroke="${P.shell1}" stroke-width="10"/>` +
+    `<path d="M24 56 a22 22 0 0 1 22 -22 h116 a22 22 0 0 1 22 22 v10 h-160 z" fill="${P.shell1}"/>` +
+    S('M52 96 L76 116 L52 136', P.shell1, 12) + S('M90 136 H124', P.accent, 12),
+  small:["................","................",".SSSSSSSS.......","SSSSSSSSSS.WW.WW","SKKKKKKKKS.WK.WK","SKSKKKKKKS..A..A",
+    "SKKSKKKKKS..A..A","SKSKKKKKKS..A..A","SKKKYYYKKS..A..A","SKKKKKKKKSAAAAAA","SSSSSSSSSSAAAAAA","..AAAAAAAAAAAAA.",
+    "...R..R..R..R...","................","................","................"],
+  note:'Strong at every size because the window is a hard-edged rectangle. At 16 the prompt is a 1 px chevron plus 3 px amber cursor; still legible on dark and light.'
+},
+{
+  key:'prompt-claws', name:'Prompt Claws', tags:['hermit','terminal','mascot'],
+  why:'A crab whose left claw is a ">" and right claw is an "_" so the mascot itself spells the prompt.',
+  full:P => {
+    const legs = [[96,206,86,230],[116,212,110,234],[140,212,146,234],[160,206,170,230]].map(([a,b,c,d]) => S(`M${a} ${b} L${c} ${d}`, P.bodyDk, 9)).join('');
+    return legs + S('M62 150 L80 160', P.body, 14) + S('M184 182 L196 198', P.body, 14) +
+      `<ellipse cx="128" cy="170" rx="64" ry="44" fill="${P.body}"/>` +
+      S('M108 132 L102 86', P.body, 12) + S('M148 132 L154 86', P.body, 12) +
+      `<circle cx="102" cy="76" r="20" fill="${P.eye}"/><circle cx="106" cy="78" r="9" fill="${P.pupil}"/>` +
+      `<circle cx="154" cy="76" r="20" fill="${P.eye}"/><circle cx="150" cy="78" r="9" fill="${P.pupil}"/>` +
+      S('M24 116 L62 150 L24 184', P.shell1, 22) + S('M190 206 H234', P.accent, 22); },
+  small:["................","................","....WW....WW....","....WK....KW....",".....A....A.....","TT...A....A.....",
+    ".TT..AAAAAA.....","..TTAAAAAAAA....",".TT.AAAAAAAA....","TT..AAAAAAAA....","....AAAAAAAA.YYY",".....AAAAAA.YYYY",
+    "....R.R..R.R....","................","................","................"],
+  note:'At 16 the chevron and cursor read clearly; the crab body becomes a coral block between them. No shell, so it is a terminal crab more than a hermit.'
+},
+{
+  key:'cursor-eyes', name:'Cursor Eyes', tags:['hermit','cursor','mascot'],
+  why:'Eyes on stalks are block cursors: one full block, one winking underscore. A terminal blinking back at you.',
+  full:P => {
+    const legs = [[92,204,84,228],[116,208,112,230],[140,208,144,230],[164,204,172,228]].map(([a,b,c,d]) => S(`M${a} ${b} L${c} ${d}`, P.bodyDk, 10)).join('');
+    return legs + `<circle cx="36" cy="150" r="24" fill="${P.body}"/><circle cx="220" cy="150" r="24" fill="${P.body}"/>` +
+      S('M20 136 L36 148', P.bodyDk, 6) + S('M236 136 L220 148', P.bodyDk, 6) +
+      `<rect x="56" y="128" width="144" height="80" rx="40" fill="${P.body}"/>` +
+      S('M100 132 L98 92', P.body, 12) + S('M156 132 L160 94', P.body, 12) +
+      `<rect x="76" y="34" width="44" height="56" rx="6" fill="${P.accent}"/><rect x="138" y="78" width="44" height="14" rx="5" fill="${P.accent}"/>` +
+      S('M112 174 Q128 186 144 174', P.bodyDk, 8); },
+  small:["................","................","...YYY..........","...YYY..........","...YYY....YYY...","....A......A....",
+    "....A......A....","AA.AAAAAAAAAA.AA","AA.AAAAAAAAAA.AA",".AAAAAAAAAAAAAA.","...AAAARRAAAA...","...AAAAAAAAAA...",
+    "...R..R..R..R...","................","................","................"],
+  note:'The amber block and underscore stay sharp at 16 because they are rectangles. Reads as a cheerful creature; the shell idea is dropped.'
+},
+{
+  key:'emoji-crab', name:'Emoji Crab', tags:['hermit','emoji','mascot'],
+  why:'Emoji-style round face with big eyes, a smile, blush and claws waving overhead. The most approachable option.',
+  full:P => { const g = G(P.body, P.bodyDk);
+    return S('M64 132 L48 88', P.body, 16) + S('M192 132 L208 88', P.body, 16) +
+      `<circle cx="44" cy="62" r="30" fill="${P.body}"/><circle cx="212" cy="62" r="30" fill="${P.body}"/>` +
+      `<path d="M44 62 L22 36 L54 30 Z" fill="${P.bodyDk}"/><path d="M212 62 L234 36 L202 30 Z" fill="${P.bodyDk}"/>` +
+      g.def + `<circle cx="128" cy="156" r="90" fill="${g.url}"/><ellipse cx="96" cy="104" rx="30" ry="16" fill="#fff" fill-opacity=".18"/>` +
+      `<circle cx="96" cy="140" r="24" fill="${P.eye}"/><circle cx="100" cy="144" r="11" fill="${P.pupil}"/>` +
+      `<circle cx="160" cy="140" r="24" fill="${P.eye}"/><circle cx="156" cy="144" r="11" fill="${P.pupil}"/>` +
+      `<circle cx="70" cy="182" r="10" fill="${P.accent}" fill-opacity=".55"/><circle cx="186" cy="182" r="10" fill="${P.accent}" fill-opacity=".55"/>` +
+      S('M96 188 Q128 214 160 188', P.pupil, 10); },
+  small:[".AA..........AA.","AA.A........A.AA","AAAA........AAAA",".AA..........AA.","..A..AAAAAA..A..","..AAAAAAAAAAAA..",
+    ".AAAAAAAAAAAAAA.",".AAWWWAAAAWWWAA.","AAAWKWAAAAWKWAAA","AAAWWWAAAAWWWAAA","AAAAAAAAAAAAAAAA","AAAARAAAAAARAAAA",
+    ".AAAARRRRRRAAAA.","..AAAAAAAAAAAA..","....AAAAAAAA....","................"],
+  note:'Excellent at 16: a coral disc with two 3&times;3 eyes is unmistakable. Trade-off: it says "crab", not "shell" or "terminal".'
+},
+
+// ---- Nautilus refinements
+{
+  key:'golden-nautilus', name:'Log Nautilus', tags:['nautilus','logarithmic spiral'],
+  why:'A logarithmic spiral at a real nautilus growth rate (about 3x per turn), filled as a shell cross-section with chamber septa and an amber eye. A strict 0.618 golden spiral grows about 7x per turn and reads as a horn, so Chamber Tiles keeps the strict Fibonacci version.',
+  full:P => nautilus(P, [28, 36, 228, 220], { strokeW: 10 }),
+  small:["................",".....SSSSSS.....","...SSSSSSSSSS...","..SSS......SSS..",".SS..........SS.",".SS...SSSS...SS.",
+    "SS...SS..SS...SS","SS..SS....SS..SS","SS..SS.YY.SS..SS","SS..SS.YYSS...SS","SS...SSSS....SS.",".S..........SS..",
+    "..SS......SS....","...SSSSSSSS.....","................","................"],
+  note:'Full mark is a solid silhouette, so it holds to 24 px; the septa vanish below 48. Tuned grid draws 2 px whorls around an amber eye.'
+},
+{
+  key:'chamber-tiles', name:'Chamber Tiles', tags:['nautilus','tiles','windows'],
+  why:'The nautilus chambers as Fibonacci tiles (8, 5, 3, 2, 1, 1), like task tiles shrinking into the spiral. Tiling window manager meets seashell.',
+  full:P => { const u = 16, ox = 24, oy = 64;
+    const tiles = [[0,0,8,P.shell2],[8,0,5,P.bar2],[10,5,3,P.shell1],[8,6,2,P.bar],[8,5,1,P.accent],[9,5,1,P.body]];
+    let o = tiles.map(([x, y, n, c]) => `<rect x="${ox + x * u + 2}" y="${oy + y * u + 2}" width="${n * u - 4}" height="${n * u - 4}" rx="${Math.min(n * u * 0.16, 14)}" fill="${c}"/>`).join('');
+    const P2 = (x, y) => `${ox + x * u} ${oy + y * u}`;
+    o += S(`M${P2(0,8)} A${8*u} ${8*u} 0 0 1 ${P2(8,0)} A${5*u} ${5*u} 0 0 1 ${P2(13,5)} A${3*u} ${3*u} 0 0 1 ${P2(10,8)} A${2*u} ${2*u} 0 0 1 ${P2(8,6)} A${u} ${u} 0 0 1 ${P2(9,5)}`, P.eye, 7, 'stroke-opacity=".9"');
+    return o; },
+  small: chamberGrid(),
+  note:'At 16 the tiles map to exact pixel squares and read as a colourful block; the spiral line is dropped. Wide 13:8 shape leaves empty rows top and bottom.'
+},
+{
+  key:'spiral-prompt', name:'Spiral Prompt', tags:['nautilus','terminal'],
+  why:'A spiral that unwinds into a ">" chevron, with an amber cursor waiting. The shell opening up into a prompt.',
+  full:P => { const g = G(P.shell1, P.bar2, 'd');
+    return g.def + S('M78 128 A10 10 0 0 1 98 128 A20 20 0 0 1 58 128 A30 30 0 0 1 118 128 A40 40 0 0 1 38 128 A50 50 0 0 1 88 78 L208 140 L128 204', g.url, 13) +
+      S('M156 220 H222', P.accent, 14); },
+  small:["................","................","..SSSSSS........",".SS....SSS......","SS..SS...SSS....","S..S..S....SSS..",
+    "S..S.S.......SS.","S..SS.......SS..","SS.........SS...",".SS......SS.....","..SSSS.SS.......","........YYYYYY..",
+    "................","................","................","................"],
+  note:'The full spiral needs 32 px+; at 16 the tuned grid keeps a 1 px coil feeding the chevron. Second-tier legibility in the tray.'
+},
+{
+  key:'bar-spiral', name:'Bar Spiral', tags:['nautilus','frame','product-literal'],
+  why:'The golden spiral living in the work area between JasonShell\'s top and bottom bars. Round-1 Work Area meets Nautilus.',
+  plated:true,
+  full:P => { const b = G(P.bar2, P.bar, 'h'), s = G(P.shell1, P.shell2, 'd');
+    const segs = fitSegs(spiralSegs(11, 100, 0.74), [80, 88, 176, 168]);
+    const e = segs[segs.length - 1].p1;
+    return plate(...(P.plate || ['#243047', '#121827'])) + b.def + s.def +
+      `<rect x="44" y="44" width="168" height="28" rx="10" fill="${b.url}"/><rect x="44" y="184" width="168" height="28" rx="10" fill="${b.url}"/>` +
+      S(segPath(segs), s.url, 12) + `<circle cx="${f(e[0])}" cy="${f(e[1])}" r="7" fill="${P.accent}"/>`; },
+  small:[".PPPPPPPPPPPPPP.","PBBBBBBBBBBBBBBP","PBBBBBBBBBBBBBBP","PPPPPPPPPPPPPPPP","PPPPPSSSSSPPPPPP","PPPPSPPPPPSPPPPP",
+    "PPPSPPSSSPPSPPPP","PPPSPSPYPSPSPPPP","PPPSPSPPSSPSPPPP","PPPSPPPPPPSPPPPP","PPPPSPPPPSPPPPPP","PPPPPSSSSPPPPPPP",
+    "PPPPPPPPPPPPPPPP","PBBBBBBBBBBBBBBP","PBBBBBBBBBBBBBBP",".PPPPPPPPPPPPPP."],
+  note:'The bars do the work at 16 (same as round-1 Work Area); the spiral becomes a small 1 px coil. Plate makes it theme-proof.'
+},
+{
+  key:'spiral-j', name:'Spiral J', tags:['nautilus','monogram'],
+  why:'A J whose hook keeps curling into a nautilus spiral. Monogram and shell in one stroke.',
+  full:P => { const g = G(P.shell1, P.bar2, 'v');
+    return g.def + `<g transform="translate(14 8)">` + S('M116 52 H184', P.shell1, 22) +
+      S('M150 52 V140 A60 60 0 0 1 90 200 A40 40 0 0 1 50 160 A26 26 0 0 1 76 134 A16 16 0 0 1 92 150 A10 10 0 0 1 82 160', g.url, 20) +
+      `<circle cx="80" cy="152" r="6" fill="${P.accent}"/></g>`; },
+  small:["................","....SSSSSSSS....","....SSSSSSSS....",".........SS.....",".........SS.....",".........SS.....",
+    ".........SS.....",".........SS.....",".........SS.....","..SSSS...SS.....",".SS..SS..SS.....",".S..Y.S..SS.....",
+    ".S...SS.SS......",".SS....SS.......","..SSSSSSS.......","................"],
+  note:'The J silhouette reads at every size; the curl is a 1 px loop at 16 that hints at a shell without muddying the letter.'
+},
+
+// ---- Hybrids
+{
+  key:'nautilus-rider', name:'Nautilus Rider', tags:['hybrid','hermit','log spiral'],
+  why:'Bold Hermit\'s body and eyes carrying the Log Nautilus shell. The two round-1 favourites merged.',
+  full:P => crabSide(P) + nautilus(P, [20, 28, 176, 188], { strokeW: 8, septa: 4 }),
+  small:["................","..SSSSSS........",".SDSSDSSS..WW.WW","SDSSDSSDSS.WK.WK","SDSDSSDSSS..A..A","SDSDSDSSSS..A..A",
+    "SSDSDSDSSS..A..A","SSSDYDSSSSAAAAAA",".SSSDSSSSAAAAAAA","..SSSSSSAAAAAAAA","...AAAAAAAAAAAA.","....R..R..R..R..",
+    "................","................","................","................"],
+  note:'At 64+ it is the richest mark. At 16 the septa become diagonal stripes on the shell; eyes and body carry recognition like Bold Hermit.'
+},
+{
+  key:'ui-shell-crab', name:'UI Shell Crab', tags:['hybrid','hermit','frame'],
+  why:'The crab\'s shell is the JasonShell UI itself: a panel with top and bottom bars and a prompt. "The shell you live in."',
+  full:P => { const b = G(P.bar2, P.bar, 'h');
+    return crabSide(P, { bx:70, by:164, bw:166, bh:52, e1:[196,104], e2:[230,112] }) + b.def +
+      `<rect x="22" y="34" width="164" height="140" rx="28" fill="${P.ui}"/>` +
+      `<rect x="23" y="35" width="162" height="138" rx="27" fill="none" stroke="#fff" stroke-opacity=".15" stroke-width="2"/>` +
+      `<rect x="38" y="50" width="132" height="24" rx="9" fill="${b.url}"/><rect x="38" y="134" width="132" height="24" rx="9" fill="${b.url}"/>` +
+      S('M60 92 L76 104 L60 116', P.shell1, 9) + S('M88 116 H112', P.accent, 9); },
+  small:["................",".PPPPPPPP.......","PBBBBBBBBP.WW.WW","PBBBBBBBBP.WK.WK","PPPPPPPPPP..A..A","PSPPPPPPPP..A..A",
+    "PPSPYYPPPP..A..A","PBBBBBBBBP..A..A","PBBBBBBBBPAAAAAA",".PPPPPPPPAAAAAAA","..AAAAAAAAAAAAA.","...R..R..R..R...",
+    "................","................","................","................"],
+  note:'At 16 it becomes two blue bars with eyes peeking over; the panel fill is subtle on dark themes. Shares structure with Terminal Shell.'
+}
+];
+
+const byKey = Object.fromEntries(concepts.map(c => [c.key, c]));
+const D = PAL.default;
+const wrapPal = (c, P, inner) => (P.plate && !c.plated) ? plate(P.plate[0], P.plate[1]) + `<g transform="translate(128 128) scale(.76) translate(-128 -128)">${inner}</g>` : inner;
+const fullSvg = (c, size, P = D) => svgEl(wrapPal(c, P, c.full(P)), '0 0 256 256', size);
+const smallSvg = (c, size, P = D) => c.small ? svgEl(pixel(c.small, P, c.plated), '0 0 16 16', size, true) : fullSvg(c, size, P);
+const iconAt = (c, size, P = D) => size <= 16 ? smallSvg(c, size, P) : fullSvg(c, size, P);
+
+concepts.forEach(c => { const g = c.small; if (!g) return;
+  if (g.length !== 16) console.warn(`[logo] ${c.key}: grid has ${g.length} rows`);
+  g.forEach((r, i) => { if (r.length !== 16) console.warn(`[logo] ${c.key}: row ${i} length ${r.length}`); });
+});
+
+function sizesRow(c, cls, P = D, sizes = [64, 48, 32, 24, 16]) {
+  let h = sizes.map(s => `<div class="sz">${fullSvg(c, s, P)}<span class="lbl">${s}</span></div>`).join('');
+  if (c.small) h += `<div class="sz alt">${smallSvg(c, 16, P)}<span class="lbl">16 tuned</span></div>`;
+  return `<div class="sw ${cls}">${h}</div>`;
+}
+function ctxTheme(c, cls, label) {
+  return `<div class="theme ${cls}"><span class="lbl">${label}</span>
+    <div class="taskbar" role="img" aria-label="Taskbar preview">
+      <div class="tbb"><div class="ghost r"></div></div><div class="tbb"><div class="ghost"></div></div>
+      <div class="tbb on">${iconAt(c, 24)}</div>
+      <div class="tray"><span class="up">&#x2303;</span><span class="g16"></span><span class="ours">${iconAt(c, 16)}</span><span style="white-space:nowrap">10:42 PM</span></div>
+    </div>
+    <div class="tm" role="img" aria-label="Task Manager preview">
+      <div class="tm-row tm-h"><span></span><span></span><span>Name</span><span class="c">CPU</span><span class="c">Memory</span></div>
+      <div class="tm-row sel"><span class="chev">&#x25B8;</span>${iconAt(c, 16)}<span>JasonShell (4)</span><span class="c"><span class="heat">0.6%</span></span><span class="c"><span class="heat">142.3 MB</span></span></div>
+      <div class="tm-row"><span class="chev">&#x25B8;</span><span class="gico"></span><span>Windows Explorer</span><span class="c">0.2%</span><span class="c">88.1 MB</span></div>
+    </div>
+    <div class="explorer" role="img" aria-label="Explorer medium icons preview">
+      <div class="ftile sel">${iconAt(c, 48)}<span>JasonShell.exe</span></div>
+      <div class="ftile"><span class="gfile"><i></i></span><span>resources</span></div>
+      <div class="ftile">${iconAt(c, 48)}<span>JasonShell setup.exe</span></div>
+    </div></div>`;
+}
+let n = 0;
+function card(c) {
+  const num = c.base ? 'R1' : String(++n).padStart(2, '0');
+  return `<article class="card${c.base ? ' base' : ''}" id="${c.key}" aria-labelledby="${c.key}-h">
+    <div class="card-head"><span class="num">${num}</span><h2 id="${c.key}-h">${c.name}</h2>${c.tags.map(t => `<span class="tag${c.base ? ' b' : ''}">${t}</span>`).join('')}</div>
+    <p class="rationale">${c.why}</p>
+    <div class="body">
+      <div><div class="hero"><span class="lbl">256</span>${fullSvg(c, 256)}</div>
+        <div class="dl"><button type="button" data-dl="${c.key}" data-v="full">Save 256 SVG</button><button type="button" data-dl="${c.key}" data-v="small">Save 16 grid SVG</button></div></div>
+      <div class="right">
+        <div><div class="section-title">Sizes on dark / mid-gray / light</div>
+          <div class="swatches">${sizesRow(c, 'dark')}${sizesRow(c, 'mid')}${sizesRow(c, 'light')}</div></div>
+        <div><div class="section-title">True 16&times;16 device pixels, magnified 4&times; (dark | light)</div>
+          <div class="mag">
+            <div class="pair"><div class="bgs"><canvas data-r="${c.key}" data-v="full"></canvas><canvas data-r="${c.key}" data-v="full"></canvas></div><span class="lbl">full mark</span></div>
+            <div class="pair"><div class="bgs"><canvas data-r="${c.key}" data-v="small"></canvas><canvas data-r="${c.key}" data-v="small"></canvas></div><span class="lbl">tuned grid</span></div>
+          </div></div>
+        <div class="note"><b>Small-size:</b> ${c.note}</div>
+        <div><div class="section-title">In context</div>
+          <div class="ctx">${ctxTheme(c, 'dk', 'Dark Windows theme')}${ctxTheme(c, 'lt', 'Light Windows theme')}</div></div>
+      </div>
+    </div></article>`;
+}
+
+const groups = [
+  ['Round 1 baselines', ['r1-hermit', 'r1-nautilus']],
+  ['Hermit refinements', ['bold-hermit', 'front-hermit', 'peek', 'terminal-shell', 'prompt-claws', 'cursor-eyes', 'emoji-crab']],
+  ['Nautilus refinements', ['golden-nautilus', 'chamber-tiles', 'spiral-prompt', 'bar-spiral', 'spiral-j']],
+  ['Hybrids', ['nautilus-rider', 'ui-shell-crab']]
+];
+document.getElementById('cards').innerHTML = groups.map(([t, keys]) => `<div class="group-title">${t}</div>` + keys.map(k => card(byKey[k])).join('')).join('');
+document.getElementById('chips').innerHTML = groups.flatMap(([, keys]) => keys).map(k => { const c = byKey[k];
+  return `<a href="#${k}"${c.base ? ' class="base"' : ''}>${iconAt(c, 24)}${c.name.replace(' (R1 baseline)', ' (R1)')}</a>`; }).join('') +
+  `<a href="#palettes">Palettes</a><a href="#compare">16 px comparison</a>`;
+
+// Palette section
+const PAL_TARGETS = ['bold-hermit', 'golden-nautilus', 'terminal-shell'];
+document.getElementById('palCards').innerHTML = PAL_TARGETS.map(k => { const c = byKey[k];
+  return `<section class="pal-card" aria-label="${c.name} palettes"><h3>${c.name}</h3>
+    <p class="rationale" style="margin:0">Same geometry in four palettes. Each tile shows the 112 px mark, sizes on dark / mid / light, true 16 px rasters, and 24 + 16 px on dark and light taskbars.</p>
+    <div class="pal-grid">${Object.entries(PAL).map(([pk, P]) => `<div class="pal">
+      <div class="pal-head"><div class="hero-s">${fullSvg(c, 96, P)}</div><div><b>${P.label}</b><span>${P.desc}</span>
+        <div class="dots">${[P.shell1, P.swirl, P.body, P.bar, P.accent].map(x => `<i style="background:${x}"></i>`).join('')}</div>
+        <div class="mag" style="margin-top:8px"><div class="bgs" style="display:flex;gap:4px"><canvas data-r="${k}" data-v="small" data-p="${pk}" style="width:48px;height:48px;background:#1f1f1f"></canvas><canvas data-r="${k}" data-v="small" data-p="${pk}" style="width:48px;height:48px;background:#f3f3f3"></canvas></div></div></div></div>
+      ${sizesRow(c, 'dark', P, [48, 32, 24])}${sizesRow(c, 'mid', P, [48, 32, 24])}${sizesRow(c, 'light', P, [48, 32, 24])}
+      <div class="mini-tb"><div class="d">${iconAt(c, 24, P)}${iconAt(c, 16, P)}</div><div class="l">${iconAt(c, 24, P)}${iconAt(c, 16, P)}</div></div>
+    </div>`).join('')}</div></section>`; }).join('');
+
+// Compare
+const order = groups.flatMap(([, keys]) => keys);
+document.getElementById('cmpGrid').innerHTML = order.map(k => { const c = byKey[k]; return `<div class="cmp${c.base ? ' base' : ''}">
+  <div class="row"><div class="d">${iconAt(c, 16)}</div><div class="m">${iconAt(c, 16)}</div><div class="l">${iconAt(c, 16)}</div></div>
+  <canvas data-r="${k}" data-v="small"></canvas><a href="#${k}">${c.name.replace(' (R1 baseline)', ' (R1)')}</a></div>`; }).join('') +
+  PAL_TARGETS.flatMap(k => ['warm', 'ocean', 'mono'].map(pk => `<div class="cmp">
+  <div class="row"><div class="d">${iconAt(byKey[k], 16, PAL[pk])}</div><div class="m">${iconAt(byKey[k], 16, PAL[pk])}</div><div class="l">${iconAt(byKey[k], 16, PAL[pk])}</div></div>
+  <canvas data-r="${k}" data-v="small" data-p="${pk}"></canvas><a href="#palettes">${byKey[k].name} &middot; ${PAL[pk].label.split(' ')[0]}</a></div>`)).join('');
+const strip = order.map(k => `<div class="tbb" title="${byKey[k].name}">${iconAt(byKey[k], 24)}</div>`).join('');
+document.getElementById('stripDk').innerHTML = strip;
+document.getElementById('stripLt').innerHTML = strip;
+
+const shortlist = [
+  ['bold-hermit', '1', 'Direct fix of the round-1 favourite. Keeps the mascot charm and survives the tray. Best all-rounder.'],
+  ['terminal-shell', '2', 'Most on-message: a crab whose shell is a terminal. Hard-edged window keeps 16 px crisp.'],
+  ['golden-nautilus', '3', 'Most elegant, mature mark. Solid silhouette scales well; pairs with Bar Spiral as a plated variant.'],
+  ['emoji-crab', '4', 'Highest 16 px legibility of the round. Pick it if friendliness beats "shell" literalness.'],
+  ['spiral-j', '5', 'If a monogram is preferred: a J plus a shell, legible everywhere.']
+];
+document.getElementById('short').innerHTML = shortlist.map(([k, r, t]) => `<div class="fact"><b><span class="rank">#${r}</span>${iconAt(byKey[k], 24)}${byKey[k].name}</b>${t}</div>`).join('');
+
+// True-pixel rasterization
+document.querySelectorAll('canvas[data-r]').forEach(cv => {
+  const c = byKey[cv.dataset.r], P = PAL[cv.dataset.p || 'default'];
+  const markup = cv.dataset.v === 'small' ? smallSvg(c, 16, P) : fullSvg(c, 16, P);
+  cv.width = 16; cv.height = 16;
+  const img = new Image();
+  img.onload = () => { const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, 16, 16); ctx.drawImage(img, 0, 0, 16, 16); };
+  img.onerror = () => console.error('[logo] raster failed', c.key);
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+});
+
+// SVG export
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-dl]');
+  if (!b) return;
+  const c = byKey[b.dataset.dl], small = b.dataset.v === 'small';
+  const markup = (small ? smallSvg(c, 16) : fullSvg(c, 256)).replace(' aria-hidden="true"', '');
+  const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: `jasonshell-r2-${c.key}-${small ? '16' : '256'}.svg` });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+})();
+</script>
+</body>
+</html>
