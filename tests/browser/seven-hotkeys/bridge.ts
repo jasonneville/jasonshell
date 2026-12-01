@@ -31,7 +31,7 @@ export function createNative() {
     hotkey(action: 'processManager' | 'settings' | 'quickCommands') {
       if (this.lease) { this.capture((this.settings.hotkeys as unknown as Record<string, string>)[action], { action }); return; }
       if (action === 'quickCommands') { this.emit('top-bar', 'quick-commands:toggle'); return; }
-      this.emit(action === 'processManager' ? 'bottom-bar' : 'top-bar', action === 'processManager' ? 'process-manager:open-requested' : 'settings:open-requested');
+      this.emit('top-bar', action === 'processManager' ? 'process-manager:open-requested' : 'settings:open-requested');
     },
     dismiss(label: 'settings-panel' | 'process-manager') {
       this.record('dismiss', { label, reason: 'mocked-external-blur' });

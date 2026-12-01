@@ -46,7 +46,7 @@ host.__runSeven = async () => {
     await until(() => n.trace.some(entry => entry.type === 'listen' && entry.name === 'settings:open-requested'), 'Settings open-requested listener absent');
     // Wrong target must not be rescued by an any-target listener.
     const shows = count('show_settings_panel'); const managers = count('show_process_manager');
-    n.emit('process-manager', 'settings:open-requested'); n.emit('settings-panel', 'process-manager:open-requested');
+    n.emit('process-manager', 'settings:open-requested'); n.emit('settings-panel', 'process-manager:open-requested'); n.emit('bottom-bar', 'process-manager:open-requested');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     assert(count('show_settings_panel') === shows && count('show_process_manager') === managers, 'foreign target opened a surface');
     n.hotkey('settings'); await until(() => count('show_settings_panel') === shows + 1, 'Settings hotkey did not route through production TopBar');
@@ -62,7 +62,7 @@ host.__runSeven = async () => {
     assert(doc('settings-panel').querySelector('main') === settingsRoot && themeName.isConnected && themeName.value === 'Unsaved hotkey journey theme', 'Settings opening remounted/discarded theme draft');
     passed('paired top-bar routing; Settings toggles hide/reopen; mount and unsaved theme draft retained');
 
-    n.hotkey('processManager'); await until(() => count('show_process_manager') === managers + 1, 'PM hotkey did not route through production BottomBar');
+    n.hotkey('processManager'); await until(() => count('show_process_manager') === managers + 1, 'PM hotkey did not route through production TopBar');
     const processes = () => doc('process-manager').querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() === 'Processes';
     assert(processes(), 'PM did not open Processes');
     button('process-manager', 'System Info').click(); await until(() => n.context.activeTab === 'system_info', 'System Info tab not committed');
@@ -70,7 +70,9 @@ host.__runSeven = async () => {
     n.hotkey('processManager'); await until(() => !n.visible['process-manager'], 'repeated PM press did not hide');
     assert(n.context.openGeneration === generation, 'PM hide advanced open generation');
     n.hotkey('processManager'); await until(() => n.visible['process-manager'] && processes(), 'PM reopen did not return to Processes');
-    passed('paired bottom-bar routing; PM toggles hide/reopen and resets Processes only on reopening');
+    assert(!doc('bottom-bar').querySelector('.process-manager-button, [aria-label="Open process manager"]'), 'BottomBar still renders a Process Manager launcher');
+    assert(!n.trace.some(entry => entry.type === 'listen' && entry.name === 'process-manager:open-requested' && entry.receiver === 'bottom-bar'), 'BottomBar still listens for the PM open request');
+    passed('paired top-bar routing; PM toggles hide/reopen and resets Processes only on reopening; bottom bar owns no PM launcher');
 
     let search = await startCapture('Search');
     const panelActions = () => n.trace.filter(entry => entry.type === 'invoke' && /(?:show|hide)_(?:settings_panel|process_manager)/.test(entry.command)).length;
@@ -127,7 +129,7 @@ host.__runSeven = async () => {
     assert(count('save_standard_hotkeys') === 3, 'status-channel failure triggered duplicate persistence');
     passed('native postcommit observation failure returns committed nullable status; renderer commits settings and announces saved warning without retry');
 
-    for (const [event, target, receiver] of [['settings:open-requested', 'top-bar', 'top-bar'], ['process-manager:open-requested', 'bottom-bar', 'bottom-bar'], ['standard-hotkeys:capture', 'settings-panel', 'settings-panel']]) {
+    for (const [event, target, receiver] of [['settings:open-requested', 'top-bar', 'top-bar'], ['process-manager:open-requested', 'top-bar', 'top-bar'], ['standard-hotkeys:capture', 'settings-panel', 'settings-panel']]) {
       const registration = n.trace.find(entry => entry.type === 'listen' && entry.name === event && entry.receiver === receiver);
       assert(registration?.target?.kind === 'WebviewWindow' && registration.target.label === target, `unpaired listener target ${event}`);
     }

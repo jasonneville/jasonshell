@@ -20,7 +20,7 @@ import type { TopBarRefs } from './topBarRefs';
 /** Longest a pending order save may hold back a newer `controlOrder` frame before the stored order wins again. */
 export const CONTROL_ORDER_FRAME_HOLD_MS = 5_000;
 
-/** User-reorderable right-hand controls (terminal, commands, tray, mic, sound, snip). */
+/** User-reorderable right-hand controls (terminal, commands, tray, mic, processes, sound, snip). */
 export class ControlOrderController {
   order = $state.raw<TopBarControlId[]>([...DEFAULT_TOP_BAR_CONTROL_ORDER]);
   readonly drag = new PointerReorderDrag<TopBarControlId>({

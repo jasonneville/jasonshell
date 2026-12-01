@@ -28,7 +28,7 @@ test('Settings toggle is opt-in, reads native visibility before show, and reuses
 test('PM toggle authorizes origin, reads native visibility and hides before opening a new context', () => {
   assert.match(normalizeRust(manager), /#\[serde\(default\)\]\s+pub toggle: bool/);
   const dispatch = between(manager, 'pub async fn show_process_manager(', '/// Trusted native menu dispatcher');
-  assert.match(normalizeRust(dispatch), /same_registered_instance\(&window, BOTTOM_BAR_LABEL\)/);
+  assert.match(normalizeRust(dispatch), /same_registered_instance\(&window, TOP_BAR_LABEL\)/);
   assert.match(normalizeRust(dispatch), /request\.toggle && request\.focus_pid\.is_none\(\)/);
   // Lazy window: an absent manager is not open, so the toggle reads the registry's visibility, not a window.
   assert.match(normalizeRust(dispatch), /if request\.toggle && request\.focus_pid\.is_none\(\) && crate::lazy_windows::is_open\(&app_handle, PROCESS_MANAGER_LABEL\)\s*\{\s*return \(?hide_process_manager_for\(&app_handle, Reason::ToggleOff\)/);

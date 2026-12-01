@@ -307,59 +307,23 @@ describe('Quick Launch', () => {
   });
 });
 
-describe('Process Manager launcher', () => {
-  const launcherButton = () => screen.getByRole('button', { name: 'Open process manager' });
-  const shows = () => env.ipc.argsOf('show_process_manager').map((args) => args.request as Record<string, any>);
+describe('Process Manager launcher moved to the top bar', () => {
+  const shows = () => env.ipc.argsOf('show_process_manager');
 
-  it('a primary pointer press opens it immediately as a toggle anchored to the button', async () => {
+  it('the bottom bar renders no Process Manager button but keeps Quick Launch and the task strip', async () => {
     await mount();
-    await fireEvent(launcherButton(), pointerEvent('pointerdown', { button: 0, isPrimary: true }));
-    await waitFor(() => expect(shows()).toHaveLength(1));
-    expect(shows()[0]).toMatchObject({ focusPid: null, toggle: true });
-    expect(typeof shows()[0].anchorLeft).toBe('number');
-    expect(typeof shows()[0].anchorWidth).toBe('number');
+    expect(screen.queryByRole('button', { name: 'Open process manager' })).toBeNull();
+    expect(document.querySelector('.process-manager-button')).toBeNull();
+    expect(screen.getByRole('toolbar', { name: 'Open windows' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Quick Launch' })).toBeTruthy();
   });
 
-  it('the click that follows a pointer press does not open it a second time', async () => {
+  it('the native open request is no longer handled by the bottom bar', async () => {
     await mount();
-    await fireEvent(launcherButton(), pointerEvent('pointerdown', { button: 0, isPrimary: true }));
-    await waitFor(() => expect(shows()).toHaveLength(1));
-    await fireEvent.click(launcherButton(), { detail: 1 });
-    await settle();
-    expect(shows()).toHaveLength(1);
-  });
-
-  it('keyboard activation (click without a pointer) still opens it', async () => {
-    await mount();
-    await fireEvent.click(launcherButton(), { detail: 0 });
-    await waitFor(() => expect(shows()).toHaveLength(1));
-  });
-
-  it('secondary and non-primary pointer presses do nothing', async () => {
-    await mount();
-    await fireEvent(launcherButton(), pointerEvent('pointerdown', { button: 2, isPrimary: true }));
-    await fireEvent(launcherButton(), pointerEvent('pointerdown', { button: 0, isPrimary: false }));
+    expect(env.events.listenerCount('process-manager:open-requested')).toBe(0);
+    await env.events.emit('process-manager:open-requested');
     await settle();
     expect(shows()).toHaveLength(0);
-  });
-
-  it('the native open request opens it as a toggle, hiding any task preview first', async () => {
-    await mount();
-    await env.events.emit('process-manager:open-requested');
-    await waitFor(() => expect(shows()).toHaveLength(1));
-    const list = env.commands();
-    expect(list.indexOf('hide_task_window_preview')).toBeLessThan(list.indexOf('show_process_manager'));
-  });
-
-  it('a failed show is contained', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await mount();
-    env.ipc.on('show_process_manager', () => { throw new Error('nope'); });
-    await fireEvent.click(launcherButton(), { detail: 0 });
-    await waitFor(() => expect(shows()).toHaveLength(1));
-    await settle();
-    expect(screen.getByRole('toolbar', { name: 'Open windows' })).toBeTruthy();
-    errors.mockRestore();
   });
 });
 

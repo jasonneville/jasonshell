@@ -71,6 +71,20 @@
         </div>
       {:else if id === 'mic'}
         <TopBarMicControl bind:this={mic} />
+      {:else if id === 'processes'}
+        <div class="processes-control" {@attach trackRef(refs, 'processes')}>
+          <MeltActionButton
+            class="process-manager-button"
+            ariaLabel="Open process manager"
+            tooltip="Process Manager"
+            onPointerDown={(event) => panels.handleProcessManagerPointerDown(event, () => order.drag.started)}
+            onPointerUp={panels.handleProcessManagerPointerUp}
+            onPointerCancel={() => panels.cancelProcessManagerPress()}
+            onClick={panels.handleProcessManagerClick}
+          >
+            <MaterialSymbolIcon name="monitor_heart" />
+          </MeltActionButton>
+        </div>
       {:else if id === 'sound'}
         <div class="sound-control" {@attach trackRef(refs, 'sound')}>
           <MeltActionButton class="sound-button" ariaLabel="Open sound controls" ariaHaspopup="dialog" ariaExpanded={panels.audioOpen} ariaControls="audio-panel" tooltip="Sound controls" onClick={toggle('audio')}>

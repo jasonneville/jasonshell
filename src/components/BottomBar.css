@@ -49,52 +49,19 @@
 /* Extend native hit testing through the bottom inset, not the painted face.
    The containing block is the button's padding box, hence the 1px border
    compensation. No extra control or event forwarding is involved. */
-.bottom-bar .quick-launch-button,
 .bottom-bar .task-button,
-.bottom-bar .process-manager-button {
+.bottom-bar .quick-launch-button {
   position: relative;
 }
 
 .bottom-bar .quick-launch-button::before,
-.bottom-bar .task-button::before,
-.bottom-bar .process-manager-button::before {
+.bottom-bar .task-button::before {
   bottom: -3px;
   content: '';
   left: -1px;
   position: absolute;
   right: -1px;
   top: calc(100% - 1px);
-}
-
-.bottom-bar .process-manager-button {
-  align-items: center;
-  align-self: stretch;
-  background: var(--js-color-surface-overlay);
-  border: 1px solid var(--js-color-border);
-  border-radius: var(--js-radius-sm);
-  box-shadow: var(--js-inset-highlight);
-  color: var(--js-color-text-muted);
-  cursor: pointer;
-  display: inline-flex;
-  flex: 0 0 1.55rem;
-  font-size: var(--js-text-body-strong);
-  font-weight: var(--js-weight-semibold);
-  height: auto;
-  justify-content: center;
-  line-height: 1;
-  padding: 0;
-  transition: background-color var(--js-duration-fast) var(--js-ease-standard), color var(--js-duration-fast) var(--js-ease-standard), box-shadow var(--js-duration-fast) var(--js-ease-standard);
-}
-
-.bottom-bar .process-manager-button:hover {
-  background: var(--js-color-control-hover);
-  box-shadow: var(--js-inset-highlight);
-  color: var(--js-color-text-strong);
-}
-
-.bottom-bar .process-manager-button:focus-visible {
-  outline: 2px solid var(--js-focus-color);
-  outline-offset: -2px;
 }
 
 .bottom-bar .launcher-strip {

@@ -44,9 +44,10 @@ test('task preview floats eight logical pixels above host or below fallback at s
   assert.match(normalized, /let below_y = host_position\.y \+ host_size\.height as i32 \+ margin;/);
 });
 
-test('process manager touches bottom bar above', () => {
+test('process manager opens flush below top bar', () => {
   const source = rust('process_manager.rs');
-  assertEdge(source, 'bottom_position.y - height as i32', 'PROCESS_MANAGER_MARGIN_PHYSICAL', 'process manager');
+  // Anchored under the top bar like the other top-bar panels; the bottom bar is no longer its host.
+  assertEdge(source, 'top_position.y + top_size.height as i32', 'PROCESS_MANAGER_MARGIN_PHYSICAL', 'process manager');
 });
 
 test('quick_launch_panel.rs touches bottom bar above', () => {

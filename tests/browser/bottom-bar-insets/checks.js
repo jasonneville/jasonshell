@@ -23,7 +23,8 @@ window.checkBottomBarInsets = async () => {
       near(`${prefix} intergroup gutter`, rect(groups[1]).left - g.right, 3);
       near(`${prefix} direct tile gutter`, rect(source.nextElementSibling).left - rect(source).right, 3);
       near(`${prefix} outer left inset`, rect(document.querySelector('.quick-launch-button')).left - b.left, 4);
-      near(`${prefix} outer right inset`, b.right - rect(document.querySelector('.process-manager-button')).right, 4);
+      near(`${prefix} outer right inset`, b.right - rect(document.querySelector('.taskbar-strip')).right, 4);
+      check(`${prefix} bottom bar renders no Process Manager launcher`, !document.querySelector('.process-manager-button'), null);
       // Tiles use the design-system small radius token (was a literal 2px before the UI kit); assert the token, not a pixel literal.
       near(`${prefix} tile corners`, parseFloat(css(source).borderTopLeftRadius), parseFloat(getComputedStyle(source).getPropertyValue('--js-radius-sm') || '2'));
       const accent = css(groups[0], '::before');
@@ -98,7 +99,7 @@ window.checkBottomBarInsets = async () => {
   }
   host.style.width = '280px';
   await new Promise(requestAnimationFrame);
-  check('narrow viewport utility endcap stays inside host', rect(document.querySelector('.process-manager-button')).right <= rect(host).right + 0.15);
+  check('narrow viewport task strip stays inside host', rect(document.querySelector('.taskbar-strip')).right <= rect(host).right + 0.15);
   check('overflow stays clipped', css(document.querySelector('.task-strip')).overflowX === 'hidden');
   host.style.width = '960px';
   return { total: results.length, failed: results.filter(r => !r.pass), results };
