@@ -3,6 +3,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
@@ -54,7 +55,7 @@ const previewButton = (view: RenderResult<any>) => view.getByRole('button', { na
 
 describe('Settings "Completion sound"', () => {
   it('shows Droplet by default and lists the seven sounds in order', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Advanced');
     await ready(view);
     expect(trigger(view).textContent).toContain('Droplet');
     await userEvent.setup().click(trigger(view));
@@ -69,16 +70,16 @@ describe('Settings "Completion sound"', () => {
 
   it('shows the stored sound, and Droplet when the stored value is unknown', async () => {
     stored.quickCommands = { ...stored.quickCommands, completionSound: 'settle' };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Advanced');
     await waitFor(() => expect(trigger(view)?.textContent).toContain('Settle'));
     view.unmount();
     stored.quickCommands = { ...stored.quickCommands, completionSound: 'bogus' };
-    const other = render(SettingsPanelSurface);
+    const other = await renderSettingsOn('Advanced');
     await waitFor(() => expect(trigger(other)?.textContent).toContain('Droplet'));
   });
 
   it('choosing Quiet Tick saves once with quickCommands.completionSound quiet-tick and every other field unchanged', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Advanced');
     await ready(view);
     const before = structuredClone(stored);
     await choose(view, 'Quiet Tick');
@@ -90,7 +91,7 @@ describe('Settings "Completion sound"', () => {
   });
 
   it('Preview plays the currently selected sound without saving', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Advanced');
     await ready(view);
     await userEvent.setup().click(previewButton(view));
     await waitFor(() => expect(previews).toEqual([{ sound: 'droplet' }]));
@@ -102,7 +103,7 @@ describe('Settings "Completion sound"', () => {
   });
 
   it('a failed preview shows non-blocking feedback, keeps the setting, and Preview stays usable', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Advanced');
     await ready(view);
     await choose(view, 'Marimba Fifth');
     await waitFor(() => expect(saves).toHaveLength(1));

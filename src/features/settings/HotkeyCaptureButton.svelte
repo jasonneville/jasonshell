@@ -18,6 +18,7 @@
   bind:this={element}
   type="button"
   class="hotkey-capture custom-hotkey-capture"
+  data-hotkey-target={target}
   data-flagged={flagged ? '' : undefined}
   aria-label={label}
   aria-describedby={describedBy}

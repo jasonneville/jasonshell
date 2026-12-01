@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button } from '../ui';
 
-  let { label, value, resolved, onChange, onReset, onValidityChange = () => {}, locating = false, onLocate, onSpotlight }: {
+  let { label, value, resolved, onChange, onReset, onValidityChange = () => {}, locating = false, onLocate, onSpotlight, contrast = null }: {
     label: string;
     value: string;
     resolved: string;
@@ -14,7 +14,10 @@
     onLocate?: () => void;
     /** Focus entered or left the field (`focus`/`blur`), or the pointer entered or left it (`hover`/`leave`). */
     onSpotlight?: (kind: 'focus' | 'blur' | 'hover' | 'leave') => void;
+    /** Estimated contrast of this foreground role against its surface, with the suggested minimum. */
+    contrast?: { ratio: number; target: number; against: string } | null;
   } = $props();
+  const contrastPasses = $derived(contrast ? contrast.ratio >= contrast.target : true);
   const fieldId = $props.id();
 
   let intermediate = $state<string | null>(null);
@@ -72,6 +75,11 @@
     <strong>{label}</strong>
     {#if value.includes('var(')}<small>Linked · override to unlink</small>{/if}
     {#if locating}<small class="theme-locate-state">Showing in shell…</small>{/if}
+    {#if contrast}
+      <small class="theme-contrast-hint" data-tone={contrastPasses ? 'pass' : 'warn'} title={`Estimated contrast on ${contrast.against}; suggested ${contrast.target}:1 or more`}>
+        <span class="theme-contrast-mark" aria-hidden="true"></span>{(Math.floor(contrast.ratio * 10) / 10).toFixed(1)}:1 on {contrast.against}{contrastPasses ? '' : ` · below ${contrast.target}:1`}
+      </small>
+    {/if}
   </div>
   <div class="theme-color-controls">
     <input type="color" aria-label={`${label} picker`} value={parts.hex} oninput={(event) => emit(event.currentTarget.value, parts.alpha)} />
@@ -102,6 +110,12 @@
   small { color: #abb9ce; font-size: var(--js-text-caption); }
   .theme-color-controls { display: grid; grid-template-columns: 2rem minmax(4.5rem, 1fr) minmax(6.3rem, .7fr) auto; gap: var(--js-space-1-5); align-items: center; }
   .theme-color-actions { display: flex; gap: var(--js-space-1); justify-content: flex-end; min-width: 0; }
+  .theme-contrast-hint { align-items: center; display: inline-flex; font-variant-numeric: tabular-nums; gap: var(--js-space-1); margin-left: auto; }
+  .theme-contrast-hint[data-tone='pass'] { color: var(--js-recovery-success-text); }
+  .theme-contrast-hint[data-tone='warn'] { color: var(--js-recovery-warning-text); font-weight: var(--js-weight-semibold); }
+  /* Shape as well as colour: a dot passes, a diamond warns. */
+  .theme-contrast-mark { background: currentColor; border-radius: var(--js-radius-full); height: var(--js-space-1-5); width: var(--js-space-1-5); }
+  .theme-contrast-hint[data-tone='warn'] .theme-contrast-mark { border-radius: 0; transform: rotate(45deg); }
   .theme-locate-state { color: var(--js-recovery-accent); font-weight: var(--js-weight-semibold); }
   input { background: #101722; border: 1px solid #58677e; border-radius: var(--js-radius-sm); color: #f1f5ff; min-width: 0; min-height: max(var(--js-target-min), var(--js-control-md)); width: 100%; font: inherit; font-size: var(--js-text-caption); padding: var(--js-space-1) var(--js-space-1-5); }
   input[type='color'] { padding: var(--js-space-0-5); cursor: pointer; }

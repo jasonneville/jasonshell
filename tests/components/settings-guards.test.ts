@@ -4,6 +4,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
@@ -35,7 +36,7 @@ describe('Settings power actions', () => {
     ['Turn Off', 'shutdown']
   ])('%s asks first and runs exactly once on confirm', async (label, action) => {
     const user = userEvent.setup();
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Updates & power');
     await user.click(await screen.findByRole('button', { name: label }));
     expect(screen.getByRole('alertdialog', { name: `Confirm ${label}` })).toBeTruthy();
     expect(powerCalls()).toHaveLength(0);
@@ -47,7 +48,7 @@ describe('Settings power actions', () => {
 
   it('Cancel runs nothing and closes the confirmation', async () => {
     const user = userEvent.setup();
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Updates & power');
     await user.click(await screen.findByRole('button', { name: 'Restart' }));
     const dialog = screen.getByRole('alertdialog', { name: 'Confirm Restart' });
     await user.click([...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Cancel')!);
@@ -58,7 +59,7 @@ describe('Settings power actions', () => {
   it('a rejected action stays open with its error and is not repeated', async () => {
     powerResult = async () => { throw new Error('not permitted'); };
     const user = userEvent.setup();
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Updates & power');
     await user.click(await screen.findByRole('button', { name: 'Sleep' }));
     await user.click(screen.getByRole('button', { name: 'Confirm Sleep' }));
     expect((await screen.findByText('not permitted')).getAttribute('role')).toBe('alert');
@@ -70,7 +71,7 @@ describe('Settings before the authoritative load', () => {
   it('hotkey and Stack Browser terminal controls stay disabled and nothing is saved', async () => {
     // Rust has not produced the first `settings` snapshot yet.
     feed.hold('settings');
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Shortcuts');
     const reset = await screen.findByRole<HTMLButtonElement>('button', { name: 'Reset shortcuts to defaults' });
     const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save shortcuts' });
     const terminal = view.container.querySelector<HTMLButtonElement>('button[aria-label="Stack Browser terminal"]')!;

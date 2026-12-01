@@ -20,6 +20,8 @@ async function open(page, base, theme, query = '') {
   await page.waitForFunction('window.customHotkeysFixture !== undefined', undefined, { timeout: 30_000 });
   const missing = await page.evaluate('window.customHotkeysFixture.missingCommands');
   assert.deepEqual(missing, [], `generated bindings lack ${missing.join(', ')}: run npm run bindings:generate after adding the commands`);
+  // Settings is paged now: open Shortcuts through the sidebar (the rail keeps the same accessible names).
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /^Shortcuts/ }).click();
   const region = page.getByRole('region', { name: 'Keyboard shortcuts' });
   await region.waitFor();
   await page.waitForFunction(() => !document.querySelector('[aria-label="Capture Search shortcut"]')?.hasAttribute('disabled'), undefined, { timeout: 30_000 });

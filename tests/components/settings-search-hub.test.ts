@@ -6,6 +6,7 @@ import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
@@ -69,7 +70,7 @@ async function ready(view: RenderResult<any>) {
 
 describe('Settings > Search > Clipboard history', () => {
   it('is a labelled switch that is off by default and describes what is stored', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const toggle = within(search).getByRole('switch', { name: 'Clipboard history' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
@@ -81,13 +82,13 @@ describe('Settings > Search > Clipboard history', () => {
 
   it('reflects a stored true value', async () => {
     stored.search = { ...stored.search, clipboardHistory: true };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     expect(within(search).getByRole('switch', { name: 'Clipboard history' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('turning it on saves once with only search.clipboardHistory changed', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const before = structuredClone(stored);
     await userEvent.setup().click(within(search).getByRole('switch', { name: 'Clipboard history' }));
@@ -100,7 +101,7 @@ describe('Settings > Search > Clipboard history', () => {
 
   it('turning it off saves false immediately without a confirmation dialog', async () => {
     stored.search = { ...stored.search, clipboardHistory: true };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     await userEvent.setup().click(within(search).getByRole('switch', { name: 'Clipboard history' }));
     await waitFor(() => expect(saves).toHaveLength(1));
@@ -110,7 +111,7 @@ describe('Settings > Search > Clipboard history', () => {
   });
 
   it('keyboard Space toggles it', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const toggle = within(search).getByRole('switch', { name: 'Clipboard history' });
     toggle.focus();
@@ -122,7 +123,7 @@ describe('Settings > Search > Clipboard history', () => {
   it('is disabled until settings load', async () => {
     // Rust has not produced the first `settings` snapshot yet.
     feed.hold('settings');
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(within(section(view)).getByRole('switch', { name: 'Clipboard history' }).hasAttribute('disabled')).toBe(true));
     feed.release('settings');
     await waitFor(() => expect(within(section(view)).getByRole('switch', { name: 'Clipboard history' }).hasAttribute('disabled')).toBe(false));
@@ -131,7 +132,7 @@ describe('Settings > Search > Clipboard history', () => {
 
 describe('Settings > Search > Search plugins', () => {
   it('lists every plugin with name, description, entry count and an off switch by default', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const group = await within(search).findByRole('group', { name: 'Search plugins' });
     for (const plugin of pluginList.plugins) {
@@ -143,7 +144,7 @@ describe('Settings > Search > Search plugins', () => {
   });
 
   it('shows per-plugin errors and load errors by file name without leaking paths', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const group = await within(search).findByRole('group', { name: 'Search plugins' });
     await within(group).findByRole('switch', { name: 'Enable Work tools' });
@@ -154,7 +155,7 @@ describe('Settings > Search > Search plugins', () => {
   });
 
   it('enabling a plugin saves search.enabledPlugins with that id appended and nothing else changed', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const before = structuredClone(stored);
     await userEvent.setup().click(await within(search).findByRole('switch', { name: 'Enable My links' }));
@@ -169,7 +170,7 @@ describe('Settings > Search > Search plugins', () => {
 
   it('disabling removes only that id', async () => {
     stored.search = { ...stored.search, enabledPlugins: ['my-links', 'work-tools'] };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const toggle = await within(search).findByRole('switch', { name: 'Enable My links' });
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
@@ -180,7 +181,7 @@ describe('Settings > Search > Search plugins', () => {
 
   it('keeps an enabled id whose plugin file disappeared visible so it can be switched off', async () => {
     stored.search = { ...stored.search, enabledPlugins: ['my-links', 'gone-plugin'] };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const group = await within(search).findByRole('group', { name: 'Search plugins' });
     const orphan = await within(group).findByRole('switch', { name: /Enable gone-plugin/ });
@@ -189,7 +190,7 @@ describe('Settings > Search > Search plugins', () => {
   });
 
   it('Reload plugins asks Rust to rescan and refreshes the list', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     await within(search).findByRole('switch', { name: 'Enable My links' });
     const callsBefore = pluginCalls.length;
@@ -203,7 +204,7 @@ describe('Settings > Search > Search plugins', () => {
 
   it('shows an honest empty state with the folder name when no plugin exists', async () => {
     pluginList = { plugins: [], loadErrors: [] };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     const group = await within(search).findByRole('group', { name: 'Search plugins' });
     await waitFor(() => expect(group.textContent).toContain('search-plugins'));
@@ -212,7 +213,7 @@ describe('Settings > Search > Search plugins', () => {
 
   it('a failed list shows an alert and leaves the clipboard switch usable', async () => {
     pluginFailure = 'plugin scan failed';
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     const search = await ready(view);
     await waitFor(() => expect(within(search).getByRole('alert').textContent).toContain('plugin scan failed'));
     expect(within(search).getByRole('switch', { name: 'Clipboard history' }).hasAttribute('disabled')).toBe(false);
@@ -220,7 +221,7 @@ describe('Settings > Search > Search plugins', () => {
 
   it('plugin switches never write when the list was not loaded', async () => {
     pluginFailure = 'plugin scan failed';
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await ready(view);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(saves).toHaveLength(0);

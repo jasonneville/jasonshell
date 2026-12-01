@@ -159,7 +159,7 @@ async function newDraft(p, name, accent) {
     await check('presentation Reset clears preview/default preferences but preserves saved custom collection', async () => {
       const collection = JSON.parse((await snap(owner)).saved).customThemes;
       await click(owner, 'Edit theme'); await input(owner, 'Accent hex', '#123456');
-      await click(owner, 'Reset');
+      await click(owner, 'Reset presentation');
       await owner.wait('!document.querySelector(".theme-name input")');
       await color(observer, original.accent);
       const state = JSON.parse((await snap(owner)).saved);

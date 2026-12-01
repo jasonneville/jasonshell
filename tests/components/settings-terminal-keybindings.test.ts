@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { IDLE_UPDATER, MISSING_SPEECH_MODEL } from '../support/settingsFeed';
 import { createUiStateIpc, type UiStateIpc } from '../support/uiStateIpc';
@@ -55,7 +56,7 @@ const press = async (target: Element, init: KeyboardEventInit) => { await fireEv
 
 describe('Settings terminal keybindings', () => {
   it('lists the nine actions with their default formatted chords', async () => {
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     for (const [label, chord] of LABELS) {
       const button = recorder(region, label);
@@ -66,7 +67,7 @@ describe('Settings terminal keybindings', () => {
   });
 
   it('records a new chord from the next keydown and persists overrides only', async () => {
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     await fireEvent.click(recorder(region, 'Focus pane up'));
     await press(document.activeElement ?? document.body, { code: 'KeyK', key: 'k', ctrlKey: true, shiftKey: true });
@@ -75,7 +76,7 @@ describe('Settings terminal keybindings', () => {
   });
 
   it('Escape cancels recording and saves nothing', async () => {
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     await fireEvent.click(recorder(region, 'Close pane'));
     await press(document.activeElement ?? document.body, { code: 'Escape', key: 'Escape' });
@@ -85,7 +86,7 @@ describe('Settings terminal keybindings', () => {
   });
 
   it('a chord already used by another action shows an inline error and is not saved', async () => {
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     await fireEvent.click(recorder(region, 'Focus pane up'));
     await press(document.activeElement ?? document.body, { code: 'ArrowRight', key: 'ArrowRight', altKey: true });
@@ -97,7 +98,7 @@ describe('Settings terminal keybindings', () => {
   });
 
   it('a reserved or invalid chord (Ctrl+C, bare key) shows an error and is not saved', async () => {
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     await fireEvent.click(recorder(region, 'Close pane'));
     await press(document.activeElement ?? document.body, { code: 'KeyC', key: 'c', ctrlKey: true });
@@ -110,7 +111,7 @@ describe('Settings terminal keybindings', () => {
   });
 
   it('a bare modifier press keeps recording and does not save', async () => {
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     await fireEvent.click(recorder(region, 'Next command'));
     await press(document.activeElement ?? document.body, { code: 'ControlLeft', key: 'Control', ctrlKey: true });
@@ -122,7 +123,7 @@ describe('Settings terminal keybindings', () => {
 
   it('per-row reset removes that override; Reset all restores every default', async () => {
     rust.seed('preferences', { terminalKeybindings: { closePane: 'Ctrl+Shift+Q', splitRight: 'Ctrl+Shift+R' } });
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     expect(recorder(region, 'Close pane').textContent).toContain('Ctrl+Shift+Q');
     await fireEvent.click(region.getByRole('button', { name: /reset.*close pane|close pane.*reset/i }));
@@ -134,7 +135,7 @@ describe('Settings terminal keybindings', () => {
   });
 
   it.each(['Backspace', 'Delete'])('%s while recording unbinds the action; per-row reset restores the default', async (key) => {
-    render(SettingsPanelSurface);
+    await renderSettingsOn('Shortcuts');
     const region = await section();
     await fireEvent.click(recorder(region, 'Close pane'));
     await press(document.activeElement ?? document.body, { code: key, key });

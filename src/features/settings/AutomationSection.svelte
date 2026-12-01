@@ -22,10 +22,10 @@
   };
 </script>
 
-<section class="settings-section automation" aria-labelledby="automation-heading">
-  <h2 id="automation-heading">Automation</h2>
+<div class="settings-section automation">
 
   <Switch
+    data-setting-id="automation.allow-automation-changes"
     checked={automation.flags.allowMutations}
     label="Allow automation to make changes"
     disabled={!settingsLoaded}
@@ -40,6 +40,7 @@
   </p>
 
   <Switch
+    data-setting-id="automation.allow-voice-changes"
     checked={automation.flags.allowVoiceMutations}
     label="Allow voice commands to make changes"
     disabled={!settingsLoaded}
@@ -55,7 +56,7 @@
   {#if automation.error}
     <InlineStatus tone="error">{automation.error}</InlineStatus>
   {/if}
-</section>
+</div>
 {#if automation.confirming}
   <StackConfirmDialog
     title={CONFIRM[automation.confirming].title}

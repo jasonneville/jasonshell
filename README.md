@@ -147,6 +147,8 @@ npm run tauri dev
 
 ### Custom themes
 
+Settings opens as a 960x640 flyout under the top bar (smaller on small screens) with a grouped sidebar: Appearance, Bars & clock, Shortcuts, Speech, Search, Automation, Updates & power, and Advanced. Use **Search settings** (Ctrl+F or `/`) to find any setting, flip simple toggles and selects right from the results, and jump to the rest. Badges flag updates, speech model problems, plugin errors and shortcut conflicts; a dot marks unsaved shortcut or theme drafts, which survive switching pages. **Exit JasonShell** sits at the bottom of the sidebar.
+
 Settings → Appearance includes the custom-theme editor. Select a built-in or saved theme, then use **Create copy** (or **Duplicate theme**) to make a named custom theme. Built-in themes remain unchanged. Saved custom themes can be edited, renamed through **Theme name**, duplicated, or deleted; deleting the active theme applies **Base Dark**.
 
 While editing, core colors and **Advanced colors & tints** preview across the shell. Color fields support hexadecimal color values and alpha; linked aliases can be overridden, while composite shadow/focus geometry remains preset-owned. Contrast guidance is a non-blocking estimate, not a native translucency guarantee. Hiding Settings keeps the draft; **Cancel** discards it and restores the saved theme. **Reset colors** restores the source-copy baseline, while **Save & apply** writes the collection and selection before closing the preview. Name-only edits still require Save. Each color's **Locate** button briefly flashes that color across the shell without changing the draft (a steady highlight instead of a flash when reduced motion is on). A small map of the shell above the color list shows where each color is used.

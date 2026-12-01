@@ -1,6 +1,7 @@
 import { render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { openSettingsPage } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
@@ -39,6 +40,7 @@ beforeEach(() => {
 
 async function mount() {
   const view = render(SettingsPanelSurface);
+  await openSettingsPage(view, 'Speech');
   await waitFor(() => expect(feed.ackCalls.some((ack) => ack.topic === 'speech-model')).toBe(true));
   return { view, speech: within(view.getByRole('region', { name: 'Speech' })) };
 }

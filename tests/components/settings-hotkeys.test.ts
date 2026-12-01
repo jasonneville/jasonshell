@@ -2,6 +2,7 @@ import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { openSettingsPage, renderSettingsOn } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
@@ -102,13 +103,14 @@ beforeEach(() => {
       return committed;
     }
     if (command === 'hide_settings_panel') return null;
+    if (command === 'list_search_plugins') return { plugins: [], loadErrors: [] };
     if (command === 'save_shell_bar_lock') return { ...committed, ui: { ...committed.ui, lockTopBarHeight: args?.request?.locked } };
     throw new Error(`Unexpected Settings hotkey IPC: ${command}`);
   }, 'settings-panel'));
 });
 
 async function mount() {
-  const view = render(SettingsPanelSurface);
+  const view = await renderSettingsOn('Shortcuts');
   const region = within(view.getByRole('region', { name: 'Keyboard shortcuts' }));
   await waitFor(() => expect((region.getByRole('button', { name: 'Capture Search shortcut' }) as HTMLButtonElement).disabled).toBe(false));
   return { view, region };
@@ -271,10 +273,15 @@ describe('seven-action shortcut draft acceptance', () => {
   it('unrelated bar control persists committed bindings and retains shortcut draft', async () => {
     const { view, region } = await mount();
     await capture(region, 'Search', 'X');
-    const toggle = view.getByRole('button', { name: 'Lock top bar', });
+    // The bar lock lives on Bars & clock; leaving Shortcuts keeps the draft (it only stops capture).
+    await openSettingsPage(view, 'Bars & clock');
+    const bars = view.getAllByRole('button').find((button) => button.hasAttribute('aria-expanded') && button.textContent!.trim().startsWith('Shell bars'))!;
+    if (bars.getAttribute('aria-expanded') === 'false') await fireEvent.click(bars);
+    const toggle = view.getByRole('switch', { name: 'Lock top bar', });
     await fireEvent.click(toggle);
     await waitFor(() => expect(tauriMocks().invoke.mock.calls.some(([command]) => command === 'save_shell_bar_lock')).toBe(true));
     expect(committed.hotkeys.search).toBe('Ctrl+Space');
+    await openSettingsPage(view, 'Shortcuts');
     expect(region.getByRole('button', { name: 'Capture Search shortcut' }).textContent).toContain('Alt+X');
     expect(writes()).toHaveLength(0);
   });

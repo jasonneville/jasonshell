@@ -25,7 +25,9 @@ for (const name of [
     const source = rust(name);
     const margin = name === 'speech_history_panel.rs' ? 'PANEL_MARGIN_PHYSICAL' :
       `${name.replace('.rs', '').toUpperCase()}_MARGIN_PHYSICAL`;
-    assertEdge(source, 'top_position.y + top_size.height as i32', margin, name);
+    // The Settings flyout computes its rect in the pure `settings_panel_rect`: bar bottom = top_y + top_height, no spacer.
+    const edge = name === 'settings_panel.rs' ? 'let bar_bottom = top_y + top_height;' : 'top_position.y + top_size.height as i32';
+    assertEdge(source, edge, margin, name);
   });
 }
 

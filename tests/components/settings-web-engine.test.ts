@@ -3,6 +3,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
 import { createSettingsFeed } from '../support/settingsFeed';
@@ -57,7 +58,7 @@ async function choose(view: RenderResult<any>, label: string, option: string) {
 describe('Settings "Web search engine"', () => {
   it('shows the loaded engine', async () => {
     stored.search = { ...stored.search, webEngine: 'bing' };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').textContent).toContain('Bing'));
   });
 
@@ -65,14 +66,14 @@ describe('Settings "Web search engine"', () => {
     loadMode = mode;
     // The first frame of a failing source is an error frame, not a snapshot.
     if (mode === 'fail') feed.fail('settings', 'unavailable');
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').textContent).toContain('Google'));
   });
 
   it('is disabled until settings load, then enabled; stays disabled after a failed load', async () => {
     loadMode = 'pending';
     feed.hold('settings');
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine')).toBeTruthy());
     expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(true);
     await waitFor(() => expect(feed.subscribeCalls.some((call) => call.topic === 'settings')).toBe(true));
@@ -84,13 +85,13 @@ describe('Settings "Web search engine"', () => {
     resetStateFeedsForTests();
     loadMode = 'fail';
     feed.fail('settings', 'unavailable');
-    const failed = render(SettingsPanelSurface);
+    const failed = await renderSettingsOn('Search');
     await waitFor(() => expect(failed.getByRole('alert').textContent).toContain('Shell settings unavailable'));
     expect(trigger(failed, 'Web search engine').matches(':disabled')).toBe(true);
   });
 
   it('choosing Brave saves once with search.webEngine brave and every other field unchanged', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(false));
     const before = structuredClone(stored);
     await choose(view, 'Web search engine', 'Brave');
@@ -108,7 +109,7 @@ describe('Settings "Web search engine"', () => {
       stored = settings;
       return Promise.resolve(structuredClone(settings));
     };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(false));
     await choose(view, 'Stack Browser terminal', 'PowerShell');
     await waitFor(() => expect(saves).toHaveLength(1));
@@ -124,7 +125,7 @@ describe('Settings "Web search engine"', () => {
   });
 
   it('a save merges into freshly loaded settings: bar height/lock changed after mount survive', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(false));
     // Another surface saved new bar settings after Settings mounted.
     stored.ui = { ...stored.ui, topBarHeightLogical: 41.2, bottomBarHeightLogical: 37.7, lockTopBarHeight: false, lockBottomBarHeight: false };
@@ -137,7 +138,7 @@ describe('Settings "Web search engine"', () => {
   });
 
   it('a field changed natively between mount and save (bar height, lock, hotkeys) is kept', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(false));
     stored.hotkeys = { ...stored.hotkeys, search: 'Ctrl+Alt+K' };
     await choose(view, 'Stack Browser terminal', 'Git Bash');
@@ -149,7 +150,7 @@ describe('Settings "Web search engine"', () => {
   it('a rejected first save does not block the next save', async () => {
     let calls = 0;
     saveHook = async (settings) => { if (++calls === 1) throw new Error('first fails'); stored = settings; return structuredClone(settings); };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(false));
     await choose(view, 'Web search engine', 'Brave');
     await waitFor(() => expect(view.getByRole('alert').textContent).toContain('first fails'));
@@ -161,7 +162,7 @@ describe('Settings "Web search engine"', () => {
 
   it('a rejected save shows the alert; the next successful save clears it', async () => {
     saveHook = async () => { throw new Error('disk full'); };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Search');
     await waitFor(() => expect(trigger(view, 'Web search engine').matches(':disabled')).toBe(false));
     await choose(view, 'Web search engine', 'Brave');
     await waitFor(() => expect(view.getByRole('alert').textContent).toContain('disk full'));

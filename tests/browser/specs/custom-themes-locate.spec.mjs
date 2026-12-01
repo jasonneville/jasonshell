@@ -10,81 +10,92 @@ useBrowser();
 // The shell window gives the Settings panel the window height, so the panel (not the document) scrolls.
 const SHELL_LAYOUT = 'html,body{height:100%;margin:0} body>nav,body>output{display:none} #app{height:100%}';
 
-// Runs in the page: where the focused control sits relative to the usage dock after a keyboard focus move.
+// Runs in the page: where the focused control sits relative to the Live preview region after a keyboard focus move.
+// The preview is a side column (sticky) on wide panels and stacks above the editor when the editor container is narrow;
+// either way a focused control must never sit under it.
 async function focusStop() {
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const node = document.activeElement;
-  const dock = document.querySelector('.theme-usage-dock');
-  const scroller = document.querySelector('.settings-panel');
-  const style = getComputedStyle(scroller);
-  const stickLine = scroller.getBoundingClientRect().top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop);
+  const preview = document.querySelector('.theme-editor [role="region"][aria-label="Live preview"]');
   const box = node.getBoundingClientRect();
-  const cover = dock.getBoundingClientRect();
+  const cover = preview.getBoundingClientRect();
+  const scroller = document.querySelector('.settings-content');
+  const view = scroller.getBoundingClientRect();
   return {
     name: node.getAttribute('aria-label') || node.closest('label')?.textContent.trim() || node.textContent.trim().slice(0, 40) || node.tagName,
     inEditor: !!node.closest('.theme-editor'),
-    afterDock: !dock.contains(node) && !!(dock.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING),
+    inPreview: preview.contains(node),
     field: [...document.querySelectorAll('.theme-color-field')].indexOf(node.closest('.theme-color-field')),
-    overlap: Math.max(0, Math.min(box.bottom, cover.bottom) - Math.max(box.top, cover.top)),
-    // Stuck: held at the scroller's top although its place in the flow has scrolled above it.
-    stuck: Math.abs(cover.top - stickLine) <= 1 && scroller.scrollTop > Number(dock.dataset.testFlowOffset) + 1
+    overlapX: Math.max(0, Math.min(box.right, cover.right) - Math.max(box.left, cover.left)),
+    overlapY: Math.max(0, Math.min(box.bottom, cover.bottom) - Math.max(box.top, cover.top)),
+    // The focused control is inside the scroller's viewport (focus scrolled it into view, not behind the preview).
+    visible: box.bottom > view.top && box.top < view.bottom
   };
 }
 
-test('Shift+Tab through the editor never leaves focus under the stuck usage dock; the map arrow animation ends', { timeout: 120_000 }, async () => {
-  const contextOptions = { viewport: { width: 1100, height: 760 }, reducedMotion: 'no-preference' };
-  await withFixture('custom-themes', 'dock', { contextOptions }, async ({ page, base }) => {
-    await page.goto(`${base}?surface=settings`);
-    await page.waitForFunction('!!window.themeFixture');
-    await page.addStyleTag({ content: SHELL_LAYOUT });
-    await page.getByRole('button', { name: 'Create copy' }).click();
-    await page.getByRole('textbox', { name: 'Theme name' }).waitFor();
-    await page.locator('.theme-advanced > summary').click();
+for (const [label, width] of [['wide side-by-side', 1100], ['narrow stacked', 640]]) {
+  test(`Shift+Tab through the editor never leaves focus under the Live preview (${label}); Locate shows the preview`, { timeout: 120_000 }, async () => {
+    const contextOptions = { viewport: { width, height: 760 }, reducedMotion: 'no-preference' };
+    await withFixture('custom-themes', `preview-${width}`, { contextOptions }, async ({ page, base }) => {
+      await page.goto(`${base}?surface=settings`);
+      await page.waitForFunction('!!window.themeFixture');
+      await page.addStyleTag({ content: SHELL_LAYOUT });
+      await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /^Appearance/ }).click();
+      await page.getByRole('button', { name: 'Create copy' }).click();
+      await page.getByRole('textbox', { name: 'Theme name' }).waitFor();
+      await page.locator('.theme-advanced > summary').click();
 
-    await page.getByRole('textbox', { name: 'Accent hex' }).focus();
-    await page.locator('.theme-usage-dock [data-spotlit]').first().waitFor();
-    const arrows = await page.evaluate(() => [...document.querySelectorAll('.theme-usage-dock [data-spotlit]:not(.backdrop)')]
-      .map((node) => { const style = getComputedStyle(node, '::before'); return { name: style.animationName, count: style.animationIterationCount }; }));
-    assert.ok(arrows.length > 0, 'a spotlit region draws an arrow');
-    for (const arrow of arrows) {
-      assert.notEqual(arrow.name, 'none', 'the arrow animates when motion is allowed');
-      assert.ok(Number.isFinite(Number(arrow.count)) && Number(arrow.count) > 0, `arrow iteration count is finite, got ${arrow.count}`);
-    }
+      const preview = page.locator('.theme-editor [role="region"][aria-label="Live preview"]');
+      await preview.waitFor();
+      await page.getByRole('textbox', { name: 'Accent hex' }).focus();
+      await preview.locator('[data-spotlit]').first().waitFor();
+      const arrows = await page.evaluate(() => [...document.querySelectorAll('.theme-editor [aria-label="Live preview"] [data-spotlit]:not(.backdrop)')]
+        .map((node) => { const style = getComputedStyle(node, '::before'); return { name: style.animationName, count: style.animationIterationCount }; }));
+      assert.ok(arrows.length > 0, 'a spotlit region draws an arrow');
+      for (const arrow of arrows) {
+        assert.notEqual(arrow.name, 'none', 'the arrow animates when motion is allowed');
+        assert.ok(Number.isFinite(Number(arrow.count)) && Number(arrow.count) > 0, `arrow iteration count is finite, got ${arrow.count}`);
+      }
 
-    const layout = await page.evaluate(() => {
-      const scroller = document.querySelector('.settings-panel');
-      const dock = document.querySelector('.theme-usage-dock');
-      scroller.scrollTop = 0;
-      const style = getComputedStyle(scroller);
-      dock.dataset.testFlowOffset = String(dock.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-        - parseFloat(style.borderTopWidth) - parseFloat(style.paddingTop));
-      return { overflowY: style.overflowY, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight,
-        position: getComputedStyle(dock).position, fields: document.querySelectorAll('.theme-color-field').length };
+      const layout = await page.evaluate(() => {
+        const scroller = document.querySelector('.settings-content');
+        const region = document.querySelector('.theme-editor [aria-label="Live preview"]');
+        scroller.scrollTop = 0;
+        return { overflowY: getComputedStyle(scroller).overflowY, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight,
+          position: getComputedStyle(region).position, fields: document.querySelectorAll('.theme-color-field').length };
+      });
+      assert.match(layout.overflowY, /auto|scroll/);
+      assert.ok(layout.scrollHeight > layout.clientHeight * 1.5, `the page scrolls (${layout.scrollHeight} in ${layout.clientHeight})`);
+      assert.ok(layout.fields > 20, `core and advanced fields are open (${layout.fields})`);
+      if (width >= 1000) assert.equal(layout.position, 'sticky', 'the preview stays in view beside the controls');
+
+      await page.getByRole('button', { name: 'Save & apply' }).focus();
+      const stops = [];
+      let leftEditor = false;
+      // At most a handful of tab stops per field; the cap only guards against a focus trap.
+      for (let step = 0; step < layout.fields * 8 && !leftEditor; step += 1) {
+        await page.keyboard.press('Shift+Tab');
+        const stop = await page.evaluate(focusStop);
+        if (stop.inEditor && !stop.inPreview) stops.push(stop); else leftEditor = true;
+      }
+      assert.ok(leftEditor, 'sweep reached the controls above the editor');
+      assert.equal(new Set(stops.map((stop) => stop.field).filter((index) => index >= 0)).size, layout.fields, 'every color field was visited');
+      const covered = stops.filter((stop) => stop.overlapX > 0.5 && stop.overlapY > 0.5);
+      assert.deepEqual(covered.map((stop) => `${stop.name}: ${stop.overlapX.toFixed(1)}x${stop.overlapY.toFixed(1)}px`), [], `focused controls under the preview (${stops.length} stops)`);
+      assert.deepEqual(stops.filter((stop) => !stop.visible).map((stop) => stop.name), [], 'every focused control is scrolled into view');
+
+      // Locate rings the preview and keeps it on screen.
+      await page.getByRole('button', { name: 'Locate Accent' }).click();
+      await page.waitForFunction(() => document.querySelector('.theme-editor [aria-label="Live preview"]')?.hasAttribute('data-locating'));
+      const shown = await page.evaluate(() => {
+        const box = document.querySelector('.theme-editor [aria-label="Live preview"]').getBoundingClientRect();
+        const view = document.querySelector('.settings-content').getBoundingClientRect();
+        return box.bottom > view.top && box.top < view.bottom;
+      });
+      assert.equal(shown, true, 'the located preview is visible');
     });
-    assert.match(layout.overflowY, /auto|scroll/);
-    assert.ok(layout.scrollHeight > layout.clientHeight * 2, `the panel scrolls (${layout.scrollHeight} in ${layout.clientHeight})`);
-    assert.equal(layout.position, 'sticky');
-    assert.ok(layout.fields > 20, `core and advanced fields are open (${layout.fields})`);
-
-    await page.getByRole('button', { name: 'Save & apply' }).focus();
-    const stops = [];
-    let leftDockSection = false;
-    // At most a handful of tab stops per field; the cap only guards against a focus trap.
-    for (let step = 0; step < layout.fields * 8 && !leftDockSection; step += 1) {
-      await page.keyboard.press('Shift+Tab');
-      const stop = await page.evaluate(focusStop);
-      if (stop.inEditor && stop.afterDock) stops.push(stop);
-      else leftDockSection = true;
-    }
-    // Non-vacuous: the sweep walked back past every field, mostly with the dock stuck over the scrolled content.
-    assert.ok(leftDockSection, 'sweep reached the controls above the dock');
-    assert.equal(new Set(stops.map((stop) => stop.field).filter((index) => index >= 0)).size, layout.fields, 'every color field was visited');
-    const stuck = stops.filter((stop) => stop.stuck).length;
-    assert.ok(stuck >= layout.fields * 2, `dock was stuck for only ${stuck} of ${stops.length} stops`);
-    const covered = stops.filter((stop) => stop.overlap > 0.5);
-    assert.deepEqual(covered.map((stop) => `${stop.name}: ${stop.overlap.toFixed(1)}px`), [], `focused controls under the dock (${stops.length} stops)`);
   });
-});
+}
 
 const MAGENTA = 'rgb(255, 0, 255)';
 const LIME = 'rgb(0, 255, 102)';

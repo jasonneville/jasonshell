@@ -6,15 +6,15 @@
 </script>
 
 <section class="settings-section" aria-labelledby="speech-model-heading">
-  <h2 id="speech-model-heading">Speech</h2>
+  <h3 id="speech-model-heading" class="speech-heading">Speech model</h3>
   <p class="settings-help">
      Choose a trusted Parakeet v2 int8 .tar, .tar.gz, .tgz, or folder once. JasonShell copies the model for offline use, including after restart. Archives need no manual extraction.
   </p>
   <div class="speech-model-actions" aria-busy={speech.busy}>
-    <Button disabled={speech.busy} onclick={speech.importArchive}>
+    <Button data-setting-id="speech.import-speech-model" disabled={speech.busy} onclick={speech.importArchive}>
       {speech.busy ? 'Installing speech model…' : 'Import speech model'}
     </Button>
-    <Button disabled={speech.busy} onclick={speech.importFolder}>
+    <Button data-setting-id="speech.import-speech-model-folder" disabled={speech.busy} onclick={speech.importFolder}>
       Import speech model folder
     </Button>
   </div>
@@ -25,3 +25,11 @@
     <p class="settings-error" role="alert">{speech.error}</p>
   {/if}
 </section>
+
+<style>
+  .speech-heading {
+    color: var(--js-fg-strong);
+    font: var(--js-type-body-strong);
+    margin: 0;
+  }
+</style>

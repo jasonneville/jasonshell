@@ -1,18 +1,27 @@
 <script lang="ts">
   import { Button } from '../../ui';
   import StackConfirmDialog from '../../components/StackConfirmDialog.svelte';
+  import SettingsPageIcon from './frame/SettingsPageIcon.svelte';
   import type { ExitController } from './powerExitControllers.svelte';
 
-  let { exit }: { exit: ExitController } = $props();
+  // Lives in the Settings sidebar footer. In the narrow rail only the icon shows; the name stays for assistive tech.
+  let { exit, compact = false }: { exit: ExitController; compact?: boolean } = $props();
 </script>
 
-<section class="settings-section settings-exit" data-js-theme-scope aria-labelledby="jasonshell-exit-heading">
-  <h2 id="jasonshell-exit-heading">JasonShell</h2>
-  <p class="settings-help">Exit JasonShell without turning off this PC.</p>
-  <Button variant="danger" disabled={exit.exiting} onclick={exit.open}>Exit JasonShell</Button>
-  {#if exit.exiting}<p role="status">Exiting JasonShell…</p>{/if}
-  {#if exit.error}<p class="settings-error" role="alert">{exit.error}</p>{/if}
-</section>
+<div class="settings-exit-footer">
+  <Button
+    class="settings-exit-button"
+    variant="danger"
+    disabled={exit.exiting}
+    title={compact ? 'Exit JasonShell' : undefined}
+    onclick={exit.open}
+  >
+    <SettingsPageIcon name="exit" />
+    <span class="settings-exit-label">Exit JasonShell</span>
+  </Button>
+  {#if exit.exiting}<p class="settings-exit-note" role="status">Exiting JasonShell…</p>{/if}
+  {#if exit.error}<p class="settings-error settings-exit-note" role="alert">{exit.error}</p>{/if}
+</div>
 {#if exit.confirming}
   <div class="settings-exit" data-js-theme-scope>
     <StackConfirmDialog

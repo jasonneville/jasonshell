@@ -90,7 +90,7 @@ test('Settings UI has accessible hotkey capture, conflict feedback, reset defaul
   const hotkeys = readSource('../src/lib/standardHotkeys.ts');
 
   assert.match(surface, /aria-labelledby="hotkeys-heading"/);
-  assert.match(surface, /<h2 id="hotkeys-heading">Keyboard shortcuts<\/h2>/);
+  assert.match(surface, /<h[23] id="hotkeys-heading">Keyboard shortcuts<\/h[23]>/);
   assert.match(surface, /aria-label=\{`Capture \$\{HOTKEY_ACTION_NAMES\[action\]\} shortcut`\}/);
   for (const name of ['Search', 'Terminal', 'Stack Browser']) assert.ok(hotkeys.includes(`'${name}'`));
   assert.match(surface, /aria-describedby=\{[^}]*hotkey[^}]*error/);

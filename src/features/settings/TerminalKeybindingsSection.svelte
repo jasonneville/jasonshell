@@ -129,13 +129,13 @@
 </script>
 
 {#if !ready}
-  <div class="settings-section terminal-keybindings" aria-busy="true">
-    <h2>Terminal keybindings</h2>
+  <div class="settings-section terminal-keybindings" data-setting-id="shortcuts.terminal-keybindings" aria-busy="true">
+    <h3>Terminal keybindings</h3>
     <p class="settings-help" role="status">{slow ? 'Saved preferences are unavailable, so terminal keybindings cannot be edited right now.' : 'Loading saved keybindings…'}</p>
   </div>
 {:else}
-<section bind:this={region} class="settings-section terminal-keybindings" aria-labelledby="terminal-keybindings-heading">
-  <h2 id="terminal-keybindings-heading">Terminal keybindings</h2>
+<section bind:this={region} class="settings-section terminal-keybindings" data-setting-id="shortcuts.terminal-keybindings" aria-labelledby="terminal-keybindings-heading">
+  <h3 id="terminal-keybindings-heading">Terminal keybindings</h3>
   <p id="terminal-keybindings-help" class="settings-help">These work while the terminal panel has focus; global shortcuts take precedence. Click a binding, then press Ctrl or Alt with a key. Backspace or Delete unbinds it; Escape cancels.</p>
   <ul class="terminal-keybinding-list">
     {#each TERMINAL_KEYBINDING_DEFINITIONS as definition (definition.id)}
@@ -188,6 +188,7 @@
 {/if}
 
 <style>
+  h3 { color: var(--js-color-text-strong); font: var(--js-type-body-strong); margin: 0; }
   .terminal-keybinding-list {
     display: grid;
     gap: var(--js-space-1-5);

@@ -1,49 +1,583 @@
+/* Settings frame (contract §3): title bar, Atelier sidebar (52px rail under 720px), page column, Spotlight sheet. */
 .settings-panel {
   background: var(--js-bg-surface-backdrop, var(--js-bg-surface));
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-lg);
   box-shadow: var(--js-elevation-3), var(--js-inset-highlight);
   color: var(--js-color-text);
-  display: flex;
-  flex-direction: column;
+  display: grid;
   font-family: var(--js-font-sans);
-  gap: var(--js-space-3);
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: var(--js-space-3);
-  scrollbar-color: var(--js-scrollbar-thumb) var(--js-scrollbar-track);
+  overflow: hidden;
   width: 100%;
 }
 
-.settings-panel-header,
-.settings-panel-footer {
-  align-items: center;
-  display: flex;
-  flex: 0 0 auto;
-  justify-content: space-between;
-  gap: var(--js-space-3);
+.settings-visually-hidden {
+  border: 0;
+  clip-path: inset(50%);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
 }
 
-.settings-panel-header p,
-.settings-panel-header h1 {
+/* Title bar */
+.settings-titlebar {
+  align-items: center;
+  border-bottom: 1px solid var(--js-stroke-soft);
+  display: flex;
+  gap: var(--js-space-3);
+  min-height: calc(var(--js-control-lg) + 2 * var(--js-space-2));
+  padding: var(--js-space-2) var(--js-space-2) var(--js-space-2) var(--js-space-4);
+}
+
+.settings-titlebar-crumb {
+  align-items: baseline;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--js-space-1-5);
+  min-width: 0;
+}
+
+.settings-titlebar-app,
+.settings-titlebar-sep {
+  color: var(--js-fg-muted);
+  font: var(--js-type-body);
+}
+
+.settings-titlebar-sep {
+  color: var(--js-fg-subtle);
+}
+
+.settings-titlebar h1 {
+  color: var(--js-fg-strong);
+  font: var(--js-type-body-strong);
   margin: 0;
 }
 
-.settings-panel-header p {
-  color: var(--js-color-accent);
-  font-size: var(--js-text-caption);
+.settings-titlebar-search {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.settings-titlebar-search .js-search-field {
+  width: min(100%, 22rem);
+}
+
+.settings-titlebar-search .js-input {
+  min-height: var(--js-control-lg);
+}
+
+/* Body: sidebar + content */
+.settings-body {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.settings-nav {
+  background: var(--js-surface-sunken);
+  border-right: 1px solid var(--js-stroke-soft);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.settings-nav-list {
+  align-content: start;
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--js-space-1);
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--js-space-1) var(--js-space-2) var(--js-space-2);
+  scrollbar-color: var(--js-scrollbar-thumb) var(--js-scrollbar-track);
+}
+
+.settings-nav-group {
+  display: grid;
+  gap: var(--js-space-0-5);
+}
+
+.settings-nav-heading {
+  color: var(--js-fg-subtle);
+  font: var(--js-type-caption);
   font-weight: var(--js-weight-semibold);
+  margin: 0;
+  padding: var(--js-space-3) var(--js-space-2) var(--js-space-1);
 }
 
-.settings-panel-header h1 {
-  color: var(--js-color-text-strong);
+.settings-nav .settings-nav-item {
+  border-radius: var(--js-radius-md);
+  color: var(--js-fg-muted);
+  gap: var(--js-space-2);
+  justify-content: flex-start;
+  min-height: var(--js-control-lg);
+  padding: 0 var(--js-space-2);
+  position: relative;
+  text-align: left;
+  /* Selection swaps instantly: a fading background left the old item lit next to the new one. */
+  transition: color var(--js-duration-fast) var(--js-ease-standard);
+  width: 100%;
+}
+
+/* Hover and press stay neutral. The kit's ghost hover is an accent tint almost equal to the selected fill
+   (0.16 vs 0.20 in Base Dark), so a hovered old item looked selected beside the current one. */
+.settings-nav .settings-nav-item:not([aria-current='page']):hover,
+.settings-nav .settings-nav-item:not([aria-current='page']):active {
+  background: var(--js-fill-control);
+  color: var(--js-fg);
+}
+
+.settings-nav .settings-nav-item[aria-current='page'],
+.settings-nav .settings-nav-item[aria-current='page']:is(:hover, :active) {
+  background: var(--js-fill-selected);
+  color: var(--js-fg-strong);
+}
+
+.settings-nav .settings-nav-item[aria-current='page'] .settings-page-icon {
+  color: var(--js-fg-accent);
+}
+
+.settings-nav .settings-nav-item[aria-current='page']::before {
+  background: var(--js-fill-accent);
+  border-radius: var(--js-radius-full);
+  bottom: var(--js-space-2);
+  content: '';
+  left: calc(-1 * var(--js-space-2));
+  position: absolute;
+  top: var(--js-space-2);
+  width: 3px;
+}
+
+.settings-nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-nav-badge {
+  align-items: center;
+  border: 1px solid var(--js-stroke-soft);
+  border-radius: var(--js-radius-full);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font: var(--js-type-caption);
+  min-height: var(--js-space-5);
+  padding: 0 var(--js-space-1-5);
+}
+
+.settings-nav-badge[data-tone='accent'] {
+  background: var(--js-color-accent-soft);
+  border-color: var(--js-stroke-accent);
+  color: var(--js-fg-strong);
+}
+
+.settings-nav-badge[data-tone='danger'] {
+  border-color: var(--js-stroke-danger);
+  color: var(--js-fg-danger);
+}
+
+.settings-nav-dot {
+  background: var(--js-status-warning);
+  border-radius: var(--js-radius-full);
+  flex: 0 0 auto;
+  height: var(--js-space-2);
+  width: var(--js-space-2);
+}
+
+.settings-nav-footer {
+  border-top: 1px solid var(--js-stroke-soft);
+  display: grid;
+  padding: var(--js-space-3);
+}
+
+.settings-exit-footer {
+  display: grid;
+  gap: var(--js-space-2);
+  min-width: 0;
+}
+
+.settings-nav .settings-exit-button {
+  width: 100%;
+}
+
+.settings-exit-note {
+  color: var(--js-fg-muted);
+  font: var(--js-type-caption);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-content-column {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+
+.settings-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--js-space-6) var(--js-space-8) var(--js-space-8);
+  scrollbar-color: var(--js-scrollbar-thumb) var(--js-scrollbar-track);
+}
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--js-space-3);
+  max-width: 46rem;
+}
+
+.settings-page[hidden] {
+  display: none;
+}
+
+.settings-page-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--js-space-3);
+  justify-content: space-between;
+  margin-bottom: var(--js-space-2);
+}
+
+.settings-page-head h2 {
+  color: var(--js-fg-strong);
   font: var(--js-type-title);
+  margin: 0;
 }
 
+.settings-page-head h2:focus:not(:focus-visible) {
+  outline: none;
+}
 
+.settings-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--js-space-2);
+}
 
+/* A search jump marks its row for about 2s. */
+.settings-content [data-setting-id] {
+  scroll-margin: var(--js-space-6);
+  transition:
+    outline-color var(--js-duration-normal) var(--js-ease-standard),
+    background-color var(--js-duration-normal) var(--js-ease-standard);
+}
+
+.settings-content [data-setting-id][data-highlighted='true'] {
+  background-color: var(--js-fill-selected);
+  border-radius: var(--js-radius-sm);
+  outline: 2px solid var(--js-stroke-focus);
+  outline-offset: 2px;
+}
+
+/* Spotlight sheet: browse tiles for an empty query, otherwise the results listbox. */
+.settings-search-sheet {
+  align-content: start;
+  background: var(--js-surface-flyout);
+  border: 1px solid var(--js-stroke);
+  border-radius: var(--js-radius-md);
+  box-shadow: var(--js-elevation-2);
+  display: grid;
+  gap: var(--js-space-1);
+  max-height: calc(100% - 2 * var(--js-space-2));
+  overflow-y: auto;
+  padding: var(--js-space-2);
+  position: absolute;
+  right: var(--js-space-3);
+  scrollbar-color: var(--js-scrollbar-thumb) var(--js-scrollbar-track);
+  top: var(--js-space-2);
+  width: min(32rem, calc(100% - 2 * var(--js-space-3)));
+  z-index: var(--js-z-popover);
+}
+
+.settings-search-sheet:focus {
+  outline: none;
+}
+
+.settings-search-sheet[hidden] {
+  display: none;
+}
+
+.settings-search-heading,
+.settings-search-count {
+  color: var(--js-fg-subtle);
+  font: var(--js-type-caption);
+  font-weight: var(--js-weight-semibold);
+  margin: 0;
+  padding: var(--js-space-1) var(--js-space-2);
+}
+
+.settings-search-tiles {
+  display: grid;
+  gap: var(--js-space-2);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  padding: 0 var(--js-space-1);
+}
+
+.settings-search-sheet .settings-search-tile {
+  align-items: center;
+  background: var(--js-surface-raised);
+  border: 1px solid var(--js-stroke-soft);
+  border-radius: var(--js-radius-md);
+  display: grid;
+  gap: var(--js-space-0-5) var(--js-space-2);
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-items: start;
+  padding: var(--js-space-2) var(--js-space-3);
+  text-align: left;
+  white-space: normal;
+}
+
+.settings-search-sheet .settings-search-tile:hover {
+  background: var(--js-fill-hover);
+  border-color: var(--js-stroke-accent);
+}
+
+.settings-search-tile .settings-page-icon {
+  color: var(--js-fg-accent);
+}
+
+.settings-search-tile-label {
+  color: var(--js-fg);
+}
+
+.settings-search-tile-meta {
+  color: var(--js-fg-subtle);
+  font: var(--js-type-caption);
+  grid-column: 2;
+}
+
+.settings-search-hint {
+  color: var(--js-fg-subtle);
+  font: var(--js-type-caption);
+  margin: 0;
+  padding: var(--js-space-1) var(--js-space-2);
+}
+
+.settings-search-list {
+  display: grid;
+  gap: var(--js-space-0-5);
+}
+
+.settings-result {
+  align-items: center;
+  border-radius: var(--js-radius-md);
+  cursor: pointer;
+  display: flex;
+  gap: var(--js-space-3);
+  min-height: var(--js-space-8);
+  padding: var(--js-space-1-5) var(--js-space-2);
+}
+
+.settings-result:hover,
+.settings-result[aria-selected='true'] {
+  background: var(--js-fill-hover);
+}
+
+.settings-result[aria-selected='true'] {
+  box-shadow: inset 0 0 0 1px var(--js-stroke-accent);
+}
+
+.settings-result-icon {
+  align-items: center;
+  background: var(--js-fill-subtle);
+  border-radius: var(--js-radius-md);
+  color: var(--js-fg-accent);
+  display: flex;
+  flex: 0 0 auto;
+  height: var(--js-control-lg);
+  justify-content: center;
+  width: var(--js-control-lg);
+}
+
+.settings-result-text {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-result-label,
+.settings-result-crumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-result-label {
+  color: var(--js-fg);
+  font: var(--js-type-body);
+}
+
+.settings-result-crumb {
+  color: var(--js-fg-subtle);
+  font: var(--js-type-caption);
+}
+
+.settings-result-control {
+  flex: 0 0 auto;
+  max-width: 45%;
+}
+
+.settings-result-control .js-select {
+  max-width: 11rem;
+}
+
+.settings-search-empty {
+  color: var(--js-fg-muted);
+  display: grid;
+  gap: var(--js-space-2);
+  justify-items: center;
+  padding: var(--js-space-6) var(--js-space-4);
+  text-align: center;
+}
+
+.settings-search-empty p {
+  font: var(--js-type-body);
+  margin: 0;
+}
+
+.settings-search-empty strong {
+  color: var(--js-fg);
+  display: block;
+}
+
+/* Rail: under 720px the sidebar keeps only icons; names stay as title tooltips and for assistive tech. */
+@media (max-width: 719.98px) {
+  .settings-body {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+
+  .settings-titlebar {
+    padding-left: var(--js-space-3);
+  }
+
+  .settings-nav-list {
+    justify-items: center;
+    padding: var(--js-space-2) 0;
+  }
+
+  .settings-nav-group {
+    gap: var(--js-space-1);
+    justify-items: center;
+  }
+
+  .settings-nav-group + .settings-nav-group {
+    border-top: 1px solid var(--js-stroke-soft);
+    padding-top: var(--js-space-1);
+  }
+
+  .settings-nav-heading {
+    display: none;
+  }
+
+  .settings-nav .settings-nav-item {
+    height: var(--js-space-8);
+    justify-content: center;
+    min-height: var(--js-space-8);
+    padding: 0;
+    width: var(--js-space-8);
+  }
+
+  .settings-nav-label,
+  .settings-exit-label {
+    border: 0;
+    clip-path: inset(50%);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  .settings-nav-badge {
+    border: 0;
+    height: var(--js-space-2);
+    min-height: 0;
+    padding: 0;
+    position: absolute;
+    right: var(--js-space-1);
+    top: var(--js-space-1);
+    width: var(--js-space-2);
+  }
+
+  .settings-nav-badge[data-tone='accent'] {
+    background: var(--js-fill-accent);
+  }
+
+  .settings-nav-badge[data-tone='danger'] {
+    background: var(--js-fg-danger);
+  }
+
+  .settings-nav-badge-short {
+    display: none;
+  }
+
+  .settings-nav-dot {
+    bottom: var(--js-space-1);
+    position: absolute;
+    right: var(--js-space-1);
+  }
+
+  .settings-nav-footer {
+    justify-items: center;
+    padding: var(--js-space-2) 0;
+  }
+
+  .settings-nav .settings-exit-button {
+    height: var(--js-space-8);
+    padding: 0;
+    width: var(--js-space-8);
+  }
+
+  .settings-exit-note {
+    display: none;
+  }
+
+  .settings-content {
+    padding: var(--js-space-4);
+  }
+}
+
+@media (max-width: 30rem) {
+  .settings-titlebar-app,
+  .settings-titlebar-sep {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .settings-nav .settings-nav-item[aria-current='page'] {
+    outline: 2px solid Highlight;
+  }
+
+  .settings-nav-dot,
+  .settings-nav-badge {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+  }
+
+  .settings-content [data-setting-id][data-highlighted='true'] {
+    outline-color: Highlight;
+  }
+}
 
 .settings-section {
   background: var(--js-color-surface-overlay);
@@ -436,10 +970,6 @@
   gap: var(--js-space-1-5);
 }
 
-.settings-panel-footer {
-  margin-top: 0;
-  padding-bottom: var(--js-space-1);
-}
 
 .settings-exit {
   --js-color-text: #f1f5ff;
@@ -459,10 +989,4 @@
   --js-focus-ring: 0 0 0 2px #b5d0ff;
   --js-focus-color: #b5d0ff;
   color: #f1f5ff;
-}
-.settings-section.settings-exit {
-  background: #182231;
-  border: 1px solid #58677e;
-  border-radius: var(--js-radius-md);
-  padding: var(--js-space-3);
 }

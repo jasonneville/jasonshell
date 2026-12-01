@@ -2,6 +2,7 @@ import type { RenderResult } from '@testing-library/svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Settings from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
 import { defaultShellSettings } from '../../src/lib/settings';
@@ -39,7 +40,7 @@ beforeEach(() => {
 });
 function captureAck(revision: number) { return {leaseId:'exit-draft-lease',revision,sequence:0,expiresInMs:2000,registeredBindings:Object.values(committed.hotkeys)}; }
 async function mount() {
-  const view=render(Settings);
+  const view=await renderSettingsOn('Shortcuts');
   const region=within(view.getByRole('region',{name:'Keyboard shortcuts'}));
   await waitFor(()=>expect((region.getByRole('button',{name:'Capture Search shortcut'}) as HTMLButtonElement).disabled).toBe(false));
   return {view,region};

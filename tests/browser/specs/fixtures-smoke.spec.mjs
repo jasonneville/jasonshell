@@ -12,6 +12,7 @@ const fixtures = [
   { name: 'forced-colors-focus', path: '' },
   { name: 'graceful-exit', path: '?surface=control' },
   { name: 'quick-command-notifications', path: '' },
+  { name: 'settings-overhaul', path: '' },
   { name: 'stack-drag', path: '' },
   { name: 'stack-external-refresh', path: '' },
   { name: 'stack-git-refresh', path: '' },

@@ -56,7 +56,7 @@ test('settings panel exposes live theme, font, date, clock, and useful UI prefer
   }
   // Theme interaction is now a production child with coordinated draft
   // confirmation; mounted coverage lives in components/theme-editor.test.ts.
-  assert.match(settingsPanelSource, /import ThemeEditor from '\.\/ThemeEditor\.svelte'/);
+  assert.match(settingsPanelSource, /import ThemeEditor from '(?:\.\/|\.\.\/\.\.\/components\/)ThemeEditor\.svelte'/);
   assert.match(settingsPanelSource, /<ThemeEditor\b/);
   assert.equal(control('src/components/ThemeEditor.svelte', 'Theme').name, 'Select');
   assert.match(themeEditorSource, /await requestShellThemeSelection\(id\)/);
@@ -104,7 +104,8 @@ test('settings panel keeps Stack Browser terminal profile inside JSON shell sett
 });
 
 test('settings panel scrolls vertically so lower controls remain reachable', () => {
-  const rootBlock = settingsPanelCss.match(/\.settings-panel \{[\s\S]*?\n\}/)?.[0] ?? '';
+  // Page content column (right of the sidebar) is the scroll container; the root frame never scrolls.
+  const rootBlock = settingsPanelCss.match(/\.settings-content \{[\s\S]*?\n\}/)?.[0] ?? '';
   assert.match(rootBlock, /overflow-y: auto;/);
   assert.match(rootBlock, /scrollbar-color: var\(--js-scrollbar-thumb\) var\(--js-scrollbar-track\)/);
   assert.doesNotMatch(rootBlock, /overflow: hidden;/);

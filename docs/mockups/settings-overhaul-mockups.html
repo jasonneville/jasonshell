@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings Overhaul Concepts</title>
+<style>
+/* Settings overhaul study. Offline, dark only, no external requests.
+   Tokens mirror src/app.css (base-dark palette, --js-color-*) and src/ui/tokens.css (type ramp 12/13/14/16/20/28,
+   radius 4/8/12, 4px spacing grid). Every concept below is painted only from these roles, so a custom theme or
+   preset would re-skin it the same way the real panel is re-skinned. Settings, labels and options are the real
+   inventory from src/features/settings/*; values (versions, plugin names, custom rows) are sample data.
+   Anything marked "Suggested" does not exist today. Icons are inline stand-ins. */
+:root{
+  color-scheme:dark;
+  --js-color-bg:#090c13;
+  --js-color-text:#eef3ff;--js-color-text-strong:#fbfdff;
+  --js-color-text-muted:rgba(222,230,248,.7);--js-color-text-subtle:rgba(222,230,248,.5);
+  --js-color-surface:rgba(13,17,27,.985);--js-color-surface-raised:rgba(24,30,43,.985);
+  --js-color-surface-sunken:rgba(7,10,17,.82);--js-color-surface-overlay:rgba(255,255,255,.055);
+  --js-color-control:rgba(255,255,255,.07);--js-color-control-hover:rgba(138,167,255,.16);--js-color-control-active:rgba(138,167,255,.24);
+  --js-color-border:rgba(227,235,255,.14);--js-color-border-soft:rgba(227,235,255,.08);
+  --js-color-accent:#8aa7ff;--js-color-accent-soft:rgba(138,167,255,.18);--js-color-accent-border:rgba(138,167,255,.54);
+  --js-color-selected:rgba(138,167,255,.2);
+  --js-color-success:rgba(92,214,149,.18);--js-color-success-border:rgba(92,214,149,.42);
+  --js-color-warning:rgba(245,191,92,.18);--js-color-warning-border:rgba(245,191,92,.44);
+  --js-color-error:rgba(255,84,104,.15);--js-color-error-border:rgba(255,119,137,.46);--js-color-error-text:#ffdfe4;
+  --js-status-success:#5cd695;--js-status-warning:#ffd54f;--js-status-danger:#ff8a80;
+  --js-font-sans:'Segoe UI Variable Text','Google Sans','Segoe UI',system-ui,sans-serif;
+  --js-font-mono:'Google Sans Code','Cascadia Code','Cascadia Mono',Consolas,ui-monospace,monospace;
+  --t-cap:12px;--t-body:13px;--t-strong:14px;--t-sub:16px;--t-title:20px;--t-disp:28px;
+  --r-sm:4px;--r-md:8px;--r-lg:12px;--r-full:999px;
+  --s1:4px;--s15:6px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;
+  --ctl-h:32px;--ctl-h-sm:26px;
+  --elev-3:0 18px 50px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4);
+  --inset-hi:inset 0 1px 0 rgba(255,255,255,.05);
+  --focus:0 0 0 2px var(--js-color-bg),0 0 0 4px var(--js-color-accent);
+  --ease:cubic-bezier(.2,.8,.2,1);--dur:160ms;
+}
+@media (prefers-reduced-motion:reduce){:root{--dur:0ms}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:
+  radial-gradient(1200px 600px at 10% -10%,rgba(138,167,255,.10),transparent 60%),
+  radial-gradient(900px 500px at 100% 0%,rgba(189,147,249,.06),transparent 60%),var(--js-color-bg);
+  color:var(--js-color-text);font:400 var(--t-body)/1.45 var(--js-font-sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:none;box-shadow:var(--focus)}
+code,kbd,.mono{font-family:var(--js-font-mono)}
+.ic{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ic.lg{width:20px;height:20px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---------- Page chrome ---------- */
+.switcher{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4);
+  background:rgba(9,12,19,.88);backdrop-filter:blur(14px);border-bottom:1px solid var(--js-color-border-soft);overflow-x:auto;scrollbar-width:none}
+.switcher strong{font-size:var(--t-strong);color:var(--js-color-text-strong);white-space:nowrap;margin-right:var(--s2)}
+.switcher a{display:inline-flex;align-items:center;gap:var(--s15);padding:var(--s15) var(--s3);border-radius:var(--r-full);color:var(--js-color-text-muted);
+  text-decoration:none;white-space:nowrap;border:1px solid transparent;transition:background var(--dur),color var(--dur)}
+.switcher a span{font:600 11px/1 var(--js-font-mono);color:var(--js-color-text-subtle)}
+.switcher a:hover{background:var(--js-color-control);color:var(--js-color-text)}
+.switcher a[aria-current=true]{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.switcher a[aria-current=true] span{color:var(--js-color-accent)}
+.intro{max-width:1080px;margin:0 auto;padding:var(--s8) var(--s4) var(--s4)}
+.intro h1{font:600 var(--t-disp)/1.2 var(--js-font-sans);margin:0 0 var(--s2);color:var(--js-color-text-strong);letter-spacing:-.01em}
+.intro p{color:var(--js-color-text-muted);max-width:820px;margin:0 0 var(--s3)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--s3);margin-top:var(--s4)}
+.fact{background:var(--js-color-surface);border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);padding:var(--s3) var(--s4)}
+.fact b{display:block;color:var(--js-color-text-strong);font-size:var(--t-strong);margin-bottom:var(--s1)}
+.fact p{margin:0;font-size:var(--t-cap)}
+.concept{max-width:1180px;margin:0 auto;padding:var(--s8) var(--s4) var(--s4)}
+.concept-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:var(--s6);align-items:start;margin-bottom:var(--s4)}
+@media (max-width:860px){.concept-head{grid-template-columns:1fr}}
+.concept-head .num{font:600 var(--t-cap)/1 var(--js-font-mono);color:var(--js-color-accent);letter-spacing:.08em}
+.concept-head h2{font:600 var(--t-title)/1.25 var(--js-font-sans);margin:var(--s15) 0 var(--s2);color:var(--js-color-text-strong)}
+.concept-head p{margin:0;color:var(--js-color-text-muted)}
+.meta{display:flex;flex-wrap:wrap;gap:var(--s15);margin-top:var(--s3)}
+.pt{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3)}
+@media (max-width:560px){.pt{grid-template-columns:1fr}}
+.pt div{background:var(--js-color-surface);border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);padding:var(--s3)}
+.pt h3{margin:0 0 var(--s15);font:600 var(--t-cap)/1.3 var(--js-font-sans);letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+.pt ul{margin:0;padding-left:var(--s4);font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.pt li+li{margin-top:2px}
+.stage{overflow-x:auto;padding:var(--s4) 0 var(--s6);margin:0 calc(var(--s4) * -1);padding-inline:var(--s4)}
+.frame{position:relative;margin:0 auto;background:var(--js-color-surface);border:1px solid var(--js-color-border);border-radius:var(--r-lg);
+  box-shadow:var(--elev-3),var(--inset-hi);overflow:hidden;display:flex;flex-direction:column}
+.frame-label{text-align:center;font:var(--t-cap)/1 var(--js-font-mono);color:var(--js-color-text-subtle);margin-top:var(--s3)}
+
+/* ---------- Shared primitives (map to src/ui runes primitives) ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s15);height:var(--ctl-h);padding:0 var(--s3);border-radius:var(--r-md);
+  border:1px solid var(--js-color-border);background:var(--js-color-control);color:var(--js-color-text);cursor:pointer;white-space:nowrap;
+  transition:background var(--dur),border-color var(--dur)}
+.btn:hover{background:var(--js-color-control-hover)}
+.btn:active{background:var(--js-color-control-active)}
+.btn.primary{background:var(--js-color-accent);border-color:transparent;color:#0b1020;font-weight:600}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.danger{background:var(--js-color-error);border-color:var(--js-color-error-border);color:var(--js-color-error-text)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--js-color-text-muted)}
+.btn.ghost:hover{background:var(--js-color-control);color:var(--js-color-text)}
+.btn.sm{height:var(--ctl-h-sm);padding:0 var(--s2);font-size:var(--t-cap);border-radius:var(--r-sm)}
+.btn.icon{width:var(--ctl-h);padding:0}
+.btn.sm.icon{width:var(--ctl-h-sm)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.sw{position:relative;flex:0 0 auto;width:38px;height:22px;border-radius:var(--r-full);border:1px solid var(--js-color-border);background:var(--js-color-surface-sunken);cursor:pointer;padding:0;transition:background var(--dur),border-color var(--dur)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--js-color-text-muted);transition:transform var(--dur) var(--ease),background var(--dur)}
+.sw[aria-checked=true]{background:var(--js-color-accent);border-color:transparent}
+.sw[aria-checked=true]::after{transform:translateX(16px);background:#0b1020}
+.sw[disabled]{opacity:.45;cursor:not-allowed}
+.sel{position:relative;display:inline-flex;align-items:center;justify-content:space-between;gap:var(--s2);height:var(--ctl-h);min-width:180px;padding:0 var(--s2) 0 var(--s3);
+  border-radius:var(--r-md);border:1px solid var(--js-color-border);background:var(--js-color-control);cursor:pointer;color:var(--js-color-text)}
+.sel::after{content:"";width:7px;height:7px;border-right:1.6px solid var(--js-color-text-muted);border-bottom:1.6px solid var(--js-color-text-muted);transform:rotate(45deg) translate(-2px,-2px);margin-left:var(--s2)}
+.sel:hover{background:var(--js-color-control-hover)}
+.sel.sm{height:var(--ctl-h-sm);min-width:0;font-size:var(--t-cap);border-radius:var(--r-sm)}
+.inp{height:var(--ctl-h);padding:0 var(--s3);border-radius:var(--r-md);border:1px solid var(--js-color-border);background:var(--js-color-surface-sunken);min-width:0}
+.inp::placeholder{color:var(--js-color-text-subtle)}
+.inp:focus-visible{border-color:var(--js-color-accent-border)}
+.inp.sm{height:var(--ctl-h-sm);font-size:var(--t-cap);border-radius:var(--r-sm)}
+kbd{display:inline-flex;align-items:center;gap:3px;font-size:var(--t-cap);color:var(--js-color-text-strong)}
+kbd i{font-style:normal;padding:1px 6px;border-radius:var(--r-sm);background:var(--js-color-surface-overlay);border:1px solid var(--js-color-border);border-bottom-width:2px;line-height:16px}
+.cap{display:inline-flex;align-items:center;justify-content:center;min-width:132px;height:var(--ctl-h);padding:0 var(--s2);border-radius:var(--r-md);border:1px solid var(--js-color-border);
+  background:var(--js-color-surface-sunken);cursor:pointer;transition:background var(--dur),border-color var(--dur)}
+.cap:hover{border-color:var(--js-color-accent-border)}
+.cap[aria-pressed=true]{background:var(--js-color-selected);border-color:var(--js-color-accent);animation:pulse 1.2s infinite}
+.cap[aria-pressed=true]::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--js-status-danger);margin-right:var(--s15)}
+.cap[data-changed]{border-color:var(--js-color-warning-border)}
+.cap[data-flagged]{border-color:var(--js-color-error-border)}
+.cap .unset{color:var(--js-color-text-subtle);font-size:var(--t-cap)}
+.cap.sm{height:var(--ctl-h-sm);min-width:110px;border-radius:var(--r-sm)}
+@keyframes pulse{50%{border-color:var(--js-color-accent-border)}}
+@media (prefers-reduced-motion:reduce){.cap[aria-pressed=true]{animation:none}}
+.chip{display:inline-flex;align-items:center;gap:var(--s1);height:22px;padding:0 var(--s2);border-radius:var(--r-full);font-size:var(--t-cap);
+  background:var(--js-color-control);border:1px solid var(--js-color-border-soft);color:var(--js-color-text-muted);white-space:nowrap}
+.chip.acc{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.chip.ok{background:var(--js-color-success);border-color:var(--js-color-success-border);color:var(--js-color-text-strong)}
+.chip.warn{background:var(--js-color-warning);border-color:var(--js-color-warning-border);color:var(--js-color-text-strong)}
+.chip.err{background:var(--js-color-error);border-color:var(--js-color-error-border);color:var(--js-color-error-text)}
+.chip.sug{background:transparent;border-style:dashed;border-color:var(--js-color-accent-border);color:var(--js-color-accent)}
+button.chip{cursor:pointer}
+button.chip[aria-pressed=true]{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.help{color:var(--js-color-text-muted);font-size:var(--t-cap);margin:0}
+.ok-text{color:var(--js-status-success)}
+.err-text{color:var(--js-status-danger)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--js-status-warning);display:inline-block}
+.dot.ok{background:var(--js-status-success)}.dot.acc{background:var(--js-color-accent)}.dot.err{background:var(--js-status-danger)}
+.titlebar{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s2) var(--s2) var(--s4);border-bottom:1px solid var(--js-color-border-soft);min-height:48px}
+.titlebar h1{margin:0;font:600 var(--t-strong)/1.2 var(--js-font-sans);color:var(--js-color-text-strong)}
+.titlebar .eyebrow{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+.grow{flex:1 1 auto;min-width:0}
+.searchbox{display:flex;align-items:center;gap:var(--s2);height:var(--ctl-h);padding:0 var(--s3);border-radius:var(--r-md);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);color:var(--js-color-text-muted)}
+.searchbox input{flex:1;min-width:0;border:0;background:transparent;outline:none}
+.searchbox:focus-within{border-color:var(--js-color-accent-border);box-shadow:0 0 0 3px var(--js-color-accent-soft)}
+.draftbar{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s2) var(--s2) var(--s4);background:var(--js-color-surface-raised);border-top:1px solid var(--js-color-warning-border);
+  box-shadow:0 -10px 30px rgba(0,0,0,.35)}
+.draftbar[hidden]{display:none}
+.draftbar .msg{flex:1;display:flex;align-items:center;gap:var(--s2);min-width:0;color:var(--js-color-text)}
+.draftbar.saved{border-top-color:var(--js-color-success-border)}
+.overlay{position:absolute;inset:0;background:rgba(3,5,10,.62);display:grid;place-items:center;z-index:20;padding:var(--s4)}
+.overlay[hidden]{display:none}
+.dialog{width:min(380px,100%);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);border-radius:var(--r-lg);box-shadow:var(--elev-3);padding:var(--s5)}
+.dialog h3{margin:0 0 var(--s2);font:600 var(--t-sub)/1.3 var(--js-font-sans);color:var(--js-color-text-strong)}
+.dialog p{margin:0 0 var(--s4);color:var(--js-color-text-muted)}
+.dialog .acts{display:flex;justify-content:flex-end;gap:var(--s2)}
+.skel{height:12px;border-radius:var(--r-sm);background:linear-gradient(90deg,var(--js-color-control),var(--js-color-surface-overlay),var(--js-color-control));background-size:200% 100%;animation:sk 1.4s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:rgba(227,235,255,.18) transparent}
+
+/* ================= C1 Atelier ================= */
+.m1{width:960px;height:640px}
+.m1 .body{flex:1;display:grid;grid-template-columns:232px minmax(0,1fr);min-height:0}
+.m1 nav{border-right:1px solid var(--js-color-border-soft);background:var(--js-color-surface-sunken);display:flex;flex-direction:column;min-height:0}
+.m1 nav .list{flex:1;padding:var(--s2);overflow:auto}
+.m1 .group{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--js-color-text-subtle);padding:var(--s3) var(--s2) var(--s1)}
+.m1 .nav-item{display:flex;align-items:center;gap:var(--s2);width:100%;height:32px;padding:0 var(--s2);border:0;border-radius:var(--r-md);background:transparent;color:var(--js-color-text-muted);cursor:pointer;text-align:left;position:relative}
+.m1 .nav-item:hover{background:var(--js-color-control);color:var(--js-color-text)}
+.m1 .nav-item[aria-selected=true]{background:var(--js-color-selected);color:var(--js-color-text-strong)}
+.m1 .nav-item[aria-selected=true]::before{content:"";position:absolute;left:-8px;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--js-color-accent)}
+.m1 .nav-item .grow{white-space:nowrap}
+.m1 nav .foot{padding:var(--s3);border-top:1px solid var(--js-color-border-soft);display:grid;gap:var(--s2)}
+.m1 main{display:flex;flex-direction:column;min-height:0;position:relative}
+.m1 .page{flex:1;overflow:auto;padding:var(--s6) var(--s8) var(--s8)}
+.m1 .page-head{display:flex;align-items:flex-end;gap:var(--s3);margin-bottom:var(--s5)}
+.m1 .page-head h2{margin:0;font:600 var(--t-title)/1.2 var(--js-font-sans);color:var(--js-color-text-strong)}
+.m1 .page-head p{margin:var(--s1) 0 0;color:var(--js-color-text-muted);max-width:560px}
+.m1 .card{background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);border-radius:var(--r-lg);margin-bottom:var(--s4);overflow:hidden}
+.m1 .card-h{display:flex;align-items:center;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--js-color-border-soft)}
+.m1 .card-h h3{margin:0;font:600 var(--t-strong)/1.3 var(--js-font-sans);color:var(--js-color-text-strong)}
+.m1 .row{display:flex;align-items:center;gap:var(--s4);padding:var(--s3) var(--s4);min-height:56px}
+.m1 .row+.row{border-top:1px solid var(--js-color-border-soft)}
+.m1 .row .lbl{flex:1;min-width:0}
+.m1 .row .lbl b{display:block;font-weight:500;color:var(--js-color-text)}
+.m1 .row .lbl span{display:block;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m1 .row .lbl span.err-text{color:var(--js-status-danger)}
+.m1 .crow{display:grid;grid-template-columns:22px minmax(0,1.2fr) minmax(0,1fr) 140px 32px;gap:var(--s2);align-items:center;padding:var(--s2) var(--s4)}
+.m1 .crow+.crow{border-top:1px solid var(--js-color-border-soft)}
+.m1 .crow .n{font:var(--t-cap) var(--js-font-mono);color:var(--js-color-text-subtle)}
+.m1 .crow .sel{min-width:0;width:100%}
+.m1 .inactive{margin:0 var(--s4) var(--s3);padding:var(--s2) var(--s3);border-radius:var(--r-md);background:var(--js-color-error);border:1px solid var(--js-color-error-border);color:var(--js-color-error-text);font-size:var(--t-cap);display:flex;gap:var(--s2);align-items:center}
+.m1 .swatches{display:flex;gap:3px}
+.m1 .swatches i{width:14px;height:22px;border-radius:3px;border:1px solid rgba(255,255,255,.08)}
+.m1 .placeholder{display:grid;place-items:center;height:100%;color:var(--js-color-text-subtle);text-align:center;padding:var(--s8)}
+
+/* ================= C2 Spotlight ================= */
+.m2{width:440px;height:520px}
+.m2 .q{padding:var(--s3) var(--s3) var(--s2)}
+.m2 .q .searchbox{height:44px;font-size:var(--t-sub);border-radius:var(--r-lg);background:var(--js-color-surface-sunken)}
+.m2 .q .searchbox input{font-size:var(--t-sub)}
+.m2 .chips{display:flex;gap:var(--s15);padding:0 var(--s3) var(--s2);overflow-x:auto;scrollbar-width:none}
+.m2 .res{flex:1;overflow:auto;padding:0 var(--s2) var(--s2)}
+.m2 .gh{display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--js-color-text-subtle);padding:var(--s3) var(--s2) var(--s1)}
+.m2 .cmd-item{display:flex;align-items:center;gap:var(--s3);padding:var(--s2);border-radius:var(--r-md);min-height:48px}
+.m2 .cmd-item:hover,.m2 .cmd-item.hl{background:var(--js-color-control)}
+.m2 .cmd-item.hl{box-shadow:inset 0 0 0 1px var(--js-color-accent-border)}
+.m2 .cmd-item .ico{width:30px;height:30px;border-radius:var(--r-md);display:grid;place-items:center;background:var(--js-color-surface-overlay);color:var(--js-color-accent);flex:0 0 auto}
+.m2 .cmd-item .t{flex:1;min-width:0}
+.m2 .cmd-item .t b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m2 .cmd-item .t span{display:block;font-size:var(--t-cap);color:var(--js-color-text-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m2 .cmd-item mark{background:transparent;color:var(--js-color-accent);font-weight:600}
+.m2 .cmd-item .sel{min-width:118px}
+.m2 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2);padding:var(--s1) var(--s2)}
+.m2 .tile{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s2);padding:var(--s3);border-radius:var(--r-md);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);cursor:pointer;text-align:left;color:var(--js-color-text)}
+.m2 .tile:hover{border-color:var(--js-color-accent-border)}
+.m2 .tile .ic{color:var(--js-color-accent)}
+.m2 .tile span{font-size:var(--t-cap);color:var(--js-color-text-subtle)}
+.m2 .foot{display:flex;gap:var(--s3);align-items:center;padding:var(--s2) var(--s3);border-top:1px solid var(--js-color-border-soft);font-size:var(--t-cap);color:var(--js-color-text-subtle)}
+.m2 .empty{text-align:center;padding:var(--s8) var(--s4);color:var(--js-color-text-muted)}
+
+/* ================= C3 Bento ================= */
+.m3{width:1040px;height:680px}
+.m3 .grid{flex:1;overflow:auto;padding:var(--s4);display:grid;grid-template-columns:repeat(12,1fr);grid-auto-rows:min-content;align-content:start;gap:var(--s3)}
+.m3 .tile>*{flex-shrink:0}
+.m3 .tile{grid-column:span 4;background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);border-radius:var(--r-lg);padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3);position:relative;min-width:0;transition:border-color var(--dur)}
+.m3 .tile:hover{border-color:var(--js-color-border)}
+.m3 .tile-h{display:flex;align-items:center;gap:var(--s2)}
+.m3 .tile-h .ic{color:var(--js-color-accent)}
+.m3 .tile-h h3{margin:0;font:600 var(--t-strong)/1.2 var(--js-font-sans);color:var(--js-color-text-strong);flex:1}
+.m3 .w8{grid-column:span 8}.m3 .w6{grid-column:span 6}.m3 .w3{grid-column:span 3}.m3 .w5{grid-column:span 5}.m3 .w7{grid-column:span 7}
+.m3 .r2{grid-row:span 2}
+.m3 .kv{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m3 .kv b{color:var(--js-color-text);font-weight:500}
+.m3 .mini-shell{flex:1;min-height:150px;border-radius:var(--r-md);border:1px solid var(--js-color-border-soft);background:#1a1b26;position:relative;overflow:hidden}
+.m3 .mini-shell .tb{position:absolute;left:0;right:0;top:0;height:16px;background:#16161e;border-bottom:1px solid #2a2e42}
+.m3 .mini-shell .pn{position:absolute;left:14px;top:30px;width:46%;bottom:30px;border-radius:6px;background:#1f2335;border:1px solid #2a2e42;padding:8px}
+.m3 .mini-shell .pn i{display:block;height:6px;border-radius:3px;background:#3b4261;margin-bottom:6px}
+.m3 .mini-shell .pn i:first-child{width:40%;background:#7aa2f7}
+.m3 .mini-shell .tm{position:absolute;right:14px;top:30px;width:40%;bottom:30px;border-radius:6px;background:#16161e;border:1px solid #2a2e42;font:10px/1.5 var(--js-font-mono);color:#a9b1d6;padding:8px}
+.m3 .mini-shell .bb{position:absolute;left:0;right:0;bottom:0;height:18px;background:#16161e;border-top:1px solid #2a2e42}
+.m3 .big-time{font:600 40px/1 var(--js-font-sans);letter-spacing:-.02em;color:var(--js-color-text-strong);font-variant-numeric:tabular-nums}
+.m3 .keys{display:grid;grid-template-columns:1fr auto;gap:var(--s15) var(--s3);font-size:var(--t-cap);color:var(--js-color-text-muted);align-items:center}
+.m3 .tile .more{margin-top:auto;align-self:flex-start}
+.m3 .danger{border-color:var(--js-color-error-border);background:linear-gradient(180deg,var(--js-color-error),transparent 70%),var(--js-color-surface-raised)}
+.m3 .drawer{position:absolute;top:0;right:0;bottom:0;width:440px;background:var(--js-color-surface-raised);border-left:1px solid var(--js-color-border);box-shadow:-30px 0 60px rgba(0,0,0,.45);
+  transform:translateX(102%);transition:transform 220ms var(--ease);z-index:15;display:flex;flex-direction:column}
+.m3 .drawer.open{transform:none}
+.m3 .scrim{position:absolute;inset:0;background:rgba(3,5,10,.45);z-index:14;opacity:0;pointer-events:none;transition:opacity 220ms}
+.m3 .scrim.open{opacity:1;pointer-events:auto}
+@media (prefers-reduced-motion:reduce){.m3 .drawer,.m3 .scrim{transition:none}}
+.m3 .plug{display:grid;grid-template-columns:auto 1fr;gap:var(--s1) var(--s3);padding:var(--s3);border-radius:var(--r-md);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft)}
+.m3 .plug p{margin:0;grid-column:2;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m3 .plug p.e{color:var(--js-status-danger)}
+
+/* ================= C4 Studio ================= */
+.m4{width:1080px;height:680px}
+.m4 .body{flex:1;display:grid;grid-template-columns:380px minmax(0,1fr);min-height:0}
+.m4 .ctl{border-right:1px solid var(--js-color-border-soft);overflow:auto;padding:var(--s4)}
+.m4 .sec-t{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--js-color-text-subtle);margin:var(--s4) 0 var(--s2);display:flex;align-items:center;justify-content:space-between}
+.m4 .sec-t:first-child{margin-top:0}
+.m4 .themes{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2)}
+.m4 .th{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);overflow:hidden;cursor:pointer;background:var(--js-color-surface-sunken);padding:0;text-align:left}
+.m4 .th:hover{border-color:var(--js-color-border)}
+.m4 .th[aria-pressed=true]{border-color:var(--js-color-accent);box-shadow:0 0 0 1px var(--js-color-accent)}
+.m4 .th .pv{height:42px;display:grid;grid-template-columns:1fr 1fr;padding:6px;gap:4px}
+.m4 .th .pv i{border-radius:3px}
+.m4 .th span{display:block;font-size:11px;padding:4px 6px 6px;color:var(--js-color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m4 .field{display:grid;grid-template-columns:28px minmax(0,1fr) 92px auto auto;gap:var(--s2);align-items:center;padding:var(--s15) var(--s2);border-radius:var(--r-md)}
+.m4 .field:hover{background:var(--js-color-control)}
+.m4 .field input[type=color]{width:28px;height:28px;border:1px solid var(--js-color-border);border-radius:var(--r-sm);padding:0;background:none;cursor:pointer}
+.m4 .field input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+.m4 .field input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
+.m4 .field .hex{font:var(--t-cap) var(--js-font-mono);color:var(--js-color-text-muted);height:var(--ctl-h-sm);display:flex;align-items:center;padding:0 var(--s2);border-radius:var(--r-sm);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft)}
+.m4 .field .btn[aria-pressed=true]{background:var(--js-color-accent-soft);color:var(--js-color-accent)}
+.m4 details{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);margin-top:var(--s3)}
+.m4 summary{cursor:pointer;padding:var(--s2) var(--s3);color:var(--js-color-text-muted);list-style:none;display:flex;justify-content:space-between}
+.m4 summary::-webkit-details-marker{display:none}
+.m4 details[open] summary{border-bottom:1px solid var(--js-color-border-soft)}
+.m4 .pvw{position:relative;display:flex;flex-direction:column;min-height:0;background:
+  repeating-linear-gradient(45deg,rgba(255,255,255,.015) 0 10px,transparent 10px 20px),var(--js-color-bg)}
+.m4 .pvw-h{display:flex;align-items:center;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--js-color-border-soft)}
+.m4 .desk{flex:1;position:relative;margin:var(--s5);border-radius:var(--r-lg);overflow:hidden;border:1px solid var(--js-color-border-soft);
+  --p-bg:#090c13;--p-surface:#0d111b;--p-raised:#181e2b;--p-text:#eef3ff;--p-muted:#a9b1c7;--p-accent:#8aa7ff;--p-border:#2a3142;background:linear-gradient(135deg,#1b2440,#0b0f1a 60%,#1c1330)}
+.m4 [data-region]{transition:opacity var(--dur),box-shadow var(--dur)}
+.m4 .desk.spotting [data-region]:not(.spot){opacity:.28}
+.m4 .desk .spot{box-shadow:0 0 0 2px #ff00ff,0 0 24px rgba(255,0,255,.45)!important;z-index:2}
+.m4 .p-top{position:absolute;left:0;right:0;top:0;height:30px;background:var(--p-raised);border-bottom:1px solid var(--p-border);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--p-text);font-size:11px}
+.m4 .p-top .pill{height:18px;padding:0 8px;border-radius:9px;background:var(--p-surface);border:1px solid var(--p-border);display:flex;align-items:center;color:var(--p-muted)}
+.m4 .p-top .pill.a{background:var(--p-accent);color:#0b1020;border-color:transparent;font-weight:600}
+.m4 .p-panel{position:absolute;left:24px;top:52px;width:44%;bottom:56px;background:var(--p-surface);border:1px solid var(--p-border);border-radius:12px;padding:14px;color:var(--p-text);font-size:12px}
+.m4 .p-panel h4{margin:0 0 10px;font-size:13px}
+.m4 .p-panel .ln{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--p-raised);margin-bottom:6px;color:var(--p-text)}
+.m4 .p-panel .ln span{color:var(--p-muted)}
+.m4 .p-panel .ln.sel{outline:1px solid var(--p-accent);outline-offset:-1px}
+.m4 .p-panel .acc{display:inline-block;margin-top:6px;padding:5px 10px;border-radius:8px;background:var(--p-accent);color:#0b1020;font-weight:600}
+.m4 .p-term{position:absolute;right:24px;top:52px;width:42%;bottom:56px;background:var(--p-bg);border:1px solid var(--p-border);border-radius:12px;padding:12px;font:11px/1.6 var(--js-font-mono);color:var(--p-text)}
+.m4 .p-term b{color:var(--p-accent);font-weight:400}
+.m4 .p-term span{color:var(--p-muted)}
+.m4 .p-bottom{position:absolute;left:0;right:0;bottom:0;height:32px;background:var(--p-raised);border-top:1px solid var(--p-border);display:flex;align-items:center;gap:6px;padding:0 10px}
+.m4 .p-bottom i{width:22px;height:22px;border-radius:6px;background:var(--p-surface);border:1px solid var(--p-border)}
+.m4 .p-bottom i.on{border-color:var(--p-accent);box-shadow:inset 0 -2px 0 var(--p-accent)}
+.m4 .callout{position:absolute;z-index:5;background:#ff00ff;color:#fff;font:600 11px/1 var(--js-font-sans);padding:5px 8px;border-radius:6px;pointer-events:none}
+.m4 .callout[hidden]{display:none}
+.m4 .contrast li{display:flex;justify-content:space-between;gap:var(--s2);font-size:var(--t-cap);padding:var(--s1) 0;color:var(--js-color-text-muted)}
+
+/* ================= C5 Ledger ================= */
+.m5{width:560px;height:620px;--ctl-h:26px;font-size:var(--t-body)}
+.m5 .tabs{display:flex;gap:2px;padding:0 var(--s2);border-bottom:1px solid var(--js-color-border-soft);overflow-x:auto;scrollbar-width:none}
+.m5 .tabs button{height:32px;padding:0 var(--s2);border:0;background:transparent;color:var(--js-color-text-muted);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;font-size:var(--t-cap)}
+.m5 .tabs button[aria-selected=true]{color:var(--js-color-text-strong);border-bottom-color:var(--js-color-accent)}
+.m5 .tabs button sup{font:600 10px var(--js-font-mono);color:var(--js-status-warning);margin-left:2px}
+.m5 .tools{display:flex;gap:var(--s2);align-items:center;padding:var(--s2)}
+.m5 .tools .searchbox{flex:1;height:26px}
+.m5 table{width:100%;border-collapse:collapse;font-size:var(--t-cap)}
+.m5 th{position:sticky;top:0;background:var(--js-color-surface);text-align:left;font-weight:600;color:var(--js-color-text-subtle);font-size:11px;letter-spacing:.05em;text-transform:uppercase;padding:var(--s15) var(--s2);border-bottom:1px solid var(--js-color-border-soft);z-index:1}
+.m5 td{padding:3px var(--s2);border-bottom:1px solid var(--js-color-border-soft);vertical-align:middle;height:32px}
+.m5 tr:hover td{background:var(--js-color-surface-overlay)}
+.m5 td .k{display:block;font:11px var(--js-font-mono);color:var(--js-color-text-subtle)}
+.m5 td.mod{width:10px;padding:0 0 0 var(--s2)}
+.m5 tr.changed td:first-child{box-shadow:inset 2px 0 0 var(--js-status-warning)}
+.m5 tr.conflict td{background:var(--js-color-error)}
+.m5 .sel,.m5 .cap{height:24px;min-width:0;border-radius:var(--r-sm);font-size:var(--t-cap)}
+.m5 .cap{min-width:120px}
+.m5 .sw{width:32px;height:18px}.m5 .sw::after{width:10px;height:10px}.m5 .sw[aria-checked=true]::after{transform:translateX(14px)}
+.m5 .status{display:flex;gap:var(--s3);align-items:center;padding:var(--s15) var(--s2);border-top:1px solid var(--js-color-border-soft);font:11px var(--js-font-mono);color:var(--js-color-text-subtle)}
+.m5 .panelwrap{flex:1;overflow:auto}
+
+/* ================= C6 Fluent ================= */
+.m6{width:980px;height:660px;background:linear-gradient(160deg,rgba(138,167,255,.05),transparent 40%),var(--js-color-surface)}
+.m6 .body{flex:1;display:grid;grid-template-columns:260px minmax(0,1fr);min-height:0}
+.m6 nav{padding:var(--s3);display:flex;flex-direction:column;gap:var(--s2)}
+.m6 .me{display:flex;gap:var(--s3);align-items:center;padding:var(--s2) var(--s2) var(--s3)}
+.m6 .logo{width:44px;height:44px;border-radius:var(--r-lg);display:grid;place-items:center;background:linear-gradient(135deg,var(--js-color-accent),#bd93f9);color:#0b1020;font-weight:700;font-size:var(--t-sub)}
+.m6 .me b{display:block;color:var(--js-color-text-strong)}
+.m6 .me span{font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m6 .ni{display:flex;align-items:center;gap:var(--s3);height:36px;padding:0 var(--s3);border-radius:var(--r-md);color:var(--js-color-text);cursor:pointer;border:0;background:transparent;width:100%;text-align:left;position:relative}
+.m6 .ni:hover{background:var(--js-color-control)}
+.m6 .ni[aria-current=page]{background:var(--js-color-control)}
+.m6 .ni[aria-current=page]::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--js-color-accent)}
+.m6 .content{overflow:auto;padding:var(--s4) var(--s8) var(--s8) var(--s4)}
+.m6 .crumb{font:600 var(--t-disp)/1.2 var(--js-font-sans);color:var(--js-color-text-strong);margin:var(--s2) 0 var(--s5);display:flex;align-items:center;gap:var(--s2)}
+.m6 .crumb span{color:var(--js-color-text-subtle);font-weight:400}
+.m6 .hero{display:flex;align-items:center;gap:var(--s6);padding:var(--s5) var(--s6);border-radius:var(--r-lg);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);margin-bottom:var(--s4)}
+.m6 .hero .bar{flex:1;height:54px;border-radius:var(--r-md);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);display:flex;align-items:center;justify-content:flex-end;gap:var(--s3);padding:0 var(--s4)}
+.m6 .hero .clk{text-align:right;line-height:1.2}
+.m6 .hero .clk b{display:block;color:var(--js-color-text-strong);font-variant-numeric:tabular-nums}
+.m6 .hero .clk span{font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m6 h3.sub{font:600 var(--t-strong)/1.2 var(--js-font-sans);margin:var(--s5) 0 var(--s2);color:var(--js-color-text-strong)}
+.m6 .xp{background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);margin-bottom:3px}
+.m6 .xp-h{display:flex;align-items:center;gap:var(--s4);padding:var(--s3) var(--s4);min-height:64px;width:100%;background:transparent;border:0;text-align:left;cursor:default}
+.m6 .xp-h .ic{color:var(--js-color-text-muted)}
+.m6 .xp-h .t{flex:1;min-width:0}
+.m6 .xp-h .t b{display:block;font-weight:400;color:var(--js-color-text)}
+.m6 .xp-h .t span{font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m6 .chev{transition:transform var(--dur)}
+.m6 .xp.open .chev{transform:rotate(90deg)}
+.m6 .xp-b{border-top:1px solid var(--js-color-border-soft);padding:var(--s3) var(--s4) var(--s4) calc(var(--s4) + 36px);display:grid;gap:var(--s3)}
+.m6 .xp:not(.open) .xp-b{display:none}
+.m6 .radios{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.m6 .radio{display:flex;flex-direction:column;gap:2px;padding:var(--s2) var(--s3);border-radius:var(--r-md);border:1px solid var(--js-color-border-soft);background:var(--js-color-surface-sunken);cursor:pointer;text-align:left;min-width:150px}
+.m6 .radio code{font-size:var(--t-cap);color:var(--js-color-text-subtle)}
+.m6 .radio[aria-checked=true]{border-color:var(--js-color-accent);background:var(--js-color-accent-soft)}
+.m6 .tokens{display:flex;flex-wrap:wrap;gap:var(--s1)}
+.m6 .tokens button{font:var(--t-cap) var(--js-font-mono);padding:2px 6px;border-radius:var(--r-sm);border:1px solid var(--js-color-border-soft);background:var(--js-color-control);cursor:pointer}
+.m6 .related{display:flex;gap:var(--s2);flex-wrap:wrap}
+
+/* ================= C7 Keymap ================= */
+.m7{width:1040px;height:680px}
+.m7 .top{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s4);border-bottom:1px solid var(--js-color-border-soft)}
+.m7 .top .seg{display:flex;padding:3px;border-radius:var(--r-md);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft)}
+.m7 .seg button{height:26px;padding:0 var(--s3);border:0;border-radius:var(--r-sm);background:transparent;color:var(--js-color-text-muted);cursor:pointer;font-size:var(--t-cap)}
+.m7 .seg button[aria-pressed=true]{background:var(--js-color-surface-raised);color:var(--js-color-text-strong);box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.m7 .body{flex:1;display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0}
+.m7 .kbwrap{padding:var(--s4) var(--s5) var(--s3);border-bottom:1px solid var(--js-color-border-soft);display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s5);align-items:center}
+.m7 .kb{display:grid;gap:4px}
+.m7 .kr{display:flex;gap:4px}
+.m7 .kk{width:34px;height:32px;border-radius:6px;border:1px solid var(--js-color-border-soft);border-bottom-width:2px;background:var(--js-color-surface-raised);font:11px var(--js-font-mono);color:var(--js-color-text-subtle);display:grid;place-items:center;cursor:pointer;position:relative;padding:0}
+.m7 .kk.w15{width:52px}.m7 .kk.w2{width:72px}.m7 .kk.w6{width:220px}.m7 .kk.w125{width:44px}
+.m7 .kk[data-n="1"]{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.m7 .kk[data-n="2"]{background:rgba(138,167,255,.32);border-color:var(--js-color-accent);color:var(--js-color-text-strong)}
+.m7 .kk.mod{background:var(--js-color-surface-overlay);color:var(--js-color-text-muted)}
+.m7 .kk.res{background:repeating-linear-gradient(45deg,rgba(255,255,255,.04) 0 4px,transparent 4px 8px),var(--js-color-surface-sunken);color:var(--js-color-text-subtle)}
+.m7 .kk[aria-pressed=true]{outline:2px solid var(--js-color-accent);outline-offset:1px}
+.m7 .kk.conf::after{content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--js-status-danger)}
+.m7 .legend{display:grid;gap:var(--s2);font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m7 .legend div{display:flex;align-items:center;gap:var(--s2)}
+.m7 .legend i{width:18px;height:14px;border-radius:3px;border:1px solid var(--js-color-border-soft)}
+.m7 .list{overflow:auto;padding:0 var(--s5) var(--s4)}
+.m7 .lh{position:sticky;top:0;background:var(--js-color-surface);display:grid;grid-template-columns:minmax(0,1.4fr) 110px 150px minmax(0,1fr) 32px;gap:var(--s3);padding:var(--s3) var(--s2) var(--s2);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle);border-bottom:1px solid var(--js-color-border-soft);z-index:1}
+.m7 .lr{display:grid;grid-template-columns:minmax(0,1.4fr) 110px 150px minmax(0,1fr) 32px;gap:var(--s3);align-items:center;padding:var(--s15) var(--s2);border-bottom:1px solid var(--js-color-border-soft);min-height:42px}
+.m7 .lr[hidden]{display:none}
+.m7 .lr .st{font-size:var(--t-cap);color:var(--js-color-text-subtle)}
+.m7 .lr.bad{background:linear-gradient(90deg,var(--js-color-error),transparent 60%)}
+
+/* ================= C8 Outline ================= */
+.m8{width:820px;height:640px}
+.m8 .body{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 190px;min-height:0}
+.m8 .doc{overflow:auto;padding:var(--s5) var(--s6) 240px;scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){.m8 .doc{scroll-behavior:auto}}
+.m8 .outline{border-left:1px solid var(--js-color-border-soft);padding:var(--s4) var(--s3);display:flex;flex-direction:column;gap:2px;overflow:auto}
+.m8 .outline .t{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--js-color-text-subtle);margin:0 0 var(--s2) var(--s2)}
+.m8 .outline a{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:var(--s1) var(--s2);border-radius:var(--r-sm);color:var(--js-color-text-muted);text-decoration:none;font-size:var(--t-cap);border-left:2px solid transparent}
+.m8 .outline a:hover{color:var(--js-color-text);background:var(--js-color-control)}
+.m8 .outline a[aria-current=true]{color:var(--js-color-text-strong);border-left-color:var(--js-color-accent);background:var(--js-color-accent-soft)}
+.m8 .sec{padding-top:var(--s4);margin-bottom:var(--s6)}
+.m8 .sec-h{display:flex;align-items:baseline;gap:var(--s2);padding-bottom:var(--s2);margin-bottom:var(--s3);border-bottom:1px solid var(--js-color-border-soft)}
+.m8 .sec-h h2{margin:0;font:600 var(--t-sub)/1.3 var(--js-font-sans);color:var(--js-color-text-strong);flex:1}
+.m8 .item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s1) var(--s4);align-items:center;padding:var(--s2) 0}
+.m8 .item b{font-weight:500}
+.m8 .item p{grid-column:1/-1;margin:0;font-size:var(--t-cap);color:var(--js-color-text-muted);max-width:520px}
+.m8 .plugin{display:grid;grid-template-columns:auto 1fr;gap:2px var(--s3);align-items:center;padding:var(--s2) var(--s3);border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface-sunken);margin-top:var(--s2)}
+.m8 .plugin p{grid-column:2;margin:0;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.m8 .zone{border:1px solid var(--js-color-error-border);border-radius:var(--r-lg);padding:var(--s4);background:linear-gradient(180deg,var(--js-color-error),transparent 80%)}
+.m8 .alert{margin-top:var(--s3);padding:var(--s3);border-radius:var(--r-md);background:var(--js-color-surface-raised);border:1px solid var(--js-color-warning-border)}
+.m8 .alert[hidden]{display:none}
+
+/* ================= C9 Rail ================= */
+.m9{width:440px;height:520px}
+.m9 .body{flex:1;display:grid;grid-template-columns:52px minmax(0,1fr);min-height:0}
+.m9 .rail{display:flex;flex-direction:column;align-items:center;gap:4px;padding:var(--s2) 0;border-right:1px solid var(--js-color-border-soft);background:var(--js-color-surface-sunken)}
+.m9 .rb{width:36px;height:36px;border-radius:var(--r-md);border:0;background:transparent;color:var(--js-color-text-muted);display:grid;place-items:center;cursor:pointer;position:relative}
+.m9 .rb:hover{background:var(--js-color-control);color:var(--js-color-text)}
+.m9 .rb[aria-current=page]{background:var(--js-color-selected);color:var(--js-color-accent)}
+.m9 .rb .badge{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--js-color-accent);box-shadow:0 0 0 2px var(--js-color-surface-sunken)}
+.m9 .rb .tip{position:absolute;left:44px;top:50%;transform:translateY(-50%);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);padding:3px 8px;border-radius:var(--r-sm);font-size:var(--t-cap);white-space:nowrap;color:var(--js-color-text);opacity:0;pointer-events:none;transition:opacity var(--dur);z-index:5}
+.m9 .rb:hover .tip,.m9 .rb:focus-visible .tip{opacity:1}
+.m9 .rail .sp{flex:1}
+.m9 .pane{overflow:auto;padding:var(--s4)}
+.m9 .pane h2{margin:0;font:600 var(--t-sub)/1.3 var(--js-font-sans);color:var(--js-color-text-strong)}
+.m9 .ver{display:flex;align-items:center;gap:var(--s3);padding:var(--s3);border-radius:var(--r-lg);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);margin:var(--s3) 0}
+.m9 .ver .badge{width:40px;height:40px;border-radius:var(--r-md);display:grid;place-items:center;background:var(--js-color-accent-soft);color:var(--js-color-accent)}
+.m9 .seg{display:flex;gap:2px;padding:2px;border-radius:var(--r-md);background:var(--js-color-surface-sunken);border:1px dashed var(--js-color-border-soft);margin-bottom:var(--s3)}
+.m9 .seg button{flex:1;height:22px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--js-color-text-subtle);font-size:11px;cursor:pointer}
+.m9 .seg button[aria-pressed=true]{background:var(--js-color-control);color:var(--js-color-text)}
+.m9 [data-upanel][hidden]{display:none}
+.m9 .notes{max-height:96px;overflow:auto;padding:var(--s2) var(--s3);border-radius:var(--r-md);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);font-size:var(--t-cap);color:var(--js-color-text-muted);margin:var(--s2) 0}
+.m9 progress{width:100%;height:6px;appearance:none;border:0;border-radius:3px;background:var(--js-color-control);overflow:hidden}
+.m9 progress::-webkit-progress-bar{background:var(--js-color-control)}
+.m9 progress::-webkit-progress-value{background:var(--js-color-accent);border-radius:3px}
+.m9 .acts{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3)}
+.m9 .grp{margin-top:var(--s5);padding-top:var(--s4);border-top:1px solid var(--js-color-border-soft)}
+.m9 .grp h3{margin:0 0 var(--s1);font:600 var(--t-strong)/1.3 var(--js-font-sans)}
+.m9 .power{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2);margin-top:var(--s2)}
+.m9 .power .btn{height:56px;flex-direction:column;gap:2px;font-size:var(--t-cap)}
+.m9 .foot{display:flex;gap:var(--s2);justify-content:flex-end;padding:var(--s2) var(--s3);border-top:1px solid var(--js-color-border-soft)}
+
+.endnote{max-width:1080px;margin:var(--s8) auto;padding:0 var(--s4) var(--s8);color:var(--js-color-text-muted)}
+.endnote h2{color:var(--js-color-text-strong);font:600 var(--t-sub)/1.3 var(--js-font-sans)}
+.endnote table{width:100%;border-collapse:collapse;font-size:var(--t-cap)}
+.endnote th,.endnote td{text-align:left;padding:var(--s2);border-bottom:1px solid var(--js-color-border-soft);vertical-align:top}
+.endnote th{color:var(--js-color-text-subtle);font-weight:600}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5C21 6.4 17 3 12 3Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13h6l-1 8 8-10h-6l1-8Z"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3M12.5 15H17"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+  <symbol id="i-bars" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1.2"/><rect x="3" y="16" width="18" height="4" rx="1.2"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M7 6.3a7.5 7.5 0 1 0 10 0"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></symbol>
+  <symbol id="i-exit" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.7-4M4 4v4h4M4 13a8 8 0 0 0 14.7 4M20 20v-4h-4"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8ZM12 17v4"/></symbol>
+  <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 20 10 4h1l6 16M6.5 14h8"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19L12 4ZM12 10v4.5M12 17.5h.01"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v6c0 4.4 3.2 7.8 7.5 9 4.3-1.2 7.5-4.6 7.5-9V6L12 3Z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4v-5ZM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+</svg>
+
+<nav class="switcher" aria-label="Jump to concept">
+  <strong>Settings overhaul</strong>
+  <a href="#c1"><span>01</span>Atelier</a>
+  <a href="#c2"><span>02</span>Spotlight</a>
+  <a href="#c3"><span>03</span>Bento</a>
+  <a href="#c4"><span>04</span>Studio</a>
+  <a href="#c5"><span>05</span>Ledger</a>
+  <a href="#c6"><span>06</span>Fluent</a>
+  <a href="#c7"><span>07</span>Keymap</a>
+  <a href="#c8"><span>08</span>Outline</a>
+  <a href="#c9"><span>09</span>Rail</a>
+  <a href="#notes"><span>--</span>Notes</a>
+</nav>
+
+<header class="intro">
+  <h1>JasonShell Settings: nine overhaul directions</h1>
+  <p>Each concept is a whole settings page built from the real inventory: Appearance and the theme editor, Clock, Search and plugins, Automation, JSON shell settings, Speech, Keyboard shortcuts with custom shortcuts and the voice command, Terminal keybindings, Shell bars, Updates, Power, and the Settings-only Exit JasonShell. Colours come only from the <code>--js-color-*</code> roles, so every concept re-skins with the active theme. Frames are interactive: switches flip, shortcut fields capture keys, drafts show their save bars, dialogs open.</p>
+  <div class="facts">
+    <div class="fact"><b>Two save models, kept honest</b><p>Most settings save the moment they change. Only shortcuts (Save shortcuts / Cancel) and theme drafts (Save &amp; apply / Cancel) hold a draft. Every concept shows a scoped draft bar for those two and nowhere else.</p></div>
+    <div class="fact"><b>Exit stays Settings-only</b><p>Exit JasonShell keeps its cancel-first confirmation, sits apart from Power, and never shares a button group with Done or Reset.</p></div>
+    <div class="fact"><b>Window size is a native decision</b><p>The panel is 440 x 520 today. Concepts 02 and 09 fit that size. The rest need a larger settings window, which is a native/Tauri change outside UI scope.</p></div>
+    <div class="fact"><b>"Suggested" means new</b><p>Settings search, modified markers, per-section reset and conflict views do not exist yet. They are tagged <span class="chip sug">Suggested</span> where they appear.</p></div>
+  </div>
+</header>
+
+<!-- ======================================================= C1 ATELIER -->
+<section class="concept" id="c1" aria-labelledby="c1-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 01</div>
+      <h2 id="c1-t">Atelier: sidebar and content, pro-app layout</h2>
+      <p>The familiar desktop pattern (VS Code, Linear, Raycast). Thirteen sections regroup into four plain groups in a persistent sidebar. Each page uses grouped cards of label-left, control-right rows, so descriptions finally have room. Drafts get a sticky bar pinned to the bottom of the page that owns them.</p>
+      <div class="meta"><span class="chip acc">960 x 640</span><span class="chip">Keyboard shortcuts page shown</span><span class="chip sug">Suggested: settings search</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>Scales to more settings without becoming one long scroll</li><li>Unsaved and update badges are visible from any page</li><li>Exit lives apart in the sidebar footer</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Needs a wider window than 440px</li><li>Two clicks to reach anything not on the current page</li><li>Sidebar grouping is a new mental model to learn</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m1" data-tabs>
+      <div class="titlebar">
+        <div><span class="eyebrow">JasonShell</span><h1>Settings</h1></div>
+        <div class="grow"></div>
+        <label class="searchbox" style="width:300px"><svg class="ic"><use href="#i-search"/></svg><input placeholder="Search settings" aria-label="Search settings"><kbd><i>Ctrl</i><i>F</i></kbd></label>
+        <button class="btn ghost icon" aria-label="Close settings"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="body">
+        <nav aria-label="Settings sections">
+          <div class="list" role="tablist" aria-orientation="vertical">
+            <div class="group">Personalize</div>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-appearance"><svg class="ic"><use href="#i-palette"/></svg><span class="grow">Appearance</span></button>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-clock"><svg class="ic"><use href="#i-clock"/></svg><span class="grow">Clock</span></button>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-ph"><svg class="ic"><use href="#i-bars"/></svg><span class="grow">Shell bars</span></button>
+            <div class="group">Input</div>
+            <button class="nav-item" role="tab" aria-selected="true" aria-controls="c1-keys"><svg class="ic"><use href="#i-key"/></svg><span class="grow">Keyboard shortcuts</span><span class="dot" title="Unsaved changes"></span></button>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-ph"><svg class="ic"><use href="#i-term"/></svg><span class="grow">Terminal keybindings</span></button>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-ph"><svg class="ic"><use href="#i-mic"/></svg><span class="grow">Speech</span><span class="dot ok" title="Model ready"></span></button>
+            <div class="group">Search &amp; automation</div>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-ph"><svg class="ic"><use href="#i-search"/></svg><span class="grow">Search</span><span class="dot err" title="Plugin error"></span></button>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-ph"><svg class="ic"><use href="#i-bolt"/></svg><span class="grow">Automation</span></button>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-ph"><svg class="ic"><use href="#i-code"/></svg><span class="grow">JSON shell settings</span></button>
+            <div class="group">System</div>
+            <button class="nav-item" role="tab" aria-selected="false" aria-controls="c1-system"><svg class="ic"><use href="#i-down"/></svg><span class="grow">Updates &amp; power</span><span class="chip acc" style="height:18px">2.5.0</span></button>
+          </div>
+          <div class="foot">
+            <button class="btn danger" data-dialog-open="c1-exit"><svg class="ic"><use href="#i-exit"/></svg>Exit JasonShell</button>
+            <span class="help" style="text-align:center">Version 2.4.0</span>
+          </div>
+        </nav>
+        <main>
+          <!-- Keyboard shortcuts -->
+          <div class="page" role="tabpanel" id="c1-keys" data-draft style="padding-bottom:0">
+            <div class="page-head">
+              <div class="grow"><h2>Keyboard shortcuts</h2><p>Click a shortcut, then press Ctrl or Alt with a letter, number, Space, or Backquote. Changes apply only when saved. Escape stops capture.</p></div>
+              <button class="btn sm"><svg class="ic"><use href="#i-reset"/></svg>Reset shortcuts to defaults</button>
+            </div>
+            <div class="card">
+              <div class="card-h"><svg class="ic"><use href="#i-key"/></svg><h3 class="grow">Global shortcuts</h3><span class="help">8 actions</span></div>
+              <div class="row"><div class="lbl"><b>Search</b></div><button class="cap" aria-label="Capture Search shortcut" aria-pressed="false"><kbd><i>Ctrl</i><i>Space</i></kbd></button></div>
+              <div class="row"><div class="lbl"><b>Terminal</b></div><button class="cap" aria-label="Capture Terminal shortcut" aria-pressed="false" data-changed><kbd><i>Alt</i><i>T</i></kbd></button></div>
+              <div class="row"><div class="lbl"><b>Stack Browser</b></div><button class="cap" aria-label="Capture Stack Browser shortcut" aria-pressed="false"><kbd><i>Alt</i><i>1</i></kbd></button></div>
+              <div class="row"><div class="lbl"><b>Speech transcription</b></div><button class="cap" aria-label="Capture Speech transcription shortcut" aria-pressed="false"><kbd><i>Ctrl</i><i>D</i></kbd></button></div>
+              <div class="row"><div class="lbl"><b>Screen snipping</b><span class="err-text">Inactive: Shortcut unavailable. Choose another binding and save.</span></div><button class="cap" aria-label="Capture Screen snipping shortcut" aria-pressed="false" data-flagged><kbd><i>Alt</i><i>S</i></kbd></button></div>
+              <div class="row"><div class="lbl"><b>Process Manager</b></div><button class="cap" aria-label="Capture Process Manager shortcut" aria-pressed="false"><kbd><i>Alt</i><i>P</i></kbd></button></div>
+              <div class="row"><div class="lbl"><b>Settings</b></div><button class="cap" aria-label="Capture Settings shortcut" aria-pressed="false"><kbd><i>Alt</i><i>O</i></kbd></button></div>
+              <div class="row"><div class="lbl"><b>Quick Commands</b></div><button class="cap" aria-label="Capture Quick Commands shortcut" aria-pressed="false"><kbd><i>Alt</i><i>Q</i></kbd></button></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><svg class="ic"><use href="#i-plus"/></svg><h3 class="grow">Custom shortcuts</h3><span class="help mono">4 of 16</span></div>
+              <p class="help" style="padding:var(--s3) var(--s4) 0">Run an action with your own shortcut. These work even when automation may not make changes.</p>
+              <div class="crow"><span class="n">1</span><button class="sel sm">Run Quick Command</button><button class="sel sm">Build web</button><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>B</i></kbd></button><button class="btn ghost sm icon" aria-label="Remove custom shortcut 1"><svg class="ic"><use href="#i-close"/></svg></button></div>
+              <div class="crow"><span class="n">2</span><button class="sel sm">Set volume</button><input class="inp sm" value="30" aria-label="Target for custom shortcut 2"><button class="cap sm" aria-pressed="false" data-changed><kbd><i>Ctrl</i><i>9</i></kbd></button><button class="btn ghost sm icon" aria-label="Remove custom shortcut 2"><svg class="ic"><use href="#i-close"/></svg></button></div>
+              <div class="crow"><span class="n">3</span><button class="sel sm">Switch theme</button><button class="sel sm">Nord</button><button class="cap sm" aria-pressed="false"><span class="unset">Not set</span></button><button class="btn ghost sm icon" aria-label="Remove custom shortcut 3"><svg class="ic"><use href="#i-close"/></svg></button></div>
+              <div class="row" style="border-top:1px solid var(--js-color-border-soft)"><div class="lbl"><b>Voice command</b><span>Press once and say a command, such as "open terminal". Press again when you finish. What you say is never saved.</span></div><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>V</i></kbd></button></div>
+              <div style="padding:0 var(--s4) var(--s3)"><button class="btn sm"><svg class="ic"><use href="#i-plus"/></svg>Add custom shortcut</button></div>
+            </div>
+            <div class="draftbar" style="position:sticky;bottom:0;margin:var(--s4) calc(var(--s8) * -1) 0;">
+              <div class="msg" role="status"><span class="dot"></span><span data-dirty-text>2 unsaved shortcut changes</span></div>
+              <button class="btn" data-draft-cancel>Cancel</button><button class="btn primary" data-draft-save>Save shortcuts</button>
+            </div>
+          </div>
+          <!-- Appearance -->
+          <div class="page" role="tabpanel" id="c1-appearance" hidden>
+            <div class="page-head"><div class="grow"><h2>Appearance</h2><p>Theme, fonts and display preferences apply right away.</p></div><button class="btn sm"><svg class="ic"><use href="#i-reset"/></svg>Reset</button></div>
+            <div class="card">
+              <div class="card-h"><svg class="ic"><use href="#i-palette"/></svg><h3 class="grow">Theme</h3></div>
+              <div class="row"><div class="lbl"><b>Theme</b><span>Built-in themes stay unchanged. Create a named copy to customize shared shell colors.</span></div><div class="swatches"><i style="background:#1a1b26"></i><i style="background:#24283b"></i><i style="background:#7aa2f7"></i><i style="background:#c0caf5"></i></div><button class="sel">Tokyo Night</button></div>
+              <div class="row"><div class="lbl"><b>Custom themes</b><span>Manage saved themes (2)</span></div><button class="btn sm">Create copy</button><button class="btn sm">Edit theme</button></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><svg class="ic"><use href="#i-type"/></svg><h3 class="grow">Fonts</h3></div>
+              <div class="row"><div class="lbl"><b>Font</b></div><button class="sel">Default (Segoe UI Variable)</button></div>
+              <div class="row"><div class="lbl"><b>Stack text editor font</b></div><button class="sel">Google Sans Code</button></div>
+              <div class="row" style="flex-wrap:wrap"><div class="lbl"><b>Install Google Font</b><span>Only https://fonts.google.com specimen or family links are accepted.</span></div><input class="inp" style="width:280px" value="https://fonts.google.com/specimen/Inter" aria-label="Install Google Font"><button class="btn">Install font</button><span class="help ok-text" style="flex-basis:100%;text-align:right">Installed Inter.</span></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><svg class="ic"><use href="#i-sliders"/></svg><h3 class="grow">Display &amp; accessibility</h3></div>
+              <div class="row"><div class="lbl"><b>Panel backdrop</b><span>Auto follows Windows transparency and battery state.</span></div><button class="sel">Auto</button></div>
+              <div class="row"><div class="lbl"><b>Compact density</b><span>Tighter spacing and controls. Text never drops below 12px.</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Compact density"></button></div>
+              <div class="row"><div class="lbl"><b>Strong focus rings</b></div><button class="sw" role="switch" aria-checked="true" aria-label="Strong focus rings"></button></div>
+              <div class="row"><div class="lbl"><b>Reduce transparency</b></div><button class="sw" role="switch" aria-checked="false" aria-label="Reduce transparency"></button></div>
+              <div class="row"><div class="lbl"><b>Search shortcut hint</b></div><button class="sw" role="switch" aria-checked="true" aria-label="Search shortcut hint"></button></div>
+              <div class="row"><div class="lbl"><b>Terminal screen reader support</b></div><button class="sw" role="switch" aria-checked="false" aria-label="Terminal screen reader support"></button></div>
+            </div>
+          </div>
+          <!-- Clock -->
+          <div class="page" role="tabpanel" id="c1-clock" hidden>
+            <div class="page-head"><div class="grow"><h2>Clock</h2><p>How the top bar shows time and date.</p></div></div>
+            <div class="card"><div class="row" style="justify-content:center;padding:var(--s6)"><div style="text-align:center"><div style="font:600 var(--t-disp)/1 var(--js-font-sans);color:var(--js-color-text-strong)">14:32:08</div><div class="help" style="margin-top:var(--s1)">Mon, Nov 30</div></div></div></div>
+            <div class="card">
+              <div class="row"><div class="lbl"><b>Date format</b><span class="mono">Tokens: yyyy, yy, MMMM, MMM, MM, M, dd, d, EEEE, EEE</span></div><input class="inp mono" value="EEE, MMM d" aria-label="Date format"></div>
+              <div class="row"><div class="lbl"><b>Date format examples</b></div><span class="chip acc">EEE, MMM d</span><span class="chip">EEEE, MMMM d</span><span class="chip">yyyy-MM-dd</span><span class="chip">MM/dd/yyyy</span></div>
+              <div class="row"><div class="lbl"><b>24-hour time</b></div><button class="sw" role="switch" aria-checked="true" aria-label="24-hour time"></button></div>
+              <div class="row"><div class="lbl"><b>Show seconds</b></div><button class="sw" role="switch" aria-checked="true" aria-label="Show seconds"></button></div>
+            </div>
+          </div>
+          <!-- System -->
+          <div class="page" role="tabpanel" id="c1-system" hidden>
+            <div class="page-head"><div class="grow"><h2>Updates &amp; power</h2><p>Version 2.4.0</p></div></div>
+            <div class="card">
+              <div class="card-h"><svg class="ic"><use href="#i-down"/></svg><h3 class="grow">Version 2.5.0 is available</h3><span class="chip">Download size: 18.4 MB</span></div>
+              <div class="row"><div class="lbl"><span>Faster window opening. Taskbar closes elevated windows.</span></div><button class="btn">Check for updates</button><button class="btn primary">Download update</button></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><svg class="ic"><use href="#i-power"/></svg><h3 class="grow">Power</h3><span class="help">System power actions require confirmation before running.</span></div>
+              <div class="row"><button class="btn">Sleep</button><button class="btn">Restart</button><button class="btn">Turn Off</button></div>
+            </div>
+          </div>
+          <div class="page" role="tabpanel" id="c1-ph" hidden><div class="placeholder"><div><svg class="ic lg"><use href="#i-sliders"/></svg><p>Same card-and-row grammar. Drawn in full in other concepts:<br>Search and Automation in 08, Terminal keybindings in 05 and 07, Speech in 03.</p></div></div></div>
+          <div class="overlay" id="c1-exit" hidden>
+            <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="c1-exit-t">
+              <h3 id="c1-exit-t">Exit JasonShell?</h3>
+              <p>Unsaved work will be lost. JasonShell-owned jobs and terminal sessions will stop. Other applications stay open.</p>
+              <div class="acts"><button class="btn" data-dialog-close data-autofocus>Cancel</button><button class="btn danger" data-dialog-close>Confirm exit</button></div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+    <div class="frame-label">Try: click a shortcut and press Alt+K, then Cancel or Save. Switch pages in the sidebar. Open Exit.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C2 SPOTLIGHT -->
+<section class="concept" id="c2" aria-labelledby="c2-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 02</div>
+      <h2 id="c2-t">Spotlight: search-first, controls inline in results</h2>
+      <p>Settings opens like JasonShell's own search: one big field, focused. Every setting is a result with a breadcrumb, and its control sits right in the row, so you can type "seconds" and flip it without leaving. With an empty query it shows category tiles and recently changed settings. Fits today's 440 x 520 window.</p>
+      <div class="meta"><span class="chip acc">440 x 520 (current size)</span><span class="chip sug">Suggested: settings search index</span><span class="chip">Live filter</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>No window resize needed</li><li>Fastest path for people who know what they want</li><li>Matches the shell's keyboard-first identity</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Hard to browse; discovery relies on tiles</li><li>Theme editor and custom rows need a drill-in page</li><li>Needs a maintained keyword index for every setting</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m2">
+      <div class="q">
+        <label class="searchbox"><svg class="ic lg"><use href="#i-search"/></svg><input id="c2q" placeholder="Search settings" aria-label="Search settings" aria-controls="c2res" autocomplete="off"><kbd><i>Esc</i></kbd></label>
+      </div>
+      <div class="chips" aria-label="Try a search">
+        <button class="chip" data-c2q="seconds">seconds</button><button class="chip" data-c2q="shortcut">shortcut</button><button class="chip" data-c2q="theme">theme</button><button class="chip" data-c2q="clipboard">clipboard</button><button class="chip" data-c2q="exit">exit</button><button class="chip" data-c2q="zzz">no match</button>
+      </div>
+      <div class="res scroll" id="c2res">
+        <div id="c2home">
+          <div class="gh"><span>Browse</span></div>
+          <div class="tiles">
+            <button class="tile" data-c2q="appearance"><svg class="ic lg"><use href="#i-palette"/></svg>Appearance<span>Theme, fonts</span></button>
+            <button class="tile" data-c2q="clock"><svg class="ic lg"><use href="#i-clock"/></svg>Clock<span>Format, 24h</span></button>
+            <button class="tile" data-c2q="shortcut"><svg class="ic lg"><use href="#i-key"/></svg>Shortcuts<span>8 + 4 custom</span></button>
+            <button class="tile" data-c2q="search"><svg class="ic lg"><use href="#i-search"/></svg>Search<span>Clipboard, plugins</span></button>
+            <button class="tile" data-c2q="automation"><svg class="ic lg"><use href="#i-bolt"/></svg>Automation<span>CLI, voice</span></button>
+            <button class="tile" data-c2q="update"><svg class="ic lg"><use href="#i-down"/></svg>Updates<span class="ok-text">2.5.0 ready</span></button>
+          </div>
+          <div class="gh"><span>Recently changed</span><button class="btn ghost sm">Clear</button></div>
+          <div class="cmd-item"><div class="ico"><svg class="ic"><use href="#i-clock"/></svg></div><div class="t"><b>Show seconds</b><span>Clock</span></div><button class="sw" role="switch" aria-checked="true" aria-label="Show seconds"></button></div>
+          <div class="cmd-item"><div class="ico"><svg class="ic"><use href="#i-palette"/></svg></div><div class="t"><b>Theme</b><span>Appearance › Theme</span></div><button class="sel">Tokyo Night</button></div>
+        </div>
+        <div id="c2results" hidden>
+          <div class="cmd-group"><div class="gh"><span>Appearance</span></div>
+            <div class="cmd-item" data-k="theme appearance color palette custom"><div class="ico"><svg class="ic"><use href="#i-palette"/></svg></div><div class="t"><b>Theme</b><span>Appearance › Theme</span></div><button class="sel">Tokyo Night</button></div>
+            <div class="cmd-item" data-k="theme editor create copy custom appearance colors"><div class="ico"><svg class="ic"><use href="#i-palette"/></svg></div><div class="t"><b>Create custom theme copy</b><span>Appearance › Theme editor</span></div><button class="btn sm">Open<svg class="ic"><use href="#i-chev"/></svg></button></div>
+            <div class="cmd-item" data-k="font appearance typeface"><div class="ico"><svg class="ic"><use href="#i-type"/></svg></div><div class="t"><b>Font</b><span>Appearance › Fonts</span></div><button class="sel">Default (Segoe UI Variable)</button></div>
+            <div class="cmd-item" data-k="compact density appearance spacing"><div class="ico"><svg class="ic"><use href="#i-sliders"/></svg></div><div class="t"><b>Compact density</b><span>Appearance › Display</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Compact density"></button></div>
+            <div class="cmd-item" data-k="search shortcut hint appearance"><div class="ico"><svg class="ic"><use href="#i-sliders"/></svg></div><div class="t"><b>Search shortcut hint</b><span>Appearance › Display</span></div><button class="sw" role="switch" aria-checked="true" aria-label="Search shortcut hint"></button></div>
+            <div class="cmd-item" data-k="panel backdrop transparency appearance"><div class="ico"><svg class="ic"><use href="#i-sliders"/></svg></div><div class="t"><b>Panel backdrop</b><span>Appearance › Display</span></div><button class="sel">Auto</button></div>
+          </div>
+          <div class="cmd-group"><div class="gh"><span>Clock</span></div>
+            <div class="cmd-item" data-k="show seconds clock time"><div class="ico"><svg class="ic"><use href="#i-clock"/></svg></div><div class="t"><b>Show seconds</b><span>Clock</span></div><button class="sw" role="switch" aria-checked="true" aria-label="Show seconds"></button></div>
+            <div class="cmd-item" data-k="24-hour time clock"><div class="ico"><svg class="ic"><use href="#i-clock"/></svg></div><div class="t"><b>24-hour time</b><span>Clock</span></div><button class="sw" role="switch" aria-checked="true" aria-label="24-hour time"></button></div>
+            <div class="cmd-item" data-k="date format clock"><div class="ico"><svg class="ic"><use href="#i-clock"/></svg></div><div class="t"><b>Date format</b><span>Clock · Mon, Nov 30</span></div><input class="inp sm mono" value="EEE, MMM d" style="width:110px" aria-label="Date format"></div>
+          </div>
+          <div class="cmd-group"><div class="gh"><span>Keyboard shortcuts</span></div>
+            <div class="cmd-item" data-k="search shortcut hotkey keyboard"><div class="ico"><svg class="ic"><use href="#i-key"/></svg></div><div class="t"><b>Search shortcut</b><span>Keyboard shortcuts › Global</span></div><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>Space</i></kbd></button></div>
+            <div class="cmd-item" data-k="terminal shortcut hotkey keyboard"><div class="ico"><svg class="ic"><use href="#i-key"/></svg></div><div class="t"><b>Terminal shortcut</b><span>Keyboard shortcuts › Global</span></div><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>`</i></kbd></button></div>
+            <div class="cmd-item" data-k="custom shortcut hotkey keyboard add"><div class="ico"><svg class="ic"><use href="#i-plus"/></svg></div><div class="t"><b>Custom shortcuts</b><span>4 of 16 · voice command set</span></div><button class="btn sm">Open<svg class="ic"><use href="#i-chev"/></svg></button></div>
+            <div class="cmd-item" data-k="split pane right terminal keybinding shortcut"><div class="ico"><svg class="ic"><use href="#i-term"/></svg></div><div class="t"><b>Split pane right</b><span>Terminal keybindings</span></div><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>Shift</i><i>=</i></kbd></button></div>
+          </div>
+          <div class="cmd-group"><div class="gh"><span>Search &amp; automation</span></div>
+            <div class="cmd-item" data-k="clipboard history search copy"><div class="ico"><svg class="ic"><use href="#i-search"/></svg></div><div class="t"><b>Clipboard history</b><span>Search · last 25 texts, memory only</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Clipboard history"></button></div>
+            <div class="cmd-item" data-k="search plugins reload search"><div class="ico"><svg class="ic"><use href="#i-plug"/></svg></div><div class="t"><b>Search plugins</b><span class="err-text">1 of 2 on · 1 file failed</span></div><button class="btn sm">Open<svg class="ic"><use href="#i-chev"/></svg></button></div>
+            <div class="cmd-item" data-k="web search engine google duckduckgo bing brave json search"><div class="ico"><svg class="ic"><use href="#i-code"/></svg></div><div class="t"><b>Web search engine</b><span>JSON shell settings</span></div><button class="sel">Google</button></div>
+            <div class="cmd-item" data-k="allow automation make changes cli"><div class="ico"><svg class="ic"><use href="#i-bolt"/></svg></div><div class="t"><b>Allow automation to make changes</b><span>Automation · asks to confirm</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Allow automation to make changes"></button></div>
+            <div class="cmd-item" data-k="allow voice commands make changes automation speech"><div class="ico"><svg class="ic"><use href="#i-mic"/></svg></div><div class="t"><b>Allow voice commands to make changes</b><span>Automation</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Allow voice commands to make changes"></button></div>
+          </div>
+          <div class="cmd-group"><div class="gh"><span>System</span></div>
+            <div class="cmd-item" data-k="update check download version"><div class="ico"><svg class="ic"><use href="#i-down"/></svg></div><div class="t"><b>Version 2.5.0 is available</b><span>Updates · 18.4 MB</span></div><button class="btn primary sm">Download update</button></div>
+            <div class="cmd-item" data-k="exit jasonshell quit close shell"><div class="ico" style="color:var(--js-status-danger)"><svg class="ic"><use href="#i-exit"/></svg></div><div class="t"><b>Exit JasonShell</b><span>Without turning off this PC · asks to confirm</span></div><button class="btn danger sm">Exit</button></div>
+            <div class="cmd-item" data-k="power sleep restart turn off shutdown"><div class="ico"><svg class="ic"><use href="#i-power"/></svg></div><div class="t"><b>Power</b><span>Sleep, Restart, Turn Off</span></div><button class="btn sm">Open<svg class="ic"><use href="#i-chev"/></svg></button></div>
+          </div>
+          <div class="empty" id="c2empty" hidden><svg class="ic lg"><use href="#i-search"/></svg><p><b>No settings match.</b><br>Try a section name, like "clock" or "updates".</p></div>
+        </div>
+      </div>
+      <div class="foot"><span><kbd><i>↑</i><i>↓</i></kbd> move</span><span><kbd><i>Space</i></kbd> toggle</span><span><kbd><i>Enter</i></kbd> open</span><span class="grow"></span><span id="c2count" role="status" aria-live="polite"></span></div>
+    </div>
+    <div class="frame-label">Try: type "seconds" or "shortcut", or click a suggestion chip. Clear the field to return to Browse.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C3 BENTO -->
+<section class="concept" id="c3" aria-labelledby="c3-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 03</div>
+      <h2 id="c3-t">Bento: status dashboard with detail drawers</h2>
+      <p>Settings as an overview of the shell's state. Each tile shows the current value and its health (speech model ready, update available, plugin error) and holds the one or two controls people change most. Everything else opens in a side drawer, so the overview never loses its place.</p>
+      <div class="meta"><span class="chip acc">1040 x 680</span><span class="chip">Search plugins drawer</span><span class="chip">Status-forward</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>Problems (inactive shortcut, plugin errors) surface on open</li><li>Visually rich; the theme tile previews the theme</li><li>Drawers keep long sections like plugins out of the way</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Largest window of all concepts</li><li>Tile sizes need care in compact density</li><li>Less obvious where a rarely used setting lives</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m3">
+      <div class="titlebar"><div><span class="eyebrow">JasonShell</span><h1>Settings</h1></div><div class="grow"></div><button class="btn ghost sm"><svg class="ic"><use href="#i-reset"/></svg>Reset</button><button class="btn primary sm">Done</button><button class="btn ghost icon" aria-label="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
+      <div class="grid scroll">
+        <article class="tile w5 r2">
+          <div class="tile-h"><svg class="ic"><use href="#i-palette"/></svg><h3>Appearance</h3><button class="sel sm">Tokyo Night</button></div>
+          <div class="mini-shell" aria-hidden="true"><div class="tb"></div><div class="pn"><i></i><i></i><i style="width:70%"></i><i style="width:55%"></i></div><div class="tm">PS C:\dev&gt; npm run check<br><span style="color:#9ece6a">✓ 412 passed</span></div><div class="bb"></div></div>
+          <div class="kv"><span>Font</span><b>Default (Segoe UI Variable)</b></div>
+          <div class="kv"><span>Panel backdrop</span><b>Auto</b></div>
+          <div class="kv"><span>Compact density</span><button class="sw" role="switch" aria-checked="false" aria-label="Compact density"></button></div>
+          <div style="display:flex;gap:var(--s2)"><button class="btn sm">Create copy</button><button class="btn sm">Fonts &amp; accessibility</button></div>
+        </article>
+        <article class="tile w4">
+          <div class="tile-h"><svg class="ic"><use href="#i-clock"/></svg><h3>Clock</h3></div>
+          <div class="big-time">14:32<span style="color:var(--js-color-text-subtle);font-size:24px">:08</span></div>
+          <div class="kv"><span class="mono">EEE, MMM d</span><b>Mon, Nov 30</b></div>
+          <div class="kv"><span>24-hour time</span><button class="sw" role="switch" aria-checked="true" aria-label="24-hour time"></button></div>
+          <div class="kv"><span>Show seconds</span><button class="sw" role="switch" aria-checked="true" aria-label="Show seconds"></button></div>
+        </article>
+        <article class="tile w3">
+          <div class="tile-h"><svg class="ic"><use href="#i-down"/></svg><h3>Updates</h3></div>
+          <span class="chip ok" style="align-self:flex-start"><svg class="ic"><use href="#i-down"/></svg>2.5.0 available</span>
+          <div class="kv"><span>Installed</span><b>2.4.0</b></div>
+          <div class="kv"><span>Download size</span><b>18.4 MB</b></div>
+          <button class="btn primary sm more">Download update</button>
+        </article>
+        <article class="tile w4">
+          <div class="tile-h"><svg class="ic"><use href="#i-key"/></svg><h3>Keyboard shortcuts</h3><span class="chip err">1 inactive</span></div>
+          <div class="keys">
+            <span>Search</span><kbd><i>Ctrl</i><i>Space</i></kbd>
+            <span>Terminal</span><kbd><i>Alt</i><i>`</i></kbd>
+            <span class="err-text">Screen snipping</span><kbd><i>Alt</i><i>S</i></kbd>
+          </div>
+          <div class="kv"><span>8 global · 4 custom · 9 terminal</span><button class="btn sm">Edit all</button></div>
+        </article>
+        <article class="tile w3">
+          <div class="tile-h"><svg class="ic"><use href="#i-mic"/></svg><h3>Speech</h3></div>
+          <span class="chip ok" style="align-self:flex-start"><svg class="ic"><use href="#i-check"/></svg>Model ready</span>
+          <p class="help">Parakeet v2 int8 · offline</p>
+          <div style="display:flex;gap:var(--s1);flex-wrap:wrap;margin-top:auto"><button class="btn sm">Import speech model</button><button class="btn sm">Folder</button></div>
+        </article>
+        <article class="tile w4">
+          <div class="tile-h"><svg class="ic"><use href="#i-search"/></svg><h3>Search</h3><span class="chip err">1 error</span></div>
+          <div class="kv"><span>Clipboard history</span><button class="sw" role="switch" aria-checked="false" aria-label="Clipboard history"></button></div>
+          <div class="kv"><span>Search plugins</span><b>1 of 2 on</b></div>
+          <div class="kv"><span>Web search engine</span><b>Google</b></div>
+          <button class="btn sm more" data-drawer-open="c3-drawer">Manage plugins<svg class="ic"><use href="#i-chev"/></svg></button>
+        </article>
+        <article class="tile w4">
+          <div class="tile-h"><svg class="ic"><use href="#i-bolt"/></svg><h3>Automation</h3><svg class="ic" style="color:var(--js-color-text-subtle)"><use href="#i-shield"/></svg></div>
+          <div class="kv"><span>Allow automation to make changes</span><button class="sw" role="switch" aria-checked="false" aria-label="Allow automation to make changes"></button></div>
+          <div class="kv"><span>Allow voice commands to make changes</span><button class="sw" role="switch" aria-checked="false" aria-label="Allow voice commands to make changes"></button></div>
+          <p class="help">Off: automation can read status and open panels only. It can never delete anything or change these settings.</p>
+        </article>
+        <article class="tile w4">
+          <div class="tile-h"><svg class="ic"><use href="#i-code"/></svg><h3>JSON shell settings</h3></div>
+          <div class="kv"><span>Stack Browser terminal</span><button class="sel sm">Windows Terminal</button></div>
+          <div class="kv"><span>Completion sound</span><span style="display:flex;gap:var(--s1)"><button class="sel sm">Droplet</button><button class="btn sm icon" aria-label="Preview"><svg class="ic"><use href="#i-sound"/></svg></button></span></div>
+        </article>
+        <article class="tile w4">
+          <div class="tile-h"><svg class="ic"><use href="#i-bars"/></svg><h3>Shell bars</h3></div>
+          <div class="kv"><span>Lock top bar</span><button class="sw" role="switch" aria-checked="true" aria-label="Lock top bar"></button></div>
+          <div class="kv"><span>Lock bottom bar</span><button class="sw" role="switch" aria-checked="false" aria-label="Lock bottom bar"></button></div>
+        </article>
+        <article class="tile w4">
+          <div class="tile-h"><svg class="ic"><use href="#i-power"/></svg><h3>Power</h3></div>
+          <p class="help">System power actions require confirmation before running.</p>
+          <div style="display:flex;gap:var(--s2)"><button class="btn sm">Sleep</button><button class="btn sm">Restart</button><button class="btn sm">Turn Off</button></div>
+        </article>
+        <article class="tile w4 danger">
+          <div class="tile-h"><svg class="ic" style="color:var(--js-status-danger)"><use href="#i-exit"/></svg><h3>JasonShell</h3></div>
+          <p class="help">Exit JasonShell without turning off this PC.</p>
+          <button class="btn danger sm more">Exit JasonShell</button>
+        </article>
+      </div>
+      <div class="scrim" data-drawer-close></div>
+      <aside class="drawer" id="c3-drawer" aria-label="Search plugins" aria-hidden="true">
+        <div class="titlebar"><div class="grow"><span class="eyebrow">Search</span><h1>Search plugins</h1></div><button class="btn sm"><svg class="ic"><use href="#i-refresh"/></svg>Reload plugins</button><button class="btn ghost icon" data-drawer-close aria-label="Close drawer"><svg class="ic"><use href="#i-close"/></svg></button></div>
+        <div class="scroll" style="padding:var(--s4);display:grid;gap:var(--s2);align-content:start;flex:1">
+          <p class="help">Links, folders and saved Quick Commands from JSON files in <code>%APPDATA%\JasonShell\search-plugins</code>. Plugins cannot run code and stay off until you turn them on.</p>
+          <div class="plug"><button class="sw" role="switch" aria-checked="true" aria-label="Enable My links"></button><b>My links</b><p>Links I use · 4 entries</p></div>
+          <div class="plug"><button class="sw" role="switch" aria-checked="false" aria-label="Enable Work tools"></button><b>Work tools</b><p>12 entries</p><p class="e">Entry gh: template needs a {query} placeholder</p></div>
+          <div class="plug" style="border-color:var(--js-color-error-border)"><svg class="ic err-text"><use href="#i-warn"/></svg><b>Files that could not be loaded</b><p><code>broken.json</code> Unsupported schema version 2</p></div>
+          <div style="margin-top:var(--s3)"><span class="help">Loading state</span><div style="display:grid;gap:var(--s2);margin-top:var(--s2)"><div class="skel" style="width:70%"></div><div class="skel" style="width:45%"></div></div></div>
+        </div>
+      </aside>
+    </div>
+    <div class="frame-label">Try: Search tile, Manage plugins, which opens the drawer. Escape or the scrim closes it.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C4 STUDIO -->
+<section class="concept" id="c4" aria-labelledby="c4-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 04</div>
+      <h2 id="c4-t">Studio: Appearance as a live-preview split</h2>
+      <p>Takes the existing ThemeEditor and ThemeUsageMap and gives them room: controls on the left, a large schematic shell on the right painted from the draft. Themes become visual cards with swatch strips, filtered by family. Locate spotlights the region a token paints, and the draft bar keeps Save &amp; apply, Cancel and Reset colors in one fixed place.</p>
+      <div class="meta"><span class="chip acc">1080 x 680</span><span class="chip">Theme draft in progress</span><span class="chip">Live colour inputs</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>Theme editing becomes something to enjoy</li><li>Reuses ThemeUsageMap regions and the Locate contract</li><li>Contrast guidance is next to the colours it judges</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Only fits Appearance; other sections need another layout</li><li>The preview duplicates what the real shell already shows</li><li>Widest frame of the set</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m4" data-draft>
+      <div class="titlebar"><div><span class="eyebrow">Settings › Appearance</span><h1>Theme studio</h1></div><div class="grow"></div><button class="btn ghost sm">Fonts &amp; display</button><button class="btn ghost icon" aria-label="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
+      <div class="body">
+        <div class="ctl scroll">
+          <div class="sec-t"><span>Theme</span><span style="display:flex;gap:var(--s1)"><button class="chip" aria-pressed="true">All</button><button class="chip" aria-pressed="false">Editor</button><button class="chip" aria-pressed="false">Custom</button></span></div>
+          <div class="themes">
+            <button class="th" aria-pressed="false" data-theme='{"bg":"#090c13","surface":"#0d111b","raised":"#181e2b","text":"#eef3ff","muted":"#a9b1c7","accent":"#8aa7ff","border":"#2a3142"}'><div class="pv" style="background:#090c13"><i style="background:#181e2b"></i><i style="background:#8aa7ff"></i></div><span>Base Dark</span></button>
+            <button class="th" aria-pressed="true" data-theme='{"bg":"#16161e","surface":"#1a1b26","raised":"#24283b","text":"#c0caf5","muted":"#787c99","accent":"#7aa2f7","border":"#2f334d"}'><div class="pv" style="background:#16161e"><i style="background:#24283b"></i><i style="background:#7aa2f7"></i></div><span>Tokyo Night</span></button>
+            <button class="th" aria-pressed="false" data-theme='{"bg":"#1e1e2e","surface":"#181825","raised":"#313244","text":"#cdd6f4","muted":"#a6adc8","accent":"#cba6f7","border":"#45475a"}'><div class="pv" style="background:#1e1e2e"><i style="background:#313244"></i><i style="background:#cba6f7"></i></div><span>Catppuccin Mocha</span></button>
+            <button class="th" aria-pressed="false" data-theme='{"bg":"#242933","surface":"#2e3440","raised":"#3b4252","text":"#eceff4","muted":"#a3acbd","accent":"#88c0d0","border":"#4c566a"}'><div class="pv" style="background:#242933"><i style="background:#3b4252"></i><i style="background:#88c0d0"></i></div><span>Nord</span></button>
+            <button class="th" aria-pressed="false" data-theme='{"bg":"#1d2021","surface":"#282828","raised":"#3c3836","text":"#ebdbb2","muted":"#a89984","accent":"#fabd2f","border":"#504945"}'><div class="pv" style="background:#1d2021"><i style="background:#3c3836"></i><i style="background:#fabd2f"></i></div><span>Gruvbox Dark</span></button>
+            <button class="th" aria-pressed="false" data-theme='{"bg":"#21222c","surface":"#282a36","raised":"#343746","text":"#f8f8f2","muted":"#a7abbe","accent":"#bd93f9","border":"#44475a"}'><div class="pv" style="background:#21222c"><i style="background:#343746"></i><i style="background:#bd93f9"></i></div><span>Dracula</span></button>
+          </div>
+          <div class="sec-t" style="margin-top:var(--s5)"><span>Draft: copy of Tokyo Night</span><span class="chip warn">Unsaved changes</span></div>
+          <label style="display:grid;gap:var(--s1);margin-bottom:var(--s3)"><span class="help">Theme name</span><input class="inp" value="Midnight Harbor" maxlength="80"></label>
+          <div id="c4-fields">
+            <div class="field"><input type="color" value="#16161e" data-var="--p-bg" aria-label="Background"><span>Background</span><span class="hex">#16161e</span><button class="btn ghost sm icon" data-locate="bg" aria-pressed="false" aria-label="Locate Background"><svg class="ic"><use href="#i-target"/></svg></button><button class="btn ghost sm icon" aria-label="Reset Background"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+            <div class="field"><input type="color" value="#1a1b26" data-var="--p-surface" aria-label="Surface"><span>Surface</span><span class="hex">#1a1b26</span><button class="btn ghost sm icon" data-locate="surface" aria-pressed="false" aria-label="Locate Surface"><svg class="ic"><use href="#i-target"/></svg></button><button class="btn ghost sm icon" aria-label="Reset Surface"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+            <div class="field"><input type="color" value="#24283b" data-var="--p-raised" aria-label="Raised surface"><span>Raised surface</span><span class="hex">#24283b</span><button class="btn ghost sm icon" data-locate="raised" aria-pressed="false" aria-label="Locate Raised surface"><svg class="ic"><use href="#i-target"/></svg></button><button class="btn ghost sm icon" aria-label="Reset Raised surface"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+            <div class="field"><input type="color" value="#c0caf5" data-var="--p-text" aria-label="Text"><span>Text</span><span class="hex">#c0caf5</span><button class="btn ghost sm icon" data-locate="text" aria-pressed="false" aria-label="Locate Text"><svg class="ic"><use href="#i-target"/></svg></button><button class="btn ghost sm icon" aria-label="Reset Text"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+            <div class="field"><input type="color" value="#787c99" data-var="--p-muted" aria-label="Muted text"><span>Muted text</span><span class="hex">#787c99</span><button class="btn ghost sm icon" data-locate="text" aria-pressed="false" aria-label="Locate Muted text"><svg class="ic"><use href="#i-target"/></svg></button><button class="btn ghost sm icon" aria-label="Reset Muted text"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+            <div class="field"><input type="color" value="#ff9e64" data-var="--p-accent" aria-label="Accent"><span>Accent <span class="dot" title="Changed"></span></span><span class="hex">#ff9e64</span><button class="btn ghost sm icon" data-locate="accent" aria-pressed="false" aria-label="Locate Accent"><svg class="ic"><use href="#i-target"/></svg></button><button class="btn ghost sm icon" aria-label="Reset Accent"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+            <div class="field"><input type="color" value="#2f334d" data-var="--p-border" aria-label="Border"><span>Border</span><span class="hex">#2f334d</span><button class="btn ghost sm icon" data-locate="surface" aria-pressed="false" aria-label="Locate Border"><svg class="ic"><use href="#i-target"/></svg></button><button class="btn ghost sm icon" aria-label="Reset Border"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+          </div>
+          <details><summary>Advanced colors &amp; tints <span class="help">38 tokens</span></summary><p class="help" style="padding:var(--s2) var(--s3)">Aliases stay linked until overridden. Composite fields change tint only; shadow and focus geometry stay unchanged.</p></details>
+          <details open><summary>Contrast guidance <span class="chip warn" style="height:18px">1 warning</span></summary>
+            <ul class="contrast" style="list-style:none;margin:0;padding:var(--s2) var(--s3)">
+              <li><span>Text on surface</span><span class="chip ok" style="height:18px">11.2 : 1</span></li>
+              <li><span>Muted text on raised surface</span><span class="chip warn" style="height:18px">3.6 : 1, below 4.5</span></li>
+              <li><span>Accent text on raised surface</span><span class="chip ok" style="height:18px">6.8 : 1</span></li>
+            </ul>
+          </details>
+        </div>
+        <div class="pvw">
+          <div class="pvw-h"><span class="chip acc"><span class="dot acc"></span>Live preview</span><span class="help grow">Changes preview immediately across the shell. Hiding Settings keeps this draft.</span></div>
+          <div class="desk" id="c4-desk" aria-label="Theme usage map">
+            <div class="p-top" data-region="raised"><span class="pill a" data-region="accent">Search</span><span class="pill">Terminal</span><span class="pill">Stack</span><span class="grow"></span><span style="color:var(--p-muted)" data-region="text">14:32 · Mon, Nov 30</span></div>
+            <div class="p-panel" data-region="surface"><h4 data-region="text">Quick Commands</h4><div class="ln sel" data-region="raised">Build web <span>npm run build</span></div><div class="ln">Run tests <span>npm test</span></div><div class="ln">Lint <span>npm run lint</span></div><span class="acc" data-region="accent">Run</span></div>
+            <div class="p-term" data-region="bg"><b>PS C:\dev\jasonshell&gt;</b> npm run check<br><span>vitest run</span><br>✓ 412 tests passed<br><span>motion:check ok</span><br><b>PS C:\dev\jasonshell&gt;</b> _</div>
+            <div class="p-bottom" data-region="raised"><i class="on"></i><i></i><i></i><i></i></div>
+            <div class="callout" id="c4-callout" hidden>Used in top bar</div>
+          </div>
+        </div>
+      </div>
+      <div class="draftbar">
+        <div class="msg"><span class="dot"></span><span>Base: Tokyo Night · dark. Save is required even for name-only edits.</span></div>
+        <button class="btn ghost">Reset colors</button><button class="btn">Cancel</button><button class="btn primary">Save &amp; apply</button>
+      </div>
+    </div>
+    <div class="frame-label">Try: click a theme card, change a colour swatch, press a Locate (crosshair) button.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C5 LEDGER -->
+<section class="concept" id="c5" aria-labelledby="c5-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 05</div>
+      <h2 id="c5-t">Ledger: compact power-user table</h2>
+      <p>Every setting is a row in a dense table with its stored key beneath the label. A "Modified" filter shows only what differs from defaults. One shortcut table merges global, custom and terminal bindings with a scope column, so conflicts show as red rows. It runs at compact density, so only small window growth is needed.</p>
+      <div class="meta"><span class="chip acc">560 x 620</span><span class="chip">Compact density</span><span class="chip sug">Suggested: modified filter, conflict rows</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>Highest information density; fits nearly everything in view</li><li>Stored keys help people who edit settings files or automate</li><li>Conflicts and changes are obvious</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Cold for casual users; little guidance text</li><li>Long help (clipboard, automation) moves into tooltips</li><li>Key paths are internal names and could drift</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m5" data-tabs data-draft>
+      <div class="titlebar" style="min-height:40px"><h1>Settings</h1><span class="chip mono" style="height:20px">compact</span><div class="grow"></div><button class="btn ghost sm">Reset</button><button class="btn primary sm">Done</button></div>
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="false" aria-controls="c5-gen">General</button>
+        <button role="tab" aria-selected="true" aria-controls="c5-keys">Shortcuts<sup>2</sup></button>
+        <button role="tab" aria-selected="false" aria-controls="c5-gen">Search</button>
+        <button role="tab" aria-selected="false" aria-controls="c5-gen">Automation</button>
+        <button role="tab" aria-selected="false" aria-controls="c5-gen">System</button>
+      </div>
+      <div class="tools"><label class="searchbox"><svg class="ic"><use href="#i-search"/></svg><input placeholder="Filter" aria-label="Filter settings"></label><button class="chip" aria-pressed="false">Modified only</button><button class="chip" aria-pressed="false">Conflicts</button></div>
+      <div class="panelwrap scroll">
+        <div role="tabpanel" id="c5-keys">
+          <table>
+            <thead><tr><th class="mod"></th><th>Action</th><th>Scope</th><th>Binding</th><th></th></tr></thead>
+            <tbody>
+              <tr><td class="mod"></td><td>Search<span class="k">hotkeys.search</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Ctrl</i><i>Space</i></kbd></button></td><td></td></tr>
+              <tr class="changed"><td class="mod"></td><td>Terminal<span class="k">hotkeys.terminal</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false" data-changed><kbd><i>Alt</i><i>T</i></kbd></button></td><td><button class="btn ghost sm icon" aria-label="Reset Terminal"><svg class="ic"><use href="#i-reset"/></svg></button></td></tr>
+              <tr><td class="mod"></td><td>Stack Browser<span class="k">hotkeys.stackBrowser</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>1</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Speech transcription<span class="k">hotkeys.speechTranscription</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Ctrl</i><i>D</i></kbd></button></td><td></td></tr>
+              <tr class="conflict"><td class="mod"></td><td>Screen snipping<span class="k err-text">inactive: shortcut unavailable</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false" data-flagged><kbd><i>Alt</i><i>S</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Process Manager<span class="k">hotkeys.processManager</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>P</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Settings<span class="k">hotkeys.settings</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>O</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Quick Commands<span class="k">hotkeys.quickCommands</span></td><td><span class="chip">Global</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>Q</i></kbd></button></td><td></td></tr>
+              <tr class="changed"><td class="mod"></td><td>Run Quick Command: Build web<span class="k">customHotkeys[0]</span></td><td><span class="chip acc">Custom</span></td><td><button class="cap" aria-pressed="false" data-changed><kbd><i>Alt</i><i>B</i></kbd></button></td><td><button class="btn ghost sm icon" aria-label="Remove"><svg class="ic"><use href="#i-close"/></svg></button></td></tr>
+              <tr><td class="mod"></td><td>Voice command<span class="k">customHotkeys · toggleVoiceCommand</span></td><td><span class="chip acc">Custom</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>V</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Split pane right<span class="k">terminal.splitRight</span></td><td><span class="chip">Terminal</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>Shift</i><i>=</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Split pane down<span class="k">terminal.splitDown</span></td><td><span class="chip">Terminal</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>Shift</i><i>-</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Close pane<span class="k">terminal.closePane</span></td><td><span class="chip">Terminal</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Ctrl</i><i>Shift</i><i>W</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Focus pane left<span class="k">terminal.focusPaneLeft</span></td><td><span class="chip">Terminal</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Alt</i><i>←</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Previous command<span class="k">terminal.previousCommand</span></td><td><span class="chip">Terminal</span></td><td><button class="cap" aria-pressed="false"><kbd><i>Ctrl</i><i>↑</i></kbd></button></td><td></td></tr>
+              <tr><td class="mod"></td><td>Next command<span class="k">terminal.nextCommand</span></td><td><span class="chip">Terminal</span></td><td><button class="cap" aria-pressed="false"><span class="unset">Unbound</span></button></td><td><button class="btn ghost sm icon" aria-label="Reset Next command"><svg class="ic"><use href="#i-reset"/></svg></button></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div role="tabpanel" id="c5-gen" hidden>
+          <table>
+            <thead><tr><th class="mod"></th><th>Setting</th><th>Value</th></tr></thead>
+            <tbody>
+              <tr><td class="mod"></td><td>Theme<span class="k">theme.selectedId</span></td><td><button class="sel">Tokyo Night</button></td></tr>
+              <tr class="changed"><td class="mod"></td><td>Font<span class="k">preferences.fontId</span></td><td><button class="sel">Inter</button></td></tr>
+              <tr><td class="mod"></td><td>Stack text editor font<span class="k">preferences.stackEditorFontId</span></td><td><button class="sel">Google Sans Code</button></td></tr>
+              <tr><td class="mod"></td><td>Panel backdrop<span class="k">preferences.backdrop</span></td><td><button class="sel">Auto</button></td></tr>
+              <tr class="changed"><td class="mod"></td><td>Compact density<span class="k">preferences.compactDensity</span></td><td><button class="sw" role="switch" aria-checked="true" aria-label="Compact density"></button></td></tr>
+              <tr><td class="mod"></td><td>Strong focus rings<span class="k">preferences.strongFocusRing</span></td><td><button class="sw" role="switch" aria-checked="false" aria-label="Strong focus rings"></button></td></tr>
+              <tr><td class="mod"></td><td>Reduce transparency<span class="k">preferences.reducedTransparency</span></td><td><button class="sw" role="switch" aria-checked="false" aria-label="Reduce transparency"></button></td></tr>
+              <tr><td class="mod"></td><td>Date format<span class="k">preferences.dateFormat</span></td><td><input class="inp sm mono" value="EEE, MMM d" aria-label="Date format"></td></tr>
+              <tr><td class="mod"></td><td>24-hour time<span class="k">preferences.use24HourTime</span></td><td><button class="sw" role="switch" aria-checked="true" aria-label="24-hour time"></button></td></tr>
+              <tr><td class="mod"></td><td>Show seconds<span class="k">preferences.showSeconds</span></td><td><button class="sw" role="switch" aria-checked="false" aria-label="Show seconds"></button></td></tr>
+              <tr><td class="mod"></td><td>Lock top bar<span class="k">ui.lockTopBarHeight</span></td><td><button class="sw" role="switch" aria-checked="true" aria-label="Lock top bar"></button></td></tr>
+              <tr><td class="mod"></td><td>Lock bottom bar<span class="k">ui.lockBottomBarHeight</span></td><td><button class="sw" role="switch" aria-checked="false" aria-label="Lock bottom bar"></button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="draftbar" style="padding:var(--s15) var(--s15) var(--s15) var(--s3)"><div class="msg" role="status"><span class="dot"></span><span data-dirty-text style="font-size:var(--t-cap)">2 unsaved shortcut changes</span></div><button class="btn sm" data-draft-cancel>Cancel</button><button class="btn primary sm" data-draft-save>Save shortcuts</button></div>
+      <div class="status"><span>21 shortcuts</span><span class="err-text">1 inactive</span><span>2 modified</span><span class="grow"></span><span>Escape stops capture</span></div>
+    </div>
+    <div class="frame-label">Try: General tab for preferences with stored keys. Capture a binding in Shortcuts.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C6 FLUENT -->
+<section class="concept" id="c6" aria-labelledby="c6-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 06</div>
+      <h2 id="c6-t">Fluent: Windows 11 Settings grammar</h2>
+      <p>Since JasonShell replaces the Windows shell, its settings could feel native: a large breadcrumb title, a hero preview card, then expander cards with an icon, title, one-line summary and a control on the right. Clock and Shell bars merge into "Bars &amp; clock". Expanders open in place for detail like date tokens and presets.</p>
+      <div class="meta"><span class="chip acc">980 x 660</span><span class="chip">Bars &amp; clock page</span><span class="chip">Expanders</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>Instantly familiar to Windows users</li><li>Summaries show the current value without opening anything</li><li>The hero preview makes abstract formats concrete</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Generous spacing: fewer settings per screen</li><li>Close to OS look; less JasonShell personality</li><li>Expander state adds focus-management work</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m6">
+      <div class="body">
+        <nav aria-label="Settings sections">
+          <div class="me"><div class="logo">JS</div><div><b>JasonShell</b><span>Version 2.4.0</span></div></div>
+          <label class="searchbox"><input placeholder="Find a setting" aria-label="Find a setting"><svg class="ic"><use href="#i-search"/></svg></label>
+          <div style="height:var(--s2)"></div>
+          <button class="ni"><svg class="ic"><use href="#i-palette"/></svg>Personalization</button>
+          <button class="ni" aria-current="page"><svg class="ic"><use href="#i-bars"/></svg>Bars &amp; clock</button>
+          <button class="ni"><svg class="ic"><use href="#i-key"/></svg>Keyboard</button>
+          <button class="ni"><svg class="ic"><use href="#i-term"/></svg>Terminal</button>
+          <button class="ni"><svg class="ic"><use href="#i-mic"/></svg>Speech</button>
+          <button class="ni"><svg class="ic"><use href="#i-search"/></svg>Search</button>
+          <button class="ni"><svg class="ic"><use href="#i-bolt"/></svg>Automation</button>
+          <button class="ni"><svg class="ic"><use href="#i-code"/></svg>Shell defaults</button>
+          <button class="ni"><svg class="ic"><use href="#i-down"/></svg>Updates <span class="grow"></span><span class="dot acc"></span></button>
+          <button class="ni"><svg class="ic"><use href="#i-power"/></svg>Power &amp; exit</button>
+        </nav>
+        <div class="content scroll">
+          <div class="crumb"><span>Personalization</span><svg class="ic lg" style="color:var(--js-color-text-subtle)"><use href="#i-chev"/></svg>Bars &amp; clock</div>
+          <div class="hero">
+            <div style="max-width:220px"><b style="color:var(--js-color-text-strong)">Top bar preview</b><p class="help">How the clock reads with your current format.</p></div>
+            <div class="bar"><span class="chip">Search</span><span class="grow"></span><div class="clk"><b id="c6-time">14:32:08</b><span id="c6-date">Mon, Nov 30</span></div></div>
+          </div>
+          <h3 class="sub">Clock</h3>
+          <div class="xp open">
+            <button class="xp-h" data-xp aria-expanded="true"><svg class="ic lg"><use href="#i-clock"/></svg><span class="t"><b>Date format</b><span class="mono" id="c6-fmt-sum">EEE, MMM d</span></span><svg class="ic chev"><use href="#i-chev"/></svg></button>
+            <div class="xp-b">
+              <div class="radios" role="radiogroup" aria-label="Date format examples">
+                <button class="radio" role="radio" aria-checked="true" data-fmt="EEE, MMM d" data-out="Mon, Nov 30"><b>Mon, Nov 30</b><code>EEE, MMM d</code></button>
+                <button class="radio" role="radio" aria-checked="false" data-fmt="EEEE, MMMM d" data-out="Monday, November 30"><b>Monday, November 30</b><code>EEEE, MMMM d</code></button>
+                <button class="radio" role="radio" aria-checked="false" data-fmt="yyyy-MM-dd" data-out="2026-11-30"><b>2026-11-30</b><code>yyyy-MM-dd</code></button>
+                <button class="radio" role="radio" aria-checked="false" data-fmt="MM/dd/yyyy" data-out="11/30/2026"><b>11/30/2026</b><code>MM/dd/yyyy</code></button>
+              </div>
+              <label style="display:grid;gap:var(--s1)"><span class="help">Custom format</span><input class="inp mono" id="c6-fmt" value="EEE, MMM d" maxlength="64" style="max-width:280px"></label>
+              <div class="tokens" aria-label="Insert token"><span class="help" style="margin-right:var(--s1)">Tokens:</span><button>yyyy</button><button>yy</button><button>MMMM</button><button>MMM</button><button>MM</button><button>M</button><button>dd</button><button>d</button><button>EEEE</button><button>EEE</button></div>
+            </div>
+          </div>
+          <div class="xp"><div class="xp-h"><svg class="ic lg"><use href="#i-clock"/></svg><span class="t"><b>24-hour time</b><span>14:32 instead of 2:32 PM</span></span><button class="sw" role="switch" aria-checked="true" aria-label="24-hour time" data-c6="h24"></button></div></div>
+          <div class="xp"><div class="xp-h"><svg class="ic lg"><use href="#i-clock"/></svg><span class="t"><b>Show seconds</b><span>Adds seconds to the top bar clock</span></span><button class="sw" role="switch" aria-checked="true" aria-label="Show seconds" data-c6="sec"></button></div></div>
+          <h3 class="sub">Shell bars</h3>
+          <div class="xp"><div class="xp-h"><svg class="ic lg"><use href="#i-bars"/></svg><span class="t"><b>Lock top bar</b><span>Keep the top bar height fixed</span></span><button class="sw" role="switch" aria-checked="true" aria-label="Lock top bar"></button></div></div>
+          <div class="xp"><div class="xp-h"><svg class="ic lg"><use href="#i-bars"/></svg><span class="t"><b>Lock bottom bar</b><span>Keep the bottom bar height fixed</span></span><button class="sw" role="switch" aria-checked="false" aria-label="Lock bottom bar"></button></div></div>
+          <h3 class="sub">Related settings</h3>
+          <div class="related"><button class="btn sm">Panel backdrop<svg class="ic"><use href="#i-chev"/></svg></button><button class="btn sm">Search shortcut hint<svg class="ic"><use href="#i-chev"/></svg></button><button class="btn sm">Font<svg class="ic"><use href="#i-chev"/></svg></button></div>
+        </div>
+      </div>
+    </div>
+    <div class="frame-label">Try: pick a date preset, type in the custom format, toggle 24-hour time and Show seconds. The hero preview follows.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C7 KEYMAP -->
+<section class="concept" id="c7" aria-labelledby="c7-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 07</div>
+      <h2 id="c7-t">Keymap: shortcuts as a visual keyboard</h2>
+      <p>Shortcuts are the biggest and most error-prone part of Settings: 8 global, up to 16 custom including voice, and 9 terminal bindings across three save rules. This concept shows them on a keyboard: keys light up by how many bindings use them, reserved chords are hatched, and conflicts get a red dot. Click a key to filter the unified list. The page sits under a top-level section switch.</p>
+      <div class="meta"><span class="chip acc">1040 x 680</span><span class="chip">Input section</span><span class="chip sug">Suggested: conflict detection view</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>Free keys are visible at a glance, so choosing is easy</li><li>One list across scopes ends the global vs terminal confusion</li><li>Reserved chords (Ctrl+C, Alt+Space) are taught visually</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Keyboard layout assumptions (US ANSI shown)</li><li>Mixed save rules: global and custom save together, terminal saves at once</li><li>Most build effort of all concepts</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m7" data-draft>
+      <div class="top">
+        <div class="seg" role="group" aria-label="Section"><button aria-pressed="false">Personalize</button><button aria-pressed="true">Input</button><button aria-pressed="false">Search &amp; automation</button><button aria-pressed="false">System</button></div>
+        <div class="grow"></div>
+        <label class="searchbox" style="width:240px"><svg class="ic"><use href="#i-search"/></svg><input placeholder="Search shortcuts" aria-label="Search shortcuts"></label>
+        <button class="btn ghost icon" aria-label="Close settings"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="body">
+        <div class="kbwrap">
+          <div class="kb" aria-label="Keyboard map" id="c7-kb">
+            <div class="kr"><button class="kk" data-key="`" data-n="1">`</button><button class="kk" data-key="1" data-n="1">1</button><button class="kk" data-key="2">2</button><button class="kk" data-key="3">3</button><button class="kk" data-key="4">4</button><button class="kk" data-key="5">5</button><button class="kk" data-key="6">6</button><button class="kk" data-key="7">7</button><button class="kk" data-key="8">8</button><button class="kk" data-key="9" data-n="1">9</button><button class="kk" data-key="0">0</button><button class="kk" data-key="-" data-n="1">-</button><button class="kk" data-key="=" data-n="1">=</button></div>
+            <div class="kr"><button class="kk mod w15">Tab</button><button class="kk" data-key="Q" data-n="1">Q</button><button class="kk" data-key="W" data-n="1">W</button><button class="kk" data-key="E">E</button><button class="kk" data-key="R">R</button><button class="kk" data-key="T" data-n="1">T</button><button class="kk res" title="Ctrl+Y reserved">Y</button><button class="kk" data-key="U">U</button><button class="kk" data-key="I">I</button><button class="kk" data-key="O" data-n="1">O</button><button class="kk" data-key="P" data-n="1">P</button></div>
+            <div class="kr"><button class="kk mod w15">Caps</button><button class="kk res" title="Ctrl+A reserved">A</button><button class="kk conf" data-key="S" data-n="1">S</button><button class="kk" data-key="D" data-n="1">D</button><button class="kk" data-key="F">F</button><button class="kk" data-key="G">G</button><button class="kk" data-key="H">H</button><button class="kk" data-key="J">J</button><button class="kk" data-key="K">K</button><button class="kk" data-key="L">L</button></div>
+            <div class="kr"><button class="kk mod w2">Shift</button><button class="kk res" title="Ctrl+Z reserved">Z</button><button class="kk res" title="Ctrl+X reserved">X</button><button class="kk res" title="Ctrl+C reserved">C</button><button class="kk res" title="Ctrl+V reserved">V</button><button class="kk" data-key="B" data-n="1">B</button><button class="kk" data-key="N">N</button><button class="kk" data-key="M">M</button></div>
+            <div class="kr"><button class="kk mod w125">Ctrl</button><button class="kk mod w125">Win</button><button class="kk mod w125">Alt</button><button class="kk w6" data-key="Space" data-n="1">Space</button><button class="kk" data-key="←" data-n="1">←</button><button class="kk" data-key="↑" data-n="2">↑</button><button class="kk" data-key="↓" data-n="2">↓</button><button class="kk" data-key="→" data-n="1">→</button></div>
+          </div>
+          <div class="legend">
+            <div><i style="background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border)"></i>Used by one binding</div>
+            <div><i style="background:rgba(138,167,255,.32);border-color:var(--js-color-accent)"></i>Used by two or more</div>
+            <div><i style="background:repeating-linear-gradient(45deg,rgba(255,255,255,.08) 0 3px,transparent 3px 6px)"></i>Reserved by Windows or text editing</div>
+            <div><span class="dot err"></span>Inactive or conflicting</div>
+            <p class="help" id="c7-filter-note" role="status" aria-live="polite" style="margin-top:var(--s2)">Click a key to filter the list.</p>
+          </div>
+        </div>
+        <div class="list scroll">
+          <div class="lh"><span>Action</span><span>Scope</span><span>Binding</span><span>Status</span><span></span></div>
+          <div style="display:flex;gap:var(--s15);padding:var(--s2)"><button class="chip" data-scope="all" aria-pressed="true">All 21</button><button class="chip" data-scope="global" aria-pressed="false">Global 8</button><button class="chip" data-scope="custom" aria-pressed="false">Custom 4</button><button class="chip" data-scope="terminal" aria-pressed="false">Terminal 9</button></div>
+          <div class="lr" data-scope="global" data-keys="Space"><span>Search</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>Space</i></kbd></button><span class="st ok-text">Active</span><span></span></div>
+          <div class="lr" data-scope="global" data-keys="T"><span>Terminal</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false" data-changed><kbd><i>Alt</i><i>T</i></kbd></button><span class="st">Changed · was Alt+`</span><button class="btn ghost sm icon" aria-label="Reset Terminal"><svg class="ic"><use href="#i-reset"/></svg></button></div>
+          <div class="lr" data-scope="global" data-keys="1"><span>Stack Browser</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>1</i></kbd></button><span class="st ok-text">Active</span><span></span></div>
+          <div class="lr" data-scope="global" data-keys="D"><span>Speech transcription</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>D</i></kbd></button><span class="st ok-text">Active</span><span></span></div>
+          <div class="lr bad" data-scope="global" data-keys="S"><span>Screen snipping</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false" data-flagged><kbd><i>Alt</i><i>S</i></kbd></button><span class="st err-text">Inactive: shortcut unavailable</span><span></span></div>
+          <div class="lr" data-scope="global" data-keys="P"><span>Process Manager</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>P</i></kbd></button><span class="st ok-text">Active</span><span></span></div>
+          <div class="lr" data-scope="global" data-keys="O"><span>Settings</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>O</i></kbd></button><span class="st ok-text">Active</span><span></span></div>
+          <div class="lr" data-scope="global" data-keys="Q"><span>Quick Commands</span><span class="chip">Global</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>Q</i></kbd></button><span class="st ok-text">Active</span><span></span></div>
+          <div class="lr" data-scope="custom" data-keys="B"><span>Run Quick Command · Build web</span><span class="chip acc">Custom</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>B</i></kbd></button><span class="st ok-text">Active</span><button class="btn ghost sm icon" aria-label="Remove"><svg class="ic"><use href="#i-close"/></svg></button></div>
+          <div class="lr" data-scope="custom" data-keys="9"><span>Set volume · 30</span><span class="chip acc">Custom</span><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>9</i></kbd></button><span class="st ok-text">Active</span><button class="btn ghost sm icon" aria-label="Remove"><svg class="ic"><use href="#i-close"/></svg></button></div>
+          <div class="lr" data-scope="custom" data-keys="`"><span>Voice command</span><span class="chip acc">Custom</span><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>`</i></kbd></button><span class="st ok-text">Active</span><button class="btn ghost sm icon" aria-label="Clear"><svg class="ic"><use href="#i-close"/></svg></button></div>
+          <div class="lr" data-scope="custom" data-keys=""><span>Switch theme · Nord</span><span class="chip acc">Custom</span><button class="cap sm" aria-pressed="false"><span class="unset">Not set</span></button><span class="st">Needs a binding</span><button class="btn ghost sm icon" aria-label="Remove"><svg class="ic"><use href="#i-close"/></svg></button></div>
+          <div class="lr" data-scope="terminal" data-keys="="><span>Split pane right</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>Shift</i><i>=</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="-"><span>Split pane down</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>Shift</i><i>-</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="W"><span>Close pane</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>Shift</i><i>W</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="←"><span>Focus pane left</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>←</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="→"><span>Focus pane right</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>→</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="↑"><span>Focus pane up</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>↑</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="↓"><span>Focus pane down</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Alt</i><i>↓</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="↑"><span>Previous command</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>↑</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+          <div class="lr" data-scope="terminal" data-keys="↓"><span>Next command</span><span class="chip">Terminal</span><button class="cap sm" aria-pressed="false"><kbd><i>Ctrl</i><i>↓</i></kbd></button><span class="st">Terminal focus only</span><span></span></div>
+        </div>
+      </div>
+      <div class="draftbar">
+        <div class="msg" role="status"><span class="dot"></span><span data-dirty-text>1 unsaved shortcut change</span><span class="help">· Terminal keybindings save as soon as you set them</span></div>
+        <button class="btn ghost">Reset shortcuts to defaults</button><button class="btn" data-draft-cancel>Cancel</button><button class="btn primary" data-draft-save>Save shortcuts</button>
+      </div>
+    </div>
+    <div class="frame-label">Try: click the S, Space or ↑ key to filter. Use the scope chips. Capture a new binding.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C8 OUTLINE -->
+<section class="concept" id="c8" aria-labelledby="c8-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 08</div>
+      <h2 id="c8-t">Outline: refined single scroll with scrollspy</h2>
+      <p>The lowest-risk upgrade. It keeps today's single scroll and section order, so the component tree barely changes, but adds a sticky outline that tracks your position, clear section headers with modified counts, roomy rows with help text under each label, and a separate danger zone for Power and Exit at the end. Inline power confirmation stays an alert dialog, as it is today.</p>
+      <div class="meta"><span class="chip acc">820 x 640</span><span class="chip">Search, Automation, Speech, JSON, Power</span><span class="chip sug">Suggested: per-section reset</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>Smallest migration from today's SettingsPanelSurface</li><li>Ctrl+F in the page still finds everything</li><li>The outline turns a long scroll into a map</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Still one long page; hotkey drafts sit far from the top</li><li>Outline column costs about 190px</li><li>Less visual identity than the other concepts</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m8">
+      <div class="titlebar"><div><span class="eyebrow">JasonShell</span><h1>Settings</h1></div><div class="grow"></div><button class="btn ghost sm">Reset</button><button class="btn primary sm">Done</button><button class="btn ghost icon" aria-label="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
+      <div class="body">
+        <div class="doc scroll" id="c8-doc">
+          <section class="sec" id="c8-search"><div class="sec-h"><h2>Search</h2><button class="btn ghost sm">Reset section</button></div>
+            <div class="item"><b>Clipboard history</b><button class="sw" role="switch" aria-checked="true" aria-label="Clipboard history"></button><p>Text only. Keeps the last 25 texts you copy (up to 16 KB each) in memory, never on disk, and skips copies marked private. Cleared when you lock Windows, exit JasonShell or turn this off. In search, start with "clip" and a space, or pick the Clipboard scope.</p></div>
+            <div class="item"><b>Search plugins</b><button class="btn sm"><svg class="ic"><use href="#i-refresh"/></svg>Reload plugins</button><p>Links, folders and saved Quick Commands from JSON files in the search-plugins folder. Plugins cannot run code and stay off until you turn them on.</p></div>
+            <div class="plugin"><button class="sw" role="switch" aria-checked="true" aria-label="Enable My links"></button><b>My links</b><p>Links I use · 4 entries</p></div>
+            <div class="plugin"><button class="sw" role="switch" aria-checked="false" aria-label="Enable Work tools"></button><b>Work tools</b><p>12 entries</p><p class="err-text">Entry gh: template needs a {query} placeholder</p></div>
+          </section>
+          <section class="sec" id="c8-auto"><div class="sec-h"><h2>Automation</h2><span class="chip"><svg class="ic"><use href="#i-shield"/></svg>Asks before allowing</span></div>
+            <div class="item"><b>Allow automation to make changes</b><button class="sw" role="switch" aria-checked="false" aria-label="Allow automation to make changes"></button><p>Command-line automation always needs <code>--allow-local-automation</code>. While this is off it can only read status and open panels. On, it can also run or stop a Quick Command, set volume and mute, switch theme, snap the active window, start dictation or voice commands, and open a folder. It can never delete anything or change these settings.</p></div>
+            <div class="item"><b>Allow voice commands to make changes</b><button class="sw" role="switch" aria-checked="false" aria-label="Allow voice commands to make changes"></button><p>Voice navigation, such as opening panels and searching, always works. Turn this on to let voice commands also run or stop a Quick Command, change volume or mute, switch theme and snap windows.</p></div>
+          </section>
+          <section class="sec" id="c8-json"><div class="sec-h"><h2>JSON shell settings</h2><span class="chip warn">1 modified</span></div>
+            <div class="item"><b>Stack Browser terminal</b><button class="sel">Windows Terminal</button></div>
+            <div class="item"><b>Web search engine</b><button class="sel">DuckDuckGo</button></div>
+            <div class="item"><b>Completion sound</b><span style="display:flex;gap:var(--s2)"><button class="sel">Kalimba Pluck</button><button class="btn sm"><svg class="ic"><use href="#i-sound"/></svg>Preview</button></span></div>
+          </section>
+          <section class="sec" id="c8-speech"><div class="sec-h"><h2>Speech</h2><span class="chip ok">Ready</span></div>
+            <p class="help">Choose a trusted Parakeet v2 int8 .tar, .tar.gz, .tgz, or folder once. JasonShell copies the model for offline use, including after restart. Archives need no manual extraction.</p>
+            <div style="display:flex;gap:var(--s2);margin-top:var(--s3)"><button class="btn">Import speech model</button><button class="btn">Import speech model folder</button></div>
+            <p class="help ok-text" style="margin-top:var(--s2)" role="status">Speech model installed and ready.</p>
+          </section>
+          <section class="sec" id="c8-bars"><div class="sec-h"><h2>Shell bars</h2></div>
+            <div class="item"><b>Lock top bar</b><button class="sw" role="switch" aria-checked="true" aria-label="Lock top bar"></button></div>
+            <div class="item"><b>Lock bottom bar</b><button class="sw" role="switch" aria-checked="false" aria-label="Lock bottom bar"></button></div>
+          </section>
+          <section class="sec" id="c8-danger"><div class="sec-h"><h2>Power &amp; exit</h2></div>
+            <div class="zone">
+              <div class="item"><b>Power</b><span style="display:flex;gap:var(--s2)"><button class="btn" data-c8-power="Sleep">Sleep</button><button class="btn" data-c8-power="Restart">Restart</button><button class="btn" data-c8-power="Turn Off">Turn Off</button></span><p>System power actions require confirmation before running.</p></div>
+              <div class="alert" id="c8-confirm" role="alertdialog" aria-labelledby="c8-confirm-t" hidden>
+                <b id="c8-confirm-t">Confirm Restart</b><p class="help" style="margin:var(--s1) 0 var(--s3)" id="c8-confirm-d">This will restart this PC.</p>
+                <div style="display:flex;gap:var(--s2);justify-content:flex-end"><button class="btn" data-c8-cancel>Cancel</button><button class="btn danger" data-c8-cancel id="c8-confirm-go">Confirm Restart</button></div>
+              </div>
+              <div class="item" style="border-top:1px solid var(--js-color-error-border);margin-top:var(--s3);padding-top:var(--s3)"><b>JasonShell</b><button class="btn danger">Exit JasonShell</button><p>Exit JasonShell without turning off this PC.</p></div>
+            </div>
+          </section>
+        </div>
+        <nav class="outline" aria-label="On this page">
+          <p class="t">On this page</p>
+          <a href="#c8-search" data-c8>Search <span class="dot err"></span></a>
+          <a href="#c8-auto" data-c8>Automation</a>
+          <a href="#c8-json" data-c8>JSON shell settings <span class="dot"></span></a>
+          <a href="#c8-speech" data-c8>Speech</a>
+          <a href="#c8-bars" data-c8>Shell bars</a>
+          <a href="#c8-danger" data-c8>Power &amp; exit</a>
+          <p class="help" style="margin:var(--s4) var(--s2) 0">Earlier: Appearance, Clock, Keyboard shortcuts, Terminal keybindings, Updates.</p>
+        </nav>
+      </div>
+    </div>
+    <div class="frame-label">Try: scroll the page and watch the outline, or click an outline entry. Press Restart to see the inline confirmation.</div>
+  </div>
+</section>
+
+<!-- ======================================================= C9 RAIL -->
+<section class="concept" id="c9" aria-labelledby="c9-t">
+  <div class="concept-head">
+    <div>
+      <div class="num">CONCEPT 09</div>
+      <h2 id="c9-t">Rail: icon rail at today's window size</h2>
+      <p>Section navigation without resizing the window: a 52px icon rail with tooltips and status badges, and one section per page in the remaining 388px. Shown with the System page, which demonstrates every update phase (switch phases with the dashed strip, a mockup-only control) plus Power and the cancel-first Exit dialog.</p>
+      <div class="meta"><span class="chip acc">440 x 520 (current size)</span><span class="chip">Updates state machine</span><span class="chip">Exit dialog</span></div>
+    </div>
+    <div class="pt">
+      <div><h3>Strengths</h3><ul><li>No native window change; ship in the UI layer alone</li><li>A short page per section ends the long scroll</li><li>Badges carry status like an update or plugin error</li></ul></div>
+      <div><h3>Tradeoffs</h3><ul><li>Icons alone need tooltips and learning</li><li>388px is tight for custom shortcut rows</li><li>The theme editor stays cramped</li></ul></div>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="frame m9">
+      <div class="titlebar" style="min-height:44px"><div class="grow"><span class="eyebrow">Settings</span><h1>System</h1></div><button class="btn ghost icon" aria-label="Close settings"><svg class="ic"><use href="#i-close"/></svg></button></div>
+      <div class="body">
+        <nav class="rail" aria-label="Settings sections">
+          <button class="rb" aria-label="Appearance"><svg class="ic lg"><use href="#i-palette"/></svg><span class="tip">Appearance</span></button>
+          <button class="rb" aria-label="Clock"><svg class="ic lg"><use href="#i-clock"/></svg><span class="tip">Clock</span></button>
+          <button class="rb" aria-label="Keyboard shortcuts"><svg class="ic lg"><use href="#i-key"/></svg><span class="tip">Keyboard shortcuts</span></button>
+          <button class="rb" aria-label="Terminal keybindings"><svg class="ic lg"><use href="#i-term"/></svg><span class="tip">Terminal keybindings</span></button>
+          <button class="rb" aria-label="Search, has an error"><svg class="ic lg"><use href="#i-search"/></svg><span class="badge" style="background:var(--js-status-danger)"></span><span class="tip">Search · 1 plugin error</span></button>
+          <button class="rb" aria-label="Automation"><svg class="ic lg"><use href="#i-bolt"/></svg><span class="tip">Automation</span></button>
+          <button class="rb" aria-label="Speech"><svg class="ic lg"><use href="#i-mic"/></svg><span class="tip">Speech</span></button>
+          <button class="rb" aria-label="JSON shell settings"><svg class="ic lg"><use href="#i-code"/></svg><span class="tip">JSON shell settings</span></button>
+          <div class="sp"></div>
+          <button class="rb" aria-label="System, update available" aria-current="page"><svg class="ic lg"><use href="#i-cog"/></svg><span class="badge"></span><span class="tip">System · update available</span></button>
+        </nav>
+        <div class="pane scroll">
+          <div class="seg" role="group" aria-label="Mockup only: update phase">
+            <button aria-pressed="false" data-ustate="up">Current</button><button aria-pressed="true" data-ustate="avail">Available</button><button aria-pressed="false" data-ustate="dl">Downloading</button><button aria-pressed="false" data-ustate="ready">Ready</button><button aria-pressed="false" data-ustate="err">Error</button>
+          </div>
+          <h2>Updates</h2>
+          <div class="ver"><div class="badge"><svg class="ic lg"><use href="#i-down"/></svg></div><div class="grow"><b style="display:block">JasonShell 2.4.0</b><span class="help" id="c9-ustatus">Version 2.5.0 is available</span></div></div>
+          <div data-upanel="up" hidden><p class="help">JasonShell is up to date.</p><div class="acts"><button class="btn">Check for updates</button></div></div>
+          <div data-upanel="avail"><p class="help">Download size: 18.4 MB</p><div class="notes" tabindex="0" role="region" aria-label="Release notes for version 2.5.0">Faster first open for Stack and Quick Commands windows.<br>Taskbar can close elevated windows.<br>Terminal header refresh.</div><div class="acts"><button class="btn primary">Download update</button><button class="btn">Check for updates</button></div></div>
+          <div data-upanel="dl" hidden><progress max="100" value="46" aria-label="Download progress"></progress><p class="help" style="margin-top:var(--s1)">8.5 MB of 18.4 MB (46%)</p><div class="acts"><button class="btn primary" disabled>Downloading…</button><button class="btn">Cancel</button></div></div>
+          <div data-upanel="ready" hidden><p class="help">The download passed its signature check. Nothing installs until you confirm. If you leave it, it is discarded after 30 minutes.</p><div class="acts"><button class="btn primary" data-dialog-open="c9-install">Install update</button><button class="btn">Discard download</button></div></div>
+          <div data-upanel="err" hidden><p class="help err-text" role="alert">Could not reach the update server.</p><div class="acts"><button class="btn">Try again</button></div></div>
+          <div class="grp"><h3>Power</h3><p class="help">System power actions require confirmation before running.</p>
+            <div class="power"><button class="btn"><svg class="ic lg"><use href="#i-moon"/></svg>Sleep</button><button class="btn"><svg class="ic lg"><use href="#i-refresh"/></svg>Restart</button><button class="btn"><svg class="ic lg"><use href="#i-power"/></svg>Turn Off</button></div>
+          </div>
+          <div class="grp"><h3>JasonShell</h3><p class="help" style="margin-bottom:var(--s2)">Exit JasonShell without turning off this PC.</p><button class="btn danger" data-dialog-open="c9-exit"><svg class="ic"><use href="#i-exit"/></svg>Exit JasonShell</button></div>
+        </div>
+      </div>
+      <div class="foot"><button class="btn">Reset</button><button class="btn primary">Done</button></div>
+      <div class="overlay" id="c9-exit" hidden><div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="c9-exit-t"><h3 id="c9-exit-t">Exit JasonShell?</h3><p>Unsaved work will be lost. JasonShell-owned jobs and terminal sessions will stop. Other applications stay open.</p><div class="acts"><button class="btn" data-dialog-close data-autofocus>Cancel</button><button class="btn danger" data-dialog-close>Confirm exit</button></div></div></div>
+      <div class="overlay" id="c9-install" hidden><div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="c9-inst-t"><h3 id="c9-inst-t">Install version 2.5.0?</h3><p>JasonShell will close, then start again once the update is installed. Unsaved work will be lost. JasonShell-owned jobs and terminal sessions will stop. Other applications stay open.</p><div class="acts"><button class="btn" data-dialog-close data-autofocus>Cancel</button><button class="btn primary" data-dialog-close>Close and install</button></div></div></div>
+    </div>
+    <div class="frame-label">Try: hover the rail icons, step through update phases, open Exit or Install (Ready phase).</div>
+  </div>
+</section>
+
+<section class="endnote" id="notes" aria-labelledby="notes-t">
+  <h2 id="notes-t">Comparison and build notes</h2>
+  <table>
+    <thead><tr><th>Concept</th><th>Window</th><th>Navigation</th><th>Best at</th><th>Migration cost</th></tr></thead>
+    <tbody>
+      <tr><td>01 Atelier</td><td>960 x 640</td><td>Grouped sidebar</td><td>Scaling, status badges</td><td>Medium: section components reused as pages</td></tr>
+      <tr><td>02 Spotlight</td><td>Current</td><td>Search plus tiles</td><td>Speed for known settings</td><td>Medium: needs a settings index and drill-ins</td></tr>
+      <tr><td>03 Bento</td><td>1040 x 680</td><td>Tiles plus drawers</td><td>Health at a glance</td><td>High: new summary components</td></tr>
+      <tr><td>04 Studio</td><td>1080 x 680</td><td>Appearance only</td><td>Theme editing</td><td>Medium: ThemeEditor and ThemeUsageMap re-laid out</td></tr>
+      <tr><td>05 Ledger</td><td>560 x 620</td><td>Tabs plus table</td><td>Density, conflicts</td><td>Medium: unified shortcut model in the UI</td></tr>
+      <tr><td>06 Fluent</td><td>980 x 660</td><td>Sidebar plus expanders</td><td>Native Windows feel</td><td>Medium</td></tr>
+      <tr><td>07 Keymap</td><td>1040 x 680</td><td>Section switch</td><td>Choosing free shortcuts</td><td>High: keyboard map and conflict logic</td></tr>
+      <tr><td>08 Outline</td><td>820 x 640</td><td>Scrollspy outline</td><td>Low risk</td><td>Low: same tree, new layout</td></tr>
+      <tr><td>09 Rail</td><td>Current</td><td>Icon rail</td><td>No native change</td><td>Low to medium</td></tr>
+    </tbody>
+  </table>
+  <p>Concepts combine well: 01 or 09 as the frame, with 04 as the Appearance page, 07 or 05 as the shortcuts page, and 02's search in the title bar. Everything uses existing roles (<code>surface</code>, <code>surface-raised</code>, <code>surface-sunken</code>, <code>control*</code>, <code>accent*</code>, <code>border*</code>, status tints), the 12 to 28px type ramp, and the 4px grid. Compact density only needs control heights and spacing to come from tokens, as they already do. Animated properties are limited to opacity and transform, except the switch thumb and drawer, which already use transform.</p>
+</section>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // Switches
+  document.addEventListener('click', (e) => {
+    const sw = e.target.closest('.sw');
+    if (sw && !sw.disabled) sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+    const chip = e.target.closest('button.chip[aria-pressed]:not([data-scope])');
+    if (chip) chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+  });
+
+  // Tabs (sidebar, tab strips)
+  $$('[data-tabs]').forEach((root) => {
+    const tabs = $$('[role=tab]', root);
+    tabs.forEach((tab) => tab.addEventListener('click', () => {
+      tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+      const target = tab.getAttribute('aria-controls');
+      $$('[role=tabpanel]', root).forEach((p) => { p.hidden = p.id !== target; });
+    }));
+  });
+
+  // Draft bars for shortcut captures
+  function refreshDraft(scope) {
+    if (!scope) return;
+    const n = $$('.cap[data-changed]', scope).length;
+    const bar = $('.draftbar', scope) || scope.querySelector('.draftbar');
+    const text = $('[data-dirty-text]', scope);
+    if (!bar || !text) return;
+    bar.classList.remove('saved');
+    bar.hidden = n === 0;
+    text.textContent = `${n} unsaved shortcut change${n === 1 ? '' : 's'}`;
+  }
+  const pretty = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Backquote: '`', ' ': 'Space' };
+  function render(cap, parts) {
+    cap.innerHTML = parts.length ? '<kbd>' + parts.map((p) => `<i>${p}</i>`).join('') + '</kbd>' : '<span class="unset">Not set</span>';
+  }
+  function stop(cap, restore) {
+    if (cap.getAttribute('aria-pressed') !== 'true') return;
+    cap.setAttribute('aria-pressed', 'false');
+    if (restore) cap.innerHTML = cap.dataset.prev;
+  }
+  $$('.cap').forEach((cap) => {
+    cap.dataset.orig = cap.innerHTML;
+    cap.dataset.origChanged = cap.hasAttribute('data-changed') ? '1' : '';
+    cap.addEventListener('click', () => {
+      if (cap.getAttribute('aria-pressed') === 'true') return;
+      cap.dataset.prev = cap.innerHTML;
+      cap.setAttribute('aria-pressed', 'true');
+      cap.innerHTML = '<span class="unset">Press keys…</span>';
+    });
+    cap.addEventListener('blur', () => stop(cap, true));
+    cap.addEventListener('keydown', (e) => {
+      if (cap.getAttribute('aria-pressed') !== 'true') return;
+      if (e.key === 'Tab') return;
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Escape') { stop(cap, true); return; }
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+      const parts = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      if (!parts.length) { cap.innerHTML = '<span class="unset">Add Ctrl or Alt…</span>'; return; }
+      let key = pretty[e.code] || pretty[e.key] || (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+      parts.push(key);
+      cap.setAttribute('aria-pressed', 'false');
+      render(cap, parts);
+      cap.setAttribute('data-changed', '');
+      cap.removeAttribute('data-flagged');
+      refreshDraft(cap.closest('[data-draft]'));
+    });
+  });
+  document.addEventListener('click', (e) => {
+    const cancel = e.target.closest('[data-draft-cancel]');
+    const save = e.target.closest('[data-draft-save]');
+    const scope = (cancel || save)?.closest('[data-draft]');
+    if (!scope) return;
+    if (cancel) {
+      $$('.cap', scope).forEach((c) => { c.innerHTML = c.dataset.orig; c.removeAttribute('data-changed'); });
+      refreshDraft(scope);
+    } else {
+      $$('.cap[data-changed]', scope).forEach((c) => { c.removeAttribute('data-changed'); c.dataset.orig = c.innerHTML; c.dataset.origChanged = ''; });
+      const bar = $('.draftbar', scope); const text = $('[data-dirty-text]', scope);
+      bar.classList.add('saved'); text.textContent = 'Shortcuts saved';
+      setTimeout(() => refreshDraft(scope), 1400);
+    }
+  });
+
+  // Dialogs (cancel-first)
+  let lastOpener = null;
+  document.addEventListener('click', (e) => {
+    const opener = e.target.closest('[data-dialog-open]');
+    if (opener) {
+      const ov = document.getElementById(opener.dataset.dialogOpen);
+      lastOpener = opener; ov.hidden = false; $('[data-autofocus]', ov)?.focus();
+      return;
+    }
+    const closer = e.target.closest('[data-dialog-close]');
+    if (closer) { closer.closest('.overlay').hidden = true; lastOpener?.focus(); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const ov = $$('.overlay').find((o) => !o.hidden);
+    if (ov) { ov.hidden = true; lastOpener?.focus(); }
+    closeDrawers();
+  });
+
+  // C2 live filter
+  const q = $('#c2q');
+  function runQuery(v) {
+    const term = v.trim().toLowerCase();
+    $('#c2home').hidden = !!term; $('#c2results').hidden = !term;
+    let count = 0;
+    $$('#c2results .cmd-item').forEach((it) => {
+      const hit = !!term && term.split(/\s+/).every((w) => (it.dataset.k + ' ' + it.textContent).toLowerCase().includes(w));
+      it.hidden = !hit; it.classList.remove('hl'); if (hit) count++;
+    });
+    $$('#c2results .cmd-group').forEach((g) => { g.hidden = !$$('.cmd-item', g).some((i) => !i.hidden); });
+    const first = $$('#c2results .cmd-item').find((i) => !i.hidden); first?.classList.add('hl');
+    $('#c2empty').hidden = !term || count > 0;
+    $('#c2count').textContent = term ? `${count} result${count === 1 ? '' : 's'}` : '';
+  }
+  q.addEventListener('input', () => runQuery(q.value));
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape') { q.value = ''; runQuery(''); e.stopPropagation(); } });
+  $$('[data-c2q]').forEach((b) => b.addEventListener('click', () => { q.value = b.dataset.c2q === 'zzz' ? 'wallpaper' : b.dataset.c2q; runQuery(q.value); q.focus(); }));
+
+  // C3 drawer
+  function closeDrawers() { $$('.m3 .drawer.open').forEach((d) => { d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }); $$('.m3 .scrim').forEach((s) => s.classList.remove('open')); }
+  document.addEventListener('click', (e) => {
+    const o = e.target.closest('[data-drawer-open]');
+    if (o) { const d = document.getElementById(o.dataset.drawerOpen); d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); $('.m3 .scrim').classList.add('open'); $('[data-drawer-close].btn', d)?.focus(); }
+    if (e.target.closest('[data-drawer-close]')) closeDrawers();
+  });
+
+  // C4 studio
+  const desk = $('#c4-desk');
+  $$('#c4-fields input[type=color]').forEach((inp) => {
+    const apply = () => { desk.style.setProperty(inp.dataset.var, inp.value); inp.parentElement.querySelector('.hex').textContent = inp.value; };
+    inp.addEventListener('input', apply); apply();
+  });
+  $$('.m4 .th').forEach((card) => card.addEventListener('click', () => {
+    $$('.m4 .th').forEach((c) => c.setAttribute('aria-pressed', String(c === card)));
+    const t = JSON.parse(card.dataset.theme);
+    const map = { bg: '--p-bg', surface: '--p-surface', raised: '--p-raised', text: '--p-text', muted: '--p-muted', accent: '--p-accent', border: '--p-border' };
+    Object.entries(map).forEach(([k, v]) => {
+      desk.style.setProperty(v, t[k]);
+      const inp = $(`#c4-fields input[data-var="${v}"]`); if (inp) { inp.value = t[k]; inp.parentElement.querySelector('.hex').textContent = t[k]; }
+    });
+  }));
+  const names = { bg: 'terminal background', surface: 'panels', raised: 'top bar, bottom bar, rows', text: 'text', accent: 'buttons and selection' };
+  let locTimer;
+  $$('[data-locate]').forEach((b) => b.addEventListener('click', () => {
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    $$('[data-locate]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+    $$('[data-region]', desk).forEach((r) => r.classList.remove('spot'));
+    desk.classList.remove('spotting'); $('#c4-callout').hidden = true; clearTimeout(locTimer);
+    if (!on) return;
+    b.setAttribute('aria-pressed', 'true');
+    const regions = $$(`[data-region="${b.dataset.locate}"]`, desk);
+    regions.forEach((r) => r.classList.add('spot')); desk.classList.add('spotting');
+    const c = $('#c4-callout'); const box = regions[0].getBoundingClientRect(); const d = desk.getBoundingClientRect();
+    c.textContent = 'Used in ' + names[b.dataset.locate]; c.hidden = false;
+    c.style.left = Math.max(8, box.left - d.left) + 'px'; c.style.top = Math.min(d.height - 30, box.bottom - d.top + 8) + 'px';
+    locTimer = setTimeout(() => b.click(), 2400);
+  }));
+
+  // C6 clock preview
+  const fmtInput = $('#c6-fmt');
+  const sample = { yyyy: '2026', yy: '26', MMMM: 'November', MMM: 'Nov', MM: '11', M: '11', dd: '30', d: '30', EEEE: 'Monday', EEE: 'Mon' };
+  function fmtDate(f) { return f.replace(/yyyy|yy|MMMM|MMM|MM|M|dd|d|EEEE|EEE/g, (m) => sample[m]); }
+  function updClock() {
+    const h24 = $('[data-c6="h24"]').getAttribute('aria-checked') === 'true';
+    const sec = $('[data-c6="sec"]').getAttribute('aria-checked') === 'true';
+    $('#c6-time').textContent = (h24 ? '14:32' : '2:32') + (sec ? ':08' : '') + (h24 ? '' : ' PM');
+    $('#c6-date').textContent = fmtDate(fmtInput.value);
+    $('#c6-fmt-sum').textContent = fmtInput.value;
+    $$('.m6 .radio').forEach((r) => r.setAttribute('aria-checked', String(r.dataset.fmt === fmtInput.value)));
+  }
+  fmtInput.addEventListener('input', updClock);
+  $$('.m6 .radio').forEach((r) => r.addEventListener('click', () => { fmtInput.value = r.dataset.fmt; updClock(); }));
+  $$('.m6 .tokens button').forEach((b) => b.addEventListener('click', () => { fmtInput.value = (fmtInput.value + ' ' + b.textContent).trim(); updClock(); }));
+  $$('[data-c6]').forEach((s) => s.addEventListener('click', () => setTimeout(updClock)));
+  $$('[data-xp]').forEach((h) => h.addEventListener('click', () => { const x = h.closest('.xp'); x.classList.toggle('open'); h.setAttribute('aria-expanded', String(x.classList.contains('open'))); }));
+  $('.m6 .xp-h[data-xp]').style.cursor = 'pointer';
+
+  // C7 keymap filters
+  let keyFilter = null, scopeFilter = 'all';
+  function applyKeymap() {
+    $$('.m7 .lr').forEach((r) => {
+      const scopeOk = scopeFilter === 'all' || r.dataset.scope === scopeFilter;
+      const keyOk = !keyFilter || r.dataset.keys.split(' ').includes(keyFilter);
+      r.hidden = !(scopeOk && keyOk);
+    });
+    const n = $$('.m7 .lr').filter((r) => !r.hidden).length;
+    $('#c7-filter-note').textContent = keyFilter ? `${n} binding${n === 1 ? '' : 's'} use ${keyFilter}. Click again to clear.` : 'Click a key to filter the list.';
+  }
+  $$('.m7 .kk[data-key]').forEach((k) => k.addEventListener('click', () => {
+    keyFilter = keyFilter === k.dataset.key ? null : k.dataset.key;
+    $$('.m7 .kk').forEach((x) => x.setAttribute('aria-pressed', String(x === k && !!keyFilter)));
+    applyKeymap();
+  }));
+  $$('.m7 [data-scope].chip').forEach((c) => c.addEventListener('click', () => {
+    scopeFilter = c.dataset.scope;
+    $$('.m7 [data-scope].chip').forEach((x) => x.setAttribute('aria-pressed', String(x === c)));
+    applyKeymap();
+  }));
+
+  // C8 scrollspy + power confirm
+  const doc = $('#c8-doc'); const links = $$('[data-c8]');
+  function spy() {
+    const top = doc.getBoundingClientRect().top;
+    let current = links[0];
+    links.forEach((a) => { const s = $(a.getAttribute('href')); if (s.getBoundingClientRect().top - top < 80) current = a; });
+    links.forEach((a) => a.setAttribute('aria-current', String(a === current)));
+  }
+  doc.addEventListener('scroll', spy, { passive: true }); spy();
+  links.forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); const s = $(a.getAttribute('href')); doc.scrollTo({ top: s.offsetTop - doc.offsetTop - 8 }); }));
+  $$('[data-c8-power]').forEach((b) => b.addEventListener('click', () => {
+    const a = b.dataset.c8Power; const box = $('#c8-confirm');
+    $('#c8-confirm-t').textContent = 'Confirm ' + a; $('#c8-confirm-d').textContent = `This will ${a.toLowerCase()} this PC.`;
+    $('#c8-confirm-go').textContent = 'Confirm ' + a; box.hidden = false; $('[data-c8-cancel]', box).focus();
+  }));
+  $$('[data-c8-cancel]').forEach((b) => b.addEventListener('click', () => { $('#c8-confirm').hidden = true; }));
+
+  // C9 update phases
+  const ustatus = { up: 'JasonShell is up to date', avail: 'Version 2.5.0 is available', dl: 'Downloading version 2.5.0', ready: 'Version 2.5.0 is ready to install', err: 'Update check failed' };
+  $$('[data-ustate]').forEach((b) => b.addEventListener('click', () => {
+    $$('[data-ustate]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $$('[data-upanel]').forEach((p) => { p.hidden = p.dataset.upanel !== b.dataset.ustate; });
+    $('#c9-ustatus').textContent = ustatus[b.dataset.ustate];
+  }));
+
+  // Page switcher scrollspy
+  const navLinks = $$('.switcher a');
+  const sections = $$('.concept, .endnote');
+  function pageSpy() {
+    let cur = null;
+    sections.forEach((s) => { if (s.getBoundingClientRect().top < window.innerHeight * 0.45) cur = s; });
+    navLinks.forEach((a) => a.setAttribute('aria-current', String(!!cur && a.getAttribute('href') === '#' + cur.id)));
+  }
+  window.addEventListener('scroll', pageSpy, { passive: true }); pageSpy();
+})();
+</script>
+</body>
+</html>

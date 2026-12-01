@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { openSettingsPage } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
@@ -13,7 +14,8 @@ import { tauriMocks } from './setup';
 // same semantic owner as the controls under test.
 function render(component: typeof SettingsPanelSurface) {
   const view = renderComponent(component);
-  const speech = within(view.getByRole('region', { name: 'Speech', }));
+  // Resolved lazily: the Speech page is only visible once the test has opened it through the sidebar.
+  const speech = { getByRole: (role: any, options?: any) => within(view.getByRole('region', { name: 'Speech' })).getByRole(role, options), queryByRole: (role: any, options?: any) => within(view.getByRole('region', { name: 'Speech' })).queryByRole(role, options) };
   return { ...view,
     getByRole: ((role: string, options?: any) => ['status', 'alert'].includes(role) ? speech.getByRole(role as any, options) : view.getByRole(role as any, options)) as typeof view.getByRole,
     queryByRole: ((role: string, options?: any) => ['status', 'alert'].includes(role) ? speech.queryByRole(role as any, options) : view.queryByRole(role as any, options)) as typeof view.queryByRole
@@ -74,6 +76,7 @@ beforeEach(() => {
 
 async function mountSettings(held = false) {
   const view = render(SettingsPanelSurface);
+  await openSettingsPage(view, 'Speech');
   expect(view.getByRole('heading', { name: 'Settings' })).toBeTruthy();
   // Loaded once the first `speech-model` frame was applied (acknowledged); a held feed has no first frame yet.
   await waitFor(() => expect(feed.subscribeCalls.some((call) => call.topic === 'speech-model')).toBe(true));
@@ -198,6 +201,7 @@ describe('Settings speech model import acceptance (mocked native IPC)', () => {
     if (_name === 'an error frame') end();
     else feed.hold('speech-model'); // the first frame has not been produced when Rust shuts the feed down
     const view = renderComponent(SettingsPanelSurface);
+    await openSettingsPage(view, 'Speech');
     const speech = within(view.getByRole('region', { name: 'Speech' }));
     await waitFor(() => expect(feed.subscribeCalls.some((call) => call.topic === 'speech-model')).toBe(true));
     if (_name !== 'an error frame') end();
@@ -211,6 +215,7 @@ describe('Settings speech model import acceptance (mocked native IPC)', () => {
     vi.useFakeTimers();
     status = { state: 'loading', source: 'installed', error: null };
     const view = render(SettingsPanelSurface);
+    await openSettingsPage(view, 'Speech');
     await tick();
     await vi.advanceTimersByTimeAsync(0);
     await tick();
@@ -295,6 +300,7 @@ describe('Settings speech model import acceptance (mocked native IPC)', () => {
     vi.useFakeTimers();
     status = { state: 'loading', source: 'installed', error: null };
     const view = render(SettingsPanelSurface);
+    await openSettingsPage(view, 'Speech');
     await tick();
     await vi.advanceTimersByTimeAsync(0);
     await tick();
@@ -314,6 +320,7 @@ describe('Settings speech model import acceptance (mocked native IPC)', () => {
     vi.useFakeTimers();
     status = { state: 'loading', source: 'installed', error: null };
     const view = render(SettingsPanelSurface);
+    await openSettingsPage(view, 'Speech');
     await tick();
     await vi.advanceTimersByTimeAsync(1000);
     expect(modelSubscriptions()).toBe(1);
@@ -333,6 +340,7 @@ describe('Settings speech model import acceptance (mocked native IPC)', () => {
     const pending = deferred<unknown>();
     importModel = () => pending.promise;
     const view = render(SettingsPanelSurface);
+    await openSettingsPage(view, 'Speech');
     await tick();
     await fireEvent.click(view.getByRole('button', { name: 'Import speech model' }));
     expect((view.getByRole('button', { name: /installing speech model/i }) as HTMLButtonElement).disabled).toBe(true);

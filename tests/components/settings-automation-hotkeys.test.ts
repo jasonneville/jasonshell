@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { createSettingsFeed } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
@@ -111,7 +112,7 @@ beforeEach(() => {
 });
 
 async function mount() {
-  const view = render(SettingsPanelSurface);
+  const view = await renderSettingsOn('Shortcuts');
   const region = within(view.getByRole('region', { name: 'Keyboard shortcuts' }));
   await waitFor(() => expect((region.getByRole('button', { name: 'Capture Search shortcut' }) as HTMLButtonElement).disabled).toBe(false));
   return { view, region };
@@ -155,7 +156,7 @@ describe('Settings > Automation', () => {
   }
 
   it('shows two labelled switches, both off by default, that say what they unlock', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     for (const name of ['Allow automation to make changes', 'Allow voice commands to make changes']) {
       const toggle = automation.getByRole('switch', { name });
@@ -172,14 +173,14 @@ describe('Settings > Automation', () => {
 
   it('reflects stored values and is disabled until settings load', async () => {
     committed.automation = { allowMutations: true, allowVoiceMutations: false };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     expect(automation.getByRole('switch', { name: 'Allow automation to make changes' }).getAttribute('aria-checked')).toBe('true');
     expect(automation.getByRole('switch', { name: 'Allow voice commands to make changes' }).getAttribute('aria-checked')).toBe('false');
   });
 
   it('turning automation on asks first; Cancel saves nothing and leaves it off', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     const user = userEvent.setup();
     await user.click(automation.getByRole('switch', { name: 'Allow automation to make changes' }));
@@ -192,7 +193,7 @@ describe('Settings > Automation', () => {
   });
 
   it('confirming saves once and changes only automation.allowMutations', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     const before = structuredClone(committed);
     const user = userEvent.setup();
@@ -208,7 +209,7 @@ describe('Settings > Automation', () => {
 
   it('turning it off saves immediately with no dialog', async () => {
     committed.automation = { allowMutations: true, allowVoiceMutations: true };
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     await userEvent.setup().click(automation.getByRole('switch', { name: 'Allow automation to make changes' }));
     await waitFor(() => expect(saves).toHaveLength(1));
@@ -217,7 +218,7 @@ describe('Settings > Automation', () => {
   });
 
   it('voice mutations have their own confirmation and their own flag', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     const user = userEvent.setup();
     await user.click(automation.getByRole('switch', { name: 'Allow voice commands to make changes' }));
@@ -228,7 +229,7 @@ describe('Settings > Automation', () => {
   });
 
   it('Escape closes the confirmation without saving and returns focus to the switch', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     const toggle = automation.getByRole('switch', { name: 'Allow automation to make changes' });
     await userEvent.setup().click(toggle);
@@ -240,7 +241,7 @@ describe('Settings > Automation', () => {
   });
 
   it('a failed save reverts the switch and says so', async () => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Automation');
     const automation = await ready(view);
     const original = tauriMocks().invoke.getMockImplementation()!;
     tauriMocks().invoke.mockImplementation(async (command: string, args?: any) => {

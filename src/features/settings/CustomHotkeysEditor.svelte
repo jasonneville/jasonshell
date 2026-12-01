@@ -91,7 +91,7 @@
 <!-- Quick Commands and themes change in other windows while this one stays alive. -->
 <svelte:window onfocus={hotkeys.refreshTargets} />
 
-<div class="custom-hotkeys" role="group" aria-labelledby="custom-hotkeys-heading">
+<div class="custom-hotkeys" data-setting-id="shortcuts.custom-shortcuts" role="group" aria-labelledby="custom-hotkeys-heading">
   <div class="heading">
     <h3 id="custom-hotkeys-heading">Custom shortcuts</h3>
     <span class="count">{hotkeys.customDraft.length} of {MAX_CUSTOM_HOTKEYS}</span>
@@ -164,7 +164,7 @@
     {/if}
   </div>
 
-  <div class="voice" data-flagged={voiceFlagged ? '' : undefined}>
+  <div class="voice" data-setting-id="shortcuts.voice-command-shortcut" data-flagged={voiceFlagged ? '' : undefined}>
     <span class="voice-name">Voice command</span>
     <div class="capture">
       <HotkeyCaptureButton

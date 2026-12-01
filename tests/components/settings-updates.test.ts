@@ -2,6 +2,7 @@ import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { openSettingsPage } from '../support/settingsPageHarness';
 import type { ErrorCode, UpdaterStatus } from '../../src/ipc/bindings';
 import { createMockEvents } from '../support/mockIpc';
 import type { FakeStateFeed } from '../support/mockStateFeed';
@@ -79,6 +80,7 @@ function deferred<T>() {
 async function mount(initial: UpdaterStatus = status) {
   status = initial;
   const view = render(SettingsPanelSurface);
+  await openSettingsPage(view, 'Updates & power');
   const region = view.getByRole('region', { name: 'Updates' });
   await waitFor(() => expect(subscribeAttempts).toBe(1));
   await waitFor(() => expect(region.textContent).not.toMatch(/reading update status/i));
@@ -272,6 +274,7 @@ describe('Settings Updates: check and download', () => {
 
   it('a newer frame wins over an older frame that arrives after it', async () => {
     const view = render(SettingsPanelSurface);
+    await openSettingsPage(view, 'Updates & power');
     const section = within(view.getByRole('region', { name: 'Updates' }));
     await waitFor(() => expect(section.getByRole('status').textContent).toMatch(/only when you/i));
     rust(available);
@@ -435,9 +438,11 @@ describe('Settings Updates: install confirmation', () => {
 
   it('cancelling keeps an unsaved theme draft', async () => {
     const { view, button } = await mount(ready);
+    await openSettingsPage(view, 'Appearance');
     await fireEvent.click(view.getByRole('button', { name: 'Create copy' }));
     const name = (await view.findByRole('textbox', { name: 'Theme name' })) as HTMLInputElement;
     await fireEvent.input(name, { target: { value: 'Unsaved name' } });
+    await openSettingsPage(view, 'Updates & power');
     await fireEvent.click(button('Install update'));
     await fireEvent.click(within(await view.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
@@ -446,12 +451,14 @@ describe('Settings Updates: install confirmation', () => {
 
   it('does not stack its dialog on an open theme prompt', async () => {
     const { view, section, button } = await mount(ready);
+    await openSettingsPage(view, 'Appearance');
     await fireEvent.click(view.getByRole('button', { name: 'Create copy' }));
     await fireEvent.input(await view.findByRole('textbox', { name: 'Theme name' }), { target: { value: 'Unsaved name' } });
     await fireEvent.click(view.getByRole('combobox', { name: 'Theme' }));
     await fireEvent.click(view.getByRole('option', { name: /Base Light/, hidden: true }));
     const prompt = await view.findByRole('alertdialog');
     expect(prompt.textContent).toContain('Discard theme draft?');
+    await openSettingsPage(view, 'Updates & power');
     await fireEvent.click(button('Install update'));
     expect(view.getAllByRole('alertdialog')).toEqual([prompt]);
     expect(section.getByRole('alert').textContent).toMatch(/theme prompt/i);
@@ -596,8 +603,10 @@ describe('Settings Updates: recovery', () => {
     ['readyToInstall', ready]
   ])('theme prompts work again after an accepted install falls back to %s', async (_name, next) => {
     const { view, button, live, push } = await mount(ready);
+    await openSettingsPage(view, 'Appearance');
     await fireEvent.click(view.getByRole('button', { name: 'Create copy' }));
     await fireEvent.input(await view.findByRole('textbox', { name: 'Theme name' }), { target: { value: 'Unsaved name' } });
+    await openSettingsPage(view, 'Updates & power');
     replies.install_update = () => rust({ state: 'installing', currentVersion: '0.1.0', version: '0.2.0' });
     await fireEvent.click(button('Install update'));
     await fireEvent.click(within(await view.findByRole('alertdialog')).getByRole('button', { name: 'Close and install' }));
@@ -605,6 +614,7 @@ describe('Settings Updates: recovery', () => {
     await settle();
     await push(next);
     await settle();
+    await openSettingsPage(view, 'Appearance');
     await fireEvent.click(view.getByRole('combobox', { name: 'Theme' }));
     await fireEvent.click(view.getByRole('option', { name: /Base Light/, hidden: true }));
     expect((await view.findByRole('alertdialog')).textContent).toContain('Discard theme draft?');

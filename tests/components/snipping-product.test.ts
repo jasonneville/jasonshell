@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultShellSettings } from '../../src/lib/settings';
 import { createShellFeed } from '../support/settingsFeed';
@@ -564,14 +564,19 @@ it('TopBar renders snipping control after sound and a 4px reorder never starts c
   await fireEvent.click(button, { detail: 0 }); await waitFor(() => expect(calls('start_snip')).toHaveLength(1));
 });
 
+// Settings is paged: the shortcut rows live on the Shortcuts page.
+const openShortcuts = async (v: { getByRole: any }) => fireEvent.click(within(v.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: /^Shortcuts/ }));
+
 it('Settings exposes Alt+S and reports legacy duplicate conflict without silently changing prior chords', async () => {
   native.label = 'settings-panel'; const view = render(await component('SettingsPanelSurface'));
+  await openShortcuts(view);
   const snip = await view.findByRole('button', { name: 'Capture Screen snipping shortcut' });
   expect(snip.textContent).toContain('Alt+S');
   // Rust now holds legacy settings where Terminal already uses Alt+S: the next Settings window follows that.
   const settings = defaultShellSettings(); settings.hotkeys.terminal = 'Alt+S';
   feed.publish('settings', settings);
   view.unmount(); const legacy = render(await component('SettingsPanelSurface'));
+  await openShortcuts(legacy);
   await waitFor(() => expect(legacy.container.textContent).toMatch(/conflict|already assigned|duplicate/i));
    expect(legacy.container.textContent).toMatch(/Duplicate shortcut: Alt\+S is assigned to Terminal and Screen snipping\. Change either shortcut before saving\./);
   expect((await legacy.findByRole('button', { name: 'Capture Terminal shortcut' })).textContent).toContain('Alt+S');

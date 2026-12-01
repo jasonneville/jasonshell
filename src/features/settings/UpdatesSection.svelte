@@ -9,6 +9,32 @@
   const notes = $derived(status?.state === 'available' ? (status.notes?.trim() ?? '') : '');
   const hasActions = $derived(!['reading', 'disabled', 'installing'].includes(updates.phase));
 
+  // The update card's phase (contract §6.5): one of six presentation states over the updater's states.
+  type CardPhase = 'current' | 'available' | 'downloading' | 'ready' | 'error' | 'disabled';
+  const cardPhase = $derived.by((): CardPhase => {
+    switch (updates.phase) {
+      case 'available': return 'available';
+      case 'downloading': return 'downloading';
+      case 'readyToInstall':
+      case 'installing': return 'ready';
+      case 'error':
+      case 'unreadable': return 'error';
+      case 'disabled': return 'disabled';
+      default: return 'current';
+    }
+  });
+  const PHASE_LABELS: Record<CardPhase, string> = {
+    current: 'Current',
+    available: 'Available',
+    downloading: 'Downloading',
+    ready: 'Ready',
+    error: 'Error',
+    disabled: 'Off'
+  };
+  // Rail steps for an update in flight; decorative, the status line carries the words.
+  const STEPS: readonly CardPhase[] = ['available', 'downloading', 'ready'];
+  const stepIndex = $derived(STEPS.indexOf(cardPhase));
+
   let heading = $state<HTMLHeadingElement>();
   let actions = $state<HTMLDivElement>();
   let dialog = $state<HTMLDivElement>();
@@ -37,11 +63,21 @@
 
 <svelte:window onkeydowncapture={handleEscape} />
 
-<section class="settings-section" aria-labelledby="updates-heading">
+<section class="settings-section update-card" data-setting-id="updates-power.updates" data-update-phase={cardPhase} aria-labelledby="updates-heading">
   <div class="updates-header">
-    <h2 id="updates-heading" bind:this={heading} tabindex="-1">Updates</h2>
+    <div class="update-card-heading">
+      <h3 id="updates-heading" bind:this={heading} tabindex="-1">Updates</h3>
+      <span class="update-phase-pill" aria-hidden="true"><span class="update-phase-dot"></span>{PHASE_LABELS[cardPhase]}</span>
+    </div>
     {#if updates.currentVersion}<span>Version {updates.currentVersion}</span>{/if}
   </div>
+  {#if stepIndex >= 0}
+    <ol class="update-steps" aria-hidden="true">
+      {#each STEPS as step, index (step)}
+        <li data-state={index < stepIndex ? 'done' : index === stepIndex ? 'now' : 'next'}>{PHASE_LABELS[step]}</li>
+      {/each}
+    </ol>
+  {/if}
   <div class="updates-status" data-phase={updates.phase} role="status" aria-live="polite">
     <p class="updates-title">{updates.title}</p>
     {#if status?.state === 'disabled' || status?.state === 'error'}<p>{status.message}</p>{/if}
@@ -106,3 +142,96 @@
     />
   </div>
 {/if}
+
+<style>
+  .update-card {
+    border-left: 3px solid var(--update-tone, var(--js-color-border-soft));
+    padding: var(--js-space-4);
+  }
+
+  .update-card[data-update-phase='available'],
+  .update-card[data-update-phase='downloading'],
+  .update-card[data-update-phase='ready'] {
+    --update-tone: var(--js-fill-accent);
+  }
+
+  .update-card[data-update-phase='current'] {
+    --update-tone: var(--js-fg-success);
+  }
+
+  .update-card[data-update-phase='error'] {
+    --update-tone: var(--js-stroke-danger);
+  }
+
+  .update-card[data-update-phase='disabled'] {
+    --update-tone: var(--js-fg-subtle);
+  }
+
+  .update-card-heading {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--js-space-2);
+  }
+
+  .update-card-heading h3 {
+    color: var(--js-fg-strong);
+    font: var(--js-type-subtitle);
+    margin: 0;
+  }
+
+  .update-card-heading h3:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  .update-phase-pill {
+    align-items: center;
+    border: 1px solid var(--js-stroke-soft);
+    border-radius: var(--js-radius-full);
+    color: var(--js-fg);
+    display: inline-flex;
+    font: var(--js-type-caption);
+    gap: var(--js-space-1-5);
+    padding: 0 var(--js-space-2);
+  }
+
+  .update-phase-dot {
+    background: var(--update-tone, var(--js-fg-muted));
+    border-radius: var(--js-radius-full);
+    height: 8px;
+    width: 8px;
+  }
+
+  .update-steps {
+    counter-reset: step;
+    display: grid;
+    gap: var(--js-space-1);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .update-steps li {
+    border-top: 3px solid var(--js-stroke-soft);
+    color: var(--js-fg-muted);
+    font: var(--js-type-caption);
+    padding-top: var(--js-space-1);
+  }
+
+  .update-steps li[data-state='done'] {
+    border-top-color: var(--js-fill-accent);
+  }
+
+  .update-steps li[data-state='now'] {
+    border-top-color: var(--js-fill-accent);
+    color: var(--js-fg-strong);
+    font-weight: var(--js-weight-semibold);
+  }
+
+  @media (forced-colors: active) {
+    .update-phase-dot { background: CanvasText; forced-color-adjust: none; }
+    .update-steps li[data-state='done'],
+    .update-steps li[data-state='now'] { border-top-color: Highlight; }
+  }
+</style>

@@ -1,6 +1,7 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPanelSurface from '../../src/components/SettingsPanelSurface.svelte';
+import { renderSettingsOn } from '../support/settingsPageHarness';
 import { createSettingsFeed, isFeedCommand } from '../support/settingsFeed';
 import type { FakeStateFeed } from '../support/mockStateFeed';
 import { tauriMocks } from './setup';
@@ -130,7 +131,7 @@ describe('Settings-only graceful Exit JasonShell confirmation', () => {
   });
 
   it.each([['Sleep', 'sleep'], ['Restart', 'restart'], ['Turn Off', 'shutdown']])('routes %s only through its own mocked power command', async (label, action) => {
-    const view = render(SettingsPanelSurface);
+    const view = await renderSettingsOn('Updates & power');
     await fireEvent.click(view.getByRole('button', { name: label, }));
     expect(sideEffects()).toEqual([]);
     await fireEvent.click(view.getByRole('button', { name: `Confirm ${label}`, }));
