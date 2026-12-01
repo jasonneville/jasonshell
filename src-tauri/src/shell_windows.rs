@@ -257,14 +257,16 @@ pub(crate) const LAZY_SPECS: [LazySpec; 12] = [
         shadow: false,
         transparent: true,
     },
+    // CSS owns the Stack's rounded bottom corners. An opaque window paints its surface colour, and
+    // the Windows native shadow paints a rectangular 1px border, as a square outside that curve.
     LazySpec {
         label: STACK_POPUP_LABEL,
         title: "JasonShell Stack",
         width: STACK_POPUP_WIDTH_LOGICAL,
         height: STACK_POPUP_HEIGHT_LOGICAL,
         resizable: false,
-        shadow: true,
-        transparent: false,
+        shadow: false,
+        transparent: true,
     },
     LazySpec {
         label: PROCESS_MANAGER_LABEL,
@@ -698,5 +700,17 @@ mod tests {
         assert!(!shell_ex_style_is_alt_tab_excluded(forced_appwindow));
         assert!(!shell_ex_style_is_alt_tab_excluded(noactivate_helper));
         assert!(!shell_ex_style_is_alt_tab_excluded(regular_window));
+    }
+
+    #[test]
+    fn stack_popup_window_is_transparent_without_native_shadow() {
+        // CSS rounds the Stack's bottom corners; a native shadow border or opaque surface would paint square.
+        let spec = LAZY_SPECS
+            .iter()
+            .find(|spec| spec.label == STACK_POPUP_LABEL)
+            .expect("the Stack popup has a lazy window spec");
+
+        assert!(!spec.shadow);
+        assert!(spec.transparent);
     }
 }

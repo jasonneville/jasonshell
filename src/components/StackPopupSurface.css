@@ -1,6 +1,7 @@
 /* Native placement always docks this window flush under the top bar (popup_window.rs: y = bar
    bottom), so the top edge is open: bar background, no top rule, square top corners. Sides and
-   bottom keep the dropdown frame. */
+   bottom keep the dropdown frame. The native window is transparent with no native shadow
+   (shell_windows.rs LazySpec), so nothing square paints outside the rounded bottom corners. */
 .stack-popup {
   background: var(--js-bg-bar);
   border: 1px solid var(--js-color-border);
