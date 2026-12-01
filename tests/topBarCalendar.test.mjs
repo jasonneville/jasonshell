@@ -172,8 +172,11 @@ test('calendar wheel consumes vertical input even below threshold or during cool
 
 test('top bar time pill owns an Explorer-like scrollable calendar flyout', () => {
   assert.match(topBarSource, /CALENDAR_PANEL_CLOSED_EVENT/);
-  assert.match(topBarCss, /\.top-bar \.time-control \{[\s\S]*flex: 0 0 10\.5rem;/);
-  assert.match(topBarCss, /\.top-bar \.time-pill \{[\s\S]*width: 100%;/);
+  // The pill hugs its text so hover padding is equal left and right.
+  assert.match(topBarCss, /\.top-bar \.time-control \{\s*flex: 0 0 auto;\s*width: auto;\s*\}/);
+  assert.match(topBarCss, /\.top-bar \.time-pill \{[^}]*width: auto;[^}]*text-align: center;/);
+  assert.doesNotMatch(topBarCss, /\.top-bar \.time-pill \{[^}]*min-width:/);
+  assert.match(topBarCss, /\.top-bar \.time-pill strong \{[^}]*font-variant-numeric: tabular-nums;/);
   assert.match(calendarPanelSource, /id="calendar-panel"[\s\S]*role="dialog"/);
   assert.match(calendarPanelSource, /createCalendarWheelNavigationState/);
   assert.match(calendarPanelSource, /reduceCalendarWheelNavigation/);
@@ -183,8 +186,6 @@ test('top bar time pill owns an Explorer-like scrollable calendar flyout', () =>
   assert.match(calendarPanelSource, /formatCalendarTimezone/);
   assert.match(calendarPanelCss, /\.calendar-panel/);
   assert.match(calendarPanelCss, /overflow-y: auto/);
-  assert.match(topBarCss, /\.top-bar \.time-control \{[\s\S]*flex: 0 0 10\.5rem;[\s\S]*width: 10\.5rem;/);
-  assert.match(topBarCss, /@media \(max-width: 520px\) \{[\s\S]*\.top-bar \.time-control \{[\s\S]*flex-basis: 4\.8rem;[\s\S]*width: 4\.8rem;/);
   assert.doesNotMatch(`${topBarCss}\n${calendarPanelCss}`, /linear-gradient|radial-gradient|conic-gradient/);
 });
 
