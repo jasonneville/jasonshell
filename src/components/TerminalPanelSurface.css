@@ -53,8 +53,9 @@
   width: 100%;
 }
 
-/* Rounded fill tabs that echo the 8px pane chrome below; the active tab is raised, outlined
-   and carries an accent bar so it reads as selected without relying on color alone. */
+/* Rounded fill tabs that echo the 8px pane chrome below. The active tab mirrors the taskbar's
+   active task button: an accent-tinted fill over the bar colour, a top-edge inset highlight and
+   strong text, so it themes with the taskbar and reads as selected without relying on hue alone. */
 .terminal-tab-shell {
   align-items: center;
   background: transparent;
@@ -82,21 +83,43 @@
 }
 
 .terminal-tab-shell.active {
-  background: var(--js-color-surface);
-  border-color: var(--js-color-border);
+  background: var(--js-bg-active);
+  background-color: color-mix(in srgb, var(--js-bg-bar) 76%, var(--js-color-accent) 24%);
+  box-shadow: var(--js-inset-highlight);
   color: var(--js-color-text-strong);
 }
 
-.terminal-tab-shell.active::before {
-  background: var(--js-color-accent);
-  border-radius: var(--js-radius-sm);
-  bottom: var(--js-space-1-5);
-  content: '';
-  left: 0;
-  pointer-events: none;
-  position: absolute;
-  top: var(--js-space-1-5);
-  width: 2px;
+.terminal-tab-shell.active:hover {
+  background: color-mix(in srgb, var(--js-bg-bar) 72%, var(--js-color-accent) 28%);
+}
+
+/* System colours cannot be mixed: the selected tab uses the Highlight pair, like the taskbar. */
+@media (forced-colors: active) {
+  .terminal-tab-shell.active,
+  .terminal-tab-shell.active:hover {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .terminal-tab-shell.active .terminal-tab-status {
+    color: HighlightText;
+  }
+
+  /* forced-color-adjust: none is inherited, so the inner controls must invert the pair themselves. */
+  .terminal-tab-shell.active .terminal-tab-caret:hover,
+  .terminal-tab-shell.active .terminal-tab-caret:focus-visible,
+  .terminal-tab-shell.active .terminal-tab-caret[aria-expanded='true'],
+  .terminal-tab-shell.active .terminal-tab-close:hover,
+  .terminal-tab-shell.active .terminal-tab-close:focus-visible {
+    background: HighlightText;
+    color: Highlight;
+    outline-color: Highlight;
+  }
+
+  .terminal-tab-shell.active :focus-visible {
+    outline-color: HighlightText;
+  }
 }
 
 .terminal-tab-shell--empty {
