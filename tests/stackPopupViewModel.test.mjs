@@ -13,15 +13,16 @@ import {
   stackBrowserVirtualWindow
 } from '../dist-tests/lib/stackPopupViewModel.js';
 
-test('declares background context menu ignore selectors for interactive stack chrome', () => {
-  assert.deepEqual([...STACK_BROWSER_BACKGROUND_CONTEXT_MENU_IGNORE_SELECTORS], [
+test('declares background context menu ignore selectors for interactive stack chrome and native copy regions', () => {
+  assert.deepEqual([...STACK_BROWSER_BACKGROUND_CONTEXT_MENU_IGNORE_SELECTORS].sort(), [
+    '[data-native-copy-region]',
     '[role="row"]',
     '.context-menu',
     '.delete-confirm-dialog',
     '.inline-editor',
     '.stack-toolbar',
     '.stack-resize-grip'
-  ]);
+  ].sort());
 });
 
 function entry(name, entryType = 'File') {

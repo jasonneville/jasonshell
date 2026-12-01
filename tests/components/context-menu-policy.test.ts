@@ -86,6 +86,112 @@ describe('shouldSuppressNativeContextMenu', () => {
   });
 });
 
+function select(anchor: Node, anchorOffset: number, focus: Node, focusOffset: number) {
+  window.getSelection()!.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
+}
+
+describe('shouldSuppressNativeContextMenu: data-native-copy-region', () => {
+  const REGION = '<article id="r" data-native-copy-region><p id="p">alpha beta</p><p id="q">gamma</p></article><p id="out">outside text</p>';
+  afterEach(() => { window.getSelection()?.removeAllRanges(); });
+
+  it('allows native menu when right-clicking inside a region with a non-collapsed selection in it', () => {
+    const host = mountHtml(REGION);
+    const text = host.querySelector('#p')!.firstChild!;
+    select(text, 0, text, 5);
+    expect(decide(host.querySelector('#p')!)).toBe(false);
+  });
+
+  it('allows a selection spanning two blocks of the same region', () => {
+    const host = mountHtml(REGION);
+    select(host.querySelector('#p')!.firstChild!, 2, host.querySelector('#q')!.firstChild!, 3);
+    expect(decide(host.querySelector('#q')!)).toBe(false);
+  });
+
+  it('allows when the event origin is the region element itself', () => {
+    const host = mountHtml(REGION);
+    const text = host.querySelector('#p')!.firstChild!;
+    select(text, 0, text, 5);
+    expect(decide(host.querySelector('#r')!)).toBe(false);
+  });
+
+  it('allows when selection anchors are text nodes and origin is a nested inline element', () => {
+    const host = mountHtml('<article data-native-copy-region><p>a <strong id="s">bold</strong> c</p></article>');
+    const bold = host.querySelector('#s')!.firstChild!;
+    select(bold, 0, bold, 4);
+    expect(decide(host.querySelector('#s')!)).toBe(false);
+  });
+
+  it('suppresses with no selection', () => {
+    const host = mountHtml(REGION);
+    window.getSelection()!.removeAllRanges();
+    expect(decide(host.querySelector('#p')!)).toBe(true);
+  });
+
+  it('suppresses with a collapsed selection inside the region', () => {
+    const host = mountHtml(REGION);
+    const text = host.querySelector('#p')!.firstChild!;
+    select(text, 2, text, 2);
+    expect(decide(host.querySelector('#p')!)).toBe(true);
+  });
+
+  it('suppresses when the selection is elsewhere in the page', () => {
+    const host = mountHtml(REGION);
+    const out = host.querySelector('#out')!.firstChild!;
+    select(out, 0, out, 7);
+    expect(decide(host.querySelector('#p')!)).toBe(true);
+  });
+
+  it('suppresses when the selection spans from inside the region to outside', () => {
+    const host = mountHtml(REGION);
+    select(host.querySelector('#p')!.firstChild!, 0, host.querySelector('#out')!.firstChild!, 4);
+    expect(decide(host.querySelector('#p')!)).toBe(true);
+  });
+
+  it('suppresses when the selection spans from outside into the region', () => {
+    const host = mountHtml(REGION);
+    select(host.querySelector('#out')!.firstChild!, 0, host.querySelector('#p')!.firstChild!, 4);
+    expect(decide(host.querySelector('#p')!)).toBe(true);
+  });
+
+  it('suppresses when selection is inside one region but right-click is in a different region', () => {
+    const host = mountHtml('<article id="a" data-native-copy-region>one two</article><article id="b" data-native-copy-region>three</article>');
+    const a = host.querySelector('#a')!.firstChild!;
+    select(a, 0, a, 3);
+    expect(decide(host.querySelector('#b')!)).toBe(true);
+  });
+
+  it('suppresses a right-click outside any region even if a region holds a selection', () => {
+    const host = mountHtml(REGION);
+    const text = host.querySelector('#p')!.firstChild!;
+    select(text, 0, text, 5);
+    expect(decide(host.querySelector('#out')!)).toBe(true);
+  });
+
+  it('does not make non-region elements opt in via a similarly named attribute', () => {
+    const host = mountHtml('<article id="r" data-native-copy="">text</article>');
+    const text = host.querySelector('#r')!.firstChild!;
+    select(text, 0, text, 4);
+    expect(decide(host.querySelector('#r')!)).toBe(true);
+  });
+
+  it('keeps existing behavior: button inside a region with selection stays suppressed', () => {
+    const host = mountHtml('<article data-native-copy-region><span id="t">some text</span><button id="b">go</button></article>');
+    const text = host.querySelector('#t')!.firstChild!;
+    select(text, 0, text, 4);
+    expect(decide(host.querySelector('#b')!)).toBe(true);
+  });
+
+  it('keeps existing behavior: input/textarea/contenteditable inside a region still allowed without selection', () => {
+    const host = mountHtml('<article data-native-copy-region><input id="i"><textarea id="a"></textarea><div id="e" contenteditable="true">x</div></article>');
+    for (const id of ['i', 'a', 'e']) expect(decide(host.querySelector(`#${id}`)!)).toBe(false);
+  });
+
+  it('keeps existing behavior: contenteditable="false" nested in editable inside region stays suppressed without selection', () => {
+    const host = mountHtml('<article data-native-copy-region><div contenteditable="true"><span id="t" contenteditable="false">chip</span></div></article>');
+    expect(decide(host.querySelector('#t')!)).toBe(true);
+  });
+});
+
 describe('App.svelte wiring', () => {
   const source = readFileSync(path.resolve(process.cwd(), 'src/App.svelte'), 'utf8');
 

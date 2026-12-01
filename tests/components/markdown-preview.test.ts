@@ -40,3 +40,15 @@ it('updates when the source prop changes', async () => {
   expect(screen.queryByRole('heading', { name: 'One' })).toBeNull();
   expect(screen.getByRole('heading', { level: 2, name: 'Two' })).toBeTruthy();
 });
+
+it('marks the preview article as a native copy region so selected text gets the native Copy menu', () => {
+  render(StackMarkdownPreview, { source: '# Title\n\nparagraph text' });
+  const article = screen.getByRole('article', { name: 'Markdown preview' });
+  expect(article.hasAttribute('data-native-copy-region')).toBe(true);
+  expect(article.contains(screen.getByText('paragraph text'))).toBe(true);
+});
+
+it('keeps the copy-region marker on the empty state too', () => {
+  render(StackMarkdownPreview, { source: '' });
+  expect(screen.getByRole('article', { name: 'Markdown preview' }).hasAttribute('data-native-copy-region')).toBe(true);
+});
