@@ -166,6 +166,12 @@ const BLOCKING_LAST_SEGMENTS: &[&str] = &[
     "SendMessageW",
     "CoCreateInstance",
     "CoInitializeEx",
+    // WIN-07: no timeout form; a hung peer thread wedges the caller (and the UI thread's input queue).
+    "AttachThreadInput",
+    "WaitForSingleObject",
+    "WaitForSingleObjectEx",
+    "WaitForMultipleObjects",
+    "MsgWaitForMultipleObjects",
 ];
 
 /// Substrings of a joined path that mean blocking work.
@@ -1093,6 +1099,24 @@ fn scanner_flags_async_bodies_that_block_outside_offload_closures() {
     assert_eq!(fixture_violations(&files, "bad").len(), 1);
     assert!(fixture_violations(&files, "good").is_empty());
     assert!(fixture_violations(&files, "hop").is_empty());
+}
+
+#[test]
+fn scanner_flags_untimed_win32_waits_and_input_attach_on_the_main_thread() {
+    let files = [(
+        "m",
+        r#"
+        #[tauri::command]
+        pub fn attach() { AttachThreadInput(1, 2, true); }
+        #[tauri::command]
+        pub fn wait() { WaitForSingleObject(h, 0xFFFF_FFFF); }
+        #[tauri::command]
+        pub fn fine() { SetForegroundWindow(h); }
+        "#,
+    )];
+    assert_eq!(fixture_violations(&files, "attach").len(), 1);
+    assert_eq!(fixture_violations(&files, "wait").len(), 1);
+    assert!(fixture_violations(&files, "fine").is_empty());
 }
 
 #[test]

@@ -383,3 +383,66 @@ fn resize_wakes_the_fullscreen_guard_after_releasing_the_transition_flag() {
         FullscreenSyncAction::Hide
     );
 }
+
+#[test]
+fn normal_resize_writes_the_work_area_once_through_the_forward_writer_only() {
+    let runtime = committed_runtime();
+    let forward = RefCell::new(Vec::new());
+    let rollback = RefCell::new(Vec::new());
+    resize_shell_bar_with_rollback(
+        &runtime,
+        &|| false,
+        ShellBarResizeEdge::Top,
+        40,
+        40.0,
+        1.0,
+        echo_reserve,
+        |work| {
+            forward.borrow_mut().push(work);
+            Ok(())
+        },
+        |work| {
+            rollback.borrow_mut().push(work);
+            Ok(())
+        },
+        |_, _| Ok(()),
+    )
+    .expect("resize succeeds");
+    assert_eq!(*forward.borrow(), [rect(0, 40, 1920, 1032)]);
+    assert!(rollback.borrow().is_empty(), "no rollback on success");
+}
+
+#[test]
+fn abort_after_the_work_area_write_restores_the_baseline_through_the_rollback_writer() {
+    let runtime = committed_runtime();
+    let exiting = Cell::new(false);
+    let forward = RefCell::new(Vec::new());
+    let rollback = RefCell::new(Vec::new());
+    let error = resize_shell_bar_with_rollback(
+        &runtime,
+        &|| exiting.get(),
+        ShellBarResizeEdge::Top,
+        40,
+        40.0,
+        1.0,
+        echo_reserve,
+        |work| {
+            forward.borrow_mut().push(work);
+            exiting.set(true); // exit accepted right after the forward write
+            Ok(())
+        },
+        |work| {
+            rollback.borrow_mut().push(work);
+            Ok(())
+        },
+        |_, _| Ok(()),
+    )
+    .expect_err("resize aborts");
+    assert_eq!(error.to_string(), "JasonShell is exiting");
+    assert_eq!(*forward.borrow(), [rect(0, 40, 1920, 1032)]);
+    assert_eq!(
+        *rollback.borrow(),
+        [baseline()],
+        "the baseline goes to the rollback writer, never the forward one"
+    );
+}

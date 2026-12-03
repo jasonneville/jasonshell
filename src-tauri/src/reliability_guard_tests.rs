@@ -1550,3 +1550,152 @@ fn recovery_guards_fail_on_bad_snippets_and_pass_on_good_ones() {
     );
     assert!(clean.is_empty());
 }
+
+// ================================================================ WIN-07 / WIN-19 / RS-03: UI-thread and pool-thread blocking
+//
+// Live shell smoke is consent-gated, so these are source contracts (no seam exists to drive the real Win32 calls):
+//
+// * RS-03: a `spawn_blocking` task that only sleeps is a timer parked on the blocking pool. Use an async timer.
+// * WIN-19: the shell bar resize writes the work area once (best effort, like the lifecycle path), never through the
+//   20 x 50 ms `set_work_area_with_retry*` loop.
+// * WIN-07: `AttachThreadInput` is kept on the activation lane (a pool thread, guarded by `attach_allowed` and the
+//   hung-window checks) as an accepted residual; `ipc/inventory_guard_tests.rs` guards that no UI-thread command or
+//   closure reaches it.
+
+/// `spawn_blocking(.. || sleep(..))` closures whose whole body is a sleep, per enclosing function.
+struct SleepTimerScan {
+    function: String,
+    found: Vec<String>,
+}
+
+fn is_sleep_call(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Call(call) => matches!(
+            &*call.func,
+            syn::Expr::Path(callee) if last_segment(&path_text(&callee.path)) == "sleep"
+        ),
+        syn::Expr::Block(block) => is_sleep_only_block(&block.block),
+        _ => false,
+    }
+}
+
+fn is_sleep_only_block(block: &syn::Block) -> bool {
+    match block.stmts.as_slice() {
+        [syn::Stmt::Expr(expr, _)] => is_sleep_call(expr),
+        _ => false,
+    }
+}
+
+impl SleepTimerScan {
+    fn inspect_args<'a>(&mut self, args: impl Iterator<Item = &'a syn::Expr>) {
+        for argument in args {
+            if let syn::Expr::Closure(closure) = argument {
+                if is_sleep_call(&closure.body) {
+                    self.found.push(format!(
+                        "{} (spawn_blocking sleep-only timer)",
+                        self.function
+                    ));
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for SleepTimerScan {
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(callee) = &*node.func {
+            if last_segment(&path_text(&callee.path)) == "spawn_blocking" {
+                self.inspect_args(node.args.iter());
+            }
+        }
+        syn::visit::visit_expr_call(self, node);
+    }
+
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if node.method == "spawn_blocking" {
+            self.inspect_args(node.args.iter());
+        }
+        syn::visit::visit_expr_method_call(self, node);
+    }
+}
+
+fn blocking_pool_sleep_timers(file: &syn::File) -> Vec<String> {
+    let mut found = Vec::new();
+    for function in fns_of(file) {
+        let mut scan = SleepTimerScan {
+            function: function.name.clone(),
+            found: Vec::new(),
+        };
+        scan.visit_block(function.block);
+        found.extend(scan.found);
+    }
+    found
+}
+
+#[test]
+fn rs03_no_blocking_pool_task_is_just_a_sleep_timer() {
+    let owned = sources();
+    let offenders: Vec<String> = owned
+        .iter()
+        .flat_map(|(rel, file)| {
+            blocking_pool_sleep_timers(file)
+                .into_iter()
+                .map(move |found| format!("{rel}: {found}"))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "spawn_blocking used as a sleep timer (parks a pool thread; use an async timer): {offenders:?}"
+    );
+}
+
+#[test]
+fn rs03_guard_flags_sleep_timers_and_accepts_real_blocking_work() {
+    let bad = snippet(
+        "fn a() { let _ = tauri::async_runtime::spawn_blocking(|| { std::thread::sleep(D); }); }
+         fn b() { let _ = spawn_blocking(move || std::thread::sleep(D)); }",
+    );
+    assert_eq!(blocking_pool_sleep_timers(&bad).len(), 2);
+    let good = snippet(
+        "fn a() { let _ = spawn_blocking(|| { std::fs::read(\"x\"); std::thread::sleep(D); }); }
+         fn b() { let _ = spawn_blocking(|| { work(); }); }",
+    );
+    assert!(blocking_pool_sleep_timers(&good).is_empty());
+}
+
+/// The resize path must not use the retrying work-area writer.
+fn resize_runtime_retry_violations(file: &syn::File) -> Vec<String> {
+    let facts = Facts::of_block(find_fn(file, "resize_shell_bar_runtime").block);
+    let mut found = mentions_any(
+        &facts,
+        &[
+            "set_work_area_with_retry_or_warn",
+            "set_work_area_with_retry",
+        ],
+    );
+    if !facts.mentions("sync_work_area_best_effort") {
+        found.push("missing single-write sync_work_area_best_effort".to_owned());
+    }
+    found
+}
+
+#[test]
+fn win19_shell_bar_resize_writes_the_work_area_once_without_the_retry_loop() {
+    let violations = resize_runtime_retry_violations(source("appbar.rs"));
+    assert!(
+        violations.is_empty(),
+        "resize_shell_bar_runtime must use the single best-effort work-area write: {violations:?}"
+    );
+}
+
+#[test]
+fn win19_guard_flags_the_retry_writer_and_accepts_the_single_write() {
+    let bad = snippet(
+        "fn resize_shell_bar_runtime() { resize(|rect| set_work_area_with_retry_or_warn(rect, \"x\")); }",
+    );
+    assert_eq!(resize_runtime_retry_violations(&bad).len(), 2);
+    let good = snippet(
+        "fn resize_shell_bar_runtime() { resize(|rect| sync_work_area_best_effort(rect, \"x\")); }",
+    );
+    assert!(resize_runtime_retry_violations(&good).is_empty());
+}

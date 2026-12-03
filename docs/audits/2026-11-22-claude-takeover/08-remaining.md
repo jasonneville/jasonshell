@@ -16,7 +16,7 @@ Baseline note: the previous header said 141 done / 158 open. Counting the rows i
 
 Declined by the user, so not counted as remaining (N/A): workspaces (PRD-20, PRD-21, PRD-27, BB-01) and shell replacement / own tray host (WIN-18). The other N/A IDs are retired or informational: FE-46, IPC-05, IPC-19, IPC-35, RS-55, RS-60, TST-18.
 
-Scope flag: 00-summary.md:171 lists these under the "true shell replacement path": per-monitor bars, virtual desktops, SMTC media and the notification center. That covers WIN-23, PRD-25, PRD-24, PRD-33, PRD-32 and BB-09. They stay Open and are tagged "scope?" so the owner can decide whether the shell-replacement decline covers them.
+Scope flag: 00-summary.md:171 lists these under the "true shell replacement path": per-monitor bars, virtual desktops, SMTC media and the notification center. That covers WIN-23, PRD-25, PRD-24, PRD-33, PRD-32 and BB-09. Owner decision (2026-12-03): in scope, not covered by the shell-replacement decline. They stay Open and are tagged "in scope".
 
 ## How this was verified
 
@@ -30,22 +30,22 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 
 | ID | Item | Status | Effort | What is left |
 |---|---|---|---|---|
-| WIN-07 | (H) Blocking Win32 work runs on the UI thread and can freeze the shell | PARTIAL | M | `resize_shell_bar` work-area retry loop (20 x 50 ms) still runs on the main thread (appbar.rs:170-171,1238-1247). AttachThreadInput is still used (task_windows/actions.rs). Uncommitted: startup activation moved to a worker thread (appbar.rs diff) |
-| WIN-30 | (M) A panic in one thread poisons shared locks and cascades through `.expect("poisoned")` | PARTIAL | S | 34 non-test `expect(..poison..)` calls remain (for example appbar.rs). Panic hook restores the taskbar |
-| RS-11 | (M) Stack folder watcher holds its registry lock while emitting to the UI | OPEN | S | stack_popup/folder_watch.rs:291-320: lock held around `ipc::emit::to_label` |
+| WIN-07 | (H) Blocking Win32 work runs on the UI thread and can freeze the shell | DONE | M | Rechecked 2026-12-03: resize_shell_bar is async on SHELL_BAR_RESIZE_LANE; ~50 remaining sync commands are trivial and guarded by ipc/inventory_guard_tests.rs (now also flags AttachThreadInput/WaitFor* on main). AttachThreadInput kept on the task-activation lane (owner-accepted residual) |
+| WIN-30 | (M) A panic in one thread poisons shared locks and cascades through `.expect("poisoned")` | DONE | S | Rechecked 2026-12-03: sync_ext.rs lock_or_recover plus a source guard that fails on new poison expects; no production poison expects remain |
+| RS-11 | (M) Stack folder watcher holds its registry lock while emitting to the UI | DONE | S | Rechecked 2026-12-03: folder_watch.rs dispatch drops the registry guard before emit; dispatch_tests assert try_lock succeeds inside emit |
 | RS-09 | (M) Worker threads are unnamed and reaped by polling | PARTIAL | M | shutdown_workers.rs still uses `is_finished` + sleep(10ms). No shared executor |
 | RS-10 | (M) One global mutex covers all Stack popup state | PARTIAL | M | Terminal registry is its own type but still a field of StackPopupRuntimeState (stack_popup/models.rs:23) |
-| WIN-22 | (L) Exit always waits the full 3 s and then hard-kills, so there is no flush guarantee | PARTIAL | S | graceful_exit.rs:15,70-78: watchdog waits until the deadline. No early exit when lanes finish. No per-lane deadline log |
-| RS-12 | (L) Lock poisoning is handled differently in different modules | OPEN | S | `expect` in some places, `into_inner` in others. No shared `lock_or_recover` helper |
+| WIN-22 | (L) Exit always waits the full 3 s and then hard-kills, so there is no flush guarantee | DONE | S | Rechecked 2026-12-03: graceful_exit.rs ExitLanes::wait_idle returns early when lanes finish; pending lanes named at flush and deadline; lane_tests cover it |
+| RS-12 | (L) Lock poisoning is handled differently in different modules | DONE | S | Rechecked 2026-12-03: shared lock_or_recover in sync_ext.rs with guard test |
 | WIN-37 | (L) Process-tree kill uses `taskkill /T` by PID, which can hit a reused PID | OPEN | S | stack_popup/process_runner.rs is unchanged on this point (no job object) |
 
 ## Security (4)
 
 | ID | Item | Status | Effort | What is left |
 |---|---|---|---|---|
-| SEC-03 | (H) Git runs in any browsed folder, so a hostile repo config could execute code | PARTIAL | S | Done: repo `filter.*` neutralised on automatic reads (stack_popup/git_status.rs:1866-1915, git_refresh.rs:439). Left: no repo-trust prompt. Hooks, sshCommand and credential.helper still run on user-triggered git actions. No gate for removable or network drives |
-| SEC-13 | (L) Clipboard writes from speech and snips flow into clipboard history and cloud sync | PARTIAL | S | Speech paste-back now writes the exclusion formats (speech_clipboard.rs:606-608). Snip copies (snipping/clipboard.rs) still do not |
-| SEC-09 | (L) Content Security Policy still allows Google font origins (privacy / offline) | PARTIAL | S | The unused google-fonts.css files were removed. tauri.conf.json:35-36 `csp` and `devCsp` still list the Google font origins |
+| SEC-03 | (H) Git runs in any browsed folder, so a hostile repo config could execute code | DONE | S | 2026-12-03: repo-trust gate exists (git_trust.rs, cancel-first confirm). Closed gaps: read-side log.showSignature=false and diff.submodule=short; last-wins hooksPath across scopes assessed when inside the repo; .git/modules assessed (submodules / submodules:too-many). Trust stays in memory only by design |
+| SEC-13 | (L) Clipboard writes from speech and snips flow into clipboard history and cloud sync | DONE | S | Rechecked 2026-12-03: snipping/clipboard.rs serves the clipboard_exclusion.rs formats; tests cover it |
+| SEC-09 | (L) Content Security Policy still allows Google font origins (privacy / offline) | DONE | S | Rechecked 2026-12-03: tauri.conf.json csp/devCsp carry no Google origins; tests/securityBuildConfig.test.mjs asserts it |
 | WIN-28 | (L) Process Manager reads other processes' command lines by walking the PEB with PROCESS_VM_READ | OPEN | S | process_manager.rs:1177,1444-1480 is unchanged. Output is now masked (SEC-10 done), but the read path remains |
 
 ## Speed (45)
@@ -54,15 +54,15 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 |---|---|---|---|---|
 | RS-05 | (H) System Info scheduler wakes every 50 ms and queries window state | IN PROGRESS | S | Uncommitted native_runtime.rs replaces sleep(50ms) with a condvar wake that parks when the window is unfocused or hidden. Focus is fed from main.rs `WindowEvent::Focused`. Looks complete |
 | FE-19 | (H) Search panel still has a polling fallback next to its event feed | PARTIAL | M | SearchPanelSurface.svelte:62-212 fallback poll. Other surfaces use stateFeed |
-| RS-04 | (H) Bar startup stabilisation sleeps on the main thread (up to seconds of frozen shell at boot) | IN PROGRESS | M | Uncommitted appbar.rs runs activation on a worker thread with rollback and terminate handling, and stabilises both bars in one loop. Sleeps remain but are off the UI thread. Looks complete |
+| RS-04 | (H) Bar startup stabilisation sleeps on the main thread (up to seconds of frozen shell at boot) | DONE | M | Rechecked 2026-12-03: committed; activation runs on the jasonshell-shell-activation worker |
 | RS-07 | (H) Git/process runner polls `try_wait` + sleep instead of waiting on the process | IN PROGRESS | M | Uncommitted process_runner.rs `park_until_exit_or` uses WaitForSingleObject on the child handle. Looks complete |
 | RS-13 | (H) Cold Stack git status still spawns several sequential git processes | PARTIAL | M | git_status.rs:416,628 `config --get` and other spawns on the cold path. Warm refresh uses one porcelain v2 call |
 | RS-18 | (H) Storage tab spawns a ~50 MB copy of the shell per volume | IN PROGRESS | M | Uncommitted volume_probe.rs:46,237 probes fixed drives in-process. Removable and network drives still spawn `--internal-system-info-volume` (:253-258), apparently by design for isolation. Looks complete for fixed drives |
 | FE-29 | (H) Search UI is remote-controlled through the top bar and Rust on every keystroke | OPEN | L | SearchPanelSurface emitToTopBar and topBarSearch publishSearchPanel round trip unchanged |
 | WIN-09 | (M) Legacy taskbar guard polls EnumWindows every 100 ms | PARTIAL | S | Paused only while locked. The v2 suppression is still env opt-in (appbar.rs:2646). Synchronous cross-process ShowWindow remains |
 | WIN-13 | (M) WinEvent hook range also catches location-change floods, and an env var is read per event | OPEN | S | task_windows/native_hooks.rs:322 CREATE..NAMECHANGE range. :125-133 env reads |
-| WIN-19 | (M) Work area is set repeatedly, fighting Explorer | PARTIAL | S | appbar.rs:1238-1247 retries up to 20 times. Lifecycle path writes once |
-| RS-03 | (M) Two blocking-pool tasks sleep 150 ms as timers | OPEN | S | main.rs:440,588 `thread::sleep(150ms)` |
+| WIN-19 | (M) Work area is set repeatedly, fighting Explorer | DONE | S | 2026-12-03: resize forward write is single best-effort (sync_work_area_best_effort); retry kept only for abort-path baseline restore |
+| RS-03 | (M) Two blocking-pool tasks sleep 150 ms as timers | DONE | S | 2026-12-03: both focus-loss timers are async tokio::time::sleep; reliability guard test rejects sleep-only spawn_blocking |
 | RS-28 | (M) Saved snips are written as uncompressed (stored) PNG files | IN PROGRESS | S | Uncommitted snipping/coordinator.rs switches save to `png_rgba_transport` (snipping/clipboard.rs:526-528, compresses when it helps). Looks complete. File size not measured |
 | FE-32 | (M) Text editor serialises the whole document on every keystroke | IN PROGRESS | S | Uncommitted stackEditorDraftTracker.ts (length check + `Text.eq`), used by stackTextEditorAdapter.ts:111. Looks complete |
 | FE-35 | (M) Every window's entry chunk ships all 34 theme palettes | OPEN | S | main.ts imports lib/themes, which pulls builtinThemePalettes.generated |
@@ -136,15 +136,15 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | PRD-07 | (H) Window switcher from search (Alt+Tab style, with thumbnails) | PARTIAL | M | Window actions exist (search/providers/window_actions.rs). No thumbnail switcher |
 | PRD-55 | (H) First-run tour and hotkey cheat sheet | OPEN | M | None |
 | PRD-13 | (H) Quick Commands with parameters / placeholders | OPEN | M | settings.rs QuickCommandEntry has no placeholders |
-| PRD-33 | (H) Media now-playing and play/pause controls (SMTC) [scope?] | OPEN | M | No GlobalSystemMediaTransportControls |
+| PRD-33 | (H) Media now-playing and play/pause controls (SMTC) [in scope] | OPEN | M | No GlobalSystemMediaTransportControls |
 | PRD-34 | (H) Top-bar status widgets: battery, network, CPU/RAM, disk | OPEN | M | None |
 | PRD-37 | (H) Quick Look style preview (image, PDF, media) in Stack | OPEN | M | Markdown preview only |
 | PRD-44 | (H) Terminal session and layout restore | OPEN | M | @xterm/addon-serialize is a dependency but unused |
 | PRD-51 | (H) OCR text extraction from snips | OPEN | M | No OcrEngine |
 | VIS-31 | (H) Search results need Spotlight/Raycast-style sections and preview | PARTIAL | M | Action panel exists. Still a flat list with per-character highlight spans |
-| PRD-32 | (H) Notification center and Do Not Disturb [scope?] | OPEN | L | notifications.rs only counts notifications |
+| PRD-32 | (H) Notification center and Do Not Disturb [in scope] | OPEN | L | notifications.rs only counts notifications |
 | PRD-39 | (H) Git depth: hunk staging, blame, conflicts, amend | OPEN | L | None |
-| PRD-25 | (H) Bars on every monitor [scope?] | OPEN | L | Primary monitor only. Planning code unused |
+| PRD-25 | (H) Bars on every monitor [in scope] | OPEN | L | Primary monitor only. Planning code unused |
 | PRD-05 | (M) Search prefix scopes and mode chips | PARTIAL | S | Only the `clip ` prefix (search/contracts.rs). No other prefixes or chips |
 | PRD-08 | (M) JasonShell's own settings pages searchable as deep links | OPEN | S | Settings provider indexes only Windows ms-settings |
 | PRD-09 | (M) System verbs in search (lock, sign out, empty Recycle Bin, restart Explorer) | OPEN | S | system_power.rs has Sleep/Restart/Shutdown only |
@@ -165,7 +165,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | PRD-52 | (M) Pin snip to screen and colour picker | OPEN | M | None |
 | PRD-11 | (M) Text snippets / expansions | OPEN | M | None |
 | PRD-15 | (M) Triggers and schedules for Quick Commands | OPEN | M | None |
-| PRD-24 | (M) Virtual desktop awareness [scope?] | OPEN | M | No IVirtualDesktopManager |
+| PRD-24 | (M) Virtual desktop awareness [in scope] | OPEN | M | No IVirtualDesktopManager |
 | PRD-29 | (M) Jump lists and recent files per app | OPEN | M | None |
 | PRD-30 | (M) Taskbar progress and media thumbnail buttons | OPEN | M | No ITaskbarList3 |
 | PRD-36 | (M) Weather / calendar events / world clock widgets | OPEN | M | Calendar is a month grid only |
@@ -181,7 +181,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | PRD-53 | (M) Snip annotations, capture modes, history | OPEN | L | None |
 | PRD-23 | (M) Zones / tiling layouts (FancyZones-lite) | OPEN | L | None |
 | PRD-50 | (M) Optional local LLM integration | OPEN | L | None |
-| WIN-23 | (M) Multi-monitor layout (planning code exists, unused) [scope?] | OPEN | L | appbar.rs and shell_windows.rs primary monitor only. layout.rs planner unused |
+| WIN-23 | (M) Multi-monitor layout (planning code exists, unused) [in scope] | OPEN | L | appbar.rs and shell_windows.rs primary monitor only. layout.rs planner unused |
 | PRD-12 | (L) Emoji / symbol picker | OPEN | S | None |
 | PRD-26 | (L) Show desktop / peek | OPEN | S | None |
 | VIS-21 | (L) Pinned-folder rail is plain text chips | OPEN | S | No icons or mask fade |
@@ -204,7 +204,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | BB-06 | Big bet: tiling-aware taskbar | OPEN | L | None |
 | BB-07 | Big bet: Peek everywhere | OPEN | L | None |
 | BB-08 | Big bet: status-bar widget platform | OPEN | L | None |
-| BB-09 | Big bet: unified notification / activity center [scope?] | OPEN | L | None |
+| BB-09 | Big bet: unified notification / activity center [in scope] | OPEN | L | None |
 | BB-10 | Big bet: declarative, Git-synced config | OPEN | L | None |
 | BB-11 | Big bet: theme packs and dynamic themes | OPEN | L | None |
 | BB-12 | Big bet: smart clipboard transform actions | OPEN | L | None |

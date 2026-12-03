@@ -2200,6 +2200,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-updater",
  "tauri-specta",
+ "tokio",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

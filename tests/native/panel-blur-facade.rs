@@ -83,6 +83,8 @@ mod tauri { pub mod async_runtime {
     pub fn spawn<F: std::future::Future>(future: F) { super::super::block_on(future); }
     pub async fn spawn_blocking<F: FnOnce() -> R, R>(work: F) -> Result<R, ()> { Ok(work()) }
 } }
+// Real tokio is not a facade dependency; this stand-in really blocks for the requested duration so the production 150 ms delay still elapses.
+mod tokio { pub mod time { pub async fn sleep(duration: std::time::Duration) { std::thread::sleep(duration); } } }
 mod process_manager {
     use super::*;
     /* ACTUAL_RETIRE_FUNCTION */

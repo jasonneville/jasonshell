@@ -673,6 +673,12 @@ pub(crate) fn resize_shell_bar_for_app(
     })
 }
 
+/// Rollback writer for an aborted resize: a restore path, so it keeps the retry loop
+/// (the forward resize write is single-shot).
+fn restore_work_area_after_aborted_resize(rect: RECT) -> AppResult<()> {
+    set_work_area_with_retry_or_warn(rect, "baseline work area after an aborted shell bar resize")
+}
+
 fn resize_shell_bar_runtime(
     app_handle: &AppHandle,
     edge: ShellBarResizeEdge,
@@ -685,7 +691,7 @@ fn resize_shell_bar_runtime(
     // The process-wide transition flag (not the runtime lock) keeps lifecycle
     // relayouts and fullscreen transitions out while this resize works unlocked.
     let transition = begin_resize_transition(&exit_accepted, RESIZE_TRANSITION_WAIT)?;
-    let resized = resize_shell_bar_with(
+    let resized = resize_shell_bar_with_rollback(
         &runtime,
         &exit_accepted,
         edge,
@@ -693,12 +699,9 @@ fn resize_shell_bar_runtime(
         height_logical,
         scale_factor,
         reserve_appbar,
-        |rect| {
-            set_work_area_with_retry_or_warn(
-                rect,
-                "reserved shell work area after shell bar resize",
-            )
-        },
+        |rect| sync_work_area_best_effort(rect, "reserved shell work area after shell bar resize"),
+        // Abort-path baseline restore keeps the retry loop (runs on the resize lane).
+        restore_work_area_after_aborted_resize,
         move_window_to_rect,
     );
     drop(transition);
@@ -756,6 +759,10 @@ fn resize_is_current(state: &ShellRuntimeState, layout: &ShellSurfaceLayout) -> 
 /// commit, and an accepted exit or a concurrent teardown aborts the resize (a work
 /// area it already wrote is put back on the baseline). Returns the new top edge of
 /// the bottom bar.
+///
+/// Single-writer seam: the forward write and the stale-baseline rollback share one
+/// closure (tests inject one recorder).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn resize_shell_bar_with(
     runtime: &Mutex<ShellRuntimeState>,
@@ -764,8 +771,39 @@ fn resize_shell_bar_with(
     height: i32,
     height_logical: f64,
     scale_factor: f64,
+    reserve: impl FnMut(HWND, AppBarEdge, RECT) -> AppResult<RECT>,
+    set_work_area: impl FnMut(RECT) -> AppResult<()>,
+    move_window: impl FnMut(HWND, RECT) -> AppResult<()>,
+) -> AppResult<i32> {
+    let writer = std::cell::RefCell::new(set_work_area);
+    resize_shell_bar_with_rollback(
+        runtime,
+        exit_accepted,
+        edge,
+        height,
+        height_logical,
+        scale_factor,
+        reserve,
+        |rect| (writer.borrow_mut())(rect),
+        |rect| (writer.borrow_mut())(rect),
+        move_window,
+    )
+}
+
+/// The forward work-area write is single-shot (`set_work_area`); the abort-path
+/// restore of the baseline uses its own writer (`rollback_work_area`) so production
+/// can retry it for restore correctness.
+#[allow(clippy::too_many_arguments)]
+fn resize_shell_bar_with_rollback(
+    runtime: &Mutex<ShellRuntimeState>,
+    exit_accepted: &dyn Fn() -> bool,
+    edge: ShellBarResizeEdge,
+    height: i32,
+    height_logical: f64,
+    scale_factor: f64,
     mut reserve: impl FnMut(HWND, AppBarEdge, RECT) -> AppResult<RECT>,
     mut set_work_area: impl FnMut(RECT) -> AppResult<()>,
+    mut rollback_work_area: impl FnMut(RECT) -> AppResult<()>,
     mut move_window: impl FnMut(HWND, RECT) -> AppResult<()>,
 ) -> AppResult<i32> {
     if exit_accepted() {
@@ -828,12 +866,12 @@ fn resize_shell_bar_with(
         bottom_rect,
     ))?;
     if !still_current() {
-        reset_stale_work_area(baseline, &mut set_work_area);
+        reset_stale_work_area(baseline, &mut rollback_work_area);
         return aborted();
     }
     move_window(top_hwnd, top_rect)?;
     if !still_current() {
-        reset_stale_work_area(baseline, &mut set_work_area);
+        reset_stale_work_area(baseline, &mut rollback_work_area);
         return aborted();
     }
     move_window(bottom_hwnd, bottom_rect)?;
@@ -843,7 +881,7 @@ fn resize_shell_bar_with(
     let mut state = runtime.lock_or_recover();
     if exit_accepted() || !resize_is_current(&state, &layout) {
         drop(state);
-        reset_stale_work_area(baseline, &mut set_work_area);
+        reset_stale_work_area(baseline, &mut rollback_work_area);
         return aborted();
     }
     state.bar_heights_logical = Some(heights_after_resize(
