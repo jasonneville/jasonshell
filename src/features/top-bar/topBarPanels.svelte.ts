@@ -258,7 +258,7 @@ export class PanelsController {
     });
   }
 
-  async openCommand(target: EventTarget | null, notificationId?: string, commandId?: string) {
+  async openCommand(target: EventTarget | null, notificationId?: string, commandId?: string, focusInputs?: boolean) {
     const rect = PanelsController.#anchorRect(target);
     if (!rect) return;
     const revision = ++this.#commandRevision;
@@ -278,7 +278,9 @@ export class PanelsController {
       anchorLeft: rect.left,
       anchorWidth: rect.width,
       ...(notificationId === undefined ? {} : { notificationId }),
-      ...(commandId === undefined ? {} : { commandId })
+      ...(commandId === undefined ? {} : { commandId }),
+      // Only ever a literal `true`: absent means "reveal as before".
+      ...(commandId !== undefined && focusInputs === true ? { focusInputs: true } : {})
     }).catch((error) => {
       shown = false;
       if (!this.disposed && revision === this.#commandRevision) this.commandOpen = wasOpen;
@@ -291,11 +293,12 @@ export class PanelsController {
   }
 
   /** Search asked to show a Quick Command: serialised with the other command transitions. */
-  revealQuickCommand(commandId: string) {
+  revealQuickCommand(commandId: string, options?: { focusInputs?: boolean }) {
     return this.queueTransition(() => this.openCommand(
       document.querySelector('.command-button') ?? this.#deps.refs.search,
       undefined,
-      commandId
+      commandId,
+      options?.focusInputs
     ));
   }
 

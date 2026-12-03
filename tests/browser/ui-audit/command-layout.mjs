@@ -4,6 +4,7 @@ import { hasFocusPaint } from '../close-parity/focus-paint.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5199';
 const output = process.argv[3] ?? 'test-results/ui-audit-command-layout';
+const arrowRight = async (page) => { for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 }); };
 const rows = [];
 await mkdir(output, { recursive: true });
 for (const [theme, width] of [['dark', 460], ['light', 460], ['translucent', 391]]) {
@@ -13,8 +14,12 @@ for (const [theme, width] of [['dark', 460], ['light', 460], ['translucent', 391
     await page.send('Page.navigate', { url: `${base}/tests/browser/ui-audit/index.html?surface=command-panel&theme=${theme}` });
     await page.send('Page.bringToFront');
     await page.wait('window.audit');
-    const tab = `document.querySelector('[aria-controls="command-panel-previous-runs"]')`;
-    for (let i = 0; i < 20 && !await page.evaluate(`${tab} === document.activeElement`); i++) await press(page, 'Tab');
+    const tab = `document.querySelector('[aria-controls="command-panel-history"]')`;
+    // Tabs uses a roving tabindex: Tab reaches only the selected Output tab; ArrowRight moves focus to History (manual activation).
+    const outputTab = `document.querySelector('[aria-controls="command-panel-output"]')`;
+    for (let i = 0; i < 20 && !await page.evaluate(`${outputTab} === document.activeElement`); i++) await press(page, 'Tab');
+    await arrowRight(page);
+    await page.wait(`${tab} === document.activeElement`, 3000);
     await page.evaluate(`(async () => { const node = ${tab}; getComputedStyle(node).boxShadow;
       await Promise.allSettled(node.getAnimations().filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished)); })()`);
     const row = await page.evaluate(`(() => { const node = ${tab}; const c = getComputedStyle(node);
@@ -34,10 +39,10 @@ for (const [theme, width] of [['dark', 460], ['light', 460], ['translucent', 391
     const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
     await writeFile(`${output}/${theme}-${width}.png`, Buffer.from(data, 'base64'));
     await press(page, ' ');
-    const activated = await page.evaluate(`${tab}.getAttribute('aria-selected') === 'true' && Boolean(document.getElementById('command-panel-previous-runs'))`);
+    const activated = await page.evaluate(`${tab}.getAttribute('aria-selected') === 'true' && Boolean(document.getElementById('command-panel-history'))`);
     rows.push({ theme, width, ...row, painted: hasFocusPaint(row.ring), activated });
   } finally { await page.close(); }
 }
 await writeFile(`${output}/report.json`, JSON.stringify(rows, null, 2));
 console.log(rows);
-if (rows.some(row => !row.focused || !row.painted || !row.activated || row.tabs.length !== 2 || row.tabs.some(tab => !tab.fits || !tab.labelFits))) process.exitCode = 1;
+if (rows.some(row => !row.focused || !row.painted || !row.activated || row.tabs.length !== 3 || row.tabs.map(tab => tab.label).join('|') !== 'Output|History|Edit' || row.tabs.some(tab => !tab.fits || !tab.labelFits))) process.exitCode = 1;

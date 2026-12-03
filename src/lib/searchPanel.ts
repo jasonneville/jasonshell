@@ -241,7 +241,7 @@ export function copySearchText(text: string): Promise<void> {
 export type SearchQuickCommandRunResult =
   | { outcome: 'started'; runId: string; processId: number }
   /** Nothing was launched: the command asks for input only the Quick Commands panel can give. */
-  | { outcome: 'openPanel'; commandId: string };
+  | { outcome: 'openPanel'; commandId: string; reason?: 'runtimeInput' | 'declaredInputs' };
 
 export function runSearchQuickCommand(id: string): Promise<SearchQuickCommandRunResult> {
   return invoke(IPC_COMMANDS.runSearchQuickCommand, { request: { id } });

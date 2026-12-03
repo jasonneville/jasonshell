@@ -329,6 +329,14 @@
     "note": "Rust also verifies the exact registered window instance."
   },
   {
+    "name": "get_quick_command_input_memory",
+    "path": "quick_commands::get_quick_command_input_memory",
+    "windows": [
+      "command-panel"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "get_quick_command_notification",
     "path": "quick_command_notification::get_quick_command_notification",
     "windows": [

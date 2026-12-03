@@ -46,7 +46,7 @@ export type SearchDeps = {
   refs: TopBarRefs;
   /** Close whichever of Sound, Tray, Quick Commands and Terminal is open (search takes the bar). */
   closeOtherPanels(): Promise<void>;
-  revealQuickCommand(commandId: string): Promise<void>;
+  revealQuickCommand(commandId: string, options?: { focusInputs?: boolean }): Promise<void>;
   /** Open the Stack browser on a folder; it closes search itself. */
   openStackPath(path: string): Promise<void>;
   openSettings(): Promise<void>;
@@ -99,7 +99,7 @@ export class SearchController implements SearchEngineHost {
     this.activator = new SearchActivator({
       openWindows: () => this.openWindows,
       reportFailure: (message) => this.reportActionFailure(message),
-      revealQuickCommand: (commandId) => deps.revealQuickCommand(commandId),
+      revealQuickCommand: (commandId, options) => deps.revealQuickCommand(commandId, options),
       openStackPath: (path) => deps.openStackPath(path),
       closePanel: () => this.close('activation'),
       openSettings: () => deps.openSettings(),

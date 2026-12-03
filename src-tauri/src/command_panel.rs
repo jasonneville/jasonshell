@@ -39,6 +39,9 @@ pub struct ShowCommandPanelRequest {
     /// Shows this saved command without opening or starting a run.
     #[serde(default)]
     pub command_id: Option<String>,
+    /// With `command_id`: the panel opens that command's inputs form (declared inputs need a value).
+    #[serde(default)]
+    pub focus_inputs: bool,
 }
 
 /// An empty run ID means "open the command"; a notification always names a run.
@@ -46,6 +49,7 @@ pub struct ShowCommandPanelRequest {
 fn saved_command_target(
     shell_settings: &settings::ShellSettings,
     command_id: &str,
+    focus_inputs: bool,
 ) -> Result<crate::quick_command_notification_queue::RunTarget, String> {
     shell_settings
         .quick_commands
@@ -55,6 +59,7 @@ fn saved_command_target(
         .map(|entry| crate::quick_command_notification_queue::RunTarget {
             command_id: entry.id.clone(),
             run_id: String::new(),
+            focus_inputs,
         })
         .ok_or_else(|| format!("quick command '{command_id}' is not configured"))
 }
@@ -85,6 +90,7 @@ pub async fn show_command_panel(
             Some(saved_command_target(
                 &*settings::cached_shell_settings(&app_handle)?,
                 id,
+                request.focus_inputs,
             )?)
         }
         (None, None) => None,
@@ -812,6 +818,9 @@ pub fn command_panel_work_area(
 #[cfg(test)]
 #[path = "command_panel_tier1_tests.rs"]
 mod tier1_tests;
+
+#[cfg(all(test, windows))]
+mod focus_inputs_tests;
 
 #[cfg(test)]
 mod tests {

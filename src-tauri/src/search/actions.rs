@@ -666,7 +666,12 @@ pub(crate) enum ActionRefusalCode {
 )]
 pub(crate) enum ActionFollowUp {
     /// Show the Quick Commands panel on this saved command.
-    RevealQuickCommand { command_id: String },
+    RevealQuickCommand {
+        command_id: String,
+        /// Open the command's inputs form: declared inputs still need a value. Absent in older payloads.
+        #[serde(default)]
+        focus_inputs: bool,
+    },
     /// Open the Stack browser on this folder.
     OpenInStack { path: String },
     /// Run a built-in command row (`command:open-settings`, ...) the top bar owns.
@@ -1195,20 +1200,15 @@ fn execute(
         ActionPlan::RunQuickCommand(id) => {
             let outcome = crate::quick_commands::run_search_quick_command_for_actions(app, &id)
                 .map_err(Refusal::failed)?;
-            match outcome {
-                crate::quick_commands::SearchQuickCommandRunResult::Started { .. } => {
-                    done(None, true)
-                }
-                crate::quick_commands::SearchQuickCommandRunResult::OpenPanel { command_id } => {
-                    Ok(Executed::FollowUp(ActionFollowUp::RevealQuickCommand {
-                        command_id,
-                    }))
-                }
+            match follow_up_for_quick_command_outcome(outcome) {
+                None => done(None, true),
+                Some(follow_up) => Ok(Executed::FollowUp(follow_up)),
             }
         }
         ActionPlan::RevealQuickCommand(command_id) => {
             Ok(Executed::FollowUp(ActionFollowUp::RevealQuickCommand {
                 command_id,
+                focus_inputs: false,
             }))
         }
         ActionPlan::RunBuiltinCommand(command_id) => {
@@ -1248,6 +1248,23 @@ fn execute(
             }
         }
         window_plan => execute_window_plan(window_plan),
+    }
+}
+
+/// What the Ctrl+K "Run" action asks the top bar to do after a launch attempt. A started run needs nothing. An
+/// `OpenPanel` outcome reveals the command, and `focus_inputs` is true only when declared inputs need a value.
+pub(crate) fn follow_up_for_quick_command_outcome(
+    outcome: crate::quick_commands::SearchQuickCommandRunResult,
+) -> Option<ActionFollowUp> {
+    use crate::quick_commands::{OpenPanelReason, SearchQuickCommandRunResult};
+    match outcome {
+        SearchQuickCommandRunResult::Started { .. } => None,
+        SearchQuickCommandRunResult::OpenPanel { command_id, reason } => {
+            Some(ActionFollowUp::RevealQuickCommand {
+                command_id,
+                focus_inputs: reason == OpenPanelReason::DeclaredInputs,
+            })
+        }
     }
 }
 

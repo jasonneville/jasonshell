@@ -42,6 +42,7 @@ fn direct(id: &str, label: &str) -> QuickCommandEntry {
         commands: Vec::new(),
         cwd: None,
         artifact_location: None,
+        inputs: Vec::new(),
     }
 }
 
@@ -597,9 +598,13 @@ fn search_quick_command_outcome_serializes_with_a_typed_discriminant() {
     );
     let panel = serde_json::to_value(R::OpenPanel {
         command_id: "build".into(),
+        reason: crate::quick_commands::OpenPanelReason::RuntimeInput,
     })
     .unwrap();
-    assert_eq!(panel, json!({"outcome": "openPanel", "commandId": "build"}));
+    assert_eq!(
+        panel,
+        json!({"outcome": "openPanel", "commandId": "build", "reason": "runtimeInput"})
+    );
 }
 
 #[test]

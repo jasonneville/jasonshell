@@ -74,8 +74,9 @@ export class CommandReorderController {
   }
 
   #rowsExcludingDragged(): HTMLElement[] {
+    // Saved rows only: an unsaved "Untitled command" draft row (empty id) is never a drop target or position.
     return Array.from(this.#host.listElement()?.querySelectorAll<HTMLElement>('[data-command-id]') ?? [])
-      .filter((row) => row.dataset.commandId !== this.#drag?.id);
+      .filter((row) => Boolean(row.dataset.commandId) && row.dataset.commandId !== this.#drag?.id);
   }
 
   #destinationIndexForPointer(clientY: number): number {
@@ -249,7 +250,7 @@ export class CommandReorderController {
       this.#suppressClickId = null;
       return;
     }
-    if (event.target instanceof Element && event.target.closest('.command-select, .command-context-trigger')) return;
+    if (event.target instanceof Element && event.target.closest('.command-select, .command-context-trigger, .command-rename')) return;
     this.#host.selectCommand(entry);
   };
 
