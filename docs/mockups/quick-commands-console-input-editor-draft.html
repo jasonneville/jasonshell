@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Combined draft of Console variations 08 (input sheet) and 09 (editor in place) for JasonShell Quick Commands. Static draft, dark only.">
+<title>Console Input + Editor</title>
+<style>
+/* Combined draft: Console 08 (input sheet) + 09 (editor in place). Static, dark only, no external requests.
+   Shared CSS copied from quick-commands-console-mockups.html (tokens from src/app.css, base dark).
+   Today (src/lib/quickCommands.ts): entry { label, mode, targetPath, args, commands, cwd, artifactLocation }, one run at a time,
+   runtime input requests one at a time (QuickCommandPendingInputRequest: prompt, secret, maxLength), secrets redacted in history.
+   New here: declared inputs (entry.inputs), the inputs editor, the pre-run form, show/hide toggle and counter. */
+:root{
+  color-scheme:dark;
+  --js-color-bg:#090c13;
+  --js-color-text:#eef3ff;--js-color-text-strong:#fbfdff;
+  --js-color-text-muted:rgba(222,230,248,.7);--js-color-text-subtle:rgba(222,230,248,.5);
+  --js-color-surface:rgba(13,17,27,.985);--js-color-surface-raised:rgba(24,30,43,.985);
+  --js-color-surface-sunken:rgba(7,10,17,.82);--js-color-surface-overlay:rgba(255,255,255,.055);
+  --js-color-control:rgba(255,255,255,.07);--js-color-control-hover:rgba(138,167,255,.16);--js-color-control-active:rgba(138,167,255,.24);
+  --js-color-border:rgba(227,235,255,.14);--js-color-border-soft:rgba(227,235,255,.08);
+  --js-color-accent:#8aa7ff;--js-color-accent-soft:rgba(138,167,255,.18);--js-color-accent-border:rgba(138,167,255,.54);
+  --js-color-selected:rgba(138,167,255,.2);
+  --js-color-success:rgba(92,214,149,.18);--js-color-success-border:rgba(92,214,149,.42);
+  --js-color-warning:rgba(245,191,92,.18);--js-color-warning-border:rgba(245,191,92,.44);
+  --js-color-error:rgba(255,84,104,.15);--js-color-error-border:rgba(255,119,137,.46);--js-color-error-text:#ffdfe4;
+  --ok:#5cd695;--bad:#ff7789;--warn:#ffd54f;
+  --js-font-sans:'Segoe UI Variable Text','Google Sans','Segoe UI',system-ui,sans-serif;
+  --js-font-mono:'Google Sans Code','Cascadia Code','Cascadia Mono',Consolas,ui-monospace,monospace;
+  --t-cap:12px;--t-body:13px;--t-strong:14px;--t-sub:16px;--t-title:20px;--t-disp:28px;
+  --r-sm:4px;--r-md:8px;--r-lg:12px;--r-full:999px;
+  --elev:0 18px 50px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4);
+  --inset-hi:inset 0 1px 0 rgba(255,255,255,.05);
+  --focus:0 0 0 2px var(--js-color-bg),0 0 0 4px var(--js-color-accent);
+  --dur:160ms;
+}
+@media (prefers-reduced-motion:reduce){:root{--dur:0ms}*{animation:none!important}}
+*{box-sizing:border-box}
+html{background:var(--js-color-bg)}
+body{margin:0;background:radial-gradient(1200px 500px at 70% -10%,rgba(138,167,255,.09),transparent 60%),var(--js-color-bg);color:var(--js-color-text);font:var(--t-body)/1.5 var(--js-font-sans);overflow-x:hidden}
+a{color:var(--js-color-accent)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:none;box-shadow:var(--focus);border-radius:var(--r-sm)}
+code,.mono,pre,kbd{font-family:var(--js-font-mono)}
+.wrap{width:min(1180px,100% - 32px);margin:0 auto}
+svg.i{width:16px;height:16px;flex:none;fill:currentColor}
+
+/* Page chrome */
+.top{padding:40px 0 20px}
+.eyebrow{margin:0 0 6px;font-size:var(--t-cap);letter-spacing:.12em;text-transform:uppercase;color:var(--js-color-text-subtle);font-weight:600}
+h1{margin:0;font-size:clamp(26px,5vw,40px);line-height:1.1;letter-spacing:-.02em;color:var(--js-color-text-strong);font-weight:600}
+.lede{max-width:70ch;color:var(--js-color-text-muted);font-size:var(--t-strong);margin:12px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:16px;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.nav{position:sticky;top:0;z-index:20;background:rgba(9,12,19,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--js-color-border-soft)}
+.nav ol{list-style:none;margin:0;padding:8px 0;display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin}
+.nav a{display:flex;gap:6px;align-items:center;white-space:nowrap;padding:6px 10px;border-radius:var(--r-full);text-decoration:none;color:var(--js-color-text-muted);font-size:var(--t-cap);border:1px solid transparent}
+.nav a b{color:var(--js-color-text-subtle);font-weight:600}
+.nav a:hover,.nav a[aria-current="true"]{background:var(--js-color-control);color:var(--js-color-text);border-color:var(--js-color-border-soft)}
+.index{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin:24px 0 8px}
+.index a{display:block;padding:12px 14px;border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface);text-decoration:none;color:var(--js-color-text);transition:border-color var(--dur),background var(--dur)}
+.index a:hover{border-color:var(--js-color-accent-border);background:var(--js-color-surface-raised)}
+.index b{display:block;font-size:var(--t-strong)}
+.index small{color:var(--js-color-text-muted)}
+.index i{font-style:normal;color:var(--js-color-text-subtle);font-size:var(--t-cap)}
+
+.concept{padding:48px 0 8px;scroll-margin-top:52px;border-top:1px solid var(--js-color-border-soft);margin-top:40px}
+.c-head{display:grid;grid-template-columns:56px minmax(0,1fr);gap:4px 16px;align-items:start;margin-bottom:18px}
+.c-num{font-size:var(--t-disp);font-weight:300;color:var(--js-color-text-subtle);line-height:1}
+.c-head h2{margin:0;font-size:var(--t-title);color:var(--js-color-text-strong);font-weight:600}
+.c-head p{margin:4px 0 0;color:var(--js-color-text-muted);max-width:75ch}
+.states{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px;align-items:center}
+.states span{font-size:var(--t-cap);color:var(--js-color-text-subtle);margin-right:4px}
+.states button{border:1px solid var(--js-color-border);background:transparent;border-radius:var(--r-full);padding:4px 12px;font-size:var(--t-cap);cursor:pointer;color:var(--js-color-text-muted);min-height:28px}
+.states button:hover{background:var(--js-color-control)}
+.states button[aria-pressed="true"]{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text)}
+.assess{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+.assess div{padding:12px 14px;border-radius:var(--r-md);background:var(--js-color-surface);border:1px solid var(--js-color-border-soft)}
+.assess h3{margin:0 0 6px;font-size:var(--t-cap);letter-spacing:.08em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+.assess ul{margin:0;padding-left:18px;color:var(--js-color-text-muted)}
+.assess li+li{margin-top:3px}
+.assess .pro h3{color:var(--ok)}.assess .con h3{color:var(--bad)}.assess .new h3{color:var(--warn)}
+@media (max-width:760px){.assess{grid-template-columns:1fr}.c-head{grid-template-columns:1fr}.c-num{font-size:var(--t-title)}}
+
+/* State switching: [data-only="a b"] visible only when ancestor .stage[data-state] matches */
+.stage[data-state="idle"] [data-only]:not([data-only~="idle"]){display:none!important}
+.stage[data-state="running"] [data-only]:not([data-only~="running"]){display:none!important}
+.stage[data-state="input"] [data-only]:not([data-only~="input"]){display:none!important}
+.stage[data-state="failed"] [data-only]:not([data-only~="failed"]){display:none!important}
+.stage[data-state="detail"] [data-only]:not([data-only~="detail"]){display:none!important}
+.stage[data-state="done"] [data-only]:not([data-only~="done"]){display:none!important}
+
+/* Shared window + controls */
+.win{background:var(--js-color-surface);border:1px solid var(--js-color-border);border-radius:var(--r-lg);box-shadow:var(--elev),var(--inset-hi);overflow:hidden;min-width:0}
+.win-h{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised)}
+.win-h h4{margin:0;font-size:var(--t-strong);font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);border:0;background:transparent;color:var(--js-color-text-muted);cursor:pointer;flex:none}
+.ib:hover{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-control);color:var(--js-color-text);cursor:pointer;font-size:var(--t-body);white-space:nowrap}
+.btn:hover{background:var(--js-color-control-hover)}
+.btn.pri{background:var(--js-color-accent);border-color:var(--js-color-accent);color:#0b1020;font-weight:600}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.danger{border-color:var(--js-color-error-border);background:var(--js-color-error);color:var(--js-color-error-text)}
+.btn.sm{height:26px;padding:0 8px;font-size:var(--t-cap)}
+kbd{font-size:11px;padding:1px 5px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-surface-overlay);color:var(--js-color-text-muted);white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:var(--r-full);font-size:11px;border:1px solid var(--js-color-border);color:var(--js-color-text-muted);white-space:nowrap}
+.chip.ok{border-color:var(--js-color-success-border);background:var(--js-color-success);color:#c9f4dc}
+.chip.bad{border-color:var(--js-color-error-border);background:var(--js-color-error);color:var(--js-color-error-text)}
+.chip.warn{border-color:var(--js-color-warning-border);background:var(--js-color-warning);color:#ffeec4}
+.chip.run{border-color:var(--js-color-accent-border);background:var(--js-color-accent-soft);color:#dfe6ff}
+.newtag{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);border:1px dashed var(--js-color-warning-border);border-radius:var(--r-sm);padding:0 5px;margin-left:6px;vertical-align:middle;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--js-color-text-subtle);flex:none}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
+.dot.run{background:var(--js-color-accent);box-shadow:0 0 0 0 rgba(138,167,255,.6);animation:pulse 1.4s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 6px rgba(138,167,255,0)}100%{box-shadow:0 0 0 0 rgba(138,167,255,0)}}
+.muted{color:var(--js-color-text-muted)}.subtle{color:var(--js-color-text-subtle)}
+.small{font-size:var(--t-cap)}
+.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.grow{flex:1;min-width:0}
+.row{display:flex;align-items:center;gap:8px;min-width:0}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--js-color-accent-soft);border-top-color:var(--js-color-accent);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.progress{height:2px;background:var(--js-color-accent-soft);overflow:hidden;position:relative}
+.progress::after{content:"";position:absolute;inset:0 auto 0 0;width:35%;background:var(--js-color-accent);animation:slide 1.3s ease-in-out infinite}
+@keyframes slide{0%{left:-35%}100%{left:100%}}
+
+/* Terminal */
+.term{background:var(--js-color-surface-sunken);font:12px/1.65 var(--js-font-mono);padding:10px 12px;color:#d7def0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.term .c{color:var(--js-color-accent)}
+.term .d{color:var(--js-color-text-subtle)}
+.term .g{color:var(--ok)}
+.term .r{color:var(--bad)}
+.term .y{color:var(--warn)}
+.term a{color:#a9c1ff;text-decoration:underline dotted}
+.caret{display:inline-block;width:7px;height:13px;background:var(--js-color-accent);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.field{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-surface-sunken);min-width:0}
+.field.focus{border-color:var(--js-color-accent);box-shadow:0 0 0 1px var(--js-color-accent)}
+.field input{all:unset;flex:1;min-width:0;font-family:var(--js-font-mono);font-size:12px;color:var(--js-color-text)}
+.inputreq{border:1px solid var(--js-color-warning-border);background:linear-gradient(var(--js-color-warning),var(--js-color-warning)),var(--js-color-surface);border-radius:var(--r-md);padding:10px 12px;display:grid;gap:8px}
+.inputreq .lbl{font-size:var(--t-cap);color:#ffeec4;display:flex;gap:6px;align-items:center}
+.banner{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:var(--t-cap);flex-wrap:wrap}
+.banner.bad{background:var(--js-color-error);border-bottom:1px solid var(--js-color-error-border);color:var(--js-color-error-text)}
+.banner.ok{background:var(--js-color-success);border-bottom:1px solid var(--js-color-success-border);color:#c9f4dc}
+.banner.run{background:var(--js-color-accent-soft);border-bottom:1px solid var(--js-color-accent-border)}
+
+
+/* Group palette (8 swatches, all legible on the dark surface) */
+.g-blue{--g:#8aa7ff}.g-green{--g:#5cd695}.g-amber{--g:#ffd54f}.g-rose{--g:#ff8fa3}.g-violet{--g:#c39bff}.g-teal{--g:#5fd4d0}.g-orange{--g:#ffab6b}.g-grey{--g:#9aa4b8}
+.sw8{width:10px;height:10px;border-radius:3px;background:var(--g,#9aa4b8);flex:none}
+.gbar{box-shadow:inset 3px 0 0 var(--g)}
+.tag{display:inline-flex;align-items:center;gap:3px;padding:0 7px;height:20px;border-radius:var(--r-full);font-size:11px;background:var(--js-color-surface-overlay);border:1px solid var(--js-color-border-soft);color:var(--js-color-text-muted);white-space:nowrap;cursor:pointer}
+.tag::before{content:"#";color:var(--js-color-text-subtle)}
+.tag:hover{border-color:var(--js-color-accent-border);color:var(--js-color-text)}
+.tag.on{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:#dfe6ff}
+.tag.add{border-style:dashed}.tag.add::before{content:"+"}
+.tag .x{margin-left:2px;opacity:.6}
+.tags{display:flex;gap:4px;flex-wrap:wrap;min-width:0}
+.roll{display:inline-flex;gap:6px;align-items:center;font-size:11px;color:var(--js-color-text-subtle);font-weight:400;white-space:nowrap}
+.roll .r-run{color:#dfe6ff}.roll .r-bad{color:var(--bad)}.roll .r-warn{color:var(--warn)}
+.list{list-style:none;margin:0;padding:4px}
+.list>li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:var(--r-sm);min-width:0;flex-wrap:wrap}
+.list>li:hover{background:var(--js-color-control)}
+.list>li.sel{background:var(--js-color-selected)}
+.list>li .lbl{flex:1 1 120px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list>li .tags{flex:0 1 auto}
+.list .grip{color:var(--js-color-text-subtle)}
+.ghost{opacity:.5;border:1px dashed var(--js-color-accent-border)}
+.dropline{height:2px;background:var(--js-color-accent);border-radius:2px;margin:0 8px}
+.dropzone{outline:2px dashed var(--js-color-accent-border);outline-offset:-2px;background:var(--js-color-accent-soft)!important}
+.drag-card{position:relative;display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--r-sm);background:var(--js-color-surface-raised);border:1px solid var(--js-color-accent);box-shadow:var(--elev);transform:rotate(-2deg);font-size:var(--t-body)}
+.pop{background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);border-radius:var(--r-md);box-shadow:var(--elev);padding:6px;min-width:0;max-width:280px}
+.pop .mi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm);font-size:var(--t-body);cursor:pointer}
+.pop .mi:hover,.pop .mi.on{background:var(--js-color-control-hover)}
+.pop .sep{height:1px;background:var(--js-color-border-soft);margin:4px 0}
+.pop .hd{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle);padding:4px 8px}
+.chk{width:14px;height:14px;border-radius:3px;border:1px solid var(--js-color-border);display:grid;place-items:center;flex:none}
+.chk.on{background:var(--js-color-accent);border-color:var(--js-color-accent)}
+.chk.on::after{content:"";width:6px;height:3px;border:2px solid #0b1020;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.chk.mixed{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border)}
+.chk.mixed::after{content:"";width:7px;height:2px;background:var(--js-color-accent)}
+.swatches{display:flex;gap:6px;flex-wrap:wrap;padding:4px 8px}
+.swatches i{width:18px;height:18px;border-radius:5px;background:var(--g);cursor:pointer;border:2px solid transparent}
+.swatches i.on{border-color:#fff;box-shadow:0 0 0 1px var(--js-color-bg)}
+.rename{display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:var(--r-sm);border:1px solid var(--js-color-accent);background:var(--js-color-surface-sunken);font:inherit;font-weight:600;color:var(--js-color-text);min-width:0}
+.model{margin-top:10px;padding:8px 12px;border-radius:var(--r-md);border:1px dashed var(--js-color-warning-border);font:12px/1.6 var(--js-font-mono);color:#ffeec4;overflow-wrap:anywhere}
+.model b{font-family:var(--js-font-sans);color:var(--warn);font-weight:600;margin-right:6px}
+.empty{display:grid;place-items:center;text-align:center;gap:8px;padding:28px 16px;color:var(--js-color-text-muted)}
+.empty svg{width:28px;height:28px;color:var(--js-color-text-subtle)}
+.hint{font-size:11px;color:var(--js-color-text-subtle)}
+.split2{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:380px}
+.split2>aside{border-right:1px solid var(--js-color-border-soft);min-width:0}
+@media (max-width:700px){.split2{grid-template-columns:1fr}.split2>aside{border-right:0;border-bottom:1px solid var(--js-color-border-soft)}}
+.out{border-top:1px solid var(--js-color-border-soft)}
+.out .term{max-height:120px}
+
+/* Comparison */
+.cmp-wrap{overflow-x:auto;border:1px solid var(--js-color-border-soft);border-radius:var(--r-md)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:var(--t-cap)}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--js-color-border-soft);vertical-align:top}
+th{color:var(--js-color-text-subtle);font-weight:600;background:var(--js-color-surface-raised)}
+td:first-child{color:var(--js-color-text-strong);font-weight:600;white-space:nowrap}
+.meter{display:inline-flex;gap:2px}.meter i{width:8px;height:8px;border-radius:2px;background:var(--js-color-control)}.meter i.f{background:var(--js-color-accent)}
+footer{padding:40px 0 60px;color:var(--js-color-text-subtle);font-size:var(--t-cap)}
+
+
+.stage[data-state="expanded"] [data-only]:not([data-only~="expanded"]){display:none!important}
+.stage[data-state="typing"] [data-only]:not([data-only~="typing"]){display:none!important}
+.stage[data-state="split"] [data-only]:not([data-only~="split"]){display:none!important}
+.stage[data-state="diff"] [data-only]:not([data-only~="diff"]){display:none!important}
+.stage[data-state="history"] [data-only]:not([data-only~="history"]){display:none!important}
+.stage[data-state="form"] [data-only]:not([data-only~="form"]){display:none!important}
+.stage[data-state="edit"] [data-only]:not([data-only~="edit"]){display:none!important}
+.stage[data-state="rename"] [data-only]:not([data-only~="rename"]){display:none!important}
+.stage[data-state="focus"] [data-only]:not([data-only~="focus"]){display:none!important}
+
+/* Console building blocks */
+.cns{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:420px}
+.cns.right{grid-template-columns:minmax(0,1fr) 200px}
+.cns.slim{grid-template-columns:48px minmax(0,1fr)}
+.cns.topv{grid-template-columns:minmax(0,1fr)}
+.cns>.list{border-right:1px solid var(--js-color-border-soft);display:flex;flex-direction:column;min-width:0;background:var(--js-color-surface)}
+.cns.right>.list{border-right:0;border-left:1px solid var(--js-color-border-soft);order:2}
+.cns>.main{display:flex;flex-direction:column;min-width:0;background:var(--js-color-surface-sunken)}
+.cns .term{flex:1;min-height:220px;background:transparent}
+.cns.w160{grid-template-columns:160px minmax(0,1fr)}.cns.w170{grid-template-columns:170px minmax(0,1fr)}
+@media (max-width:700px){.cns,.cns.right,.cns.w160,.cns.w170{grid-template-columns:1fr}.cns .main .sheet{position:static;box-shadow:none}.cns>.list,.cns.right>.list{border:0;border-bottom:1px solid var(--js-color-border-soft);order:0}}
+.cl{list-style:none;margin:0;padding:4px;display:grid;gap:1px}
+.cl li{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:var(--r-sm);cursor:pointer;min-width:0;font-size:var(--t-body)}
+.cl li:hover{background:var(--js-color-control)}
+.cl li.sel{background:var(--js-color-selected);box-shadow:inset 2px 0 0 var(--js-color-accent)}
+.cl li .lbl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cl .gh{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--js-color-text-subtle);padding:8px 8px 2px;cursor:default}
+.cl .gh:hover{background:transparent}
+.tchrome{display:flex;align-items:center;gap:4px;padding:4px 6px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface);flex-wrap:wrap}
+.tchrome .ib{width:26px;height:26px}
+.tchrome .ib.on{background:var(--js-color-control-active);color:var(--js-color-text)}
+.ttabs{display:flex;gap:2px;overflow-x:auto;min-width:0;flex:1 1 200px}
+.ttab{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:var(--r-sm) var(--r-sm) 0 0;font-size:var(--t-cap);color:var(--js-color-text-muted);white-space:nowrap;cursor:pointer;border-bottom:2px solid transparent}
+.ttab:hover{background:var(--js-color-control)}
+.ttab.on{color:var(--js-color-text);border-bottom-color:var(--js-color-accent);background:var(--js-color-surface-sunken)}
+.ttab .x{opacity:.5}
+.termwrap{position:relative;flex:1;display:flex;flex-direction:column;min-height:0}
+.term .t{color:var(--js-color-text-subtle);user-select:none;margin-right:8px}
+.term .errl{display:block;background:var(--js-color-error);box-shadow:inset 2px 0 0 var(--bad);margin:0 -12px;padding:0 12px}
+.term .errl.cur{outline:1px solid var(--js-color-error-border)}
+.term .found{background:rgba(255,213,79,.28);color:#fff;border-radius:2px}
+.term .found.cur{background:var(--warn);color:#1a1300}
+.term .path{color:#a9c1ff;text-decoration:underline dotted;cursor:pointer}
+.term .mask{color:var(--js-color-text-muted);letter-spacing:2px}
+.term.nowrap{white-space:pre;overflow-x:auto}
+.jumplive{position:absolute;right:14px;bottom:12px;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:var(--r-full);background:var(--js-color-accent);color:#0b1020;font-size:var(--t-cap);font-weight:600;border:0;box-shadow:var(--elev);cursor:pointer}
+.findbar{position:absolute;right:10px;top:8px;display:flex;align-items:center;gap:4px;padding:4px;border-radius:var(--r-md);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);box-shadow:var(--elev);z-index:2;max-width:calc(100% - 20px)}
+.findbar .field{height:26px;width:150px;min-width:0}
+.statusline{display:flex;align-items:center;gap:0;font:11px var(--js-font-mono);border-top:1px solid var(--js-color-border-soft);background:var(--js-color-surface);color:var(--js-color-text-muted);flex-wrap:wrap}
+.statusline>span{padding:4px 10px;border-right:1px solid var(--js-color-border-soft);white-space:nowrap}
+.statusline .s-run{background:var(--js-color-accent-soft);color:#dfe6ff}
+.statusline .s-bad{background:var(--js-color-error);color:var(--js-color-error-text)}
+.statusline .s-ok{background:var(--js-color-success);color:#c9f4dc}
+.statusline .s-warn{background:var(--js-color-warning);color:#ffeec4}
+.statusline .grow{border:0}
+.mono-ic{width:32px;height:32px;border-radius:var(--r-md);display:grid;place-items:center;font-weight:700;font-size:12px;background:var(--js-color-control);color:var(--js-color-text);position:relative;flex:none}
+.mono-ic.sel{background:var(--js-color-selected);box-shadow:0 0 0 1px var(--js-color-accent-border)}
+.mono-ic .st{position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;border:2px solid var(--js-color-surface)}
+.rail48{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 0}
+.flyrail{position:absolute;left:0;top:0;bottom:0;width:220px;background:var(--js-color-surface-raised);border-right:1px solid var(--js-color-border);box-shadow:20px 0 40px rgba(0,0,0,.45);z-index:3;display:flex;flex-direction:column}
+.strip{display:flex;gap:6px;padding:8px;overflow-x:auto;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface)}
+.strip .btn{flex:none}
+.strip .btn.sel{border-color:var(--js-color-accent);background:var(--js-color-selected)}
+.cmdline{display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:1px solid var(--js-color-border);background:var(--js-color-surface);position:relative}
+.cmdline .pr{font:12px var(--js-font-mono);color:var(--js-color-accent)}
+.cmdline .field{flex:1}
+.complete{position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px}
+.complete .pop{max-width:none}
+.split2t{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1;min-height:0}
+.split2t>div{display:flex;flex-direction:column;min-width:0}
+.split2t>div+div{border-left:1px solid var(--js-color-border)}
+.ph{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:var(--t-cap);border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface);flex-wrap:wrap}
+.term .add{display:block;background:var(--js-color-success);margin:0 -12px;padding:0 12px}
+.term .del{display:block;background:var(--js-color-error);margin:0 -12px;padding:0 12px;color:var(--js-color-error-text)}
+@media (max-width:640px){.split2t{grid-template-columns:1fr}.split2t>div+div{border-left:0;border-top:1px solid var(--js-color-border)}}
+.scrub{padding:8px 12px;border-top:1px solid var(--js-color-border-soft);background:var(--js-color-surface);display:grid;gap:6px}
+.scrub .trk{position:relative;height:36px;display:flex;align-items:flex-end;gap:3px}
+.scrub .trk i{flex:1;max-width:14px;border-radius:2px 2px 0 0;background:var(--ok);opacity:.75;cursor:pointer}
+.scrub .trk i.b{background:var(--bad)}.scrub .trk i.r{background:var(--js-color-accent)}
+.scrub .trk i.on{opacity:1;outline:2px solid #fff;outline-offset:1px}
+.scrub .lab{display:flex;justify-content:space-between;font-size:11px;color:var(--js-color-text-subtle);gap:8px;flex-wrap:wrap}
+.pastbanner{display:flex;align-items:center;gap:8px;padding:6px 12px;font-size:var(--t-cap);background:var(--js-color-info);border-bottom:1px solid var(--js-color-accent-border);flex-wrap:wrap}
+.sheet{position:absolute;inset:auto 0 0 0;background:var(--js-color-surface-raised);border-top:1px solid var(--js-color-border);box-shadow:0 -20px 40px rgba(0,0,0,.5);padding:12px;display:grid;gap:10px;z-index:3}
+.sheet h5{margin:0;font-size:var(--t-strong);display:flex;align-items:center;gap:8px}
+.frm{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 10px;align-items:center;font-size:var(--t-cap)}
+.frm label{color:var(--js-color-text-muted)}
+@media (max-width:520px){.frm{grid-template-columns:1fr}}
+.editor{flex:1;padding:12px;display:grid;gap:10px;align-content:start;overflow:auto}
+.ta{font:12px/1.6 var(--js-font-mono);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border);border-radius:var(--r-sm);padding:8px 10px;color:#cbd5ee;min-height:70px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ta.focus{border-color:var(--js-color-accent);box-shadow:0 0 0 1px var(--js-color-accent)}
+.preview{font:11px var(--js-font-mono);color:var(--js-color-text-subtle);padding:6px 10px;border:1px dashed var(--js-color-border);border-radius:var(--r-sm);overflow-wrap:anywhere}
+.focusbar{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface);flex-wrap:wrap}
+.selbtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-control);font-size:var(--t-body);max-width:100%;cursor:pointer;min-width:0}
+.spark{display:inline-flex;align-items:flex-end;gap:2px;height:16px}
+.spark i{width:3px;background:var(--js-color-accent);border-radius:1px;opacity:.7}
+.spark i.b{background:var(--bad)}
+.minis3{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px}
+.mini3{max-width:340px;width:100%}
+.mini3 .cap{font-size:11px;color:var(--js-color-text-subtle);margin:0 0 6px;letter-spacing:.06em;text-transform:uppercase}
+.mini3 .term{max-height:130px;font-size:11px;padding:6px 8px}
+.mini3 .term .errl{margin:0 -8px;padding:0 8px}
+.mini3 .foot{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-top:1px solid var(--js-color-border-soft);font-size:var(--t-cap);color:var(--js-color-text-subtle)}
+.topbar3{display:flex;align-items:center;gap:6px;padding:6px 10px;margin-bottom:10px;background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);border-radius:var(--r-md);font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.topbar3 .qc{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:var(--r-sm);background:var(--js-color-control-active);color:var(--js-color-text);white-space:nowrap}
+.promptbar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid var(--js-color-warning-border);background:var(--js-color-warning);flex-wrap:wrap}
+.promptbar .field{flex:1;min-width:150px}
+.crumb{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--js-color-border-soft);flex-wrap:wrap;font-size:var(--t-cap);color:var(--js-color-text-muted);background:var(--js-color-surface)}
+
+.stage[data-state="invalid"] [data-only]:not([data-only~="invalid"]){display:none!important}
+.stage[data-state="unsaved"] [data-only]:not([data-only~="unsaved"]){display:none!important}
+.stage[data-state="adhoc"] [data-only]:not([data-only~="adhoc"]){display:none!important}
+.stage[data-state="secret"] [data-only]:not([data-only~="secret"]){display:none!important}
+.stage[data-state="new"] [data-only]:not([data-only~="new"]){display:none!important}
+.stage[data-state="phone"] [data-only]:not([data-only~="phone"]){display:none!important}
+
+/* Draft specifics */
+.win.panel{container-type:inline-size;container-name:panel;position:relative}
+.envn{display:block;font:10px var(--js-font-mono);color:var(--js-color-text-subtle);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvlab{display:inline-block;width:34px;color:var(--js-color-text-subtle)}
+.dec li b{color:var(--js-color-text)}
+.draft .cns{min-height:520px}
+.draft .main{position:relative}
+.edtabs{display:flex;align-items:center;gap:4px;padding:4px 8px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface);flex-wrap:wrap}
+.edtabs .ttab{font-size:var(--t-body)}
+.edtabs .dirty::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--warn);margin-left:6px}
+.sect{display:grid;gap:8px}
+.sect>h6{margin:0;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--js-color-text-subtle);display:flex;align-items:center;gap:8px}
+.ta .phv{color:#ffd58a;background:rgba(255,213,79,.12);border-radius:3px;padding:0 2px}
+.ta .phv.bad{color:var(--js-color-error-text);background:var(--js-color-error);text-decoration:underline wavy var(--bad);text-underline-offset:3px}
+.ta.err{border-color:var(--js-color-error-border);box-shadow:0 0 0 1px var(--js-color-error-border)}
+.field.err{border-color:var(--js-color-error-border);box-shadow:0 0 0 1px var(--js-color-error-border)}
+.msg{font-size:11px;line-height:1.6;color:var(--js-color-error-text);display:block;margin-top:3px}
+.msg::before{content:"!";margin-right:6px;vertical-align:-2px;display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--bad);color:#1a0006;font-weight:700;font-size:10px;flex:none}
+.hintline{font-size:11px;color:var(--js-color-text-subtle)}
+.errsum{border:1px solid var(--js-color-error-border);background:var(--js-color-error);border-radius:var(--r-md);padding:8px 12px;font-size:var(--t-cap);color:var(--js-color-error-text);display:grid;gap:4px}
+.errsum a{color:#ffd0d7}
+.inputs{display:grid;gap:6px}
+.irow{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.2fr) auto auto minmax(0,1fr) 28px;gap:6px;align-items:center;padding:6px;border:1px solid var(--js-color-border-soft);border-radius:var(--r-sm);background:var(--js-color-surface)}
+.irow.th{border:0;background:transparent;padding:0 6px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+.irow.errrow{border-color:var(--js-color-error-border)}
+.irow.added{border-color:var(--js-color-accent-border);background:linear-gradient(var(--js-color-accent-soft),var(--js-color-accent-soft)),var(--js-color-surface)}
+.irow.removing{opacity:.45;text-decoration:line-through}
+.irow .field{height:28px;padding:0 8px}
+.irow .field input{font-size:12px}
+.irow .lbl-sm{display:none;font-size:10px;color:var(--js-color-text-subtle);text-transform:uppercase;letter-spacing:.06em}
+.kind{display:inline-flex;border:1px solid var(--js-color-border);border-radius:var(--r-sm);overflow:hidden}
+.kind span{padding:3px 8px;font-size:11px;color:var(--js-color-text-muted);cursor:pointer;white-space:nowrap}
+.kind span.on{background:var(--js-color-accent-soft);color:#dfe6ff}
+.kind span.on.sec{background:var(--js-color-warning);color:#ffeec4}
+.reqc{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--js-color-text-muted);white-space:nowrap}
+.detected{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11px}
+.pchip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:var(--r-full);font:11px var(--js-font-mono);border:1px solid var(--js-color-border)}
+.pchip.ok{border-color:var(--js-color-success-border);color:#c9f4dc}
+.pchip.bad{border-color:var(--js-color-error-border);background:var(--js-color-error);color:var(--js-color-error-text)}
+.pchip.unused{border-style:dashed;color:var(--js-color-text-subtle)}
+.preview2{font:12px/1.6 var(--js-font-mono);padding:8px 10px;border-radius:var(--r-sm);background:var(--js-color-surface-sunken);border:1px dashed var(--js-color-border);color:#cbd5ee;white-space:pre-wrap;overflow-wrap:anywhere}
+.preview2 .fill{color:#c3e88d;background:rgba(92,214,149,.12);border-radius:3px;padding:0 2px}
+.preview2 .sub{color:#ffd58a;background:rgba(255,213,79,.12);border-radius:3px;padding:0 2px}
+.preview2 .msk{color:#ffeec4;letter-spacing:1px}
+.actbar{display:flex;gap:6px;align-items:center;justify-content:flex-end;padding:8px 12px;border-top:1px solid var(--js-color-border-soft);background:var(--js-color-surface);flex-wrap:wrap}
+.eye{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:var(--r-sm);border:0;background:transparent;color:var(--js-color-text-muted);cursor:pointer}
+.eye:hover{background:var(--js-color-control-hover)}
+.eye.on{color:var(--js-color-text);background:var(--js-color-control-active)}
+.cnt{font:11px var(--js-font-mono);color:var(--js-color-text-subtle);white-space:nowrap}
+.dialog-back{position:absolute;inset:0;background:rgba(5,8,14,.62);display:grid;place-items:center;z-index:5;padding:12px}
+.dialog{width:min(380px,100%);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);border-radius:var(--r-lg);box-shadow:var(--elev);padding:16px;display:grid;gap:10px}
+.dialog h5{margin:0;font-size:var(--t-sub)}
+.dialog p{margin:0;color:var(--js-color-text-muted);font-size:var(--t-cap)}
+.dialog .row{justify-content:flex-end;flex-wrap:wrap}
+.diffl{font:11px var(--js-font-mono);border-radius:var(--r-sm);background:var(--js-color-surface-sunken);padding:6px 8px;display:grid;gap:2px}
+.diffl .a{color:#c9f4dc}.diffl .d{color:var(--js-color-error-text);text-decoration:line-through}
+.redact{color:var(--js-color-text-subtle);background:var(--js-color-control);border-radius:3px;padding:0 4px}
+.cl li.untitled .lbl{font-style:italic;color:var(--js-color-text-muted)}
+.cl li.hover{background:var(--js-color-control-hover)}
+.cl li.dirty .lbl::after{content:" \2022";color:var(--warn)}
+.listsel{display:none;padding:8px;border-bottom:1px solid var(--js-color-border-soft)}
+.caption{margin:10px 0 0;padding:10px 14px;border-left:3px solid var(--js-color-accent);background:var(--js-color-surface);border-radius:0 var(--r-md) var(--r-md) 0;color:var(--js-color-text-muted);font-size:var(--t-cap)}
+.caption b{color:var(--js-color-text)}
+.caption .fx{display:block;margin-top:4px;color:var(--js-color-text-subtle)}
+.callout{position:absolute;z-index:4;font-size:11px;background:var(--js-color-accent);color:#0b1020;padding:2px 8px;border-radius:var(--r-full);font-weight:600;box-shadow:var(--elev);white-space:nowrap}
+.histrow{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--js-color-border-soft);font-size:var(--t-cap);flex-wrap:wrap}
+.docs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:16px}
+.doc{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface);padding:14px;min-width:0}
+.doc h3{margin:0 0 8px;font-size:var(--t-strong);color:var(--js-color-text-strong)}
+.doc ul,.doc ol{margin:0;padding-left:18px;color:var(--js-color-text-muted)}
+.doc li+li{margin-top:4px}
+.doc pre{margin:8px 0 0;font:12px/1.6 var(--js-font-mono);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);border-radius:var(--r-sm);padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:#cbd5ee}
+.kmap{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.kmap kbd{justify-self:start}
+.stage[data-state="phone"] .win.panel{max-width:375px;margin:0 auto}
+.flowline{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:var(--t-cap);color:var(--js-color-text-subtle);margin:0 0 10px}
+.flowline span.on{color:var(--js-color-text);font-weight:600}
+
+@container panel (max-width:600px){
+  .draft .cns{grid-template-columns:1fr;min-height:0}
+  .draft .cns>.list{display:none}
+  .listsel{display:block}
+  .irow{grid-template-columns:1fr 1fr;row-gap:6px}
+  .irow.th{display:none}
+  .irow .lbl-sm{display:block}
+  .irow .cell{display:grid;gap:2px}
+  .irow .rm{justify-self:end}
+  .frm{grid-template-columns:1fr}
+  .draft .sheet{position:static;box-shadow:none}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 2.5v11L13 8z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 3.1 8 6.9l3.8-3.8 1.1 1.1L9.1 8l3.8 3.8-1.1 1.1L8 9.1l-3.8 3.8-1.1-1.1L6.9 8 3.1 4.2z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16"><circle cx="6" cy="4" r="1.1"/><circle cx="10" cy="4" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="12" r="1.1"/><circle cx="10" cy="12" r="1.1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.4 1.5h7.3v7.5h-13zM3 6.5v4.5h10V6.5z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><path d="M7 2a5 5 0 0 1 4 8l3.2 3.2-1 1L10 11A5 5 0 1 1 7 2zm0 1.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M7.25 2.5h1.5v4.75h4.75v1.5H8.75v4.75h-1.5V8.75H2.5v-1.5h4.75z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 16 16"><path d="M9.5 1.5 14.5 6.5l-1 1-1-.5-2.5 2.5.5 3-1 1-2.5-2.5-3.5 3.5-1-1L6 9 3.5 6.5l1-1 3 .5L10 3.5l-.5-1z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5 5 11.5 8.5 8 5 4.5z"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 5.2 7.3l-1.4-.5A4 4 0 1 1 11 5h-2v1.5h4.5V2H12v1.8A5.5 5.5 0 0 0 8 2.5z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><path d="M5 2h8v9h-1.5V3.5H5zM3 5h7v9H3zm1.5 1.5v6h4v-6z"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7H12V5l-3.5 3.5-1-1L11 4H9zM2.5 9H4v2l3.5-3.5 1 1L5 12h2v1.5H2.5z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="m11 2 3 3-8 8H3v-3zm0 2.1L4.5 10.6v.9h.9L11.9 5z"/></symbol>
+</svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-tag" viewBox="0 0 16 16"><path d="M2 2h6l6 6-6 6-6-6zm3 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 1.5 15 5 8 8.5 1 5zm-5.4 6L8 10.2l5.4-2.7L15 8.3 8 11.8 1 8.3zm0 3.2L8 13.4l5.4-2.7 1.6.8L8 15 1 11.5z"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 16 16"><path d="M1.5 2.5h13L9.5 8.5v5l-3-1.5v-3.5z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m6.5 10.6 6.4-6.4 1.1 1.1-7.5 7.5L2.4 8.7l1.1-1.1z"/></symbol>
+</svg>
+
+
+
+
+
+<header class="wrap top">
+  <p class="eyebrow">JasonShell / Quick Commands / Console 08 + 09 draft</p>
+  <h1>Input sheet and editor in place, as one design</h1>
+  <p class="lede">One worked design, not a gallery. The Console layout (slim list, big terminal) with the editor living in the terminal area and a pre-run input form sliding over it. The join between them: inputs you <b>declare</b> in the editor (name, label, plain or secret, required, default, used as <code>{name}</code> in the command text) are what the form asks for at run time. Commands that ask for input while running still use today's prompt bar. Step through the states with the buttons. Declared inputs, the inputs editor, the form, the show/hide toggle and the counter are <span class="newtag" style="margin:0">New</span>.</p>
+</header>
+
+<main class="wrap draft">
+  <section class="concept" id="mock" aria-labelledby="mock-t" style="margin-top:8px">
+    <div class="c-head"><span class="c-num">&#9654;</span><div><h2 id="mock-t">The panel</h2><p>Sample: "Publish release" declares tag, title and a secret GitHub token. "Deploy staging" declares nothing; its script asks for a token while running.</p></div></div>
+    <div class="stage" data-state="idle">
+      <div class="states" role="group" aria-label="Draft state"><span>State</span>
+        <button aria-pressed="true" data-set="idle">1 Idle</button>
+        <button aria-pressed="false" data-set="edit">2 Editing + inputs</button>
+        <button aria-pressed="false" data-set="invalid">3 Validation errors</button>
+        <button aria-pressed="false" data-set="unsaved">4 Unsaved changes</button>
+        <button aria-pressed="false" data-set="form">5 Save &amp; run: form</button>
+        <button aria-pressed="false" data-set="running">6 Running</button>
+        <button aria-pressed="false" data-set="adhoc">7 Ad-hoc prompt</button>
+        <button aria-pressed="false" data-set="secret">8 Secret + history</button>
+        <button aria-pressed="false" data-set="failed">9 Failed &rarr; edit</button>
+        <button aria-pressed="false" data-set="new">10 New command</button>
+        <button aria-pressed="false" data-set="phone">11 Phone</button>
+      </div>
+      <p class="flowline" aria-hidden="true"><span>Flow:</span><span data-only="idle" class="on">Idle</span><span data-only="edit invalid unsaved form running adhoc secret failed new phone">Idle</span>&rarr;<span class="on" data-only="edit invalid unsaved new phone">Edit (Ctrl+E)</span><span data-only="idle form running adhoc secret failed">Edit (Ctrl+E)</span>&rarr;<span class="on" data-only="form">Form</span><span data-only="idle edit invalid unsaved running adhoc secret failed new phone">Form</span>&rarr;<span class="on" data-only="running adhoc secret">Run</span><span data-only="idle edit invalid unsaved form failed new phone">Run</span>&rarr;<span class="on" data-only="failed">Fail &rarr; back to Edit</span><span data-only="idle edit invalid unsaved form running adhoc secret new phone">Fail &rarr; back to Edit</span></p>
+
+      <div class="win panel">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="New command"><svg class="i"><use href="#i-plus"/></svg></button><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <!-- phone list selector -->
+        <div class="listsel"><button class="selbtn" style="width:100%"><i class="dot" data-only="idle edit invalid unsaved form new phone"></i><div class="spin" data-only="running" style="width:10px;height:10px"></div><i class="dot warn" data-only="adhoc"></i><i class="dot ok" data-only="secret"></i><i class="dot bad" data-only="failed"></i><span class="trunc grow" style="text-align:left" data-only="idle edit invalid unsaved form running secret failed phone">Publish release</span><span class="trunc grow" style="text-align:left" data-only="adhoc">Deploy staging</span><span class="trunc grow" style="text-align:left;font-style:italic" data-only="new">Untitled command</span>&#9662;</button></div>
+        <div class="cns">
+          <div class="list">
+            <ul class="cl" role="listbox" aria-label="Saved commands">
+              <li><i class="dot ok"></i><span class="lbl">Build shell</span><kbd>Ctrl+Alt+B</kbd></li>
+              <li><i class="dot ok"></i><span class="lbl">Rust tests</span></li>
+              <li><i class="dot"></i><span class="lbl">Pull main</span></li>
+              <li class="sel" data-only="adhoc"><i class="dot warn"></i><span class="lbl">Deploy staging</span><kbd>Ctrl+Alt+D</kbd></li>
+              <li data-only="idle edit invalid unsaved form running secret failed new phone"><i class="dot ok"></i><span class="lbl">Deploy staging</span><kbd>Ctrl+Alt+D</kbd></li>
+              <li class="sel" data-only="idle form secret"><i class="dot ok"></i><span class="lbl">Publish release</span></li>
+              <li class="sel dirty" data-only="edit invalid unsaved phone"><i class="dot ok"></i><span class="lbl">Publish release</span><svg class="i subtle"><use href="#i-edit"/></svg></li>
+              <li class="sel" data-only="running"><div class="spin" style="width:12px;height:12px"></div><span class="lbl">Publish release</span></li>
+              <li class="sel" data-only="failed"><i class="dot bad"></i><span class="lbl">Publish release</span></li>
+              <li data-only="adhoc new"><i class="dot ok"></i><span class="lbl">Publish release</span></li>
+              <li class="hover" data-only="unsaved"><i class="dot bad"></i><span class="lbl">Lint</span></li>
+              <li data-only="idle edit invalid form running adhoc secret failed new phone"><i class="dot bad"></i><span class="lbl">Lint</span></li>
+              <li class="sel untitled" data-only="new"><i class="dot"></i><span class="lbl">Untitled command</span></li>
+            </ul>
+            <p class="hint" style="margin:auto 10px 8px">F2 renames &middot; Ctrl+E edits</p>
+          </div>
+
+          <div class="main">
+            <!-- TABS -->
+            <div class="edtabs">
+              <span class="ttab on" data-only="idle form running adhoc secret failed">Output</span><span class="ttab" data-only="edit invalid unsaved new phone">Output</span>
+              <span class="ttab" data-only="idle form running adhoc failed">History</span><span class="ttab on" data-only="secret">History</span><span class="ttab" data-only="edit invalid unsaved new phone">History</span>
+              <span class="ttab on dirty" data-only="edit invalid unsaved phone"><svg class="i" style="width:12px"><use href="#i-edit"/></svg>Edit</span><span class="ttab on" data-only="new"><svg class="i" style="width:12px"><use href="#i-edit"/></svg>Edit</span><span class="ttab" data-only="idle form running adhoc secret failed"><svg class="i" style="width:12px"><use href="#i-edit"/></svg>Edit <kbd>Ctrl+E</kbd></span>
+              <span class="grow"></span>
+              <button class="btn pri sm" data-only="idle secret"><svg class="i"><use href="#i-play"/></svg>Run</button>
+              <button class="btn sm" data-only="running adhoc"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+              <span class="chip run" data-only="running">00:04</span><span class="chip warn" data-only="adhoc">waiting for input</span>
+            </div>
+
+            <!-- IDLE -->
+            <div data-only="idle" style="display:flex;flex-direction:column;flex:1">
+              <div class="crumb"><b style="color:var(--js-color-text)">Publish release</b><span class="mono">gh release create {tag} ...</span><span class="grow"></span><span class="chip">3 declared inputs</span></div>
+              <pre class="term"><span class="d">Last run yesterday 14:12 &middot; exit 0 &middot; 22s &middot; tag v0.42.0</span>
+<span class="d">env: GH_TOKEN=<span class="redact">[secret]</span> JS_INPUT_TAG=v0.42.0 JS_INPUT_TITLE=JasonShell 0.42.0</span>
+<span class="c">$ gh release create $env:JS_INPUT_TAG --title "$env:JS_INPUT_TITLE" --generate-notes</span>
+<a href="#mock">https://github.com/example/jasonshell/releases/tag/v0.42.0</a>
+
+<span class="d">Run asks for tag, title and token first. Ctrl+E edits.</span></pre>
+            </div>
+
+            <!-- EDITOR (edit / invalid / unsaved / phone / new) -->
+            <div data-only="edit invalid unsaved phone new" style="display:flex;flex-direction:column;flex:1;position:relative">
+              <div class="editor">
+                <div class="errsum" data-only="invalid" role="alert"><b>4 problems to fix before saving</b><a href="#mock">Label is empty</a><a href="#mock">{token} is a secret and can't be used in command text</a><a href="#mock">{tgs} in Commands is not a declared input</a><a href="#mock">Two inputs are named "tag"</a></div>
+                <div class="sect"><h6>Command</h6>
+                  <div class="frm">
+                    <label for="d-label">Label</label>
+                    <div>
+                      <div class="field" data-only="edit unsaved phone"><input id="d-label" value="Publish release"></div>
+                      <div class="field err" data-only="invalid"><input value="" placeholder="Label" aria-invalid="true" aria-label="Label"></div>
+                      <div class="field focus" data-only="new"><input value="" placeholder="e.g. Publish release" aria-label="Label"><span class="caret"></span></div>
+                      <div class="msg" data-only="invalid">Label can't be empty</div>
+                    </div>
+                    <label>Mode</label><div class="row"><span class="kind"><span>Direct</span><span class="on">Command block</span></span></div>
+                    <label>Commands</label>
+                    <div>
+                      <div class="ta" data-only="edit unsaved phone">gh release create <span class="phv">{tag}</span> --title "<span class="phv">{title}</span>" --generate-notes</div>
+                      <div class="ta err" data-only="invalid">echo <span class="phv bad">{token}</span> | gh auth login --with-token
+gh release create <span class="phv bad">{tgs}</span> --title "<span class="phv">{title}</span>" --generate-notes</div>
+                      <div class="ta" data-only="new"><span class="subtle">One command per line. Type {name} to use an input.</span></div>
+                      <div class="msg" data-only="invalid">{token} is a secret. Secrets are never put into command text; it reaches the process as $env:GH_TOKEN.&nbsp;<a href="#mock" style="color:#ffd0d7">Use $env:GH_TOKEN</a>&nbsp;&middot;&nbsp;<a href="#mock" style="color:#ffd0d7">Remove line (gh reads GH_TOKEN itself)</a></div>
+                      <div class="msg" data-only="invalid">{tgs} is not a declared input. Did you mean {tag}?&nbsp;<a href="#mock" style="color:#ffd0d7">Replace</a>&nbsp;&middot;&nbsp;<a href="#mock" style="color:#ffd0d7">Declare {tgs}</a></div>
+                      <div class="hintline" data-only="edit unsaved phone new">Type <code>{</code> to pick a text input; in block mode it becomes <code>$env:JS_INPUT_NAME</code>. Secrets are read as <code>$env:</code> variables only. <code>{{</code> is a literal brace.</div>
+                    </div>
+                    <label>Working folder</label><div class="row"><div class="field grow"><input value="C:\dev\jasonshell" aria-label="Working folder" data-only="edit invalid unsaved phone"><input placeholder="Optional" aria-label="Working folder" data-only="new"></div><button class="ib" aria-label="Pick folder"><svg class="i"><use href="#i-folder"/></svg></button></div>
+                    <label>Hotkey</label><div class="row"><span class="hintline">None</span><button class="btn sm">Set</button></div>
+                  </div>
+                </div>
+
+                <div class="sect"><h6>Inputs asked before each run <span class="newtag">New</span></h6>
+                  <div class="detected" data-only="edit unsaved phone"><span class="hintline">Used in commands:</span><span class="pchip ok">{tag} &#10003;</span><span class="pchip ok">{title} &#10003;</span><span class="pchip unused">{notes} unused</span><span class="hintline">Env only:</span><span class="pchip ok">token &rarr; GH_TOKEN</span></div>
+                  <div class="detected" data-only="invalid"><span class="hintline">Used in commands:</span><span class="pchip bad">{token} secret in text</span><span class="pchip bad">{tgs} unknown</span><span class="pchip ok">{title} &#10003;</span><span class="pchip unused">{tag} unused</span></div>
+                  <div class="inputs" data-only="edit invalid unsaved phone">
+                    <div class="irow th"><span>Name</span><span>Label</span><span>Kind</span><span>Req.</span><span>Default / env var</span><span></span></div>
+                    <div class="irow"><div class="cell"><span class="lbl-sm">Name</span><div class="field"><input value="tag" aria-label="Input name"></div><span class="envn">$env:JS_INPUT_TAG</span></div><div class="cell"><span class="lbl-sm">Label</span><div class="field"><input value="Release tag" aria-label="Input label"></div></div><span class="kind"><span class="on">Text</span><span>Secret</span></span><label class="reqc"><span class="chk on"></span>Req.</label><div class="cell"><span class="lbl-sm">Default</span><div class="field"><input placeholder="none" aria-label="Default"></div></div><button class="ib rm" aria-label="Remove input tag"><svg class="i"><use href="#i-x"/></svg></button></div>
+                    <div class="irow"><div class="cell"><span class="lbl-sm">Name</span><div class="field"><input value="title" aria-label="Input name"></div><span class="envn">$env:JS_INPUT_TITLE</span></div><div class="cell"><span class="lbl-sm">Label</span><div class="field"><input value="Release title" aria-label="Input label"></div></div><span class="kind"><span class="on">Text</span><span>Secret</span></span><label class="reqc"><span class="chk"></span>Req.</label><div class="cell"><span class="lbl-sm">Default</span><div class="field"><input value="JasonShell" aria-label="Default"></div></div><button class="ib rm" aria-label="Remove input title"><svg class="i"><use href="#i-x"/></svg></button></div>
+                    <div class="irow"><div class="cell"><span class="lbl-sm">Name</span><div class="field"><input value="token" aria-label="Input name"></div></div><div class="cell"><span class="lbl-sm">Label</span><div class="field"><input value="GitHub token" aria-label="Input label"></div></div><span class="kind"><span>Text</span><span class="on sec">Secret</span></span><label class="reqc"><span class="chk on"></span>Req.</label><div class="cell"><span class="lbl-sm">Env var</span><div class="field" style="border-color:var(--js-color-warning-border)"><span class="cnt" style="color:#ffeec4">env</span><input value="GH_TOKEN" aria-label="Environment variable name for token"></div><span class="envn">default JS_INPUT_TOKEN &middot; no default value</span></div><button class="ib rm" aria-label="Remove input token"><svg class="i"><use href="#i-x"/></svg></button></div>
+                    <div class="irow removing" data-only="edit phone"><div class="cell"><span class="lbl-sm">Name</span><div class="field"><input value="notes" aria-label="Input name"></div></div><div class="cell"><span class="lbl-sm">Label</span><div class="field"><input value="Release notes" aria-label="Input label"></div></div><span class="kind"><span class="on">Text</span><span>Secret</span></span><label class="reqc"><span class="chk"></span>Req.</label><div class="cell"><span class="lbl-sm">Default</span><div class="field"><input aria-label="Default"></div></div><button class="btn sm rm">Undo</button></div>
+                    <div class="irow errrow" data-only="invalid"><div class="cell"><span class="lbl-sm">Name</span><div class="field err"><input value="tag" aria-label="Input name" aria-invalid="true"></div></div><div class="cell"><span class="lbl-sm">Label</span><div class="field"><input value="Tag again" aria-label="Input label"></div></div><span class="kind"><span class="on">Text</span><span>Secret</span></span><label class="reqc"><span class="chk"></span>Req.</label><div class="cell"><span class="lbl-sm">Default</span><div class="field"><input aria-label="Default"></div></div><button class="ib rm" aria-label="Remove input"><svg class="i"><use href="#i-x"/></svg></button></div>
+                    <div class="msg" data-only="invalid">Input names must be unique. "tag" is used twice.</div>
+                    <div class="irow added" data-only="edit"><div class="cell"><span class="lbl-sm">Name</span><div class="field focus"><input value="draft" aria-label="New input name"><span class="caret"></span></div><span class="envn">$env:JS_INPUT_DRAFT</span></div><div class="cell"><span class="lbl-sm">Label</span><div class="field"><input placeholder="Label shown in the form" aria-label="Input label"></div></div><span class="kind"><span class="on">Text</span><span>Secret</span></span><label class="reqc"><span class="chk"></span>Req.</label><div class="cell"><span class="lbl-sm">Default</span><div class="field"><input aria-label="Default"></div></div><button class="ib rm" aria-label="Remove new input"><svg class="i"><use href="#i-x"/></svg></button></div>
+                    <div class="row" style="flex-wrap:wrap"><button class="btn sm"><svg class="i"><use href="#i-plus"/></svg>Add input</button><span class="hintline">Names: letters, digits, _ &middot; used as {name}</span></div>
+                  </div>
+                  <div data-only="new" class="empty" style="padding:14px;border:1px dashed var(--js-color-border);border-radius:var(--r-md)"><span class="small">No inputs. The command runs straight away.</span><span class="hintline">Add one here, or type <code>{name}</code> in Commands and choose "Declare".</span><button class="btn sm"><svg class="i"><use href="#i-plus"/></svg>Add input</button></div>
+                </div>
+
+                <div class="sect"><h6>Will run</h6>
+                  <div class="preview2" data-only="edit unsaved phone"><span class="pvlab">env</span>GH_TOKEN=<span class="msk">&bull;&bull;&bull;&bull;&bull;&bull;</span>  JS_INPUT_TAG=<span class="sub">&lsaquo;Release tag&rsaquo;</span>  JS_INPUT_TITLE=<span class="fill">JasonShell</span></div>
+                  <div class="preview2" data-only="edit unsaved phone"><span class="pvlab">run</span>gh release create $env:JS_INPUT_TAG --title "$env:JS_INPUT_TITLE" --generate-notes</div>
+                  <div class="preview2" data-only="invalid">gh release create <span class="sub" style="color:var(--js-color-error-text);background:var(--js-color-error)">{tgs}?</span> ...</div>
+                  <div class="preview2" data-only="new"><span class="subtle">Nothing yet</span></div>
+                  <div class="hintline" data-only="edit unsaved phone"><span class="fill" style="color:#c3e88d">green</span> = default value, <span style="color:#ffd58a">&lsaquo;amber&rsaquo;</span> = asked in the form, dots = secret. Block mode: every <code>{name}</code> is rewritten to <code>$env:JS_INPUT_NAME</code>, so values are never pasted into the script. Direct mode: each value is passed as one whole argument, never split or shell-parsed.</div>
+                </div>
+              </div>
+              <div class="actbar">
+                <span class="hintline grow" data-only="edit unsaved phone">Unsaved changes</span><span class="hintline grow" data-only="invalid" style="color:var(--js-color-error-text)">Fix 4 problems to save</span><span class="hintline grow" data-only="new">Label and at least one command needed</span>
+                <button class="btn sm">Cancel <kbd>Esc</kbd></button>
+                <button class="btn sm" data-only="edit unsaved phone">Save <kbd>Ctrl+S</kbd></button><button class="btn sm" data-only="invalid new" disabled style="opacity:.5">Save</button>
+                <button class="btn pri sm" data-only="edit unsaved phone"><svg class="i"><use href="#i-play"/></svg>Save &amp; run <kbd style="color:#0b1020;border-color:rgba(11,16,32,.3)">Ctrl+Enter</kbd></button><button class="btn pri sm" data-only="invalid new" disabled style="opacity:.5"><svg class="i"><use href="#i-play"/></svg>Save &amp; run</button>
+              </div>
+            </div>
+
+            <!-- FORM -->
+            <div data-only="form" style="display:flex;flex-direction:column;flex:1;position:relative;min-height:420px">
+              <pre class="term" style="opacity:.4"><span class="d">Publish release &middot; last run v0.42.0 &middot; 22s</span>
+<a href="#mock">https://github.com/example/jasonshell/releases/tag/v0.42.0</a></pre>
+              <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="f-t">
+                <h5 id="f-t"><svg class="i"><use href="#i-play"/></svg>Run Publish release<span class="grow"></span><span class="hintline" style="font-weight:400">saved just now</span></h5>
+                <div class="frm">
+                  <label for="f-tag">Release tag <span style="color:var(--bad)">*</span></label><div class="field focus"><input id="f-tag" value="v0.42.1"><span class="cnt">7/64</span></div>
+                  <label for="f-title">Release title</label><div class="field"><input id="f-title" value="JasonShell 0.42.1"><span class="cnt">17/128</span></div>
+                  <label for="f-tok">GitHub token <span style="color:var(--bad)">*</span></label><div class="field"><svg class="i" style="color:var(--warn)"><use href="#i-lock"/></svg><input id="f-tok" type="password" value="ghp_xxxxxxxxxxxxxxxxxxxx"><button class="eye" aria-label="Show token" aria-pressed="false">&#9673;</button><span class="cnt">24/256</span></div>
+                  <label>Will run</label><div style="display:grid;gap:6px;min-width:0"><div class="preview2"><span class="pvlab">env</span>GH_TOKEN=<span class="msk">&bull;&bull;&bull;&bull;&bull;&bull;</span>  JS_INPUT_TAG=<span class="fill">v0.42.1</span>  JS_INPUT_TITLE=<span class="fill">JasonShell 0.42.1</span></div><div class="preview2"><span class="pvlab">run</span>gh release create $env:JS_INPUT_TAG --title "$env:JS_INPUT_TITLE" --generate-notes</div></div>
+                </div>
+                <div class="row" style="justify-content:space-between;flex-wrap:wrap"><span class="hintline">Values go to the process as environment variables. The token is for this run only and never saved.</span><span class="row"><button class="btn sm">Cancel <kbd>Esc</kbd></button><button class="btn pri sm"><svg class="i"><use href="#i-play"/></svg>Run <kbd style="color:#0b1020;border-color:rgba(11,16,32,.3)">Ctrl+Enter</kbd></button></span></div>
+              </div>
+            </div>
+
+            <!-- RUNNING -->
+            <div data-only="running" style="display:flex;flex-direction:column;flex:1">
+              <div class="progress"></div>
+              <pre class="term"><span class="d">env: GH_TOKEN=<span class="redact">[secret]</span> JS_INPUT_TAG=v0.42.1 JS_INPUT_TITLE=JasonShell 0.42.1</span>
+<span class="c">$ gh release create $env:JS_INPUT_TAG --title "$env:JS_INPUT_TITLE" --generate-notes</span>
+Creating release v0.42.1 in example/jasonshell
+Uploading notes ... <span class="caret"></span></pre>
+            </div>
+
+            <!-- AD-HOC -->
+            <div data-only="adhoc" style="display:flex;flex-direction:column;flex:1">
+              <div class="crumb"><b style="color:var(--js-color-text)">Deploy staging</b><span class="mono">pwsh ./scripts/deploy.ps1 -Env staging</span><span class="grow"></span><span class="chip">no declared inputs</span></div>
+              <pre class="term"><span class="c">$ pwsh ./scripts/deploy.ps1 -Env staging</span>
+Packaging dist ... done (14.2 MB)
+<span class="y">? Deploy token for staging:</span> <span class="caret"></span></pre>
+              <div class="promptbar" role="group" aria-label="Input requested by Deploy staging">
+                <svg class="i" style="color:var(--warn)"><use href="#i-lock"/></svg><span class="small" style="color:#ffeec4">Asked by the script &middot; secret</span>
+                <div class="field focus"><input type="password" value="tok_xxxxxxxxxxxx" aria-label="Deploy token for staging"><button class="eye" aria-label="Show value" aria-pressed="false">&#9673;</button><span class="cnt">16/128</span></div>
+                <button class="btn pri sm">Send <kbd style="color:#0b1020;border-color:rgba(11,16,32,.3)">Enter</kbd></button><button class="btn sm">Clear</button>
+              </div>
+              <div class="banner run small" style="border-top:1px solid var(--js-color-accent-border);border-bottom:0">This prompt came from the running script, so it can't be asked up front.<span class="grow"></span><a href="#mock">Declare as an input&hellip;</a></div>
+            </div>
+
+            <!-- SECRET + HISTORY -->
+            <div data-only="secret" style="display:flex;flex-direction:column;flex:1">
+              <div class="histrow"><i class="dot ok"></i><b>Run #9</b><span class="subtle">today 14:31 &middot; exit 0 &middot; 19s</span><span class="grow"></span><span class="chip">tag v0.42.1</span></div>
+              <pre class="term"><span class="d">env: GH_TOKEN=<span class="redact">[secret, not stored]</span> JS_INPUT_TAG=v0.42.1 JS_INPUT_TITLE=JasonShell 0.42.1</span>
+<span class="c">$ gh release create $env:JS_INPUT_TAG --title "$env:JS_INPUT_TITLE" --generate-notes</span>
+<a href="#mock">https://github.com/example/jasonshell/releases/tag/v0.42.1</a></pre>
+              <div class="histrow"><i class="dot warn"></i><b>Deploy staging, run #31</b><span class="subtle">ad-hoc prompt</span></div>
+              <pre class="term" style="flex:0 0 auto;min-height:0"><span class="y">? Deploy token for staging:</span> <span class="redact">[redacted]</span></pre>
+              <div class="promptbar" style="background:var(--js-color-surface);border-top-color:var(--js-color-border-soft)">
+                <span class="small muted">Live field, value shown:</span>
+                <div class="field"><svg class="i" style="color:var(--warn)"><use href="#i-lock"/></svg><input type="text" value="ghp_4f9Xk2...Qa" aria-label="GitHub token, visible"><button class="eye on" aria-label="Hide token" aria-pressed="true">&#9673;</button><span class="cnt">24/256</span></div>
+                <span class="hintline">Reveal resets to hidden after 10s or on blur.</span>
+              </div>
+            </div>
+
+            <!-- FAILED -->
+            <div data-only="failed" style="display:flex;flex-direction:column;flex:1">
+              <pre class="term"><span class="d">env: GH_TOKEN=<span class="redact">[secret]</span> JS_INPUT_TAG=v0.42.0 JS_INPUT_TITLE=JasonShell 0.42.0</span>
+<span class="c">$ gh release create $env:JS_INPUT_TAG --title "$env:JS_INPUT_TITLE" --generate-notes</span>
+<span class="errl">HTTP 422: Validation Failed (https://api.github.com/repos/example/jasonshell/releases)</span><span class="errl">tag_name already exists</span>
+<span class="d">exit 1 &middot; 2.1s</span></pre>
+              <div class="banner bad" style="border-top:1px solid var(--js-color-error-border);border-bottom:0"><b>Exited 1</b> &middot; tag v0.42.0 already exists<span class="grow"></span><button class="btn sm"><svg class="i"><use href="#i-redo"/></svg>Run again with new values</button><button class="btn sm"><svg class="i"><use href="#i-edit"/></svg>Edit command</button></div>
+              <div class="caption" style="margin:0;border-radius:0;border-left-color:var(--bad)"><b>Run again with new values</b> reopens the form with last values filled in (token empty) and focus on the field named in the error, here <i>Release tag</i>.<span class="fx"><b>Edit command</b> opens the editor with focus in Commands at line 1, where {tag} is used.</span></div>
+            </div>
+          </div>
+        </div>
+        <!-- UNSAVED DIALOG (dims the whole panel) -->
+              <div class="dialog-back" data-only="unsaved">
+                <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="uc-t" aria-describedby="uc-d">
+                  <h5 id="uc-t">Unsaved changes to "Publish release"</h5>
+                  <p id="uc-d">You're switching to Lint. Your edits to Publish release haven't been saved.</p>
+                  <div class="diffl"><span class="a">+ input draft</span><span class="d">- input notes</span><span class="a">~ title default: "JasonShell"</span></div>
+                  <div class="row"><button class="btn sm">Keep editing</button><button class="btn danger sm">Discard</button><button class="btn pri sm">Save and switch</button></div>
+                  <p class="hintline">Esc = Keep editing (focus returns to where you were).</p>
+                </div>
+              </div>
+      </div>
+
+      <p class="caption" data-only="idle"><b>Idle.</b> Publish release selected. The header says it has 3 declared inputs, so Run opens the form instead of starting straight away.<span class="fx">Focus: row in the list. Enter runs, Ctrl+E edits, F2 renames inline.</span></p>
+      <p class="caption" data-only="edit"><b>Editing.</b> Ctrl+E swapped Output for Edit. A new input "draft" is being added (focus in its Name field) and "notes" is marked for removal with Undo. The secret "token" has no placeholder: it is delivered as the environment variable GH_TOKEN (default name JS_INPUT_TOKEN, renamed so gh picks it up). Text inputs show the env var their {name} becomes in block mode. "Will run" shows the environment separately from the command line.<span class="fx">Focus: opening the editor puts focus in Label; Esc (with no changes) closes it and returns focus to the row.</span></p>
+      <p class="caption" data-only="invalid"><b>Validation errors.</b> Empty label, a secret used as a {token} placeholder (fix: use $env:GH_TOKEN, or drop the line because gh reads GH_TOKEN), an unknown {tgs} placeholder (Replace / Declare), and a duplicate input name. A summary at the top links to each field; Save is disabled.<span class="fx">Focus: pressing Save moves focus to the summary; each link moves focus to its field. Errors are tied to fields with aria-describedby.</span></p>
+      <p class="caption" data-only="unsaved"><b>Unsaved changes.</b> Clicking Lint (or Esc, or closing the panel) with edits shows Keep editing / Discard / Save and switch, with a short summary of what changed.<span class="fx">Focus: dialog opens on Keep editing (the safe choice). Esc = Keep editing, returning focus to the field you were in.</span></p>
+      <p class="caption" data-only="form"><b>Save &amp; run, form.</b> Saving with declared inputs opens the form over the terminal, filled with defaults and last-used values (never the secret). Each field shows a counter; the secret has a show/hide toggle. "Will run" shows the environment (secret masked) and the exact command line separately.<span class="fx">Focus: first empty required field, or the first field. Ctrl+Enter runs; Esc cancels and returns focus to the row (or to the editor if you came from Save &amp; run).</span></p>
+      <p class="caption" data-only="running"><b>Running.</b> The form closes and output streams. The transcript header records the environment with the secret redacted; the echoed command shows $env: references, not pasted values.<span class="fx">Focus: the terminal region, so Ctrl+F and scrolling work; Stop is one Tab away.</span></p>
+      <p class="caption" data-only="adhoc"><b>Ad-hoc prompt.</b> Deploy staging declares nothing, but its script asks for a token while running. That still arrives as today's runtime input request and is answered in the prompt bar (now with show/hide and a counter using the request's maxLength). "Declare as an input" opens the editor with a pre-filled secret input row; it never edits the script.<span class="fx">Focus: moves to the prompt field when the request arrives, unless you're typing elsewhere in the panel (then the bar pulses and Ctrl+Shift+I jumps to it).</span></p>
+      <p class="caption" data-only="secret"><b>Secret and history.</b> In History, the env line shows GH_TOKEN=[secret, not stored] and ad-hoc secret answers show [redacted]. Because secrets never enter command text, the echoed command needs no redaction. In a live field, the eye toggle reveals the value briefly.<span class="fx">Secrets are never written to settings, history, logs or the transcript.</span></p>
+      <p class="caption" data-only="failed"><b>Failed.</b> The error line is highlighted. Two ways forward: rerun with different values (form) or fix the command (editor), each landing on the relevant field.<span class="fx">Focus: the failure banner is announced; its first button takes focus only if you triggered the run from the panel (not from a hotkey).</span></p>
+      <p class="caption" data-only="new"><b>New command.</b> + adds "Untitled command" to the list and opens an empty editor with focus in Label. No inputs yet; Save stays disabled until there's a label and a command.<span class="fx">Cancel removes the untitled row and returns focus to the + button.</span></p>
+      <p class="caption" data-only="phone"><b>Phone / narrow panel.</b> Under 600px the list becomes a selector at the top, form fields stack, and each input row becomes a small card with labelled fields.</p>
+    </div>
+  </section>
+
+  <section class="concept" id="notes" aria-labelledby="notes-t">
+    <div class="c-head"><span class="c-num">&#8801;</span><div><h2 id="notes-t">Keys, focus, model and decisions</h2></div></div>
+    <div class="docs">
+      <div class="doc"><h3>Keyboard map</h3><div class="kmap">
+        <kbd>Ctrl+E</kbd><span>Open the editor for the selected command (Output &harr; Edit)</span>
+        <kbd>F2</kbd><span>Rename the selected command inline in the list</span>
+        <kbd>Ctrl+S</kbd><span>Save in the editor</span>
+        <kbd>Ctrl+Enter</kbd><span>Save &amp; run in the editor; Run in the form</span>
+        <kbd>Enter</kbd><span>Run selected row; Send in the prompt bar</span>
+        <kbd>Esc</kbd><span>Close form / editor / rename (asks if unsaved); focus back to the row</span>
+        <kbd>{</kbd><span>In Commands: pick a declared input</span>
+        <kbd>Alt+&uarr;&darr;</kbd><span>Reorder rows (unchanged)</span>
+        <kbd>Ctrl+Shift+I</kbd><span>Jump to a waiting prompt</span>
+      </div></div>
+      <div class="doc"><h3>Focus behaviour</h3><ul>
+        <li>Editor opens: focus to Label (or to the field named by "Edit command" after a failure).</li>
+        <li>Editor closes (Save, Cancel, Esc): focus to the command's row.</li>
+        <li>Form opens: first empty required field, else first field. Focus is trapped in the form.</li>
+        <li>Form closes: Run moves focus to the terminal; Cancel returns it to the row (or the editor's Save &amp; run button if that opened it).</li>
+        <li>Unsaved dialog: dims the whole panel and opens on Keep editing; Esc keeps editing and restores the previous field.</li>
+        <li>Ad-hoc prompt: focus moves to the prompt field unless the user is typing elsewhere.</li>
+        <li>Inline rename: Enter saves, Esc cancels; both return focus to the row.</li>
+      </ul></div>
+      <div class="doc"><h3>Data model sketch</h3>
+<pre>type QuickCommandInput = {
+  name: string;     // unique, [a-z_][a-z0-9_]*
+  label: string;
+  required: boolean;
+  maxLength?: number;
+} & (
+  | { kind: 'text'; default?: string }
+  | { kind: 'secret'; env: string }
+);                  // env default: JS_INPUT_&lt;NAME&gt;
+
+entry.inputs?: QuickCommandInput[]</pre>
+        <ul style="margin-top:8px">
+          <li><b>Secrets</b> are only ever set as an environment variable on the child process (<code>env</code>, e.g. GH_TOKEN). A <code>{secret}</code> placeholder anywhere in command text or args is a save-blocking error. The value is never written to settings, history, logs or the transcript (shown as <code>[secret]</code>).</li>
+          <li><b>Block mode</b>: every text input is also set as <code>JS_INPUT_&lt;NAME&gt;</code>, and <code>{name}</code> in the block is rewritten to <code>$env:JS_INPUT_&lt;NAME&gt;</code> before running. Values are never pasted into the script, so quotes or <code>;</code> in a value can't change what runs.</li>
+          <li><b>Direct mode</b>: <code>{name}</code> in an arg is replaced by the value as one whole argument (never split, never shell-parsed).</li>
+          <li><code>{{</code> is a literal brace. Unknown placeholders block saving; unused inputs are flagged but allowed.</li>
+          <li>Relation to today: declared inputs are collected by the front end before the run and passed at spawn. Runtime input requests (QuickCommandPendingInputRequest) are unchanged and still answered in the prompt bar while running.</li>
+        </ul>
+      </div>
+      <div class="doc"><h3>Decisions</h3><ol class="dec">
+        <li><b>Secrets as env vars only.</b> Keeps them out of command text, process listings and history.</li>
+        <li><b>Block-mode text inputs as env vars too.</b> One safe rule for all values; no quoting bugs or injection through a value.</li>
+        <li><b>Remember last-used values: text yes (per command, stored locally), secrets never.</b> Saves retyping tags and titles without ever persisting a secret.</li>
+        <li><b>Choice (dropdown) kind: later, not v1.</b> Text plus defaults covers today's commands; add it once there's a real need. (New, future.)</li>
+        <li><b>Search or a hotkey on a command with required inputs opens the panel with the form focused.</b> Matches today's behaviour of opening the panel for runtime input. With no required inputs, or all of them covered by defaults or remembered values, it runs directly.</li>
+        <li><b>"Declare as an input" opens the editor with a pre-filled input row; it never edits the script.</b> The script must be changed to read the env var, and only the user should make that change.</li>
+        <li><b>Keep Ctrl+S (save without running) and Ctrl+Enter (save &amp; run).</b> Editing something you don't want to run right now is common.</li>
+        <li><b>Unsaved-changes dialog dims the whole panel.</b> It blocks the list too, so the switch can't happen behind it.</li>
+      </ol></div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>One area for running and editing; no second pane.</li><li>Secrets never touch command text or history.</li><li>Inputs are defined once and asked consistently, with the exact command shown before it runs.</li><li>Today's runtime prompts keep working unchanged.</li><li>Clear recovery from failure: rerun with values, or fix the command.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>A placeholder rewriter and validator to build and test.</li><li>Scripts must read inputs as $env: variables; scripts that expect positional args need a small change or direct mode.</li><li>Two input paths (declared and ad-hoc) to explain.</li><li>The editor gets long with many inputs on a small flyout.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>entry.inputs, secrets and block-mode values as env vars, placeholder rewriting, remembered text values, inputs editor, pre-run form, show/hide and counter, unsaved-changes dialog, Save &amp; run, F2 rename, "Edit command" from failure.</li></ul></div>
+    </div>
+  </section>
+</main>
+<footer class="wrap">Static design draft. Sample commands, values and output are invented. Tokens from src/app.css (base dark). No light theme, by request.</footer>
+
+<script>
+  document.querySelectorAll('.states button[data-set]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var stage = b.closest('.stage');
+      stage.dataset.state = b.dataset.set;
+      b.parentElement.querySelectorAll('button').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+    });
+  });
+</script>
+</body>
+</html>

@@ -50,6 +50,7 @@ mockIPC((command, args) => {
       feed.publish('audio', audio);
       return audio;
     }
+    case 'take_quick_command_notification_target': return null;
     case 'hide_command_panel': case 'hide_calendar_panel': case 'report_shell_surface_runtime_metrics': return;
     case 'hide_context_menu_overlay': case 'resize_shell_bar': case 'hide_task_gallery_on_focus_loss':
     case 'hide_quick_launch_panel_on_focus_loss': case 'hide_quick_launch_panel': return;

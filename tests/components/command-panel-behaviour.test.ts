@@ -66,10 +66,10 @@ beforeEach(() => {
 
 async function open() {
   const view = render(CommandPanelSurface);
-  await screen.findByRole('button', { name: 'Edit Alpha' });
+  await screen.findByRole('button', { name: 'Alpha' });
   return view;
 }
-const labels = () => screen.getAllByRole('button', { name: /^Edit / }).map((button) => button.textContent);
+const labels = () => [...document.querySelectorAll('.command-select')].map((button) => button.textContent);
 
 describe('order', () => {
   it('keeps the saved order as authoritative', async () => {
@@ -90,34 +90,34 @@ describe('order', () => {
 
   it('Alt+ArrowDown moves a row, announces it, saves the new order and keeps focus on it', async () => {
     await open();
-    const row = screen.getByRole('button', { name: 'Edit Alpha' });
+    const row = screen.getByRole('button', { name: 'Alpha' });
     row.focus();
     await fireEvent.keyDown(row, { key: 'ArrowDown', altKey: true });
     expect(labels()).toEqual(['Beta', 'Alpha', 'Gamma']);
     expect(screen.getByText(/Alpha moved to position 2 of 3/)).toBeTruthy();
     await waitFor(() => expect(saves()).toHaveLength(1));
     expect(savedOrder(saves()[0])).toEqual(['beta', 'alpha', 'gamma']);
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Alpha' })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Alpha' })));
   });
 
   it('a failed reorder save restores the previous order and reports it', async () => {
     await open();
     failNextSave = new Error('disk full');
-    await fireEvent.keyDown(screen.getByRole('button', { name: 'Edit Gamma' }), { key: 'Home', altKey: true });
+    await fireEvent.keyDown(screen.getByRole('button', { name: 'Gamma' }), { key: 'Home', altKey: true });
     await waitFor(() => expect(labels()).toEqual(['Alpha', 'Beta', 'Gamma']));
     expect(await screen.findByText(/disk full/)).toBeTruthy();
   });
 
   it('a move past either end changes nothing and saves nothing', async () => {
     await open();
-    await fireEvent.keyDown(screen.getByRole('button', { name: 'Edit Alpha' }), { key: 'ArrowUp', altKey: true });
+    await fireEvent.keyDown(screen.getByRole('button', { name: 'Alpha' }), { key: 'ArrowUp', altKey: true });
     expect(labels()).toEqual(['Alpha', 'Beta', 'Gamma']);
     expect(saves()).toHaveLength(0);
   });
 });
 
 describe('run and stop', () => {
-  it('Run sends only the id, switches to Previous runs, and disables other run buttons meanwhile', async () => {
+  it('Run sends only the id, switches to Output (the live transcript), and disables other run buttons meanwhile', async () => {
     const user = userEvent.setup();
     let finish!: (value: unknown) => void;
     overrides.run_quick_command = () => new Promise((resolve) => { finish = resolve; });
@@ -127,7 +127,7 @@ describe('run and stop', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Run Alpha' }).disabled).toBe(true);
     runs = [run('beta', 'new-run', { running: true, exitCode: null, processId: 77 })];
     finish({ runId: 'new-run', processId: 77 });
-    expect(await screen.findByRole('tab', { name: 'Previous runs', selected: true })).toBeTruthy();
+    expect(await screen.findByRole('tab', { name: 'Output', selected: true })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Stop Beta' })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Run Alpha' }).disabled).toBe(false));
   });
@@ -174,8 +174,8 @@ describe('run and stop', () => {
     runs = [run('beta', 'old-beta', { transcript: [line({ body: 'old beta output' })] })];
     const user = userEvent.setup();
     await open();
-    await user.click(screen.getByRole('button', { name: 'Edit Beta' }));
-    await user.click(screen.getByRole('tab', { name: 'Previous runs' }));
+    await user.click(screen.getByRole('button', { name: 'Beta' }));
+    await user.click(screen.getByRole('tab', { name: 'History' }));
     const details = (await screen.findByText('old beta output')).closest('details')!;
     details.open = true;
     await fireEvent(details, new Event('toggle'));
@@ -250,7 +250,8 @@ describe('editing', () => {
   it('a failed save keeps the draft, restores the list and shows the error', async () => {
     const user = userEvent.setup();
     await open();
-    await user.click(screen.getByRole('button', { name: 'Edit Beta' }));
+    await user.click(screen.getByRole('button', { name: 'Beta' }));
+    await user.click(screen.getByRole('tab', { name: 'Edit' }));
     const label = screen.getByRole<HTMLInputElement>('textbox', { name: 'Label' });
     await user.clear(label);
     await user.type(label, 'Renamed');
@@ -261,28 +262,28 @@ describe('editing', () => {
     expect(labels()).toEqual(['Alpha', 'Beta', 'Gamma']);
   });
 
-  it('selecting another command while on Previous runs keeps that tab and loads its history', async () => {
+  it('selecting another command while on History keeps that tab and loads its history', async () => {
     runs = [run('beta', 'b1', { transcript: [line({ body: 'beta output' })] })];
     const user = userEvent.setup();
     await open();
-    await user.click(screen.getByRole('button', { name: 'Edit Alpha' }));
-    await user.click(screen.getByRole('tab', { name: 'Previous runs' }));
+    await user.click(screen.getByRole('button', { name: 'Alpha' }));
+    await user.click(screen.getByRole('tab', { name: 'History' }));
     expect(await screen.findByText('No runs yet.')).toBeTruthy();
     const before = historyReads();
-    await user.click(screen.getByRole('button', { name: 'Edit Beta' }));
-    expect(screen.getByRole('tab', { name: 'Previous runs', selected: true })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Beta' }));
+    expect(screen.getByRole('tab', { name: 'History', selected: true })).toBeTruthy();
     expect(await screen.findByText('beta output')).toBeTruthy();
     expect(historyReads()).toBe(before + 1);
   });
 
-  it('context actions: history opens Previous runs, Edit returns to Configuration, Duplicate prefills an unsaved copy', async () => {
+  it('context actions: history opens History, Edit command opens the Edit tab, Duplicate prefills an unsaved copy', async () => {
     const user = userEvent.setup();
     await open();
-    const menuFor = async (name: string) => { await fireEvent.contextMenu(screen.getByRole('button', { name: `Edit ${name}` })); return screen.findByRole('menu'); };
+    const menuFor = async (name: string) => { await fireEvent.contextMenu(screen.getByRole('button', { name })); return screen.findByRole('menu'); };
     await user.click(within(await menuFor('Beta')).getByText('View output history'));
-    expect(screen.getByRole('tab', { name: 'Previous runs', selected: true })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'History', selected: true })).toBeTruthy();
     await user.click(within(await menuFor('Beta')).getByText('Edit command'));
-    expect(screen.getByRole('tab', { name: 'Configuration', selected: true })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Edit', selected: true })).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Label' }).value).toBe('Beta');
     await user.click(within(await menuFor('Beta')).getByText('Duplicate command'));
     expect(screen.getByRole('heading', { name: 'New command' })).toBeTruthy();
@@ -294,8 +295,8 @@ describe('editing', () => {
     entries = [entry('alpha', 'Alpha', { artifactLocation: 'C:\\out' })];
     const user = userEvent.setup();
     await open();
-    await user.click(screen.getByRole('button', { name: 'Edit Alpha' }));
-    await user.click(screen.getByRole('tab', { name: 'Previous runs' }));
+    await user.click(screen.getByRole('button', { name: 'Alpha' }));
+    await user.click(screen.getByRole('tab', { name: 'History' }));
     await user.click(screen.getByRole('button', { name: 'Open artifact folder' }));
     await waitFor(() => expect(of('open_quick_command_artifact_location')).toHaveLength(1));
     const payload = JSON.stringify(of('open_quick_command_artifact_location')[0]);
@@ -343,8 +344,8 @@ it('transcript links open through the validated command, not the anchor', async 
   runs = [run('alpha', 'a1', { transcript: [line({ body: 'see https://example.com/build for details' })] })];
   const user = userEvent.setup();
   await open();
-  await user.click(screen.getByRole('button', { name: 'Edit Alpha' }));
-  await user.click(screen.getByRole('tab', { name: 'Previous runs' }));
+  await user.click(screen.getByRole('button', { name: 'Alpha' }));
+  await user.click(screen.getByRole('tab', { name: 'History' }));
   const link = await screen.findByText('https://example.com/build');
   const event = new MouseEvent('click', { bubbles: true, cancelable: true });
   link.dispatchEvent(event);

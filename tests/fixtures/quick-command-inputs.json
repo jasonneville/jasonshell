@@ -1,0 +1,2364 @@
+{
+  "comment": "Shared parity fixture for Quick Command declared inputs. Consumed by src-tauri/src/quick_commands/inputs_tests.rs and tests/quickCommandInputs.test.mjs. validation: entry is the stored (camelCase) QuickCommandEntry; expect is {ok:true} or {error:<lowercase fragment that the lowercased error message must contain>}. render: values maps input name to supplied value; expect.commands is the rewritten block commands, expect.args the direct-mode argv (target excluded), expect.env the ordered env list; secret entries carry no value (TS preview never holds secrets; Rust compares names and flags only). parse: names are placeholders in order (doubled braces and non identifier braces excluded).",
+  "validation": [
+    {
+      "name": "single text input",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo {tag}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "text and secret with env reference",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo {tag} ${env:JS_INPUT_PW}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false,
+            "maxLength": 64,
+            "default": "v1"
+          },
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": true
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "legacy entry without inputs may contain brace blocks (D1)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "if ($x) {exit}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": []
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "legacy entry without inputs key is the same",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "if ($x) {exit}"
+        ],
+        "cwd": null,
+        "artifactLocation": null
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "legacy direct entry with brace arg and no inputs (D1)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "{foo}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": []
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "name at 32 chars",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "name starting with underscore",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "_x1",
+            "label": "_x1",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "exactly 16 inputs",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "in0",
+            "label": "in0",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in1",
+            "label": "in1",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in2",
+            "label": "in2",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in3",
+            "label": "in3",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in4",
+            "label": "in4",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in5",
+            "label": "in5",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in6",
+            "label": "in6",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in7",
+            "label": "in7",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in8",
+            "label": "in8",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in9",
+            "label": "in9",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in10",
+            "label": "in10",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in11",
+            "label": "in11",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in12",
+            "label": "in12",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in13",
+            "label": "in13",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in14",
+            "label": "in14",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in15",
+            "label": "in15",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "maxLength 1 and 4096",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "maxLength": 1
+          },
+          {
+            "kind": "text",
+            "name": "b",
+            "label": "b",
+            "required": false,
+            "maxLength": 4096
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "default equal to maxLength",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "maxLength": 3,
+            "default": "abc"
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "default of exactly 1024 chars when maxLength absent (D4)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "doubled brace is a literal and unused input is only a warning",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo {{literal} {tag}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "unused",
+            "label": "unused",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "non identifier braces are literal when inputs exist",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo { 1 } {} ${env:FOO} {a-b}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "direct placeholder in arg",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "--name={tag}",
+          "{tag}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "secret with valid custom env",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "MY_TOKEN_VAR"
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "name uppercase",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "Tag",
+            "label": "Tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'tag': invalid name"
+      }
+    },
+    {
+      "name": "name starts with digit",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "1a",
+            "label": "1a",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input '1a': invalid name"
+      }
+    },
+    {
+      "name": "name with dash",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a-b",
+            "label": "a-b",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a-b': invalid name"
+      }
+    },
+    {
+      "name": "name empty",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "",
+            "label": "",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "invalid name"
+      }
+    },
+    {
+      "name": "name 33 chars",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "invalid name"
+      }
+    },
+    {
+      "name": "duplicate names",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false
+          },
+          {
+            "kind": "secret",
+            "name": "a",
+            "label": "a",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': duplicate name"
+      }
+    },
+    {
+      "name": "17 inputs",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "in0",
+            "label": "in0",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in1",
+            "label": "in1",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in2",
+            "label": "in2",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in3",
+            "label": "in3",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in4",
+            "label": "in4",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in5",
+            "label": "in5",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in6",
+            "label": "in6",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in7",
+            "label": "in7",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in8",
+            "label": "in8",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in9",
+            "label": "in9",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in10",
+            "label": "in10",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in11",
+            "label": "in11",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in12",
+            "label": "in12",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in13",
+            "label": "in13",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in14",
+            "label": "in14",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in15",
+            "label": "in15",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "in16",
+            "label": "in16",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "too many inputs"
+      }
+    },
+    {
+      "name": "label empty",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid label"
+      }
+    },
+    {
+      "name": "label 97 chars",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid label"
+      }
+    },
+    {
+      "name": "label control char",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "bad\u0007label",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid label"
+      }
+    },
+    {
+      "name": "maxLength 0",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "maxLength": 0
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid maxlength"
+      }
+    },
+    {
+      "name": "maxLength 4097",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "maxLength": 4097
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid maxlength"
+      }
+    },
+    {
+      "name": "secret maxLength 0",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "maxLength": 0
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid maxlength"
+      }
+    },
+    {
+      "name": "default longer than maxLength",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "maxLength": 3,
+            "default": "abcd"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default longer than 1024 when maxLength absent (D4)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default with control char",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "a\nb"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default looks like a secret",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "sk-abcdef123456"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default bearer token",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "Bearer abc"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default with token prefix mid-string is not secret-like (prefix match is start-only)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "use sk-abc123def456"
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "default bearer token mid-string",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "use Bearer abc"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default is a secret-named long flag",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "--password x"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default key=value with secret key",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "api_key=x"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid default"
+      }
+    },
+    {
+      "name": "default api-key=x is not matched (needle is api_key / apikey)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "api-key=x"
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "default with long s (U+017F) prefix is not folded to sk-",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "ſk-abc123def456"
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "default with Kelvin sign (U+212A) is not folded to k",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "default": "toKen=abc"
+          }
+        ]
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "label only U+FEFF",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "﻿",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid label"
+      }
+    },
+    {
+      "name": "label of spaces and U+FEFF",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": " ﻿ ",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'a': invalid label"
+      }
+    },
+    {
+      "name": "dollar directly before a declared placeholder",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo ${tag}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "dollar before placeholder"
+      }
+    },
+    {
+      "name": "dollar directly before a placeholder in a direct arg",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "${tag}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "dollar before placeholder"
+      }
+    },
+    {
+      "name": "secret default refused as unknown field",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "default": "hunter2"
+          }
+        ]
+      },
+      "expect": {
+        "error": "unknown field"
+      }
+    },
+    {
+      "name": "text env refused as unknown field",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "t",
+            "label": "t",
+            "required": false,
+            "env": "FOO"
+          }
+        ]
+      },
+      "expect": {
+        "error": "unknown field"
+      }
+    },
+    {
+      "name": "unknown kind",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "choice",
+            "name": "t",
+            "label": "t",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "unknown variant"
+      }
+    },
+    {
+      "name": "env starting with digit",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "1BAD"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': invalid env"
+      }
+    },
+    {
+      "name": "env with dash",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "A-B"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': invalid env"
+      }
+    },
+    {
+      "name": "env with equals",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "A=B"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': invalid env"
+      }
+    },
+    {
+      "name": "env 65 chars",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': invalid env"
+      }
+    },
+    {
+      "name": "env reserved PATH",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "PATH"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': reserved env"
+      }
+    },
+    {
+      "name": "env reserved mixed case",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "SystemRoot"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': reserved env"
+      }
+    },
+    {
+      "name": "env reserved prefix DOTNET_",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "dotnet_Root"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': reserved env"
+      }
+    },
+    {
+      "name": "env duplicate ignoring case",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "a",
+            "label": "a",
+            "required": false,
+            "env": "MY_VAR"
+          },
+          {
+            "kind": "secret",
+            "name": "b",
+            "label": "b",
+            "required": false,
+            "env": "my_var"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'b': duplicate env"
+      }
+    },
+    {
+      "name": "env collides with derived name of another input",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a_b",
+            "label": "a_b",
+            "required": false
+          },
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false,
+            "env": "js_input_a_b"
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'pw': duplicate env"
+      }
+    },
+    {
+      "name": "secret derived name collides with explicit env of earlier secret",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo hi"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "first",
+            "label": "first",
+            "required": false,
+            "env": "JS_INPUT_SECOND"
+          },
+          {
+            "kind": "secret",
+            "name": "second",
+            "label": "second",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "input 'second': duplicate env"
+      }
+    },
+    {
+      "name": "unknown placeholder when inputs exist (D1)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "if ($x) {exit}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "unknown placeholder"
+      }
+    },
+    {
+      "name": "unknown placeholder in direct arg",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "{nope}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "unknown placeholder"
+      }
+    },
+    {
+      "name": "placeholder case sensitive",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo {Tag}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "unknown placeholder"
+      }
+    },
+    {
+      "name": "secret placeholder refused",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo {pw}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "secret input"
+      }
+    },
+    {
+      "name": "secret placeholder in direct arg refused",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "{pw}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "secret input"
+      }
+    },
+    {
+      "name": "placeholder in direct target path",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "C:\\tools\\{tag}.exe",
+        "args": [],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "expect": {
+        "error": "target path"
+      }
+    }
+  ],
+  "render": [
+    {
+      "name": "block rewrite uses braced env refs, doubled brace is literal, non identifier braces stay",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "git tag {tag}.zip",
+          "echo {{literal} { 1 } ${env:FOO}",
+          "echo {tag}{my_name}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "my_name",
+            "label": "my_name",
+            "required": false
+          },
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false
+          },
+          {
+            "kind": "secret",
+            "name": "key",
+            "label": "key",
+            "required": false,
+            "env": "MY_KEY"
+          }
+        ]
+      },
+      "values": {
+        "tag": "v1",
+        "my_name": "bob",
+        "pw": "p@ss",
+        "key": "k3y"
+      },
+      "expect": {
+        "commands": [
+          "git tag ${env:JS_INPUT_TAG}.zip",
+          "echo {literal} { 1 } ${env:FOO}",
+          "echo ${env:JS_INPUT_TAG}${env:JS_INPUT_MY_NAME}"
+        ],
+        "args": [],
+        "env": [
+          {
+            "name": "JS_INPUT_TAG",
+            "value": "v1",
+            "secret": false
+          },
+          {
+            "name": "JS_INPUT_MY_NAME",
+            "value": "bob",
+            "secret": false
+          },
+          {
+            "name": "JS_INPUT_PW",
+            "secret": true
+          },
+          {
+            "name": "MY_KEY",
+            "secret": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "block mode never inlines values into the script",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo {tag}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "values": {
+        "tag": "$(calc); \"x\""
+      },
+      "expect": {
+        "commands": [
+          "echo ${env:JS_INPUT_TAG}"
+        ],
+        "args": [],
+        "env": [
+          {
+            "name": "JS_INPUT_TAG",
+            "value": "$(calc); \"x\"",
+            "secret": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "block mode empty optional text still exports an empty env var",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "echo {tag}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "tag",
+            "label": "tag",
+            "required": false
+          }
+        ]
+      },
+      "values": {
+        "tag": ""
+      },
+      "expect": {
+        "commands": [
+          "echo ${env:JS_INPUT_TAG}"
+        ],
+        "args": [],
+        "env": [
+          {
+            "name": "JS_INPUT_TAG",
+            "value": "",
+            "secret": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "direct mode substitutes per argument without splitting and exports text env (D7)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "--name={name}",
+          "{name}",
+          "{{x}",
+          "plain"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "name",
+            "label": "name",
+            "required": false
+          },
+          {
+            "kind": "secret",
+            "name": "pw",
+            "label": "pw",
+            "required": false
+          }
+        ]
+      },
+      "values": {
+        "name": "a b  c",
+        "pw": "hunter2"
+      },
+      "expect": {
+        "commands": [],
+        "args": [
+          "--name=a b  c",
+          "a b  c",
+          "{x}",
+          "plain"
+        ],
+        "env": [
+          {
+            "name": "JS_INPUT_NAME",
+            "value": "a b  c",
+            "secret": false
+          },
+          {
+            "name": "JS_INPUT_PW",
+            "secret": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "direct mode drops a whole-argument empty optional placeholder (D6)",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "--flag",
+          "{opt}",
+          "tail"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "opt",
+            "label": "opt",
+            "required": false
+          }
+        ]
+      },
+      "values": {
+        "opt": ""
+      },
+      "expect": {
+        "commands": [],
+        "args": [
+          "--flag",
+          "tail"
+        ],
+        "env": [
+          {
+            "name": "JS_INPUT_OPT",
+            "value": "",
+            "secret": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "direct mode keeps an empty optional embedded in a larger argument",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "--flag={opt}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "opt",
+            "label": "opt",
+            "required": false
+          }
+        ]
+      },
+      "values": {
+        "opt": ""
+      },
+      "expect": {
+        "commands": [],
+        "args": [
+          "--flag="
+        ],
+        "env": [
+          {
+            "name": "JS_INPUT_OPT",
+            "value": "",
+            "secret": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "direct mode keeps an empty required whole-argument placeholder as an empty argument",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "{req}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "req",
+            "label": "req",
+            "required": true
+          }
+        ]
+      },
+      "values": {
+        "req": ""
+      },
+      "expect": {
+        "commands": [],
+        "args": [
+          ""
+        ],
+        "env": [
+          {
+            "name": "JS_INPUT_REQ",
+            "value": "",
+            "secret": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "direct mode does not re-expand placeholders inside values",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "direct",
+        "targetPath": "git.exe",
+        "args": [
+          "{a}",
+          "{b}"
+        ],
+        "commands": [],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": [
+          {
+            "kind": "text",
+            "name": "a",
+            "label": "a",
+            "required": false
+          },
+          {
+            "kind": "text",
+            "name": "b",
+            "label": "b",
+            "required": false
+          }
+        ]
+      },
+      "values": {
+        "a": "{b}",
+        "b": "real"
+      },
+      "expect": {
+        "commands": [],
+        "args": [
+          "{b}",
+          "real"
+        ],
+        "env": [
+          {
+            "name": "JS_INPUT_A",
+            "value": "{b}",
+            "secret": false
+          },
+          {
+            "name": "JS_INPUT_B",
+            "value": "real",
+            "secret": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "entry without inputs renders unchanged and exports nothing",
+      "entry": {
+        "id": "qc",
+        "label": "QC",
+        "mode": "commandBlock",
+        "targetPath": "",
+        "args": [],
+        "commands": [
+          "if ($x) {exit}",
+          "echo {{y}"
+        ],
+        "cwd": null,
+        "artifactLocation": null,
+        "inputs": []
+      },
+      "values": {},
+      "expect": {
+        "commands": [
+          "if ($x) {exit}",
+          "echo {{y}"
+        ],
+        "args": [],
+        "env": []
+      }
+    }
+  ],
+  "parse": [
+    {
+      "text": "echo {tag}",
+      "names": [
+        "tag"
+      ]
+    },
+    {
+      "text": "{a}{b}{a}",
+      "names": [
+        "a",
+        "b",
+        "a"
+      ]
+    },
+    {
+      "text": "{{tag}",
+      "names": []
+    },
+    {
+      "text": "{{{tag}",
+      "names": [
+        "tag"
+      ]
+    },
+    {
+      "text": "${env:FOO}",
+      "names": []
+    },
+    {
+      "text": "{ tag }",
+      "names": []
+    },
+    {
+      "text": "{}",
+      "names": []
+    },
+    {
+      "text": "{1a}",
+      "names": []
+    },
+    {
+      "text": "{a-b}",
+      "names": []
+    },
+    {
+      "text": "{Tag_1}",
+      "names": [
+        "Tag_1"
+      ]
+    },
+    {
+      "text": "no braces",
+      "names": []
+    },
+    {
+      "text": "unterminated {tag",
+      "names": []
+    },
+    {
+      "text": "if ($x) {exit}",
+      "names": [
+        "exit"
+      ]
+    }
+  ]
+}

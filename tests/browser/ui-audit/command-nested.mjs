@@ -10,7 +10,7 @@ try {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 460, height: 420, deviceScaleFactor: 1, mobile: false });
   await page.send('Page.navigate', { url: 'http://127.0.0.1:5199/tests/browser/ui-audit/index.html?surface=command-panel&commands' });
   await page.send('Page.bringToFront');
-  const edit = `document.querySelector('[aria-label="Edit Interactive fixture"]')`;
+  const edit = `document.querySelector('[aria-label="Interactive fixture"]')`;
   const menu = `document.querySelector('.command-context-menu')`;
   const dialog = `document.querySelector('[role=alertdialog]')`;
   await page.wait(`window.audit && ${edit}`);

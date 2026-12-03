@@ -12,6 +12,7 @@ import {
   sendQuickCommandInput,
   stopQuickCommand,
   type QuickCommandEntry,
+  type QuickCommandInputValue,
   type QuickCommandPendingInputRequest,
   type QuickCommandRunHistoryEntry,
   type QuickCommandRunUpdatedEvent
@@ -82,6 +83,9 @@ export class CommandHistoryController {
   pendingDraft = $state('');
   pendingBusy = $state(false);
   pendingError = $state('');
+  /** A secret prompt's value is shown as text (eye toggle); reset when focus leaves the bar or the request changes. */
+  pendingRevealed = $state(false);
+  pendingFieldElement = $state<HTMLInputElement | HTMLTextAreaElement | null>(null);
   transcriptFontSize = $state(TRANSCRIPT_FONT_DEFAULT_PX);
 
   #reads = createLatest();
@@ -194,23 +198,29 @@ export class CommandHistoryController {
     replaceMembers(this.expandedRunIds, [...this.expandedRunIds].filter((key) => !otherCompleted.has(key)).concat(historyRunKey(run)));
   }
 
-  async runEntry(entry: QuickCommandEntry) {
-    if (this.#host.isDisposed()) return;
+  /**
+   * Start `entry`, with the declared input values when it has any. Resolves to null once the run started, otherwise to
+   * the error text; that text goes to the panel error line unless `reportError` is false (the run form shows its own).
+   */
+  async runEntry(entry: QuickCommandEntry, inputs?: QuickCommandInputValue[], { reportError = true }: { reportError?: boolean } = {}): Promise<string | null> {
+    if (this.#host.isDisposed()) return 'The panel was closed.';
     this.runningId = entry.id;
     this.#host.setPanelError('');
     this.#host.clearFormErrors();
     const priorRunIds = new Set(this.allHistory.filter((run) => run.commandId === entry.id).map(historyRunKey));
     try {
-      const { runId } = await runQuickCommand(quickCommandRunRequest(entry.id));
-      if (this.#host.isDisposed()) return;
+      const { runId } = await runQuickCommand(quickCommandRunRequest(entry.id, inputs));
+      if (this.#host.isDisposed()) return null;
       this.activeCommandIds.add(entry.id);
       this.activeRunIds.add(runId);
       replaceMembers(this.expandedRunIds, [...this.expandedRunIds].filter((id) => !priorRunIds.has(id)).concat(runId));
       this.#host.onRunStarted(entry);
       await this.refresh();
+      return null;
     } catch (error) {
-      if (this.#host.isDisposed()) return;
-      this.#host.setPanelError(errorText(error));
+      const message = errorText(error);
+      if (!this.#host.isDisposed() && reportError) this.#host.setPanelError(message);
+      return message;
     } finally {
       if (!this.#host.isDisposed()) this.runningId = null;
     }
@@ -321,11 +331,38 @@ export class CommandHistoryController {
     const run = this.allHistory.find((entry) => entry.runId === current?.runId && deriveQuickCommandPendingInputRequest(entry))
       ?? this.allHistory.find((entry) => deriveQuickCommandPendingInputRequest(entry));
     this.pendingRequest = run ? deriveQuickCommandPendingInputRequest(run) : null;
+    if (this.pendingRequest?.requestId !== current?.requestId || this.pendingRequest?.runId !== current?.runId) this.pendingRevealed = false;
     if (!this.pendingRequest) {
       this.pendingDraft = '';
       this.pendingError = '';
     }
   }
+
+  /** Ctrl+Shift+I: move focus to the waiting prompt. False when nothing is waiting. */
+  focusPendingField(): boolean {
+    const field = this.pendingFieldElement;
+    if (!this.pendingRequest || !field?.isConnected || field.disabled) return false;
+    field.focus();
+    return true;
+  }
+
+  /** The panel was hidden: a secret prompt showing its value as text is cleared and masked again. */
+  clearRevealedSecret() {
+    if (!this.pendingRevealed) return;
+    this.pendingRevealed = false;
+    if (this.pendingRequest?.secret) this.pendingDraft = '';
+  }
+
+  togglePendingReveal = () => {
+    this.pendingRevealed = !this.pendingRevealed;
+  };
+
+  /** Re-hide a revealed secret once focus leaves the prompt bar. */
+  handlePendingFocusOut = (event: FocusEvent) => {
+    const bar = event.currentTarget as HTMLElement;
+    if (event.relatedTarget instanceof Node && bar.contains(event.relatedTarget)) return;
+    this.pendingRevealed = false;
+  };
 
   setPendingDraft(value: string) {
     this.pendingDraft = normalizeDraftLength(value, this.pendingMaxLength);

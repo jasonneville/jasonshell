@@ -3,7 +3,8 @@ import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export type QuickCommandBanner = { id: string; label: string; status: 'success' | 'failure' };
 export type QuickCommandBannerAction = 'open' | 'dismiss' | 'pause' | 'resume';
-export type QuickCommandRunTarget = { commandId: string; runId: string };
+/** `focusInputs`: open the command's inputs form (a reveal; `runId` is empty then). */
+export type QuickCommandRunTarget = { commandId: string; runId: string; focusInputs?: boolean };
 
 export function getQuickCommandNotification(options?: { channel?: Channel<null>; renderedId?: string }): Promise<QuickCommandBanner | null> {
   return invoke(IPC_COMMANDS.getQuickCommandNotification, options);

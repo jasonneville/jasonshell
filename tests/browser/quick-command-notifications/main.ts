@@ -152,10 +152,11 @@ if (label) {
     button('top-bar', /open quick commands/i)!.click();
     await until(() => n.panelVisible, 'Could not show warm panel');
     const runs = () => [...doc(panel).querySelectorAll<HTMLDetailsElement>('details')];
-    const saved = button(panel, /edit build/i)!;
-    saved.click();
-    await until(() => button(panel, /previous runs/i), 'Previous Runs tab not available');
-    button(panel, /previous runs/i)!.click();
+    const tab = (name: RegExp) => [...doc(panel).querySelectorAll<HTMLElement>('[role="tab"]')].find(t => name.test(t.textContent ?? ''));
+    await until(() => doc(panel).querySelector('[data-command-id] .command-select'), 'Saved command row not available');
+    doc(panel).querySelector<HTMLElement>('[data-command-id] .command-select')!.click();
+    await until(() => tab(/^history$/i), 'History tab not available');
+    tab(/^history$/i)!.click();
     await until(() => runs().some(row => row.textContent?.includes('newer output sentinel')), 'Newer run missing before notification');
     runs().find(row => row.textContent?.includes('newer output sentinel'))!.querySelector('summary')!.click();
     await until(() => runs().some(row => row.open && row.innerText.includes('newer output sentinel')), 'Could not pre-expand newer run in warm panel');

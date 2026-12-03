@@ -44,8 +44,8 @@ async function fixture() {
     return null;
   }, 'command-panel'));
   const view = render(CommandPanelSurface);
-  await fireEvent.click(await view.findByRole('button', { name: 'Edit stream' }));
-  await fireEvent.click(view.getByRole('tab', { name: 'Previous runs' }));
+  await fireEvent.click(await view.findByRole('button', { name: 'stream' }));
+  await fireEvent.click(view.getByRole('tab', { name: 'History' }));
   await waitFor(() => expect(deliver).toBeTypeOf('function'));
   expect(historyPolls).toEqual([]);
   const flush = async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); await tick(); };
@@ -63,7 +63,7 @@ it('mounted live stream bounds recent runs/rows after delayed stale poll and lat
   const f = await fixture();
   let release!: (value: QuickCommandRunHistoryEntry[]) => void;
   f.delay(new Promise(resolve => { release = resolve; }));
-  await fireEvent.click(f.view.getByRole('tab', { name: 'Previous runs' }));
+  await fireEvent.click(f.view.getByRole('tab', { name: 'History' }));
   for (let index = 1; index <= 24; index++) {
     for (let sequence = 1; sequence <= 600; sequence++) f.emit(event(index, sequence));
     f.emit(event(index, 601, 'exit'));
@@ -73,7 +73,7 @@ it('mounted live stream bounds recent runs/rows after delayed stale poll and lat
   release([{ ...snapshot(1, true), transcript: [event(1, 1)] }]);
   await f.flush();
   f.resume(); f.setHistory(Array.from({ length: 20 }, (_, i) => snapshot(24 - i)));
-  await fireEvent.click(f.view.getByRole('tab', { name: 'Previous runs' })); await f.flush();
+  await fireEvent.click(f.view.getByRole('tab', { name: 'History' })); await f.flush();
   f.emit(event(1, 2)); f.emit(event(1, 601, 'exit')); await f.flush();
   const cards = [...f.view.container.querySelectorAll('.command-history-run')];
   const rows = [...f.view.container.querySelectorAll('.command-transcript-line')];
@@ -90,7 +90,7 @@ it('mounted live stream bounds recent runs/rows after delayed stale poll and lat
   }
   expect(cards.map(card => card.textContent).join(' ')).not.toMatch(/PID 10[1-4]\b/);
   expect(f.view.container.querySelector('[data-command-id="stream"]')?.getAttribute('data-selected')).toBe('true');
-  expect(f.view.getByRole('tab', { name: 'Previous runs' }).getAttribute('aria-selected')).toBe('true');
+  expect(f.view.getByRole('tab', { name: 'History' }).getAttribute('aria-selected')).toBe('true');
   expect(f.view.queryByRole('button', { name: 'Stop stream' })).toBeNull();
 }, 30000);
 
@@ -103,11 +103,11 @@ it('old active input and Stop survive retention; terminal event clears pending i
   await f.flush();
   for (let index = 2; index <= 25; index++) f.emit(event(index, 601, 'exit'));
   f.setHistory(Array.from({ length: 20 }, (_, i) => snapshot(25 - i)));
-  await fireEvent.click(f.view.getByRole('tab', { name: 'Previous runs' })); await f.flush();
+  await fireEvent.click(f.view.getByRole('tab', { name: 'History' })); await f.flush();
   expect(f.view.getByRole('region', { name: 'Backend input required' }).textContent).toContain('Continue?');
   expect((f.view.getByRole('button', { name: 'Stop interactive' }) as HTMLButtonElement).disabled).toBe(false);
-  await fireEvent.click(f.view.getByRole('button', { name: 'Edit interactive' }));
-  await fireEvent.click(f.view.getByRole('tab', { name: 'Previous runs' })); await f.flush();
+  await fireEvent.click(f.view.getByRole('button', { name: 'interactive' }));
+  await fireEvent.click(f.view.getByRole('tab', { name: 'History' })); await f.flush();
   expect.soft(f.view.container.querySelectorAll('.command-transcript-line').length).toBeLessThanOrEqual(256);
   await fireEvent.input(f.view.getByLabelText('Input', { exact: true }), { target: { value: 'yes' } });
   await fireEvent.click(f.view.getByRole('button', { name: 'Submit input' }));

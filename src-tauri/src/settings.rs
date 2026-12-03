@@ -441,7 +441,10 @@ pub struct QuickCommandsSettings {
     #[serde(default = "default_quick_commands_list_width")]
     pub list_width: u32,
     /// Completion chime id (see `completion_sound`). Unknown or malformed values load as the default.
-    #[serde(default = "default_completion_sound", deserialize_with = "lenient_completion_sound")]
+    #[serde(
+        default = "default_completion_sound",
+        deserialize_with = "lenient_completion_sound"
+    )]
     #[specta(type = String)]
     pub completion_sound: String,
 }
@@ -510,6 +513,35 @@ pub struct QuickCommandEntry {
     pub cwd: Option<String>,
     #[serde(default)]
     pub artifact_location: Option<String>,
+    /// Declared console inputs. Older builds ignore the field; empty lists are never written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<QuickCommandInput>,
+}
+
+/// A declared Quick Command input. `deny_unknown_fields` keeps a hand-edited secret `default` from being
+/// saved: it fails the load instead.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum QuickCommandInput {
+    Text {
+        name: String,
+        label: String,
+        required: bool,
+        max_length: Option<u32>,
+        default: Option<String>,
+    },
+    Secret {
+        name: String,
+        label: String,
+        required: bool,
+        max_length: Option<u32>,
+        env: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
@@ -1772,6 +1804,15 @@ pub(crate) fn validate_quick_command_entry(
     let cwd = normalize_optional_absolute_dir(entry.cwd.as_deref(), id)?;
     let artifact_location =
         normalize_optional_absolute_windows_path(entry.artifact_location.as_deref(), id)?;
+    let inputs = crate::quick_commands::inputs::validate_quick_command_inputs(id, &entry.inputs)?;
+    crate::quick_commands::inputs::validate_quick_command_placeholders(
+        id,
+        &inputs,
+        mode,
+        target_path,
+        &args,
+        &commands,
+    )?;
     Ok(QuickCommandEntry {
         id: id.to_string(),
         label: label.to_string(),
@@ -1789,6 +1830,7 @@ pub(crate) fn validate_quick_command_entry(
         commands,
         cwd,
         artifact_location,
+        inputs,
     })
 }
 
@@ -2018,7 +2060,7 @@ fn reject_control_chars(value: &str, command_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn contains_secret_like_arg(value: &str) -> bool {
+pub(crate) fn contains_secret_like_arg(value: &str) -> bool {
     let lowered = value.to_ascii_lowercase();
     if lowered.contains("bearer ") {
         return true;
@@ -2162,6 +2204,7 @@ mod tests {
             commands: vec![],
             cwd: None,
             artifact_location: None,
+            inputs: vec![],
         });
         settings
             .quick_commands
@@ -2266,6 +2309,7 @@ mod tests {
             commands: vec![],
             cwd: None,
             artifact_location: None,
+            inputs: vec![],
         });
         save_settings_to_path(&path, previous.clone()).unwrap();
         let mut submitted =
@@ -2743,6 +2787,7 @@ mod tests {
             commands: Vec::new(),
             cwd: Some("C:\\dev\\jasonshell".to_string()),
             artifact_location: Some("C:\\dev\\jasonshell\\target".to_string()),
+            inputs: vec![],
         }];
 
         let validated = validate_settings(settings).unwrap();
@@ -2765,6 +2810,7 @@ mod tests {
             commands: Vec::new(),
             cwd: None,
             artifact_location: None,
+            inputs: vec![],
         }];
         assert!(validate_settings(invalid)
             .unwrap_err()
@@ -2818,6 +2864,7 @@ mod tests {
                 commands: Vec::new(),
                 cwd: None,
                 artifact_location: None,
+                inputs: vec![],
             },
             QuickCommandEntry {
                 id: "dup".to_string(),
@@ -2828,6 +2875,7 @@ mod tests {
                 commands: Vec::new(),
                 cwd: None,
                 artifact_location: None,
+                inputs: vec![],
             },
         ];
         assert!(validate_settings(settings).unwrap_err().contains("unique"));
@@ -2845,6 +2893,7 @@ mod tests {
             ],
             cwd: None,
             artifact_location: None,
+            inputs: vec![],
         }];
         let validated = validate_settings(block).unwrap();
         assert_eq!(
@@ -2868,6 +2917,7 @@ mod tests {
                 commands: Vec::new(),
                 cwd: None,
                 artifact_location: None,
+                inputs: vec![],
             },
             QuickCommandEntry {
                 id: "first".to_string(),
@@ -2878,6 +2928,7 @@ mod tests {
                 commands: Vec::new(),
                 cwd: None,
                 artifact_location: Some("\\\\server\\share\\artifacts".to_string()),
+                inputs: vec![],
             },
         ];
         settings.quick_commands.history = vec![QuickCommandRunHistoryEntry {
@@ -2976,6 +3027,7 @@ mod tests {
             commands: Vec::new(),
             cwd: None,
             artifact_location: None,
+            inputs: vec![],
         }];
         settings.quick_commands.history = vec![QuickCommandRunHistoryEntry {
             run_id: "run-legacy".to_string(),
@@ -3268,10 +3320,7 @@ mod atomic_tests;
 /// or missing audio device never blocks the IPC reply or the UI.
 #[tauri::command]
 #[specta::specta]
-pub async fn preview_completion_sound(
-    window: WebviewWindow,
-    sound: String,
-) -> Result<(), String> {
+pub async fn preview_completion_sound(window: WebviewWindow, sound: String) -> Result<(), String> {
     crate::ipc::policy::authorize(&window, "preview_completion_sound")?;
     let resource = crate::completion_sound::validate_preview_sound(&sound)?;
     let app = window.app_handle().clone();

@@ -16,7 +16,7 @@ export type SearchActivationDeps = {
   openWindows(): TaskbarWindow[];
   /** Surface an action failure in the search status line. */
   reportFailure(message: string): void;
-  revealQuickCommand(commandId: string): Promise<void>;
+  revealQuickCommand(commandId: string, options?: { focusInputs?: boolean }): Promise<void>;
   openStackPath(path: string): Promise<void>;
   closePanel(): Promise<void>;
   /** Open the Settings panel (the old Control Plane row now lands here). */
@@ -101,7 +101,9 @@ export class SearchActivator {
       const launch = await this.#run(result.id, 'Could not run the quick command', () => runSearchQuickCommand(quickCommandId));
       if (!launch) return;
       if (launch.value.outcome === 'openPanel') {
-        await deps.revealQuickCommand(launch.value.commandId);
+        // Only a declared-inputs outcome opens the form; a runtime prompt (or an older backend) is a plain reveal.
+        if (launch.value.reason === 'declaredInputs') await deps.revealQuickCommand(launch.value.commandId, { focusInputs: true });
+        else await deps.revealQuickCommand(launch.value.commandId);
         return;
       }
     } else if (result.actionId === 'copyCalculatorResult' && result.copyText) {
@@ -139,7 +141,9 @@ export class SearchActivator {
   async followUp(step: ActionFollowUp): Promise<void> {
     try {
       if (step.kind === 'revealQuickCommand') {
-        await this.#deps.revealQuickCommand(step.commandId);
+        const focusInputs = (step as { focusInputs?: unknown }).focusInputs === true;
+        if (focusInputs) await this.#deps.revealQuickCommand(step.commandId, { focusInputs: true });
+        else await this.#deps.revealQuickCommand(step.commandId);
       } else if (step.kind === 'openInStack') {
         await this.#deps.openStackPath(step.path);
       } else {

@@ -9,6 +9,7 @@
     "core:event:allow-unlisten",
     "allow-ack-state",
     "allow-get-backdrop-status",
+    "allow-get-quick-command-input-memory",
     "allow-hide-command-panel",
     "allow-load-shell-settings",
     "allow-open-quick-command-artifact-location",

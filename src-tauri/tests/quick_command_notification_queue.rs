@@ -9,6 +9,7 @@ fn target(run: u32) -> RunTarget {
     RunTarget {
         command_id: "saved-command".into(),
         run_id: format!("private-run-{run}"),
+        focus_inputs: false,
     }
 }
 

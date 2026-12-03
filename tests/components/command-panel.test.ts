@@ -52,7 +52,7 @@ function notificationTargetFixture(runId?: string) {
 
 it('opens the exact older run from a notification target retained before panel mount', async () => {
   const view = notificationTargetFixture('older');
-  await view.findByRole('button', { name: 'Edit Build' });
+  await view.findByRole('button', { name: 'Build' });
   await waitFor(() => {
     expect(view.queryByText('older output sentinel')?.closest('details')?.open).toBe(true);
   });
@@ -61,14 +61,14 @@ it('opens the exact older run from a notification target retained before panel m
 
 it('explains evicted notification output without expanding another retained run', async () => {
   const view = notificationTargetFixture('evicted');
-  await view.findByRole('button', { name: 'Edit Build' });
+  await view.findByRole('button', { name: 'Build' });
   await waitFor(() => expect(view.queryByRole('alert')?.textContent).toMatch(/unavailable|no longer available/i));
   expect(view.container.querySelector('details[open]')).toBeNull();
 });
 
 it('does not navigate when the panel hides during a deferred notification history read', async () => {
   const view = notificationTargetFixture();
-  await view.findByRole('button', { name: 'Edit Build' });
+  await view.findByRole('button', { name: 'Build' });
   const count = view.historyCalls();
   const release = view.deferHistory();
   view.wake('older');
@@ -85,7 +85,8 @@ it('does not navigate when the panel hides during a deferred notification histor
 
 it('preserves a dirty command label when a retained notification target arrives', async () => {
   const view = notificationTargetFixture();
-  await fireEvent.click(await view.findByRole('button', { name: 'Edit Build' }));
+  await fireEvent.click(await view.findByRole('button', { name: 'Build' }));
+  await fireEvent.click(view.getByRole('tab', { name: 'Edit' }));
   const label = view.getByLabelText('Label') as HTMLInputElement;
   await fireEvent.input(label, { target: { value: 'Unsaved build' } });
   view.wake('older');
@@ -182,22 +183,24 @@ it('close request followed by surface disposal rejects late settings and history
 // (empty runId = select/edit that command; there is no run to open). Must not report an error.
 it('opens the targeted command without a run when the notification target has an empty run id', async () => {
   const view = notificationTargetFixture();
-  await view.findByRole('button', { name: 'Edit Build' });
+  await view.findByRole('button', { name: 'Build' });
   view.wake('');
-  await waitFor(() => expect((view.getByLabelText('Label') as HTMLInputElement).value).toBe('Build'));
+  // Reveal selects the command on Output; the editor opens only on request (Ctrl+E / Edit tab).
+  await waitFor(() => expect(view.container.querySelector('[data-command-id="build"]')?.getAttribute('data-selected')).toBe('true'));
+  expect(view.getByRole('tab', { name: 'Output', selected: true })).toBeTruthy();
   expect(view.queryByRole('alert')).toBeNull();
 });
 
 it('opens the row menu from the keyboard, focuses its first action and returns focus on Escape without hiding', async () => {
   vi.stubGlobal('CSS', { escape: (value: string) => value }); // jsdom has no CSS.escape
   const view = notificationTargetFixture();
-  const row = await view.findByRole('button', { name: 'Edit Build' });
+  const row = await view.findByRole('button', { name: 'Build' });
   row.focus();
   await fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
   await waitFor(() => expect(document.activeElement).toBe(view.getByRole('menuitem', { name: 'View output history' })));
   await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(view.queryByRole('menu')).toBeNull());
-  expect(document.activeElement).toBe(view.getByRole('button', { name: 'Edit Build' }));
+  expect(document.activeElement).toBe(view.getByRole('button', { name: 'Build' }));
   expect(tauriMocks().invoke.mock.calls.map(([command]) => command)).not.toContain('hide_command_panel');
 });
 

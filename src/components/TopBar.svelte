@@ -42,7 +42,7 @@
         if (panels.isOpen(kind)) await panels.close(kind);
       }
     },
-    revealQuickCommand: (commandId) => panels.revealQuickCommand(commandId),
+    revealQuickCommand: (commandId, options) => panels.revealQuickCommand(commandId, options),
     openStackPath: (path) => panels.openStackPath(path, document.querySelector('.stack-browser-button')),
     openSettings: () => panels.openSettings(document.querySelector('.shell-home-button'))
   });
