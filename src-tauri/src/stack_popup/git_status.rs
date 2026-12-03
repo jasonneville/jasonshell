@@ -66,12 +66,12 @@ thread_local! {
     static STDOUT_CAP_OVERRIDE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-fn stdout_cap() -> usize {
+fn stdout_cap_or(default: usize) -> usize {
     #[cfg(test)]
     if let Some(cap) = STDOUT_CAP_OVERRIDE.with(|cap| cap.get()) {
         return cap;
     }
-    GIT_STDOUT_CAP_BYTES
+    default
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1258,8 +1258,13 @@ fn remove_linked_worktree(
     worktree_path: &str,
     branch_ref: &str,
     force: bool,
+    gate: &git_trust::GateDecision,
 ) -> Result<(), IpcError> {
-    let git_error = match run_git_ipc(repo_root, &remove_worktree_git_args(worktree_path, force)) {
+    let git_error = match run_git_ipc_authorized(
+        repo_root,
+        &remove_worktree_git_args(worktree_path, force),
+        gate,
+    ) {
         Ok(_) => return Ok(()),
         // The caller gated the whole sequence up front; a denial here means the risk changed mid-way.
         Err(error) if git_trust::is_trust_denial(&error) => return Err(error),
@@ -1308,7 +1313,7 @@ fn remove_linked_worktree(
             format!("{git_error}; failed to remove residual worktree directory: {error}")
         })?;
     }
-    run_git_ipc(repo_root, &["worktree", "prune"])?;
+    run_git_ipc_authorized(repo_root, &["worktree", "prune"], gate)?;
     Ok(())
 }
 
@@ -1336,7 +1341,9 @@ fn stack_git_delete_branch(
     }
     // SEC-03: gate once before the first mutation so a refusal never leaves a
     // removed worktree behind a failed branch delete.
-    git_trust::require_trusted(&repo_root)?;
+    // One gate decision per user action: the proof authorizes the follow-on
+    // spawns below (worktree remove/prune, branch delete) without re-gating.
+    let gate = git_trust::require_trusted(&repo_root)?;
     let removed_worktree = if request.remove_worktree.unwrap_or(false) {
         let worktree_output =
             git_stdout_bytes(&repo_root, &["worktree", "list", "--porcelain", "-z"])?
@@ -1363,13 +1370,14 @@ fn stack_git_delete_branch(
             &worktree_path,
             &branch_ref,
             request.force.unwrap_or(false),
+            &gate,
         )?;
         Some(worktree_path)
     } else {
         None
     };
     let args = delete_branch_git_args(branch, request.force.unwrap_or(false));
-    let output = match run_git_ipc(&repo_root, &args) {
+    let output = match run_git_ipc_authorized(&repo_root, &args, &gate) {
         Ok(output) => output,
         Err(error) => {
             if let Some(worktree_path) = removed_worktree {
@@ -1857,6 +1865,8 @@ fn hardened_git_args(mode: GitRunMode, cwd: &Path, args: &[&str]) -> Vec<String>
             "core.untrackedCache=false",
             "diff.external=",
             "core.pager=cat",
+            "log.showSignature=false",
+            "diff.submodule=short",
         ]);
     }
     for pair in config {
@@ -2096,6 +2106,18 @@ pub(super) fn run_git_command(
     stdin: Option<Vec<u8>>,
     mode: GitRunMode,
 ) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, GitCommandError> {
+    run_git_command_capped(cwd, args, stdin, mode, GIT_STDOUT_CAP_BYTES)
+}
+
+/// `run_git_command` with a caller-chosen stdout cap (identical hardening, gate and spawn path).
+/// Output past the cap is still flagged `stdout_truncated`.
+pub(super) fn run_git_command_capped(
+    cwd: &Path,
+    args: &[&str],
+    stdin: Option<Vec<u8>>,
+    mode: GitRunMode,
+    stdout_cap: usize,
+) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, GitCommandError> {
     // SEC-03: user-triggered mutations and remote operations keep normal hooks,
     // so they need an explicit trust decision first. The gate runs before the
     // spawn recorder so a refused action is never counted as a git command.
@@ -2105,6 +2127,40 @@ pub(super) fn run_git_command(
             _ => GitCommandError::Internal(error.message),
         })?;
     }
+    run_git_command_ungated(cwd, args, stdin, mode, stdout_cap)
+}
+
+/// Follow-on spawn of an action whose single gate decision already passed.
+/// Identical hardening to `run_git_command`; only the gate is skipped, and only
+/// for local mutations, with a `GateDecision` as proof. Other modes still gate.
+fn run_git_ipc_authorized(
+    cwd: &Path,
+    args: &[&str],
+    proof: &git_trust::GateDecision,
+) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, IpcError> {
+    let mode = classify_git_run_mode(args);
+    // A decision issued for another repository carries nothing here: full gate.
+    if mode == GitRunMode::LocalMutation && proof.covers(cwd) {
+        run_git_command_ungated(cwd, args, None, mode, GIT_STDOUT_CAP_BYTES)
+    } else {
+        run_git_command(cwd, args, None, mode)
+    }
+    .map_err(git_error_to_ipc)
+}
+
+#[tracing::instrument(
+    level = "debug",
+    name = "git_run_inner",
+    skip_all,
+    fields(subcommand = args.first().copied().unwrap_or(""), mode = ?mode)
+)]
+fn run_git_command_ungated(
+    cwd: &Path,
+    args: &[&str],
+    stdin: Option<Vec<u8>>,
+    mode: GitRunMode,
+    default_stdout_cap: usize,
+) -> Result<crate::stack_popup::process_runner::ProcessRunOutput, GitCommandError> {
     #[cfg(test)]
     refresh_acceptance::record_command(args)?;
     let timeout = git_timeout_for_mode(mode);
@@ -2139,7 +2195,7 @@ pub(super) fn run_git_command(
         envs: std::mem::take(&mut envs),
         stdin,
         timeout,
-        stdout_cap: stdout_cap(),
+        stdout_cap: stdout_cap_or(default_stdout_cap),
         stderr_cap: 64 * 1024,
         poll_interval: Duration::from_millis(50),
         kill_tree: true,

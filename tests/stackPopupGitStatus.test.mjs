@@ -170,7 +170,7 @@ test('stack git branch deletion can force-remove its linked worktree first', () 
   assert.match(rustGitStatus, /fn remove_linked_worktree\([\s\S]*repo_root: &Path,[\s\S]*worktree_path: &str,[\s\S]*branch_ref: &str,[\s\S]*force: bool/);
   assert.match(rustGitStatus, /fn remove_dir_all_with_retries\(path: &Path\)/);
   assert.match(rustGitStatus, /std::fs::remove_dir_all\(path\)/);
-  assert.match(rustGitStatus, /run_git_ipc\(repo_root, &\["worktree", "prune"\]\)/);
+  assert.match(rustGitStatus, /run_git_ipc_authorized\(repo_root, &\["worktree", "prune"\], gate\)/);
   assert.match(rustGitStatus, /refused unsafe residual worktree path/);
   assert.match(rustGitStatus, /linked worktree changed during removal/);
 });

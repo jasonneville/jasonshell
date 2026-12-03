@@ -185,7 +185,9 @@ describe('trust gate: details', () => {
     ['config:core.sshCommand', /sshCommand/i],
     ['config:credential.helper', /credential/i],
     ['config:core.hooksPath', /hooksPath/i],
-    ['hooks:pre-push', /pre-push/i]
+    ['hooks:pre-push', /pre-push/i],
+    ['submodules', /submodules/i],
+    ['submodules:too-many', /too many submodules/i]
   ])('reason code %s is shown in readable form, not as a raw code or token', async (reason, pattern) => {
     await mountPanel();
     rejectFirst('stack_git_push', reason);
@@ -193,6 +195,46 @@ describe('trust gate: details', () => {
     const confirm = await dialog();
     expect(confirm.textContent).toMatch(pattern);
     expect(confirm.textContent).not.toContain('repositoryTrustRequired');
+  });
+
+  // SEC-03 G3: exact labels (describeTrustReason in src/features/git/gitFormat.ts).
+  it.each([
+    ['submodules', 'The repository contains submodules, whose Git hooks and config can run programs.'],
+    ['submodules:too-many', 'The repository has too many submodules to inspect, and some of them may run programs.']
+  ])('submodule reason %s renders its readable sentence, never the raw code', async (reason, sentence) => {
+    await mountPanel();
+    rejectFirst('stack_git_push', reason);
+    await fireEvent.click(button('Push'));
+    const confirm = await dialog();
+    expect(confirm.textContent).toContain(sentence);
+    // The raw code token must not appear as its own word (the sentence legitimately says "submodules").
+    expect(confirm.textContent).not.toMatch(/submodules:|submodules(?!,| to inspect)/);
+    expect(confirm.textContent).not.toContain('too-many');
+    expect(confirm.textContent).not.toContain('other settings that can run programs');
+  });
+
+  it('submodules:uninspectable renders its exact readable sentence, never the raw code', async () => {
+    await mountPanel();
+    rejectFirst('stack_git_push', 'submodules:uninspectable');
+    await fireEvent.click(button('Push'));
+    const confirm = await dialog();
+    expect(confirm.textContent).toContain('The repository has submodules that cannot be fully inspected, and some of them may run programs.');
+    expect(confirm.textContent).not.toContain('submodules:');
+    expect(confirm.textContent).not.toContain('uninspectable');
+    expect(confirm.textContent).not.toContain('other settings that can run programs');
+  });
+
+  it('uninspectable reason: refused, trusted, retry succeeds and shows success, not trust required', async () => {
+    await mountPanel();
+    rejectFirst('stack_git_push', 'submodules:uninspectable\nsubmodules', 'Pushed');
+    await fireEvent.click(button('Push'));
+    await dialog();
+    await fireEvent.click(screen.getByRole('button', { name: /^Trust and run/i }));
+    await seen('Pushed');
+    expect(names('stack_git_push', 'trust_stack_git_repository')).toEqual(['stack_git_push', 'trust_stack_git_repository', 'stack_git_push']);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByText(/Repository trust required/i)).toBeNull();
+    expect(screen.queryByText(/failed/i)).toBeNull();
   });
 
   it('other unauthorized errors and plain failures show an error and never open the trust dialog', async () => {

@@ -135,6 +135,15 @@ function safeReasonName(value: string): string {
 export function describeTrustReason(reason: string): string {
   if (reason === 'removableDrive') return 'The repository is on a removable drive.';
   if (reason === 'networkDrive') return 'The repository is on a network drive.';
+  if (reason === 'submodules:uninspectable') {
+    return 'The repository has submodules that cannot be fully inspected, and some of them may run programs.';
+  }
+  if (reason === 'submodules:too-many') {
+    return 'The repository has too many submodules to inspect, and some of them may run programs.';
+  }
+  if (reason === 'submodules') {
+    return 'The repository contains submodules, whose Git hooks and config can run programs.';
+  }
   if (reason.startsWith('hooks:')) return reason === 'hooks:too-many-files'
       ? 'The repository has too many Git hook files to inspect, and some of them will run.'
       : `The repository has a Git hook (${safeReasonName(reason.slice('hooks:'.length))}) that will run.`;

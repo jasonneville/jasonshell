@@ -9,12 +9,21 @@ import { functionBody, productionPart, readRust } from './support/rustSource.mjs
 const gitStatus = productionPart(readRust('src-tauri/src/stack_popup/git_status.rs'));
 const terminal = productionPart(readRust('src-tauri/src/stack_popup/terminal.rs'));
 
-test('run_git_command builds argv through hardened_git_args and the shared stdout cap', () => {
+test('run_git_command delegates with the shared stdout cap; the capped/ungated path hardens argv and gates first', () => {
   const body = functionBody(gitStatus, 'run_git_command');
   assert.ok(body, 'run_git_command body not found');
-  assert.match(body, /hardened_git_args\(/);
-  assert.match(body, /stdout_cap:\s*stdout_cap\(\)/);
-  assert.ok(!/stdout_cap:\s*64 \* 1024/.test(body), 'stdout cap must no longer be 64 KiB');
+  assert.match(body, /run_git_command_capped\([^)]*GIT_STDOUT_CAP_BYTES\s*\)/);
+  const capped = functionBody(gitStatus, 'run_git_command_capped');
+  assert.ok(capped, 'run_git_command_capped body not found');
+  const gate = capped.indexOf('require_trusted(');
+  const spawn = capped.indexOf('run_git_command_ungated(');
+  assert.match(capped, /GitRunMode::LocalMutation \| GitRunMode::Remote/);
+  assert.ok(gate >= 0 && spawn > gate, 'trust gate must run before the spawn');
+  const ungated = functionBody(gitStatus, 'run_git_command_ungated');
+  assert.ok(ungated, 'run_git_command_ungated body not found');
+  assert.match(ungated, /hardened_git_args\(/);
+  assert.match(ungated, /stdout_cap:\s*stdout_cap_or\(default_stdout_cap\)/);
+  assert.ok(!/stdout_cap:\s*64 \* 1024/.test(ungated), 'stdout cap must no longer be 64 KiB');
 });
 
 test('git_stdout_bytes surfaces truncation as an error', () => {
