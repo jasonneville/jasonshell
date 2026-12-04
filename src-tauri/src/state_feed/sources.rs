@@ -4,11 +4,13 @@
 //!
 //! Rust-side pollers exist only between a topic's demand start and stop: the audio endpoints change
 //! outside the process, so the audio dispatcher compares the live state with the last frame it sent every
-//! two seconds and notifies only on a difference. The system-status topic polls the same way for the top bar.
+//! two seconds and notifies only on a difference. The system-status topic polls the same way for the top bar,
+//! and the audio-peak topic polls the output peak meter at ~30 Hz for the top bar island waveform.
 //! Nothing else polls.
 
 use super::hub::ErrorCode;
 use super::StateTopic;
+use crate::audio_peak::POLL_INTERVAL_MS;
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::{Mutex, MutexGuard};
@@ -131,6 +133,8 @@ pub(super) fn snapshot(
         }
         // Event driven: the toast poller and the commands in `notification_center` notify the topic.
         StateTopic::NotificationCenter => json(topic, &crate::notification_center::snapshot(app)),
+        // The stored value of the last poll; never a second meter read.
+        StateTopic::AudioPeak => json(topic, &crate::audio_peak::snapshot()),
     }
 }
 
@@ -151,6 +155,7 @@ pub(super) fn poll_interval(topic: StateTopic) -> Option<Duration> {
     match topic {
         StateTopic::Audio => Some(AUDIO_POLL),
         StateTopic::SystemStatus => Some(STATUS_POLL),
+        StateTopic::AudioPeak => Some(Duration::from_millis(POLL_INTERVAL_MS)),
         _ => None,
     }
 }
@@ -188,6 +193,8 @@ pub(super) fn poll(topic: StateTopic) -> bool {
         }
         // `round_and_diff` inside: whole-percent values, so jitter below one percent never notifies.
         StateTopic::SystemStatus => crate::system_status::poll_changed(),
+        // One meter read, quantised to 0.01: silence and jitter never notify.
+        StateTopic::AudioPeak => crate::audio_peak::poll_changed(),
         _ => false,
     }
 }
@@ -201,6 +208,7 @@ pub(super) fn demand_changed(app: &tauri::AppHandle, topic: StateTopic, active: 
         StateTopic::VirtualDesktops => crate::virtual_desktop::stop_watcher(),
         StateTopic::Audio if !active => *audio_last() = None,
         StateTopic::SystemStatus if !active => crate::system_status::reset(),
+        StateTopic::AudioPeak if !active => crate::audio_peak::reset(),
         StateTopic::TaskbarWindows if active => crate::task_windows::feed_demand_started(),
         _ => {}
     }

@@ -10,6 +10,8 @@ Start-Process $edge -ArgumentList '--headless=new','--remote-debugging-port=9397
 npm run test:browser -- ui-audit-panels
 ```
 
+Note: the CDP helper refuses any browser that is not headless.
+
 Three themes per surface; translucent uses reduced viewport width. Real loader and app CSS, Tauri IPC mocked. Trusted CDP Tab and keyboard input; no native application or hardware. The focus probe measures settled paint against viewport and overflow clipping ancestors, checking simple solid spread shadows and outlines. Screenshots and JSON go to the supplied output directory.
 
 - **Audio PASS (3):** reachable device triggers and master/session sliders; keyboard updates produce one mock command each. Narrow output trigger spans x=10.91–269.09 inside x=1–279, including its 2px ring.

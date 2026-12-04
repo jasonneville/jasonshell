@@ -13,6 +13,8 @@ type Edge = 'top' | 'bottom';
 /** Distance from the anchored edge. Whole pixels and no scale keep text sharp at 125% and 150%. */
 const ENTER_TRAVEL = 14;
 const EXIT_TRAVEL = 8;
+/** A panel that grows from a pill travels less: the scale carries the motion. */
+const GROW_TRAVEL = 4;
 /** Native waits 180 ms for the acknowledgement; the exit itself never takes longer than this. */
 const EXIT_MAX_MS = 140;
 /** Past the animation's end: acknowledge even if it never reports finishing. */
@@ -75,7 +77,17 @@ function holdPanelPlate(): () => void {
  * with its shown event; until the first one arrives, the document turning visible stands in.
  * The panel fills its window, so this also marks the document to paint the panel's colour behind it.
  */
-export function panelEnter(edge: Edge = 'top') {
+export interface PanelEnterOptions {
+  /**
+   * Grow out of a smaller shape (the island pill): the enter starts at this scale, toward the element's own
+   * `transform-origin`, and springs to full size. Transform only; text is sharp again once it settles.
+   */
+  fromScale?: { x: number; y: number };
+}
+
+export function panelEnter(edge: Edge = 'top', options: PanelEnterOptions = {}) {
+  const scale = options.fromScale;
+  const from = scale ? `${towards(edge, GROW_TRAVEL)} scale(${scale.x}, ${scale.y})` : towards(edge, ENTER_TRAVEL);
   return (element: HTMLElement) => {
     let animation: Animation | undefined;
     let nativeReports = false;
@@ -91,7 +103,7 @@ export function panelEnter(edge: Edge = 'top') {
       // Opacity must not overshoot, so it fades on its own curve while the position springs.
       animation = element.animate([
         { offset: 0, opacity: 0, easing: easing(style, '--js-ease-standard', 'ease') },
-        { offset: 0, transform: towards(edge, ENTER_TRAVEL), easing: easing(style, '--js-ease-spring-enter', 'ease-out') },
+        { offset: 0, transform: from, easing: easing(style, '--js-ease-spring-enter', 'ease-out') },
         { offset: 0.5, opacity: 1 },
         { offset: 1, opacity: 1, transform: 'none' }
       ], { duration: milliseconds(style, '--js-duration-spring-enter', 240) });

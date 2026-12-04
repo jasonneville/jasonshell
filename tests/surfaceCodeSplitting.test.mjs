@@ -28,7 +28,8 @@ const expectedSurfaceImports = {
   'quick-command-notification': '../components/QuickCommandNotificationSurface.svelte',
   'audio-panel': '../components/AudioPanelSurface.svelte',
   'calendar-panel': '../components/CalendarPanelSurface.svelte',
-  'notification-center': '../components/NotificationCenterSurface.svelte'
+  'notification-center': '../components/NotificationCenterSurface.svelte',
+  'island-panel': '../components/IslandPanelSurface.svelte'
 };
 
 function shellSurfaceLabels() {

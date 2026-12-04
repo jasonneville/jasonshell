@@ -1,7 +1,47 @@
 // No added dependency: Node 24's WebSocket drives the already-installed Chrome
 // when agent-browser's daemon transport is unavailable. Not a native-shell test.
+import { spawnSync } from 'node:child_process';
+
+/**
+ * Pure guard: a headed browser turns every CDP target into a real top-level OS window (leaked Alt-Tab entries),
+ * so only a browser that reports itself as headless may be driven. Chrome and Edge `--headless=new` both put
+ * `HeadlessChrome/<ver>` in `User-Agent` (Edge's `Browser` field stays `Edg/<ver>`).
+ */
+export function assertHeadlessBrowser(version, endpoint) {
+  const text = [version?.['User-Agent'], version?.Browser].filter((value) => typeof value === 'string').join(' ');
+  if (/headless/i.test(text)) return;
+  throw new Error(`Refusing to open a test page on ${endpoint}: the browser is not headless (a headed browser leaks visible OS windows). `
+    + 'Start an isolated one with: msedge.exe --headless=new --remote-debugging-port=<port> --user-data-dir=<scratch dir> about:blank');
+}
+
+// Targets opened here and not yet closed; best-effort closed if the process is killed or crashes.
+const openTargets = new Map();
+let exitHooksInstalled = false;
+function closeTargetsSync() {
+  for (const [id, endpoint] of [...openTargets]) {
+    openTargets.delete(id);
+    try {
+      spawnSync(process.execPath, ['-e', 'fetch(process.argv[1]+"/json/close/"+process.argv[2]).catch(()=>{})', endpoint, id], { timeout: 5_000, stdio: 'ignore' });
+    } catch { /* best effort */ }
+  }
+}
+function installExitHooks() {
+  if (exitHooksInstalled) return;
+  exitHooksInstalled = true;
+  process.on('exit', closeTargetsSync);
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.on(signal, () => process.exit(code));
+}
+
 export async function connectPage(endpoint, url) {
+  let version;
+  try { version = await (await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(5_000) })).json(); } catch (error) {
+    throw new Error(`Refusing to open a test page: cannot reach CDP endpoint ${endpoint} (${error?.name === 'TimeoutError' ? 'timed out after 5s' : error?.message ?? error}). `
+      + 'Start an isolated headless browser with: msedge.exe --headless=new --remote-debugging-port=<port> --user-data-dir=<scratch dir> about:blank');
+  }
+  assertHeadlessBrowser(version, endpoint);
   const target = await (await fetch(`${endpoint}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json();
+  openTargets.set(target.id, endpoint);
+  installExitHooks();
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let serial = 0;
@@ -37,8 +77,15 @@ export async function connectPage(endpoint, url) {
     throw new Error(`Browser condition timed out: ${expression}\n${JSON.stringify(errors)}`);
   }
   await send('Runtime.enable');
+  let closed = false;
   return { id: target.id, errors, send, evaluate, wait,
-    close: async () => { socket.close(); await fetch(`${endpoint}/json/close/${target.id}`); },
+    close: async () => {
+      if (closed) return;
+      socket.close();
+      await fetch(`${endpoint}/json/close/${target.id}`); // on failure stay tracked so the exit hook retries
+      closed = true;
+      openTargets.delete(target.id);
+    },
     disconnect: () => socket.close() };
 }
 

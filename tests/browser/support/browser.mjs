@@ -30,11 +30,12 @@ export function browserCandidates(env = process.env, exists = existsSync) {
   return candidates;
 }
 
-export async function launchBrowser(options = {}) {
+// Always headless: a headed test browser leaks visible OS windows. `launcher` is injectable for tests.
+export async function launchBrowser(options = {}, launcher = (launchOptions) => chromium.launch(launchOptions)) {
   const failures = [];
   for (const { label, ...target } of browserCandidates()) {
     try {
-      const browser = await chromium.launch({ headless: true, ...target, ...options });
+      const browser = await launcher({ ...target, ...options, headless: true });
       browser.label = label;
       return browser;
     } catch (error) {

@@ -72,8 +72,8 @@ fn the_state_topic_enum_and_inventory_include_system_status() {
     );
     let topics = read("src/state_feed/topics.rs");
     assert!(
-        topics.contains("(\"system-status\", &[\"top-bar\"])"),
-        "inventory entry must authorise exactly the top bar"
+        topics.contains("(\"system-status\", &[\"island-panel\", \"top-bar\"])"),
+        "inventory entry must authorise exactly the top bar and the island panel"
     );
 }
 

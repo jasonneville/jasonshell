@@ -1,4 +1,5 @@
 import '../../../src/app.css';
+import { emit } from '@tauri-apps/api/event';
 import { mount } from 'svelte';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import TopBar from '../../../src/components/TopBar.svelte';
@@ -7,13 +8,13 @@ import { patchShellPreferences } from '../../../src/lib/shellPreferences';
 import { uiState } from '../../../src/lib/uiState';
 import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
 
-// PRD-33 journey: the PRODUCTION TopBar behind the real @tauri-apps/api transport. Mocked: the Rust UI-state document
-// (persisted in localStorage so a reload proves persistence), the state feeds, the `media` frames (pushed by the spec
-// through `window.fixture.publish`) and `media_control` (recorded; `?controlFails=1` makes it reject like Rust
-// `unavailable`). Real: layout, clicks, focus and the production stylesheets.
+// Island pill journey: the PRODUCTION TopBar behind the real @tauri-apps/api transport. Mocked: the Rust UI-state document
+// (persisted in localStorage so a reload proves persistence), the state feeds (`media`, `system-status`, pushed by the spec
+// through `window.fixture`), `show_island_panel` / `hide_island_panel` / `media_control` (recorded; Rust's `island-panel:closed`
+// event is emitted by `fixture.nativeClosed()` or by `hide_island_panel`, like the native window would). `?showFails=1` makes
+// `show_island_panel` reject, `?controlFails=1` makes `media_control` reject. Real: layout, clicks, focus and the stylesheets.
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'base-dark';
-const controlFails = params.get('controlFails') === '1';
 
 const settings: any = defaultShellSettings();
 settings.ui = { ...settings.ui, lockTopBarHeight: true, topBarHeightLogical: 32 };
@@ -33,7 +34,9 @@ const { feed, handle } = createBridgeFeed('top-bar', {
   'speech-status': { status: 'idle', nonce: null },
   'quick-command-history': [],
   'system-status': {
-    battery: null, network: { state: 'connected', kind: 'wifi' }, cpuPercent: 12, memoryPercent: 63, disk: null
+    battery: { percent: 80, charging: false, onAc: false, saver: false, minutesRemaining: null },
+    network: { state: 'connected', kind: 'wifi' }, cpuPercent: 12, memoryPercent: 63,
+    disk: { root: 'C:\\', freePercent: 41, freeBytes: 128849018880 }
   },
   media: initialMedia
 }, {});
@@ -48,8 +51,12 @@ mockIPC((command, args) => {
   switch (command) {
     case 'resize_shell_bar': return payload.request;
     case 'toggle_stack_popup': return true;
+    case 'show_island_panel':
+      if (params.get('showFails') === '1') throw { code: 'failed', message: 'no window' };
+      return undefined;
+    case 'hide_island_panel': void emit('island-panel:closed'); return undefined;
     case 'media_control':
-      if (controlFails) throw { code: 'unavailable', message: 'no session' };
+      if (params.get('controlFails') === '1') throw { code: 'unavailable', message: 'no session' };
       return undefined;
     default: return undefined;
   }
@@ -61,13 +68,18 @@ const host = window as unknown as Record<string, unknown>;
 host.fixture = {
   ledger,
   calls: (command: string) => ledger.filter((entry) => entry.command === command),
-  publish: (payload: unknown) => feed.publish('media', payload),
-  fail: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('media', code),
-  subscribers: () => feed.subscribers('media').length,
-  subscribeCalls: () => feed.subscribeCalls.filter((call) => call.topic === 'media').length,
+  /** Rust pins changed: the `stack-pins` feed carries `[{ id, name, path }]`. */
+  publishPins: (pins: unknown) => feed.publish('stack-pins', pins),
+  publishMedia: (payload: unknown) => feed.publish('media', payload),
+  publishStatus: (payload: unknown) => feed.publish('system-status', payload),
+  failMedia: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('media', code),
+  subscribers: (topic: string) => feed.subscribers(topic).length,
+  subscribeCalls: (topic: string) => feed.subscribeCalls.filter((call) => call.topic === topic).length,
+  /** Mirrors Rust closing the panel window (focus loss, Escape in the panel): the bar hears `island-panel:closed`. */
+  nativeClosed: () => emit('island-panel:closed'),
   /** The Settings page path: change the switch through the preferences lane. */
   setMediaWidget: (value: boolean) => patchShellPreferences({ mediaWidget: value } as never),
-  setStatusWidgets: (widgets: Record<string, boolean>) => patchShellPreferences({ topBarWidgets: widgets } as never),
+  setStatusWidgets: (widgets: Record<string, boolean>) => patchShellPreferences({ topBarWidgets: widgets } as never)
 };
 
 mount(TopBar, { target: document.querySelector<HTMLElement>('#surface')! });

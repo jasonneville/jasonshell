@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Nine exploratory overhaul directions for the JasonShell Quick Commands panel. Static study, dark only.">
+<title>Quick Commands Overhaul</title>
+<style>
+/* Quick Commands overhaul study. Offline, dark only, no external requests.
+   Tokens mirror src/app.css (base-dark --js-color-*) and the type/radius/spacing ramp used by
+   docs/mockups/settings-overhaul-mockups.html. Feature inventory comes from src/components/CommandPanelSurface.svelte,
+   src/features/command-panel/* and src/lib/quickCommands.ts (label, mode direct|commandBlock, targetPath, args,
+   commands, cwd, artifactLocation, bounded run history with merged transcript, runtime input requests incl. secret).
+   Command names, paths, timings and output are sample data. Anything tagged "New" does not exist today. */
+:root{
+  color-scheme:dark;
+  --js-color-bg:#090c13;
+  --js-color-text:#eef3ff;--js-color-text-strong:#fbfdff;
+  --js-color-text-muted:rgba(222,230,248,.7);--js-color-text-subtle:rgba(222,230,248,.5);
+  --js-color-surface:rgba(13,17,27,.985);--js-color-surface-raised:rgba(24,30,43,.985);
+  --js-color-surface-sunken:rgba(7,10,17,.82);--js-color-surface-overlay:rgba(255,255,255,.055);
+  --js-color-control:rgba(255,255,255,.07);--js-color-control-hover:rgba(138,167,255,.16);--js-color-control-active:rgba(138,167,255,.24);
+  --js-color-border:rgba(227,235,255,.14);--js-color-border-soft:rgba(227,235,255,.08);
+  --js-color-accent:#8aa7ff;--js-color-accent-soft:rgba(138,167,255,.18);--js-color-accent-border:rgba(138,167,255,.54);
+  --js-color-selected:rgba(138,167,255,.2);
+  --js-color-success:rgba(92,214,149,.18);--js-color-success-border:rgba(92,214,149,.42);
+  --js-color-warning:rgba(245,191,92,.18);--js-color-warning-border:rgba(245,191,92,.44);
+  --js-color-error:rgba(255,84,104,.15);--js-color-error-border:rgba(255,119,137,.46);--js-color-error-text:#ffdfe4;
+  --ok:#5cd695;--bad:#ff7789;--warn:#ffd54f;
+  --js-font-sans:'Segoe UI Variable Text','Google Sans','Segoe UI',system-ui,sans-serif;
+  --js-font-mono:'Google Sans Code','Cascadia Code','Cascadia Mono',Consolas,ui-monospace,monospace;
+  --t-cap:12px;--t-body:13px;--t-strong:14px;--t-sub:16px;--t-title:20px;--t-disp:28px;
+  --r-sm:4px;--r-md:8px;--r-lg:12px;--r-full:999px;
+  --elev:0 18px 50px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4);
+  --inset-hi:inset 0 1px 0 rgba(255,255,255,.05);
+  --focus:0 0 0 2px var(--js-color-bg),0 0 0 4px var(--js-color-accent);
+  --dur:160ms;
+}
+@media (prefers-reduced-motion:reduce){:root{--dur:0ms}*{animation:none!important}}
+*{box-sizing:border-box}
+html{background:var(--js-color-bg)}
+body{margin:0;background:radial-gradient(1200px 500px at 70% -10%,rgba(138,167,255,.09),transparent 60%),var(--js-color-bg);color:var(--js-color-text);font:var(--t-body)/1.5 var(--js-font-sans);overflow-x:hidden}
+a{color:var(--js-color-accent)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:none;box-shadow:var(--focus);border-radius:var(--r-sm)}
+code,.mono,pre,kbd{font-family:var(--js-font-mono)}
+.wrap{width:min(1180px,100% - 32px);margin:0 auto}
+svg.i{width:16px;height:16px;flex:none;fill:currentColor}
+
+/* Page chrome */
+.top{padding:40px 0 20px}
+.eyebrow{margin:0 0 6px;font-size:var(--t-cap);letter-spacing:.12em;text-transform:uppercase;color:var(--js-color-text-subtle);font-weight:600}
+h1{margin:0;font-size:clamp(26px,5vw,40px);line-height:1.1;letter-spacing:-.02em;color:var(--js-color-text-strong);font-weight:600}
+.lede{max-width:70ch;color:var(--js-color-text-muted);font-size:var(--t-strong);margin:12px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:16px;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.nav{position:sticky;top:0;z-index:20;background:rgba(9,12,19,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--js-color-border-soft)}
+.nav ol{list-style:none;margin:0;padding:8px 0;display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin}
+.nav a{display:flex;gap:6px;align-items:center;white-space:nowrap;padding:6px 10px;border-radius:var(--r-full);text-decoration:none;color:var(--js-color-text-muted);font-size:var(--t-cap);border:1px solid transparent}
+.nav a b{color:var(--js-color-text-subtle);font-weight:600}
+.nav a:hover,.nav a[aria-current="true"]{background:var(--js-color-control);color:var(--js-color-text);border-color:var(--js-color-border-soft)}
+.index{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin:24px 0 8px}
+.index a{display:block;padding:12px 14px;border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface);text-decoration:none;color:var(--js-color-text);transition:border-color var(--dur),background var(--dur)}
+.index a:hover{border-color:var(--js-color-accent-border);background:var(--js-color-surface-raised)}
+.index b{display:block;font-size:var(--t-strong)}
+.index small{color:var(--js-color-text-muted)}
+.index i{font-style:normal;color:var(--js-color-text-subtle);font-size:var(--t-cap)}
+
+.concept{padding:48px 0 8px;scroll-margin-top:52px;border-top:1px solid var(--js-color-border-soft);margin-top:40px}
+.c-head{display:grid;grid-template-columns:56px minmax(0,1fr);gap:4px 16px;align-items:start;margin-bottom:18px}
+.c-num{font-size:var(--t-disp);font-weight:300;color:var(--js-color-text-subtle);line-height:1}
+.c-head h2{margin:0;font-size:var(--t-title);color:var(--js-color-text-strong);font-weight:600}
+.c-head p{margin:4px 0 0;color:var(--js-color-text-muted);max-width:75ch}
+.states{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px;align-items:center}
+.states span{font-size:var(--t-cap);color:var(--js-color-text-subtle);margin-right:4px}
+.states button{border:1px solid var(--js-color-border);background:transparent;border-radius:var(--r-full);padding:4px 12px;font-size:var(--t-cap);cursor:pointer;color:var(--js-color-text-muted);min-height:28px}
+.states button:hover{background:var(--js-color-control)}
+.states button[aria-pressed="true"]{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text)}
+.assess{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+.assess div{padding:12px 14px;border-radius:var(--r-md);background:var(--js-color-surface);border:1px solid var(--js-color-border-soft)}
+.assess h3{margin:0 0 6px;font-size:var(--t-cap);letter-spacing:.08em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+.assess ul{margin:0;padding-left:18px;color:var(--js-color-text-muted)}
+.assess li+li{margin-top:3px}
+.assess .pro h3{color:var(--ok)}.assess .con h3{color:var(--bad)}.assess .new h3{color:var(--warn)}
+@media (max-width:760px){.assess{grid-template-columns:1fr}.c-head{grid-template-columns:1fr}.c-num{font-size:var(--t-title)}}
+
+/* State switching: [data-only="a b"] visible only when ancestor .stage[data-state] matches */
+.stage[data-state="idle"] [data-only]:not([data-only~="idle"]){display:none!important}
+.stage[data-state="running"] [data-only]:not([data-only~="running"]){display:none!important}
+.stage[data-state="input"] [data-only]:not([data-only~="input"]){display:none!important}
+.stage[data-state="failed"] [data-only]:not([data-only~="failed"]){display:none!important}
+.stage[data-state="detail"] [data-only]:not([data-only~="detail"]){display:none!important}
+.stage[data-state="done"] [data-only]:not([data-only~="done"]){display:none!important}
+
+/* Shared window + controls */
+.win{background:var(--js-color-surface);border:1px solid var(--js-color-border);border-radius:var(--r-lg);box-shadow:var(--elev),var(--inset-hi);overflow:hidden;min-width:0}
+.win-h{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised)}
+.win-h h4{margin:0;font-size:var(--t-strong);font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);border:0;background:transparent;color:var(--js-color-text-muted);cursor:pointer;flex:none}
+.ib:hover{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-control);color:var(--js-color-text);cursor:pointer;font-size:var(--t-body);white-space:nowrap}
+.btn:hover{background:var(--js-color-control-hover)}
+.btn.pri{background:var(--js-color-accent);border-color:var(--js-color-accent);color:#0b1020;font-weight:600}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.danger{border-color:var(--js-color-error-border);background:var(--js-color-error);color:var(--js-color-error-text)}
+.btn.sm{height:26px;padding:0 8px;font-size:var(--t-cap)}
+kbd{font-size:11px;padding:1px 5px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-surface-overlay);color:var(--js-color-text-muted);white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:var(--r-full);font-size:11px;border:1px solid var(--js-color-border);color:var(--js-color-text-muted);white-space:nowrap}
+.chip.ok{border-color:var(--js-color-success-border);background:var(--js-color-success);color:#c9f4dc}
+.chip.bad{border-color:var(--js-color-error-border);background:var(--js-color-error);color:var(--js-color-error-text)}
+.chip.warn{border-color:var(--js-color-warning-border);background:var(--js-color-warning);color:#ffeec4}
+.chip.run{border-color:var(--js-color-accent-border);background:var(--js-color-accent-soft);color:#dfe6ff}
+.newtag{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);border:1px dashed var(--js-color-warning-border);border-radius:var(--r-sm);padding:0 5px;margin-left:6px;vertical-align:middle;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--js-color-text-subtle);flex:none}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
+.dot.run{background:var(--js-color-accent);box-shadow:0 0 0 0 rgba(138,167,255,.6);animation:pulse 1.4s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 6px rgba(138,167,255,0)}100%{box-shadow:0 0 0 0 rgba(138,167,255,0)}}
+.muted{color:var(--js-color-text-muted)}.subtle{color:var(--js-color-text-subtle)}
+.small{font-size:var(--t-cap)}
+.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.grow{flex:1;min-width:0}
+.row{display:flex;align-items:center;gap:8px;min-width:0}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--js-color-accent-soft);border-top-color:var(--js-color-accent);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.progress{height:2px;background:var(--js-color-accent-soft);overflow:hidden;position:relative}
+.progress::after{content:"";position:absolute;inset:0 auto 0 0;width:35%;background:var(--js-color-accent);animation:slide 1.3s ease-in-out infinite}
+@keyframes slide{0%{left:-35%}100%{left:100%}}
+
+/* Terminal */
+.term{background:var(--js-color-surface-sunken);font:12px/1.65 var(--js-font-mono);padding:10px 12px;color:#d7def0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.term .c{color:var(--js-color-accent)}
+.term .d{color:var(--js-color-text-subtle)}
+.term .g{color:var(--ok)}
+.term .r{color:var(--bad)}
+.term .y{color:var(--warn)}
+.term a{color:#a9c1ff;text-decoration:underline dotted}
+.caret{display:inline-block;width:7px;height:13px;background:var(--js-color-accent);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.field{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-surface-sunken);min-width:0}
+.field.focus{border-color:var(--js-color-accent);box-shadow:0 0 0 1px var(--js-color-accent)}
+.field input{all:unset;flex:1;min-width:0;font-family:var(--js-font-mono);font-size:12px;color:var(--js-color-text)}
+.inputreq{border:1px solid var(--js-color-warning-border);background:linear-gradient(var(--js-color-warning),var(--js-color-warning)),var(--js-color-surface);border-radius:var(--r-md);padding:10px 12px;display:grid;gap:8px}
+.inputreq .lbl{font-size:var(--t-cap);color:#ffeec4;display:flex;gap:6px;align-items:center}
+.banner{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:var(--t-cap);flex-wrap:wrap}
+.banner.bad{background:var(--js-color-error);border-bottom:1px solid var(--js-color-error-border);color:var(--js-color-error-text)}
+.banner.ok{background:var(--js-color-success);border-bottom:1px solid var(--js-color-success-border);color:#c9f4dc}
+.banner.run{background:var(--js-color-accent-soft);border-bottom:1px solid var(--js-color-accent-border)}
+
+/* 01 Console */
+.console{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:440px}
+.console aside{border-right:1px solid var(--js-color-border-soft);display:flex;flex-direction:column;min-width:0}
+.console .find{padding:8px}
+.clist{list-style:none;margin:0;padding:0 6px 6px;display:grid;gap:2px}
+.clist li{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm);cursor:pointer;min-width:0}
+.clist li:hover{background:var(--js-color-control)}
+.clist li[aria-selected="true"]{background:var(--js-color-selected);box-shadow:inset 2px 0 0 var(--js-color-accent)}
+.clist .grip{color:var(--js-color-text-subtle);opacity:0;cursor:grab}
+.clist li:hover .grip{opacity:1}
+.clist kbd{margin-left:auto}
+.console main{display:flex;flex-direction:column;min-width:0}
+.c-meta{padding:10px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--js-color-border-soft)}
+.c-meta .cmdline{font:12px var(--js-font-mono);color:var(--js-color-text-muted)}
+.console .term{flex:1;min-height:240px;border-radius:0}
+.promptbar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid var(--js-color-warning-border);background:var(--js-color-warning);flex-wrap:wrap}
+.promptbar .field{flex:1;min-width:160px}
+.runsel{display:flex;gap:6px;overflow-x:auto;padding:6px 12px;border-top:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised)}
+.runsel .chip{cursor:pointer}
+@media (max-width:700px){.console{grid-template-columns:1fr}.console aside{border-right:0;border-bottom:1px solid var(--js-color-border-soft)}}
+
+/* 02 Palette */
+.palette{max-width:640px;margin:0 auto}
+.pal-search{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--js-color-border-soft)}
+.pal-search input{all:unset;flex:1;min-width:0;font-size:var(--t-sub)}
+.pal-list{list-style:none;margin:0;padding:6px}
+.pal-list>li{border-radius:var(--r-md);min-width:0}
+.pal-item{display:flex;align-items:center;gap:10px;padding:8px 10px;min-width:0}
+.pal-list>li.on{background:var(--js-color-selected)}
+.pal-item .lbl{font-weight:600}
+.pal-item mark{background:transparent;color:var(--js-color-accent);text-decoration:underline;text-underline-offset:2px}
+.pal-item .cmd{font:11px var(--js-font-mono);color:var(--js-color-text-subtle)}
+.pal-expand{margin:0 10px 10px;border-radius:var(--r-md);overflow:hidden;border:1px solid var(--js-color-border-soft)}
+.pal-expand .term{max-height:140px}
+.pal-foot{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 14px;border-top:1px solid var(--js-color-border-soft);font-size:var(--t-cap);color:var(--js-color-text-subtle)}
+.group-h{padding:8px 10px 4px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+
+/* 03 Launchpad */
+.pad{padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;position:relative}
+.tile{position:relative;border:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised);border-radius:var(--r-md);padding:12px;display:flex;flex-direction:column;gap:8px;min-height:138px;cursor:pointer;transition:border-color var(--dur),transform var(--dur);min-width:0}
+.tile:hover{border-color:var(--js-color-accent-border);transform:translateY(-1px)}
+.tile .t-top{display:flex;align-items:center;gap:8px}
+.tile .t-top b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile code{font-size:11px;color:var(--js-color-text-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ticks{display:flex;gap:3px;margin-top:auto;align-items:end;height:18px}
+.ticks i{width:6px;border-radius:2px;background:var(--ok);opacity:.8}
+.ticks i.b{background:var(--bad)}
+.tile .play{position:absolute;right:10px;bottom:10px;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--js-color-accent);color:#0b1020;border:0;cursor:pointer;opacity:0;transition:opacity var(--dur)}
+.tile:hover .play{opacity:1}
+.tile.running{border-color:var(--js-color-accent-border);background:linear-gradient(180deg,rgba(138,167,255,.1),transparent 70%),var(--js-color-surface-raised)}
+.tile.running .play{opacity:1;background:var(--js-color-control);color:var(--js-color-text);border:1px solid var(--js-color-border)}
+.tile.failed{border-color:var(--js-color-error-border);background:linear-gradient(180deg,rgba(255,84,104,.12),transparent 70%),var(--js-color-surface-raised)}
+.tile.input{border-color:var(--js-color-warning-border);background:linear-gradient(180deg,rgba(245,191,92,.12),transparent 70%),var(--js-color-surface-raised)}
+.tile .tail{font:11px/1.5 var(--js-font-mono);color:var(--js-color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.add{border-style:dashed;align-items:center;justify-content:center;color:var(--js-color-text-subtle)}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:min(420px,100%);background:var(--js-color-surface-raised);border-left:1px solid var(--js-color-border);box-shadow:-20px 0 40px rgba(0,0,0,.45);display:flex;flex-direction:column}
+.drawer .term{flex:1}
+.lp-body{position:relative;min-height:330px}
+
+/* 04 Lanes */
+.lanes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:12px}
+.lane{background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);padding:8px;display:flex;flex-direction:column;gap:8px;min-height:260px;min-width:0}
+.lane-h{display:flex;align-items:center;gap:6px;font-size:var(--t-cap);font-weight:600;color:var(--js-color-text-muted);padding:2px 4px}
+.lane-h .n{margin-left:auto;color:var(--js-color-text-subtle);font-weight:400}
+.card{background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);border-radius:var(--r-sm);padding:8px 10px;display:grid;gap:6px;min-width:0}
+.card b{font-size:var(--t-body)}
+.card .meta{display:flex;gap:6px;align-items:center;font-size:11px;color:var(--js-color-text-subtle);flex-wrap:wrap}
+.card.run{border-color:var(--js-color-accent-border)}
+.card.bad{border-color:var(--js-color-error-border)}
+.card.warn{border-color:var(--js-color-warning-border)}
+.card .term{padding:6px 8px;font-size:11px;border-radius:var(--r-sm);max-height:90px}
+.lane.drop{outline:1px dashed var(--js-color-accent-border);outline-offset:-4px}
+@media (max-width:1000px){.lanes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.lanes{grid-template-columns:1fr}.lane{min-height:0}}
+
+/* 05 Timeline */
+.tl-wrap{display:grid;grid-template-columns:minmax(0,1fr)}
+.launch-strip{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;border-bottom:1px solid var(--js-color-border-soft)}
+.launch-strip .btn{flex:none}
+.tl-filter{display:flex;gap:6px;padding:8px 12px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--js-color-border-soft)}
+.tl{list-style:none;margin:0;padding:12px 12px 16px 32px;position:relative}
+.tl::before{content:"";position:absolute;left:19px;top:12px;bottom:16px;width:2px;background:var(--js-color-border-soft)}
+.tl-day{margin:6px 0 8px -20px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+.tl-item{position:relative;margin-bottom:10px}
+.tl-item>.dot{position:absolute;left:-17px;top:12px;outline:3px solid var(--js-color-surface)}
+.tl-card{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface-raised);overflow:hidden}
+.tl-card summary{list-style:none;display:flex;gap:10px;align-items:center;padding:8px 12px;cursor:pointer;flex-wrap:wrap}
+.tl-card summary::-webkit-details-marker{display:none}
+.tl-card summary:hover{background:var(--js-color-control)}
+.tl-card .term{max-height:170px;border-top:1px solid var(--js-color-border-soft)}
+.tl-card .acts{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--js-color-border-soft);flex-wrap:wrap}
+.tl-item.live .tl-card{border-color:var(--js-color-accent-border)}
+.tl-item.fail .tl-card{border-color:var(--js-color-error-border)}
+
+/* 06 Shelves */
+.shelf{padding:12px;display:grid;gap:14px}
+.pins{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.pin{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:var(--r-md);background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);text-align:left;cursor:pointer;min-width:0}
+.pin:hover{border-color:var(--js-color-accent-border)}
+.pin .row b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grp{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);overflow:hidden}
+.grp>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--js-color-surface-raised);cursor:pointer;font-weight:600}
+.grp>summary::-webkit-details-marker{display:none}
+.grp>summary .chev{transition:transform var(--dur)}
+.grp[open]>summary .chev{transform:rotate(90deg)}
+.grp ul{list-style:none;margin:0;padding:4px}
+.grp li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:var(--r-sm);min-width:0}
+.grp li:hover{background:var(--js-color-control)}
+.grp li .tags{display:flex;gap:4px;flex-wrap:wrap}
+.swatch{width:10px;height:10px;border-radius:3px;flex:none}
+
+/* 07 Mini runner */
+.topbar{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);border-radius:var(--r-md);font-size:var(--t-cap);color:var(--js-color-text-muted);overflow:hidden}
+.topbar .qc{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:var(--r-sm);background:var(--js-color-control-active);color:var(--js-color-text);white-space:nowrap}
+.minis{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px;margin-top:10px}
+.mini{width:100%;max-width:340px}
+.mini .cap{font-size:11px;color:var(--js-color-text-subtle);margin:0 0 6px;letter-spacing:.06em;text-transform:uppercase}
+.mini ul{list-style:none;margin:0;padding:4px}
+.mini li{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm);min-width:0}
+.mini li:hover{background:var(--js-color-control)}
+.mini li.on{background:var(--js-color-selected)}
+.mini .peek{margin:0 4px 4px;border-radius:var(--r-sm);overflow:hidden;border:1px solid var(--js-color-border-soft)}
+.mini .peek .term{font-size:11px;padding:6px 8px;max-height:72px}
+.mini .foot{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-top:1px solid var(--js-color-border-soft);font-size:var(--t-cap);color:var(--js-color-text-subtle)}
+
+/* 08 Pipeline */
+.pipe{display:flex;align-items:stretch;gap:0;padding:16px 12px;overflow-x:auto;flex-wrap:nowrap}
+.node{flex:1 1 0;min-width:130px;border:1px solid var(--js-color-border);border-radius:var(--r-md);padding:10px;background:var(--js-color-surface-raised);display:grid;gap:4px;cursor:pointer}
+.node.ok{border-color:var(--js-color-success-border)}
+.node.run{border-color:var(--js-color-accent);box-shadow:0 0 0 1px var(--js-color-accent)}
+.node.bad{border-color:var(--js-color-error-border);background:linear-gradient(var(--js-color-error),var(--js-color-error)),var(--js-color-surface-raised)}
+.node.warn{border-color:var(--js-color-warning-border)}
+.node.wait{opacity:.55;border-style:dashed}
+.node code{font-size:11px;color:var(--js-color-text-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.link{flex:0 0 26px;display:grid;place-items:center;color:var(--js-color-text-subtle)}
+.link::before{content:"";width:100%;height:2px;background:var(--js-color-border)}
+.pipe-add{flex:0 0 auto;display:grid;place-items:center;padding:0 10px}
+.p-split{display:grid;grid-template-columns:minmax(0,1fr) 240px;border-top:1px solid var(--js-color-border-soft)}
+.p-split .term{min-height:130px}
+.p-opts{padding:12px;border-left:1px solid var(--js-color-border-soft);display:grid;gap:10px;align-content:start;font-size:var(--t-cap)}
+.toggle{display:flex;align-items:center;gap:8px}
+.sw{width:28px;height:16px;border-radius:999px;background:var(--js-color-control);border:1px solid var(--js-color-border);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--js-color-text-muted)}
+.sw.on{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border)}
+.sw.on::after{left:14px;background:var(--js-color-accent)}
+@media (max-width:700px){.pipe{flex-direction:column}.link{flex-basis:18px}.link::before{width:2px;height:100%}.p-split{grid-template-columns:1fr}.p-opts{border-left:0;border-top:1px solid var(--js-color-border-soft)}}
+
+/* 09 Cells */
+.cells{padding:12px;display:grid;gap:10px}
+.cell{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface-raised);overflow:hidden}
+.cell-h{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px}
+.cell-h b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell-src{margin:0 10px 8px;border-radius:var(--r-sm);background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);font:12px/1.6 var(--js-font-mono);padding:6px 10px;color:#cbd5ee;overflow-wrap:anywhere}
+.cell-src .k{color:var(--js-color-accent)}
+.cell-src .s{color:#c3e88d}
+.cell-out{border-top:1px solid var(--js-color-border-soft)}
+.cell-out .term{max-height:150px}
+.cell.run{border-color:var(--js-color-accent-border)}
+.cell.bad{border-color:var(--js-color-error-border)}
+.cell.collapsed .cell-src{display:none}
+.cell-gutter{font:11px var(--js-font-mono);color:var(--js-color-text-subtle);width:34px;flex:none}
+.cell .inputreq{margin:8px 10px;border-radius:var(--r-sm)}
+@media (max-width:520px){.cell-h kbd,.cell-h .chip,.cell-gutter{display:none}.cell-h{gap:4px}}
+
+/* Comparison */
+.cmp-wrap{overflow-x:auto;border:1px solid var(--js-color-border-soft);border-radius:var(--r-md)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:var(--t-cap)}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--js-color-border-soft);vertical-align:top}
+th{color:var(--js-color-text-subtle);font-weight:600;background:var(--js-color-surface-raised)}
+td:first-child{color:var(--js-color-text-strong);font-weight:600;white-space:nowrap}
+.meter{display:inline-flex;gap:2px}.meter i{width:8px;height:8px;border-radius:2px;background:var(--js-color-control)}.meter i.f{background:var(--js-color-accent)}
+footer{padding:40px 0 60px;color:var(--js-color-text-subtle);font-size:var(--t-cap)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 2.5v11L13 8z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 3.1 8 6.9l3.8-3.8 1.1 1.1L9.1 8l3.8 3.8-1.1 1.1L8 9.1l-3.8 3.8-1.1-1.1L6.9 8 3.1 4.2z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16"><circle cx="6" cy="4" r="1.1"/><circle cx="10" cy="4" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="12" r="1.1"/><circle cx="10" cy="12" r="1.1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.4 1.5h7.3v7.5h-13zM3 6.5v4.5h10V6.5z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><path d="M7 2a5 5 0 0 1 4 8l3.2 3.2-1 1L10 11A5 5 0 1 1 7 2zm0 1.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M7.25 2.5h1.5v4.75h4.75v1.5H8.75v4.75h-1.5V8.75H2.5v-1.5h4.75z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 16 16"><path d="M9.5 1.5 14.5 6.5l-1 1-1-.5-2.5 2.5.5 3-1 1-2.5-2.5-3.5 3.5-1-1L6 9 3.5 6.5l1-1 3 .5L10 3.5l-.5-1z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5 5 11.5 8.5 8 5 4.5z"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 5.2 7.3l-1.4-.5A4 4 0 1 1 11 5h-2v1.5h4.5V2H12v1.8A5.5 5.5 0 0 0 8 2.5z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><path d="M5 2h8v9h-1.5V3.5H5zM3 5h7v9H3zm1.5 1.5v6h4v-6z"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7H12V5l-3.5 3.5-1-1L11 4H9zM2.5 9H4v2l3.5-3.5 1 1L5 12h2v1.5H2.5z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="m11 2 3 3-8 8H3v-3zm0 2.1L4.5 10.6v.9h.9L11.9 5z"/></symbol>
+</svg>
+
+<header class="wrap top">
+  <p class="eyebrow">JasonShell / Quick Commands / Overhaul study</p>
+  <h1>Nine ways the Quick Commands panel could work</h1>
+  <p class="lede">Exploratory directions for the <code>command-panel</code> flyout. Each one is a different way of organising the panel, not a recolour. Every direction keeps today's feature set: saved commands with drag and keyboard reorder, run and stop, live incremental transcript, bounded run history, runtime input requests (including secret input), per-row action menu, completion banners, launch from Search, per-command hotkeys, artifact folder and clickable output URLs. Use the state buttons above each mock to switch between idle, running, input and failed.</p>
+  <div class="legend">
+    <span class="row"><i class="dot"></i> Idle</span>
+    <span class="row"><i class="dot run"></i> Running</span>
+    <span class="row"><i class="dot warn"></i> Needs input</span>
+    <span class="row"><i class="dot ok"></i> Succeeded</span>
+    <span class="row"><i class="dot bad"></i> Failed</span>
+    <span class="row"><span class="newtag" style="margin:0">New</span> Not in the app today</span>
+  </div>
+</header>
+
+<nav class="nav" aria-label="Concepts">
+  <div class="wrap"><ol>
+    <li><a href="#c1"><b>01</b> Console</a></li>
+    <li><a href="#c2"><b>02</b> Palette</a></li>
+    <li><a href="#c3"><b>03</b> Launchpad</a></li>
+    <li><a href="#c4"><b>04</b> Lanes</a></li>
+    <li><a href="#c5"><b>05</b> Timeline</a></li>
+    <li><a href="#c6"><b>06</b> Shelves</a></li>
+    <li><a href="#c7"><b>07</b> Mini-runner</a></li>
+    <li><a href="#c8"><b>08</b> Pipeline</a></li>
+    <li><a href="#c9"><b>09</b> Cells</a></li>
+    <li><a href="#compare"><b>&#8801;</b> Compare</a></li>
+  </ol></div>
+</nav>
+
+<main class="wrap">
+  <div class="index">
+    <a href="#c1"><i>01</i><b>Console</b><small>Slim list, big terminal, prompts inline.</small></a>
+    <a href="#c2"><i>02</i><b>Palette</b><small>Keyboard-first search; output unfolds under the row.</small></a>
+    <a href="#c3"><i>03</i><b>Launchpad</b><small>Status tiles with run history ticks.</small></a>
+    <a href="#c4"><i>04</i><b>Lanes</b><small>Board columns by state.</small></a>
+    <a href="#c5"><i>05</i><b>Timeline</b><small>Run history is the main view.</small></a>
+    <a href="#c6"><i>06</i><b>Shelves</b><small>Pinned favourites plus groups and tags.</small></a>
+    <a href="#c7"><i>07</i><b>Mini-runner</b><small>Small top-bar dropdown, full panel on demand.</small></a>
+    <a href="#c8"><i>08</i><b>Pipeline</b><small>Chain commands into steps.</small></a>
+    <a href="#c9"><i>09</i><b>Cells</b><small>Notebook cells: source, inputs, output in one place.</small></a>
+  </div>
+
+  <!-- 01 CONSOLE -->
+  <section class="concept" id="c1" aria-labelledby="c1-t">
+    <div class="c-head"><span class="c-num">01</span><div><h2 id="c1-t">Console: slim list, terminal-dominant</h2><p>The nearest step from today. The list becomes a narrow rail with a filter and hotkey hints. The transcript takes most of the space. Runtime input is a prompt bar docked under the output, the way a terminal asks. Editing moves to a separate view, so the main view is about running.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Console state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="running">Running</button><button aria-pressed="false" data-set="input">Input request</button><button aria-pressed="false" data-set="failed">Failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="New command"><svg class="i"><use href="#i-plus"/></svg></button><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="console">
+          <aside>
+            <div class="find"><div class="field"><svg class="i subtle"><use href="#i-search"/></svg><input aria-label="Filter commands" placeholder="Filter commands"></div></div>
+            <ul class="clist" role="listbox" aria-label="Saved commands">
+              <li data-only="idle running failed" aria-selected="false"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="trunc">Build shell</span><kbd>Ctrl+Alt+B</kbd></li>
+              <li data-only="input" aria-selected="false" class="flex"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="trunc">Build shell</span><kbd>Ctrl+Alt+B</kbd></li>
+              <li data-only="running" class="flex" aria-selected="true"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot run"></i><span class="trunc">Rust tests</span><kbd>Ctrl+Alt+T</kbd></li>
+              <li data-only="failed" class="flex" aria-selected="true"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot bad"></i><span class="trunc">Rust tests</span><kbd>Ctrl+Alt+T</kbd></li>
+              <li data-only="idle input" class="flex" aria-selected="false"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="trunc">Rust tests</span><kbd>Ctrl+Alt+T</kbd></li>
+              <li aria-selected="false"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="trunc">Pull main</span></li>
+              <li data-only="input" class="flex" aria-selected="true"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot warn"></i><span class="trunc">Deploy staging</span><kbd>Ctrl+Alt+D</kbd></li>
+              <li data-only="idle" class="flex" aria-selected="true"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="trunc">Deploy staging</span><kbd>Ctrl+Alt+D</kbd></li>
+              <li data-only="running failed" class="flex" aria-selected="false"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="trunc">Deploy staging</span><kbd>Ctrl+Alt+D</kbd></li>
+              <li aria-selected="false"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="trunc">Tauri dev</span></li>
+              <li aria-selected="false"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot bad"></i><span class="trunc">Lint</span></li>
+            </ul>
+            <p class="small subtle" style="margin:auto 12px 10px">Alt+&uarr;/&darr; moves the selected row</p>
+          </aside>
+          <main>
+            <!-- running -->
+            <div class="c-meta" data-only="running"><i class="dot run"></i><b>Rust tests</b><span class="cmdline trunc grow">cargo test --workspace &middot; C:\dev\jasonshell\src-tauri</span><span class="chip run">00:24</span><button class="btn sm"><svg class="i"><use href="#i-stop"/></svg>Stop</button><button class="ib" aria-label="Open artifact folder"><svg class="i"><use href="#i-folder"/></svg></button><button class="ib" aria-label="More options"><svg class="i"><use href="#i-more"/></svg></button></div>
+            <div class="progress" data-only="running"></div>
+            <pre class="term" data-only="running"><span class="c">$ cargo test --workspace</span>
+<span class="d">   Compiling jasonshell v0.42.0 (C:\dev\jasonshell\src-tauri)</span>
+<span class="d">    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.31s</span>
+     Running unittests src\lib.rs
+running 142 tests
+test quick_commands::history::caps_at_bound ... <span class="g">ok</span>
+test quick_commands::input::redacts_secret ... <span class="g">ok</span>
+test search::label_only_match ... <span class="g">ok</span>
+test tray::hover_preview_pins_on_click ... <span class="g">ok</span>
+test window::command_panel_restores_focus ... <span class="caret"></span></pre>
+            <!-- idle -->
+            <div class="c-meta" data-only="idle"><i class="dot"></i><b>Deploy staging</b><span class="cmdline trunc grow">pwsh ./scripts/deploy.ps1 -Env staging</span><button class="btn pri sm"><svg class="i"><use href="#i-play"/></svg>Run</button><button class="ib" aria-label="Edit"><svg class="i"><use href="#i-edit"/></svg></button><button class="ib" aria-label="More options"><svg class="i"><use href="#i-more"/></svg></button></div>
+            <pre class="term" data-only="idle"><span class="d">Last run yesterday 17:42 &middot; exit 0 &middot; 1m 12s</span>
+<span class="c">$ pwsh ./scripts/deploy.ps1 -Env staging</span>
+Packaging dist ... done (14.2 MB)
+Uploading to staging slot ... done
+Smoke check /health ... <span class="g">200 OK</span>
+Deployed: <a href="#c1">https://staging.example.test/releases/0.42.0</a>
+
+<span class="d">Enter or Ctrl+Alt+D runs again. Ctrl+E edits.</span></pre>
+            <!-- input -->
+            <div class="c-meta" data-only="input"><i class="dot warn"></i><b>Deploy staging</b><span class="cmdline trunc grow">pwsh ./scripts/deploy.ps1 -Env staging</span><span class="chip warn">Waiting for you</span><button class="btn sm"><svg class="i"><use href="#i-stop"/></svg>Stop</button></div>
+            <pre class="term" data-only="input"><span class="c">$ pwsh ./scripts/deploy.ps1 -Env staging</span>
+Packaging dist ... done (14.2 MB)
+<span class="y">? Deploy token for staging:</span> <span class="caret"></span></pre>
+            <div class="promptbar" data-only="input"><svg class="i" style="color:var(--warn)"><use href="#i-lock"/></svg><span class="small" style="color:#ffeec4">Secret input &middot; not saved to history</span><div class="field focus"><input type="password" value="tok_xxxxxxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send</button><button class="btn sm">Clear</button></div>
+            <!-- failed -->
+            <div class="banner bad" data-only="failed"><b>Exited 101</b> after 41.8s &middot; 1 test failed<span class="grow"></span><button class="btn sm"><svg class="i"><use href="#i-redo"/></svg>Run again</button><button class="btn sm"><svg class="i"><use href="#i-copy"/></svg>Copy output</button></div>
+            <pre class="term" data-only="failed">test window::command_panel_restores_focus ... <span class="r">FAILED</span>
+
+failures:
+---- window::command_panel_restores_focus stdout ----
+<span class="r">thread 'window::command_panel_restores_focus' panicked at src\window.rs:212:9:
+assertion `left == right` failed
+  left: None
+ right: Some("command-row-3")</span>
+
+test result: <span class="r">FAILED</span>. 141 passed; 1 failed; 0 ignored; finished in 3.12s
+<span class="r">error: test failed, to rerun pass `--lib`</span></pre>
+            <div class="runsel" aria-label="Previous runs"><span class="small subtle" style="white-space:nowrap">Runs</span><span class="chip run" data-only="running">#18 live</span><span class="chip bad" data-only="failed">#18 &middot; 101</span><span class="chip ok">#17 &middot; 0 &middot; 39s</span><span class="chip ok">#16 &middot; 0 &middot; 40s</span><span class="chip bad">#15 &middot; 101</span><span class="chip ok">#14 &middot; 0</span></div>
+          </main>
+        </div>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Smallest migration from the current two-pane layout and controllers.</li><li>Output gets the space; long cargo/vite logs stay readable.</li><li>Input reads as a terminal prompt next to the line that asked for it.</li><li>Run chips replace the separate Previous runs tab.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Editing is one step further away than today.</li><li>Only one command visible in detail at a time.</li><li>Still needs a wide flyout; cramped under ~560px.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>List filter and inline hotkey hints.</li><li>Run chips strip (data already exists in bounded history).</li><li>Copy output button on the failure banner.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 02 PALETTE -->
+  <section class="concept" id="c2" aria-labelledby="c2-t">
+    <div class="c-head"><span class="c-num">02</span><div><h2 id="c2-t">Palette: keyboard-first, output unfolds in place</h2><p>Opening the panel focuses a search field. Type a few letters, press Enter to run. The selected row expands to show live output, an input prompt or the failure, so you never leave the list. Feels like JasonShell Search, so Shift+Enter from Search lands here naturally.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Palette state"><span>State</span><button aria-pressed="false" data-set="idle">Browse</button><button aria-pressed="true" data-set="running">Running</button><button aria-pressed="false" data-set="input">Input request</button><button aria-pressed="false" data-set="failed">Failed</button></div>
+      <div class="win palette">
+        <div class="pal-search"><svg class="i subtle"><use href="#i-search"/></svg><input aria-label="Search commands" value="" placeholder="Run a quick command..." data-only="idle"><input aria-label="Search commands" value="test" data-only="running failed"><input aria-label="Search commands" value="dep" data-only="input"><kbd>Esc</kbd></div>
+        <ul class="pal-list">
+          <!-- idle -->
+          <li data-only="idle"><div class="group-h">Recent</div></li>
+          <li class="on" data-only="idle"><div class="pal-item"><i class="dot ok"></i><div class="grow"><div class="lbl">Build shell</div><div class="cmd trunc">npm run build &middot; C:\dev\jasonshell</div></div><span class="small subtle">3m ago</span><kbd>Ctrl+Alt+B</kbd></div></li>
+          <li data-only="idle"><div class="pal-item"><i class="dot bad"></i><div class="grow"><div class="lbl">Lint</div><div class="cmd trunc">npm run lint</div></div><span class="small subtle">1h ago</span></div></li>
+          <li data-only="idle"><div class="group-h">All commands</div></li>
+          <li data-only="idle"><div class="pal-item"><i class="dot"></i><div class="grow"><div class="lbl">Deploy staging</div><div class="cmd trunc">pwsh ./scripts/deploy.ps1 -Env staging</div></div><kbd>Ctrl+Alt+D</kbd></div></li>
+          <li data-only="idle"><div class="pal-item"><i class="dot"></i><div class="grow"><div class="lbl">Pull main</div><div class="cmd trunc">git pull --ff-only</div></div></div></li>
+          <li data-only="idle"><div class="pal-item"><i class="dot ok"></i><div class="grow"><div class="lbl">Rust tests</div><div class="cmd trunc">cargo test --workspace</div></div><kbd>Ctrl+Alt+T</kbd></div></li>
+          <!-- running / failed -->
+          <li class="on" data-only="running"><div class="pal-item"><div class="spin"></div><div class="grow"><div class="lbl">Rust <mark>test</mark>s</div><div class="cmd trunc">cargo test --workspace</div></div><span class="chip run">00:24</span><button class="btn sm"><svg class="i"><use href="#i-stop"/></svg>Stop</button></div>
+            <div class="pal-expand"><div class="progress"></div><pre class="term">test search::label_only_match ... <span class="g">ok</span>
+test tray::hover_preview_pins_on_click ... <span class="g">ok</span>
+test window::command_panel_restores_focus ... <span class="caret"></span></pre></div></li>
+          <li class="on" data-only="failed"><div class="pal-item"><i class="dot bad"></i><div class="grow"><div class="lbl">Rust <mark>test</mark>s</div><div class="cmd trunc">cargo test --workspace</div></div><span class="chip bad">exit 101</span><button class="btn sm"><svg class="i"><use href="#i-redo"/></svg>Retry</button></div>
+            <div class="pal-expand"><pre class="term"><span class="r">assertion `left == right` failed</span>
+  left: None
+ right: Some("command-row-3")
+test result: <span class="r">FAILED</span>. 141 passed; 1 failed</pre></div></li>
+          <li data-only="running failed"><div class="pal-item"><i class="dot"></i><div class="grow"><div class="lbl">E2E <mark>test</mark>s</div><div class="cmd trunc">npm run test:e2e</div></div></div></li>
+          <!-- input -->
+          <li class="on" data-only="input"><div class="pal-item"><i class="dot warn"></i><div class="grow"><div class="lbl"><mark>Dep</mark>loy staging</div><div class="cmd trunc">pwsh ./scripts/deploy.ps1 -Env staging</div></div><span class="chip warn">Needs input</span></div>
+            <div class="pal-expand" style="border:0"><div class="inputreq"><span class="lbl"><svg class="i"><use href="#i-lock"/></svg>Deploy token for staging</span><div class="row"><div class="field focus grow"><input type="password" value="tok_xxxxxxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send <kbd>Enter</kbd></button></div></div></div></li>
+          <li data-only="input"><div class="pal-item"><i class="dot"></i><div class="grow"><div class="lbl"><mark>Dep</mark>loy production</div><div class="cmd trunc">pwsh ./scripts/deploy.ps1 -Env prod</div></div></div></li>
+        </ul>
+        <div class="pal-foot"><span><kbd>Enter</kbd> run</span><span><kbd>Ctrl+Enter</kbd> stop</span><span><kbd>Tab</kbd> expand output</span><span><kbd>Ctrl+E</kbd> edit</span><span><kbd>Alt+&uarr;&darr;</kbd> reorder</span><span><kbd>Shift+F10</kbd> actions</span></div>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Fastest path: open, type, Enter.</li><li>Same mental model as Search, so launch-from-Search feels seamless.</li><li>Fits a narrow flyout; scales to many commands.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Long transcripts feel cramped inline; needs a pop-out.</li><li>Drag reorder is odd in a filtered list (only allowed when the query is empty).</li><li>Editing needs a separate sheet.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Recent group (derived from history).</li><li>Fuzzy match on label and command text (Search stays label-only).</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 03 LAUNCHPAD -->
+  <section class="concept" id="c3" aria-labelledby="c3-t">
+    <div class="c-head"><span class="c-num">03</span><div><h2 id="c3-t">Launchpad: status tiles</h2><p>Every command is a tile showing its health at a glance: last result, duration, and ticks for the last runs in history. Hover reveals a big play button. Running, failed and waiting tiles tint themselves. Clicking a tile opens a detail drawer with the full transcript and settings.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Launchpad state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="running">Running + attention</button><button aria-pressed="false" data-set="detail">Detail drawer</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><span class="small subtle">8 commands &middot; 1 running</span><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="lp-body">
+          <div class="pad">
+            <div class="tile running" data-only="running detail"><div class="t-top"><div class="spin"></div><b>Rust tests</b><kbd>Ctrl+Alt+T</kbd></div><code>cargo test --workspace</code><div class="tail">test search::label_only_match ... ok</div><span class="chip run" style="width:max-content">Running &middot; 00:24</span><button class="play" aria-label="Stop Rust tests"><svg class="i"><use href="#i-stop"/></svg></button></div>
+            <div class="tile" data-only="idle"><div class="t-top"><i class="dot ok"></i><b>Rust tests</b><kbd>Ctrl+Alt+T</kbd></div><code>cargo test --workspace</code><span class="small muted">Passed &middot; 39s &middot; 12m ago</span><div class="ticks"><i style="height:12px"></i><i style="height:14px"></i><i class="b" style="height:18px"></i><i style="height:12px"></i><i style="height:13px"></i><i style="height:12px"></i></div><button class="play" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="tile"><div class="t-top"><i class="dot ok"></i><b>Build shell</b><kbd>Ctrl+Alt+B</kbd></div><code>npm run build</code><span class="small muted">Passed &middot; 6.4s &middot; 3m ago</span><div class="ticks"><i style="height:9px"></i><i style="height:10px"></i><i style="height:9px"></i><i style="height:11px"></i><i style="height:9px"></i><i style="height:10px"></i><i style="height:9px"></i></div><button class="play" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="tile input" data-only="running detail"><div class="t-top"><i class="dot warn"></i><b>Deploy staging</b><kbd>Ctrl+Alt+D</kbd></div><code>pwsh ./scripts/deploy.ps1</code><span class="small" style="color:#ffeec4">Asks: deploy token</span><div class="field" style="height:28px"><svg class="i subtle"><use href="#i-lock"/></svg><input type="password" value="tok_xxxx" aria-label="Deploy token"></div></div>
+            <div class="tile" data-only="idle"><div class="t-top"><i class="dot"></i><b>Deploy staging</b><kbd>Ctrl+Alt+D</kbd></div><code>pwsh ./scripts/deploy.ps1</code><span class="small muted">Passed &middot; 1m 12s &middot; yesterday</span><div class="ticks"><i style="height:16px"></i><i style="height:15px"></i><i style="height:17px"></i></div><button class="play" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="tile failed"><div class="t-top"><i class="dot bad"></i><b>Lint</b></div><code>npm run lint</code><span class="small" style="color:var(--js-color-error-text)">Failed &middot; 3 errors &middot; 1h ago</span><div class="ticks"><i style="height:8px"></i><i style="height:8px"></i><i class="b" style="height:9px"></i><i class="b" style="height:9px"></i></div><button class="play" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="tile"><div class="t-top"><i class="dot"></i><b>Pull main</b></div><code>git pull --ff-only</code><span class="small muted">Passed &middot; 1.1s &middot; 2h ago</span><div class="ticks"><i style="height:4px"></i><i style="height:5px"></i><i style="height:4px"></i></div><button class="play" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="tile"><div class="t-top"><i class="dot"></i><b>Tauri dev</b></div><code>npm run tauri dev</code><span class="small muted">Stopped &middot; 2h 14m &middot; today</span><div class="ticks"><i style="height:18px;background:var(--js-color-text-subtle)"></i></div><button class="play" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="tile add"><svg class="i"><use href="#i-plus"/></svg><span>New command</span></div>
+          </div>
+                    <aside class="drawer" data-only="detail" aria-label="Rust tests detail">
+            <div class="win-h"><div class="spin"></div><h4>Rust tests</h4><button class="btn sm"><svg class="i"><use href="#i-stop"/></svg>Stop</button><button class="ib" aria-label="Close drawer"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <div class="banner run small"><span class="mono">cargo test --workspace</span><span class="subtle">in C:\dev\jasonshell\src-tauri</span></div>
+            <pre class="term">running 142 tests
+test quick_commands::history::caps_at_bound ... <span class="g">ok</span>
+test quick_commands::input::redacts_secret ... <span class="g">ok</span>
+test search::label_only_match ... <span class="g">ok</span>
+test tray::hover_preview_pins_on_click ... <span class="g">ok</span>
+test window::command_panel_restores_focus ... <span class="caret"></span></pre>
+            <div class="row" style="padding:8px 12px;border-top:1px solid var(--js-color-border-soft);flex-wrap:wrap"><button class="btn sm">Output</button><button class="btn sm">History (6)</button><button class="btn sm"><svg class="i"><use href="#i-edit"/></svg>Edit</button><button class="btn sm"><svg class="i"><use href="#i-folder"/></svg>Artifacts</button></div>
+          </aside>
+        </div>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Health of every command visible without clicking.</li><li>Big targets; friendly for mouse and touch.</li><li>Run history ticks make flaky commands obvious.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Lower density; 20+ commands means scrolling.</li><li>Grid reorder is harder to make keyboard-clear than a list.</li><li>Drawer hides part of the grid.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>History ticks and last-run summary per tile.</li><li>Inline input field on the waiting tile.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 04 LANES -->
+  <section class="concept" id="c4" aria-labelledby="c4-t">
+    <div class="c-head"><span class="c-num">04</span><div><h2 id="c4-t">Lanes: board by state</h2><p>Commands sit in columns by state: Ready, Running, Needs you, Finished. A card moves on its own as its run changes. The Needs you column is the attention queue, and Finished keeps the last result until dismissed. Today one command runs at a time, so Running holds one card; the board still works if that limit is ever lifted.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="btn sm"><svg class="i"><use href="#i-plus"/></svg>New</button><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="lanes">
+          <div class="lane"><div class="lane-h"><i class="dot"></i>Ready<span class="n">4</span></div>
+            <div class="card"><div class="row"><b class="grow trunc">Build shell</b><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div><div class="meta"><kbd>Ctrl+Alt+B</kbd><span>last 6.4s</span></div></div>
+            <div class="card"><div class="row"><b class="grow trunc">Pull main</b><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div><div class="meta"><span class="mono">git pull --ff-only</span></div></div>
+            <div class="card"><div class="row"><b class="grow trunc">Tauri dev</b><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div><div class="meta"><span class="mono">npm run tauri dev</span></div></div>
+            <div class="card"><div class="row"><b class="grow trunc">Clean target</b><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div><div class="meta"><span class="mono">cargo clean</span></div></div>
+          </div>
+          <div class="lane"><div class="lane-h"><i class="dot run"></i>Running<span class="n">1</span></div>
+            <div class="card run"><div class="row"><div class="spin"></div><b class="grow trunc">Rust tests</b><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></div><div class="meta"><span class="chip run">00:24</span><span>pid 18244</span></div><pre class="term">test search::label_only_match ... <span class="g">ok</span>
+test tray::hover_preview ... <span class="g">ok</span>
+test window::restores_focus ... <span class="caret"></span></pre></div>
+          </div>
+          <div class="lane"><div class="lane-h"><i class="dot warn"></i>Needs you<span class="n">1</span></div>
+            <div class="card warn"><div class="row"><b class="grow trunc">Publish release</b><span class="chip warn">Input</span></div><div class="small" style="color:#ffeec4">Release tag (e.g. v0.42.1)</div><div class="row"><div class="field grow" style="height:28px"><input value="v0.42.1" aria-label="Release tag"></div><button class="btn pri sm">Send</button></div></div>
+          </div>
+          <div class="lane"><div class="lane-h"><i class="dot ok"></i>Finished<span class="n">2</span><button class="ib" aria-label="Clear finished" style="width:22px;height:22px"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <div class="card bad"><div class="row"><i class="dot bad"></i><b class="grow trunc">Lint</b><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></div><div class="meta"><span class="chip bad">exit 1</span><span>3 errors &middot; 1h ago</span></div><pre class="term"><span class="r">src/lib/quickCommands.ts:212:9  error  'pending' is assigned a value but never used</span></pre></div>
+            <div class="card"><div class="row"><i class="dot ok"></i><b class="grow trunc">Deploy staging</b><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></div><div class="meta"><span class="chip ok">exit 0</span><span>1m 12s</span></div><div class="small"><a href="#c4">staging.example.test/releases/0.42.0</a></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Attention is spatial: anything waiting on you is in one column.</li><li>Finished results persist visibly instead of only in a banner.</li><li>Ready for concurrent runs later.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>User order is split across columns; the saved order only applies inside Ready.</li><li>Needs a wide window; stacks vertically on narrow widths.</li><li>Mostly empty columns with one-at-a-time runs.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Finished lane with dismiss.</li><li>Concurrent runs (optional, backend change).</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 05 TIMELINE -->
+  <section class="concept" id="c5" aria-labelledby="c5-t">
+    <div class="c-head"><span class="c-num">05</span><div><h2 id="c5-t">Timeline: history is the main view</h2><p>Turns the panel around: the main view is a chronological feed of runs, newest first, with the live run pinned at the top. Saved commands become a launch strip. Each entry expands to its transcript with artifact and URL actions. Good if you mostly ask "what happened?" rather than "what can I run?".</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Manage saved commands"><svg class="i"><use href="#i-edit"/></svg></button><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="launch-strip" aria-label="Launch">
+          <button class="btn sm"><svg class="i"><use href="#i-play"/></svg>Build shell</button><button class="btn sm" disabled style="opacity:.6"><div class="spin"></div>Rust tests</button><button class="btn sm"><svg class="i"><use href="#i-play"/></svg>Pull main</button><button class="btn sm"><svg class="i"><use href="#i-play"/></svg>Deploy staging</button><button class="btn sm"><svg class="i"><use href="#i-play"/></svg>Tauri dev</button><button class="btn sm"><svg class="i"><use href="#i-play"/></svg>Lint</button><button class="btn sm"><svg class="i"><use href="#i-plus"/></svg></button>
+        </div>
+        <div class="tl-filter"><span class="small subtle">Show</span><span class="chip run">All runs</span><span class="chip">Failed only</span><span class="chip">Rust tests</span><span class="grow"></span><span class="small subtle">History keeps the last 50 runs</span></div>
+        <ol class="tl">
+          <li class="tl-day">Now</li>
+          <li class="tl-item live"><i class="dot run"></i><details class="tl-card" open><summary><b>Rust tests</b><span class="mono small subtle">cargo test --workspace</span><span class="grow"></span><span class="chip run">running 00:24</span><button class="btn sm"><svg class="i"><use href="#i-stop"/></svg>Stop</button></summary><div class="progress"></div><pre class="term">running 142 tests
+test search::label_only_match ... <span class="g">ok</span>
+test tray::hover_preview_pins_on_click ... <span class="g">ok</span>
+test window::command_panel_restores_focus ... <span class="caret"></span></pre></details></li>
+          <li class="tl-day">Today</li>
+          <li class="tl-item"><i class="dot warn"></i><details class="tl-card" open><summary><b>Publish release</b><span class="small subtle">14:12</span><span class="grow"></span><span class="chip warn">asked for input</span><span class="chip ok">exit 0</span><span class="small subtle">22s</span></summary><pre class="term"><span class="c">$ gh release create</span>
+<span class="y">? Release tag:</span> v0.42.0
+Created release v0.42.0: <a href="#c5">https://github.com/example/jasonshell/releases/tag/v0.42.0</a></pre><div class="acts"><button class="btn sm"><svg class="i"><use href="#i-redo"/></svg>Run again</button><button class="btn sm"><svg class="i"><use href="#i-folder"/></svg>Open artifacts</button><button class="btn sm"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div></details></li>
+          <li class="tl-item fail"><i class="dot bad"></i><details class="tl-card"><summary><b>Lint</b><span class="small subtle">13:05</span><span class="grow"></span><span class="chip bad">exit 1</span><span class="small subtle">4.8s</span></summary><pre class="term"><span class="r">3 problems (3 errors, 0 warnings)</span></pre></details></li>
+          <li class="tl-item"><i class="dot ok"></i><details class="tl-card"><summary><b>Build shell</b><span class="small subtle">12:58</span><span class="grow"></span><span class="chip ok">exit 0</span><span class="small subtle">6.4s</span></summary><pre class="term">&#10003; built in 6.42s</pre></details></li>
+          <li class="tl-day">Yesterday</li>
+          <li class="tl-item"><i class="dot ok"></i><details class="tl-card"><summary><b>Deploy staging</b><span class="small subtle">17:42</span><span class="grow"></span><span class="chip ok">exit 0</span><span class="small subtle">1m 12s</span></summary><pre class="term">Deployed.</pre></details></li>
+        </ol>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Bounded run history becomes a first-class feature.</li><li>Easy to compare a failure with the last good run.</li><li>Input given during a run is recorded where it happened (secrets redacted).</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Saved command management is pushed to a secondary view.</li><li>Launch strip gets long with many commands.</li><li>Reorder happens in the manage view, not the feed.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Cross-command history feed and filters (history is per command today).</li><li>Day grouping.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 06 SHELVES -->
+  <section class="concept" id="c6" aria-labelledby="c6-t">
+    <div class="c-head"><span class="c-num">06</span><div><h2 id="c6-t">Shelves: pinned favourites, groups and tags</h2><p>For people with many commands. A row of pinned favourites sits on top with their hotkeys. Everything else lives in collapsible, colour-coded groups (by project or purpose) with optional tags. Drag between groups to re-file; Alt+arrows reorder within a group.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><div class="field" style="height:28px;max-width:220px"><svg class="i subtle"><use href="#i-search"/></svg><input aria-label="Filter" placeholder="Filter or #tag"></div><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="shelf">
+          <div><p class="eyebrow" style="display:flex;align-items:center;gap:6px"><svg class="i"><use href="#i-pin"/></svg>Pinned</p>
+            <div class="pins">
+              <button class="pin"><span class="row"><i class="dot ok"></i><b>Build shell</b></span><kbd style="width:max-content">Ctrl+Alt+B</kbd></button>
+              <button class="pin" style="border-color:var(--js-color-accent-border)"><span class="row"><div class="spin"></div><b>Rust tests</b></span><span class="small" style="color:#dfe6ff">running 00:24 &middot; click to watch</span></button>
+              <button class="pin"><span class="row"><i class="dot"></i><b>Deploy staging</b></span><kbd style="width:max-content">Ctrl+Alt+D</kbd></button>
+              <button class="pin"><span class="row"><i class="dot"></i><b>Pull main</b></span><span class="small subtle">no hotkey</span></button>
+            </div>
+          </div>
+          <details class="grp" open><summary><svg class="i chev"><use href="#i-chev"/></svg><span class="swatch" style="background:#8aa7ff"></span>JasonShell<span class="small subtle" style="font-weight:400">5</span><span class="grow"></span><span class="small subtle" style="font-weight:400">C:\dev\jasonshell</span></summary>
+            <ul>
+              <li><svg class="i subtle"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="grow trunc">Build shell</span><span class="tags"><span class="chip">#build</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+              <li style="background:var(--js-color-selected)"><svg class="i subtle"><use href="#i-grip"/></svg><div class="spin"></div><span class="grow trunc">Rust tests</span><span class="tags"><span class="chip">#test</span></span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li>
+              <li><svg class="i subtle"><use href="#i-grip"/></svg><i class="dot bad"></i><span class="grow trunc">Lint</span><span class="tags"><span class="chip">#test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+              <li><svg class="i subtle"><use href="#i-grip"/></svg><i class="dot"></i><span class="grow trunc">Tauri dev</span><span class="tags"><span class="chip">#dev</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+            </ul></details>
+          <details class="grp" open><summary><svg class="i chev"><use href="#i-chev"/></svg><span class="swatch" style="background:#5cd695"></span>Release<span class="small subtle" style="font-weight:400">3</span></summary>
+            <ul>
+              <li><svg class="i subtle"><use href="#i-grip"/></svg><i class="dot warn"></i><span class="grow trunc">Deploy staging</span><span class="tags"><span class="chip warn">asks token</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+              <li><svg class="i subtle"><use href="#i-grip"/></svg><i class="dot"></i><span class="grow trunc">Deploy production</span><span class="tags"><span class="chip warn">asks token</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+              <li><svg class="i subtle"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="grow trunc">Publish release</span><span class="tags"><span class="chip">#gh</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+            </ul></details>
+          <details class="grp"><summary><svg class="i chev"><use href="#i-chev"/></svg><span class="swatch" style="background:#ffd54f"></span>Housekeeping<span class="small subtle" style="font-weight:400">4</span></summary><ul><li>...</li></ul></details>
+        </div>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Scales to dozens of commands across projects.</li><li>Pins give one-click access without hotkeys.</li><li>Groups can carry a default working folder.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Adds data model and migration (groups, tags, pins).</li><li>Output needs a drawer or Console view next to it.</li><li>Overkill for five commands.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Groups, tags, pin flag, group default cwd.</li><li>#tag filtering.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 07 MINI RUNNER -->
+  <section class="concept" id="c7" aria-labelledby="c7-t">
+    <div class="c-head"><span class="c-num">07</span><div><h2 id="c7-t">Mini-runner: compact top-bar dropdown</h2><p>Clicking Quick Commands in the top bar opens a small 320px dropdown, not the full window. It runs things, shows a two-line live tail, and answers input prompts in place. The full panel (any of the other concepts) opens with one click for editing and history. All four states are shown side by side.</p></div></div>
+    <div class="topbar"><span>&#9638; Start</span><span class="grow"></span><span class="qc"><div class="spin" style="width:10px;height:10px"></div>Quick Commands</span><span>14:26</span></div>
+    <div class="minis">
+      <div class="mini"><p class="cap">Idle</p><div class="win"><ul>
+        <li class="on"><i class="dot ok"></i><span class="grow trunc">Build shell</span><kbd>Ctrl+Alt+B</kbd><svg class="i"><use href="#i-play"/></svg></li>
+        <li><i class="dot ok"></i><span class="grow trunc">Rust tests</span><kbd>Ctrl+Alt+T</kbd><svg class="i"><use href="#i-play"/></svg></li>
+        <li><i class="dot"></i><span class="grow trunc">Pull main</span><svg class="i"><use href="#i-play"/></svg></li>
+        <li><i class="dot"></i><span class="grow trunc">Deploy staging</span><svg class="i"><use href="#i-play"/></svg></li>
+        <li><i class="dot bad"></i><span class="grow trunc">Lint</span><svg class="i"><use href="#i-play"/></svg></li>
+      </ul><div class="foot"><span>&uarr;&darr; Enter</span><a href="#c7" class="row">Open panel <svg class="i"><use href="#i-expand"/></svg></a></div></div></div>
+      <div class="mini"><p class="cap">Running</p><div class="win"><ul>
+        <li><i class="dot ok"></i><span class="grow trunc">Build shell</span><svg class="i subtle"><use href="#i-play"/></svg></li>
+        <li class="on"><div class="spin"></div><span class="grow trunc">Rust tests</span><span class="small muted">00:24</span><svg class="i"><use href="#i-stop"/></svg></li>
+      </ul><div class="peek"><div class="progress"></div><pre class="term">test tray::hover_preview ... <span class="g">ok</span>
+test window::restores_focus ... <span class="caret"></span></pre></div><ul>
+        <li><i class="dot"></i><span class="grow trunc">Pull main</span><svg class="i subtle"><use href="#i-play"/></svg></li>
+      </ul><div class="foot"><span>Esc closes, run continues</span><a href="#c7" class="row">Full output <svg class="i"><use href="#i-expand"/></svg></a></div></div></div>
+      <div class="mini"><p class="cap">Input request</p><div class="win"><ul>
+        <li class="on"><i class="dot warn"></i><span class="grow trunc">Deploy staging</span><span class="chip warn">input</span></li>
+      </ul><div style="padding:0 8px 8px"><div class="inputreq"><span class="lbl"><svg class="i"><use href="#i-lock"/></svg>Deploy token for staging</span><div class="row"><div class="field focus grow" style="height:28px"><input type="password" value="tok_xxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send</button></div></div></div><div class="foot"><span>Secret, not stored</span><a href="#c7">Stop run</a></div></div></div>
+      <div class="mini"><p class="cap">Failed</p><div class="win"><div class="banner bad"><b>Rust tests failed</b> &middot; exit 101 &middot; 41.8s</div><div class="peek" style="margin-top:4px"><pre class="term"><span class="r">assertion `left == right` failed</span>
+test result: <span class="r">FAILED</span>. 141 passed; 1 failed</pre></div><div class="row" style="padding:4px 8px 8px"><button class="btn sm"><svg class="i"><use href="#i-redo"/></svg>Retry</button><button class="btn sm"><svg class="i"><use href="#i-expand"/></svg>Open output</button></div><div class="foot"><span>Also sent as a completion banner</span></div></div></div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Running a command costs one click and a glance.</li><li>Top-bar button doubles as a status light (spinner, red dot).</li><li>Pairs with any full-panel concept.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Two surfaces to design, test and keep in sync.</li><li>Tail is too small for diagnosis; failures always need the full view.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Second, compact window variant.</li><li>Status state on the top-bar control.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 08 PIPELINE -->
+  <section class="concept" id="c8" aria-labelledby="c8-t">
+    <div class="c-head"><span class="c-num">08</span><div><h2 id="c8-t">Pipeline: chain commands into steps</h2><p>A saved command can be a chain of existing commands. Each step shows its own status; selecting a step shows its slice of the transcript. Per-step options decide whether to continue on failure. Today's command-block mode already runs several lines; this makes each line visible and restartable.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Pipeline state"><span>State</span><button aria-pressed="true" data-set="running">Running</button><button aria-pressed="false" data-set="input">Input request</button><button aria-pressed="false" data-set="failed">Failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Ship to staging</h4><span class="chip">4 steps</span><span class="chip run" data-only="running">step 3 of 4</span><span class="chip warn" data-only="input">waiting on step 4</span><span class="chip bad" data-only="failed">stopped at step 3</span><button class="btn sm" data-only="running input"><svg class="i"><use href="#i-stop"/></svg>Stop</button><button class="btn pri sm" data-only="failed"><svg class="i"><use href="#i-redo"/></svg>Resume from 3</button></div>
+        <div class="pipe">
+          <div class="node ok"><div class="row"><i class="dot ok"></i><b class="trunc">Pull main</b></div><code>git pull --ff-only</code><span class="small subtle">1.1s</span></div>
+          <div class="link"></div>
+          <div class="node ok"><div class="row"><i class="dot ok"></i><b class="trunc">Install</b></div><code>npm ci</code><span class="small subtle">18.4s</span></div>
+          <div class="link"></div>
+          <div class="node run" data-only="running"><div class="row"><div class="spin"></div><b class="trunc">Build shell</b></div><code>npm run build</code><span class="small" style="color:#dfe6ff">00:04</span></div>
+          <div class="node ok" data-only="input"><div class="row"><i class="dot ok"></i><b class="trunc">Build shell</b></div><code>npm run build</code><span class="small subtle">6.4s</span></div>
+          <div class="node bad" data-only="failed"><div class="row"><i class="dot bad"></i><b class="trunc">Build shell</b></div><code>npm run build</code><span class="small" style="color:var(--js-color-error-text)">exit 1</span></div>
+          <div class="link"></div>
+          <div class="node wait" data-only="running failed"><div class="row"><i class="dot"></i><b class="trunc">Deploy staging</b></div><code>deploy.ps1 -Env staging</code><span class="small subtle">asks token</span></div>
+          <div class="node warn" data-only="input"><div class="row"><i class="dot warn"></i><b class="trunc">Deploy staging</b></div><code>deploy.ps1 -Env staging</code><span class="small" style="color:#ffeec4">needs token</span></div>
+          <div class="pipe-add"><button class="ib" aria-label="Add step"><svg class="i"><use href="#i-plus"/></svg></button></div>
+        </div>
+        <div class="p-split">
+          <div>
+            <pre class="term" data-only="running"><span class="c">$ npm run build</span>
+<span class="d">&gt; jasonshell@0.42.0 build</span>
+<span class="d">&gt; vite build</span>
+vite v6.3.5 building for production...
+transforming (612) src/features/command-panel/CommandList.svelte <span class="caret"></span></pre>
+            <pre class="term" data-only="failed"><span class="c">$ npm run build</span>
+vite v6.3.5 building for production...
+<span class="r">[vite-plugin-svelte] src/components/CommandPanelSurface.svelte:48:5
+Unexpected token</span>
+<span class="r">error during build</span></pre>
+            <div data-only="input"><pre class="term"><span class="c">$ pwsh ./scripts/deploy.ps1 -Env staging</span>
+Packaging dist ... done (14.2 MB)
+<span class="y">? Deploy token for staging:</span></pre><div style="padding:10px 12px"><div class="inputreq"><span class="lbl"><svg class="i"><use href="#i-lock"/></svg>Deploy token for staging &middot; secret</span><div class="row"><div class="field focus grow"><input type="password" value="tok_xxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send</button></div></div></div></div>
+          </div>
+          <div class="p-opts"><b class="small" data-only="running failed">Step: Build shell</b><b class="small" data-only="input">Step: Deploy staging</b>
+            <label class="toggle"><span class="sw"></span>Continue if this step fails</label>
+            <label class="toggle"><span class="sw on"></span>Show completion banner at end only</label>
+            <label class="toggle"><span class="sw on"></span>Use pipeline working folder</label>
+            <span class="subtle" data-only="running failed">Steps reference saved commands, so editing "Build shell" updates every chain using it.</span><span class="subtle" data-only="input">Steps reference saved commands, so editing "Deploy staging" updates every chain using it.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Turns repeated sequences into one hotkey.</li><li>Failures point to the exact step; resume skips finished work.</li><li>Reuses saved commands instead of duplicating them.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Largest backend change (step orchestration, partial history).</li><li>Risk of becoming a CI tool inside a shell flyout.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Chain entries, step status, resume, per-step failure policy.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 09 CELLS -->
+  <section class="concept" id="c9" aria-labelledby="c9-t">
+    <div class="c-head"><span class="c-num">09</span><div><h2 id="c9-t">Cells: notebook-style, everything in place</h2><p>Each command is a cell, like a notebook: header with run controls, the command source (editable in place), then its latest output directly underneath. Input prompts appear inside the cell's output. No separate editor, no tabs; collapse cells you don't need. Reorder by dragging the gutter or Alt+arrows.</p></div></div>
+    <div class="stage" data-state="input">
+      <div class="states" role="group" aria-label="Cells state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="false" data-set="running">Running</button><button aria-pressed="true" data-set="input">Input request</button><button aria-pressed="false" data-set="failed">Failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="btn sm"><svg class="i"><use href="#i-plus"/></svg>Cell</button><button class="btn sm">Collapse all</button><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="cells">
+          <div class="cell collapsed"><div class="cell-h"><span class="cell-gutter">[17]</span><i class="dot ok"></i><b>Build shell</b><span class="small subtle">6.4s &middot; 3m ago</span><kbd>Ctrl+Alt+B</kbd><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button><button class="ib" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+
+          <div class="cell" data-only="idle running input failed">
+            <div class="cell-h"><span class="cell-gutter" data-only="idle input">[42]</span><span class="cell-gutter" data-only="running failed">[*]</span>
+              <i class="dot warn" data-only="input"></i><i class="dot" data-only="idle"></i><div class="spin" data-only="running"></div><i class="dot bad" data-only="failed"></i>
+              <b>Deploy staging</b><span class="chip">commandBlock</span><kbd>Ctrl+Alt+D</kbd>
+              <button class="ib" aria-label="Run" data-only="idle failed"><svg class="i"><use href="#i-play"/></svg></button><button class="ib" aria-label="Stop" data-only="running input"><svg class="i"><use href="#i-stop"/></svg></button><button class="ib" aria-label="Artifacts"><svg class="i"><use href="#i-folder"/></svg></button><button class="ib" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button></div>
+            <div class="cell-src"><span class="k">cd</span> C:\dev\jasonshell<br><span class="k">npm</span> run build<br><span class="k">pwsh</span> ./scripts/deploy.ps1 -Env <span class="s">staging</span></div>
+            <div class="cell-out" data-only="idle"><pre class="term"><span class="d">Last run yesterday 17:42 &middot; exit 0</span>
+Deployed: <a href="#c9">https://staging.example.test/releases/0.42.0</a></pre></div>
+            <div class="cell-out" data-only="running"><div class="progress"></div><pre class="term">&#10003; built in 6.42s
+Packaging dist ... <span class="caret"></span></pre></div>
+            <div class="cell-out" data-only="input"><pre class="term">&#10003; built in 6.42s
+Packaging dist ... done (14.2 MB)
+<span class="y">? Deploy token for staging:</span></pre><div class="inputreq"><span class="lbl"><svg class="i"><use href="#i-lock"/></svg>Secret input &middot; redacted in history</span><div class="row"><div class="field focus grow"><input type="password" value="tok_xxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send</button><button class="btn sm">Clear</button></div></div></div>
+            <div class="cell-out" data-only="failed"><div class="banner bad"><b>exit 1</b> &middot; 9.2s<span class="grow"></span><button class="btn sm"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div><pre class="term">Packaging dist ... done
+<span class="r">Upload failed: 401 Unauthorized (token expired)</span></pre></div>
+          </div>
+
+          <div class="cell"><div class="cell-h"><span class="cell-gutter">[9]</span><i class="dot bad"></i><b>Lint</b><span class="chip">direct</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button><button class="ib" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button></div><div class="cell-src"><span class="k">npm</span> run lint</div><div class="cell-out"><pre class="term"><span class="r">3 problems (3 errors, 0 warnings)</span> <span class="d">&middot; show 12 more lines</span></pre></div></div>
+          <div class="cell collapsed"><div class="cell-h"><span class="cell-gutter">[3]</span><i class="dot"></i><b>Pull main</b><span class="small subtle">1.1s &middot; 2h ago</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button><button class="ib" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>No mode switching: source, run, input and output share one place.</li><li>Run counter and mode visible per cell.</li><li>Collapse gives Console-like density when needed.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Inline editing invites accidental edits; needs an explicit edit state.</li><li>Several expanded cells make a long scroll.</li><li>Focus order gets complex (header, source, output, input).</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Inline source editing and per-cell collapse state.</li><li>Run counter gutter.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- COMPARE -->
+  <section class="concept" id="compare" aria-labelledby="cmp-t">
+    <div class="c-head"><span class="c-num">&#8801;</span><div><h2 id="cmp-t">Side by side</h2><p>Rough relative scores (more filled = more). Build cost assumes today's controllers and backend. They combine well: for example Mini-runner for quick use plus Console or Cells as the full panel.</p></div></div>
+    <div class="cmp-wrap"><table>
+      <thead><tr><th>Concept</th><th>Speed to run</th><th>Output room</th><th>Scales to many</th><th>Build cost</th><th>Best for</th></tr></thead>
+      <tbody>
+        <tr><td>01 Console</td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td>Watching builds and tests</td></tr>
+        <tr><td>02 Palette</td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Keyboard users</td></tr>
+        <tr><td>03 Launchpad</td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>At-a-glance health</td></tr>
+        <tr><td>04 Lanes</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td>Several things in flight</td></tr>
+        <tr><td>05 Timeline</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Reviewing what happened</td></tr>
+        <tr><td>06 Shelves</td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td>Many projects</td></tr>
+        <tr><td>07 Mini-runner</td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Fire and forget</td></tr>
+        <tr><td>08 Pipeline</td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td>Repeated multi-step chores</td></tr>
+        <tr><td>09 Cells</td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Tweaking and re-running</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</main>
+<footer class="wrap">Static design study. Sample commands, paths, URLs and output are invented. Tokens from src/app.css (base dark). No light theme by request.</footer>
+
+<script>
+  // State switcher: buttons with data-set change data-state on the nearest .stage.
+  document.querySelectorAll('.states button[data-set]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var stage = b.closest('.stage');
+      stage.dataset.state = b.dataset.set;
+      b.parentElement.querySelectorAll('button').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+    });
+  });
+  // Highlight the nav entry for the section in view.
+  var links = Array.prototype.slice.call(document.querySelectorAll('.nav a'));
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        links.forEach(function (l) { l.setAttribute('aria-current', String(l.getAttribute('href') === '#' + e.target.id)); });
+      });
+    }, { rootMargin: '-40% 0px -55% 0px' });
+    document.querySelectorAll('.concept').forEach(function (s) { io.observe(s); });
+  }
+</script>
+</body>
+</html>

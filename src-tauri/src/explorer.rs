@@ -269,26 +269,16 @@ pub(crate) fn emergency_restore_taskbar() {
     }
 }
 
-pub fn primary_taskbar_snapshot(
-    primary_monitor_rect: RECT,
-) -> Result<Option<ExplorerTaskbarSnapshot>, WindowsError> {
-    Ok(primary_taskbar_snapshots(primary_monitor_rect)?
-        .into_iter()
-        .find(|s| s.identity.class_name == ExplorerTaskbarClass::Primary))
-}
-
+/// Live taskbars the legacy suppression rule targets (see
+/// `is_legacy_suppression_target`): the primary-class taskbar wherever it lives
+/// plus anything on the primary monitor.
 pub fn primary_taskbar_snapshots(
     primary_monitor_rect: RECT,
 ) -> Result<Vec<ExplorerTaskbarSnapshot>, WindowsError> {
-    let mut snapshots = Vec::new();
-    unsafe {
-        EnumWindows(
-            Some(enum_taskbars),
-            LPARAM((&mut snapshots as *mut Vec<_>) as isize),
-        )?;
-    }
-    snapshots.retain(|s: &ExplorerTaskbarSnapshot| s.monitor_rect == primary_monitor_rect);
-    Ok(snapshots)
+    Ok(select_legacy_suppression_targets(
+        all_taskbar_snapshots()?,
+        primary_monitor_rect,
+    ))
 }
 
 pub fn all_taskbar_snapshots() -> Result<Vec<ExplorerTaskbarSnapshot>, WindowsError> {
@@ -374,28 +364,56 @@ pub fn classify_taskbar_edge(monitor_rect: RECT, taskbar_rect: RECT) -> TaskbarE
     }
 }
 
-pub fn hide_primary_taskbar_if_needed(
+/// Legacy (non-v2) suppression hides every live Explorer taskbar that is either
+/// the primary-class `Shell_TrayWnd` (wherever Explorer put it: it owns the
+/// Start/Win-key reveal) or any taskbar on the shell's primary monitor.
+/// Secondary-class taskbars on other monitors are never touched.
+pub(crate) fn is_legacy_suppression_target(
+    snapshot: &ExplorerTaskbarSnapshot,
     primary_monitor_rect: RECT,
-) -> Result<Option<ExplorerTaskbarSnapshot>, WindowsError> {
-    let Some(mut snapshot) = primary_taskbar_snapshot(primary_monitor_rect)? else {
-        return Ok(None);
-    };
-    snapshot.originally_visible =
-        effective_originally_visible(snapshot.originally_visible, startup_marker_present());
-    if !snapshot.originally_visible {
-        return Ok(Some(snapshot));
+) -> bool {
+    snapshot.identity.class_name == ExplorerTaskbarClass::Primary
+        || snapshot.monitor_rect == primary_monitor_rect
+}
+
+/// Pure selector over a full enumeration for the legacy suppression rule.
+pub(crate) fn select_legacy_suppression_targets(
+    all: Vec<ExplorerTaskbarSnapshot>,
+    primary_monitor_rect: RECT,
+) -> Vec<ExplorerTaskbarSnapshot> {
+    all.into_iter()
+        .filter(|snapshot| is_legacy_suppression_target(snapshot, primary_monitor_rect))
+        .collect()
+}
+
+/// Startup legacy hide. Returns every target (hidden or not) so the guard keeps
+/// enforcing: `hidden_by_jasonshell` reflects whether the hide succeeded, and a
+/// prehidden target is returned untouched (never hidden, never restored).
+pub fn hide_primary_taskbars_if_needed(
+    primary_monitor_rect: RECT,
+) -> Result<Vec<ExplorerTaskbarSnapshot>, WindowsError> {
+    let marker_present = startup_marker_present();
+    let mut owned = Vec::new();
+    for mut snapshot in primary_taskbar_snapshots(primary_monitor_rect)? {
+        snapshot.originally_visible =
+            effective_originally_visible(snapshot.originally_visible, marker_present);
+        if !snapshot.originally_visible {
+            owned.push(snapshot);
+            continue;
+        }
+        // Same locked writer as every other hide path (serialized with the watchdog).
+        persist_hidden_marker();
+        let hidden_by_jasonshell =
+            set_taskbar_visibility(HWND(snapshot.identity.hwnd as *mut _), false)?;
+        if !hidden_by_jasonshell {
+            tracing::warn!("Explorer taskbar remained visible after hide retries; startup will continue with guard enforcement");
+        }
+        owned.push(ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell,
+            ..snapshot
+        });
     }
-    let taskbar = HWND(snapshot.identity.hwnd as *mut _);
-    // Same locked writer as every other hide path (serialized with the watchdog).
-    persist_hidden_marker();
-    let hidden_by_jasonshell = set_taskbar_visibility(taskbar, false)?;
-    if !hidden_by_jasonshell {
-        tracing::warn!("Explorer taskbar remained visible after hide retries; startup will continue with guard enforcement");
-    }
-    Ok(Some(ExplorerTaskbarSnapshot {
-        hidden_by_jasonshell,
-        ..snapshot
-    }))
+    Ok(owned)
 }
 
 pub fn hide_taskbars_if_needed(
@@ -478,12 +496,17 @@ pub(crate) fn reconcile_primary_taskbar_ownership_core(
 ) -> Result<(Vec<ExplorerTaskbarSnapshot>, u64, u64), WindowsError> {
     let mut hide_failures = 0_u64;
     let mut recreations = 0_u64;
+    let live_hwnds: Vec<isize> = current.iter().map(|s| s.identity.hwnd).collect();
+    let mut seen_hwnds: Vec<isize> = Vec::new();
     for snapshot in current {
-        if snapshot.monitor_rect != primary_monitor_rect
-            || snapshot.identity.class_name != ExplorerTaskbarClass::Primary
-        {
+        if !is_legacy_suppression_target(&snapshot, primary_monitor_rect) {
             continue;
         }
+        // A repeated hwnd is handled once per pass.
+        if seen_hwnds.contains(&snapshot.identity.hwnd) {
+            continue;
+        }
+        seen_hwnds.push(snapshot.identity.hwnd);
         if let Some(existing_index) = owned
             .iter()
             .position(|existing| existing.identity.hwnd == snapshot.identity.hwnd)
@@ -500,6 +523,14 @@ pub(crate) fn reconcile_primary_taskbar_ownership_core(
                     } else {
                         hide_failures = hide_failures.saturating_add(1);
                     }
+                } else {
+                    // No hide needed: follow the live window if it moved monitor/edge.
+                    owned[existing_index] = ExplorerTaskbarSnapshot {
+                        monitor_rect: snapshot.monitor_rect,
+                        taskbar_rect: snapshot.taskbar_rect,
+                        edge: snapshot.edge,
+                        ..existing
+                    };
                 }
             } else if should_retry_owned_taskbar_hide(&existing)
                 && snapshot.originally_visible
@@ -519,41 +550,38 @@ pub(crate) fn reconcile_primary_taskbar_ownership_core(
             }
             continue;
         }
-        let replaces_owned = owned.iter().any(|existing| {
+        // Prehidden targets are never hidden or owned.
+        if !snapshot.originally_visible {
+            continue;
+        }
+        // A target not owned by hwnd is either the recreation of an owned entry
+        // (same class/monitor/edge: replace in place) or a fresh target (push).
+        // A failed hide pushes nothing, so `owned` cannot grow on every pass.
+        let replace_index = owned.iter().position(|existing| {
             should_retry_owned_taskbar_hide(existing)
                 && existing.identity.class_name == snapshot.identity.class_name
                 && existing.monitor_rect == snapshot.monitor_rect
                 && existing.edge == snapshot.edge
         });
-        if !replaces_owned || !snapshot.originally_visible {
-            if owned.is_empty() {
-                if snapshot.originally_visible && hide_taskbar(snapshot)? {
-                    owned.push(ExplorerTaskbarSnapshot {
-                        hidden_by_jasonshell: true,
-                        ..snapshot
-                    });
-                    recreations = recreations.saturating_add(1);
-                } else {
-                    hide_failures = hide_failures.saturating_add(1);
-                }
-            }
-            continue;
-        }
         if hide_taskbar(snapshot)? {
-            if let Some(existing_index) = owned.iter().position(|existing| {
-                should_retry_owned_taskbar_hide(existing)
-                    && existing.identity.class_name == snapshot.identity.class_name
-                    && existing.monitor_rect == snapshot.monitor_rect
-                    && existing.edge == snapshot.edge
-            }) {
-                owned[existing_index] = ExplorerTaskbarSnapshot {
-                    hidden_by_jasonshell: true,
-                    ..snapshot
-                };
-            } else {
-                owned.push(ExplorerTaskbarSnapshot {
-                    hidden_by_jasonshell: true,
-                    ..snapshot
+            let hidden = ExplorerTaskbarSnapshot {
+                hidden_by_jasonshell: true,
+                ..snapshot
+            };
+            match replace_index {
+                Some(index) => owned[index] = hidden,
+                None => owned.push(hidden),
+            }
+            // Only the primary-class taskbar migrates across monitors on an Explorer
+            // restart, so only a Primary owned entry whose hwnd is gone is dead and
+            // dropped (it would otherwise block the crash marker). `current` is
+            // pre-filtered to targets: a live hidden Secondary that stopped being a
+            // target is absent from it but must stay owned so it is restored.
+            if hidden.identity.class_name == ExplorerTaskbarClass::Primary {
+                owned.retain(|entry| {
+                    entry.identity.hwnd == hidden.identity.hwnd
+                        || entry.identity.class_name != ExplorerTaskbarClass::Primary
+                        || live_hwnds.contains(&entry.identity.hwnd)
                 });
             }
             recreations = recreations.saturating_add(1);
@@ -670,6 +698,19 @@ fn hide_taskbars_core(
 pub fn restore_taskbar(snapshot: ExplorerTaskbarSnapshot) -> Result<bool, WindowsError> {
     if !snapshot.hidden_by_jasonshell || !snapshot.originally_visible {
         return Ok(true);
+    }
+    let hwnd = HWND(snapshot.identity.hwnd as *mut _);
+    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return Ok(true); // window is gone: nothing to restore
+    }
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid != snapshot.identity.process_id
+        || current_taskbar_class(hwnd) != Some(snapshot.identity.class_name)
+    {
+        return Ok(true); // hwnd was reused by something else
     }
     if !revalidate_snapshot_identity(&snapshot) {
         return Ok(false);
@@ -1349,7 +1390,7 @@ mod tests {
     }
 
     #[test]
-    fn primary_ownership_reconcile_ignores_prehidden_and_other_monitor_primary() {
+    fn primary_ownership_reconcile_ignores_prehidden_primary_class_taskbars() {
         let monitor = RECT {
             left: 0,
             top: 0,
@@ -1396,6 +1437,307 @@ mod tests {
         .unwrap();
         assert!(hides.is_empty());
         assert!(next.is_empty());
+    }
+
+    // Live layout observed on a two-display machine: Explorer's `Shell_TrayWnd` (Primary
+    // class) lives on DISPLAY2 while its `Shell_SecondaryTrayWnd` sits on the primary monitor.
+    const SUPPRESS_PRIMARY_MONITOR: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 2048,
+        bottom: 1152,
+    };
+    const SUPPRESS_DISPLAY2: RECT = RECT {
+        left: 2048,
+        top: 0,
+        right: 3328,
+        bottom: 720,
+    };
+    const SUPPRESS_DISPLAY3: RECT = RECT {
+        left: 3328,
+        top: 0,
+        right: 4608,
+        bottom: 720,
+    };
+
+    fn suppression_taskbar(
+        hwnd: isize,
+        class_name: ExplorerTaskbarClass,
+        monitor_rect: RECT,
+    ) -> ExplorerTaskbarSnapshot {
+        ExplorerTaskbarSnapshot {
+            identity: ExplorerTaskbarIdentity {
+                hwnd,
+                process_id: 500,
+                class_name,
+            },
+            monitor_rect,
+            taskbar_rect: RECT {
+                left: monitor_rect.left,
+                top: monitor_rect.bottom - 40,
+                right: monitor_rect.right,
+                bottom: monitor_rect.bottom,
+            },
+            edge: TaskbarEdge::Bottom,
+            originally_visible: true,
+            hidden_by_jasonshell: false,
+        }
+    }
+
+    #[test]
+    fn legacy_suppression_target_is_primary_class_anywhere_or_anything_on_primary_monitor() {
+        use ExplorerTaskbarClass::{Primary, Secondary};
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        assert!(
+            is_legacy_suppression_target(&suppression_taskbar(1, Primary, SUPPRESS_DISPLAY2), p),
+            "Shell_TrayWnd on a non-primary monitor owns Start/Win-key reveal"
+        );
+        assert!(
+            is_legacy_suppression_target(&suppression_taskbar(2, Secondary, p), p),
+            "secondary-class taskbar on the primary monitor is still a reveal surface"
+        );
+        assert!(is_legacy_suppression_target(
+            &suppression_taskbar(3, Primary, p),
+            p
+        ));
+        assert!(
+            !is_legacy_suppression_target(
+                &suppression_taskbar(4, Secondary, SUPPRESS_DISPLAY2),
+                p
+            ),
+            "secondary-class taskbars on other monitors are never hidden by JasonShell"
+        );
+    }
+
+    #[test]
+    fn legacy_reconcile_hides_offprimary_primary_class_and_onprimary_secondary_class_only() {
+        use ExplorerTaskbarClass::{Primary, Secondary};
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        let tray = suppression_taskbar(10, Primary, SUPPRESS_DISPLAY2);
+        let secondary_on_primary = suppression_taskbar(11, Secondary, p);
+        let secondary_on_third = suppression_taskbar(12, Secondary, SUPPRESS_DISPLAY3);
+        let mut hides = Vec::new();
+        let (next, _, failures) = reconcile_primary_taskbar_ownership_core(
+            Vec::new(),
+            vec![tray, secondary_on_primary, secondary_on_third],
+            p,
+            &mut |snapshot| {
+                hides.push(snapshot.identity.hwnd);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(hides, vec![10, 11], "third-monitor secondary stays untouched");
+        assert_eq!(failures, 0);
+        assert_eq!(
+            next,
+            vec![
+                ExplorerTaskbarSnapshot {
+                    hidden_by_jasonshell: true,
+                    ..tray
+                },
+                ExplorerTaskbarSnapshot {
+                    hidden_by_jasonshell: true,
+                    ..secondary_on_primary
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_reconcile_rehides_recreated_offprimary_primary_class_and_onprimary_secondary() {
+        use ExplorerTaskbarClass::{Primary, Secondary};
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        let owned_tray = ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell: true,
+            ..suppression_taskbar(10, Primary, SUPPRESS_DISPLAY2)
+        };
+        let owned_secondary = ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell: true,
+            ..suppression_taskbar(11, Secondary, p)
+        };
+        // Explorer restarted: new hwnds, same class/monitor/edge, visible again.
+        let new_tray = suppression_taskbar(20, Primary, SUPPRESS_DISPLAY2);
+        let new_secondary = suppression_taskbar(21, Secondary, p);
+        let mut hides = Vec::new();
+        let (next, recreations, failures) = reconcile_primary_taskbar_ownership_core(
+            vec![owned_tray, owned_secondary],
+            vec![new_tray, new_secondary],
+            p,
+            &mut |snapshot| {
+                hides.push(snapshot.identity.hwnd);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(hides, vec![20, 21]);
+        assert_eq!((recreations, failures), (2, 0));
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0].identity.hwnd, 20);
+        assert_eq!(next[1].identity.hwnd, 21);
+        assert!(next.iter().all(|s| s.hidden_by_jasonshell));
+    }
+
+    #[test]
+    fn legacy_reconcile_prunes_dead_owned_entry_when_restart_moves_primary_to_primary_monitor() {
+        use ExplorerTaskbarClass::Primary;
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        let dead = ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell: true,
+            ..suppression_taskbar(10, Primary, SUPPRESS_DISPLAY2)
+        };
+        let moved = ExplorerTaskbarSnapshot {
+            edge: TaskbarEdge::Top,
+            taskbar_rect: RECT { left: 0, top: 0, right: 2048, bottom: 40 },
+            ..suppression_taskbar(30, Primary, p)
+        };
+        let (next, _, failures) = reconcile_primary_taskbar_ownership_core(
+            vec![dead],
+            vec![moved],
+            p,
+            &mut |_| Ok(true),
+        )
+        .unwrap();
+        assert_eq!(failures, 0);
+        let hwnds: Vec<isize> = next.iter().map(|s| s.identity.hwnd).collect();
+        assert_eq!(hwnds, vec![30], "dead hwnd 10 must be pruned/replaced");
+        assert!(next[0].hidden_by_jasonshell);
+    }
+
+    #[test]
+    fn legacy_reconcile_rebases_hidden_owned_entry_whose_live_window_moved() {
+        use ExplorerTaskbarClass::Primary;
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        let owned = ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell: true,
+            ..suppression_taskbar(10, Primary, SUPPRESS_DISPLAY2)
+        };
+        // Same window, still hidden (live visibility false), but now on the primary monitor top.
+        let live = ExplorerTaskbarSnapshot {
+            originally_visible: false,
+            edge: TaskbarEdge::Top,
+            taskbar_rect: RECT { left: 0, top: 0, right: 2048, bottom: 40 },
+            ..suppression_taskbar(10, Primary, p)
+        };
+        let mut hides = Vec::new();
+        let (next, _, _) = reconcile_primary_taskbar_ownership_core(
+            vec![owned],
+            vec![live],
+            p,
+            &mut |s| {
+                hides.push(s.identity.hwnd);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert!(hides.is_empty(), "already hidden: no hide call");
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].monitor_rect, live.monitor_rect);
+        assert_eq!(next[0].taskbar_rect, live.taskbar_rect);
+        assert_eq!(next[0].edge, live.edge);
+        assert!(next[0].hidden_by_jasonshell && next[0].originally_visible);
+    }
+
+    #[test]
+    fn legacy_reconcile_failed_hide_never_grows_owned_across_repeated_passes() {
+        use ExplorerTaskbarClass::Primary;
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        let target = suppression_taskbar(10, Primary, SUPPRESS_DISPLAY2);
+        let mut owned = Vec::new();
+        for pass in 0..5 {
+            let (next, _, failures) = reconcile_primary_taskbar_ownership_core(
+                owned,
+                vec![target],
+                p,
+                &mut |_| Ok(false),
+            )
+            .unwrap();
+            assert_eq!(failures, 1, "pass {pass}");
+            assert!(next.len() <= 1, "pass {pass}: owned grew to {}", next.len());
+            owned = next;
+        }
+    }
+
+    #[test]
+    fn legacy_reconcile_hides_a_duplicated_hwnd_once() {
+        use ExplorerTaskbarClass::Primary;
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        let target = suppression_taskbar(10, Primary, SUPPRESS_DISPLAY2);
+        let mut hides = Vec::new();
+        let (next, _, _) = reconcile_primary_taskbar_ownership_core(
+            Vec::new(),
+            vec![target, target],
+            p,
+            &mut |s| {
+                hides.push(s.identity.hwnd);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(hides, vec![10]);
+        assert_eq!(next.len(), 1);
+    }
+
+    #[test]
+    fn select_legacy_suppression_targets_uses_display2_primary_display3_layout() {
+        use ExplorerTaskbarClass::{Primary, Secondary};
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        let tray = suppression_taskbar(1, Primary, SUPPRESS_DISPLAY2);
+        let sec_primary = suppression_taskbar(2, Secondary, p);
+        let sec_d3 = suppression_taskbar(3, Secondary, SUPPRESS_DISPLAY3);
+        let sec_d2 = suppression_taskbar(4, Secondary, SUPPRESS_DISPLAY2);
+        let picked = select_legacy_suppression_targets(vec![tray, sec_primary, sec_d3, sec_d2], p);
+        assert_eq!(picked, vec![tray, sec_primary]);
+    }
+
+    #[test]
+    fn primary_ownership_reconcile_hides_visible_primary_class_on_other_monitor() {
+        let monitor = SUPPRESS_PRIMARY_MONITOR;
+        let other = suppression_taskbar(63, ExplorerTaskbarClass::Primary, SUPPRESS_DISPLAY2);
+        let mut hides = Vec::new();
+        let (next, _, _) = reconcile_primary_taskbar_ownership_core(
+            Vec::new(),
+            vec![other],
+            monitor,
+            &mut |s| {
+                hides.push(s.identity.hwnd);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(hides, vec![63]);
+        assert_eq!(next.len(), 1);
+        assert!(next[0].hidden_by_jasonshell);
+    }
+
+    #[test]
+    fn legacy_reconcile_keeps_live_hidden_secondary_that_stopped_being_a_target() {
+        use ExplorerTaskbarClass::Secondary;
+        let p = SUPPRESS_PRIMARY_MONITOR;
+        // Alive and hidden by us, but after a primary-monitor change it is no longer a target,
+        // so it is absent from `current`. It must stay owned so exit still restores it.
+        let kept = ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell: true,
+            ..suppression_taskbar(11, Secondary, SUPPRESS_DISPLAY2)
+        };
+        let fresh = suppression_taskbar(40, Secondary, p);
+        let mut hides = Vec::new();
+        let (next, _, failures) = reconcile_primary_taskbar_ownership_core(
+            vec![kept],
+            vec![fresh],
+            p,
+            &mut |s| {
+                hides.push(s.identity.hwnd);
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(failures, 0);
+        assert_eq!(hides, vec![40]);
+        let hwnds: Vec<isize> = next.iter().map(|s| s.identity.hwnd).collect();
+        assert!(hwnds.contains(&40), "fresh target owned: {hwnds:?}");
+        assert!(hwnds.contains(&11), "live hidden secondary must stay owned: {hwnds:?}");
+        assert!(next.iter().all(|s| s.hidden_by_jasonshell));
     }
 
     fn snapshots_to_hide_for_test(

@@ -180,7 +180,15 @@ fn signed_non_voidtools_dll_is_refused_by_the_production_load_path_in_release_mo
 
 #[test]
 fn signer_pin_is_exact_not_substring() {
-    for ok in ["voidtools", "VoidTools", " voidtools ", "VOIDTOOLS"] {
+    for ok in [
+        "voidtools",
+        "VoidTools",
+        " voidtools ",
+        "VOIDTOOLS",
+        "voidtools PTY LTD",
+        "VOIDTOOLS pty ltd",
+        " voidtools PTY LTD ",
+    ] {
         assert!(signer_matches_pin(ok), "{ok:?} should match");
     }
     for bad in [
@@ -190,9 +198,29 @@ fn signer_pin_is_exact_not_substring() {
         "evil voidtools",
         "voidtoolsx",
         "",
+        "voidtools PTY LTD evil",
+        "evil voidtools PTY LTD",
+        "voidtools PTY",
+        "voidtools PTY LTDx",
+        "voidtools  PTY LTD",
     ] {
         assert!(!signer_matches_pin(bad), "{bad:?} must not match");
     }
+}
+
+#[test]
+fn genuine_voidtools_sdk_dll_passes_pinned_signature_check() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".local/Everything-SDK/dll/Everything64.dll");
+    if !path.exists() {
+        eprintln!("SKIP: {} not present", path.display());
+        return;
+    }
+    assert!(
+        pinned_signature_valid(&path, None),
+        "genuine voidtools-signed DLL must satisfy the signer pin"
+    );
 }
 
 #[test]

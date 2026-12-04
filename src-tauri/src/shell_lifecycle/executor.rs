@@ -8,8 +8,8 @@ use super::window::EndSessionLatch;
 use super::worker::Executor;
 use crate::appbar::lifecycle_ops as ops;
 use crate::shell_windows::{
-    AUDIO_PANEL_LABEL, CALENDAR_PANEL_LABEL, NOTIFICATION_CENTER_LABEL, SEARCH_PANEL_LABEL,
-    SPEECH_HISTORY_PANEL_LABEL, STACK_POPUP_LABEL, TRAY_PANEL_LABEL,
+    AUDIO_PANEL_LABEL, CALENDAR_PANEL_LABEL, ISLAND_PANEL_LABEL, NOTIFICATION_CENTER_LABEL,
+    SEARCH_PANEL_LABEL, SPEECH_HISTORY_PANEL_LABEL, STACK_POPUP_LABEL, TRAY_PANEL_LABEL,
 };
 use crate::surface_hide::Reason;
 use std::sync::Arc;
@@ -224,6 +224,9 @@ fn hide_open_panels(app: &AppHandle) {
     });
     hide_if_visible(app, NOTIFICATION_CENTER_LABEL, |app| {
         let _ = crate::notification_center::hide_notification_center_for(app, Reason::Relayout);
+    });
+    hide_if_visible(app, ISLAND_PANEL_LABEL, |app| {
+        let _ = crate::island_panel::hide_island_panel_for(app, Reason::Relayout);
     });
     hide_if_visible(app, SPEECH_HISTORY_PANEL_LABEL, |app| {
         let _ = crate::speech_history_panel::hide_speech_history_panel_for(app, Reason::Relayout);

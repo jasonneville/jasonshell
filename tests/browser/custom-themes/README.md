@@ -42,6 +42,8 @@ the installed browser/version and approved temporary directory used for evidence
 & 'C:\Users\jnev1\.agent-browser\browsers\chrome-148.0.7778.97\chrome.exe' --headless=new --remote-debugging-port=9227 --user-data-dir='C:\Users\jnev1\AppData\Local\Temp\opencode\custom-theme-cdp-profile' --no-first-run --no-default-browser-check about:blank
 ```
 
+Note: the CDP helper now refuses any browser that is not `--headless=new` (checked via `/json/version`).
+
 In another terminal run:
 
 ```powershell

@@ -18,6 +18,7 @@ export const SHELL_SURFACES = {
   speechHistoryPanel: 'speech-history-panel',
   calendarPanel: 'calendar-panel',
   notificationCenter: 'notification-center',
+  islandPanel: 'island-panel',
   speechIndicator: 'speech-indicator',
   contextMenuOverlay: 'context-menu-overlay'
 } as const;
@@ -45,6 +46,7 @@ export const SHELL_SURFACE_TITLES: Record<KnownShellSurface, string> = {
   [SHELL_SURFACES.speechHistoryPanel]: 'Speech History Panel',
   [SHELL_SURFACES.calendarPanel]: 'Calendar Panel',
   [SHELL_SURFACES.notificationCenter]: 'Notification Center',
+  [SHELL_SURFACES.islandPanel]: 'Island Panel',
   [SHELL_SURFACES.speechIndicator]: 'Speech Indicator',
   [SHELL_SURFACES.contextMenuOverlay]: 'Context Menu Overlay'
 };

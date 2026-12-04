@@ -4,9 +4,10 @@ import test from 'node:test';
 import { resultsPath } from '../support/browser.mjs';
 import { useBrowser, withFixture } from '../support/harness.mjs';
 
-// PRD-34 journeys on the production TopBar in real Chromium: status widgets follow the `system-status` feed, honour the
-// per-widget preference (live and across a reload), hide null values, open the Process Manager from CPU/memory/disk,
-// leave network/battery inert, and cost nothing (no subscription) when every widget is off.
+// PRD-34 journeys on the production TopBar in real Chromium (island pill update: CPU and memory chips moved into the island
+// pill/panel): status widgets follow the `system-status` feed, honour the per-widget preference (live and across a reload),
+// hide null values, open the Process Manager from disk, leave network/battery inert, and cost nothing (no subscription)
+// when every widget AND the island pill are off.
 useBrowser();
 
 const NAME = 'top-bar-status';
@@ -25,6 +26,7 @@ const status = (over = {}) => ({
 });
 const publish = (page, payload) => page.evaluate((value) => window.fixture.publish(value), payload);
 const setWidgets = (page, widgets) => page.evaluate((value) => window.fixture.setWidgets(value), widgets);
+const setIsland = (page, value) => page.evaluate((on) => window.fixture.setMediaWidget(on), value);
 const group = (page) => page.getByRole('group', { name: 'System status' });
 const cpu = (page) => page.getByRole('button', { name: /^CPU usage/ });
 const memory = (page) => page.getByRole('button', { name: /^Memory usage/ });
@@ -42,8 +44,8 @@ test('widgets render from the feed, update on new frames and stay between the co
     await open(page, base);
     await group(page).waitFor();
     assert.match(await battery(page).innerText(), /80%/);
-    assert.match(await cpu(page).innerText(), /CPU 12%/);
-    assert.match(await memory(page).innerText(), /RAM 63%/);
+    assert.equal(await count(cpu(page)), 0, 'the CPU chip moved into the island panel');
+    assert.equal(await count(memory(page)), 0, 'the memory chip moved into the island panel');
     assert.equal(await network(page).getAttribute('aria-label'), 'Network connected, Wi-Fi');
     assert.equal(await count(disk(page)), 0, 'disk is off by default');
 
@@ -61,23 +63,24 @@ test('widgets render from the feed, update on new frames and stay between the co
     await shot(page, 'widgets-default');
 
     await publish(page, status({ battery: { percent: 79, charging: true, onAc: true, saver: false, minutesRemaining: null }, network: { state: 'offline', kind: null }, cpuPercent: 97, memoryPercent: 64 }));
-    await until(page, "/CPU 97%/.test(document.body.innerText)");
+    await until(page, "/^Battery 79%/.test(document.querySelector('[aria-label^=\"Battery\"]')?.getAttribute('aria-label') ?? '')");
     assert.match(await battery(page).getAttribute('aria-label'), /^Battery 79%.*charging/i);
     assert.equal(await network(page).getAttribute('aria-label'), 'Network offline');
-    assert.match(await memory(page).innerText(), /RAM 64%/);
+    assert.equal(await count(memory(page)), 0);
     await shot(page, 'widgets-updated');
   });
 });
 
-test('null values hide their widget: a desktop has no battery, the first CPU sample is blank', async () => {
+test('null values hide their widget: a desktop has no battery, an unreadable disk is blank', async () => {
   await withFixture(NAME, 'null-values', {}, async ({ page, base }) => {
     await open(page, base);
-    await publish(page, status({ battery: null, cpuPercent: null }));
-    await until(page, "!document.querySelector('[aria-label^=\"Battery\"]') && !document.querySelector('button[aria-label^=\"CPU usage\"]')");
-    assert.equal(await count(memory(page)), 1);
+    await setWidgets(page, { battery: true, network: true, cpu: true, memory: true, disk: true });
+    await disk(page).waitFor();
+    await publish(page, status({ battery: null, disk: null }));
+    await until(page, "!document.querySelector('[aria-label^=\"Battery\"]') && !document.querySelector('button[aria-label^=\"Disk \"]')");
     assert.equal(await count(network(page)), 1);
     await publish(page, status());
-    await until(page, "!!document.querySelector('button[aria-label^=\"CPU usage\"]') && !!document.querySelector('[aria-label^=\"Battery\"]')");
+    await until(page, "!!document.querySelector('button[aria-label^=\"Disk \"]') && !!document.querySelector('[aria-label^=\"Battery\"]')");
   });
 });
 
@@ -85,40 +88,48 @@ test('Settings switches (preferences lane) show and hide widgets live and surviv
   await withFixture(NAME, 'preferences', {}, async ({ page, base }) => {
     await open(page, base);
     await group(page).waitFor();
-    await setWidgets(page, { battery: true, network: true, cpu: false, memory: true, disk: true });
-    await until(page, "!document.querySelector('button[aria-label^=\"CPU usage\"]') && !!document.querySelector('button[aria-label^=\"Disk \"]')");
+    await setWidgets(page, { battery: true, network: false, cpu: true, memory: true, disk: true });
+    await until(page, "!document.querySelector('[aria-label^=\"Network\"]') && !!document.querySelector('button[aria-label^=\"Disk \"]')");
     assert.match(await disk(page).innerText(), /C: 41% free/);
+    assert.equal(await count(cpu(page)), 0, 'cpu flag on still renders no chip');
+    assert.equal(await count(memory(page)), 0, 'memory flag on still renders no chip');
 
     await open(page, base); // reload: the Rust-owned preference document is restored
     await group(page).waitFor();
-    assert.equal(await count(cpu(page)), 0);
     assert.equal(await count(disk(page)), 1);
-    assert.equal(await count(memory(page)), 1);
+    assert.equal(await count(network(page)), 0);
+    assert.equal(await count(cpu(page)), 0);
+    assert.equal(await count(memory(page)), 0);
   });
 });
 
-test('with every widget off the group disappears and the bar holds no system-status subscription', async () => {
+test('with every widget off the group disappears; only the island pill keeps the system-status subscription', async () => {
   await withFixture(NAME, 'all-off', {}, async ({ page, base }) => {
     await open(page, base);
     await group(page).waitFor();
     assert.equal(await page.evaluate(() => window.fixture.subscribers()), 1);
     await setWidgets(page, { battery: false, network: false, cpu: false, memory: false, disk: false });
     await until(page, "!document.querySelector('[role=\"group\"][aria-label=\"System status\"]')");
+    assert.equal(await page.evaluate(() => window.fixture.subscribers()), 1, 'the island pill still follows CPU/RAM');
+    await setIsland(page, false);
     await until(page, 'window.fixture.subscribers() === 0');
-    await setWidgets(page, { battery: false, network: false, cpu: false, memory: true, disk: false });
+    await setWidgets(page, { battery: false, network: false, cpu: true, memory: true, disk: false });
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    assert.equal(await page.evaluate(() => window.fixture.subscribers()), 0, 'cpu/memory flags alone never subscribe');
+    await setWidgets(page, { battery: false, network: false, cpu: false, memory: false, disk: true });
     await until(page, 'window.fixture.subscribers() === 1');
-    assert.equal(await count(memory(page)), 1);
+    assert.equal(await count(disk(page)), 1);
   });
 });
 
-test('CPU, memory and disk open the Process Manager; network and battery are inert', async () => {
+test('disk opens the Process Manager; network and battery are inert', async () => {
   await withFixture(NAME, 'clicks', {}, async ({ page, base }) => {
     await open(page, base);
     await setWidgets(page, { battery: true, network: true, cpu: true, memory: true, disk: true });
     await disk(page).waitFor();
     const opens = () => page.evaluate(() => window.fixture.calls('show_process_manager').map((call) => call.args.request));
 
-    for (const [index, widget] of [cpu(page), memory(page), disk(page)].entries()) {
+    for (const [index, widget] of [disk(page)].entries()) {
       await widget.click();
       await until(page, `window.fixture.calls('show_process_manager').length === ${index + 1}`);
     }
@@ -128,13 +139,10 @@ test('CPU, memory and disk open the Process Manager; network and battery are ine
       assert.ok(Number.isFinite(request.anchorWidth) && request.anchorWidth > 0);
       assert.ok(request.focusPid == null);
     }
-    const anchors = (await opens()).map((request) => request.anchorLeft);
-    assert.equal(new Set(anchors).size, 3, 'each request is anchored under its own widget');
-
-    // Keyboard: focus + Enter on a widget button opens too.
-    await memory(page).focus();
+    // Keyboard: focus + Enter on the widget button opens too.
+    await disk(page).focus();
     await page.keyboard.press('Enter');
-    await until(page, "window.fixture.calls('show_process_manager').length === 4");
+    await until(page, "window.fixture.calls('show_process_manager').length === 2");
 
     // Inert widgets: no button role, no open/show/launch command on click.
     assert.equal(await page.getByRole('button', { name: /^Network/ }).count(), 0);
@@ -151,11 +159,12 @@ test('CPU, memory and disk open the Process Manager; network and battery are ine
 test('a feed error hides the widgets and a later good frame brings them back without a reload', async () => {
   await withFixture(NAME, 'recovery', {}, async ({ page, base }) => {
     await open(page, base);
-    await cpu(page).waitFor();
+    await setWidgets(page, { battery: true, network: true, cpu: true, memory: true, disk: true });
+    await disk(page).waitFor();
     await page.evaluate(() => window.fixture.fail('failed'));
-    await until(page, "!document.querySelector('button[aria-label^=\"CPU usage\"]')");
+    await until(page, "!document.querySelector('button[aria-label^=\"Disk \"]')");
     await page.evaluate(() => window.fixture.fail(null));
-    await publish(page, status({ cpuPercent: 44 }));
-    await until(page, '/CPU 44%/.test(document.body.innerText)');
+    await publish(page, status({ disk: { root: 'C:\\', freePercent: 44, freeBytes: 1024 } }));
+    await until(page, '/44% free/.test(document.body.innerText)');
   });
 });

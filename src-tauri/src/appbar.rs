@@ -1121,11 +1121,9 @@ fn run_activation_side_effects(
         }
     } else {
         effects.hidden_explorer_taskbars = try_effect!(
-            explorer::hide_primary_taskbar_if_needed(monitor_rect),
+            explorer::hide_primary_taskbars_if_needed(monitor_rect),
             effects
-        )
-        .into_iter()
-        .collect();
+        );
         if !effects.hidden_explorer_taskbars.is_empty() {
             try_effect!(
                 set_work_area_with_retry_or_warn(
@@ -1165,8 +1163,10 @@ fn run_activation_side_effects(
         ),
         effects
     );
-    if let Some(snapshot) = effects.hidden_explorer_taskbars.first().copied() {
-        if !try_effect!(explorer::enforce_taskbar_hidden(snapshot), effects) {
+    for snapshot in effects.hidden_explorer_taskbars.clone() {
+        if snapshot.originally_visible
+            && !try_effect!(explorer::enforce_taskbar_hidden(snapshot), effects)
+        {
             tracing::warn!("Explorer taskbar remained visible after startup retries; guard thread will continue enforcement");
         }
     }
@@ -1194,8 +1194,10 @@ fn run_activation_side_effects(
         ),
         effects
     );
-    if let Some(snapshot) = effects.hidden_explorer_taskbars.first().copied() {
-        if !try_effect!(explorer::enforce_taskbar_hidden(snapshot), effects) {
+    for snapshot in effects.hidden_explorer_taskbars.clone() {
+        if snapshot.originally_visible
+            && !try_effect!(explorer::enforce_taskbar_hidden(snapshot), effects)
+        {
             tracing::warn!(
                 "Explorer taskbar was still visible after shell surfaces finished showing"
             );

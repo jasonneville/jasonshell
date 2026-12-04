@@ -18,6 +18,7 @@
       "calendar-panel",
       "command-panel",
       "context-menu-overlay",
+      "island-panel",
       "notification-center",
       "process-manager",
       "quick-command-notification",
@@ -534,6 +535,15 @@
     "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
   },
   {
+    "name": "hide_island_panel",
+    "path": "island_panel::hide_island_panel",
+    "windows": [
+      "island-panel",
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "hide_notification_center",
     "path": "notification_center::hide_notification_center",
     "windows": [
@@ -825,6 +835,7 @@
     "name": "media_control",
     "path": "media_session::media_control",
     "windows": [
+      "island-panel",
       "top-bar"
     ],
     "thread": "async",
@@ -1446,6 +1457,14 @@
     "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
   },
   {
+    "name": "show_island_panel",
+    "path": "island_panel::show_island_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "show_notification_center",
     "path": "notification_center::show_notification_center",
     "windows": [
@@ -1888,6 +1907,7 @@
       "calendar-panel",
       "command-panel",
       "context-menu-overlay",
+      "island-panel",
       "notification-center",
       "process-manager",
       "quick-command-notification",
@@ -1924,6 +1944,7 @@
       "audio-panel",
       "calendar-panel",
       "command-panel",
+      "island-panel",
       "notification-center",
       "process-manager",
       "quick-launch-panel",
@@ -1942,6 +1963,7 @@
       "audio-panel",
       "calendar-panel",
       "command-panel",
+      "island-panel",
       "notification-center",
       "process-manager",
       "quick-launch-panel",
@@ -2022,6 +2044,7 @@
       "calendar-panel",
       "command-panel",
       "context-menu-overlay",
+      "island-panel",
       "notification-center",
       "process-manager",
       "quick-command-notification",

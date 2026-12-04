@@ -12,6 +12,8 @@ node tests/browser/close-parity/terminal.mjs
 node --test tests/browser/close-parity/focus-paint.test.mjs
 ```
 
+Note: the CDP helper (`custom-themes/cdp.mjs`) now refuses any browser whose `/json/version` is not headless.
+
 Run suites sequentially for trusted keyboard focus. Both accept optional CDP URL, Vite URL, and output directory (in that order). Use a distinct output directory for baseline and post-change runs. JSON reports and PNGs go under `test-results/` by default. These mount production Svelte components with the official Tauri mock bridge, not native windows; neither native focus/blur nor DWM contrast can be certified here. Runner uses the existing CDP helper because the installed agent-browser CLI timed out.
 
 Pinned `0194489` evidence: `test-results/close-parity-baseline/report.json` and PNGs captured all 24 anchored combinations. Click, Space, and Escape each dispatched their original hide command exactly once; Audio and Speech failed icon parity, and Tray used the same glyph but different chrome.

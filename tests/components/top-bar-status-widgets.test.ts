@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
 import { installTopBarEnv, type TopBarEnv } from '../support/topBarHarness';
 
+// PRD-34 (island pill update): the top bar keeps battery, network and disk. The CPU and memory chips moved into the island
+// pill/panel (tests/components/top-bar-island-pill.test.ts, island-panel-surface.test.ts): `cpu`/`memory` flags still parse
+// but never render a chip, and the pill (while `mediaWidget` is on) also holds the `system-status` subscription, so the
+// "no subscription" cases below turn `mediaWidget` off as well.
 // PRD-34: system status widgets in the top bar. Rust owns the `system-status` feed topic (top-bar window only);
 // the renderer shows battery / network / CPU / memory / disk in a fixed group between the reorderable controls and
 // the clock, driven ONLY by feed frames, gated by the `topBarWidgets` preference, hidden when a value is null.
@@ -10,7 +14,7 @@ import { installTopBarEnv, type TopBarEnv } from '../support/topBarHarness';
 // Accessible contract pinned here (labels come from src/features/top-bar/systemStatus.ts):
 //  * the group is `role="group"` named "System status";
 //  * battery and network are read-only status elements found by label; network is NEVER a button (no safe open path);
-//  * CPU, memory and disk are buttons named by their label; a click calls `show_process_manager` (toggle).
+//  * disk is a button named by its label; a click calls `show_process_manager` (toggle). CPU / memory render nothing here.
 vi.mock('@tauri-apps/api/event', async () => (await import('../support/topBarHarness')).eventMockFactory());
 vi.mock('@tauri-apps/api/window', async () => (await import('../support/topBarHarness')).windowMockFactory());
 vi.mock('@tauri-apps/api/webviewWindow', async () => (await import('../support/topBarHarness')).webviewMockFactory());
@@ -31,8 +35,8 @@ let env: TopBarEnv;
 beforeEach(() => { env = installTopBarEnv(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-function seed(widgets: Record<string, boolean> | undefined, payload: unknown = status()) {
-  if (widgets) env.uiState.seed('preferences', { topBarWidgets: widgets });
+function seed(widgets: Record<string, boolean> | undefined, payload: unknown = status(), mediaWidget?: boolean) {
+  if (widgets) env.uiState.seed('preferences', { topBarWidgets: widgets, ...(mediaWidget === undefined ? {} : { mediaWidget }) });
   if (payload !== undefined) env.feed.publish('system-status', payload);
 }
 async function mount() {
@@ -50,14 +54,14 @@ const diskBtn = () => screen.queryByRole('button', { name: /^Disk / });
 const subscribed = () => env.feed.subscribers('system-status').map((sub) => sub.label);
 
 describe('PRD-34 top-bar status widgets', () => {
-  it('renders battery, network, CPU and memory by default and keeps disk off', async () => {
+  it('renders battery and network by default, never a CPU or memory chip, and keeps disk off', async () => {
     seed(undefined);
     await mount();
     await waitFor(() => expect(batteryEl()).toBeTruthy());
     expect(batteryEl()!.textContent).toContain('80%');
     expect(networkEl()!.getAttribute('aria-label')).toBe('Network connected, Wi-Fi');
-    expect(cpuBtn()!.textContent).toContain('CPU 12%');
-    expect(memoryBtn()!.textContent).toContain('RAM 63%');
+    expect(cpuBtn()).toBeNull();
+    expect(memoryBtn()).toBeNull();
     expect(diskBtn()).toBeNull();
     expect(subscribed()).toEqual(['top-bar']);
   });
@@ -98,20 +102,19 @@ describe('PRD-34 top-bar status widgets', () => {
     }));
     await waitFor(() => expect(batteryEl()!.getAttribute('aria-label')).toMatch(/^Battery 79%.*charging/i));
     expect(networkEl()!.getAttribute('aria-label')).toBe('Network offline');
-    expect(cpuBtn()!.textContent).toContain('CPU 97%');
-    expect(cpuBtn()!.getAttribute('aria-label')).toBe('CPU usage 97 percent');
-    expect(memoryBtn()!.textContent).toContain('RAM 64%');
     expect(diskBtn()!.textContent).toContain('40% free');
+    expect(cpuBtn()).toBeNull();
+    expect(memoryBtn()).toBeNull();
   });
 
   it('a desktop (battery null) hides only the battery widget', async () => {
     seed(ALL_ON, status({ battery: null }));
     await mount();
-    await screen.findByRole('button', { name: /^CPU usage/ });
+    await screen.findByRole('button', { name: /^Disk / });
     expect(batteryEl()).toBeNull();
     expect(screen.queryByLabelText(/^Battery/)).toBeNull();
     expect(networkEl()).toBeTruthy();
-    expect(memoryBtn()).toBeTruthy();
+    expect(diskBtn()).toBeTruthy();
   });
 
   it('a battery that disappears (or returns) follows the feed', async () => {
@@ -124,16 +127,22 @@ describe('PRD-34 top-bar status widgets', () => {
     await waitFor(() => expect(batteryEl()!.textContent).toContain('15%'));
   });
 
-  it('first CPU sample (null) and unreadable disk (null) hide those widgets, not the group', async () => {
-    seed(ALL_ON, status({ cpuPercent: null, disk: null }));
+  it('an unreadable disk (null) hides that widget, not the group', async () => {
+    seed(ALL_ON, status({ disk: null }));
     await mount();
-    await waitFor(() => expect(memoryBtn()).toBeTruthy());
-    expect(cpuBtn()).toBeNull();
+    await waitFor(() => expect(networkEl()).toBeTruthy());
     expect(diskBtn()).toBeNull();
     expect(group()).toBeTruthy();
     env.feed.publish('system-status', status());
-    await waitFor(() => expect(cpuBtn()).toBeTruthy());
-    expect(diskBtn()).toBeTruthy();
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
+  });
+
+  it('a null CPU sample never hides the other widgets', async () => {
+    seed(ALL_ON, status({ cpuPercent: null }));
+    await mount();
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
+    expect(networkEl()).toBeTruthy();
+    expect(batteryEl()).toBeTruthy();
   });
 
   it('battery states: saver, plugged in and critical are announced', async () => {
@@ -149,30 +158,28 @@ describe('PRD-34 top-bar status widgets', () => {
   it.each([
     ['battery', batteryEl],
     ['network', networkEl],
-    ['cpu', cpuBtn],
-    ['memory', memoryBtn],
     ['disk', diskBtn]
   ])('turning only %s off removes only that widget', async (key, find) => {
     seed({ ...ALL_ON, [key as string]: false });
     await mount();
     await waitFor(() => expect(group()).toBeTruthy());
     expect(find()).toBeNull();
-    const others = [batteryEl, networkEl, cpuBtn, memoryBtn, diskBtn].filter((fn) => fn !== find);
+    const others = [batteryEl, networkEl, diskBtn].filter((fn) => fn !== find);
     for (const other of others) expect(other()).toBeTruthy();
   });
 
   it('toggling a preference live shows and hides the widget without a remount', async () => {
     seed(ALL_ON);
     await mount();
-    await waitFor(() => expect(cpuBtn()).toBeTruthy());
-    env.uiState.seed('preferences', { topBarWidgets: { ...ALL_ON, cpu: false } });
-    await waitFor(() => expect(cpuBtn()).toBeNull());
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
+    env.uiState.seed('preferences', { topBarWidgets: { ...ALL_ON, disk: false } });
+    await waitFor(() => expect(diskBtn()).toBeNull());
     env.uiState.seed('preferences', { topBarWidgets: ALL_ON });
-    await waitFor(() => expect(cpuBtn()).toBeTruthy());
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
   });
 
-  it('with every widget off there is no group and no system-status subscription (no polling cost)', async () => {
-    seed(ALL_OFF);
+  it('with every widget off and the island off there is no group and no system-status subscription (no polling cost)', async () => {
+    seed(ALL_OFF, status(), false);
     await mount();
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(group()).toBeNull();
@@ -180,14 +187,14 @@ describe('PRD-34 top-bar status widgets', () => {
     expect(env.feed.subscribeCalls.filter((call) => call.topic === 'system-status')).toEqual([]);
   });
 
-  it('subscribes when the first widget is enabled and unsubscribes when the last is disabled', async () => {
-    seed(ALL_OFF);
+  it('subscribes when the first widget is enabled and unsubscribes when the last is disabled (island off)', async () => {
+    seed(ALL_OFF, status(), false);
     await mount();
     expect(subscribed()).toEqual([]);
-    env.uiState.seed('preferences', { topBarWidgets: { ...ALL_OFF, memory: true } });
+    env.uiState.seed('preferences', { mediaWidget: false, topBarWidgets: { ...ALL_OFF, disk: true } });
     await waitFor(() => expect(subscribed()).toEqual(['top-bar']));
-    await waitFor(() => expect(memoryBtn()).toBeTruthy());
-    env.uiState.seed('preferences', { topBarWidgets: ALL_OFF });
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
+    env.uiState.seed('preferences', { mediaWidget: false, topBarWidgets: ALL_OFF });
     await waitFor(() => expect(subscribed()).toEqual([]));
     expect(group()).toBeNull();
   });
@@ -204,22 +211,22 @@ describe('PRD-34 top-bar status widgets', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     seed(ALL_ON);
     await mount();
-    await waitFor(() => expect(cpuBtn()).toBeTruthy());
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
     env.feed.publish('system-status', { cpuPercent: 'lots', memoryPercent: 500 });
-    await waitFor(() => expect(cpuBtn()).toBeNull());
-    expect(memoryBtn()).toBeNull();
+    await waitFor(() => expect(diskBtn()).toBeNull());
+    expect(batteryEl()).toBeNull();
     expect(screen.queryByText(/NaN|undefined|null/)).toBeNull();
-    env.feed.publish('system-status', status({ cpuPercent: 33 }));
-    await waitFor(() => expect(cpuBtn()!.textContent).toContain('CPU 33%'));
+    env.feed.publish('system-status', status({ disk: { root: 'C:\\', freePercent: 33, freeBytes: 1024 } }));
+    await waitFor(() => expect(diskBtn()!.textContent).toContain('33% free'));
     env.feed.fail('system-status', 'failed');
-    await waitFor(() => expect(cpuBtn()).toBeNull());
+    await waitFor(() => expect(diskBtn()).toBeNull());
     expect(screen.getByRole('button', { name: /^Open calendar/ })).toBeTruthy();
   });
 
   it('keeps the other top-bar controls working beside the widgets', async () => {
     seed(ALL_ON);
     await mount();
-    await waitFor(() => expect(cpuBtn()).toBeTruthy());
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Open persistent terminal' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open search' })).toBeTruthy();
   });
@@ -229,8 +236,6 @@ describe('PRD-34 widget clicks', () => {
   const processCalls = () => env.ipc.argsOf('show_process_manager');
 
   it.each([
-    ['CPU', cpuBtn],
-    ['memory', memoryBtn],
     ['disk', diskBtn]
   ])('clicking %s toggles the Process Manager anchored under the widget', async (_name, find) => {
     seed(ALL_ON);
@@ -250,9 +255,9 @@ describe('PRD-34 widget clicks', () => {
   it('keyboard activation (Enter and Space) of a widget button opens the Process Manager', async () => {
     seed(ALL_ON);
     await mount();
-    await waitFor(() => expect(cpuBtn()).toBeTruthy());
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
     env.ipc.reset();
-    const button = cpuBtn()!;
+    const button = diskBtn()!;
     button.focus();
     expect(document.activeElement).toBe(button);
     // A real browser turns Enter/Space on a button into a click with detail 0.
@@ -264,13 +269,13 @@ describe('PRD-34 widget clicks', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     seed(ALL_ON);
     await mount();
-    await waitFor(() => expect(cpuBtn()).toBeTruthy());
+    await waitFor(() => expect(diskBtn()).toBeTruthy());
     env.ipc.on('show_process_manager', () => { throw new Error('denied'); });
-    await fireEvent.click(cpuBtn()!);
+    await fireEvent.click(diskBtn()!);
     await waitFor(() => expect(error).toHaveBeenCalled());
-    expect(cpuBtn()).toBeTruthy();
-    env.feed.publish('system-status', status({ cpuPercent: 50 }));
-    await waitFor(() => expect(cpuBtn()!.textContent).toContain('CPU 50%'));
+    expect(diskBtn()).toBeTruthy();
+    env.feed.publish('system-status', status({ disk: { root: 'C:\\', freePercent: 50, freeBytes: 1024 } }));
+    await waitFor(() => expect(diskBtn()!.textContent).toContain('50% free'));
   });
 
   it('the network widget is read-only: it is not a button and a click calls no open/show command', async () => {

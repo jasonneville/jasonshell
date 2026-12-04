@@ -79,6 +79,8 @@ export const commands = {
 	hideCalendarPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_calendar_panel", undefined, options),
 	hideCommandPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_command_panel", undefined, options),
 	hideContextMenuOverlay: (request: ContextMenuOverlayHideRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_context_menu_overlay", { request }, options),
+	/**  A panel that was never created is already hidden: still tells the top bar it is closed. */
+	hideIslandPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_island_panel", undefined, options),
 	/**  A flyout that was never created is already hidden: still tells the top bar it is closed. */
 	hideNotificationCenter: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_notification_center", undefined, options),
 	hideProcessManager: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_process_manager", undefined, options),
@@ -223,6 +225,8 @@ export const commands = {
 	 */
 	showCommandPanel: (request: ShowCommandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_command_panel", { request }, options),
 	showContextMenuOverlay: (request: ContextMenuOverlayShowRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_context_menu_overlay", { request }, options),
+	/**  Opens (or, with `toggle`, closes) the panel under the pill. */
+	showIslandPanel: (request: ShowIslandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_island_panel", { request }, options),
 	/**  Opens (or, with `toggle`, closes) the flyout under the bell. */
 	showNotificationCenter: (request: ShowNotificationCenterRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_notification_center", { request }, options),
 	/**
@@ -387,6 +391,11 @@ export type AudioDeviceInfo = {
 	flow: string,
 	isDefault: boolean,
 	state: string,
+};
+
+/**  Wire payload of the topic. */
+export type AudioPeakSnapshot = {
+	peak: number | null,
 };
 
 export type AudioSessionInfo = {
@@ -1585,6 +1594,14 @@ export type ShowCommandPanelRequest = {
 	focusInputs?: boolean,
 };
 
+export type ShowIslandPanelRequest = {
+	/**  The pill's left edge, CSS px relative to the top bar window. */
+	anchorLeft: number | null,
+	anchorWidth: number | null,
+	/**  A second click on the pill closes an open panel instead of reopening it. */
+	toggle: boolean,
+};
+
 export type ShowNotificationCenterRequest = {
 	anchorLeft: number | null,
 	anchorWidth: number | null,
@@ -2135,7 +2152,7 @@ export type StateSubscribed = {
 };
 
 /**  Every feed topic that has shipped. Mirrors [`topics::TOPICS`] exactly (unit test below). */
-export type StateTopic = "settings" | "ui-state" | "stack-pins" | "taskbar-windows" | "taskbar-launchers" | "audio" | "tray-icons" | "quick-command-history" | "speech-status" | "speech-history" | "speech-model" | "updater" | "system-status" | "media" | "virtual-desktops" | "notification-center";
+export type StateTopic = "settings" | "ui-state" | "stack-pins" | "taskbar-windows" | "taskbar-launchers" | "audio" | "tray-icons" | "quick-command-history" | "speech-status" | "speech-history" | "speech-model" | "updater" | "system-status" | "media" | "virtual-desktops" | "notification-center" | "audio-peak";
 
 export type StopQuickCommandRequest = {
 	id: string,
@@ -2596,6 +2613,7 @@ export const COMMAND_NAMES = {
 	hideCalendarPanel: "hide_calendar_panel",
 	hideCommandPanel: "hide_command_panel",
 	hideContextMenuOverlay: "hide_context_menu_overlay",
+	hideIslandPanel: "hide_island_panel",
 	hideNotificationCenter: "hide_notification_center",
 	hideProcessManager: "hide_process_manager",
 	hideQuickLaunchPanel: "hide_quick_launch_panel",
@@ -2696,6 +2714,7 @@ export const COMMAND_NAMES = {
 	showCenteredSearchPanel: "show_centered_search_panel",
 	showCommandPanel: "show_command_panel",
 	showContextMenuOverlay: "show_context_menu_overlay",
+	showIslandPanel: "show_island_panel",
 	showNotificationCenter: "show_notification_center",
 	showProcessManager: "show_process_manager",
 	showQuickLaunchPanel: "show_quick_launch_panel",
@@ -2768,7 +2787,7 @@ export type CommandName = (typeof COMMAND_NAMES)[keyof typeof COMMAND_NAMES];
 /** Window labels (or `prefix*` globs) allowed to call each command. */
 export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"ack_stack_terminal_output": ["terminal-panel"],
-	"ack_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"ack_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"act_on_quick_command_notification": ["quick-command-notification"],
 	"activate_task_gallery_window": ["task-gallery"],
 	"activate_task_window": ["bottom-bar", "secondary-bar-*", "top-bar"],
@@ -2822,6 +2841,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"hide_calendar_panel": ["calendar-panel", "top-bar"],
 	"hide_command_panel": ["command-panel", "top-bar"],
 	"hide_context_menu_overlay": ["context-menu-overlay"],
+	"hide_island_panel": ["island-panel", "top-bar"],
 	"hide_notification_center": ["notification-center", "top-bar"],
 	"hide_process_manager": ["process-manager"],
 	"hide_quick_launch_panel": ["bottom-bar", "quick-launch-panel"],
@@ -2853,7 +2873,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"load_shell_settings": ["command-panel"],
 	"mark_notifications_read": ["notification-center"],
 	"maximize_task_window": ["task-preview"],
-	"media_control": ["top-bar"],
+	"media_control": ["island-panel", "top-bar"],
 	"migrate_ui_state_if_absent": ["bottom-bar", "settings-panel", "top-bar"],
 	"new_stack_folder": ["stack-popup"],
 	"new_stack_text_file": ["stack-popup"],
@@ -2922,6 +2942,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"show_centered_search_panel": ["top-bar"],
 	"show_command_panel": ["top-bar"],
 	"show_context_menu_overlay": ["bottom-bar", "top-bar"],
+	"show_island_panel": ["top-bar"],
 	"show_notification_center": ["top-bar"],
 	"show_process_manager": ["top-bar"],
 	"show_quick_launch_panel": ["bottom-bar"],
@@ -2974,10 +2995,10 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"stop_stack_folder_watch": ["stack-popup"],
 	"stop_stack_terminal": ["terminal-panel"],
 	"stop_terminal_panel_sessions": [],
-	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"suggest_stack_paths": ["stack-popup"],
-	"surface_closed_ack": ["audio-panel", "calendar-panel", "command-panel", "notification-center", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
-	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "notification-center", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
+	"surface_closed_ack": ["audio-panel", "calendar-panel", "command-panel", "island-panel", "notification-center", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
+	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "island-panel", "notification-center", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
 	"sync_task_gallery_thumbnails": ["task-gallery"],
 	"take_quick_command_notification_target": ["command-panel"],
 	"toggle_stack_popup": ["top-bar"],
@@ -2985,7 +3006,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"trust_stack_git_repository": ["stack-popup"],
 	"undo_stack_move": ["stack-popup"],
 	"unpin_stack_folder": ["top-bar"],
-	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"write_stack_terminal": ["terminal-panel"],
 };
 
@@ -3010,6 +3031,8 @@ export const EVENTS = {
 	calendarPanelClosed: "calendar-panel:closed",
 	notificationCenterOpen: "notification-center:open",
 	notificationCenterClosed: "notification-center:closed",
+	islandPanelOpen: "island-panel:open",
+	islandPanelClosed: "island-panel:closed",
 	commandPanelClosed: "command-panel:closed",
 	terminalPanelOpen: "terminal-panel:open",
 	terminalPanelClosed: "terminal-panel:closed",

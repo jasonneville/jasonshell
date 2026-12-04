@@ -847,7 +847,7 @@ pub(super) fn rehide_with(
         explorer::reconcile_primary_taskbar_ownership_core(
             owned.clone(),
             live.into_iter()
-                .filter(|snapshot| snapshot.monitor_rect == new_monitor)
+                .filter(|snapshot| explorer::is_legacy_suppression_target(snapshot, new_monitor))
                 .collect(),
             new_monitor,
             &mut hide,
@@ -864,9 +864,8 @@ pub(super) fn rehide_with(
     };
     let mut still_visible = false;
     for snapshot in &after {
-        let eligible = all_monitors
-            || (snapshot.identity.class_name == ExplorerTaskbarClass::Primary
-                && snapshot.monitor_rect == new_monitor);
+        let eligible =
+            all_monitors || explorer::is_legacy_suppression_target(snapshot, new_monitor);
         // Only taskbars matching something we own (same class on the same
         // monitor, after the rebase) count: a visible taskbar on a monitor we
         // never hid (or that the user hides themselves) is not ours to fight.

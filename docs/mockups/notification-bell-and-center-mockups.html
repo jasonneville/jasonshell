@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell: notification bell and notification center mockups</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --surface: rgba(13, 17, 27, 0.985);
+    --raised: #181e2b;
+    --raised-2: #1e2534;
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --active: rgba(138, 167, 255, 0.24);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --on-accent: #0b1020;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --warn: #ffd54f;
+    --err: #ff7789;
+    --shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.48);
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --bar-h: 30px;
+    --spring: cubic-bezier(.34, 1.32, .5, 1);
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  .page { max-width: 1280px; margin: 0 auto; padding: 32px 24px 80px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 960px; }
+  .notes { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+  h2.part { font-size: 19px; color: var(--strong); margin: 48px 0 4px; font-weight: 600; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+  p.part-lede { margin: 0 0 8px; color: var(--muted); max-width: 940px; }
+
+  /* ---------- sticky controls ---------- */
+  .controls { position: sticky; top: 0; z-index: 50; margin: 18px -24px 0; padding: 10px 24px; background: rgba(9, 12, 19, .94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border-soft); display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 12px; }
+  .controls .grp { display: inline-flex; align-items: center; gap: 6px; }
+  .controls .grp > span { color: var(--subtle); text-transform: uppercase; letter-spacing: .07em; font-size: 10.5px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; gap: 2px; background: var(--overlay); }
+  .seg button { border: 0; background: none; border-radius: 999px; padding: 3px 10px; cursor: pointer; color: var(--muted); font-size: 12px; min-height: 24px; }
+  .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent-border); }
+  .seg button:hover { color: var(--text); }
+  .cbutton { border: 1px solid var(--border); background: var(--control); border-radius: 999px; padding: 3px 12px; cursor: pointer; min-height: 26px; font-size: 12px; }
+  .cbutton:hover { border-color: var(--accent-border); background: var(--hover); }
+
+  /* ---------- variant chrome ---------- */
+  section.variant { margin-top: 40px; scroll-margin-top: 70px; }
+  .vhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .vhead .n { font-family: var(--mono); color: var(--accent); }
+  .vhead h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag b { color: var(--text); font-weight: 600; }
+  .tag.feas-a { border-color: rgba(92, 214, 149, .45); } .tag.feas-a b { color: var(--ok); }
+  .tag.feas-b { border-color: rgba(255, 213, 79, .4); } .tag.feas-b b { color: var(--warn); }
+  .tag.rec { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text); }
+  .why { margin: 0 0 10px; color: var(--muted); max-width: 940px; }
+  .state-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin: 0 0 6px 2px; }
+  .caption { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 12px; color: var(--muted); }
+  @media (max-width: 900px) { .caption { grid-template-columns: 1fr; } }
+  .caption div { border-left: 2px solid var(--border); padding-left: 10px; }
+  .caption .pros { border-color: rgba(92, 214, 149, .5); }
+  .caption .cons { border-color: rgba(255, 119, 137, .5); }
+  .caption h4 { margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; }
+  .caption ul { margin: 0; padding-left: 16px; }
+
+  /* ---------- bar slice (mirrors .top-bar right end: widgets, desktop indicator, bell, clock, search) ---------- */
+  .bell-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .bell-row { grid-template-columns: 1fr; } }
+  .slice-wrap { border: 1px solid var(--border-soft); border-radius: var(--r-lg); overflow: hidden; background:
+      radial-gradient(900px 260px at 85% 160%, rgba(87, 70, 180, .35), transparent 60%),
+      linear-gradient(180deg, #0d1220, #0a0d16); }
+  .slice-wrap .under { height: 64px; }
+  .bar { height: var(--bar-h); display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding: 0 10px;
+    background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: var(--inset); font-size: 12px; position: relative; }
+  .bar .spacer { flex: 1; }
+  .bbtn { height: 22px; min-width: 26px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid transparent; background: none; border-radius: var(--r-sm); color: var(--text); flex: 0 0 auto; cursor: pointer; }
+  .bbtn:hover { background: var(--hover); border-color: var(--accent-border); }
+  .bar .readout { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding: 0 4px; white-space: nowrap; }
+  .bar .readout b { color: var(--text); font-weight: 500; }
+  .clock { font-variant-numeric: tabular-nums; padding: 0 6px; white-space: nowrap; height: 22px; display: inline-flex; align-items: center; border-radius: var(--r-sm); }
+  .desk-ind { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 5px; height: 18px; display: inline-flex; align-items: center; }
+  .ic { width: 16px; height: 16px; fill: currentColor; flex: 0 0 auto; }
+  .ic.st { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .bbtn .ic { width: 15px; height: 15px; }
+
+  .zoomer { border: 1px solid var(--border-soft); border-radius: var(--r-lg); background: var(--raised); box-shadow: var(--inset); display: flex; align-items: center; justify-content: center; height: 108px; overflow: hidden; }
+  .zoomer .zbar { zoom: 3; display: flex; align-items: center; gap: 5px; height: var(--bar-h); }
+  .matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 8px; margin-top: 10px; }
+  .mcell { border: 1px solid var(--border-soft); border-radius: var(--r-md); overflow: hidden; background: #0b0f19; }
+  .mcell .mbar { height: 66px; background: var(--raised); display: flex; align-items: center; justify-content: center; box-shadow: var(--inset); }
+  .mcell .mbar .zbar { zoom: 2; display: flex; align-items: center; gap: 4px; }
+  .mcell .lab { padding: 5px 8px 6px; font-size: 11px; color: var(--muted); }
+
+  /* ---------- bell chip base ---------- */
+  .bell { position: relative; height: 22px; min-width: 26px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid transparent; background: none; border-radius: var(--r-sm); color: var(--text); cursor: pointer; flex: 0 0 auto; }
+  .bell:hover { background: var(--hover); border-color: var(--accent-border); }
+  .bell[aria-expanded="true"] { background: var(--active); border-color: var(--accent-border); }
+  .bell .ic { width: 15px; height: 15px; }
+  .bell.dnd { color: var(--muted); }
+  .bell .num { font-variant-numeric: tabular-nums; line-height: 1; pointer-events: none; }
+
+  /* A1 dot, number on hover/focus */
+  .b-a1 .mark { position: absolute; top: 3px; right: 5px; height: 7px; min-width: 7px; border-radius: 999px; background: var(--accent); box-shadow: 0 0 0 2px var(--raised); display: inline-flex; align-items: center; justify-content: center; overflow: hidden; color: transparent; font-size: 0; font-weight: 700; transition: all .18s var(--spring); }
+  .b-a1:hover .mark, .b-a1:focus-visible .mark, .b-a1.peek .mark { top: 50%; right: auto; left: calc(100% - 4px); transform: translateY(-50%); height: 16px; min-width: 16px; padding: 0 5px; font-size: 11px; color: var(--on-accent); }
+  .b-a1:hover .mark, .b-a1:focus-visible .mark { z-index: 3; }
+  .b-a1.dnd .mark { background: var(--subtle); }
+
+  /* A2 notched corner badge: the ring in bar colour cuts the bell so the glyph stays readable */
+  .b-a2 .ic { transform: translateX(-2px); }
+  .b-a2 .mark { position: absolute; top: 0; left: 15px; height: 13px; min-width: 13px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--raised); }
+  .b-a2.w2 { padding-right: 9px; } .b-a2.w3 { padding-right: 14px; }
+  .b-a2.dnd .mark { background: rgba(222, 230, 248, .42); }
+  .b-a2:hover .mark { box-shadow: 0 0 0 2px #26304a; }
+
+  /* A3 count inside the bell */
+  .b-a3 svg { width: 18px; height: 18px; overflow: visible; }
+  .b-a3 .bodyfill { fill: var(--accent); }
+  .b-a3 text { fill: var(--raised); font: 700 10.5px var(--font); text-anchor: middle; dominant-baseline: central; }
+  .b-a3 text.sm { font-size: 8.4px; }
+
+  /* A4 the chip itself becomes the indicator: tinted capsule, number inline */
+  .b-a4.has { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); border-radius: 999px; padding: 0 8px 0 6px; gap: 5px; }
+  .b-a4.has:hover { background: var(--active); }
+  .b-a4 .num { font-size: 12px; font-weight: 600; color: var(--strong); }
+  .b-a4.has.dnd { background: var(--control); border-color: var(--border); color: var(--muted); }
+  .b-a4.has.dnd .num { color: var(--muted); }
+
+  /* A5 superscript numeral, no shape */
+  .b-a5 { align-items: flex-start; padding-top: 4px; gap: 1px; }
+  .b-a5 .ic { width: 14px; height: 14px; margin-top: 0; }
+  .b-a5 .num { font-size: 11px; font-weight: 700; color: var(--accent); margin-top: -2px; letter-spacing: -.02em; }
+  .b-a5.dnd .num { color: var(--subtle); }
+
+  /* A6 the number replaces the bell; hover/focus brings the bell back */
+  .b-a6 .tile { height: 18px; min-width: 18px; padding: 0 4px; border-radius: 5px; border: 1.5px solid var(--accent); color: var(--strong); font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; background: var(--accent-soft); transition: opacity .15s, transform .18s var(--spring); }
+  .b-a6 .ic { position: absolute; opacity: 0; transform: scale(.7); transition: opacity .15s, transform .18s var(--spring); }
+  .b-a6.has:hover .tile, .b-a6.has:focus-visible .tile, .b-a6.has.peek .tile { opacity: 0; transform: scale(.7); }
+  .b-a6.has:hover .ic, .b-a6.has:focus-visible .ic, .b-a6.has.peek .ic { opacity: 1; transform: none; }
+  .b-a6:not(.has) .ic { position: static; opacity: 1; transform: none; }
+  .b-a6.dnd .tile { border-color: var(--subtle); background: none; color: var(--muted); }
+
+  /* A7 bell docked into the clock as one segmented control */
+  .dock { display: inline-flex; align-items: stretch; height: 22px; border-radius: 999px; border: 1px solid var(--border); background: var(--control); }
+  .dock .bell { height: 20px; border-radius: 999px 0 0 999px; padding: 0 6px 0 8px; border: 0; }
+  .dock .bell.has { color: var(--accent); }
+  .dock .bell .num { font-weight: 600; font-size: 12px; color: var(--strong); }
+  .dock .bell.dnd, .dock .bell.dnd .num { color: var(--muted); }
+  .dock .sep { width: 1px; background: var(--border); margin: 4px 0; }
+  .dock .clock { height: 20px; border-radius: 0 999px 999px 0; padding: 0 9px 0 7px; }
+  .dock .clock:hover { background: var(--hover); }
+
+  /* A8 transient count: pops out on arrival, settles to a dot */
+  .b-a8 .mark { position: absolute; top: 3px; left: 15px; height: 6px; min-width: 6px; border-radius: 999px; background: var(--accent); box-shadow: 0 0 0 2px var(--raised); color: transparent; font-size: 0; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; transition: all .22s var(--spring); }
+  .b-a8.loud { padding-right: 8px; }
+  .b-a8.loud .mark { top: 3px; height: 15px; min-width: 15px; left: 18px; padding: 0 5px; font-size: 11px; color: var(--on-accent); position: relative; left: auto; top: auto; box-shadow: none; }
+  .b-a8.loud .ic { animation: ring .7s ease-in-out 1; transform-origin: 50% 10%; }
+  .b-a8.dnd .mark { background: var(--subtle); }
+  @keyframes ring { 0%,100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
+
+  /* A9 ring + subscript tab */
+  .b-a9 .halo { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 1.5px transparent; }
+  .b-a9 .halo .ic { width: 12px; height: 12px; }
+  .b-a9.has .halo { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+  .b-a9.has.dnd .halo { box-shadow: inset 0 0 0 1.5px var(--subtle); color: var(--muted); }
+  .b-a9 .mark { position: absolute; bottom: 0; left: 17px; height: 12px; min-width: 12px; padding: 0 3px; border-radius: 6px; background: var(--raised); border: 1px solid var(--accent); color: var(--strong); font-size: 9.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .b-a9.dnd .mark { border-color: var(--subtle); color: var(--muted); }
+  .b-a9.w2 { padding-right: 9px; } .b-a9.w3 { padding-right: 14px; }
+
+  /* A10 count bar: number sits under the bell as a thin labelled underline */
+  .b-a10 { flex-direction: column; gap: 0; padding: 0 6px; }
+  .b-a10 .ic { width: 13px; height: 13px; margin-top: 1px; }
+  .b-a10 .ul { display: flex; align-items: center; gap: 2px; height: 8px; }
+  .b-a10 .ul i { display: block; height: 2px; width: 6px; border-radius: 1px; background: var(--accent); }
+  .b-a10 .ul .num { font-size: 8.5px; font-weight: 700; color: var(--accent); }
+  .b-a10.dnd .ul i { background: var(--subtle); } .b-a10.dnd .ul .num { color: var(--subtle); }
+
+  @keyframes pop { 0% { transform: scale(.4); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
+  .arrive .mark, .arrive .tile, .arrive .num, .arrive .halo { animation: pop .38s var(--spring); }
+
+  /* ---------- panel stage ---------- */
+  .pstage { position: relative; height: 600px; overflow: hidden; border-radius: var(--r-lg); border: 1px solid var(--border-soft);
+    background:
+      radial-gradient(1200px 400px at 85% 120%, rgba(87, 70, 180, .35), transparent 60%),
+      radial-gradient(700px 300px at 10% 110%, rgba(30, 120, 160, .28), transparent 60%),
+      linear-gradient(180deg, #0d1220, #0a0d16); }
+  .pstage .desk-win { position: absolute; left: 4%; top: 90px; width: 40%; height: 260px; border-radius: var(--r-md); background: rgba(20, 25, 38, .7); border: 1px solid var(--border-soft); }
+  .pstage .desk-win::before { content: ''; display: block; height: 22px; border-bottom: 1px solid var(--border-soft); background: rgba(255,255,255,.03); }
+  .pstage .bar { position: absolute; inset: 0 0 auto 0; z-index: 5; }
+  .panel-slot { position: absolute; top: calc(var(--bar-h) + 6px); right: 92px; z-index: 6; }
+  .panel-slot.sheet { top: var(--bar-h); right: 0; bottom: 0; }
+
+  /* ---------- panel shared ---------- */
+  .np { width: 380px; height: 520px; display: flex; flex-direction: column; color: var(--text); font-size: 13px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-big), var(--inset); overflow: hidden; }
+  .np.enter { animation: penter .2s var(--ease); }
+  @keyframes penter { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
+  .np h4 { margin: 0; font-size: 14px; font-weight: 600; color: var(--strong); }
+  .np .hd { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; }
+  .np .hd .grow { flex: 1; }
+  .np .meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 8px; color: var(--muted); font-size: 12px; min-height: 30px; }
+  .np .list { flex: 1; overflow: auto; padding: 0 8px 10px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+  .np .foot { border-top: 1px solid var(--border-soft); padding: 8px 12px; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+
+  .sw { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; color: var(--muted); border: 0; background: none; padding: 2px; border-radius: 999px; }
+  .sw .trk { width: 30px; height: 16px; border-radius: 999px; background: var(--control); border: 1px solid var(--border); position: relative; transition: background .15s; }
+  .sw .trk::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); transition: transform .18s var(--spring), background .15s; }
+  .sw[aria-checked="true"] { color: var(--text); }
+  .sw[aria-checked="true"] .trk { background: var(--accent); border-color: var(--accent); }
+  .sw[aria-checked="true"] .trk::after { transform: translateX(14px); background: var(--on-accent); }
+  .ghostbtn { border: 1px solid transparent; background: none; border-radius: var(--r-sm); padding: 2px 8px; min-height: 24px; color: var(--muted); cursor: pointer; font-size: 12px; }
+  .ghostbtn:hover { color: var(--text); background: var(--hover); border-color: var(--accent-border); }
+  .xbtn { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-sm); border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; flex: 0 0 auto; opacity: .55; }
+  .xbtn .ic { width: 12px; height: 12px; }
+  .xbtn:hover, .xbtn:focus-visible { opacity: 1; color: var(--text); background: var(--hover); border-color: var(--accent-border); }
+  .ent:hover .xbtn { opacity: 1; }
+  .av { width: 18px; height: 18px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: #0b1020; flex: 0 0 auto; }
+  .av.lg { width: 28px; height: 28px; border-radius: 8px; font-size: 13px; }
+  .t-title { margin: 0; font-weight: 600; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .t-body { margin: 2px 0 0; color: var(--muted); font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .t-time { color: var(--subtle); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+  .newdot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
+  .gname { margin: 10px 4px 4px; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .gname .cnt { color: var(--subtle); font-weight: 400; }
+  .status { margin: 6px 12px; padding: 8px 10px; border-radius: var(--r-md); font-size: 12px; display: flex; gap: 8px; align-items: flex-start; }
+  .status.info { background: rgba(138,167,255,.1); border: 1px solid rgba(138,167,255,.28); color: var(--text); }
+  .status.err { background: rgba(255,119,137,.1); border: 1px solid rgba(255,119,137,.35); color: var(--text); }
+  .status .ic { width: 14px; height: 14px; margin-top: 1px; }
+  .skel { margin: 8px 12px 0; height: 46px; border-radius: var(--r-md); background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.09), rgba(255,255,255,.04)); background-size: 200% 100%; animation: shim 1.3s linear infinite; }
+  @keyframes shim { to { background-position: -200% 0; } }
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 20px 30px; }
+  .empty .ic { width: 30px; height: 30px; color: var(--subtle); }
+  .empty b { color: var(--text); font-weight: 600; font-size: 13.5px; }
+  .empty p { margin: 0; font-size: 12px; }
+
+  /* B1 classic refined */
+  .p1 .ent { display: flex; gap: 8px; align-items: flex-start; padding: 8px 6px 8px 10px; border-radius: var(--r-md); background: var(--overlay); border: 1px solid var(--border-soft); margin-bottom: 4px; position: relative; }
+  .p1 .ent.new { background: rgba(138,167,255,.09); border-color: rgba(138,167,255,.28); }
+  .p1 .ent .txt { flex: 1; min-width: 0; }
+  .p1 .ent .head { display: flex; gap: 8px; align-items: center; }
+  .p1 .ent .head .t-title { flex: 1; }
+  .p1 .divider { display: flex; align-items: center; gap: 8px; margin: 10px 4px 4px; font-size: 11px; color: var(--subtle); text-transform: uppercase; letter-spacing: .07em; }
+  .p1 .divider::after { content: ''; flex: 1; height: 1px; background: var(--border-soft); }
+
+  /* B2 timeline */
+  .p2 .bucket { margin: 10px 4px 4px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--subtle); }
+  .p2 .bucket.new { color: var(--accent); }
+  .p2 .ent { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; padding: 8px 4px 10px 6px; position: relative; border-radius: var(--r-md); }
+  .p2 .ent:hover { background: var(--overlay); }
+  .p2 .ent::before { content: ''; position: absolute; left: 19px; top: 40px; bottom: -4px; width: 1px; background: var(--border-soft); }
+  .p2 .ent.last::before { display: none; }
+  .p2 .ent .src { font-size: 11.5px; color: var(--subtle); display: flex; gap: 6px; align-items: center; }
+  .p2 .ent .src .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--subtle); }
+  .p2 .ent.new .av { box-shadow: 0 0 0 2px var(--raised), 0 0 0 3.5px var(--accent); }
+
+  /* B3 app stacks */
+  .p3 .stack { position: relative; margin: 6px 2px 18px; }
+  .p3 .stack.open { margin-bottom: 10px; }
+  .p3 .card { position: relative; z-index: 2; border-radius: 12px; background: var(--raised-2); border: 1px solid var(--border); padding: 9px 8px 10px 10px; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
+  .p3 .card + .card { margin-top: 6px; }
+  .p3 .ghost { position: absolute; left: 8px; right: 8px; height: 12px; border-radius: 0 0 12px 12px; background: #1a2130; border: 1px solid var(--border-soft); border-top: 0; }
+  .p3 .ghost.g1 { bottom: -7px; z-index: 1; } .p3 .ghost.g2 { bottom: -13px; left: 16px; right: 16px; z-index: 0; background: #161c29; }
+  .p3 .ctop { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .p3 .ctop .app { flex: 1; }
+  .p3 .more { border: 1px solid var(--border); background: var(--control); color: var(--text); border-radius: 999px; font-size: 11.5px; padding: 1px 9px; cursor: pointer; min-height: 22px; }
+  .p3 .more:hover { border-color: var(--accent-border); background: var(--hover); }
+  .p3 .row { display: flex; gap: 8px; align-items: flex-start; }
+  .p3 .row .txt { flex: 1; min-width: 0; }
+  .p3 .card.new { border-color: rgba(138,167,255,.38); }
+
+  /* B4 control-first */
+  .p4 .ctrl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 12px 10px; }
+  .p4 .tile { text-align: left; border: 1px solid var(--border); background: var(--control); border-radius: 10px; padding: 8px 10px; cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; min-height: 52px; }
+  .p4 .tile .ic { grid-row: span 2; width: 18px; height: 18px; }
+  .p4 .tile b { font-weight: 600; font-size: 12.5px; }
+  .p4 .tile small { color: var(--muted); font-size: 11.5px; }
+  .p4 .tile[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .p4 .tile[aria-pressed="true"] small { color: rgba(11,16,32,.75); }
+  .p4 .tile.ro { cursor: default; }
+  .p4 .lhd { display: flex; align-items: center; padding: 4px 12px 6px; border-top: 1px solid var(--border-soft); padding-top: 8px; font-size: 12px; color: var(--muted); }
+  .p4 .lhd .grow { flex: 1; }
+  .p4 .ent { display: flex; gap: 10px; padding: 8px 6px 8px 8px; border-radius: var(--r-md); align-items: flex-start; }
+  .p4 .ent:hover { background: var(--overlay); }
+  .p4 .ent .txt { flex: 1; min-width: 0; }
+  .p4 .ent .src { font-size: 11.5px; color: var(--subtle); display: flex; gap: 6px; }
+  .p4 .ent.new .src { color: var(--accent); }
+
+  /* B5 dense rows */
+  .p5 .sect { margin: 8px 6px 2px; font-size: 11px; color: var(--subtle); text-transform: uppercase; letter-spacing: .07em; display: flex; gap: 6px; }
+  .p5 .ent { border-radius: 6px; }
+  .p5 .rowb { width: 100%; display: flex; gap: 8px; align-items: center; padding: 5px 6px; border: 0; background: none; text-align: left; cursor: pointer; border-radius: 6px; min-height: 30px; }
+  .p5 .ent:hover, .p5 .rowb:focus-visible { background: var(--overlay); }
+  .p5 .rowb .t-title { font-weight: 500; flex: 0 1 auto; max-width: 46%; }
+  .p5 .rowb .snip { flex: 1; min-width: 0; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  .p5 .ent.new .t-title { font-weight: 700; }
+  .p5 .ent .line { display: flex; align-items: center; }
+  .p5 .ent .line .rowb { flex: 1; min-width: 0; }
+  .p5 .exp { padding: 0 34px 8px 32px; color: var(--muted); font-size: 12px; }
+  .p5 .exp .acts { margin-top: 6px; display: flex; gap: 6px; }
+  .p5 .kbd { font-family: var(--mono); font-size: 10.5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--muted); }
+  .p5 .chev { width: 12px; height: 12px; color: var(--subtle); transition: transform .15s; }
+  .p5 .ent.open .chev { transform: rotate(90deg); }
+
+  /* B6 source filter chips */
+  .p6 .chips { display: flex; gap: 6px; padding: 0 12px 8px; }
+  .p6 .chip { border: 1px solid var(--border); background: var(--control); border-radius: 999px; padding: 2px 10px; font-size: 12px; cursor: pointer; color: var(--muted); min-height: 26px; display: inline-flex; gap: 6px; align-items: center; }
+  .p6 .chip .c { font-variant-numeric: tabular-nums; color: var(--subtle); }
+  .p6 .chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text); }
+  .p6 .chip[aria-pressed="true"] .c { color: var(--accent); }
+  .p6 .ent { display: flex; gap: 8px; align-items: flex-start; padding: 8px 6px 8px 8px; border-bottom: 1px solid var(--border-soft); }
+  .p6 .ent:last-child { border-bottom: 0; }
+  .p6 .ent .txt { flex: 1; min-width: 0; }
+  .p6 .ent .head { display: flex; gap: 8px; align-items: center; }
+  .p6 .ent .head .t-title { flex: 1; }
+  .p6 .srcbadge { font-size: 10.5px; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--subtle); }
+  .p6 .ent.new { box-shadow: inset 2px 0 0 var(--accent); }
+
+  /* B7 island drop */
+  .np.p7 { background: #000; border-color: rgba(255,255,255,.1); border-radius: 22px; box-shadow: 0 20px 60px rgba(0,0,0,.7), 0 0 0 1px rgba(138,167,255,.08); transform-origin: 88% 0; }
+  .np.p7.enter { animation: island .32s var(--spring); }
+  @keyframes island { from { opacity: 0; transform: scale(.4, .1); border-radius: 30px; } to { opacity: 1; transform: none; } }
+  .p7 .hd { padding: 14px 16px 6px; }
+  .p7 .pillcount { font-size: 12px; color: var(--accent); background: rgba(138,167,255,.14); border-radius: 999px; padding: 1px 9px; font-weight: 600; }
+  .p7 .iconbtn { width: 30px; height: 30px; border-radius: 50%; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.06); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text); }
+  .p7 .iconbtn .ic { width: 15px; height: 15px; }
+  .p7 .iconbtn:hover { background: rgba(138,167,255,.2); }
+  .p7 .iconbtn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .p7 .list { padding: 4px 10px 12px; }
+  .p7 .ent { display: flex; gap: 10px; align-items: flex-start; padding: 10px 8px 10px 10px; border-radius: 16px; background: #0f121a; margin-bottom: 6px; border: 1px solid rgba(255,255,255,.06); position: relative; overflow: hidden; }
+  .p7 .ent::before { content: ''; position: absolute; left: -30px; top: -30px; width: 80px; height: 80px; border-radius: 50%; background: var(--glow, transparent); filter: blur(26px); opacity: .35; pointer-events: none; }
+  .p7 .ent .txt { flex: 1; min-width: 0; position: relative; }
+  .p7 .ent .head { display: flex; gap: 8px; align-items: baseline; }
+  .p7 .ent .head .t-title { flex: 1; }
+  .p7 .ent.new { border-color: rgba(138,167,255,.32); }
+  .p7 .meta { padding: 0 16px 6px; }
+
+  /* B8 side sheet */
+  .np.p8 { height: 100%; width: 380px; border-radius: 0; border-width: 0 0 0 1px; }
+  .np.p8.enter { animation: sheet .24s var(--ease); }
+  @keyframes sheet { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .p8 .ent { display: flex; gap: 10px; padding: 10px 8px; border-radius: var(--r-md); align-items: flex-start; }
+  .p8 .ent:hover { background: var(--overlay); }
+  .p8 .ent .txt { flex: 1; min-width: 0; }
+  .p8 .ent .head { display: flex; gap: 8px; }
+  .p8 .ent .head .t-title { flex: 1; }
+  .p8 .ent.new .t-title::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin: 0 6px 1px 0; vertical-align: middle; }
+  .p8 .gname { position: sticky; top: 0; background: var(--raised); z-index: 1; padding: 6px 4px; margin: 4px 0 0; }
+  .p8 .qt { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 12px 12px; border-top: 1px solid var(--border-soft); }
+  .p8 .qt .tile { border: 1px solid var(--border); background: var(--control); border-radius: 10px; padding: 8px 10px; min-height: 48px; text-align: left; cursor: pointer; display: flex; gap: 8px; align-items: center; font-size: 12px; }
+  .p8 .qt .tile .ic { width: 16px; height: 16px; }
+  .p8 .qt .tile[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .p8 .qt .tile.ro { cursor: default; color: var(--muted); }
+
+  /* B9 spotlight latest */
+  .p9 .hero { margin: 0 12px 10px; border-radius: 12px; padding: 12px; background: linear-gradient(160deg, rgba(138,167,255,.16), rgba(138,167,255,.04)); border: 1px solid rgba(138,167,255,.3); position: relative; }
+  .p9 .hero .top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .p9 .hero .top .grow { flex: 1; }
+  .p9 .hero .t-title { font-size: 14px; white-space: normal; }
+  .p9 .hero .t-body { -webkit-line-clamp: 4; color: var(--text); opacity: .85; font-size: 12.5px; }
+  .p9 .lhd { padding: 0 12px 4px; display: flex; align-items: center; font-size: 12px; color: var(--muted); }
+  .p9 .lhd .grow { flex: 1; }
+  .p9 .ent { display: flex; gap: 8px; align-items: center; padding: 6px 6px 6px 8px; border-radius: var(--r-md); min-height: 34px; }
+  .p9 .ent:hover { background: var(--overlay); }
+  .p9 .ent .txt { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: baseline; }
+  .p9 .ent .txt .t-title { font-weight: 500; flex: 0 1 auto; }
+  .p9 .ent .txt .app { color: var(--subtle); font-size: 11.5px; white-space: nowrap; }
+  .p9 .ent.new .t-title { font-weight: 700; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Notification bell and notification center: mockups</h1>
+    <p>Part A: ten ways to show the unread count on the top-bar bell instead of the separate accent pill beside it. Part B: nine designs for the flyout that opens under the bell. Each bell is drawn in a real-size bar slice (status readouts, desktop indicator, bell, clock, search), a 3x zoom, and a state strip. Every panel is 380 x 520, the current native flyout size, anchored under the bell.</p>
+    <div class="notes">
+      <b>Built from current data only, unless tagged otherwise.</b> The <code>notification-center</code> feed has: <code>entries[]</code> (id, source <code>windows</code>/<code>jasonshell</code>, appName, title, body, arrivedAtMs), <code>unreadCount</code>, <code>doNotDisturb</code>, <code>focusAssist</code>, and <code>access</code>. The commands are dismiss, clear all, mark read, and set Do not disturb.
+      <ul>
+        <li><b>"New" markers</b> in the panels show the newest <code>unreadCount</code> entries as they were when the panel opened. The flyout would have to save that count before it marks entries read. It needs no new data.</li>
+        <li><b>Feasibility tags:</b> <span class="tag feas-a"><b>A</b> current data/commands</span> <span class="tag feas-b"><b>B</b> needs a small new command, layout or token change</span></li>
+        <li><b>12px text floor:</b> the bar keeps text at 12px or larger. Only A4 and A7 meet it. A1, A5, A6 and A8 use 11 to 11.5px bold digits (tagged "near floor"). The overlay badges A2, A3, A9 and A10 need 8.5 to 10.5px digits to fit on a 15px glyph (tagged "below floor").</li>
+        <li>Use the controls below. They change every concept at once. Click any bell to show its open (pressed) state. Hover a bell to see its hover behaviour. Click "Simulate arrival" to play the arrival motion. Motion is off when reduced motion is set.</li>
+      </ul>
+    </div>
+  </header>
+
+  <div class="controls" role="region" aria-label="Mockup controls">
+    <div class="grp"><span>Unread</span><div class="seg" id="ctlCount"></div></div>
+    <div class="grp"><span>Do not disturb</span><div class="seg" id="ctlDnd"></div></div>
+    <div class="grp"><span>Panel</span><div class="seg" id="ctlState"></div></div>
+    <div class="grp"><span>Access</span><div class="seg" id="ctlAccess"></div></div>
+    <button class="cbutton" id="arrive" type="button">Simulate arrival</button>
+    <button class="cbutton" id="restore" type="button">Restore dismissed</button>
+  </div>
+
+  <h2 class="part" id="partA">Part A: bell with unread count</h2>
+  <p class="part-lede">Each concept removes the separate pill. The bell stays a fixed chip before the clock, and its accessible name still carries the count ("Notifications, 7 unread").</p>
+  <nav class="toc" id="tocA" aria-label="Bell concepts"></nav>
+  <main id="bells"></main>
+
+  <h2 class="part" id="partB">Part B: notification center panel</h2>
+  <p class="part-lede">All panels have the same core: a "Notifications" heading, a Do not disturb switch, the Focus Assist line, Clear all, per-entry Dismiss, a notice when notification access is missing, and loading, error and empty states. Dismiss and Clear all work in the mockup. Use "Restore dismissed" to bring entries back. Click the bell in a panel's bar to replay its open motion.</p>
+  <nav class="toc" id="tocB" aria-label="Panel concepts"></nav>
+  <div id="panels"></div>
+</div>
+
+<script>
+// ---------- icons ----------
+const BELL = 'M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6zm-2.2 15a2.2 2.2 0 0 0 4.4 0z';
+const P = {
+  bell: `<path d="${BELL}"/>`,
+  bell_off: `<path d="${BELL}"/><path d="M3.5 3.5l17 17" stroke="var(--raised)" stroke-width="4.5"/><path d="M3.5 3.5l17 17" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>`,
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 5 5.9V20h2v-3.1A6 6 0 0 0 18 11h-2a4 4 0 0 1-8 0z"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+};
+const S = {
+  search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  snip: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5 20 17M8 15.5 20 7"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  chevR: '<path d="m9 6 6 6-6 6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.5"/>',
+  alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17v.5"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  focus: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  bellO: `<path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6z"/><path d="M10 19.5a2 2 0 0 0 4 0"/>`,
+  sweep: '<path d="M4 20h16M7 16l3-9 4 1.5-3 9M10 7l1.5-4"/>',
+};
+const ic = (n, cls = '') => P[n] ? `<svg viewBox="0 0 24 24" class="ic ${cls}" aria-hidden="true">${P[n]}</svg>` : `<svg viewBox="0 0 24 24" class="ic st ${cls}" aria-hidden="true">${S[n]}</svg>`;
+
+// ---------- data (realistic but fictional) ----------
+const APPS = {
+  'Outlook': '#6fa8ff', 'JasonShell': '#8aa7ff', 'Microsoft Teams': '#a99cff', 'Windows Security': '#5cd695', 'Discord': '#9aa4ff', 'Calendar': '#ffb86b'
+};
+const ENTRIES = [
+  { id: 'n1', source: 'windows', appName: 'Outlook', title: 'Sam Patel', body: 'Re: Q4 roadmap review. Moving the sync to 3pm works for me, I will update the invite.', t: '2m ago', bucket: 'today' },
+  { id: 'n2', source: 'jasonshell', appName: 'JasonShell', title: 'Quick command finished', body: 'npm run build exited with code 0 in 42s.', t: '6m ago', bucket: 'today' },
+  { id: 'n3', source: 'windows', appName: 'Microsoft Teams', title: 'Priya Shah', body: 'Can you take a look at the build failure on the release branch when you get a minute?', t: '18m ago', bucket: 'today' },
+  { id: 'n4', source: 'windows', appName: 'Outlook', title: 'Standup in 10 minutes', body: 'Teams meeting, Room 4B', t: '25m ago', bucket: 'today' },
+  { id: 'n5', source: 'jasonshell', appName: 'JasonShell', title: 'Screenshot saved', body: 'Copied to clipboard and saved to Pictures\\Screenshots.', t: '1h ago', bucket: 'today' },
+  { id: 'n6', source: 'windows', appName: 'Windows Security', title: 'Scan complete', body: 'No current threats found.', t: '3h ago', bucket: 'today' },
+  { id: 'n7', source: 'windows', appName: 'Discord', title: '#design', body: 'Alex: the new mockups are up in the shared folder.', t: '1d ago', bucket: 'older' },
+  { id: 'n8', source: 'windows', appName: 'Outlook', title: 'Weekly digest', body: '12 new messages in Projects while you were away.', t: '2d ago', bucket: 'older' },
+];
+const FOCUS = 'Focus Assist is off';
+const ACCESS_NOTE = 'Windows notifications need notification access; JasonShell notifications still appear here';
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const av = (app, lg = false) => `<span class="av${lg ? ' lg' : ''}" style="background:${APPS[app] || '#9aa4c0'}" aria-hidden="true">${esc(app[0])}</span>`;
+
+// ---------- global state ----------
+const COUNTS = [0, 1, 3, 9, 23, 120];
+const G = { count: 3, dnd: false, state: 'populated', access: 'granted', dismissed: new Set(), arrive: false };
+const badgeText = (n) => n <= 0 ? '' : n > 99 ? '99+' : String(n);
+const bellLabel = (n, dnd) => ['Notifications', n > 0 ? `${n} unread` : '', dnd ? 'do not disturb on' : ''].filter(Boolean).join(', ');
+const widthClass = (t) => t.length >= 3 ? ' w3' : t.length === 2 ? ' w2' : '';
+
+// ---------- Part A: bell concepts ----------
+// Each returns the bell markup for (count, dnd, opts)
+const BELLS = [
+  { id: 'a1', name: 'Dot that opens into the number', feas: 'a', rec: true, near: true, extra: [23, false, 'Hover / focus, 23', { peek: true }],
+    why: 'At rest the bell shows only a small accent dot, so the bar stays calm. Hovering or focusing the bell slides the dot out into the count. The dot looks the same at 1 and at 99+, and the bar never changes width.',
+    pros: ['Quietest at rest; no width change as the count grows', 'The number is one hover away and stays in the accessible name', 'The number shows at 11px only while expanded, so it stays legible'],
+    cons: ['You cannot read the count at a glance', 'On hover the expanded pill briefly covers the clock gap'],
+    render: (n, dnd, o = {}) => `<button type="button" class="bell b-a1${dnd ? ' dnd' : ''}${o.peek ? ' peek' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false" title="${n ? n + ' unread' : 'Notifications'}">${ic(dnd ? 'bell_off' : 'bell')}${n ? `<span class="mark" aria-hidden="true">${badgeText(n)}</span>` : ''}</button>` },
+  { id: 'a2', name: 'Notched corner badge', feas: 'a', floor: true,
+    why: 'The familiar phone-style badge on the top-right of the bell. A ring in the bar colour cuts into the glyph, so the badge reads as part of the bell and the bell shape stays visible. The chip grows to the right only when the count needs two or three digits.',
+    pros: ['Instantly familiar', 'Bell and count read as one object', 'Readable count at a glance'],
+    cons: ['10px digits, below the 12px bar floor', 'Width changes at 10 and at 99+'],
+    render: (n, dnd) => { const t = badgeText(n); return `<button type="button" class="bell b-a2${dnd ? ' dnd' : ''}${widthClass(t)}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false">${ic(dnd ? 'bell_off' : 'bell')}${t ? `<span class="mark" aria-hidden="true">${t}</span>` : ''}</button>`; } },
+  { id: 'a3', name: 'Count inside the bell', feas: 'a', floor: true,
+    why: 'With unread items the bell fills with accent and the digit is cut out of its body. With none, it returns to the plain bell. The footprint never changes. Counts from 10 up show as "9+" and the exact number goes in the tooltip and accessible name.',
+    pros: ['Zero width change, ever', 'Unmistakable state change between none and some', 'Very distinctive'],
+    cons: ['Only fits 1-9; above that it shows "9+"', 'Small digits, below the floor'],
+    render: (n, dnd) => {
+      if (!n || dnd) return `<button type="button" class="bell b-a3${dnd ? ' dnd' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false" title="${n ? n + ' unread' : 'Notifications'}">${dnd ? ic('bell_off') : ic('bell')}</button>`;
+      const t = n > 9 ? '9+' : String(n);
+      return `<button type="button" class="bell b-a3" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false" title="${n} unread"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="bodyfill" d="M12 2.2a6.6 6.6 0 0 0-6.6 6.6v4.4L3.2 16.6h17.6l-2.2-3.4V8.8A6.6 6.6 0 0 0 12 2.2zM9.6 18.2a2.4 2.4 0 0 0 4.8 0z"/><text x="12" y="10.4" class="${t.length > 1 ? 'sm' : ''}">${t}</text></svg></button>`;
+    } },
+  { id: 'a4', name: 'Tinted capsule (the chip is the badge)', feas: 'a',
+    why: 'Instead of a second shape beside the bell, the bell chip itself becomes an accent-tinted capsule holding the bell and the number at normal bar size. With nothing unread it is a plain transparent chip again. This gives one shape with one hit area.',
+    pros: ['Full 12px number, meets the floor', 'One shape, so it does not look like "count next to bell"', 'Stands out clearly without being loud'],
+    cons: ['Still grows with the number', 'The pill outline is stronger than the other bar chips'],
+    render: (n, dnd) => `<button type="button" class="bell b-a4${n ? ' has' : ''}${dnd ? ' dnd' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false">${ic(dnd ? 'bell_off' : 'bell')}${n ? `<span class="num" aria-hidden="true">${badgeText(n)}</span>` : ''}</button>` },
+  { id: 'a5', name: 'Superscript numeral', feas: 'a', near: true,
+    why: 'A typographic approach with no badge shape at all. The count is a small bold accent number set like an exponent (bell<sup>7</sup>). It is the lightest visual weight that still shows the exact number.',
+    pros: ['No filled shape, so the bar stays calm', '11px bold, close to the floor', 'Reads like a footnote rather than an alarm'],
+    cons: ['Less visible across the room', 'Two and three digits make the chip wider'],
+    render: (n, dnd) => `<button type="button" class="bell b-a5${dnd ? ' dnd' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false">${ic(dnd ? 'bell_off' : 'bell')}${n ? `<span class="num" aria-hidden="true">${badgeText(n)}</span>` : ''}</button>` },
+  { id: 'a6', name: 'The number replaces the bell', feas: 'a', near: true, extra: [23, false, 'Hover / focus, 23', { peek: true }],
+    why: 'With unread items the bell glyph is swapped for the count in a small outlined tile, so the number is the icon. Hovering or focusing crossfades back to the bell, which shows what the control opens. With nothing unread it is the plain bell.',
+    pros: ['Only one element at a time, so there is no "next to" problem', 'Full-size 11.5px bold digits', 'Width stays nearly fixed up to 99+'],
+    cons: ['The meaning depends on context (a bare number before the clock)', 'Needs the hover swap to be discoverable'],
+    render: (n, dnd, o = {}) => `<button type="button" class="bell b-a6${n ? ' has' : ''}${dnd ? ' dnd' : ''}${o.peek ? ' peek' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false">${n ? `<span class="tile" aria-hidden="true">${badgeText(n)}</span>` : ''}${ic(dnd ? 'bell_off' : 'bell')}</button>` },
+  { id: 'a7', name: 'Docked into the clock', feas: 'b', clockOwned: true,
+    why: 'The bell and the clock share one segmented capsule: [bell 7 | Thu 3 Dec 14:32]. The count sits inside the bell segment at full size, and the capsule reads as one "time and notifications" area, like macOS or GNOME. Each half keeps its own button.',
+    pros: ['The count is inside a container instead of floating next to the bell', 'Full 12px number', 'Gives the right end of the bar a clear anchor'],
+    cons: ['Needs a layout change: the clock and bell become one wrapper', 'Gives the clock a chip look it does not have today'],
+    render: (n, dnd, o = {}) => `<span class="dock"><button type="button" class="bell${n ? ' has' : ''}${dnd ? ' dnd' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false">${ic(dnd ? 'bell_off' : 'bell')}${n ? `<span class="num" aria-hidden="true">${badgeText(n)}</span>` : ''}</button><span class="sep" aria-hidden="true"></span><span class="clock">${o.short ? '14:32' : 'Thu 3 Dec&nbsp;&nbsp;14:32'}</span></span>` },
+  { id: 'a8', name: 'Count on arrival, then a dot', feas: 'a', near: true, extra: [4, false, 'Arrival (4 s), 4', { loud: true }],
+    why: 'When something new arrives, the bell rings once and the count pops out at 11px for about four seconds, then shrinks back to a dot. The number shows when it changes, which is when you are most likely to look. The rest of the time the bar stays calm. Click "Simulate arrival".',
+    pros: ['The number shows exactly when it changes', 'Calm the rest of the time', 'With Do not disturb on, the ring and pop are skipped'],
+    cons: ['Needs a timer in the bell component', 'Motion has to be disabled under reduced motion (it is here)'],
+    render: (n, dnd, o = {}) => `<button type="button" class="bell b-a8${dnd ? ' dnd' : ''}${o.loud && n && !dnd ? ' loud' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false" title="${n ? n + ' unread' : 'Notifications'}">${ic(dnd ? 'bell_off' : 'bell')}${n ? `<span class="mark" aria-hidden="true">${badgeText(n)}</span>` : ''}</button>` },
+  { id: 'a9', name: 'Halo ring with a bottom tab', feas: 'a', floor: true,
+    why: 'With unread items an accent ring circles a smaller bell, and the count hangs from the lower-right of the ring as a small outlined tab. Putting the count below the ring keeps the bell top clear, so it does not read as a phone badge.',
+    pros: ['Clear state from the ring alone, even before you read the number', 'Outlined tab is quieter than a filled badge'],
+    cons: ['9.5px digits, below the floor', 'Smaller bell glyph inside the ring'],
+    render: (n, dnd) => { const t = badgeText(n); return `<button type="button" class="bell b-a9${n ? ' has' : ''}${dnd ? ' dnd' : ''}${widthClass(t)}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false"><span class="halo">${ic(dnd ? 'bell_off' : 'bell')}</span>${t ? `<span class="mark" aria-hidden="true">${t}</span>` : ''}</button>`; } },
+  { id: 'a10', name: 'Underline count', feas: 'a', floor: true,
+    why: 'The bell sits a little higher and a short accent underline carries the count, like a tab indicator. It suggests something is waiting underneath without putting any shape beside or on the glyph.',
+    pros: ['No horizontal growth at all', 'Matches the underline language used for active tabs'],
+    cons: ['8.5px digits, the furthest below the floor', 'Hard to read on high-DPI-off displays'],
+    render: (n, dnd) => `<button type="button" class="bell b-a10${dnd ? ' dnd' : ''}" aria-label="${bellLabel(n, dnd)}" aria-haspopup="dialog" aria-expanded="false">${ic(dnd ? 'bell_off' : 'bell')}<span class="ul" aria-hidden="true">${n ? `<i></i><span class="num">${badgeText(n)}</span><i></i>` : ''}</span></button>` },
+];
+
+function slice(b, n, dnd, o = {}) {
+  const bellHtml = b.render(n, dnd, o);
+  const tail = b.clockOwned ? `${bellHtml}` : `${bellHtml}<span class="clock">${o.short ? '14:32' : 'Thu 3 Dec&nbsp;&nbsp;14:32'}</span>`;
+  return tail;
+}
+function bar(b, n, dnd, o = {}) {
+  return `<div class="bar">
+    <div class="spacer"></div>
+    <button type="button" class="bbtn" aria-label="Snip">${ic('snip')}</button>
+    <button type="button" class="bbtn" aria-label="Dictation">${ic('mic')}</button>
+    <span class="readout">CPU <b>12%</b></span><span class="readout">RAM <b>41%</b></span>
+    <span class="desk-ind" aria-label="Desktop 1">1</span>
+    ${slice(b, n, dnd, o)}
+    <button type="button" class="bbtn" aria-label="Open search">${ic('search')}</button>
+  </div>`;
+}
+
+function renderBells() {
+  const host = document.getElementById('bells');
+  host.innerHTML = BELLS.map((b, i) => `
+    <section class="variant" id="${b.id}">
+      <div class="vhead"><span class="n">A${i + 1}</span><h3>${b.name}</h3>
+        <span class="tag feas-${b.feas}"><b>${b.feas.toUpperCase()}</b> ${b.feas === 'a' ? 'CSS/markup only' : 'layout change'}</span>
+        <span class="tag">${b.floor ? 'below 12px floor' : b.near ? 'near floor (11px)' : 'meets 12px floor'}</span>
+        ${b.rec ? '<span class="tag rec">recommended</span>' : ''}</div>
+      <p class="why">${b.why}</p>
+      <div class="bell-row">
+        <div><p class="state-label">In the bar, real size</p><div class="slice-wrap" data-live="${b.id}"></div></div>
+        <div><p class="state-label">3x zoom</p><div class="zoomer"><div class="zbar" data-zoom="${b.id}"></div></div></div>
+      </div>
+      <div class="matrix" data-matrix="${b.id}"></div>
+      <div class="caption"><div class="pros"><h4>Pros</h4><ul>${b.pros.map((p) => `<li>${p}</li>`).join('')}</ul></div><div class="cons"><h4>Cons</h4><ul>${b.cons.map((p) => `<li>${p}</li>`).join('')}</ul></div></div>
+    </section>`).join('');
+  document.getElementById('tocA').innerHTML = BELLS.map((b, i) => `<a href="#${b.id}">A${i + 1} ${b.name}</a>`).join('');
+  refreshBells();
+}
+
+function refreshBells(opts = {}) {
+  for (const b of BELLS) {
+    const o = { loud: opts.loud };
+    const live = document.querySelector(`[data-live="${b.id}"]`);
+    live.innerHTML = bar(b, G.count, G.dnd, o) + '<div class="under"></div>';
+    document.querySelector(`[data-zoom="${b.id}"]`).innerHTML = `<span class="desk-ind">1</span>${slice(b, G.count, G.dnd, { ...o, short: true })}`;
+    const cells = [[0, false, 'None'], [1, false, '1 unread'], [9, false, '9 unread'], [23, false, '23 unread'], [120, false, '120 unread (99+)'], [4, true, 'Do not disturb, 4']];
+    if (b.extra) cells.splice(4, 0, b.extra);
+    document.querySelector(`[data-matrix="${b.id}"]`).innerHTML = cells.map(([n, d, l, xo]) => `<div class="mcell"><div class="mbar"><div class="zbar">${slice(b, n, d, { short: true, ...(xo || {}) })}</div></div><div class="lab">${l}</div></div>`).join('');
+    if (opts.arrive) live.querySelector('.bell')?.classList.add('arrive');
+  }
+}
+
+// ---------- Part B: panels ----------
+const PANELS = [
+  { id: 'b1', name: 'Grouped cards with a "New" divider', feas: 'a', rec: true,
+    why: 'This keeps the current structure (header, DND switch, Focus line, groups by app) but splits it into "New" and "Earlier". New entries get an accent tint and dot, so after opening you can still see what just arrived. Each app header shows its count. Dismiss is always visible at low opacity, so keyboard users can find it, and it brightens on hover.',
+    pros: ['Smallest step from today; the same Svelte primitives fit', '"New" answers "what did the badge count?"', 'Clear groups'],
+    cons: ['Grouping by app splits up a conversation that spans apps', 'Cards use more vertical space'] },
+  { id: 'b2', name: 'Timeline', feas: 'a',
+    why: 'One chronological list grouped into "New", "Today" and "Earlier", with a thin rail joining the app avatars. Each item shows app, time, title and body. New items get an accent ring on the avatar. It answers "what happened, in order" instead of "which app".',
+    pros: ['Natural reading order', 'Bucket headers act as a quiet read marker', 'The rail suggests a history without extra chrome'],
+    cons: ['Repeats app names', 'Groups by time, not app (the current code groups by app)'] },
+  { id: 'b3', name: 'App stacks', feas: 'b',
+    why: 'Each app collapses into a stacked card that shows its newest notification, with layered edges hinting at more. A "+2" button expands the stack in place. The X on a collapsed stack clears that app, which needs a new per-app clear command. Long noisy histories stay compact, like Windows 11 or iOS.',
+    pros: ['Handles high volume: one card per app', 'Expand and collapse is easy to read', 'Feels modern'],
+    cons: ['Clearing one app needs a new command (B tag)', 'Older items are hidden until you expand'] },
+  { id: 'b4', name: 'Controls first', feas: 'a',
+    why: 'Do not disturb is promoted to a large toggle tile and paired with a read-only Focus Assist tile, so the quiet-mode state is the first thing you see. A compact list follows. This suits a shell where the flyout is also where you silence things.',
+    pros: ['DND is a large target that is impossible to miss', 'Focus Assist state is visible at a glance', 'Compact list fits more entries'],
+    cons: ['The tiles use around 70px before the first notification', 'The Focus tile is read-only, so it may look clickable'] },
+  { id: 'b5', name: 'Dense rows, expand on demand', feas: 'a',
+    why: 'Each notification is a single line (avatar, title, body excerpt, time). Click or Enter expands it to show the full body and Dismiss. Up and Down move between rows. Unread rows are bold. It fits 12 or more entries in 520px, for power users with busy inboxes.',
+    pros: ['Highest density', 'Keyboard first', 'Bold for unread is a familiar mail convention'],
+    cons: ['Body text is hidden until you expand', 'Less friendly for quick reading'] },
+  { id: 'b6', name: 'Source filter chips', feas: 'a',
+    why: 'Uses the existing source field: All, Windows and JasonShell chips with live counts sit above a flat list. Each row has a small source tag. This is useful when Windows access is missing, or when you only want shell events like quick commands and snips.',
+    pros: ['Uses data that already exists but is not shown', 'Separates shell events from app noise', 'Counts on the chips'],
+    cons: ['Another control row', 'Filter state needs a decision: kept or reset when the panel opens'] },
+  { id: 'b7', name: 'Island drop', feas: 'b',
+    why: 'Matches the black island pill from the top-bar island mockups. The panel unfolds from the bell with a spring, has 22px corners and rounded entry tiles with a soft app-colour glow. A header pill reads "3 new", and DND is a round moon button.',
+    pros: ['Pairs with the island direction', 'Rich and modern', 'The header carries the count, so the bell can stay minimal'],
+    cons: ['Needs new tokens and a transparent window corner', 'Black on black depends on the wallpaper'] },
+  { id: 'b8', name: 'Full-height side sheet', feas: 'b',
+    why: 'A right-edge sheet from the bar to the bottom of the work area, like the Windows action center. Groups have sticky app headers. Quick toggles (DND and a Focus read-out) sit at the bottom, near the thumb on touch screens.',
+    pros: ['Lots of room for long histories', 'Familiar to Windows users', 'Toggles grouped together'],
+    cons: ['Needs new native geometry (work-area height, not 520px)', 'Covers more of the desktop'] },
+  { id: 'b9', name: 'Spotlight on the latest', feas: 'a',
+    why: 'The newest notification gets a large hero card with its full body. Everything else is a compact one-line list below. Most of the time you open the flyout because of the one thing that just arrived, so this optimizes for that.',
+    pros: ['The thing you came for is the largest thing', 'The rest stays scannable', 'The full body is shown without expanding'],
+    cons: ['The hero is overkill when the newest item is minor', 'Two layouts in one panel'] },
+];
+const L = {}; // per-panel local state
+const ENTERED = new Set(); // entrance motion plays once per panel, not on every state change
+PANELS.forEach((p) => { L[p.id] = { filter: 'all', open: new Set(), expanded: new Set() }; });
+
+const visible = () => ENTRIES.filter((e) => !G.dismissed.has(e.id));
+const isNew = (e) => ENTRIES.filter((x) => !G.dismissed.has(x.id)).indexOf(e) < Math.min(G.count, ENTRIES.length) && ENTRIES.filter((x) => !G.dismissed.has(x.id)).indexOf(e) >= 0;
+function groupsOf(list) { const m = new Map(); list.forEach((e) => { if (!m.has(e.appName)) m.set(e.appName, []); m.get(e.appName).push(e); }); return [...m.entries()]; }
+const sw = (id) => `<button type="button" class="sw" role="switch" aria-checked="${G.dnd}" data-act="dnd" data-panel="${id}"><span class="trk" aria-hidden="true"></span>Do not disturb</button>`;
+const xb = (e, id) => `<button type="button" class="xbtn" aria-label="Dismiss ${esc(e.title)}" data-act="dismiss" data-id="${e.id}" data-panel="${id}">${ic('close')}</button>`;
+const clearBtn = (id) => visible().length && G.state === 'populated' ? `<button type="button" class="ghostbtn" data-act="clear" data-panel="${id}">Clear all</button>` : '';
+const accessNote = () => G.access === 'denied' ? `<div class="status info" role="note">${ic('info')}<span>${ACCESS_NOTE}</span></div>` : '';
+function stateBody(id) {
+  if (G.state === 'loading') return `<div class="status info" role="status">${ic('info')}<span>Loading notifications…</span></div><div class="skel"></div><div class="skel"></div><div class="skel"></div>`;
+  if (G.state === 'error') return `<div class="status err" role="status">${ic('alert')}<span>Notifications unavailable</span></div>`;
+  if (G.state === 'empty' || !visible().length) return `${accessNote()}<div class="empty">${ic('check')}<b>No notifications</b><p>${G.dnd ? 'Do not disturb is on. New notifications still collect here.' : 'New notifications will appear here.'}</p></div>`;
+  return null;
+}
+const newCount = () => G.state === 'populated' ? Math.min(G.count, visible().length) : 0;
+
+const RENDER = {
+  b1(id) {
+    const st = stateBody(id);
+    let body = st;
+    if (!st) {
+      const list = visible();
+      const nn = list.filter(isNew), old = list.filter((e) => !isNew(e));
+      const block = (arr) => groupsOf(arr).map(([app, es]) => `<section aria-label="${esc(app)}"><h5 class="gname">${av(app)}${esc(app)}<span class="cnt">${es.length}</span></h5>${es.map((e) => `<div class="ent${isNew(e) ? ' new' : ''}">
+          <div class="txt"><div class="head">${isNew(e) ? '<span class="newdot" aria-hidden="true"></span>' : ''}<p class="t-title" title="${esc(e.title)}">${esc(e.title)}</p><span class="t-time">${e.t}</span></div><p class="t-body">${esc(e.body)}</p></div>${xb(e, id)}</div>`).join('')}</section>`).join('');
+      body = `${accessNote()}<div class="list">${nn.length ? `<div class="divider">New · ${nn.length}</div>${block(nn)}` : ''}${old.length ? `<div class="divider">Earlier</div>${block(old)}` : ''}</div>`;
+    }
+    return `<div class="np p1" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4><span class="grow"></span>${sw(id)}</div><div class="meta"><span>${FOCUS}</span>${clearBtn(id)}</div>${body}</div>`;
+  },
+  b2(id) {
+    const st = stateBody(id);
+    let body = st;
+    if (!st) {
+      const list = visible();
+      const buckets = [['New', list.filter(isNew), 'new'], ['Today', list.filter((e) => !isNew(e) && e.bucket === 'today'), ''], ['Earlier', list.filter((e) => !isNew(e) && e.bucket === 'older'), '']].filter((b) => b[1].length);
+      body = `${accessNote()}<div class="list">${buckets.map(([name, es, cls]) => `<div class="bucket ${cls}">${name}</div>${es.map((e, i) => `<div class="ent${isNew(e) ? ' new' : ''}${i === es.length - 1 ? ' last' : ''}">${av(e.appName, true)}<div style="min-width:0"><div class="src">${esc(e.appName)}<span class="dot"></span>${e.t}</div><p class="t-title">${esc(e.title)}</p><p class="t-body">${esc(e.body)}</p></div>${xb(e, id)}</div>`).join('')}`).join('')}</div>`;
+    }
+    return `<div class="np p2" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4><span class="grow"></span>${sw(id)}</div><div class="meta"><span>${FOCUS}</span>${clearBtn(id)}</div>${body}</div>`;
+  },
+  b3(id) {
+    const st = stateBody(id);
+    let body = st;
+    if (!st) {
+      const s = L[id];
+      body = `${accessNote()}<div class="list">${groupsOf(visible()).map(([app, es]) => {
+        const open = s.open.has(app);
+        const card = (e, first) => `<div class="card${isNew(e) ? ' new' : ''}"><div class="ctop">${av(app)}<span class="app">${esc(app)} · ${e.t}</span>${first && es.length > 1 ? `<button type="button" class="more" data-act="stack" data-app="${esc(app)}" data-panel="${id}" aria-expanded="${open}">${open ? 'Show less' : '+' + (es.length - 1)}</button>` : ''}${first && !open && es.length > 1 ? `<button type="button" class="xbtn" aria-label="Clear ${esc(app)}" data-act="clearapp" data-app="${esc(app)}" data-panel="${id}">${ic('close')}</button>` : xb(e, id)}</div><div class="row"><div class="txt"><p class="t-title">${esc(e.title)}</p><p class="t-body">${esc(e.body)}</p></div></div></div>`;
+        return `<div class="stack${open ? ' open' : ''}">${open ? es.map((e, i) => card(e, i === 0)).join('') : card(es[0], true) + (es.length > 1 ? '<span class="ghost g1"></span>' : '') + (es.length > 2 ? '<span class="ghost g2"></span>' : '')}</div>`;
+      }).join('')}</div>`;
+    }
+    return `<div class="np p3" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4><span class="grow"></span>${sw(id)}</div><div class="meta"><span>${FOCUS}</span>${clearBtn(id)}</div>${body}</div>`;
+  },
+  b4(id) {
+    const st = stateBody(id);
+    const n = visible().length;
+    const body = st || `${accessNote()}<div class="list">${visible().map((e) => `<div class="ent${isNew(e) ? ' new' : ''}">${av(e.appName, true)}<div class="txt"><div class="src">${esc(e.appName)} · ${e.t}${isNew(e) ? ' · New' : ''}</div><p class="t-title">${esc(e.title)}</p><p class="t-body">${esc(e.body)}</p></div>${xb(e, id)}</div>`).join('')}</div>`;
+    return `<div class="np p4" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4></div>
+      <div class="ctrl"><button type="button" class="tile" aria-pressed="${G.dnd}" data-act="dnd" data-panel="${id}">${ic('moon')}<b>Do not disturb</b><small>${G.dnd ? 'On: no pop-ups' : 'Off'}</small></button>
+      <div class="tile ro" role="group" aria-label="Focus Assist">${ic('focus')}<b>Focus Assist</b><small>Off (set in Windows)</small></div></div>
+      <div class="lhd"><span class="grow">${G.state === 'populated' && n ? `${n} notifications${newCount() ? ` · ${newCount()} new` : ''}` : ''}</span>${clearBtn(id)}</div>${body}</div>`;
+  },
+  b5(id) {
+    const st = stateBody(id);
+    let body = st;
+    if (!st) {
+      const s = L[id];
+      body = `${accessNote()}<div class="list" data-rows="${id}">${groupsOf(visible()).map(([app, es]) => `<div class="sect">${esc(app)} <span>${es.length}</span></div>${es.map((e) => {
+        const o = s.expanded.has(e.id);
+        return `<div class="ent${isNew(e) ? ' new' : ''}${o ? ' open' : ''}"><div class="line"><button type="button" class="rowb" aria-expanded="${o}" data-act="expand" data-id="${e.id}" data-panel="${id}">${ic('chevR', 'chev')}${av(e.appName)}<span class="t-title">${esc(e.title)}</span><span class="snip">${esc(e.body)}</span><span class="t-time">${e.t.replace(' ago', '')}</span></button></div>${o ? `<div class="exp">${esc(e.body)}<div class="acts"><button type="button" class="ghostbtn" data-act="dismiss" data-id="${e.id}" data-panel="${id}">Dismiss</button></div></div>` : ''}</div>`;
+      }).join('')}`).join('')}</div>`;
+    }
+    return `<div class="np p5" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4><span class="grow"></span>${sw(id)}</div><div class="meta"><span>${FOCUS}</span>${clearBtn(id)}</div>${body}<div class="foot"><span class="kbd">↑</span><span class="kbd">↓</span> move <span class="kbd">Enter</span> expand <span class="kbd">Esc</span> close</div></div>`;
+  },
+  b6(id) {
+    const s = L[id];
+    const all = visible();
+    const counts = { all: all.length, windows: all.filter((e) => e.source === 'windows').length, jasonshell: all.filter((e) => e.source === 'jasonshell').length };
+    const list = all.filter((e) => s.filter === 'all' || e.source === s.filter);
+    let st = stateBody(id);
+    if (!st && !list.length) st = `<div class="empty">${ic('check')}<b>Nothing from ${s.filter === 'windows' ? 'Windows apps' : 'JasonShell'}</b><p>Switch to All to see everything.</p></div>`;
+    if (!st && s.filter === 'windows' && G.access === 'denied') st = `${accessNote()}`;
+    const body = st || `${s.filter !== 'jasonshell' ? accessNote() : ''}<div class="list">${list.map((e) => `<div class="ent${isNew(e) ? ' new' : ''}">${av(e.appName, true)}<div class="txt"><div class="head"><p class="t-title">${esc(e.title)}</p><span class="t-time">${e.t}</span></div><p class="t-body">${esc(e.body)}</p><div style="margin-top:4px;display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--subtle)">${esc(e.appName)}<span class="srcbadge">${e.source === 'jasonshell' ? 'JasonShell' : 'Windows'}</span></div></div>${xb(e, id)}</div>`).join('')}</div>`;
+    const chip = (k, l) => `<button type="button" class="chip" aria-pressed="${s.filter === k}" data-act="filter" data-f="${k}" data-panel="${id}">${l}<span class="c">${G.state === 'populated' ? counts[k] : 0}</span></button>`;
+    return `<div class="np p6" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4><span class="grow"></span>${sw(id)}</div>
+      <div class="chips" role="group" aria-label="Filter by source">${chip('all', 'All')}${chip('windows', 'Windows')}${chip('jasonshell', 'JasonShell')}</div>
+      <div class="meta"><span>${FOCUS}</span>${clearBtn(id)}</div>${body}</div>`;
+  },
+  b7(id) {
+    const st = stateBody(id);
+    const nc = newCount();
+    const body = st || `${accessNote()}<div class="list">${visible().map((e) => `<div class="ent${isNew(e) ? ' new' : ''}" style="--glow:${APPS[e.appName]}">${av(e.appName, true)}<div class="txt"><div class="head"><p class="t-title">${esc(e.title)}</p><span class="t-time">${e.t}</span></div><p class="t-body">${esc(e.body)}</p><div style="font-size:11.5px;color:var(--subtle);margin-top:3px">${esc(e.appName)}</div></div>${xb(e, id)}</div>`).join('')}</div>`;
+    return `<div class="np p7" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4>${nc ? `<span class="pillcount">${nc} new</span>` : ''}<span class="grow"></span>
+      <button type="button" class="iconbtn" aria-pressed="${G.dnd}" aria-label="Do not disturb" title="Do not disturb" data-act="dnd" data-panel="${id}">${ic('moon')}</button>
+      ${visible().length && G.state === 'populated' ? `<button type="button" class="iconbtn" aria-label="Clear all" title="Clear all" data-act="clear" data-panel="${id}">${ic('sweep')}</button>` : ''}</div>
+      <div class="meta"><span>${G.dnd ? 'Do not disturb is on' : FOCUS}</span></div>${body}</div>`;
+  },
+  b8(id) {
+    const st = stateBody(id);
+    const body = st || `${accessNote()}<div class="list">${groupsOf(visible()).map(([app, es]) => `<h5 class="gname">${av(app)}${esc(app)}<span class="cnt">${es.length}</span></h5>${es.map((e) => `<div class="ent${isNew(e) ? ' new' : ''}"><div class="txt"><div class="head"><p class="t-title">${esc(e.title)}</p><span class="t-time">${e.t}</span></div><p class="t-body">${esc(e.body)}</p></div>${xb(e, id)}</div>`).join('')}`).join('')}</div>`;
+    return `<div class="np p8" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4><span class="grow"></span>${clearBtn(id)}</div><div class="meta"><span>${newCount() ? newCount() + ' new since you last looked' : 'All caught up'}</span></div>${body}
+      <div class="qt"><button type="button" class="tile" aria-pressed="${G.dnd}" data-act="dnd" data-panel="${id}">${ic('moon')}Do not disturb</button><div class="tile ro" role="group" aria-label="Focus Assist">${ic('focus')}${FOCUS}</div></div></div>`;
+  },
+  b9(id) {
+    const st = stateBody(id);
+    let body = st;
+    if (!st) {
+      const [h, ...rest] = visible();
+      body = `${accessNote()}<div class="hero${isNew(h) ? ' new' : ''}"><div class="top">${av(h.appName)}<span class="grow">${esc(h.appName)} · ${h.t}${isNew(h) ? ' · <span style="color:var(--accent)">New</span>' : ''}</span>${xb(h, id)}</div><p class="t-title">${esc(h.title)}</p><p class="t-body">${esc(h.body)}</p></div>
+        ${rest.length ? `<div class="lhd"><span class="grow">More · ${rest.length}</span>${clearBtn(id)}</div>` : ''}<div class="list">${rest.map((e) => `<div class="ent${isNew(e) ? ' new' : ''}">${av(e.appName)}<div class="txt"><span class="t-title" title="${esc(e.body)}">${esc(e.title)}</span><span class="app">${esc(e.appName)}</span></div><span class="t-time">${e.t.replace(' ago', '')}</span>${xb(e, id)}</div>`).join('')}</div>`;
+    }
+    return `<div class="np p9" role="dialog" aria-label="Notifications"><div class="hd"><h4>Notifications</h4><span class="grow"></span>${sw(id)}</div><div class="meta"><span>${FOCUS}</span>${visible().length <= 1 ? clearBtn(id) : ''}</div>${body}</div>`;
+  },
+};
+
+// the panel stage reuses the recommended A1 bell in its pressed state
+function stageBar() {
+  return `<div class="bar"><div class="spacer"></div>
+    <button type="button" class="bbtn" aria-label="Snip">${ic('snip')}</button>
+    <span class="readout">CPU <b>12%</b></span><span class="desk-ind">1</span>
+    ${BELLS[0].render(G.count, G.dnd).replace('aria-expanded="false"', 'aria-expanded="true"')}
+    <span class="clock">Thu 3 Dec&nbsp;&nbsp;14:32</span>
+    <button type="button" class="bbtn" aria-label="Open search">${ic('search')}</button></div>`;
+}
+
+function renderPanelsShell() {
+  document.getElementById('panels').innerHTML = PANELS.map((p, i) => `
+    <section class="variant" id="${p.id}">
+      <div class="vhead"><span class="n">B${i + 1}</span><h3>${p.name}</h3><span class="tag feas-${p.feas}"><b>${p.feas.toUpperCase()}</b> ${p.feas === 'a' ? 'current data/commands' : p.id === 'b3' ? 'needs per-app clear' : p.id === 'b7' ? 'new tokens/window shape' : 'new native geometry'}</span>${p.rec ? '<span class="tag rec">recommended</span>' : ''}</div>
+      <p class="why">${p.why}</p>
+      <div class="pstage"><div class="desk-win"></div><div data-stagebar="${p.id}"></div><div class="panel-slot${p.id === 'b8' ? ' sheet' : ''}" data-slot="${p.id}"></div></div>
+      <div class="caption"><div class="pros"><h4>Pros</h4><ul>${p.pros.map((x) => `<li>${x}</li>`).join('')}</ul></div><div class="cons"><h4>Cons</h4><ul>${p.cons.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>
+    </section>`).join('');
+  document.getElementById('tocB').innerHTML = PANELS.map((p, i) => `<a href="#${p.id}">B${i + 1} ${p.name}</a>`).join('');
+  refreshPanels();
+}
+function refreshPanel(id) {
+  document.querySelector(`[data-stagebar="${id}"]`).innerHTML = stageBar();
+  const slot = document.querySelector(`[data-slot="${id}"]`);
+  slot.innerHTML = RENDER[id](id);
+  if (!ENTERED.has(id)) { ENTERED.add(id); slot.firstElementChild.classList.add('enter'); }
+  if (id !== 'b8') {
+    // anchor: panel right edge aligns with the bell's right edge (clamped inside the stage)
+    const stage = slot.parentElement, bell = stage.querySelector('.bar .bell');
+    const sr = stage.getBoundingClientRect(), br = bell.getBoundingClientRect();
+    slot.style.right = Math.max(8, Math.round(sr.right - br.right - 40)) + 'px';
+  }
+}
+function refreshPanels() { PANELS.forEach((p) => refreshPanel(p.id)); }
+
+// ---------- controls ----------
+function seg(elId, items, get, set) {
+  const el = document.getElementById(elId);
+  const draw = () => { el.innerHTML = items.map(([v, l]) => `<button type="button" aria-pressed="${get() === v}" data-v="${v}">${l}</button>`).join(''); };
+  el.addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; const v = items.find(([x]) => String(x) === b.dataset.v)[0]; set(v); draw(); });
+  draw();
+  return draw;
+}
+const drawCount = seg('ctlCount', COUNTS.map((n) => [n, n > 99 ? '99+' : String(n)]), () => G.count, (v) => { G.count = v; refreshAll(); });
+const drawDnd = seg('ctlDnd', [[false, 'Off'], [true, 'On']], () => G.dnd, (v) => { G.dnd = v; refreshAll(); });
+seg('ctlState', [['populated', 'Entries'], ['empty', 'Empty'], ['loading', 'Loading'], ['error', 'Error']], () => G.state, (v) => { G.state = v; refreshPanels(); });
+seg('ctlAccess', [['granted', 'Granted'], ['denied', 'Missing']], () => G.access, (v) => { G.access = v; refreshPanels(); });
+function refreshAll() { refreshBells(); refreshPanels(); }
+
+let loudTimer = 0;
+document.getElementById('arrive').addEventListener('click', () => {
+  G.count += 1;
+  drawCount();
+  clearTimeout(loudTimer);
+  refreshBells({ arrive: true, loud: true });
+  refreshPanels();
+  loudTimer = setTimeout(() => refreshBells(), 4000);
+});
+document.getElementById('restore').addEventListener('click', () => { G.dismissed.clear(); refreshPanels(); });
+
+// bells: click toggles the open (pressed) state
+document.getElementById('bells').addEventListener('click', (ev) => {
+  const b = ev.target.closest('.bell'); if (!b) return;
+  b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+});
+
+// panel actions (event delegation)
+document.getElementById('panels').addEventListener('click', (ev) => {
+  const sb = ev.target.closest('[data-stagebar] .bell');
+  if (sb) { const pid = sb.closest('[data-stagebar]').dataset.stagebar; ENTERED.delete(pid); refreshPanel(pid); return; } // replay the open motion
+  const t = ev.target.closest('[data-act]'); if (!t) return;
+  const id = t.dataset.panel, act = t.dataset.act;
+  if (act === 'dnd') { G.dnd = !G.dnd; drawDnd(); refreshAll(); focusAfter(id, '[data-act="dnd"]'); return; }
+  if (act === 'dismiss') {
+    const order = visible().map((e) => e.id); const at = order.indexOf(t.dataset.id);
+    const next = order[at + 1] || order[at - 1];
+    G.dismissed.add(t.dataset.id); refreshPanels();
+    focusAfter(id, next ? `[data-id="${next}"]` : '[data-act="dnd"]');
+    return;
+  }
+  if (act === 'clear') { visible().forEach((e) => G.dismissed.add(e.id)); refreshPanels(); focusAfter(id, '[data-act="dnd"]'); return; }
+  if (act === 'clearapp') { visible().filter((e) => e.appName === t.dataset.app).forEach((e) => G.dismissed.add(e.id)); refreshPanels(); focusAfter(id, '[data-act="dnd"]'); return; }
+  if (act === 'stack') { const s = L[id].open; s.has(t.dataset.app) ? s.delete(t.dataset.app) : s.add(t.dataset.app); refreshPanel(id); focusAfter(id, `[data-act="stack"][data-app="${t.dataset.app}"]`); return; }
+  if (act === 'expand') { const s = L[id].expanded; s.has(t.dataset.id) ? s.delete(t.dataset.id) : s.add(t.dataset.id); refreshPanel(id); focusAfter(id, `[data-act="expand"][data-id="${t.dataset.id}"]`); return; }
+  if (act === 'filter') { L[id].filter = t.dataset.f; refreshPanel(id); focusAfter(id, `[data-f="${t.dataset.f}"]`); }
+});
+function focusAfter(id, sel) { const el = document.querySelector(`[data-slot="${id}"] ${sel}`) || document.querySelector(`[data-slot="${id}"] [data-act="dnd"]`); el?.focus({ preventScroll: true }); }
+// B5 roving arrows
+document.getElementById('panels').addEventListener('keydown', (ev) => {
+  if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+  const row = ev.target.closest('.rowb'); if (!row) return;
+  const rows = [...row.closest('.list').querySelectorAll('.rowb')]; const i = rows.indexOf(row);
+  const n = rows[i + (ev.key === 'ArrowDown' ? 1 : -1)]; if (n) { n.focus(); ev.preventDefault(); }
+});
+
+renderBells();
+renderPanelsShell();
+window.addEventListener('resize', refreshPanels);
+</script>
+</body>
+</html>

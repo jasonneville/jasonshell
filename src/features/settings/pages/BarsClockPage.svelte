@@ -9,19 +9,18 @@
 
   let { shell, active }: { shell: ShellSettingsController; active: boolean } = $props();
 
-  // PRD-34: one switch per top-bar status widget. Each switch saves only its own flag, merged over the current
+  // PRD-34: one switch per top-bar status chip (CPU and memory moved into the island pill and its panel; their saved
+  // flags stay for back-compat but have no switch). Each switch saves only its own flag, merged over the current
   // widgets (the same path as the settings-search inline toggle).
   const TOP_BAR_WIDGETS: readonly { key: TopBarWidgetKey; label: string }[] = [
     { key: 'battery', label: 'Battery' },
     { key: 'network', label: 'Network' },
-    { key: 'cpu', label: 'CPU' },
-    { key: 'memory', label: 'Memory' },
     { key: 'disk', label: 'Disk' }
   ];
 
   const widgets = $derived(shell.preferences.topBarWidgets);
   const widgetSummary = $derived([
-    ...(shell.preferences.mediaWidget ? ['Now playing'] : []),
+    ...(shell.preferences.mediaWidget ? ['Now playing island'] : []),
     ...TOP_BAR_WIDGETS.filter(({ key }) => widgets[key]).map(({ label }) => label)
   ].join(' · ') || 'All hidden');
 
@@ -44,18 +43,18 @@
         />
       {/each}
     </div>
-    <p class="top-bar-widget-help">Shown between the bar buttons and the clock. CPU, memory and disk open the Process Manager.</p>
+    <p class="top-bar-widget-help">Shown between the bar buttons and the clock. Disk opens the Process Manager.</p>
     <div class="top-bar-widget-switches">
       <Switch
         class="top-bar-widget-switch"
         data-setting-id="bars-clock.widget-media"
         checked={shell.preferences.mediaWidget}
-        label="Now playing"
+        label="Now playing island"
         aria-describedby="media-widget-help"
         onchange={(mediaWidget) => shell.updatePreferences({ mediaWidget })}
       />
     </div>
-    <p id="media-widget-help" class="top-bar-widget-help">The track playing in Spotify, a browser or another media app, with previous, play or pause, and next.</p>
+    <p id="media-widget-help" class="top-bar-widget-help">Shows music and CPU/RAM in a pill at the center of the top bar. Click the pill for track controls and CPU and RAM usage.</p>
   </SettingsExpander>
   <ShellBarsSection {shell} />
 </SettingsPage>

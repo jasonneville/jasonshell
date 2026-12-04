@@ -53,10 +53,11 @@ pub enum StateTopic {
     Media,
     VirtualDesktops,
     NotificationCenter,
+    AudioPeak,
 }
 
 impl StateTopic {
-    pub const ALL: [StateTopic; 16] = [
+    pub const ALL: [StateTopic; 17] = [
         StateTopic::Settings,
         StateTopic::UiState,
         StateTopic::StackPins,
@@ -73,6 +74,7 @@ impl StateTopic {
         StateTopic::Media,
         StateTopic::VirtualDesktops,
         StateTopic::NotificationCenter,
+        StateTopic::AudioPeak,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -93,6 +95,7 @@ impl StateTopic {
             StateTopic::Media => "media",
             StateTopic::VirtualDesktops => "virtual-desktops",
             StateTopic::NotificationCenter => "notification-center",
+            StateTopic::AudioPeak => "audio-peak",
         }
     }
 
@@ -117,6 +120,8 @@ impl StateTopic {
             StateTopic::NotificationCenter => 512 * 1024,
             // 20 runs x (16 KiB stdout + 16 KiB stderr + 256 transcript entries).
             StateTopic::QuickCommandHistory => 8 * 1024 * 1024,
+            // One quantised float: `{"peak":0.37}`.
+            StateTopic::AudioPeak => 1024,
             StateTopic::SpeechStatus => 8 * 1024,
             StateTopic::SystemStatus => 8 * 1024,
             StateTopic::Media => 16 * 1024,

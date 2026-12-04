@@ -61,6 +61,8 @@ host.fixture = {
   subscribeCalls: () => feed.subscribeCalls.filter((call) => call.topic === 'system-status').length,
   /** The Settings page path: change the widget switches through the preferences lane. */
   setWidgets: (widgets: Record<string, boolean>) => patchShellPreferences({ topBarWidgets: widgets } as never),
+  /** The island pill also holds the `system-status` subscription while this preference is on. */
+  setMediaWidget: (value: boolean) => patchShellPreferences({ mediaWidget: value } as never),
 };
 
 mount(TopBar, { target: document.querySelector<HTMLElement>('#surface')! });

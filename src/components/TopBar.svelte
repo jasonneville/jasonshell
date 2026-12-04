@@ -19,7 +19,7 @@
   import TopBarClock from './TopBarClock.svelte';
   import TopBarControls from './TopBarControls.svelte';
   import TopBarPinRail from './TopBarPinRail.svelte';
-  import TopBarMediaWidget from './TopBarMediaWidget.svelte';
+  import TopBarIslandPill from './TopBarIslandPill.svelte';
   import TopBarStatusWidgets from './TopBarStatusWidgets.svelte';
   import TopBarDesktopIndicator from './TopBarDesktopIndicator.svelte';
   import TopBarNotificationBell from './TopBarNotificationBell.svelte';
@@ -134,8 +134,8 @@
     <MaterialSymbolIcon name="folder" />
   </MeltActionButton>
   <TopBarPinRail {pins} {snip} {refs} />
+  <TopBarIslandPill />
   <TopBarControls order={controlOrder} {panels} {snip} {refs} bind:mic />
-  <TopBarMediaWidget />
   <TopBarStatusWidgets onOpenProcessManager={(target) => panels.openProcessManager(target)} />
   <TopBarDesktopIndicator />
   <TopBarNotificationBell />

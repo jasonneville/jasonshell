@@ -202,8 +202,8 @@ fn stdin_write_failure(err: &std::io::Error) -> String {
 }
 
 // Fault-injection seam kept for the stdin write-failure tests; production writes through
-// `write_child_stdin` on the writer thread. (Deliberately not test-gated: a source-guard test
-// splits the production text at the first test-gate marker.)
+// `write_child_stdin` on the writer thread. (Not gated to test builds: a source-guard
+// test splits the production text at the first test-gate attribute.)
 #[allow(dead_code)]
 fn write_child_stdin_with(
     child: &mut Child,

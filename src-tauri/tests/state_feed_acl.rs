@@ -28,6 +28,7 @@ fn decided() -> BTreeMap<&'static str, (u8, Vec<&'static str>)> {
         "calendar-panel",
         "command-panel",
         "context-menu-overlay",
+        "island-panel",
         "notification-center",
         "process-manager",
         "quick-command-notification",
@@ -59,13 +60,14 @@ fn decided() -> BTreeMap<&'static str, (u8, Vec<&'static str>)> {
         ("speech-history", (4, vec!["speech-history-panel"])),
         ("speech-model", (4, vec!["settings-panel"])),
         ("updater", (4, vec!["settings-panel"])),
-        ("system-status", (5, vec!["top-bar"])),
-        ("media", (6, vec!["top-bar"])),
+        ("system-status", (5, vec!["island-panel", "top-bar"])),
+        ("media", (6, vec!["island-panel", "top-bar"])),
         ("virtual-desktops", (7, vec!["top-bar"])),
         (
             "notification-center",
             (8, vec!["notification-center", "top-bar"]),
         ),
+        ("audio-peak", (10, vec!["top-bar"])),
     ])
 }
 
@@ -377,22 +379,22 @@ fn slice4_topics_quick_commands_speech_and_updater_exist_and_old_pulls_are_retir
 }
 
 #[test]
-fn slice5_topic_system_status_exists_for_the_top_bar_only() {
+fn slice5_topic_system_status_exists_for_the_top_bar_and_the_island_panel_only() {
     assert_slice_present(5);
     assert_eq!(
         live().get("system-status").cloned(),
-        Some(BTreeSet::from(["top-bar"])),
-        "the status widgets live in the top bar; no other window may subscribe"
+        Some(BTreeSet::from(["island-panel", "top-bar"])),
+        "the status widgets live in the top bar and the island panel shows the CPU/RAM rings; no other window may subscribe"
     );
 }
 
 #[test]
-fn slice6_topic_media_exists_for_the_top_bar_only() {
+fn slice6_topic_media_exists_for_the_top_bar_and_the_island_panel_only() {
     assert_slice_present(6);
     assert_eq!(
         live().get("media").cloned(),
-        Some(BTreeSet::from(["top-bar"])),
-        "the now-playing widget lives in the top bar; no other window may subscribe"
+        Some(BTreeSet::from(["island-panel", "top-bar"])),
+        "the island pill (top bar) and its panel show now-playing; no other window may subscribe"
     );
 }
 
@@ -404,6 +406,17 @@ fn slice5_top_bar_can_open_the_process_manager_for_the_cpu_memory_disk_widgets()
         entry.windows,
         vec!["top-bar"],
         "show_process_manager is top-bar only"
+    );
+}
+
+// ---------------------------------------------------------------- slice 10: audio peak (island pill waveform)
+
+#[test]
+fn slice10_topic_audio_peak_exists_for_the_top_bar_only() {
+    assert_eq!(
+        live().get("audio-peak").cloned(),
+        Some(BTreeSet::from(["top-bar"])),
+        "the live waveform lives in the island pill; no other window (island panel included) may subscribe"
     );
 }
 

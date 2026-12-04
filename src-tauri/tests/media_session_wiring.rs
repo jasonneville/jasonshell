@@ -58,9 +58,12 @@ fn media_topic_frame_cap_is_16_kib() {
 }
 
 #[test]
-fn media_topic_is_in_the_inventory_for_the_top_bar_only() {
+fn media_topic_is_in_the_inventory_for_the_top_bar_and_island_panel() {
     let src = compact(&read("src/state_feed/topics.rs"));
-    assert!(src.contains("(\"media\",&[\"top-bar\"])"), "inventory row");
+    assert!(
+        src.contains("(\"media\",&[\"island-panel\",\"top-bar\"])"),
+        "inventory row"
+    );
 }
 
 #[test]
@@ -146,14 +149,17 @@ fn media_session_glue_never_sleeps_persists_or_logs_titles() {
 }
 
 #[test]
-fn media_control_is_a_top_bar_only_async_command() {
+fn media_control_is_a_top_bar_and_island_panel_async_command() {
     let commands: Vec<Entry> =
         serde_json::from_str(&read("ipc/commands.json")).expect("commands.json parses");
     let entry = commands
         .iter()
         .find(|e| e.name == "media_control")
         .expect("media_control is registered");
-    assert_eq!(entry.windows, vec!["top-bar".to_string()]);
+    assert_eq!(
+        entry.windows,
+        vec!["island-panel".to_string(), "top-bar".to_string()]
+    );
     assert_eq!(entry.thread.as_deref(), Some("async"));
     assert_eq!(entry.path, "media_session::media_control");
     let names: Vec<&str> = commands.iter().map(|e| e.name.as_str()).collect();

@@ -16,6 +16,7 @@ export type ShellSurface =
   | 'speech-history-panel'
   | 'calendar-panel'
   | 'notification-center'
+  | 'island-panel'
   | 'speech-indicator'
   | 'context-menu-overlay'
   | 'snip-overlay'
@@ -100,6 +101,10 @@ export const shellSurfaceMetadata: Record<ShellSurface, SurfaceMeta> = {
     subtitle: 'Notifications and Do Not Disturb',
     title: 'JasonShell Notifications'
   },
+  'island-panel': {
+    subtitle: 'Now playing and CPU and RAM usage',
+    title: 'JasonShell Island'
+  },
   'speech-indicator': {
     subtitle: 'Noninteractive speech capture level',
     title: 'JasonShell Speech Indicator'
@@ -142,6 +147,7 @@ export function resolveSurfaceFromLabel(label: string | undefined): ShellSurface
     || label === 'speech-history-panel'
     || label === 'calendar-panel'
     || label === 'notification-center'
+    || label === 'island-panel'
     || label === 'speech-indicator'
     || label === 'context-menu-overlay'
   ) {

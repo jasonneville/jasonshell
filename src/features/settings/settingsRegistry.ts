@@ -52,12 +52,10 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
   toggle('bars-clock.show-seconds', 'bars-clock', 'Show seconds', 'clock.showSeconds', ['time', 'clock', 'second hand']),
   toggle('bars-clock.widget-battery', 'bars-clock', 'Battery widget', 'topBarWidgets.battery', ['top bar', 'status', 'power', 'charge', 'laptop']),
   toggle('bars-clock.widget-network', 'bars-clock', 'Network widget', 'topBarWidgets.network', ['top bar', 'status', 'wifi', 'wi-fi', 'internet', 'ethernet', 'connection']),
-  toggle('bars-clock.widget-cpu', 'bars-clock', 'CPU widget', 'topBarWidgets.cpu', ['top bar', 'status', 'processor', 'usage', 'load']),
-  toggle('bars-clock.widget-memory', 'bars-clock', 'Memory widget', 'topBarWidgets.memory', ['top bar', 'status', 'ram', 'usage']),
   toggle('bars-clock.widget-disk', 'bars-clock', 'Disk widget', 'topBarWidgets.disk', ['top bar', 'status', 'storage', 'drive', 'free space']),
   toggle('bars-clock.show-all-desktops', 'bars-clock', 'Show windows from all desktops', 'taskbar.showAllDesktops', ['virtual desktop', 'task view', 'taskbar', 'bottom bar', 'windows', 'workspace']),
   toggle('bars-clock.secondary-monitor-bars', 'bars-clock', 'Show bars on other monitors', 'ui.secondaryMonitorBars', ['multiple monitors', 'second monitor', 'multi-monitor', 'secondary display', 'taskbar on all displays', 'all displays', 'extended desktop']),
-  toggle('bars-clock.widget-media', 'bars-clock', 'Now playing', 'topBar.mediaWidget', ['top bar', 'music', 'spotify', 'media', 'song', 'player']),
+  toggle('bars-clock.widget-media', 'bars-clock', 'Now playing island', 'topBar.mediaWidget', ['top bar', 'now playing', 'island', 'pill', 'music', 'spotify', 'media', 'song', 'player', 'cpu', 'ram', 'memory', 'processor', 'usage']),
   toggle('bars-clock.lock-top-bar','bars-clock', 'Lock top bar', 'bars.lockTopBar', ['shell bar', 'height', 'resize', 'header']),
   toggle('bars-clock.lock-bottom-bar', 'bars-clock', 'Lock bottom bar', 'bars.lockBottomBar', ['shell bar', 'height', 'resize', 'footer', 'taskbar']),
 

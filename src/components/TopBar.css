@@ -111,6 +111,10 @@
   display: flex;
   align-items: center;
   flex: 1 1 auto;
+  /* While the island pill shows, its collision check caps the rail so it ends before the pill (the pins scroll);
+     the auto margin then keeps the freed space beside the rail instead of pushing the leading buttons right. */
+  margin-inline-end: auto;
+  max-width: var(--top-bar-island-rail-limit, none);
   min-width: 0;
   position: relative;
 }
@@ -656,7 +660,7 @@
   width: 1px;
 }
 
-/* Top-bar widgets (PRD-34 status; later now-playing and the desktop indicator). A widget group is a fixed run
+/* Top-bar widgets (PRD-34 status, the desktop indicator and the notification bell). A widget group is a fixed run
    of low-noise chips between the reorderable controls and the clock: transparent at rest, the bar's neutral
    hover and press fills when the chip is an action, caption text with tabular figures so a changing number
    never nudges its neighbours. `.top-bar-widget-action` is a button; `.top-bar-widget-readout` is read-only. */
@@ -706,13 +710,6 @@
 
 .top-bar .top-bar-widget-readout {
   cursor: default;
-}
-
-/* Reserve a two-digit value ("CPU 00%") so the common ticks (7% to 12%) do not shift the controls; the right
-   edge stays put. Only 100% grows the chip. */
-.top-bar :is(.top-bar-widget-cpu, .top-bar-widget-memory) .top-bar-widget-text {
-  min-inline-size: 7ch;
-  text-align: end;
 }
 
 .top-bar .top-bar-widget-battery .top-bar-widget-text {
@@ -802,52 +799,6 @@
   }
 }
 
-/* PRD-33 now playing: the label is the one chip allowed to truncate (it is free text, not a number); its title
-   carries the full text. The transport buttons never shrink, so the group's minimum is the three buttons. */
-.top-bar .top-bar-media {
-  overflow: visible;
-}
-
-.top-bar .top-bar-media-label {
-  display: block;
-  flex: 0 1 auto;
-  line-height: 1.7rem;
-  max-inline-size: 16rem;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.top-bar .top-bar-media-button {
-  padding: 0;
-  width: 1.5rem;
-}
-
-.top-bar .top-bar-media-button:disabled {
-  cursor: default;
-  opacity: 0.4;
-}
-
-.top-bar .top-bar-media-button:disabled:hover {
-  background: transparent;
-}
-
-@media (max-width: 1040px) {
-  .top-bar .top-bar-media-label { max-inline-size: 10rem; }
-}
-
-@media (max-width: 760px) {
-  .top-bar .top-bar-media-label { display: none; }
-}
-
-@media (forced-colors: active) {
-  .top-bar .top-bar-media-button:disabled,
-  .top-bar .top-bar-media-button:disabled .status-glyph {
-    color: GrayText;
-    opacity: 1;
-  }
-}
-
 /* PRD-32 notification bell: an icon chip with the unread count as a small accent pill beside the bell (an overlay
    would hide the glyph once the count reaches "99+" at the 12px text floor). Do Not Disturb swaps in the slashed
    bell, muted. The bell is never hidden by the narrow-bar rules: it is the only way to reach the flyout. */
@@ -885,18 +836,10 @@
   }
 }
 
-/* Narrow bars hide whole chips, least essential first (disk, memory, CPU, network); battery stays longest.
+/* Narrow bars hide whole chips, least essential first (disk, network); battery stays longest.
    A truncated number would misread, so chips never ellipsize. */
 @media (max-width: 1040px) {
   .top-bar .top-bar-widget-disk { display: none; }
-}
-
-@media (max-width: 920px) {
-  .top-bar .top-bar-widget-memory { display: none; }
-}
-
-@media (max-width: 820px) {
-  .top-bar .top-bar-widget-cpu { display: none; }
 }
 
 @media (max-width: 680px) {

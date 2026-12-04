@@ -34,6 +34,7 @@ pub const AUDIO_PANEL_LABEL: &str = "audio-panel";
 pub const SPEECH_HISTORY_PANEL_LABEL: &str = "speech-history-panel";
 pub const CALENDAR_PANEL_LABEL: &str = "calendar-panel";
 pub const NOTIFICATION_CENTER_LABEL: &str = "notification-center";
+pub const ISLAND_PANEL_LABEL: &str = "island-panel";
 pub const SPEECH_INDICATOR_LABEL: &str = "speech-indicator";
 pub const CONTEXT_MENU_OVERLAY_LABEL: &str = "context-menu-overlay";
 #[cfg(test)]
@@ -55,6 +56,7 @@ pub const ALL_LABELS: &[&str] = &[
     SPEECH_HISTORY_PANEL_LABEL,
     CALENDAR_PANEL_LABEL,
     NOTIFICATION_CENTER_LABEL,
+    ISLAND_PANEL_LABEL,
     CONTEXT_MENU_OVERLAY_LABEL,
     SPEECH_INDICATOR_LABEL,
 ];
@@ -97,6 +99,8 @@ pub const CALENDAR_PANEL_WIDTH_LOGICAL: f64 = 360.0;
 pub const CALENDAR_PANEL_HEIGHT_LOGICAL: f64 = 430.0;
 pub const NOTIFICATION_CENTER_WIDTH_LOGICAL: f64 = 380.0;
 pub const NOTIFICATION_CENTER_HEIGHT_LOGICAL: f64 = 520.0;
+pub const ISLAND_PANEL_WIDTH_LOGICAL: f64 = 380.0;
+pub const ISLAND_PANEL_HEIGHT_LOGICAL: f64 = 260.0;
 pub const CONTEXT_MENU_OVERLAY_WIDTH_LOGICAL: f64 = 360.0;
 pub const CONTEXT_MENU_OVERLAY_HEIGHT_LOGICAL: f64 = 360.0;
 pub const SPEECH_INDICATOR_WIDTH_LOGICAL: f64 = 280.0;
@@ -251,9 +255,9 @@ pub(crate) struct LazySpec {
     transparent: bool,
 }
 
-/// The thirteen lazy windows, with exactly the settings the first twelve had when they were built eagerly.
+/// The fourteen lazy windows, with exactly the settings the first twelve had when they were built eagerly.
 /// `lazy_windows::policy::LAZY_LABELS` is the same set (a unit test pins it).
-pub(crate) const LAZY_SPECS: [LazySpec; 13] = [
+pub(crate) const LAZY_SPECS: [LazySpec; 14] = [
     LazySpec {
         label: TASK_PREVIEW_LABEL,
         title: "JasonShell Task Preview",
@@ -370,6 +374,15 @@ pub(crate) const LAZY_SPECS: [LazySpec; 13] = [
         title: "JasonShell Notifications",
         width: NOTIFICATION_CENTER_WIDTH_LOGICAL,
         height: NOTIFICATION_CENTER_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
+    LazySpec {
+        label: ISLAND_PANEL_LABEL,
+        title: "JasonShell Island",
+        width: ISLAND_PANEL_WIDTH_LOGICAL,
+        height: ISLAND_PANEL_HEIGHT_LOGICAL,
         resizable: false,
         shadow: true,
         transparent: false,

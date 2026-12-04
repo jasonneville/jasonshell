@@ -33,6 +33,7 @@ export const surfaceComponentLoaders: Record<LoadableShellSurface, SurfaceCompon
   'speech-history-panel': () => import('../components/SpeechHistoryPanelSurface.svelte'),
   'calendar-panel': () => import('../components/CalendarPanelSurface.svelte'),
   'notification-center': () => import('../components/NotificationCenterSurface.svelte'),
+  'island-panel': () => import('../components/IslandPanelSurface.svelte'),
   'speech-indicator': () => import('../components/SpeechIndicatorSurface.svelte'),
   'context-menu-overlay': () => import('../components/ContextMenuOverlaySurface.svelte')
 };

@@ -1,0 +1,74 @@
+//! Island panel placement: the pure, Win32-free geometry layer. `std` only, so `tests/island_panel_placement.rs`
+//! includes it by path.
+//!
+//! The panel is centred on the pill, clamped into the monitor work area, and always sits one margin BELOW the top
+//! bar's outer bottom edge: it never overlaps the bar.
+
+/// A physical-pixel rectangle; `right` and `bottom` are exclusive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PxRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+pub const PANEL_WIDTH_LOGICAL: f64 = 380.0;
+pub const PANEL_HEIGHT_LOGICAL: f64 = 260.0;
+pub const PANEL_MARGIN_LOGICAL: f64 = 8.0;
+
+fn to_i32(value: i64) -> i32 {
+    i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
+}
+
+/// Rounds a logical length to physical pixels. NaN becomes 0 and infinities saturate (`as` casts saturate).
+fn px(logical: f64, scale: f64) -> i64 {
+    (logical * scale).round() as i64
+}
+
+/// The panel rectangle for a pill at `anchor_left_logical`/`anchor_width_logical` (CSS px relative to the top bar's
+/// left edge). `top_bar` is the bar's OUTER physical rect, `work_area` its monitor's physical work area.
+pub fn panel_rect(
+    top_bar: PxRect,
+    work_area: PxRect,
+    anchor_left_logical: f64,
+    anchor_width_logical: f64,
+    scale: f64,
+) -> PxRect {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let margin = px(PANEL_MARGIN_LOGICAL, scale);
+    let work_left = i64::from(work_area.left);
+    let work_right = i64::from(work_area.right);
+    let work_width = work_right.saturating_sub(work_left);
+
+    let width = px(PANEL_WIDTH_LOGICAL, scale)
+        .min(work_width.saturating_sub(margin.saturating_mul(2)))
+        .max(1);
+    let height = px(PANEL_HEIGHT_LOGICAL, scale).max(1);
+
+    let anchor_mid = px(anchor_left_logical + anchor_width_logical / 2.0, scale);
+    let midpoint = i64::from(top_bar.left).saturating_add(anchor_mid);
+
+    let min_left = work_left.saturating_add(margin);
+    let max_left = work_right
+        .saturating_sub(width)
+        .saturating_sub(margin)
+        .max(min_left);
+    let left = midpoint
+        .saturating_sub(width / 2)
+        .max(min_left)
+        .min(max_left);
+
+    let top = i64::from(top_bar.bottom).saturating_add(margin);
+
+    PxRect {
+        left: to_i32(left),
+        top: to_i32(top),
+        right: to_i32(left.saturating_add(width)),
+        bottom: to_i32(top.saturating_add(height)),
+    }
+}

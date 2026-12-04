@@ -51,8 +51,9 @@ pub(crate) struct EverythingSdkDetection {
 const SIGNATURE_SKIP_REASON: &str =
     "Everything SDK DLL skipped: user-writable location without a valid signature";
 const MISSING_REASON: &str = "Everything SDK DLL was not found in approved system SDK locations";
-/// Exact (case-insensitive, trimmed) leaf signer name of a user-writable Everything DLL.
-const PINNED_SIGNER: &str = "voidtools";
+/// Exact allowlist of leaf signer names (trimmed, ASCII case-insensitive; no
+/// substring, prefix, or whitespace collapsing) for a user-writable Everything DLL.
+const PINNED_SIGNERS: &[&str] = &["voidtools PTY LTD", "voidtools"];
 /// Set when the last detection found a DLL but refused it for its signature.
 static SDK_REFUSED_FOR_SIGNATURE: AtomicBool = AtomicBool::new(false);
 
@@ -250,10 +251,13 @@ fn cached_pinned_signature_valid(path: &Path) -> bool {
 }
 
 fn signer_matches_pin(signer: &str) -> bool {
-    signer.trim().eq_ignore_ascii_case(PINNED_SIGNER)
+    let signer = signer.trim();
+    PINNED_SIGNERS
+        .iter()
+        .any(|pin| signer.eq_ignore_ascii_case(pin))
 }
 
-/// Valid Authenticode signature AND leaf signer pinned to voidtools. `file`
+/// Valid Authenticode signature AND leaf signer in the voidtools allowlist. `file`
 /// verifies an already-open handle (so the checked file is the loaded file).
 #[cfg(windows)]
 fn pinned_signature_valid(path: &Path, file: Option<windows::Win32::Foundation::HANDLE>) -> bool {

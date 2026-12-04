@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell top bar: island pill variations</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --surface: rgba(13, 17, 27, 0.985);
+    --raised: rgba(24, 30, 43, 0.985);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --active: rgba(138, 167, 255, 0.24);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --warn: #ffd54f;
+    --err: #ff7789;
+    --island: #000;
+    --island-edge: rgba(255, 255, 255, 0.1);
+    --shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.48);
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --bar-h: 30px;
+    --spring: cubic-bezier(.34, 1.32, .5, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+
+  .page { max-width: 1280px; margin: 0 auto; padding: 32px 24px 80px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 940px; }
+  .notes { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+  h2.sec { font-size: 15px; color: var(--strong); margin: 30px 0 10px; font-weight: 600; }
+
+  /* ---------- state matrix ---------- */
+  .matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px; }
+  .cell { border: 1px solid var(--border-soft); border-radius: var(--r-md); overflow: hidden; background: #0b0f19; }
+  .cell .mbar { height: var(--bar-h); background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: var(--inset); position: relative; display: flex; align-items: center; justify-content: center; }
+  .cell .lab { padding: 7px 10px 9px; font-size: 11.5px; color: var(--muted); }
+  .cell .lab b { display: block; color: var(--text); font-weight: 600; font-size: 12px; }
+  .ghost { width: 74px; height: 22px; border-radius: 11px; border: 1px dashed var(--border); opacity: .6; }
+
+  /* ---------- variants ---------- */
+  section.variant { margin-top: 44px; }
+  .vhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .vhead .n { font-family: var(--mono); color: var(--accent); }
+  .vhead h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag b { color: var(--text); font-weight: 600; }
+  .tag.feas-a { border-color: rgba(92, 214, 149, .45); } .tag.feas-a b { color: var(--ok); }
+  .tag.feas-b { border-color: rgba(255, 213, 79, .4); } .tag.feas-b b { color: var(--warn); }
+  .tag.feas-c { border-color: rgba(255, 119, 137, .45); } .tag.feas-c b { color: var(--err); }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 1100px) { .pair { grid-template-columns: 1fr; } }
+  .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin: 0 0 6px 2px; }
+  .caption { margin-top: 10px; display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 12px; font-size: 12px; color: var(--muted); }
+  @media (max-width: 900px) { .caption { grid-template-columns: 1fr; } }
+  .caption div { border-left: 2px solid var(--border); padding-left: 10px; }
+  .caption .pros { border-color: rgba(92, 214, 149, .5); }
+  .caption .cons { border-color: rgba(255, 119, 137, .5); }
+  .caption h4 { margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; }
+  .caption ul { margin: 0; padding-left: 16px; }
+  .caption p { margin: 0 0 4px; }
+
+  .stage {
+    position: relative; height: 400px; overflow: hidden; border-radius: var(--r-lg); border: 1px solid var(--border-soft);
+    background:
+      radial-gradient(1200px 400px at 85% 120%, rgba(87, 70, 180, .35), transparent 60%),
+      radial-gradient(700px 300px at 10% 110%, rgba(30, 120, 160, .28), transparent 60%),
+      linear-gradient(180deg, #0d1220, #0a0d16);
+  }
+  .desk-win { position: absolute; left: 6%; top: 120px; width: 46%; height: 200px; border-radius: var(--r-md); background: rgba(20, 25, 38, .7); border: 1px solid var(--border-soft); }
+  .desk-win::before { content: ''; display: block; height: 22px; border-bottom: 1px solid var(--border-soft); background: rgba(255,255,255,.03); }
+
+  /* bar (mirrors .top-bar: flex-end, 1.4rem controls) */
+  .bar { position: absolute; inset: 0 0 auto 0; height: var(--bar-h); z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding: 0 10px;
+    background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: var(--inset); font-size: 12px; }
+  .bar .spacer { flex: 1; align-self: stretch; }
+  .bbtn { height: 22px; min-width: 26px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid transparent; background: none; border-radius: var(--r-sm); color: var(--text); flex: 0 0 auto; cursor: pointer; }
+  .bbtn:hover { background: var(--hover); border-color: var(--accent-border); }
+  .bbtn.pin { background: var(--control); color: var(--muted); padding: 0 7px; font-size: 11.5px; }
+  .clock { font-variant-numeric: tabular-nums; padding: 0 6px; white-space: nowrap; }
+  .desk-ind { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 5px; height: 18px; display: inline-flex; align-items: center; }
+  .ic { width: 16px; height: 16px; fill: currentColor; flex: 0 0 auto; }
+  .ic.st { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .bbtn .ic { width: 15px; height: 15px; }
+
+  /* ---------- the island ---------- */
+  .island {
+    position: absolute; top: 4px; left: 50%; transform: translateX(-50%); z-index: 8;
+    width: 74px; height: 22px; border-radius: 11px; overflow: hidden;
+    background: var(--island); border: 1px solid var(--island-edge); color: var(--text);
+    transition: width .46s var(--spring), height .46s var(--spring), border-radius .3s ease, background-color .25s, border-color .25s, box-shadow .3s, opacity .25s, left .4s ease;
+    cursor: pointer;
+  }
+  .island.anchor-right { left: auto; transform: none; }
+  .island.open, .island.popped { cursor: default; box-shadow: var(--shadow-big); }
+  .island.no-anim, .island.no-anim * { transition: none !important; }
+  .island .ic-pill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; transition: opacity .15s; white-space: nowrap; }
+  .island .ic-open, .island .ic-pop { position: absolute; top: 0; left: 0; opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+  .island.open .ic-pill, .island.popped .ic-pill { opacity: 0; pointer-events: none; }
+  .island.open .ic-open { opacity: 1; pointer-events: auto; transition-delay: .14s; }
+  .island.popped:not(.open) .ic-pop { opacity: 1; pointer-events: auto; transition-delay: .12s; }
+  .island.alert { box-shadow: 0 0 0 1px rgba(255, 119, 137, .55), 0 0 10px rgba(255, 119, 137, .35); }
+  .island.split.open { background: transparent; border-color: transparent; box-shadow: none; }
+  .ic-open { padding: 14px 16px 14px; }
+  .island.inbar .ic-open { padding: 0; height: 20px; display: flex; align-items: center; }
+  .grab { display: block; margin: -8px auto 8px; width: 34px; height: 10px; border: 0; background: none; cursor: pointer; position: relative; border-radius: 5px; }
+  .grab::after { content: ''; position: absolute; left: 7px; right: 7px; top: 4px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.22); }
+  .grab:hover::after { background: rgba(255,255,255,.45); }
+  @media (prefers-reduced-motion: reduce) {
+    .island, .island *, .peek, .qmenu { transition: none !important; }
+    .eq i, .wave path, .marq span, .shimmer { animation: none !important; }
+  }
+
+  /* pill glyphs */
+  .adot { width: 13px; height: 13px; border-radius: 3px; flex: 0 0 auto; }
+  .adot.round { border-radius: 50%; }
+  .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
+  .eq i { width: 2.5px; border-radius: 1px; background: var(--accent); height: 40%; animation: eq .9s ease-in-out infinite alternate; }
+  .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; } .eq i:nth-child(4) { animation-delay: -.15s; }
+  @keyframes eq { from { height: 25%; } to { height: 100%; } }
+  .paused .eq i, .eq.still i { animation-play-state: paused; opacity: .5; }
+  .paused .adot, .dim { opacity: .55; }
+  .alert-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--err); flex: 0 0 auto; box-shadow: 0 0 6px var(--err); }
+  .alert-dot.warn { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+  .micro { display: inline-flex; gap: 2px; align-items: flex-end; height: 11px; }
+  .micro i { width: 3px; border-radius: 1px; background: rgba(255,255,255,.12); position: relative; height: 100%; overflow: hidden; }
+  .micro i b { position: absolute; left: 0; right: 0; bottom: 0; }
+  .marq { width: 100px; flex: 0 1 auto; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 85%, transparent); mask-image: linear-gradient(90deg, transparent, #000 10%, #000 85%, transparent); font-size: 11px; color: var(--muted); }
+  .marq span { display: inline-block; padding-left: 100%; animation: marq 11s linear infinite; }
+  @keyframes marq { to { transform: translateX(-100%); } }
+  .paused .marq span { animation-play-state: paused; }
+  .wave { width: 58px; height: 14px; }
+  .wave path { stroke: var(--accent); stroke-width: 1.6; fill: none; stroke-linecap: round; animation: wave 1.6s ease-in-out infinite alternate; transform-origin: center; }
+  @keyframes wave { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
+  .paused .wave path { animation-play-state: paused; opacity: .5; }
+  .shimmer { background: linear-gradient(90deg, #222 0, #444 50%, #222 100%); background-size: 200% 100%; animation: shim 1.2s linear infinite; }
+  @keyframes shim { to { background-position: -200% 0; } }
+  .volbar { width: 46px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.15); position: relative; }
+  .volbar b { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--strong); }
+
+  /* shared content */
+  .art { flex: 0 0 auto; border-radius: var(--r-sm); position: relative; overflow: hidden;
+    background: radial-gradient(circle at 30% 30%, #ff9a7a 0 18%, transparent 19%), radial-gradient(circle at 70% 75%, #6b8cff 0 30%, transparent 31%), linear-gradient(135deg, #3b1f5e, #c2456e 55%, #f2a65a); }
+  .m-row { display: flex; align-items: center; gap: 10px; }
+  .m-meta { min-width: 0; flex: 1; }
+  .m-title { color: var(--strong); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-app { color: var(--subtle); font-size: 11px; display: flex; align-items: center; gap: 5px; }
+  .m-app::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  .ctrls { display: flex; align-items: center; gap: 4px; }
+  .cbtn { width: 28px; height: 28px; border-radius: 50%; border: 0; background: none; display: grid; place-items: center; cursor: pointer; color: var(--text); flex: 0 0 auto; }
+  .cbtn:hover { background: rgba(255,255,255,.12); }
+  .cbtn.pp { background: var(--strong); color: #0b1020; }
+  .cbtn.lg { width: 36px; height: 36px; } .cbtn.lg .ic { width: 20px; height: 20px; }
+  .cbtn.sm { width: 20px; height: 20px; } .cbtn.sm .ic { width: 13px; height: 13px; }
+  .prog { margin-top: 8px; }
+  .prog .track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); position: relative; }
+  .prog .track b { position: absolute; inset: 0 auto 0 0; width: 43%; border-radius: 2px; background: var(--text); }
+  .prog .t { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--subtle); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .stat { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; }
+  .stat + .stat { margin-top: 8px; }
+  .stat .lbl { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+  .stat .val { font-variant-numeric: tabular-nums; color: var(--strong); font-weight: 600; text-align: right; min-width: 78px; white-space: nowrap; }
+  .stat .val small { color: var(--muted); font-weight: 400; }
+  .meter { height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); position: relative; overflow: hidden; }
+  .meter b { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent); }
+  .meter.ram b { background: var(--ok); }
+  .spark { display: block; width: 100%; }
+  .sep { height: 1px; background: rgba(255,255,255,.08); margin: 12px 0; }
+  .k { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+  .big { font-size: 20px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; }
+  .big small { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); } .subtle { color: var(--subtle); }
+  .proc { display: grid; grid-template-columns: 1fr auto auto; gap: 3px 14px; font-size: 12px; }
+  .proc span:nth-child(3n+2), .proc span:nth-child(3n) { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .link { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 12px; padding: 2px 4px; border-radius: var(--r-sm); }
+  .link:hover { background: var(--hover); }
+  .ring { position: relative; flex: 0 0 auto; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring .rv { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.07); border-radius: var(--r-md); padding: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* split cards */
+  .split-wrap { display: flex; gap: 10px; padding: 0 !important; }
+  .split-card { background: var(--island); border: 1px solid var(--island-edge); border-radius: 24px; padding: 14px 16px; box-shadow: var(--shadow-big); }
+
+  /* pages */
+  .pages { position: relative; overflow: hidden; }
+  .pages-track { display: flex; transition: transform .35s var(--spring); }
+  .pages-track > div { flex: 0 0 100%; min-width: 0; }
+  .dots { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
+  .dots button { width: 7px; height: 7px; border-radius: 50%; border: 0; padding: 0; background: rgba(255,255,255,.25); cursor: pointer; }
+  .dots button[aria-selected="true"] { background: var(--strong); width: 18px; border-radius: 4px; }
+  .page-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .page-nav .k { text-transform: uppercase; }
+
+  /* peek */
+  .peek { position: absolute; top: calc(var(--bar-h) + 4px); left: 50%; transform: translate(-50%, -4px); width: 270px; z-index: 7; background: var(--island); border: 1px solid var(--island-edge);
+    border-radius: 14px; padding: 8px 10px; box-shadow: var(--shadow-panel); opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; }
+  .host:not(.open) .island:hover + .peek, .host.peek-on:not(.open) .peek { opacity: 1; transform: translate(-50%, 0); }
+
+  /* quick menu */
+  .qmenu { position: absolute; z-index: 9; top: calc(var(--bar-h) + 4px); left: 50%; transform: translateX(-50%); min-width: 210px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+    box-shadow: var(--shadow-panel); padding: 4px; opacity: 0; pointer-events: none; transition: opacity .12s; }
+  .host.menu-on .qmenu { opacity: 1; pointer-events: auto; }
+  .qmenu button { display: flex; width: 100%; justify-content: space-between; border: 0; background: none; padding: 6px 10px; border-radius: var(--r-sm); text-align: left; cursor: pointer; font-size: 12.5px; }
+  .qmenu button:hover { background: var(--hover); }
+  .qmenu button span { color: var(--subtle); font-size: 11px; }
+  .qmenu hr { border: 0; height: 1px; background: var(--border-soft); margin: 4px 0; }
+
+  /* stage helpers */
+  .stage-hint { position: absolute; left: 12px; bottom: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap; z-index: 4; }
+  .stage-hint > * { background: var(--raised); border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 5px 9px; font-size: 11.5px; color: var(--muted); }
+  .stage-hint button { cursor: pointer; color: var(--text); }
+  .stage-hint button:hover { border-color: var(--accent-border); background: var(--hover); }
+  .kbd { font-family: var(--mono); font-size: 10.5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--muted); background: var(--control); }
+  .native-outline { position: absolute; z-index: 7; border: 1px dashed rgba(255, 213, 79, .6); border-radius: 6px; pointer-events: none; display: none; }
+  .native-outline::after { content: 'native panel window'; position: absolute; right: 6px; bottom: -18px; font-size: 10px; color: var(--warn); font-family: var(--mono); white-space: nowrap; }
+  .show-native .native-outline { display: block; }
+
+  /* monitors */
+  .monitors { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; }
+  .monitor { position: relative; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--border-soft); background: linear-gradient(180deg, #0d1220, #0a0d16); cursor: default; }
+  .monitor.active { border-color: var(--accent-border); }
+  .monitor .mlabel { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: var(--subtle); }
+  .monitor.active .mlabel { color: var(--accent); }
+  .monitor:not(.active) .island { opacity: 0; pointer-events: none; }
+  .monitor .bar { padding: 0 6px; gap: 3px; }
+  .monitor .bar .pin, .monitor .bar .hide-sm { display: none; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Island pill: variations</h1>
+    <p>This page follows up on concept 3 from <code>topbar-media-stats-mockups.html</code>. Every variant keeps one black pill on the top bar and grows it into a surface. Each variant shows the <b>closed</b> state (left) and the <b>open</b> state (right). Click a pill to watch the spring morph. Click the grab handle, the desktop, or press Esc to collapse it. Play/pause works everywhere. Dark only, with JasonShell tokens. The bar is drawn at 30px; the real bar is about 23.4px.</p>
+    <div class="notes">
+      <b>Feasibility key</b>, based on the current architecture: the bar window is only bar-height, every top-bar surface is a separate native window anchored over IPC, and <code>.top-bar</code> uses <code>justify-content: flex-end</code>.
+      <ul>
+        <li><b style="color:var(--ok)">A · in-bar or flow</b>: the pill lives in the bar DOM. Either it stays inside the bar height (no new window), or it is a normal flex item near the clock.</li>
+        <li><b style="color:var(--warn)">B · faked morph</b>: a transparent native panel window, sized to the open state, opens with its top-center lined up with the pill. Inside it a DOM pill starts at the exact pill rectangle and springs open while the bar's pill hides. This needs <code>transparent: true</code>, no window shadow, and a click-through or tight hit region. Toggle "Show native window" in a stage to see the window outline.</li>
+        <li><b style="color:var(--err)">C · heavier</b>: needs several windows, cross-monitor tracking, or a transient auto-show window that must not steal focus.</li>
+      </ul>
+      Centering: the pill can be <code>position: absolute; left: 50%</code> inside the bar. That needs no change to the flex-end layout, but it can overlap the pin rail on narrow monitors, so it needs a collision rule. Media data caveat (same as last round): no album art, position or duration in the current <code>media</code> feed, and RAM GB needs total/available bytes.
+    </div>
+  </header>
+
+  <h2 class="sec" id="matrix">State matrix: recommended pill (art dot + equalizer) across resting states</h2>
+  <div class="matrix" id="matrixGrid"></div>
+
+  <nav class="toc" id="toc" aria-label="Variants" style="margin-top:22px"></nav>
+  <main id="variants"></main>
+</div>
+
+<script>
+// ---------- icons ----------
+const P = {
+  play: '<path d="M8 5v14l11-7z"/>', pause: '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>',
+  prev: '<path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/>', next: '<path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/>',
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  bell: '<path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6zm-2.2 15a2.2 2.2 0 0 0 4.4 0z"/>',
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 5 5.9V20h2v-3.1A6 6 0 0 0 18 11h-2a4 4 0 0 1-8 0z"/>',
+  vol: '<path d="M4 9v6h4l5 4V5L8 9zm12.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/>',
+  chip: '<path d="M9 2v2H7a3 3 0 0 0-3 3v2H2v2h2v2H2v2h2v2a3 3 0 0 0 3 3h2v2h2v-2h2v2h2v-2h2a3 3 0 0 0 3-3v-2h2v-2h-2v-2h2V9h-2V7a3 3 0 0 0-3-3h-2V2h-2v2h-2V2zm-1 6h8v8H8z"/>',
+};
+const S = {
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  snip: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5 20 17M8 15.5 20 7"/>',
+  chevD: '<path d="m6 9 6 6 6-6"/>', chevL: '<path d="m15 6-6 6 6 6"/>', chevR: '<path d="m9 6 6 6-6 6"/>',
+};
+const ic = (n, cls = '') => P[n] ? `<svg viewBox="0 0 24 24" class="ic ${cls}" aria-hidden="true">${P[n]}</svg>` : `<svg viewBox="0 0 24 24" class="ic st ${cls}" aria-hidden="true">${S[n]}</svg>`;
+
+// ---------- data ----------
+const T = { title: 'Glass Harbor', artist: 'Nightline Avenue', album: 'Low Tide Signals', app: 'Spotify', pos: '1:42', dur: '3:58' };
+const T2 = { title: 'Paper Satellites', artist: 'Nightline Avenue' };
+const CPU = 23, RAM = 36, RAMTXT = '11.4 / 32 GB';
+const cpuHist = [12, 18, 15, 22, 30, 26, 19, 24, 41, 35, 28, 23, 20, 26, 31, 27, 22, 19, 25, 23];
+const ramHist = [33, 33, 34, 34, 35, 34, 35, 36, 36, 37, 36, 36, 35, 36, 36, 37, 36, 36, 36, 36];
+
+function spark(vals, color, w = 120, h = 26, fill = true) {
+  const step = w / (vals.length - 1);
+  const pts = vals.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / 100) * h * 0.95 - 1).toFixed(1)}`).join(' ');
+  const id = 'g' + Math.random().toString(36).slice(2, 8);
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="height:${h}px" aria-hidden="true">
+    ${fill ? `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs><polygon points="0,${h} ${pts} ${w},${h}" fill="url(#${id})"/>` : ''}
+    <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+function ring(pct, color, label, size = 52, sw = 5, showVal = true) {
+  const r = 50 - sw * 1.2, c = 2 * Math.PI * r;
+  return `<div class="ring" style="width:${size}px;height:${size}px" role="img" aria-label="${label} ${pct} percent">
+    <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="${sw * 2}"/>
+    <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="${sw * 2}" stroke-linecap="round" stroke-dasharray="${(c * pct / 100).toFixed(1)} ${c.toFixed(1)}"/></svg>
+    ${showVal ? `<div class="rv">${pct}%</div>` : ''}</div>`;
+}
+const controls = (sz = '') => `<div class="ctrls"><button class="cbtn ${sz}" aria-label="Previous track">${ic('prev')}</button><button class="cbtn pp ${sz}" aria-label="Pause">${ic('pause')}</button><button class="cbtn ${sz}" aria-label="Next track">${ic('next')}</button></div>`;
+const progress = () => `<div class="prog" role="img" aria-label="Elapsed ${T.pos} of ${T.dur}"><div class="track"><b></b></div><div class="t"><span>${T.pos}</span><span>-2:16</span></div></div>`;
+const mediaRow = (a = 52, r = 12) => `<div class="m-row"><div class="art" style="width:${a}px;height:${a}px;border-radius:${r}px"></div><div class="m-meta"><div class="m-title">${T.title}</div><div class="m-sub">${T.artist}</div><div class="m-app" style="margin-top:2px">${T.app}</div></div>${eq()}</div>`;
+const statRow = (k, pct, val, cls = '') => `<div class="stat"><span class="lbl">${k}</span><div class="meter ${cls}"><b style="width:${pct}%"></b></div><span class="val">${val}</span></div>`;
+const statBars = () => statRow('CPU', CPU, `${CPU}%`) + statRow('RAM', RAM, `11.4 <small>/ 32 GB</small>`, 'ram');
+const procs = (n = 4) => `<div class="proc">${[['chrome.exe','8.2%','2.1 GB'],['Code.exe','4.9%','1.6 GB'],['Spotify.exe','1.7%','412 MB'],['jasonshell.exe','0.8%','188 MB']].slice(0, n).map(r => r.map(c => `<span>${c}</span>`).join('')).join('')}</div>`;
+const grab = () => `<button class="grab" data-collapse aria-label="Collapse"></button>`;
+const eq = (still = false) => `<span class="eq${still ? ' still' : ''}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`;
+const adot = (round = false, extra = '') => `<span class="art adot${round ? ' round' : ''} ${extra}"></span>`;
+const micro = (c = CPU, r = RAM, hot = false) => `<span class="micro" aria-hidden="true"><i><b style="height:${c}%;background:${hot ? 'var(--err)' : 'var(--accent)'}"></b></i><i><b style="height:${r}%;background:var(--ok)"></b></i></span>`;
+const wave = () => `<svg class="wave" viewBox="0 0 58 14" aria-hidden="true"><path d="M1 7 C5 1 8 13 12 7 S19 2 23 7 S30 12 34 7 S41 3 45 7 S52 11 57 7"/></svg>`;
+const marq = (t = `${T.title} · ${T.artist}`) => `<span class="marq"><span>${t}</span></span>`;
+
+// ---------- bar ----------
+function bar({ before = '', compact = false } = {}) {
+  return `<div class="bar">
+    <button class="bbtn" aria-label="Open JasonShell settings">${ic('gear')}</button>
+    <button class="bbtn" aria-label="Toggle Stack Browser">${ic('folder')}</button>
+    <button class="bbtn pin">Projects</button><button class="bbtn pin">Downloads</button>
+    <div class="spacer"></div>
+    <button class="bbtn hide-sm" aria-label="Snip">${ic('snip')}</button>
+    <button class="bbtn hide-sm" aria-label="Dictation">${ic('mic')}</button>
+    ${before}
+    <span class="desk-ind hide-sm" aria-label="Desktop 1">1</span>
+    <button class="bbtn" aria-label="Notifications">${ic('bell')}</button>
+    <span class="clock">${compact ? '14:32' : 'Thu 3 Dec&nbsp;&nbsp;14:32'}</span>
+    <button class="bbtn" aria-label="Open search">${ic('search')}</button>
+  </div>`;
+}
+// island markup: pill content, open content, optional pop content
+const island = ({ pill, open, pop = '', cls = '', label = 'Now playing and system status', w = 74 }) =>
+  `<div class="island ${cls}" data-w="${w}" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" aria-label="${label}">
+     <div class="ic-pill">${pill}</div>
+     <div class="ic-open" role="dialog" aria-label="${label}">${open}</div>
+     ${pop ? `<div class="ic-pop">${pop}</div>` : ''}
+   </div>`;
+
+// ---------- state matrix ----------
+const matrix = [
+  ['No media: hidden', 'The pill is removed entirely. The bar looks the same as it would without the feature.', `<span class="ghost" title="pill hidden"></span>`],
+  ['No media: rest dot', 'A 14px dim capsule keeps the click target and the stats access.', `<span class="island" style="position:static;transform:none;width:22px;height:12px;border-radius:6px;cursor:default"></span>`],
+  ['Playing', 'Art dot plus animated equalizer. No text.', `<span class="island" style="position:static;transform:none;width:74px;cursor:default"><span class="ic-pill">${adot()}${eq()}</span></span>`],
+  ['Paused', 'Art dims, equalizer freezes and fades.', `<span class="island paused" style="position:static;transform:none;width:74px;cursor:default"><span class="ic-pill">${adot()}${eq(true)}</span></span>`],
+  ['Changing / loading', 'GSMTC "changing": the art shimmers.', `<span class="island" style="position:static;transform:none;width:74px;cursor:default"><span class="ic-pill"><span class="adot shimmer"></span>${eq(true)}</span></span>`],
+  ['CPU high, no media', 'Red edge glow plus a chip glyph. Appears over 85% for 5 s or more.', `<span class="island alert" style="position:static;transform:none;width:44px;cursor:default"><span class="ic-pill" style="color:var(--err)">${ic('chip')}</span></span>`],
+  ['RAM high, no media', 'Amber dot. RAM pressure is less urgent than a CPU spike.', `<span class="island" style="position:static;transform:none;width:44px;cursor:default;border-color:rgba(255,213,79,.45)"><span class="ic-pill"><span class="alert-dot warn"></span></span></span>`],
+  ['Playing + CPU high', 'Music glyphs stay. A red dot and glow are added.', `<span class="island alert" style="position:static;transform:none;width:86px;cursor:default"><span class="ic-pill">${adot()}${eq()}<span class="alert-dot"></span></span></span>`],
+  ['Track change (transient)', 'Widens for 3 s with a title marquee, then settles back.', `<span class="island" style="position:static;transform:none;width:170px;cursor:default"><span class="ic-pill">${adot()}${marq(`${T2.title} · ${T2.artist}`)}</span></span>`],
+  ['Volume (scroll on pill)', 'Shows a level bar for about 1.2 s while scrolling.', `<span class="island" style="position:static;transform:none;width:96px;cursor:default"><span class="ic-pill">${ic('vol')}<span class="volbar"><b style="width:64%"></b></span></span></span>`],
+];
+document.getElementById('matrixGrid').innerHTML = matrix.map(([t, d, pill]) =>
+  `<div class="cell"><div class="mbar">${pill}</div><div class="lab"><b>${t}</b>${d}</div></div>`).join('');
+
+// ---------- variants ----------
+const classicOpen = () => `${grab()}${mediaRow()}${progress()}<div style="display:flex;justify-content:center">${controls('lg')}</div>
+  <div style="display:flex;gap:14px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08)">
+    ${ring(CPU, '#8aa7ff', 'CPU')}<div style="flex:1"><div class="k">CPU</div><div class="num">${CPU}%</div></div>
+    ${ring(RAM, '#5cd695', 'RAM')}<div style="flex:1"><div class="k">RAM</div><div class="num" style="white-space:nowrap">${RAMTXT}</div></div></div>`;
+
+const variants = [
+{
+  id: 'v1', name: 'Spring morph (baseline)', feas: ['b', 'Faked morph'], pos: 'Dead center',
+  ow: 380,
+  island: () => island({ pill: `${adot()}${eq()}`, open: classicOpen() }),
+  nativeOutline: true,
+  how: 'Click the pill. It springs open to a 380px panel: media first, CPU/RAM rings below. Collapse with the grab bar, Esc, or a click outside.',
+  pros: ['The cleanest version of what you picked', 'One panel holds everything', 'Same panel can host the transient pops later'],
+  cons: ['Needs the transparent-window trick so the native panel looks like it grows out of the pill', 'The center position needs a collision rule with the pin rail'],
+},
+{
+  id: 'v2', name: 'In-bar stretch (compact expand)', feas: ['a', 'In-bar, no window'], pos: 'Dead center, inside bar height',
+  ow: 330, inbar: true,
+  island: () => island({ cls: 'inbar', pill: `${adot()}${eq()}`, open: `<div style="display:flex;align-items:center;gap:8px;height:20px;padding:0 4px 0 8px;width:100%">${adot()}${marq()}${controls('sm')}<button class="cbtn sm" data-escalate aria-label="Open full panel">${ic('chevD')}</button></div>` }),
+  how: 'Click the pill. It stretches sideways inside the bar to show a title marquee and prev/play/next. The chevron (or a second click on the art) escalates to the full panel from variant 1.',
+  pros: ['Easiest to build: no native window at all; it is just the bar DOM', 'Fast media control in one click', 'Never covers app content'],
+  cons: ['The marquee is text on the bar while expanded (it goes away on collapse)', 'Stats still need the escalation step', 'At 23px tall the controls are small touch targets'],
+  openStyle: 'padding:0',
+},
+{
+  id: 'v3', name: 'Hover peek → click full', feas: ['b', 'Faked morph + peek window'], pos: 'Dead center',
+  ow: 380, peek: true,
+  island: () => island({ pill: `${adot()}${eq()}`, open: classicOpen() }) +
+    `<div class="peek" aria-hidden="true"><div class="m-row">${adot()}<div class="m-meta"><div class="m-title" style="font-size:12px">${T.title}</div><div class="m-sub" style="font-size:11px">${T.artist}</div></div><span class="num subtle" style="font-size:11px">CPU ${CPU}% · RAM ${RAM}%</span></div></div>`,
+  how: 'Hover the pill for about 400 ms to see a peek: title, artist and one line of load. Click to spring into the full panel. The middle stage shows the peek pinned on.',
+  pros: ['Glance without committing to a click', 'Clicking still does one predictable thing', 'The peek can be the same window as the full panel at a smaller size'],
+  cons: ['Hover popups on a bar people sweep past can be noisy, so it needs a delay', 'One more state to test (peek, then click while the peek animates)'],
+  extraStage: 'peek',
+},
+{
+  id: 'v4', name: 'Split into two islands', feas: ['c', 'One wide transparent window (or two)'], pos: 'Dead center',
+  ow: 560, split: true,
+  island: () => island({ cls: 'split', pill: `${adot()}${eq()}<span style="width:1px;height:10px;background:rgba(255,255,255,.2)"></span>${micro()}`, w: 96,
+    open: `<div class="split-wrap">
+      <div class="split-card" style="flex:1.25;min-width:0">${grab()}${mediaRow(48)}${progress()}<div style="display:flex;justify-content:center">${controls()}</div></div>
+      <div class="split-card" style="flex:1;min-width:0"><div class="k" style="margin-bottom:8px">SYSTEM</div>${statBars()}<div style="margin-top:10px">${spark(cpuHist, '#8aa7ff', 200, 30)}</div></div>
+    </div>` }),
+  how: 'The pill shows both halves: art + equalizer | CPU/RAM micro-bars. Clicking makes it split into a media island and a system island side by side.',
+  pros: ['Each topic has its own shape, which reads clearly', 'The resting pill says "two things live here"', 'Later, each half could open on its own'],
+  cons: ['Hardest morph: the shape splits in two', 'Needs a wide transparent window with a hit region per card', 'The micro-bars are a small amount of info on the bar'],
+},
+{
+  id: 'v5', name: 'Rings around the art', feas: ['b', 'Faked morph'], pos: 'Dead center',
+  ow: 300,
+  island: () => island({ w: 30, pill: `<span style="position:relative;width:18px;height:18px;display:grid;place-items:center">
+      <svg viewBox="0 0 20 20" style="position:absolute;inset:-1px;transform:rotate(-90deg)"><circle cx="10" cy="10" r="9" fill="none" stroke="#8aa7ff" stroke-width="1.6" stroke-dasharray="${(2*Math.PI*9*CPU/100).toFixed(1)} 99"/></svg>
+      ${adot(true)}</span>`,
+    open: `${grab()}<div style="position:relative;width:170px;height:170px;margin:0 auto">
+        <svg viewBox="0 0 170 170" style="position:absolute;inset:0;transform:rotate(-90deg)">
+          <circle cx="85" cy="85" r="80" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="7"/><circle cx="85" cy="85" r="80" fill="none" stroke="#8aa7ff" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(2*Math.PI*80*CPU/100).toFixed(1)} 999"/>
+          <circle cx="85" cy="85" r="69" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="7"/><circle cx="85" cy="85" r="69" fill="none" stroke="#5cd695" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(2*Math.PI*69*RAM/100).toFixed(1)} 999"/></svg>
+        <div class="art" style="position:absolute;inset:28px;border-radius:50%"></div>
+        <button class="cbtn pp lg" style="position:absolute;left:50%;top:50%;margin:-18px 0 0 -18px" aria-label="Pause">${ic('pause')}</button>
+      </div>
+      <div style="text-align:center;margin-top:8px"><div class="m-title">${T.title}</div><div class="m-sub">${T.artist}</div></div>
+      <div style="display:flex;justify-content:center;gap:14px;font-size:11.5px;margin-top:6px"><span><b style="color:#8aa7ff">●</b> CPU ${CPU}%</span><span><b style="color:#5cd695">●</b> RAM ${RAMTXT}</span></div>
+      <div style="display:flex;justify-content:space-between;margin-top:8px"><button class="cbtn" aria-label="Previous track">${ic('prev')}</button><button class="link">Process Manager</button><button class="cbtn" aria-label="Next track">${ic('next')}</button></div>` }),
+  how: 'The resting pill is a tiny round art disc with a thin CPU arc around it. Clicking opens a big disc: art in the center, CPU and RAM as concentric rings, play/pause on top.',
+  pros: ['Smallest pill (30px)', 'Media and load read as one picture', 'Distinctive, and fits the island look'],
+  cons: ['Rings are less exact than bars or graphs', 'Without album art the center is a plain gradient', 'The arc on the pill is a small piece of info'],
+},
+{
+  id: 'v6', name: 'Wide side-by-side', feas: ['b', 'Faked morph'], pos: 'Dead center',
+  ow: 560,
+  island: () => island({ pill: `${adot()}${eq()}`, open: `${grab()}<div style="display:grid;grid-template-columns:1.1fr 1fr;gap:16px">
+      <div>${mediaRow(56)}${progress()}<div style="display:flex;justify-content:center">${controls('lg')}</div></div>
+      <div style="border-left:1px solid rgba(255,255,255,.08);padding-left:16px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="k">CPU</span><span class="big">${CPU}<small>%</small></span></div>${spark(cpuHist, '#8aa7ff', 220, 28)}
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px"><span class="k">RAM</span><span class="big" style="font-size:15px">11.4<small> / 32 GB</small></span></div>${spark(ramHist, '#5cd695', 220, 22)}
+      </div></div>` }),
+  how: 'Click the pill. It grows wide and short: media on the left, CPU/RAM sparklines on the right. A short, wide island covers less height under the bar.',
+  pros: ['Media and stats get equal weight, side by side', 'Short height means less of the app is covered', 'Real graphs, not just meters'],
+  cons: ['560px is wide on small or portrait monitors and needs a fallback to stacked', 'A wide spring morph looks stretchier'],
+},
+{
+  id: 'v7', name: 'Paged island (swipe / wheel)', feas: ['b', 'Faked morph'], pos: 'Dead center',
+  ow: 360, paged: true,
+  island: () => island({ pill: `${adot()}${eq()}`, open: `${grab()}<div class="page-nav"><button class="cbtn sm" data-page="-1" aria-label="Previous page">${ic('chevL')}</button><span class="k" data-page-title>Media</span><button class="cbtn sm" data-page="1" aria-label="Next page">${ic('chevR')}</button></div>
+    <div class="pages"><div class="pages-track">
+      <div>${mediaRow(60)}${progress()}<div style="display:flex;justify-content:center">${controls('lg')}</div></div>
+      <div style="padding:0 2px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="k">CPU</span><span class="big">${CPU}<small>%</small></span></div>${spark(cpuHist, '#8aa7ff', 300, 40)}<div style="margin-top:10px">${statRow('RAM', RAM, '11.4 <small>/ 32 GB</small>', 'ram')}</div></div>
+      <div style="padding:0 2px">${procs(4)}<div style="text-align:right;margin-top:10px"><button class="link">Open Process Manager</button></div></div>
+    </div></div>
+    <div class="dots" role="tablist"><button role="tab" aria-selected="true" aria-label="Media" data-dot="0"></button><button role="tab" aria-selected="false" aria-label="System" data-dot="1"></button><button role="tab" aria-selected="false" aria-label="Processes" data-dot="2"></button></div>` }),
+  how: 'Click the pill to open Media. Scroll the wheel, use arrow keys, or click the dots to slide to System and then Processes. It reopens on the last page.',
+  pros: ['Stays small (360px) while holding three topics', 'A process list fits without crowding', 'Wheel and arrows make it fast'],
+  cons: ['Media and stats are never on screen together', 'Wheel paging conflicts with "wheel = volume" (variant 12) unless it applies only while open'],
+},
+{
+  id: 'v8', name: 'Clock-docked marquee pill', feas: ['a', 'Flex item + normal flyout'], pos: 'Anchored left of the clock',
+  ow: 340, right: true, barBefore: `<span class="pill-slot" style="flex:0 0 150px;height:22px"></span>`,
+  island: () => island({ cls: 'anchor-right', w: 150, pill: `${adot()}${marq()}`, open: classicOpen() }),
+  how: 'The pill sits in the normal flex row just left of the bell and clock and shows a slow title marquee. Clicking opens the panel aligned to the pill’s right edge, growing down and to the left.',
+  pros: ['Most buildable: a flex item plus an anchored native flyout, the same as the bell', 'No centering or collision logic', 'Stays near the other status chips'],
+  cons: ['The marquee puts text back on the bar (it can be turned off to just art + equalizer)', 'Less island-like when it is not centered', 'The morph only lines up from the right edge'],
+},
+{
+  id: 'v9', name: 'Micro-bars, stats-first', feas: ['b', 'Faked morph'], pos: 'Dead center',
+  ow: 360,
+  island: () => island({ w: 84, cls: 'alert', pill: `${eq()}${micro(91, RAM, true)}<span class="alert-dot"></span>`,
+    open: `${grab()}<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="k" style="color:var(--err)">CPU · HIGH</span><span class="big" style="color:var(--err)">91<small>%</small></span></div>
+      ${spark([22,25,24,30,35,48,62,70,84,88,90,93,91,89,92,90,91,93,90,91], '#ff7789', 320, 36)}
+      <div style="margin-top:8px">${statRow('RAM', RAM, '11.4 <small>/ 32 GB</small>', 'ram')}</div>
+      <div class="sep"></div><div class="proc"><span style="color:var(--err)">msbuild.exe</span><span style="color:var(--err)">61.0%</span><span>1.2 GB</span><span>chrome.exe</span><span>8.2%</span><span>2.1 GB</span><span>Code.exe</span><span>4.9%</span><span>1.6 GB</span></div>
+      <div class="sep"></div><div class="m-row">${adot()}<div class="m-meta"><div class="m-title" style="font-size:12px">${T.title}</div><div class="m-sub" style="font-size:11px">${T.artist}</div></div>${controls('sm')}</div>` }),
+  how: 'The pill shows equalizer + two micro-bars. Here CPU is at 91%, so the bar turns red and the pill glows. While an alert is active the panel opens stats-first with the offending process on top, and media shrinks to one row.',
+  pros: ['The panel adapts to why you clicked', 'Ambient load hint with no numbers', 'The culprit process is right there'],
+  cons: ['Micro-bars still count as a little info on the bar', 'The layout changes depending on state, so people need to learn both layouts'],
+},
+{
+  id: 'v10', name: 'Waveform + transient pops', feas: ['c', 'Auto-show window, no focus steal'], pos: 'Dead center',
+  ow: 380, pops: true,
+  island: () => island({ w: 90, pill: `${wave()}`, open: classicOpen(),
+    pop: `<div data-pop-body style="padding:10px 14px;width:300px"></div>` }),
+  how: 'The pill is a soft waveform while playing. On a track change or CPU spike it auto-pops to a small card for 3 s, then collapses. Clicking during a pop opens the full panel. Use the "simulate" buttons in the closed stage.',
+  pros: ['You learn about changes without looking for them', 'The pop is the same island shape, so it stays consistent', 'Spike pops make the stats useful on their own'],
+  cons: ['The auto-show window must not take focus or block clicks (WS_EX_NOACTIVATE)', 'Needs rate limits and a mute option (fullscreen and Do Not Disturb should suppress it)', 'Waveform motion needs a reduced-motion fallback'],
+  stageHint: `<button data-sim="track">Simulate track change</button><button data-sim="cpu">Simulate CPU spike</button>`,
+},
+{
+  id: 'v11', name: 'Follows the active monitor', feas: ['c', 'Per-monitor bars + focus tracking'], pos: 'Center of the focused monitor’s bar',
+  ow: 300, monitors: true,
+  how: 'With one bar per monitor, only the bar on the monitor that has the foreground window shows the pill. Click a monitor in the stage to move focus. The pill fades out on one bar and in on the other.',
+  pros: ['The pill is always where you are working', 'No duplicate pills fighting over the same media session', 'Fits a multi-monitor daily-driver setup'],
+  cons: ['Needs foreground-window monitor tracking and a per-monitor bar window', 'The pill jumping around can feel unstable, so it needs a short debounce', 'More test surface'],
+},
+{
+  id: 'v12', name: 'Gesture pill (scroll / middle / right-click)', feas: ['a', 'In-bar gestures + menu flyout'], pos: 'Dead center',
+  ow: 380, gestures: true,
+  island: () => island({ pill: `${adot()}${eq()}`, open: classicOpen() }) +
+    `<div class="qmenu" role="menu" aria-label="Pill menu">
+      <button role="menuitem" data-pp>Play / pause <span>Middle-click</span></button>
+      <button role="menuitem">Next track <span>Shift+scroll</span></button>
+      <hr><button role="menuitem" data-open-full>Open panel <span>Click</span></button>
+      <button role="menuitem">Process Manager</button>
+      <hr><button role="menuitem">Hide pill for 1 hour</button><button role="menuitem">Pill settings…</button></div>`,
+  how: 'Click to expand. Scroll on the pill to change volume (the level shows in the pill). Middle-click to play/pause. Right-click for a quick menu. Try all four in the closed stage.',
+  pros: ['Common actions need no panel at all', 'Gestures sit on top of any variant above', 'The right-click menu is where "hide" and settings belong'],
+  cons: ['Gestures are invisible, so they need a hint in onboarding or settings', 'Volume needs a new IPC command (only media transport exists today)', 'Right-click on the bar may already mean something to users'],
+  stageHint: `<span><span class="kbd">Scroll</span> volume</span><span><span class="kbd">Middle</span> play/pause</span><span><span class="kbd">Right</span> menu</span><span><span class="kbd">Click</span> expand</span>`,
+},
+];
+
+// ---------- render ----------
+const root = document.getElementById('variants');
+const toc = document.getElementById('toc');
+const FEAS = { a: 'feas-a', b: 'feas-b', c: 'feas-c' };
+function monitorsHtml() {
+  const mon = (i, active) => `<div class="monitor host${active ? ' active' : ''}" data-mon="${i}">${bar({ compact: true })}
+    ${island({ pill: `${adot()}${eq()}`, open: `${grab()}${mediaRow(44)}${progress()}<div style="display:flex;justify-content:center">${controls()}</div><div class="sep"></div>${statBars()}` })}
+    <span class="mlabel">Monitor ${i}${active ? ' · focused' : ''}</span></div>`;
+  return `<div class="monitors">${mon(1, true)}${mon(2, false)}</div>`;
+}
+variants.forEach((v, i) => {
+  const n = String(i + 1).padStart(2, '0');
+  toc.insertAdjacentHTML('beforeend', `<a href="#${v.id}">${n} ${v.name}</a>`);
+  const stage = (mode) => {
+    const open = mode === 'open';
+    const inner = v.monitors ? monitorsHtml() :
+      `<div class="desk-win"></div>${bar({ before: v.barBefore || "" })}${v.island()}${v.nativeOutline ? '<div class="native-outline"></div>' : ''}`;
+    const hint = mode === 'closed' && v.stageHint ? `<div class="stage-hint">${v.stageHint}</div>` :
+      v.nativeOutline ? `<div class="stage-hint"><label style="cursor:pointer"><input type="checkbox" data-native> Show native window</label></div>` : '';
+    const label = mode === 'peek' ? 'Peek (hover)' : open ? 'Open' : 'Closed';
+    return `<div><p class="state-label">${label}</p><div class="stage ${v.monitors ? '' : 'host'} ${mode === 'peek' ? 'peek-on' : ''}" data-v="${v.id}" data-start="${mode}" tabindex="-1">${inner}${hint}</div></div>`;
+  };
+  root.insertAdjacentHTML('beforeend', `<section class="variant" id="${v.id}">
+    <div class="vhead"><span class="n">${n}</span><h3>${v.name}</h3>
+      <span class="tag ${FEAS[v.feas[0]]}">Feasibility: <b>${v.feas[0].toUpperCase()} · ${v.feas[1]}</b></span>
+      <span class="tag">Position: <b>${v.pos}</b></span></div>
+    <div class="pair">${stage('closed')}${v.extraStage ? stage('peek') : ''}${stage('open')}</div>
+    <div class="caption"><div><h4>How it opens</h4><p>${v.how}</p></div>
+      <div class="pros"><h4>Pros</h4><ul>${v.pros.map(x => `<li>${x}</li>`).join('')}</ul></div>
+      <div class="cons"><h4>Cons</h4><ul>${v.cons.map(x => `<li>${x}</li>`).join('')}</ul></div></div></section>`);
+});
+
+// ---------- behavior ----------
+const V = Object.fromEntries(variants.map(v => [v.id, v]));
+const variantOf = (host) => V[(host.closest('[data-v]') || host).dataset.v];
+
+function placeRight(host) {
+  const isl = host.querySelector('.island.anchor-right'); if (!isl) return;
+  const bell = host.querySelector(".bar .pill-slot");
+  const hr = host.getBoundingClientRect(), br = bell.getBoundingClientRect();
+  isl.style.right = (hr.right - br.right) + "px";
+}
+function setOpen(host, open, animate = true) {
+  const isl = host.querySelector('.island'); if (!isl) return;
+  const v = variantOf(host);
+  if (!animate) isl.classList.add('no-anim');
+  host.classList.toggle('open', open);
+  host.classList.remove('menu-on');
+  isl.classList.toggle('open', open);
+  isl.classList.remove('popped');
+  isl.setAttribute('aria-expanded', String(open));
+  const body = isl.querySelector('.ic-open');
+  if (open) {
+    const hostW = host.getBoundingClientRect().width;
+    const w = Math.min(v.ow, hostW - 16);
+    body.style.width = w + 'px';
+    if (v.inbar) { isl.style.width = w + 'px'; isl.style.height = '22px'; isl.style.borderRadius = '11px'; }
+    else { isl.style.width = w + 'px'; isl.style.height = body.offsetHeight + 'px'; isl.style.borderRadius = v.split ? '24px' : '26px'; }
+  } else {
+    isl.style.width = isl.dataset.w + 'px'; isl.style.height = '22px'; isl.style.borderRadius = '11px';
+  }
+  outline(host);
+  if (!animate) requestAnimationFrame(() => requestAnimationFrame(() => isl.classList.remove('no-anim')));
+}
+function outline(host) {
+  const o = host.querySelector('.native-outline'); if (!o) return;
+  const v = variantOf(host), hostW = host.getBoundingClientRect().width;
+  const w = Math.min(v.ow, hostW - 16) + 16, h = host.querySelector('.ic-open').offsetHeight + 12;
+  Object.assign(o.style, { width: w + 'px', height: h + 'px', left: (hostW / 2 - w / 2) + 'px', top: '0px' });
+}
+function popIsland(host, html, ms = 3000) {
+  const isl = host.querySelector('.island');
+  if (host.classList.contains('open')) return;
+  const body = isl.querySelector('[data-pop-body]'); body.innerHTML = html;
+  isl.classList.add('popped');
+  isl.style.width = '300px'; isl.style.height = body.offsetHeight + 'px'; isl.style.borderRadius = '20px';
+  clearTimeout(host._pop);
+  host._pop = setTimeout(() => { if (!host.classList.contains('open')) { isl.classList.remove('popped'); setOpen(host, false); } }, ms);
+}
+function setPaused(host, paused) {
+  host.classList.toggle('paused', paused);
+  host.querySelectorAll('.cbtn.pp').forEach(b => { b.innerHTML = ic(paused ? 'play' : 'pause'); b.setAttribute('aria-label', paused ? 'Play' : 'Pause'); });
+}
+function setPage(host, idx) {
+  const n = 3; idx = (idx + n) % n; host._page = idx;
+  host.querySelector('.pages-track').style.transform = `translateX(-${idx * 100}%)`;
+  host.querySelectorAll('[data-dot]').forEach(d => d.setAttribute('aria-selected', String(+d.dataset.dot === idx)));
+  host.querySelector('[data-page-title]').textContent = ['Media', 'System', 'Processes'][idx];
+}
+
+function initAll() {
+  document.querySelectorAll('.host').forEach(h => {
+    placeRight(h);
+    const body = h.querySelector('.ic-open'); if (body) h._origOpen = body.innerHTML;
+    const start = (h.closest('[data-start]') || h).dataset.start;
+    setOpen(h, start === 'open' && (!h.classList.contains('monitor') || h.classList.contains('active')), false);
+  });
+}
+initAll();
+window.addEventListener('resize', () => document.querySelectorAll('.host').forEach(h => { placeRight(h); if (h.classList.contains('open')) setOpen(h, true, false); }));
+
+document.addEventListener('click', (e) => {
+  const host = e.target.closest('.host'); if (!host) return;
+  const v = variantOf(host);
+  if (e.target.closest('.cbtn.pp') || e.target.closest('[data-pp]')) { setPaused(host, !host.classList.contains('paused')); host.classList.remove('menu-on'); return; }
+  if (e.target.closest('[data-open-full]')) { setOpen(host, true); return; }
+  if (e.target.closest('[data-escalate]')) { // in-bar stretch -> full panel (reuse variant 1 sizing)
+    const isl = host.querySelector('.island'); isl.classList.remove('inbar'); isl.querySelector('.ic-open').innerHTML = classicOpen(); v.inbar = false; setOpen(host, true); v.inbar = true;
+    host._escalated = true; return;
+  }
+  if (e.target.closest('[data-collapse]')) { setOpen(host, false); restoreInbar(host); return; }
+  const pg = e.target.closest('[data-page]'); if (pg) { setPage(host, (host._page || 0) + +pg.dataset.page); return; }
+  const dot = e.target.closest('[data-dot]'); if (dot) { setPage(host, +dot.dataset.dot); return; }
+  const sim = e.target.closest('[data-sim]');
+  if (sim) {
+    if (sim.dataset.sim === 'track') popIsland(host, `<div class="m-row">${adot()}<div class="m-meta"><div class="subtle" style="font-size:10.5px">Now playing</div><div class="m-title">${T2.title}</div><div class="m-sub">${T2.artist}</div></div>${eq()}</div>`);
+    else { host.querySelector('.island').classList.add('alert'); popIsland(host, `<div class="m-row"><span style="color:var(--err)">${ic('chip')}</span><div class="m-meta"><div class="m-title" style="color:var(--err)">CPU 94%</div><div class="m-sub">msbuild.exe is using 61%</div></div><button class="link">Details</button></div>`, 3500);
+      setTimeout(() => host.querySelector('.island').classList.remove('alert'), 6000); }
+    return;
+  }
+  if (e.target.closest('[data-native]')) { host.classList.toggle('show-native', e.target.checked); outline(host); return; }
+  if (e.target.closest('.qmenu')) { host.classList.remove('menu-on'); return; }
+  const isl = e.target.closest('.island');
+  if (isl) { if (!host.classList.contains('open')) setOpen(host, true); return; }
+  // monitors: click a monitor's desktop to focus it
+  if (host.classList.contains('monitor') && !host.classList.contains('active') && !e.target.closest('.bar')) {
+    const wasOpen = host.parentElement.querySelector('.monitor.open');
+    host.parentElement.querySelectorAll('.monitor').forEach(m => { m.classList.remove('active'); setOpen(m, false); m.querySelector('.mlabel').textContent = `Monitor ${m.dataset.mon}`; });
+    host.classList.add('active'); host.querySelector('.mlabel').textContent = `Monitor ${host.dataset.mon} · focused`;
+    if (wasOpen) setOpen(host, true);
+    return;
+  }
+  if (!e.target.closest('.bar, .stage-hint, .peek')) { setOpen(host, false); restoreInbar(host); }
+});
+function restoreInbar(host) {
+  if (!host._escalated) return;
+  host._escalated = false;
+  const v = variantOf(host);
+  const isl = host.querySelector('.island');
+  setTimeout(() => { if (!host.classList.contains('open')) { isl.querySelector('.ic-open').innerHTML = host._origOpen; isl.classList.add('inbar'); } }, 350);
+}
+document.addEventListener('keydown', (e) => {
+  const isl = e.target.closest && e.target.closest('.island');
+  if (isl && (e.key === 'Enter' || e.key === ' ') && e.target === isl) { e.preventDefault(); const h = isl.closest('.host'); if (!h.classList.contains('open')) setOpen(h, true); return; }
+  if (e.key === 'Escape') {
+    const h = document.activeElement && document.activeElement.closest('.host') || document.querySelector('.host.menu-on');
+    if (h && (h.classList.contains('open') || h.classList.contains('menu-on'))) { setOpen(h, false); restoreInbar(h); h.querySelector('.island').focus(); }
+  }
+  const host = e.target.closest && e.target.closest('.host');
+  if (host && host.classList.contains('open') && variantOf(host)?.paged && ['ArrowLeft', 'ArrowRight'].includes(e.key)) setPage(host, (host._page || 0) + (e.key === 'ArrowRight' ? 1 : -1));
+});
+// middle-click = play/pause (all variants)
+document.addEventListener('auxclick', (e) => {
+  if (e.button !== 1) return; const isl = e.target.closest('.island'); if (!isl) return;
+  e.preventDefault(); const h = isl.closest('.host'); setPaused(h, !h.classList.contains('paused'));
+});
+document.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.island')) e.preventDefault(); });
+// right-click menu (gesture variant)
+document.addEventListener('contextmenu', (e) => {
+  const isl = e.target.closest('.island'); if (!isl) return;
+  const h = isl.closest('.host'); if (!variantOf(h)?.gestures || h.classList.contains('open')) return;
+  e.preventDefault(); h.classList.toggle('menu-on');
+});
+// wheel: volume on gesture pill; page switch on paged island
+document.addEventListener('wheel', (e) => {
+  const isl = e.target.closest('.island'); if (!isl) return;
+  const h = isl.closest('.host'), v = variantOf(h);
+  if (v?.paged && h.classList.contains('open')) { e.preventDefault(); clearTimeout(h._wh); h._wh = setTimeout(() => setPage(h, (h._page || 0) + (e.deltaY > 0 ? 1 : -1)), 40); return; }
+  if (v?.gestures && !h.classList.contains('open')) {
+    e.preventDefault();
+    h._vol = Math.max(0, Math.min(100, (h._vol ?? 64) + (e.deltaY < 0 ? 4 : -4)));
+    const pill = isl.querySelector('.ic-pill');
+    if (!h._pillHtml) h._pillHtml = pill.innerHTML;
+    pill.innerHTML = `${ic('vol')}<span class="volbar"><b style="width:${h._vol}%"></b></span>`;
+    isl.style.width = '96px';
+    clearTimeout(h._vt); h._vt = setTimeout(() => { pill.innerHTML = h._pillHtml; isl.style.width = isl.dataset.w + 'px'; }, 1200);
+  }
+}, { passive: false });
+</script>
+</body>
+</html>

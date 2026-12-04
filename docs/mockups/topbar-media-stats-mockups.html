@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell top bar: media + system stats behind one trigger</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --surface: rgba(13, 17, 27, 0.985);
+    --raised: rgba(24, 30, 43, 0.985);
+    --sunken: rgba(7, 10, 17, 0.82);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --active: rgba(138, 167, 255, 0.24);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --warn: #ffd54f;
+    --err: #ff7789;
+    --shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.48);
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --bar-h: 30px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .page { max-width: 1260px; margin: 0 auto; padding: 32px 24px 80px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 900px; }
+  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+
+  section.concept { margin-top: 44px; }
+  .concept-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .concept-head .num { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+  .concept-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag b { color: var(--text); font-weight: 600; }
+
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 1100px) { .pair { grid-template-columns: 1fr; } }
+  .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin: 0 0 6px 2px; }
+
+  .caption { margin-top: 10px; display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 12px; font-size: 12px; color: var(--muted); }
+  @media (max-width: 900px) { .caption { grid-template-columns: 1fr; } }
+  .caption div { border-left: 2px solid var(--border); padding-left: 10px; }
+  .caption .pros { border-color: rgba(92, 214, 149, .5); }
+  .caption .cons { border-color: rgba(255, 119, 137, .5); }
+  .caption h4 { margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; }
+  .caption ul { margin: 0; padding-left: 16px; }
+
+  /* ---------- stage (fake desktop) ---------- */
+  .stage {
+    position: relative; height: 380px; overflow: hidden; border-radius: var(--r-lg);
+    border: 1px solid var(--border-soft);
+    background:
+      radial-gradient(1200px 400px at 85% 120%, rgba(87, 70, 180, .35), transparent 60%),
+      radial-gradient(700px 300px at 10% 110%, rgba(30, 120, 160, .28), transparent 60%),
+      linear-gradient(180deg, #0d1220, #0a0d16);
+  }
+  .stage.tall { height: 440px; }
+  .stage .desk-win {
+    position: absolute; left: 6%; top: 90px; width: 52%; height: 210px; border-radius: var(--r-md);
+    background: rgba(20, 25, 38, .7); border: 1px solid var(--border-soft);
+  }
+  .stage .desk-win::before { content: ''; display: block; height: 22px; border-bottom: 1px solid var(--border-soft); background: rgba(255,255,255,.03); }
+
+  /* ---------- the bar ---------- */
+  .bar {
+    position: absolute; inset: 0 0 auto 0; height: var(--bar-h); z-index: 5;
+    display: flex; align-items: center; gap: 5px; padding: 0 10px;
+    background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: var(--inset);
+    font-size: 12px;
+  }
+  .bar .spacer { flex: 1; align-self: stretch; }
+  .bbtn {
+    height: 22px; min-width: 26px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    border: 1px solid transparent; background: none; border-radius: var(--r-sm); cursor: pointer; color: var(--text); flex: 0 0 auto;
+    position: relative;
+  }
+  .bbtn:hover { background: var(--hover); border-color: var(--accent-border); }
+  .bbtn.pin { background: var(--control); color: var(--muted); padding: 0 7px; font-size: 11.5px; }
+  .bbtn.trigger { color: var(--strong); }
+  .bbtn.trigger[aria-expanded="true"] { background: var(--active); border-color: var(--accent-border); }
+  .bbtn .ic { width: 15px; height: 15px; }
+  .clock { font-variant-numeric: tabular-nums; color: var(--text); padding: 0 6px; }
+  .desk-ind { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 5px; height: 18px; display: inline-flex; align-items: center; }
+  .ic { width: 16px; height: 16px; fill: currentColor; flex: 0 0 auto; }
+  .ic.st { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .dot { position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--err); box-shadow: 0 0 0 2px var(--raised); }
+  .badge { position: absolute; top: 0; right: 0; min-width: 13px; height: 13px; border-radius: 7px; background: var(--accent); color: #0b1020; font-size: 9px; font-weight: 700; display: grid; place-items: center; padding: 0 3px; }
+
+  /* equalizer glyph */
+  .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+  .eq i { width: 2.5px; border-radius: 1px; background: var(--accent); height: 40%; animation: eq 0.9s ease-in-out infinite alternate; }
+  .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; } .eq i:nth-child(4) { animation-delay: -.15s; }
+  @keyframes eq { from { height: 25%; } to { height: 100%; } }
+  .stage.paused .eq i { animation-play-state: paused; opacity: .55; }
+
+  /* ---------- panels ---------- */
+  .panel {
+    position: absolute; z-index: 6; top: calc(var(--bar-h) + 6px);
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+    box-shadow: var(--shadow-panel); color: var(--text); padding: 12px;
+    transform-origin: top right; transition: opacity .16s ease, transform .16s ease;
+  }
+  .stage:not(.open) .panel, .stage:not(.open) .scrim { opacity: 0; transform: translateY(-6px) scale(.98); pointer-events: none; visibility: hidden; }
+  .stage.open .panel { opacity: 1; transform: none; visibility: visible; }
+  .scrim { position: absolute; inset: var(--bar-h) 0 0 0; background: rgba(4, 6, 12, .55); z-index: 5; transition: opacity .16s; }
+  @media (prefers-reduced-motion: reduce) { .panel, .scrim, .island, .island-pill { transition: none !important; } .eq i, .spin { animation: none !important; } }
+
+  .ph { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .ph h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .link { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 12px; padding: 2px 4px; border-radius: var(--r-sm); }
+  .link:hover { background: var(--hover); }
+  .sep { height: 1px; background: var(--border-soft); margin: 10px 0; }
+  .muted { color: var(--muted); } .subtle { color: var(--subtle); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* media */
+  .art { flex: 0 0 auto; border-radius: var(--r-sm); position: relative; overflow: hidden;
+    background: radial-gradient(circle at 30% 30%, #ff9a7a 0 18%, transparent 19%), radial-gradient(circle at 70% 75%, #6b8cff 0 30%, transparent 31%), linear-gradient(135deg, #3b1f5e, #c2456e 55%, #f2a65a); }
+  .art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0,0,0,.25), transparent 50%); }
+  .m-row { display: flex; align-items: center; gap: 10px; }
+  .m-meta { min-width: 0; flex: 1; }
+  .m-title { color: var(--strong); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-app { color: var(--subtle); font-size: 11px; display: flex; align-items: center; gap: 5px; }
+  .m-app::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  .ctrls { display: flex; align-items: center; gap: 4px; }
+  .cbtn { width: 28px; height: 28px; border-radius: 50%; border: 0; background: none; display: grid; place-items: center; cursor: pointer; color: var(--text); }
+  .cbtn:hover { background: var(--hover); }
+  .cbtn.pp { background: var(--strong); color: #0b1020; }
+  .cbtn.pp:hover { background: #fff; }
+  .cbtn.lg { width: 36px; height: 36px; } .cbtn.lg .ic { width: 20px; height: 20px; }
+  .prog { margin-top: 8px; }
+  .prog .track { height: 4px; border-radius: 2px; background: var(--control); position: relative; }
+  .prog .track b { position: absolute; inset: 0 auto 0 0; width: 43%; border-radius: 2px; background: var(--text); }
+  .prog .t { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--subtle); margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+  /* stats */
+  .stat { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 8px; }
+  .stat + .stat { margin-top: 8px; }
+  .stat .lbl { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+  .stat .val { font-variant-numeric: tabular-nums; color: var(--strong); font-weight: 600; text-align: right; min-width: 78px; }
+  .stat .val small { color: var(--muted); font-weight: 400; }
+  .meter { height: 6px; border-radius: 3px; background: var(--control); position: relative; overflow: hidden; }
+  .meter b { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent); }
+  .meter.ram b { background: var(--ok); } .meter.disk b { background: var(--warn); } .meter.hot b { background: var(--err); }
+  .spark { display: block; width: 100%; }
+  .card { background: var(--overlay); border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 10px; }
+  .card .k { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+  .card .v { font-size: 20px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .card .v small { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .proc { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 12px; font-size: 12px; }
+  .proc span:nth-child(3n+2), .proc span:nth-child(3n) { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+  /* ---------- per-concept ---------- */
+  /* 1 pulse popover */
+  .c1 .panel { width: 300px; right: 118px; }
+  .nub::before { content: ''; position: absolute; top: -6px; right: var(--nub, 20px); width: 10px; height: 10px; background: var(--surface); border-left: 1px solid var(--border); border-top: 1px solid var(--border); transform: rotate(45deg); }
+
+  /* 2 clock dashboard */
+  .c2 .panel { width: 360px; right: 34px; padding: 14px; }
+  .bigtime { font-size: 34px; font-weight: 300; color: var(--strong); line-height: 1; font-variant-numeric: tabular-nums; }
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 10px; text-align: center; font-size: 11px; }
+  .week span { padding: 4px 0; border-radius: var(--r-sm); color: var(--muted); }
+  .week span b { display: block; color: var(--text); font-weight: 600; font-size: 12px; }
+  .week span.today { background: var(--accent-soft); outline: 1px solid var(--accent-border); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  /* 3 island */
+  .island-pill { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); height: 22px; width: 74px; border-radius: 11px; background: #000;
+    border: 1px solid rgba(255,255,255,.1); display: flex; align-items: center; justify-content: space-between; padding: 0 8px; cursor: pointer; z-index: 7; transition: opacity .2s; }
+  .island-pill .mini-art { width: 13px; height: 13px; border-radius: 3px; }
+  .c3.open .island-pill { opacity: 0; pointer-events: none; }
+  .island { position: absolute; left: 50%; top: 3px; width: 400px; margin-left: -200px; z-index: 8; background: #000; border-radius: 26px; padding: 14px 16px;
+    border: 1px solid rgba(255,255,255,.1); box-shadow: var(--shadow-big); transform-origin: top center; transition: transform .28s cubic-bezier(.2,.9,.25,1.15), opacity .18s; }
+  .c3:not(.open) .island { transform: scale(.18, .08); opacity: 0; pointer-events: none; }
+  .island .ring-row { display: flex; gap: 14px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+  .ring { position: relative; width: 52px; height: 52px; flex: 0 0 auto; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring .rv { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* 4 drawer */
+  .c4 .panel { top: var(--bar-h); right: 0; bottom: 0; width: 300px; border-radius: 0; border-width: 0 0 0 1px; padding: 14px; transform-origin: right; overflow: auto; }
+  .c4:not(.open) .panel { transform: translateX(24px); }
+  .edge-tab { width: 18px; min-width: 18px; padding: 0; margin-right: -6px; color: var(--muted); }
+
+  /* 5 tiles */
+  .c5 .panel { width: 330px; right: 118px; padding: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tile { background: var(--overlay); border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 9px; min-height: 76px; display: flex; flex-direction: column; justify-content: space-between; }
+  .tile.span3 { grid-column: span 3; min-height: 0; }
+  .tile.btn { cursor: pointer; } .tile.btn:hover { background: var(--hover); border-color: var(--accent-border); }
+  .tile .k { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .tile .v { font-size: 17px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; }
+  .status-cluster { gap: 6px; padding: 0 7px; background: var(--control); }
+
+  /* 6 cursor hud */
+  .c6 .bar .spacer { cursor: context-menu; }
+  .c6 .panel { width: 214px; padding: 14px 12px 12px; border-radius: 18px; background: rgba(13,17,27,.9); backdrop-filter: blur(10px); transform-origin: top center; text-align: center; left: 300px; margin-left: -107px; }
+  .hud-ring { position: relative; width: 132px; height: 132px; margin: 0 auto; }
+  .hud-ring svg.rings { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .hud-ring .core { position: absolute; inset: 22px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; }
+  .hud-ring .core .art { position: absolute; inset: 0; border-radius: 50%; }
+  .hud-ring .core .cbtn { position: relative; z-index: 1; background: rgba(0,0,0,.55); color: #fff; width: 38px; height: 38px; }
+  .hud-side { position: absolute; top: 50%; transform: translateY(-50%); }
+  .cursor { position: absolute; z-index: 9; width: 16px; height: 22px; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.8)); }
+  .c6:not(.open) .cursor { display: none; }
+  .legend { display: flex; justify-content: center; gap: 12px; font-size: 11px; margin-top: 6px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
+
+  /* 7 tabs */
+  .c7 .panel { width: 330px; right: 118px; padding: 0; overflow: hidden; }
+  .seg { display: flex; padding: 8px; gap: 4px; border-bottom: 1px solid var(--border-soft); }
+  .seg button { flex: 1; border: 0; background: none; padding: 5px; border-radius: var(--r-sm); cursor: pointer; color: var(--muted); font-weight: 600; font-size: 12px; }
+  .seg button[aria-selected="true"] { background: var(--active); color: var(--strong); }
+  .seg button:hover:not([aria-selected="true"]) { background: var(--hover); }
+  .tabpanel { padding: 12px; } .tabpanel[hidden] { display: none; }
+
+  /* 8 state hint */
+  .c8 .panel { width: 290px; right: 118px; padding: 6px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: var(--r-sm); }
+  .row:hover { background: var(--overlay); }
+  .row .rk { width: 36px; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .hint-legend { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; gap: 10px; flex-wrap: wrap; z-index: 4; }
+  .hint-legend > div { display: flex; align-items: center; gap: 8px; background: var(--raised); border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 6px 10px; font-size: 11.5px; color: var(--muted); }
+  .hint-legend .bbtn { pointer-events: none; }
+  .glyph-note { opacity: .55; }
+
+  /* 9 bell */
+  .c9 .panel { width: 340px; right: 76px; padding: 0; overflow: hidden; }
+  .nc-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--border-soft); }
+  .nc-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+  .pinned { padding: 10px 12px; background: rgba(138,167,255,.06); border-bottom: 1px solid var(--border-soft); }
+  .chips { display: flex; gap: 6px; margin-top: 10px; }
+  .chip { flex: 1; display: flex; align-items: center; gap: 6px; background: var(--control); border-radius: var(--r-sm); padding: 5px 7px; font-size: 11.5px; }
+  .chip .meter { flex: 1; height: 4px; }
+  .note { padding: 10px 12px; border-bottom: 1px solid var(--border-soft); font-size: 12px; }
+  .note b { color: var(--strong); font-weight: 600; } .note .subtle { font-size: 11px; }
+
+  /* 10 shade */
+  .shade-meter { position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; display: flex; gap: 2px; cursor: pointer; z-index: 6; }
+  .shade-meter span { position: relative; flex: 1; background: rgba(255,255,255,.05); }
+  .shade-meter span b { position: absolute; inset: 0 auto 0 0; }
+  .shade-handle { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); width: 38px; height: 9px; border-radius: 0 0 6px 6px; background: var(--raised); border: 1px solid var(--border-soft); border-top: 0; cursor: pointer; z-index: 6; display: grid; place-items: center; }
+  .shade-handle::after { content: ''; width: 16px; height: 2px; border-radius: 1px; background: var(--subtle); }
+  .c10 .panel { top: var(--bar-h); left: 0; right: 0; border-radius: 0 0 var(--r-lg) var(--r-lg); border-width: 0 0 1px; padding: 14px 16px; transform-origin: top; display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; }
+  .c10:not(.open) .panel { transform: translateY(-30px); }
+  .c10.open .bar .shade-handle, .c10.open > .shade-handle { display: none; }
+  .c10 .panel .shade-handle { position: absolute; top: auto; bottom: -9px; background: var(--surface); border-color: var(--border); }
+
+  /* 11 spotlight */
+  .c11 .panel { left: 50%; top: 70px; width: 440px; margin-left: -220px; padding: 16px; border-radius: var(--r-lg); box-shadow: var(--shadow-big); transform-origin: center; }
+  .c11:not(.open) .panel { transform: scale(.96); }
+  .kbd { font-family: var(--mono); font-size: 10.5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--muted); background: var(--control); }
+  .hud-foot { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 12px; font-size: 11px; color: var(--subtle); }
+
+  /* 12 vinyl */
+  .vinyl { width: 18px; height: 18px; border-radius: 50%; position: relative; }
+  .vinyl .art { position: absolute; inset: 0; border-radius: 50%; }
+  .vinyl::after { content: ''; position: absolute; inset: 7px; border-radius: 50%; background: #111; box-shadow: 0 0 0 1px rgba(255,255,255,.3); }
+  .spin { animation: spin 6s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .stage.paused .spin { animation-play-state: paused; }
+  .c12 .panel { width: 320px; right: 140px; padding: 0; overflow: hidden; }
+  .vhead { position: relative; padding: 16px; overflow: hidden; }
+  .vhead .bgart { position: absolute; inset: -30px; filter: blur(26px) saturate(1.3); opacity: .55; }
+  .vhead > *:not(.bgart) { position: relative; }
+  .vbody { padding: 12px 16px 14px; display: flex; gap: 14px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Top bar: now playing + CPU/RAM behind one trigger</h1>
+    <p>Twelve directions. In every one, the top bar keeps a single trigger and no track text or numbers. Each concept shows the <b>closed</b> state (left) and the <b>open</b> state (right). Click the trigger in either stage to toggle it. Esc closes a focused stage. Play/pause buttons work. Dark theme only, using JasonShell tokens: <code>--js-color-surface</code>, accent <code>#8aa7ff</code>, 4/8px radii, Segoe UI Variable. The bar is drawn at 30px so it is easy to read; the real bar is about 23px.</p>
+    <div class="notes">
+      <b>Data caveats (current feeds):</b> the <code>media</code> feed sends appName, title, artist, album, status and the three capabilities. It has <b>no album art thumbnail and no position/duration</b>, so the art and progress shown here need new GSMTC fields. The <code>system-status</code> feed sends only <code>memoryPercent</code>. <b>"11.4 / 32 GB"</b> needs total/available bytes (the Process Manager's <code>Memory</code> type already has them). CPU sparklines need a short client-side history buffer.
+    </div>
+    <nav class="toc" id="toc" aria-label="Concepts"></nav>
+  </header>
+  <main id="concepts"></main>
+</div>
+
+<script>
+// ---------- icons ----------
+const P = {
+  play: '<path d="M8 5v14l11-7z"/>',
+  pause: '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>',
+  prev: '<path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/>',
+  next: '<path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/>',
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  bell: '<path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6zm-2.2 15a2.2 2.2 0 0 0 4.4 0z"/>',
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 5 5.9V20h2v-3.1A6 6 0 0 0 18 11h-2a4 4 0 0 1-8 0z"/>',
+  note: '<path d="M10 4v10.6A3.5 3.5 0 1 0 12 18V8h6V4z"/>',
+  grid: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
+  wifi: '<path d="M12 18.5a1.8 1.8 0 1 0 0 .01zM12 9c3 0 5.6 1.2 7.6 3.1l1.6-1.7C18.8 8 15.6 6.6 12 6.6S5.2 8 2.8 10.4l1.6 1.7C6.4 10.2 9 9 12 9zm0 4.2c1.8 0 3.4.7 4.6 1.8l1.6-1.7A9 9 0 0 0 12 10.8a9 9 0 0 0-6.2 2.5L7.4 15c1.2-1.1 2.8-1.8 4.6-1.8z"/>',
+  vol: '<path d="M4 9v6h4l5 4V5L8 9zm12.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/>',
+  bolt: '<path d="M13 2 4 14h6l-1 8 9-12h-6z"/>',
+};
+const S = { // stroke icons
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  pulse: '<path d="M2 12h4l3-7 4 14 3-7h6"/>',
+  chevL: '<path d="m15 6-6 6 6 6"/>',
+  snip: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5 20 17M8 15.5 20 7"/>',
+  dash: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/>',
+  ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+};
+const ic = (n, cls = '') => P[n] ? `<svg viewBox="0 0 24 24" class="ic ${cls}" aria-hidden="true">${P[n]}</svg>` : `<svg viewBox="0 0 24 24" class="ic st ${cls}" aria-hidden="true">${S[n]}</svg>`;
+
+// ---------- sample data ----------
+const T = { title: 'Glass Harbor', artist: 'Nightline Avenue', album: 'Low Tide Signals', app: 'Spotify', pos: '1:42', dur: '3:58' };
+const CPU = 23, RAM = 36, RAMTXT = '11.4 / 32 GB', DISK = 61;
+const cpuHist = [12, 18, 15, 22, 30, 26, 19, 24, 41, 35, 28, 23, 20, 26, 31, 27, 22, 19, 25, 23];
+const ramHist = [33, 33, 34, 34, 35, 34, 35, 36, 36, 37, 36, 36, 35, 36, 36, 37, 36, 36, 36, 36];
+
+function spark(vals, color, w = 120, h = 26, fill = true) {
+  const max = 100, step = w / (vals.length - 1);
+  const pts = vals.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / max) * h * 0.95 - 1).toFixed(1)}`).join(' ');
+  const id = 'g' + Math.random().toString(36).slice(2, 8);
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="height:${h}px" aria-hidden="true">
+    ${fill ? `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="0,${h} ${pts} ${w},${h}" fill="url(#${id})"/>` : ''}
+    <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+function ring(pct, color, label, size = 52, sw = 5) {
+  const r = 50 - sw * 1.2, c = 2 * Math.PI * r;
+  return `<div class="ring" style="width:${size}px;height:${size}px" role="img" aria-label="${label} ${pct} percent">
+    <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="${sw * 2}"/>
+    <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="${sw * 2}" stroke-linecap="round" stroke-dasharray="${(c * pct / 100).toFixed(1)} ${c.toFixed(1)}"/></svg>
+    <div class="rv">${pct}%</div></div>`;
+}
+const controls = (lg = false) => `<div class="ctrls">
+  <button class="cbtn ${lg ? 'lg' : ''}" aria-label="Previous track">${ic('prev')}</button>
+  <button class="cbtn pp ${lg ? 'lg' : ''}" aria-label="Pause">${ic('pause')}</button>
+  <button class="cbtn ${lg ? 'lg' : ''}" aria-label="Next track">${ic('next')}</button></div>`;
+const progress = () => `<div class="prog" role="img" aria-label="Elapsed ${T.pos} of ${T.dur}"><div class="track"><b></b></div><div class="t"><span>${T.pos}</span><span>-2:16</span></div></div>`;
+const mediaRow = (art = 44) => `<div class="m-row"><div class="art" style="width:${art}px;height:${art}px"></div>
+  <div class="m-meta"><div class="m-title">${T.title}</div><div class="m-sub">${T.artist} · ${T.album}</div></div></div>`;
+const mediaCard = () => `${mediaRow(48)}${progress()}<div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><span class="m-app">${T.app}</span>${controls()}</div>`;
+const statRow = (k, pct, valHtml, cls = '') => `<div class="stat"><span class="lbl">${k}</span><div class="meter ${cls}"><b style="width:${pct}%"></b></div><span class="val">${valHtml}</span></div>`;
+const statBars = () => statRow('CPU', CPU, `${CPU}%`) + statRow('RAM', RAM, `11.4 <small>/ 32 GB</small>`, 'ram');
+const procs = () => `<div class="proc"><span>chrome.exe</span><span>8.2%</span><span>2.1 GB</span><span>Code.exe</span><span>4.9%</span><span>1.6 GB</span><span>Spotify.exe</span><span>1.7%</span><span>412 MB</span><span>jasonshell.exe</span><span>0.8%</span><span>188 MB</span></div>`;
+
+// ---------- bar ----------
+// slots: where the trigger goes. 'before-bell' (default), 'clock', 'bell', 'none' (trigger rendered elsewhere), 'edge'
+function bar({ trigger = '', slot = 'before-bell', extra = '' } = {}) {
+  const clock = slot === 'clock' ? trigger : `<span class="clock">Thu 3 Dec&nbsp;&nbsp;14:32</span>`;
+  const bell = slot === 'bell' ? trigger : `<button class="bbtn" aria-label="Notifications">${ic('bell')}</button>`;
+  return `<div class="bar">
+    <button class="bbtn" aria-label="Open JasonShell settings">${ic('gear')}</button>
+    <button class="bbtn" aria-label="Toggle Stack Browser">${ic('folder')}</button>
+    <button class="bbtn pin">Projects</button><button class="bbtn pin">Downloads</button>
+    <div class="spacer"></div>
+    <button class="bbtn" aria-label="Snip">${ic('snip')}</button>
+    <button class="bbtn" aria-label="Dictation">${ic('mic')}</button>
+    ${slot === 'before-bell' ? trigger : ''}
+    <span class="desk-ind" aria-label="Desktop 1">1</span>
+    ${bell}${clock}
+    <button class="bbtn" aria-label="Open search">${ic('search')}</button>
+    ${slot === 'edge' ? trigger : ''}
+    ${extra}
+  </div>`;
+}
+const trig = (inner, label, cls = '') => `<button class="bbtn trigger ${cls}" data-toggle aria-haspopup="dialog" aria-expanded="false" aria-label="${label}" title="${label}">${inner}</button>`;
+const eq = () => `<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`;
+
+// ---------- concepts ----------
+const concepts = [
+{
+  id: 'c1', name: 'Pulse popover', trigger: 'Pulse icon button', surface: 'Anchored popover card',
+  bar: () => bar({ trigger: trig(ic('pulse'), 'Now playing and system status') }),
+  panel: () => `<div class="panel nub" style="--nub:18px" role="dialog" aria-label="Now playing and system status">
+    <div class="ph"><h3>Now playing</h3><span class="m-app">${T.app}</span></div>
+    ${mediaRow(48)}${progress()}<div style="display:flex;justify-content:center;margin-top:2px">${controls()}</div>
+    <div class="sep"></div>
+    <div class="ph"><h3>System</h3><button class="link">Process Manager</button></div>
+    ${statBars()}
+    <div style="margin-top:8px">${spark(cpuHist, '#8aa7ff', 270, 28)}</div>
+    <div class="subtle" style="font-size:10.5px;margin-top:2px">CPU, last 60 s</div>
+  </div>`,
+  how: 'Click the pulse icon where the media/status group sits now. Shift+click or right-click could jump straight to Process Manager.',
+  pros: ['Closest to how the bell and calendar already work', 'One small icon, no layout shift as tracks change', 'Simple to build as one more native flyout'],
+  cons: ['The icon is generic, so it takes a little learning', 'Nothing on the bar tells you music is playing'],
+},
+{
+  id: 'c2', name: 'Clock dashboard', trigger: 'The clock itself', surface: 'Dropdown dashboard',
+  bar: () => bar({ slot: 'clock', trigger: trig(`<span class="num">Thu 3 Dec&nbsp;&nbsp;14:32</span>`, 'Open dashboard', 'clock') }),
+  panel: () => `<div class="panel" role="dialog" aria-label="Dashboard">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end"><div><div class="bigtime">14:32</div><div class="muted">Thursday, 3 December</div></div><button class="link">Calendar ›</button></div>
+    <div class="week">${['M 30','T 1','W 2','T 3','F 4','S 5','S 6'].map((d,i)=>{const [a,b]=d.split(' ');return `<span class="${i===3?'today':''}">${a}<b>${b}</b></span>`}).join('')}</div>
+    <div class="sep"></div>
+    ${mediaRow(44)}<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><div style="flex:1">${progress()}</div>${controls()}</div>
+    <div class="sep"></div>
+    <div class="grid2">
+      <div class="card"><div class="k">CPU</div><div class="v">${CPU}<small>%</small></div>${spark(cpuHist, '#8aa7ff', 140, 22)}</div>
+      <div class="card"><div class="k">RAM</div><div class="v">11.4<small> / 32 GB</small></div>${spark(ramHist, '#5cd695', 140, 22)}</div>
+    </div>
+  </div>`,
+  how: 'Click the clock. It opens a dashboard that merges the calendar with media and stats, and "Calendar" expands to the full month view.',
+  pros: ['Adds nothing to the bar', 'People already click the clock to glance at things', 'One place for time, music and load'],
+  cons: ['Takes over the current clock → calendar flyout, so the two need merging', 'Media is two clicks away if Calendar becomes the default view'],
+},
+{
+  id: 'c3', name: 'Island pill', trigger: 'Center pill (art dot + equalizer)', surface: 'Pill morphs into an island',
+  bar: () => bar() + `<button class="island-pill" data-toggle aria-haspopup="dialog" aria-expanded="false" aria-label="Expand now playing and system status"><span class="art mini-art"></span>${eq()}</button>`,
+  panel: () => `<div class="island" role="dialog" aria-label="Now playing and system status">
+    <div class="m-row"><div class="art" style="width:56px;height:56px;border-radius:12px"></div>
+      <div class="m-meta"><div class="m-title">${T.title}</div><div class="m-sub">${T.artist}</div><div class="m-app" style="margin-top:2px">${T.app}</div></div>${eq()}</div>
+    ${progress()}<div style="display:flex;justify-content:center">${controls(true)}</div>
+    <div class="ring-row">
+      ${ring(CPU, '#8aa7ff', 'CPU')}<div><div class="lbl muted" style="font-size:11px;font-weight:600">CPU</div><div class="num">${CPU}%</div></div>
+      ${ring(RAM, '#5cd695', 'RAM')}<div><div class="lbl muted" style="font-size:11px;font-weight:600">RAM</div><div class="num">${RAMTXT}</div></div>
+    </div>
+  </div>`,
+  how: 'Click the black pill centered in the bar. It grows downward into a rounded island. Clicking outside or pressing Esc shrinks it back.',
+  pros: ['Very glanceable: art and equalizer mean "playing", with no words', 'Feels distinctive and modern', 'Centered spot is free on the current bar'],
+  cons: ['The bar is right-aligned now, so a center anchor is new layout work', 'The morph animation is harder because the panel is a separate native window', 'The pill has no job when nothing is playing'],
+},
+{
+  id: 'c4', name: 'Edge drawer', trigger: 'Chevron tab at the right edge (or hot edge)', surface: 'Full-height side drawer',
+  tall: true,
+  bar: () => bar({ slot: 'edge', trigger: trig(ic('chevL'), 'Open side drawer', 'edge-tab') }),
+  panel: () => `<aside class="panel" role="dialog" aria-label="Side drawer">
+    <div class="ph"><h3>Now playing</h3><span class="m-app">${T.app}</span></div>
+    <div class="art" style="width:100%;height:120px;border-radius:var(--r-md)"></div>
+    <div style="margin-top:8px" class="m-title">${T.title}</div><div class="m-sub">${T.artist} · ${T.album}</div>
+    ${progress()}<div style="display:flex;justify-content:center">${controls(true)}</div>
+    <div class="sep"></div>
+    <div class="ph"><h3>System</h3><button class="link">Process Manager</button></div>
+    ${statBars()}${statRow('C:', DISK, '61% <small>used</small>', 'disk')}
+    <div style="margin:8px 0">${spark(cpuHist, '#8aa7ff', 270, 30)}</div>
+    <div class="ph" style="margin-top:6px"><h3>Top processes</h3></div>${procs()}
+  </aside>`,
+  how: 'Click the slim chevron after search, or push the pointer into the top-right corner for a moment. The drawer slides in from the right edge, below the bar.',
+  pros: ['Lots of room: big art, disk and top processes', 'Could later hold more widgets (weather, battery, network)', 'Hot edge works without aiming'],
+  cons: ['Covers app content on the right side', 'The hot edge can fire by accident; it needs a delay', 'A tall native window is more to manage'],
+},
+{
+  id: 'c5', name: 'Quick tiles', trigger: 'Status cluster chip (wifi · volume · note)', surface: 'Quick Settings tile grid',
+  bar: () => bar({ trigger: trig(`${ic('wifi')}${ic('vol')}${ic('note')}`, 'Quick panel', 'status-cluster') }),
+  panel: () => `<div class="panel" role="dialog" aria-label="Quick panel">
+    <div class="tiles">
+      <div class="tile span3">${mediaRow(42)}<div style="display:flex;align-items:center;gap:8px;margin-top:4px"><div style="flex:1">${progress()}</div>${controls()}</div></div>
+      <div class="tile"><span class="k">CPU</span><span class="v">${CPU}%</span>${spark(cpuHist, '#8aa7ff', 80, 18, false)}</div>
+      <div class="tile"><span class="k">RAM</span><span class="v">11.4<small class="muted" style="font-size:11px"> GB</small></span><div class="meter ram"><b style="width:${RAM}%"></b></div></div>
+      <div class="tile"><span class="k">Disk C:</span><span class="v">61%</span><div class="meter disk"><b style="width:${DISK}%"></b></div></div>
+      <div class="tile"><span class="k">Network</span><span class="v" style="font-size:13px">Wi-Fi</span><span class="subtle" style="font-size:11px">Connected</span></div>
+      <div class="tile"><span class="k">Volume</span><span class="v">64%</span><div class="meter"><b style="width:64%"></b></div></div>
+      <button class="tile btn" style="text-align:left"><span class="k">Process</span><span style="display:flex;justify-content:space-between;align-items:center;font-weight:600">Manager ${ic('ext')}</span></button>
+    </div>
+  </div>`,
+  how: 'Click the grouped status chip, as on Windows 11 Quick Settings. The icons are state only (wifi, volume, music) with no numbers.',
+  pros: ['Windows users already know this pattern', 'Easy to add more tiles later', 'Network/battery could move in here too, shrinking the bar further'],
+  cons: ['Shows three icons where the request asked for one', 'A tile grid makes media controls smaller than a dedicated card'],
+},
+{
+  id: 'c6', name: 'Cursor HUD', trigger: 'Middle-click / hold on empty bar space', surface: 'Radial HUD under the cursor',
+  bar: () => bar(),
+  panel: () => `<div class="panel" role="dialog" aria-label="Quick HUD">
+    <div class="hud-ring">
+      <svg class="rings" viewBox="0 0 132 132" aria-hidden="true">
+        <circle cx="66" cy="66" r="61" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="6"/>
+        <circle cx="66" cy="66" r="61" fill="none" stroke="#8aa7ff" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(2*Math.PI*61*CPU/100).toFixed(1)} 999"/>
+        <circle cx="66" cy="66" r="52" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="6"/>
+        <circle cx="66" cy="66" r="52" fill="none" stroke="#5cd695" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(2*Math.PI*52*RAM/100).toFixed(1)} 999"/>
+      </svg>
+      <div class="core"><div class="art"></div><button class="cbtn pp" aria-label="Pause">${ic('pause')}</button></div>
+      <button class="cbtn hud-side" style="left:-30px" aria-label="Previous track">${ic('prev')}</button>
+      <button class="cbtn hud-side" style="right:-30px" aria-label="Next track">${ic('next')}</button>
+    </div>
+    <div class="m-title" style="margin-top:8px">${T.title}</div><div class="m-sub">${T.artist}</div>
+    <div class="legend"><span><i style="background:#8aa7ff"></i>CPU ${CPU}%</span><span><i style="background:#5cd695"></i>RAM ${RAMTXT}</span></div>
+  </div>
+  <svg class="cursor" viewBox="0 0 16 22" style="left:300px;top:10px"><path d="M1 1v17l4.5-4 3 7 2.5-1-3-7H14z" fill="#fff" stroke="#000" stroke-width="1"/></svg>`,
+  how: 'Middle-click (or hold the left button for 400 ms) on any empty part of the bar. The HUD opens right under the pointer. Try clicking the empty middle of the bar in the closed stage.',
+  pros: ['Nothing at all on the bar', 'Appears where your eyes and hand already are', 'Fast for power users'],
+  cons: ['Hard to discover; needs onboarding or a setting', 'Empty bar space is already the drag/resize area, so gestures may clash', 'Needs a keyboard path (a hotkey) for accessibility'],
+},
+{
+  id: 'c7', name: 'Tabbed flyout', trigger: 'Dashboard icon', surface: 'Flyout with Media | System tabs',
+  bar: () => bar({ trigger: trig(ic('dash'), 'Media and system') }),
+  panel: () => `<div class="panel" role="dialog" aria-label="Media and system">
+    <div class="seg" role="tablist"><button role="tab" aria-selected="true" data-tab="m">Media</button><button role="tab" aria-selected="false" data-tab="s">System</button></div>
+    <div class="tabpanel" data-pane="m" role="tabpanel">
+      <div style="display:flex;gap:12px"><div class="art" style="width:92px;height:92px;border-radius:var(--r-md)"></div>
+        <div class="m-meta" style="display:flex;flex-direction:column;justify-content:center"><div class="m-title" style="font-size:14px">${T.title}</div><div class="m-sub">${T.artist}</div><div class="m-sub subtle">${T.album}</div><div class="m-app" style="margin-top:6px">${T.app}</div></div></div>
+      ${progress()}<div style="display:flex;justify-content:center">${controls(true)}</div>
+    </div>
+    <div class="tabpanel" data-pane="s" role="tabpanel" hidden>
+      <div class="ph"><h3>CPU · ${CPU}%</h3><span class="subtle" style="font-size:11px">60 s</span></div>${spark(cpuHist, '#8aa7ff', 300, 44)}
+      <div class="ph" style="margin-top:10px"><h3>Memory · ${RAMTXT}</h3></div>${spark(ramHist, '#5cd695', 300, 30)}
+      <div class="sep"></div>${statRow('C:', DISK, '61% <small>used</small>', 'disk')}
+      <div style="text-align:right;margin-top:8px"><button class="link">Open Process Manager</button></div>
+    </div>
+  </div>`,
+  how: 'Click the dashboard icon. It remembers the last tab. Arrow keys switch tabs. Try the tabs in the open stage.',
+  pros: ['Each topic gets the full width: big art, real graphs', 'Easy to add a third tab later (Network, Battery)', 'A clear tab pattern for keyboard and screen-reader users'],
+  cons: ['You never see media and stats together', 'One more click to switch topics'],
+},
+{
+  id: 'c8', name: 'State-hint glyph', trigger: 'Tiny glyph that changes with state', surface: 'Dense one-line rows list',
+  bar: () => bar({ trigger: trig(`${eq()}<span class="dot" style="display:none"></span>`, 'Now playing and system status') }),
+  panel: () => `<div class="panel" role="dialog" aria-label="Now playing and system status">
+    <div class="row"><div class="art" style="width:30px;height:30px"></div><div class="m-meta"><div class="m-title" style="font-size:12.5px">${T.title}</div><div class="m-sub" style="font-size:11px">${T.artist}</div></div>${controls()}</div>
+    <div class="row"><span class="rk">CPU</span><div style="flex:1">${spark(cpuHist, '#8aa7ff', 120, 18, false)}</div><span class="num" style="width:62px;text-align:right">${CPU}%</span></div>
+    <div class="row"><span class="rk">RAM</span><div class="meter ram" style="flex:1"><b style="width:${RAM}%"></b></div><span class="num" style="width:84px;text-align:right;font-size:12px;white-space:nowrap">${RAMTXT}</span></div>
+    <div class="row" style="justify-content:flex-end;padding-top:2px"><button class="link">Process Manager ›</button></div>
+  </div>`,
+  extraClosed: `<div class="hint-legend" aria-label="Trigger states">
+    <div><span class="bbtn">${eq()}</span>Playing</div>
+    <div><span class="bbtn">${ic('note', 'glyph-note')}</span>Paused / idle</div>
+    <div><span class="bbtn">${eq()}<span class="dot"></span></span>CPU or RAM over 85%</div>
+    <div><span class="bbtn"><span style="width:6px;height:6px;border-radius:50%;background:var(--subtle)"></span></span>No media</div>
+  </div>`,
+  how: 'Click the glyph. It animates as an equalizer while music plays, rests as a note when paused, and gets a red dot when load is high. No numbers ever appear on the bar.',
+  pros: ['Status at a glance without text', 'Warns you when CPU/RAM is high, so a quick look is enough', 'The smallest footprint here'],
+  cons: ['Animation in peripheral vision can distract, so it needs a "still" option and must honor reduced motion', 'A red dot means nothing without an explanation'],
+},
+{
+  id: 'c9', name: 'Activity center (bell merge)', trigger: 'Existing notification bell', surface: 'Notification flyout with pinned header',
+  bar: () => bar({ slot: 'bell', trigger: trig(`${ic('bell')}<span class="badge">2</span>`, 'Activity center, 2 unread') }),
+  panel: () => `<div class="panel" role="dialog" aria-label="Activity center">
+    <div class="nc-head"><h3>Activity</h3><button class="link">Do not disturb</button></div>
+    <div class="pinned">
+      ${mediaRow(40)}<div style="display:flex;align-items:center;gap:8px;margin-top:4px"><div style="flex:1">${progress()}</div>${controls()}</div>
+      <div class="chips"><span class="chip"><b>CPU</b><span class="meter"><b style="width:${CPU}%"></b></span><span class="num">${CPU}%</span></span><span class="chip"><b>RAM</b><span class="meter ram"><b style="width:${RAM}%"></b></span><span class="num">11.4/32</span></span></div>
+    </div>
+    <div class="note"><b>Windows Update</b> <span class="subtle">· 4 min</span><div class="muted">Restart required to finish installing updates.</div></div>
+    <div class="note" style="border:0"><b>Teams</b> <span class="subtle">· 18 min</span><div class="muted">Standup moved to 15:00.</div></div>
+  </div>`,
+  how: 'Click the bell you already have. Media and system status are pinned above the notification list.',
+  pros: ['Adds no new trigger at all', 'Uses the existing native flyout window and its behavior', 'Matches how phones show media at the top of the shade'],
+  cons: ['Mixes notifications with live status; the badge only counts notifications', 'The notification flyout has to stream two more feeds while open'],
+},
+{
+  id: 'c10', name: 'Pull-down shade', trigger: 'Grab tab + hairline meter under the bar', surface: 'Full-width shade sheet',
+  bar: () => bar({ extra: `<div class="shade-meter" data-toggle role="button" tabindex="-1" aria-hidden="true"><span><b style="width:${CPU}%;background:var(--accent)"></b></span><span><b style="width:${RAM}%;background:var(--ok)"></b></span></div>` })
+    + `<button class="shade-handle" data-toggle aria-haspopup="dialog" aria-expanded="false" aria-label="Pull down status shade"></button>`,
+  panel: () => `<div class="panel" role="dialog" aria-label="Status shade">
+    <div>${mediaRow(64)}${progress()}<div style="display:flex;justify-content:space-between;align-items:center"><span class="m-app">${T.app}</span>${controls(true)}</div></div>
+    <div class="card"><div style="display:flex;justify-content:space-between"><span class="k">CPU</span><span class="subtle" style="font-size:11px">60 s</span></div><div class="v">${CPU}<small>%</small></div>${spark(cpuHist, '#8aa7ff', 160, 52)}</div>
+    <div class="card"><div style="display:flex;justify-content:space-between"><span class="k">RAM</span><button class="link" style="padding:0">Processes ›</button></div><div class="v">11.4<small> / 32 GB</small></div>${spark(ramHist, '#5cd695', 160, 52)}</div>
+    <button class="shade-handle" data-toggle aria-label="Push status shade back up"></button>
+  </div>`,
+  how: 'Click the small grab tab hanging under the bar, or drag down from it. A 3px hairline under the bar shows CPU (blue) and RAM (green) as a hint, with no digits.',
+  pros: ['Widest surface: big media plus two real graphs', 'The hairline gives ambient load awareness for free', 'Drag-to-open feels natural, as on phones'],
+  cons: ['Clashes with the bar resize handle (the bottom 5px), so it needs a different hit zone', 'Full-width sheet covers the top of every window', 'The hairline still counts as "info on the bar" (it can be turned off)'],
+},
+{
+  id: 'c11', name: 'Spotlight HUD', trigger: 'Bolt icon + global hotkey (Win+Alt+M)', surface: 'Centered keyboard-first HUD',
+  bar: () => bar({ trigger: trig(ic('bolt'), 'Open status HUD (Win+Alt+M)') }),
+  panel: () => `<div class="scrim"></div><div class="panel" role="dialog" aria-label="Status HUD">
+    <div style="display:flex;gap:16px;align-items:center">
+      <div class="art" style="width:110px;height:110px;border-radius:var(--r-md)"></div>
+      <div class="m-meta"><div class="m-app">${T.app}</div><div class="m-title" style="font-size:17px;margin-top:2px">${T.title}</div><div class="m-sub">${T.artist} · ${T.album}</div>${progress()}${controls(true)}</div>
+    </div>
+    <div class="sep"></div>
+    <div class="grid2">
+      <div>${statRow('CPU', CPU, `${CPU}%`)}<div style="margin-top:6px">${spark(cpuHist, '#8aa7ff', 190, 24)}</div></div>
+      <div>${statRow('RAM', RAM, '11.4 <small>/ 32</small>', 'ram')}<div style="margin-top:6px">${spark(ramHist, '#5cd695', 190, 24)}</div></div>
+    </div>
+    <div class="hud-foot"><span><span class="kbd">Space</span> play/pause</span><span><span class="kbd">←</span><span class="kbd">→</span> prev/next</span><span><span class="kbd">P</span> Process Manager</span><span><span class="kbd">Esc</span> close</span></div>
+  </div>`,
+  how: 'Press Win+Alt+M from anywhere, or click the bolt icon. A centered HUD opens with single-key shortcuts and closes on Esc or when it loses focus.',
+  pros: ['Keyboard-first: control music without aiming at anything', 'Big and readable; feels like a quick overlay', 'Fits the shell’s existing global-hotkey plumbing'],
+  cons: ['Interrupts more: it is modal-ish and dims the screen', 'A centered window is less "glance and go" for a click user'],
+},
+{
+  id: 'c12', name: 'Vinyl avatar', trigger: 'Spinning album-art disc', surface: 'Art-tinted card with gauges',
+  bar: () => bar({ trigger: trig(`<span class="vinyl spin"><span class="art"></span></span>`, 'Now playing and system status') }),
+  panel: () => `<div class="panel" role="dialog" aria-label="Now playing and system status">
+    <div class="vhead"><div class="art bgart"></div>
+      <div class="m-row"><div class="art" style="width:70px;height:70px;border-radius:var(--r-md);box-shadow:0 6px 16px rgba(0,0,0,.5)"></div>
+        <div class="m-meta"><div class="m-title" style="font-size:15px">${T.title}</div><div class="m-sub" style="color:rgba(255,255,255,.8)">${T.artist}</div><div class="m-app" style="color:rgba(255,255,255,.6)">${T.app}</div></div></div>
+      ${progress()}<div style="display:flex;justify-content:center">${controls(true)}</div>
+    </div>
+    <div class="vbody">
+      ${ring(CPU, '#8aa7ff', 'CPU', 56)}<div style="flex:1"><div class="k muted" style="font-size:11px;font-weight:600">CPU</div><div class="num">${CPU}%</div></div>
+      ${ring(RAM, '#5cd695', 'RAM', 56)}<div style="flex:1"><div class="k muted" style="font-size:11px;font-weight:600">RAM</div><div class="num" style="font-size:12px;white-space:nowrap">${RAMTXT}</div></div>
+    </div>
+  </div>`,
+  how: 'Click the small disc. It spins slowly while playing and stops when paused, and shows a neutral disc when nothing is playing.',
+  pros: ['Expressive, and media-first in a fun way', 'Shows play state through motion with no text', 'Tinting the card from the art makes it feel alive'],
+  cons: ['Needs album art, which the media feed does not send today', 'Constant spinning must honor reduced motion', 'Stats feel secondary in this layout'],
+},
+];
+
+// ---------- render ----------
+const root = document.getElementById('concepts');
+const toc = document.getElementById('toc');
+concepts.forEach((c, i) => {
+  const n = String(i + 1).padStart(2, '0');
+  toc.insertAdjacentHTML('beforeend', `<a href="#${c.id}">${n} ${c.name}</a>`);
+  const stage = (open) => `<div><p class="state-label">${open ? 'Open' : 'Closed'}</p>
+    <div class="stage ${c.id}${c.tall ? ' tall' : ''}${open ? ' open' : ''}" tabindex="-1">
+      <div class="desk-win"></div>${c.bar()}${c.panel()}${!open && c.extraClosed ? c.extraClosed : ''}
+    </div></div>`;
+  root.insertAdjacentHTML('beforeend', `<section class="concept" id="${c.id}">
+    <div class="concept-head"><span class="num">${n}</span><h2>${c.name}</h2>
+      <span class="tag">Trigger: <b>${c.trigger}</b></span><span class="tag">Surface: <b>${c.surface}</b></span></div>
+    <div class="pair">${stage(false)}${stage(true)}</div>
+    <div class="caption">
+      <div><h4>How it opens</h4>${c.how}</div>
+      <div class="pros"><h4>Pros</h4><ul>${c.pros.map(p => `<li>${p}</li>`).join('')}</ul></div>
+      <div class="cons"><h4>Cons</h4><ul>${c.cons.map(p => `<li>${p}</li>`).join('')}</ul></div>
+    </div></section>`);
+});
+
+// ---------- interactions ----------
+function sync(stage) {
+  const open = stage.classList.contains('open');
+  stage.querySelectorAll('[data-toggle][aria-expanded]').forEach(b => b.setAttribute('aria-expanded', String(open)));
+}
+document.querySelectorAll('.stage').forEach(sync);
+// Anchor popovers under their trigger: right edge aligned to the trigger's right edge (+6px), clamped inside the stage.
+const ANCHORED = ['c1', 'c2', 'c5', 'c7', 'c8', 'c9', 'c12'];
+function anchorAll() {
+  document.querySelectorAll('.stage').forEach(s => {
+    if (!ANCHORED.includes(s.classList[1])) return;
+    const t = s.querySelector('.bar [data-toggle]'), p = s.querySelector('.panel');
+    if (!t || !p) return;
+    const sr = s.getBoundingClientRect(), tr = t.getBoundingClientRect();
+    const right = Math.max(6, sr.right - tr.right - 6);
+    p.style.right = right + 'px';
+    const panelRightX = sr.width - right;
+    p.style.setProperty('--nub', Math.max(10, panelRightX - (tr.left + tr.width / 2 - sr.left) - 6) + 'px');
+  });
+}
+anchorAll();
+window.addEventListener('resize', anchorAll);
+document.addEventListener('click', (e) => {
+  const stage = e.target.closest('.stage');
+  if (!stage) return;
+  // play/pause
+  const pp = e.target.closest('.cbtn.pp');
+  if (pp) {
+    const paused = stage.classList.toggle('paused');
+    stage.querySelectorAll('.cbtn.pp').forEach(b => { b.innerHTML = ic(paused ? 'play' : 'pause'); b.setAttribute('aria-label', paused ? 'Play' : 'Pause'); });
+    return;
+  }
+  // tabs
+  const tab = e.target.closest('[data-tab]');
+  if (tab) {
+    stage.querySelectorAll('[data-tab]').forEach(t => t.setAttribute('aria-selected', String(t === tab)));
+    stage.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== tab.dataset.tab);
+    return;
+  }
+  // cursor HUD: click empty bar space opens at the pointer
+  if (stage.classList.contains('c6') && e.target.closest('.bar .spacer')) {
+    const r = stage.getBoundingClientRect();
+    const x = Math.max(120, Math.min(r.width - 120, e.clientX - r.left));
+    stage.querySelector('.panel').style.left = x + 'px';
+    const cur = stage.querySelector('.cursor'); cur.style.left = (e.clientX - r.left) + 'px'; cur.style.top = (e.clientY - r.top - 4) + 'px';
+    stage.classList.add('open'); sync(stage); return;
+  }
+  if (e.target.closest('[data-toggle]')) { stage.classList.toggle('open'); sync(stage); return; }
+  // click outside the panel (on the desktop) closes
+  if (!e.target.closest('.panel, .island, .bar, .hint-legend')) { stage.classList.remove('open'); sync(stage); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const stage = document.activeElement && document.activeElement.closest('.stage');
+  if (stage && stage.classList.contains('open')) {
+    stage.classList.remove('open'); sync(stage);
+    const t = stage.querySelector('[data-toggle]'); if (t && t.focus) t.focus();
+  }
+});
+// tab arrow keys
+document.addEventListener('keydown', (e) => {
+  const tab = e.target.closest && e.target.closest('[data-tab]');
+  if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  const tabs = [...tab.parentElement.querySelectorAll('[data-tab]')];
+  const next = tabs[(tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+  next.focus(); next.click();
+});
+</script>
+</body>
+</html>

@@ -97,6 +97,7 @@ use std::collections::BTreeSet;
 const AUDIO: &str = "audio-panel";
 const CALENDAR: &str = "calendar-panel";
 const NOTIFICATIONS: &str = "notification-center";
+const ISLAND: &str = "island-panel";
 const COMMAND: &str = "command-panel";
 const SETTINGS: &str = "settings-panel";
 const PROCESS: &str = "process-manager";
@@ -160,11 +161,12 @@ fn eager_and_lazy_sets_are_the_decided_partition() {
             HISTORY,
             CALENDAR,
             NOTIFICATIONS,
+            ISLAND,
         ])
     );
     assert_eq!(
         EAGER_LABELS.len() + LAZY_LABELS.len(),
-        19,
+        20,
         "no duplicate or overlapping label"
     );
     assert!(set(EAGER_LABELS).is_disjoint(&set(LAZY_LABELS)));
@@ -178,6 +180,7 @@ fn only_stateless_flyouts_may_be_torn_down_when_idle() {
             AUDIO,
             CALENDAR,
             NOTIFICATIONS,
+            ISLAND,
             TRAY,
             HISTORY,
             QUICK_LAUNCH,
@@ -916,6 +919,7 @@ fn every_lazy_surface_keeps_its_first_open_payload_until_the_renderer_is_ready()
         (AUDIO, OpenRequest::Plain),
         (CALENDAR, OpenRequest::Plain),
         (NOTIFICATIONS, OpenRequest::Plain),
+        (ISLAND, OpenRequest::Plain),
         (COMMAND, OpenRequest::NotificationTarget("run-42".into())),
         (SETTINGS, OpenRequest::Plain),
         (PROCESS, OpenRequest::Pid(4242)),

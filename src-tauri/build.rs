@@ -22,6 +22,7 @@ const KNOWN_WINDOWS: &[&str] = &[
     "calendar-panel",
     "command-panel",
     "context-menu-overlay",
+    "island-panel",
     "notification-center",
     "process-manager",
     "quick-command-notification",

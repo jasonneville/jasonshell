@@ -1169,3 +1169,107 @@ fn stale_snapshot_is_detected_on_any_layout_or_state_change() {
         &snapshot
     ));
 }
+
+// ------------------------------------------- legacy rehide: multi-monitor targets
+
+fn suppression_primary_monitor() -> RECT {
+    rect(0, 0, 2048, 1152)
+}
+
+fn suppression_display2() -> RECT {
+    rect(2048, 0, 3328, 720)
+}
+
+fn suppression_display3() -> RECT {
+    rect(3328, 0, 4608, 720)
+}
+
+fn suppression_taskbar(
+    hwnd: isize,
+    class_name: ExplorerTaskbarClass,
+    monitor: RECT,
+) -> ExplorerTaskbarSnapshot {
+    ExplorerTaskbarSnapshot {
+        identity: ExplorerTaskbarIdentity {
+            hwnd,
+            process_id: 500,
+            class_name,
+        },
+        monitor_rect: monitor,
+        taskbar_rect: rect(monitor.left, monitor.bottom - 40, monitor.right, monitor.bottom),
+        edge: TaskbarEdge::Bottom,
+        originally_visible: true,
+        hidden_by_jasonshell: false,
+    }
+}
+
+fn owned_suppression_targets() -> Vec<ExplorerTaskbarSnapshot> {
+    vec![
+        ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell: true,
+            ..suppression_taskbar(1, ExplorerTaskbarClass::Primary, suppression_display2())
+        },
+        ExplorerTaskbarSnapshot {
+            hidden_by_jasonshell: true,
+            ..suppression_taskbar(
+                3,
+                ExplorerTaskbarClass::Secondary,
+                suppression_primary_monitor(),
+            )
+        },
+    ]
+}
+
+#[test]
+fn legacy_rehide_rehides_offprimary_primary_class_and_onprimary_secondary_class() {
+    let p = suppression_primary_monitor();
+    let mut owned = owned_suppression_targets();
+    // Explorer restarted: new windows, both visible; plus a user-managed secondary on a third
+    // monitor that JasonShell never hid and must not fight.
+    let user_secondary = ExplorerTaskbarSnapshot {
+        originally_visible: false,
+        ..suppression_taskbar(5, ExplorerTaskbarClass::Secondary, suppression_display3())
+    };
+    let mut env = FakeTaskbars {
+        last: vec![
+            suppression_taskbar(2, ExplorerTaskbarClass::Primary, suppression_display2()),
+            suppression_taskbar(4, ExplorerTaskbarClass::Secondary, p),
+            user_secondary,
+        ],
+        visible: HashSet::from([2, 4, 5]),
+        hide_ok: true,
+        hide_effective: true,
+        ..Default::default()
+    };
+    let outcome = rehide_with(&mut env, &mut owned, false, p, p);
+    assert_eq!(
+        outcome,
+        Outcome::Changed,
+        "visible third-monitor secondary must not cause Busy"
+    );
+    assert_eq!(env.hidden, vec![2, 4]);
+    let hwnds: Vec<isize> = owned.iter().map(|s| s.identity.hwnd).collect();
+    assert_eq!(hwnds, vec![2, 4], "recreated windows become the owned ones");
+    assert!(owned.iter().all(|s| s.hidden_by_jasonshell));
+}
+
+#[test]
+fn legacy_rehide_is_busy_while_offprimary_primary_class_taskbar_stays_visible() {
+    let p = suppression_primary_monitor();
+    let mut owned = owned_suppression_targets();
+    let mut env = FakeTaskbars {
+        last: vec![
+            suppression_taskbar(2, ExplorerTaskbarClass::Primary, suppression_display2()),
+            suppression_taskbar(4, ExplorerTaskbarClass::Secondary, p),
+        ],
+        visible: HashSet::from([2, 4]),
+        hide_ok: true,
+        hide_effective: false, // reports success, window stays visible
+        ..Default::default()
+    };
+    assert_eq!(
+        rehide_with(&mut env, &mut owned, false, p, p),
+        Outcome::Busy,
+        "verification must cover the off-primary Shell_TrayWnd and on-primary secondary"
+    );
+}

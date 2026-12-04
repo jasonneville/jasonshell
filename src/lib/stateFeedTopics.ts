@@ -5,6 +5,7 @@
  * to compile.
  */
 import type {
+  AudioPeakSnapshot,
   AudioState,
   PinnedStackFolder,
   PinnedTaskbarLauncher,
@@ -45,12 +46,14 @@ export interface StateTopicPayloads {
   /** The wire `ModelStatus` with its state narrowed to the values Rust produces. */
   'speech-model': SpeechModelStatus;
   updater: UpdaterStatus;
-  /** Battery, network, CPU, memory and system-drive readings for the top-bar widgets (top bar only). */
+  /** Battery, network, CPU, memory and system-drive readings for the top-bar widgets and the island panel. */
   'system-status': SystemStatus;
-  /** The system now-playing media session, or `{ session: null }` (top bar only). */
+  /** The system now-playing media session, or `{ session: null }` (the top-bar island pill and its panel). */
   media: MediaSnapshot;
   /** The Windows virtual desktop list and the current desktop (top bar only). */
   'virtual-desktops': VirtualDesktopSnapshot;
   /** Notification center entries, unread count, Do Not Disturb and Focus Assist (top bar bell and the flyout only). */
   'notification-center': NotificationCenterSnapshot;
+  /** Linear output peak level 0..1 (~30 Hz, quantised to 0.01) for the top-bar island pill waveform (top bar only). */
+  'audio-peak': AudioPeakSnapshot;
 }

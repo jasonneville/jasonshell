@@ -27,6 +27,13 @@
       "core:event:allow-unlisten"
     ]
   },
+  "island-panel": {
+    "description": "Island panel flyout: listens to its own open/closed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
   "notification-center": {
     "description": "Notification center flyout: listens to its own open/closed events.",
     "core": [

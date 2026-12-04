@@ -9,17 +9,15 @@ import { functionBody, productionPart, readRust } from './support/rustSource.mjs
 const gitStatus = productionPart(readRust('src-tauri/src/stack_popup/git_status.rs'));
 const terminal = productionPart(readRust('src-tauri/src/stack_popup/terminal.rs'));
 
-test('run_git_command delegates with the shared stdout cap; the capped/ungated path hardens argv and gates first', () => {
+test('run_git_command delegates with the shared stdout cap; the ungated spawn path hardens argv', () => {
   const body = functionBody(gitStatus, 'run_git_command');
   assert.ok(body, 'run_git_command body not found');
   assert.match(body, /run_git_command_capped\([^)]*GIT_STDOUT_CAP_BYTES\s*\)/);
-  const capped = functionBody(gitStatus, 'run_git_command_capped');
-  assert.ok(capped, 'run_git_command_capped body not found');
-  // Mutations and remote operations hit the trust gate, and the gate precedes the spawn.
-  assert.match(capped, /GitRunMode::LocalMutation \| GitRunMode::Remote[\s\S]*?require_trusted\([\s\S]*?run_git_command_ungated\(/);
+  // Gate-before-spawn ordering is proven behaviourally by git_sec03_tests.rs.
   const ungated = functionBody(gitStatus, 'run_git_command_ungated');
   assert.ok(ungated, 'run_git_command_ungated body not found');
-  assert.match(ungated, /hardened_git_args\([\s\S]*stdout_cap:\s*stdout_cap_or\(default_stdout_cap\)/);
+  assert.match(ungated, /hardened_git_args\(/);
+  assert.match(ungated, /stdout_cap:\s*stdout_cap_or\(default_stdout_cap\)/);
 });
 
 test('git_stdout_bytes surfaces truncation as an error', () => {

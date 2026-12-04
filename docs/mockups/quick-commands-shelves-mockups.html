@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Ten takes on organizing JasonShell Quick Commands by groups and tags. Static study, dark only.">
+<title>Quick Commands Shelves</title>
+<style>
+/* Quick Commands: groups and tags study (follow-up to Shelves, direction 06 of quick-commands-overhaul-mockups.html).
+   Offline, dark only, no external requests. Tokens mirror src/app.css (base dark --js-color-*).
+   Groups and tags do not exist in src/lib/quickCommands.ts today; every group/tag affordance here is New.
+   Commands, paths, timings and output are sample data. No pinned/favourites strip, by request. */
+:root{
+  color-scheme:dark;
+  --js-color-bg:#090c13;
+  --js-color-text:#eef3ff;--js-color-text-strong:#fbfdff;
+  --js-color-text-muted:rgba(222,230,248,.7);--js-color-text-subtle:rgba(222,230,248,.5);
+  --js-color-surface:rgba(13,17,27,.985);--js-color-surface-raised:rgba(24,30,43,.985);
+  --js-color-surface-sunken:rgba(7,10,17,.82);--js-color-surface-overlay:rgba(255,255,255,.055);
+  --js-color-control:rgba(255,255,255,.07);--js-color-control-hover:rgba(138,167,255,.16);--js-color-control-active:rgba(138,167,255,.24);
+  --js-color-border:rgba(227,235,255,.14);--js-color-border-soft:rgba(227,235,255,.08);
+  --js-color-accent:#8aa7ff;--js-color-accent-soft:rgba(138,167,255,.18);--js-color-accent-border:rgba(138,167,255,.54);
+  --js-color-selected:rgba(138,167,255,.2);
+  --js-color-success:rgba(92,214,149,.18);--js-color-success-border:rgba(92,214,149,.42);
+  --js-color-warning:rgba(245,191,92,.18);--js-color-warning-border:rgba(245,191,92,.44);
+  --js-color-error:rgba(255,84,104,.15);--js-color-error-border:rgba(255,119,137,.46);--js-color-error-text:#ffdfe4;
+  --ok:#5cd695;--bad:#ff7789;--warn:#ffd54f;
+  --js-font-sans:'Segoe UI Variable Text','Google Sans','Segoe UI',system-ui,sans-serif;
+  --js-font-mono:'Google Sans Code','Cascadia Code','Cascadia Mono',Consolas,ui-monospace,monospace;
+  --t-cap:12px;--t-body:13px;--t-strong:14px;--t-sub:16px;--t-title:20px;--t-disp:28px;
+  --r-sm:4px;--r-md:8px;--r-lg:12px;--r-full:999px;
+  --elev:0 18px 50px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4);
+  --inset-hi:inset 0 1px 0 rgba(255,255,255,.05);
+  --focus:0 0 0 2px var(--js-color-bg),0 0 0 4px var(--js-color-accent);
+  --dur:160ms;
+}
+@media (prefers-reduced-motion:reduce){:root{--dur:0ms}*{animation:none!important}}
+*{box-sizing:border-box}
+html{background:var(--js-color-bg)}
+body{margin:0;background:radial-gradient(1200px 500px at 70% -10%,rgba(138,167,255,.09),transparent 60%),var(--js-color-bg);color:var(--js-color-text);font:var(--t-body)/1.5 var(--js-font-sans);overflow-x:hidden}
+a{color:var(--js-color-accent)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:none;box-shadow:var(--focus);border-radius:var(--r-sm)}
+code,.mono,pre,kbd{font-family:var(--js-font-mono)}
+.wrap{width:min(1180px,100% - 32px);margin:0 auto}
+svg.i{width:16px;height:16px;flex:none;fill:currentColor}
+
+/* Page chrome */
+.top{padding:40px 0 20px}
+.eyebrow{margin:0 0 6px;font-size:var(--t-cap);letter-spacing:.12em;text-transform:uppercase;color:var(--js-color-text-subtle);font-weight:600}
+h1{margin:0;font-size:clamp(26px,5vw,40px);line-height:1.1;letter-spacing:-.02em;color:var(--js-color-text-strong);font-weight:600}
+.lede{max-width:70ch;color:var(--js-color-text-muted);font-size:var(--t-strong);margin:12px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:16px;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.nav{position:sticky;top:0;z-index:20;background:rgba(9,12,19,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--js-color-border-soft)}
+.nav ol{list-style:none;margin:0;padding:8px 0;display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin}
+.nav a{display:flex;gap:6px;align-items:center;white-space:nowrap;padding:6px 10px;border-radius:var(--r-full);text-decoration:none;color:var(--js-color-text-muted);font-size:var(--t-cap);border:1px solid transparent}
+.nav a b{color:var(--js-color-text-subtle);font-weight:600}
+.nav a:hover,.nav a[aria-current="true"]{background:var(--js-color-control);color:var(--js-color-text);border-color:var(--js-color-border-soft)}
+.index{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin:24px 0 8px}
+.index a{display:block;padding:12px 14px;border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface);text-decoration:none;color:var(--js-color-text);transition:border-color var(--dur),background var(--dur)}
+.index a:hover{border-color:var(--js-color-accent-border);background:var(--js-color-surface-raised)}
+.index b{display:block;font-size:var(--t-strong)}
+.index small{color:var(--js-color-text-muted)}
+.index i{font-style:normal;color:var(--js-color-text-subtle);font-size:var(--t-cap)}
+
+.concept{padding:48px 0 8px;scroll-margin-top:52px;border-top:1px solid var(--js-color-border-soft);margin-top:40px}
+.c-head{display:grid;grid-template-columns:56px minmax(0,1fr);gap:4px 16px;align-items:start;margin-bottom:18px}
+.c-num{font-size:var(--t-disp);font-weight:300;color:var(--js-color-text-subtle);line-height:1}
+.c-head h2{margin:0;font-size:var(--t-title);color:var(--js-color-text-strong);font-weight:600}
+.c-head p{margin:4px 0 0;color:var(--js-color-text-muted);max-width:75ch}
+.states{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px;align-items:center}
+.states span{font-size:var(--t-cap);color:var(--js-color-text-subtle);margin-right:4px}
+.states button{border:1px solid var(--js-color-border);background:transparent;border-radius:var(--r-full);padding:4px 12px;font-size:var(--t-cap);cursor:pointer;color:var(--js-color-text-muted);min-height:28px}
+.states button:hover{background:var(--js-color-control)}
+.states button[aria-pressed="true"]{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text)}
+.assess{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+.assess div{padding:12px 14px;border-radius:var(--r-md);background:var(--js-color-surface);border:1px solid var(--js-color-border-soft)}
+.assess h3{margin:0 0 6px;font-size:var(--t-cap);letter-spacing:.08em;text-transform:uppercase;color:var(--js-color-text-subtle)}
+.assess ul{margin:0;padding-left:18px;color:var(--js-color-text-muted)}
+.assess li+li{margin-top:3px}
+.assess .pro h3{color:var(--ok)}.assess .con h3{color:var(--bad)}.assess .new h3{color:var(--warn)}
+@media (max-width:760px){.assess{grid-template-columns:1fr}.c-head{grid-template-columns:1fr}.c-num{font-size:var(--t-title)}}
+
+/* State switching: [data-only="a b"] visible only when ancestor .stage[data-state] matches */
+.stage[data-state="idle"] [data-only]:not([data-only~="idle"]){display:none!important}
+.stage[data-state="running"] [data-only]:not([data-only~="running"]){display:none!important}
+.stage[data-state="input"] [data-only]:not([data-only~="input"]){display:none!important}
+.stage[data-state="failed"] [data-only]:not([data-only~="failed"]){display:none!important}
+.stage[data-state="detail"] [data-only]:not([data-only~="detail"]){display:none!important}
+.stage[data-state="done"] [data-only]:not([data-only~="done"]){display:none!important}
+
+/* Shared window + controls */
+.win{background:var(--js-color-surface);border:1px solid var(--js-color-border);border-radius:var(--r-lg);box-shadow:var(--elev),var(--inset-hi);overflow:hidden;min-width:0}
+.win-h{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised)}
+.win-h h4{margin:0;font-size:var(--t-strong);font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);border:0;background:transparent;color:var(--js-color-text-muted);cursor:pointer;flex:none}
+.ib:hover{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-control);color:var(--js-color-text);cursor:pointer;font-size:var(--t-body);white-space:nowrap}
+.btn:hover{background:var(--js-color-control-hover)}
+.btn.pri{background:var(--js-color-accent);border-color:var(--js-color-accent);color:#0b1020;font-weight:600}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.danger{border-color:var(--js-color-error-border);background:var(--js-color-error);color:var(--js-color-error-text)}
+.btn.sm{height:26px;padding:0 8px;font-size:var(--t-cap)}
+kbd{font-size:11px;padding:1px 5px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-surface-overlay);color:var(--js-color-text-muted);white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:var(--r-full);font-size:11px;border:1px solid var(--js-color-border);color:var(--js-color-text-muted);white-space:nowrap}
+.chip.ok{border-color:var(--js-color-success-border);background:var(--js-color-success);color:#c9f4dc}
+.chip.bad{border-color:var(--js-color-error-border);background:var(--js-color-error);color:var(--js-color-error-text)}
+.chip.warn{border-color:var(--js-color-warning-border);background:var(--js-color-warning);color:#ffeec4}
+.chip.run{border-color:var(--js-color-accent-border);background:var(--js-color-accent-soft);color:#dfe6ff}
+.newtag{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);border:1px dashed var(--js-color-warning-border);border-radius:var(--r-sm);padding:0 5px;margin-left:6px;vertical-align:middle;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--js-color-text-subtle);flex:none}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
+.dot.run{background:var(--js-color-accent);box-shadow:0 0 0 0 rgba(138,167,255,.6);animation:pulse 1.4s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 6px rgba(138,167,255,0)}100%{box-shadow:0 0 0 0 rgba(138,167,255,0)}}
+.muted{color:var(--js-color-text-muted)}.subtle{color:var(--js-color-text-subtle)}
+.small{font-size:var(--t-cap)}
+.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.grow{flex:1;min-width:0}
+.row{display:flex;align-items:center;gap:8px;min-width:0}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--js-color-accent-soft);border-top-color:var(--js-color-accent);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.progress{height:2px;background:var(--js-color-accent-soft);overflow:hidden;position:relative}
+.progress::after{content:"";position:absolute;inset:0 auto 0 0;width:35%;background:var(--js-color-accent);animation:slide 1.3s ease-in-out infinite}
+@keyframes slide{0%{left:-35%}100%{left:100%}}
+
+/* Terminal */
+.term{background:var(--js-color-surface-sunken);font:12px/1.65 var(--js-font-mono);padding:10px 12px;color:#d7def0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.term .c{color:var(--js-color-accent)}
+.term .d{color:var(--js-color-text-subtle)}
+.term .g{color:var(--ok)}
+.term .r{color:var(--bad)}
+.term .y{color:var(--warn)}
+.term a{color:#a9c1ff;text-decoration:underline dotted}
+.caret{display:inline-block;width:7px;height:13px;background:var(--js-color-accent);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.field{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--js-color-border);background:var(--js-color-surface-sunken);min-width:0}
+.field.focus{border-color:var(--js-color-accent);box-shadow:0 0 0 1px var(--js-color-accent)}
+.field input{all:unset;flex:1;min-width:0;font-family:var(--js-font-mono);font-size:12px;color:var(--js-color-text)}
+.inputreq{border:1px solid var(--js-color-warning-border);background:linear-gradient(var(--js-color-warning),var(--js-color-warning)),var(--js-color-surface);border-radius:var(--r-md);padding:10px 12px;display:grid;gap:8px}
+.inputreq .lbl{font-size:var(--t-cap);color:#ffeec4;display:flex;gap:6px;align-items:center}
+.banner{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:var(--t-cap);flex-wrap:wrap}
+.banner.bad{background:var(--js-color-error);border-bottom:1px solid var(--js-color-error-border);color:var(--js-color-error-text)}
+.banner.ok{background:var(--js-color-success);border-bottom:1px solid var(--js-color-success-border);color:#c9f4dc}
+.banner.run{background:var(--js-color-accent-soft);border-bottom:1px solid var(--js-color-accent-border)}
+
+
+/* Group palette (8 swatches, all legible on the dark surface) */
+.g-blue{--g:#8aa7ff}.g-green{--g:#5cd695}.g-amber{--g:#ffd54f}.g-rose{--g:#ff8fa3}.g-violet{--g:#c39bff}.g-teal{--g:#5fd4d0}.g-orange{--g:#ffab6b}.g-grey{--g:#9aa4b8}
+.sw8{width:10px;height:10px;border-radius:3px;background:var(--g,#9aa4b8);flex:none}
+.gbar{box-shadow:inset 3px 0 0 var(--g)}
+.tag{display:inline-flex;align-items:center;gap:3px;padding:0 7px;height:20px;border-radius:var(--r-full);font-size:11px;background:var(--js-color-surface-overlay);border:1px solid var(--js-color-border-soft);color:var(--js-color-text-muted);white-space:nowrap;cursor:pointer}
+.tag::before{content:"#";color:var(--js-color-text-subtle)}
+.tag:hover{border-color:var(--js-color-accent-border);color:var(--js-color-text)}
+.tag.on{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:#dfe6ff}
+.tag.add{border-style:dashed}.tag.add::before{content:"+"}
+.tag .x{margin-left:2px;opacity:.6}
+.tags{display:flex;gap:4px;flex-wrap:wrap;min-width:0}
+.roll{display:inline-flex;gap:6px;align-items:center;font-size:11px;color:var(--js-color-text-subtle);font-weight:400;white-space:nowrap}
+.roll .r-run{color:#dfe6ff}.roll .r-bad{color:var(--bad)}.roll .r-warn{color:var(--warn)}
+.list{list-style:none;margin:0;padding:4px}
+.list>li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:var(--r-sm);min-width:0;flex-wrap:wrap}
+.list>li:hover{background:var(--js-color-control)}
+.list>li.sel{background:var(--js-color-selected)}
+.list>li .lbl{flex:1 1 120px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list>li .tags{flex:0 1 auto}
+.list .grip{color:var(--js-color-text-subtle)}
+.ghost{opacity:.5;border:1px dashed var(--js-color-accent-border)}
+.dropline{height:2px;background:var(--js-color-accent);border-radius:2px;margin:0 8px}
+.dropzone{outline:2px dashed var(--js-color-accent-border);outline-offset:-2px;background:var(--js-color-accent-soft)!important}
+.drag-card{position:relative;display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--r-sm);background:var(--js-color-surface-raised);border:1px solid var(--js-color-accent);box-shadow:var(--elev);transform:rotate(-2deg);font-size:var(--t-body)}
+.pop{background:var(--js-color-surface-raised);border:1px solid var(--js-color-border);border-radius:var(--r-md);box-shadow:var(--elev);padding:6px;min-width:0;max-width:280px}
+.pop .mi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--r-sm);font-size:var(--t-body);cursor:pointer}
+.pop .mi:hover,.pop .mi.on{background:var(--js-color-control-hover)}
+.pop .sep{height:1px;background:var(--js-color-border-soft);margin:4px 0}
+.pop .hd{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle);padding:4px 8px}
+.chk{width:14px;height:14px;border-radius:3px;border:1px solid var(--js-color-border);display:grid;place-items:center;flex:none}
+.chk.on{background:var(--js-color-accent);border-color:var(--js-color-accent)}
+.chk.on::after{content:"";width:6px;height:3px;border:2px solid #0b1020;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.chk.mixed{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border)}
+.chk.mixed::after{content:"";width:7px;height:2px;background:var(--js-color-accent)}
+.swatches{display:flex;gap:6px;flex-wrap:wrap;padding:4px 8px}
+.swatches i{width:18px;height:18px;border-radius:5px;background:var(--g);cursor:pointer;border:2px solid transparent}
+.swatches i.on{border-color:#fff;box-shadow:0 0 0 1px var(--js-color-bg)}
+.rename{display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:var(--r-sm);border:1px solid var(--js-color-accent);background:var(--js-color-surface-sunken);font:inherit;font-weight:600;color:var(--js-color-text);min-width:0}
+.model{margin-top:10px;padding:8px 12px;border-radius:var(--r-md);border:1px dashed var(--js-color-warning-border);font:12px/1.6 var(--js-font-mono);color:#ffeec4;overflow-wrap:anywhere}
+.model b{font-family:var(--js-font-sans);color:var(--warn);font-weight:600;margin-right:6px}
+.empty{display:grid;place-items:center;text-align:center;gap:8px;padding:28px 16px;color:var(--js-color-text-muted)}
+.empty svg{width:28px;height:28px;color:var(--js-color-text-subtle)}
+.hint{font-size:11px;color:var(--js-color-text-subtle)}
+.split2{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:380px}
+.split2>aside{border-right:1px solid var(--js-color-border-soft);min-width:0}
+@media (max-width:700px){.split2{grid-template-columns:1fr}.split2>aside{border-right:0;border-bottom:1px solid var(--js-color-border-soft)}}
+.out{border-top:1px solid var(--js-color-border-soft)}
+.out .term{max-height:120px}
+
+/* T1 accordions */
+.acc{padding:10px;display:grid;gap:8px}
+.ag{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);overflow:hidden;background:var(--js-color-surface)}
+.ag>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--js-color-surface-raised);cursor:pointer;font-weight:600;flex-wrap:wrap;box-shadow:inset 3px 0 0 var(--g)}
+.ag>summary::-webkit-details-marker{display:none}
+.ag>summary .chev{transition:transform var(--dur)}
+.ag[open]>summary .chev{transform:rotate(90deg)}
+.ag.bad{border-color:var(--js-color-error-border)}
+.ag.run{border-color:var(--js-color-accent-border)}
+.ag.warnb{border-color:var(--js-color-warning-border)}
+.ag.ungrouped>summary{box-shadow:none;background:transparent;color:var(--js-color-text-muted);border-bottom:1px dashed var(--js-color-border-soft)}
+
+/* T2 tabs */
+.seg{display:flex;gap:2px;padding:6px;overflow-x:auto;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised)}
+.seg button{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:6px 10px;border-radius:var(--r-sm);cursor:pointer;color:var(--js-color-text-muted);white-space:nowrap;font-size:var(--t-body);position:relative}
+.seg button:hover{background:var(--js-color-control)}
+.seg button[aria-selected="true"]{background:var(--js-color-control-active);color:var(--js-color-text)}
+.seg button[aria-selected="true"]::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:2px;background:var(--g,var(--js-color-accent));border-radius:2px}
+.seg .n{font-size:11px;color:var(--js-color-text-subtle)}
+.seg .newtab{border:1px dashed var(--js-color-border)}
+.tagrow{display:flex;gap:6px;padding:8px 10px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--js-color-border-soft)}
+
+/* T3 tree */
+.tree{list-style:none;margin:0;padding:6px;font-size:var(--t-body)}
+.tree ul{list-style:none;margin:0;padding:0 0 0 18px}
+.tree .node{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:var(--r-sm);cursor:pointer;min-width:0}
+.tree .node:hover{background:var(--js-color-control)}
+.tree .node.sel{background:var(--js-color-selected)}
+.tree .node b{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree .node span.lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree .sec{padding:10px 6px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle);display:flex;align-items:center;gap:6px}
+.crumb{display:flex;gap:6px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--js-color-border-soft);flex-wrap:wrap;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+
+/* T4 tag chips */
+.chipbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px}
+.logic{display:inline-flex;border:1px solid var(--js-color-border);border-radius:var(--r-full);overflow:hidden}
+.logic button{border:0;background:transparent;padding:2px 10px;font-size:11px;cursor:pointer;color:var(--js-color-text-muted)}
+.logic button[aria-pressed="true"]{background:var(--js-color-accent-soft);color:#dfe6ff}
+.tag .c{color:var(--js-color-text-subtle);margin-left:3px}
+.retag{position:relative}
+.retag>.pop{flex-basis:100%;max-width:260px;margin-left:auto}
+@media (max-width:520px){.retag>.pop{max-width:none}}
+
+/* T5 facets */
+.facets{padding:10px;display:grid;gap:12px;align-content:start}
+.facet h5{margin:0 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle);font-weight:600}
+.facet label{display:flex;align-items:center;gap:8px;padding:3px 4px;border-radius:var(--r-sm);cursor:pointer;font-size:var(--t-body)}
+.facet label:hover{background:var(--js-color-control)}
+.facet label .c{margin-left:auto;font-size:11px;color:var(--js-color-text-subtle)}
+.facet label.zero{opacity:.45}
+.active-f{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 10px;border-bottom:1px solid var(--js-color-border-soft)}
+
+/* T6 swatch grid */
+.ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:12px}
+.gcard{border-radius:var(--r-md);border:1px solid var(--js-color-border-soft);background:linear-gradient(160deg,color-mix(in srgb,var(--g) 16%,transparent),transparent 60%),var(--js-color-surface-raised);padding:12px;display:grid;gap:8px;min-width:0;cursor:pointer;box-shadow:inset 0 3px 0 var(--g)}
+.gcard:hover{border-color:var(--g)}
+.gcard h5{margin:0;font-size:var(--t-strong);display:flex;align-items:center;gap:8px}
+.gcard ul{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:var(--t-cap);color:var(--js-color-text-muted)}
+.gcard ul li{display:flex;align-items:center;gap:6px;min-width:0}
+.gcard.newg{background:var(--js-color-surface);border-style:dashed;box-shadow:none}
+.gcard.emptyg{box-shadow:inset 0 3px 0 var(--g);background:var(--js-color-surface)}
+.gdetail{border-top:1px solid var(--js-color-border-soft)}
+
+/* T7 auto groups */
+.lens{display:flex;gap:6px;padding:8px 10px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--js-color-border-soft)}
+.ghead{display:flex;align-items:center;gap:8px;padding:8px 12px 4px;font-size:var(--t-cap);color:var(--js-color-text-muted);flex-wrap:wrap}
+.ghead b{color:var(--js-color-text);font-size:var(--t-body)}
+.ghead .path{font-family:var(--js-font-mono);font-size:11px;color:var(--js-color-text-subtle);overflow-wrap:anywhere}
+
+/* T8 query */
+.qbox{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;margin:10px;border-radius:var(--r-md);border:1px solid var(--js-color-accent);box-shadow:0 0 0 1px var(--js-color-accent);background:var(--js-color-surface-sunken);min-height:40px}
+.tok{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border-radius:var(--r-sm);font:12px var(--js-font-mono);white-space:nowrap}
+.tok.t{background:var(--js-color-accent-soft);color:#dfe6ff}
+.tok.g{background:color-mix(in srgb,var(--g) 22%,transparent);color:var(--js-color-text)}
+.tok.s{background:var(--js-color-error);color:var(--js-color-error-text)}
+.typing{font:12px var(--js-font-mono);color:var(--js-color-text)}
+.suggest{margin:0 10px 10px}
+.suggest .pop{max-width:none}
+.smart{display:flex;gap:6px;padding:0 10px 10px;flex-wrap:wrap;align-items:center}
+
+/* T9 board */
+.gboard{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,1fr);gap:10px;padding:12px;overflow-x:auto}
+.gcol{background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);padding:8px;display:flex;flex-direction:column;gap:6px;min-width:0;box-shadow:inset 0 3px 0 var(--g)}
+.gcol-h{display:flex;align-items:center;gap:6px;font-weight:600;padding:4px 2px;flex-wrap:wrap}
+.gcol .card{background:var(--js-color-surface-raised);border:1px solid var(--js-color-border-soft);border-radius:var(--r-sm);padding:7px 9px;display:grid;gap:4px;min-width:0}
+.gcol .card.run{border-color:var(--js-color-accent-border)}.gcol .card.bad{border-color:var(--js-color-error-border)}.gcol .card.warn{border-color:var(--js-color-warning-border)}
+.gcol.ungrp{box-shadow:none;border-style:dashed}
+@media (max-width:560px){.gboard{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible}}
+
+/* T10 table */
+.tbl-tools{display:flex;gap:6px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--js-color-border-soft);flex-wrap:wrap}
+.tbl-tools.sel{background:var(--js-color-accent-soft)}
+.trow{display:grid;grid-template-columns:24px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.6fr) 90px 32px;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--js-color-border-soft);font-size:var(--t-body)}
+.trow.th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--js-color-text-subtle);background:var(--js-color-surface-raised)}
+.trow.on{background:var(--js-color-selected)}
+.gpill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:var(--r-sm);border:1px solid var(--js-color-border-soft);background:var(--js-color-surface-overlay);font-size:var(--t-cap);max-width:100%;cursor:pointer;white-space:nowrap;overflow:hidden}
+.gpill:hover{border-color:var(--js-color-accent-border)}
+.gpill.none{color:var(--js-color-text-subtle);border-style:dashed}
+@media (max-width:640px){
+  .trow{grid-template-columns:24px minmax(0,1fr) auto;grid-template-areas:"c l r" "c g g" "c t t";row-gap:4px}
+  .trow>:nth-child(1){grid-area:c}.trow>:nth-child(2){grid-area:l}.trow>:nth-child(3){grid-area:g}.trow>:nth-child(4){grid-area:t}.trow>:nth-child(5){display:none}.trow>:nth-child(6){grid-area:r}
+  .trow.th{display:none}
+}
+
+/* Comparison */
+.cmp-wrap{overflow-x:auto;border:1px solid var(--js-color-border-soft);border-radius:var(--r-md)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:var(--t-cap)}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--js-color-border-soft);vertical-align:top}
+th{color:var(--js-color-text-subtle);font-weight:600;background:var(--js-color-surface-raised)}
+td:first-child{color:var(--js-color-text-strong);font-weight:600;white-space:nowrap}
+.meter{display:inline-flex;gap:2px}.meter i{width:8px;height:8px;border-radius:2px;background:var(--js-color-control)}.meter i.f{background:var(--js-color-accent)}
+footer{padding:40px 0 60px;color:var(--js-color-text-subtle);font-size:var(--t-cap)}
+
+/* Patterns gallery */
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.pcell{border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);background:var(--js-color-surface);padding:12px;display:grid;gap:10px;align-content:start;min-width:0}
+.pcell h5{margin:0;font-size:var(--t-strong)}
+.pcell p{margin:0;color:var(--js-color-text-muted);font-size:var(--t-cap)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 2.5v11L13 8z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 3.1 8 6.9l3.8-3.8 1.1 1.1L9.1 8l3.8 3.8-1.1 1.1L8 9.1l-3.8 3.8-1.1-1.1L6.9 8 3.1 4.2z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16"><circle cx="6" cy="4" r="1.1"/><circle cx="10" cy="4" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="12" r="1.1"/><circle cx="10" cy="12" r="1.1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.4 1.5h7.3v7.5h-13zM3 6.5v4.5h10V6.5z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><path d="M7 2a5 5 0 0 1 4 8l3.2 3.2-1 1L10 11A5 5 0 1 1 7 2zm0 1.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M7.25 2.5h1.5v4.75h4.75v1.5H8.75v4.75h-1.5V8.75H2.5v-1.5h4.75z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 16 16"><path d="M9.5 1.5 14.5 6.5l-1 1-1-.5-2.5 2.5.5 3-1 1-2.5-2.5-3.5 3.5-1-1L6 9 3.5 6.5l1-1 3 .5L10 3.5l-.5-1z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5 5 11.5 8.5 8 5 4.5z"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 5.2 7.3l-1.4-.5A4 4 0 1 1 11 5h-2v1.5h4.5V2H12v1.8A5.5 5.5 0 0 0 8 2.5z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><path d="M5 2h8v9h-1.5V3.5H5zM3 5h7v9H3zm1.5 1.5v6h4v-6z"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7H12V5l-3.5 3.5-1-1L11 4H9zM2.5 9H4v2l3.5-3.5 1 1L5 12h2v1.5H2.5z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="m11 2 3 3-8 8H3v-3zm0 2.1L4.5 10.6v.9h.9L11.9 5z"/></symbol>
+</svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-tag" viewBox="0 0 16 16"><path d="M2 2h6l6 6-6 6-6-6zm3 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 1.5 15 5 8 8.5 1 5zm-5.4 6L8 10.2l5.4-2.7L15 8.3 8 11.8 1 8.3zm0 3.2L8 13.4l5.4-2.7 1.6.8L8 15 1 11.5z"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 16 16"><path d="M1.5 2.5h13L9.5 8.5v5l-3-1.5v-3.5z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m6.5 10.6 6.4-6.4 1.1 1.1-7.5 7.5L2.4 8.7l1.1-1.1z"/></symbol>
+</svg>
+
+<header class="wrap top">
+  <p class="eyebrow">JasonShell / Quick Commands / Shelves follow-up</p>
+  <h1>Ten ways to organize commands by groups and tags</h1>
+  <p class="lede">A follow-up to direction 06 (Shelves), without the pinned strip. Each take is a different way of organizing commands, not a recolour. All of them keep run and stop, live output, runtime input, history, hotkeys, the row action menu and Alt+arrow reorder. Use the state buttons to switch idle, running, input and failed. Groups and tags do not exist in the app today, so every group and tag control here is <span class="newtag" style="margin:0">New</span>.</p>
+  <div class="legend">
+    <span class="row"><i class="dot"></i> Idle</span><span class="row"><i class="dot run"></i> Running</span><span class="row"><i class="dot warn"></i> Needs input</span><span class="row"><i class="dot ok"></i> Succeeded</span><span class="row"><i class="dot bad"></i> Failed</span>
+    <span class="row"><i class="sw8 g-blue"></i>JasonShell</span><span class="row"><i class="sw8 g-green"></i>Release</span><span class="row"><i class="sw8 g-amber"></i>Housekeeping</span><span class="row"><i class="sw8 g-violet"></i>Homelab</span>
+  </div>
+  <div class="model"><b>Data model sketch (all takes)</b>QuickCommandEntry gets <code>groupId?: string | null</code> and <code>tags?: string[]</code> (lowercase, trimmed, unique). QuickCommandsSettings gets <code>groups: { id, name, color, order, cwd?: string | null, collapsed?: boolean }[]</code>. One group per command keeps drag-to-move simple; tags carry the many-to-many. <code>orderVersion</code> bumps so order becomes per group. Auto-groups (take 07) and smart groups (take 08) are computed, never stored as groups.</div>
+</header>
+
+<nav class="nav" aria-label="Takes">
+  <div class="wrap"><ol>
+    <li><a href="#t1"><b>01</b> Accordions</a></li>
+    <li><a href="#t2"><b>02</b> Group tabs</a></li>
+    <li><a href="#t3"><b>03</b> Tree</a></li>
+    <li><a href="#t4"><b>04</b> Tag chips</a></li>
+    <li><a href="#t5"><b>05</b> Facets</a></li>
+    <li><a href="#t6"><b>06</b> Swatch grid</a></li>
+    <li><a href="#t7"><b>07</b> Lenses</a></li>
+    <li><a href="#t8"><b>08</b> Query</a></li>
+    <li><a href="#t9"><b>09</b> Group board</a></li>
+    <li><a href="#t10"><b>10</b> Table</a></li>
+    <li><a href="#patterns"><b>+</b> Editing</a></li>
+    <li><a href="#compare"><b>&#8801;</b> Compare</a></li>
+  </ol></div>
+</nav>
+
+<main class="wrap">
+  <div class="index">
+    <a href="#t1"><i>01</i><b>Accordions</b><small>Collapsible groups with status rollups.</small></a>
+    <a href="#t2"><i>02</i><b>Group tabs</b><small>One group at a time, tags as filters.</small></a>
+    <a href="#t3"><i>03</i><b>Tree</b><small>Sidebar tree of groups, list and output beside it.</small></a>
+    <a href="#t4"><i>04</i><b>Tag chips</b><small>Tags only, AND/OR filter, quick retag.</small></a>
+    <a href="#t5"><i>05</i><b>Facets</b><small>Group, tag, status and folder checkboxes combined.</small></a>
+    <a href="#t6"><i>06</i><b>Swatch grid</b><small>Groups as coloured cards you open.</small></a>
+    <a href="#t7"><i>07</i><b>Lenses</b><small>Your groups, or auto-group by folder, recent use or status.</small></a>
+    <a href="#t8"><i>08</i><b>Query</b><small><code>#tag @group is:failed</code> syntax and smart groups.</small></a>
+    <a href="#t9"><i>09</i><b>Group board</b><small>Groups as columns; drag to re-file.</small></a>
+    <a href="#t10"><i>10</i><b>Table</b><small>Dense rows, inline group and tag editing, bulk moves.</small></a>
+    <a href="#patterns"><i>+</i><b>Editing patterns</b><small>Create, rename, colour, assign, empty states.</small></a>
+  </div>
+
+  <!-- T1 ACCORDIONS -->
+  <section class="concept" id="t1" aria-labelledby="t1-t">
+    <div class="c-head"><span class="c-num">01</span><div><h2 id="t1-t">Accordions with status rollups</h2><p>The Shelves body, refined. Each group is a collapsible section with a colour bar, a command count and a rollup of what is happening inside (running, failed, waiting for input). A collapsed group still shows that something in it failed. Tags appear as small tokens on each row. Commands without a group collect in an Ungrouped section at the bottom.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Accordion state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="running">Running</button><button aria-pressed="false" data-set="input">Input request</button><button aria-pressed="false" data-set="failed">Failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><div class="field" style="height:28px;max-width:200px"><svg class="i subtle"><use href="#i-search"/></svg><input aria-label="Filter" placeholder="Filter"></div><button class="ib" aria-label="New group"><svg class="i"><use href="#i-layers"/></svg></button><button class="ib" aria-label="New command"><svg class="i"><use href="#i-plus"/></svg></button><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="acc">
+          <details class="ag g-blue" open data-only="idle input"><summary><svg class="i chev"><use href="#i-chev"/></svg>JasonShell<span class="roll">5</span><span class="grow"></span><span class="roll">all passing</span><button class="ib" aria-label="Group actions"><svg class="i"><use href="#i-more"/></svg></button></summary>
+            <ul class="list"><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Build shell</span><span class="tags"><span class="tag">build</span></span><kbd>Ctrl+Alt+B</kbd><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Lint</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul></details>
+          <details class="ag g-blue run" open data-only="running"><summary><svg class="i chev"><use href="#i-chev"/></svg>JasonShell<span class="roll">5</span><span class="grow"></span><span class="roll"><span class="r-run">1 running</span></span><button class="ib" aria-label="Group actions"><svg class="i"><use href="#i-more"/></svg></button></summary>
+            <ul class="list"><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Build shell</span><span class="tags"><span class="tag">build</span></span><kbd>Ctrl+Alt+B</kbd><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li class="sel"><svg class="i grip"><use href="#i-grip"/></svg><div class="spin"></div><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><span class="chip run">00:24</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li></ul>
+            <div class="out"><div class="progress"></div><pre class="term">test search::label_only_match ... <span class="g">ok</span>
+test window::command_panel_restores_focus ... <span class="caret"></span></pre></div>
+            <ul class="list"><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Lint</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul></details>
+          <details class="ag g-blue bad" data-only="failed"><summary><svg class="i chev"><use href="#i-chev"/></svg>JasonShell<span class="roll">5</span><span class="grow"></span><span class="roll"><span class="r-bad">1 failed</span> &middot; Rust tests</span><button class="ib" aria-label="Group actions"><svg class="i"><use href="#i-more"/></svg></button></summary></details>
+
+          <details class="ag g-green" open data-only="idle running failed"><summary><svg class="i chev"><use href="#i-chev"/></svg>Release<span class="roll">3</span><span class="grow"></span><span class="roll subtle">C:\dev\jasonshell</span><button class="ib" aria-label="Group actions"><svg class="i"><use href="#i-more"/></svg></button></summary>
+            <ul class="list"><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="lbl">Deploy staging</span><span class="tags"><span class="tag">deploy</span><span class="tag">asks-token</span></span><kbd>Ctrl+Alt+D</kbd><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="lbl">Deploy production</span><span class="tags"><span class="tag">deploy</span><span class="tag">asks-token</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Publish release</span><span class="tags"><span class="tag">gh</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul></details>
+          <details class="ag g-green warnb" open data-only="input"><summary><svg class="i chev"><use href="#i-chev"/></svg>Release<span class="roll">3</span><span class="grow"></span><span class="roll"><span class="r-warn">1 needs input</span></span><button class="ib" aria-label="Group actions"><svg class="i"><use href="#i-more"/></svg></button></summary>
+            <ul class="list"><li class="sel"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot warn"></i><span class="lbl">Deploy staging</span><span class="tags"><span class="tag">deploy</span></span><span class="chip warn">input</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li></ul>
+            <div style="padding:0 10px 10px"><div class="inputreq"><span class="lbl"><svg class="i"><use href="#i-lock"/></svg>Deploy token for staging &middot; secret</span><div class="row"><div class="field focus grow"><input type="password" value="tok_xxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send</button></div></div></div></details>
+
+          <details class="ag g-amber"><summary><svg class="i chev"><use href="#i-chev"/></svg>Housekeeping<span class="roll">4</span><span class="grow"></span><span class="roll" data-only="idle running input">idle</span><span class="roll" data-only="failed"><span class="r-bad">1 failed</span> &middot; Clean target</span><button class="ib" aria-label="Group actions"><svg class="i"><use href="#i-more"/></svg></button></summary></details>
+          <details class="ag ungrouped" open><summary><svg class="i chev"><use href="#i-chev"/></svg>Ungrouped<span class="roll">2</span><span class="grow"></span><span class="hint">Drag here to remove from a group</span></summary>
+            <ul class="list"><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="lbl">Pull main</span><span class="tags"><span class="tag add">tag</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="lbl">Flush DNS</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul></details>
+        </div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groupId + tags on entry; groups[].collapsed persisted so the panel reopens the same way.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Familiar; closest to the Shelves direction already picked.</li><li>Rollups mean collapsed groups still report failures.</li><li>Alt+arrows reorder inside a group; Alt+Shift+arrows move across groups.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Output has to fit inside the group, which pushes later groups down.</li><li>Many open groups make a long scroll.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Groups, tags, collapse state, rollup line, Ungrouped section.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T2 TABS -->
+  <section class="concept" id="t2" aria-labelledby="t2-t">
+    <div class="c-head"><span class="c-num">02</span><div><h2 id="t2-t">Group tabs with tag filters</h2><p>Groups become a tab bar, so you see one group at a time and the list stays short. A tab gets a coloured dot when something inside is running or failed. Below the tabs, that group's tags act as quick filters. A dashed + tab creates a group by typing its name in place.</p></div></div>
+    <div class="stage" data-state="failed">
+      <div class="states" role="group" aria-label="Tabs state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="false" data-set="running">Running</button><button aria-pressed="false" data-set="input">Input request</button><button aria-pressed="true" data-set="failed">Failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="New command"><svg class="i"><use href="#i-plus"/></svg></button><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="seg" role="tablist" aria-label="Groups">
+          <button role="tab" aria-selected="false">All <span class="n">14</span></button>
+          <button role="tab" class="g-blue" aria-selected="true"><i class="sw8"></i>JasonShell <span class="n">5</span><i class="dot run" data-only="running"></i><i class="dot bad" data-only="failed"></i></button>
+          <button role="tab" class="g-green" aria-selected="false"><i class="sw8"></i>Release <span class="n">3</span><i class="dot warn" data-only="input"></i></button>
+          <button role="tab" class="g-amber" aria-selected="false"><i class="sw8"></i>Housekeeping <span class="n">4</span></button>
+          <button role="tab" aria-selected="false">Ungrouped <span class="n">2</span></button>
+          <button class="newtab" aria-label="New group"><svg class="i"><use href="#i-plus"/></svg></button>
+        </div>
+        <div class="tagrow"><span class="hint">Tags in JasonShell</span><span class="tag on">test</span><span class="tag">build</span><span class="tag">rust</span><span class="tag">dev</span><span class="grow"></span><span class="hint">Ctrl+1..9 switches group</span></div>
+        <ul class="list">
+          <li data-only="idle input"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><kbd>Ctrl+Alt+T</kbd><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+          <li class="sel" data-only="running"><svg class="i grip"><use href="#i-grip"/></svg><div class="spin"></div><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><span class="chip run">00:24</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li>
+          <li class="sel" data-only="failed"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot bad"></i><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><span class="chip bad">exit 101</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li>
+          <li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Lint</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+          <li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="lbl">E2E tests</span><span class="tags"><span class="tag">test</span><span class="tag">slow</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+        </ul>
+        <div class="out" data-only="running"><div class="progress"></div><pre class="term">running 142 tests
+test tray::hover_preview_pins_on_click ... <span class="g">ok</span>
+test window::command_panel_restores_focus ... <span class="caret"></span></pre></div>
+        <div class="out" data-only="failed"><div class="banner bad"><b>Rust tests exited 101</b> &middot; 41.8s<span class="grow"></span><button class="btn sm"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div><pre class="term"><span class="r">assertion `left == right` failed</span>
+test result: <span class="r">FAILED</span>. 141 passed; 1 failed</pre></div>
+        <div class="out" data-only="input"><div class="banner run"><i class="dot warn"></i>Deploy staging in <b>Release</b> is waiting for input<span class="grow"></span><button class="btn sm">Go to Release</button></div></div>
+        <div class="out" data-only="idle"><div class="row" style="padding:8px 12px;gap:8px;flex-wrap:wrap"><span class="hint">Creating a group:</span><span class="seg" style="padding:0;border:0;background:transparent"><button class="newtab g-violet" aria-selected="true"><i class="sw8"></i><span class="rename" style="height:22px">Homelab<span class="caret" style="height:11px"></span></span></button></span><span class="hint">Enter saves, Esc cancels</span></div></div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groupId + tags; groups[].order drives tab order; last open tab kept per session.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Short list, full room for output.</li><li>Ctrl+number jumps to a group; works well with hotkeys.</li><li>Tab dots point at the group that needs attention.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Can't see two groups at once (All tab helps).</li><li>Tab bar scrolls sideways past 5-6 groups.</li><li>Drag between groups means dropping on a tab.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Group tabs with status dots, per-group tag filters, inline new tab.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T3 TREE -->
+  <section class="concept" id="t3" aria-labelledby="t3-t">
+    <div class="c-head"><span class="c-num">03</span><div><h2 id="t3-t">Sidebar tree, list and output beside it</h2><p>A file-explorer layout. The left side is a tree: your groups (expandable to their commands), then tags, then built-in views like Recent and Failed. The right side shows the selected group's commands and the live output. Dragging a command onto a tree node moves it there.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Tree state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="running">Running + drag</button><button aria-pressed="false" data-set="input">Input request</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="split2">
+          <aside>
+            <ul class="tree" role="tree" aria-label="Groups">
+              <li class="sec">Groups <span class="grow"></span><button class="ib" aria-label="New group" style="width:22px;height:22px"><svg class="i"><use href="#i-plus"/></svg></button></li>
+              <li><div class="node sel g-blue"><svg class="i"><use href="#i-chev"/></svg><i class="sw8"></i><b>JasonShell</b><div class="spin" data-only="running" style="width:10px;height:10px"></div><span class="roll">5</span></div></li>
+              <li><div class="node g-green" data-only="idle running"><svg class="i"><use href="#i-chev"/></svg><i class="sw8"></i><b>Release</b><span class="roll">3</span></div>
+                                <div class="node g-green sel" data-only="input"><svg class="i" style="transform:rotate(90deg)"><use href="#i-chev"/></svg><i class="sw8"></i><b>Release</b><i class="dot warn"></i><span class="roll">3</span></div>
+                <ul data-only="input"><li><div class="node"><i class="dot warn"></i><span class="lbl">Deploy staging</span></div></li><li><div class="node"><i class="dot"></i><span class="lbl">Deploy production</span></div></li><li><div class="node"><i class="dot ok"></i><span class="lbl">Publish release</span></div></li></ul></li>
+              <li><div class="node g-amber dropzone" data-only="running"><svg class="i"><use href="#i-chev"/></svg><i class="sw8"></i><b>Housekeeping</b><span class="roll">4 + 1</span></div><div class="node g-amber" data-only="idle input"><svg class="i"><use href="#i-chev"/></svg><i class="sw8"></i><b>Housekeeping</b><span class="roll">4</span></div></li>
+              <li><div class="node g-violet"><svg class="i"><use href="#i-chev"/></svg><i class="sw8"></i><b>Homelab</b><span class="roll">0</span></div></li>
+              <li><div class="node"><svg class="i subtle"><use href="#i-layers"/></svg><b class="muted" style="font-weight:400">Ungrouped</b><span class="roll">2</span></div></li>
+              <li class="sec">Tags</li>
+              <li><div class="node"><svg class="i subtle"><use href="#i-tag"/></svg><span class="lbl">test</span><span class="roll">4</span></div></li>
+              <li><div class="node"><svg class="i subtle"><use href="#i-tag"/></svg><span class="lbl">deploy</span><span class="roll">2</span></div></li>
+              <li class="sec">Views</li>
+              <li><div class="node"><svg class="i subtle"><use href="#i-redo"/></svg><span class="lbl">Recent</span></div></li>
+              <li><div class="node"><i class="dot bad"></i><span class="lbl">Failed last run</span><span class="roll">1</span></div></li>
+            </ul>
+          </aside>
+          <div style="min-width:0;display:flex;flex-direction:column">
+            <div class="crumb" data-only="idle running"><i class="sw8 g-blue"></i><b style="color:var(--js-color-text)">JasonShell</b><span class="mono">C:\dev\jasonshell</span><span class="grow"></span><button class="btn sm">Group settings</button></div>
+            <div class="crumb" data-only="input"><i class="sw8 g-green"></i><b style="color:var(--js-color-text)">Release</b><span class="grow"></span><button class="btn sm">Group settings</button></div>
+            <ul class="list" data-only="idle running">
+              <li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Build shell</span><span class="tags"><span class="tag">build</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+              <li class="sel"><svg class="i grip"><use href="#i-grip"/></svg><div class="spin" data-only="running"></div><i class="dot ok" data-only="idle"></i><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Stop" data-only="running"><svg class="i"><use href="#i-stop"/></svg></button><button class="ib" aria-label="Run" data-only="idle"><svg class="i"><use href="#i-play"/></svg></button></li>
+              <li class="ghost" data-only="running"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="lbl">Clean target</span><span class="hint">moving to Housekeeping</span></li>
+              <li data-only="idle"><svg class="i grip"><use href="#i-grip"/></svg><i class="dot"></i><span class="lbl">Clean target</span><span class="tags"><span class="tag">rust</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+              <li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Lint</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li>
+            </ul>
+            <div class="out" data-only="running" style="flex:1"><pre class="term" style="max-height:none;height:100%">test search::label_only_match ... <span class="g">ok</span>
+test window::command_panel_restores_focus ... <span class="caret"></span></pre></div>
+            <div data-only="input" style="padding:10px;display:grid;gap:10px"><pre class="term" style="border-radius:var(--r-sm)"><span class="c">$ pwsh ./scripts/deploy.ps1 -Env staging</span>
+Packaging dist ... done (14.2 MB)
+<span class="y">? Deploy token for staging:</span></pre><div class="inputreq"><span class="lbl"><svg class="i"><use href="#i-lock"/></svg>Secret input</span><div class="row"><div class="field focus grow"><input type="password" value="tok_xxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send</button></div></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groupId + tags; Views (Recent, Failed last run) computed from bounded history.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Groups, tags and views live in one navigable place.</li><li>Arrow keys work like a tree view (left collapses, right expands).</li><li>Drop on a tree node is a big, clear target.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Needs a wide flyout; stacks on narrow widths.</li><li>A command shows both in the tree and the list, which can feel repetitive.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Tree, tag nodes, computed views, group settings (colour, default folder).</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T4 TAG CHIPS -->
+  <section class="concept" id="t4" aria-labelledby="t4-t">
+    <div class="c-head"><span class="c-num">04</span><div><h2 id="t4-t">Tags only: chip filters with AND/OR</h2><p>No folders at all. Every command has any number of tags, and a chip bar on top filters the list. An AND/OR switch decides whether a command needs every selected tag or any of them. Clicking a row's tag area opens a quick retag popover with checkboxes and "create tag".</p></div></div>
+    <div class="stage" data-state="idle">
+      <div class="states" role="group" aria-label="Tag chip state"><span>State</span><button aria-pressed="true" data-set="idle">Idle + retag</button><button aria-pressed="false" data-set="running">Running</button><button aria-pressed="false" data-set="failed">Failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="chipbar" style="border-bottom:1px solid var(--js-color-border-soft)"><svg class="i subtle"><use href="#i-filter"/></svg><span class="tag on">deploy<span class="c">2</span></span><span class="tag on">staging<span class="c">1</span></span><span class="tag">test<span class="c">4</span></span><span class="tag">build<span class="c">2</span></span><span class="tag">rust<span class="c">2</span></span><span class="tag">homelab<span class="c">3</span></span><span class="tag">asks-token<span class="c">2</span></span><span class="grow"></span><span class="logic" role="group" aria-label="Match"><button aria-pressed="false">Any</button><button aria-pressed="true">All</button></span><button class="btn sm">Clear</button></div>
+        <ul class="list">
+          <li class="retag sel" data-only="idle"><i class="dot"></i><span class="lbl">Deploy staging</span><span class="tags"><span class="tag on">deploy</span><span class="tag on">staging</span><span class="tag">asks-token</span><span class="tag add">tag</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button>
+            <div class="pop" role="dialog" aria-label="Tags for Deploy staging"><div class="field focus" style="height:28px"><input value="stag" aria-label="Find or create tag"></div><div class="mi on"><span class="chk on"></span>staging</div><div class="mi"><span class="chk"></span>stage-2</div><div class="sep"></div><div class="mi"><svg class="i"><use href="#i-plus"/></svg>Create tag "stag"</div></div></li>
+          <li class="sel" data-only="running"><div class="spin"></div><span class="lbl">Deploy staging</span><span class="tags"><span class="tag on">deploy</span><span class="tag on">staging</span></span><span class="chip run">00:31</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li>
+          <li class="sel" data-only="failed"><i class="dot bad"></i><span class="lbl">Deploy staging</span><span class="tags"><span class="tag on">deploy</span><span class="tag on">staging</span></span><span class="chip bad">exit 1</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li>
+        </ul>
+        <div class="out" data-only="running"><div class="progress"></div><pre class="term">Packaging dist ... done (14.2 MB)
+Uploading to staging slot ... <span class="caret"></span></pre></div>
+        <div class="out" data-only="failed"><pre class="term"><span class="r">Upload failed: 401 Unauthorized (token expired)</span></pre></div>
+        <p class="hint" style="padding:6px 12px 10px;margin:0">1 of 14 commands match <b>deploy AND staging</b>. Switch to Any to see 2.</p>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>tags?: string[] only. No groups table. Simplest migration.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>A command can be in many sets (deploy and staging and homelab).</li><li>Tiny data model change.</li><li>Retag popover doubles as tag creation.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>No visual "home" for a command; the unfiltered list is flat.</li><li>AND/OR is a concept some people won't want.</li><li>Tag sprawl without a manage view.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Tags, chip filter with counts, AND/OR, retag popover.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T5 FACETS -->
+  <section class="concept" id="t5" aria-labelledby="t5-t">
+    <div class="c-head"><span class="c-num">05</span><div><h2 id="t5-t">Facets: group, tag, status and folder together</h2><p>Shopping-site filtering for commands. A side panel lists facets with counts that update as you filter: Group, Tags, Last result and Working folder. Choices with zero matches fade out. Active filters show as removable pills above the results.</p></div></div>
+    <div class="stage" data-state="failed">
+      <div class="states" role="group" aria-label="Facet state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="failed">Failed filter</button><button aria-pressed="false" data-set="input">Needs input</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="split2">
+          <aside class="facets">
+            <div class="facet"><h5>Group</h5><label><span class="chk on"></span><i class="sw8 g-blue"></i>JasonShell<span class="c">5</span></label><label><span class="chk"></span><i class="sw8 g-green"></i>Release<span class="c">3</span></label><label class="zero"><span class="chk"></span><i class="sw8 g-amber"></i>Housekeeping<span class="c">0</span></label><label><span class="chk"></span>Ungrouped<span class="c">2</span></label></div>
+            <div class="facet"><h5>Tags</h5><label><span class="chk on"></span>test<span class="c">3</span></label><label><span class="chk"></span>rust<span class="c">2</span></label><label><span class="chk"></span>slow<span class="c">1</span></label></div>
+            <div class="facet"><h5>Last result</h5><label><span class="chk" data-only="idle input"></span><span class="chk on" data-only="failed"></span><i class="dot bad"></i>Failed<span class="c">2</span></label><label><span class="chk"></span><i class="dot ok"></i>Passed<span class="c">1</span></label><label><span class="chk on" data-only="input"></span><span class="chk" data-only="idle failed"></span><i class="dot warn"></i>Needs input<span class="c">1</span></label><label class="zero"><span class="chk"></span><i class="dot run"></i>Running<span class="c">0</span></label></div>
+            <div class="facet"><h5>Working folder</h5><label><span class="chk"></span><span class="mono small trunc">C:\dev\jasonshell</span><span class="c">3</span></label><label class="zero"><span class="chk"></span><span class="mono small trunc">D:\homelab</span><span class="c">0</span></label></div>
+          </aside>
+          <div style="min-width:0">
+            <div class="active-f"><span class="chip run">Group: JasonShell <svg class="i" style="width:12px"><use href="#i-x"/></svg></span><span class="chip run">#test <svg class="i" style="width:12px"><use href="#i-x"/></svg></span><span class="chip bad" data-only="failed">Failed <svg class="i" style="width:12px"><use href="#i-x"/></svg></span><span class="chip warn" data-only="input">Needs input <svg class="i" style="width:12px"><use href="#i-x"/></svg></span><span class="grow"></span><a href="#t5" class="small">Clear all</a></div>
+            <ul class="list" data-only="failed">
+              <li class="sel"><i class="dot bad"></i><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><span class="chip bad">101</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li>
+              <li><i class="dot bad"></i><span class="lbl">Lint</span><span class="tags"><span class="tag">test</span></span><span class="chip bad">1</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li>
+            </ul>
+            <div class="out" data-only="failed"><pre class="term"><span class="r">assertion `left == right` failed</span>
+  left: None
+ right: Some("command-row-3")</pre></div>
+            <ul class="list" data-only="idle"><li><i class="dot ok"></i><span class="lbl">Rust tests</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><i class="dot bad"></i><span class="lbl">Lint</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><i class="dot"></i><span class="lbl">E2E tests</span><span class="tags"><span class="tag">test</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul>
+            <div data-only="input" class="empty"><svg class="i"><use href="#i-filter"/></svg><b>No commands match</b><span class="small">Nothing in JasonShell tagged #test is waiting for input. Deploy staging (Release) is.</span><button class="btn sm">Remove "Group: JasonShell"</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groupId + tags; status and folder facets computed from history and cwd.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Answers questions like "what failed in Release?" in two clicks.</li><li>Counts show the shape of the collection.</li><li>The no-results state suggests which filter to drop.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Heavy for a flyout; overkill under ~15 commands.</li><li>Reorder is meaningless while filtered; only in unfiltered view.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Facet panel, live counts, filter pills, helpful empty state.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T6 SWATCH GRID -->
+  <section class="concept" id="t6" aria-labelledby="t6-t">
+    <div class="c-head"><span class="c-num">06</span><div><h2 id="t6-t">Swatch grid: groups as cards</h2><p>The first screen shows groups, not commands. Each colour card shows its count, a status rollup and its first few commands, which you can run straight from the card. Opening a card shows the full group below. An empty group card invites you to drag commands in; the dashed card makes a new group with name and colour.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Grid state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="running">Running</button><button aria-pressed="false" data-set="detail">Group opened</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><span class="small subtle">4 groups &middot; 14 commands</span><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="ggrid">
+          <div class="gcard g-blue" style="border-color:var(--g)"><h5><i class="sw8"></i>JasonShell<span class="grow"></span><span class="roll" data-only="running detail"><span class="r-run">1 running</span></span><span class="roll" data-only="idle">5</span></h5>
+            <ul><li><i class="dot ok"></i><span class="trunc grow">Build shell</span><svg class="i"><use href="#i-play"/></svg></li><li><div class="spin" data-only="running detail" style="width:10px;height:10px"></div><i class="dot ok" data-only="idle"></i><span class="trunc grow">Rust tests</span><span class="small" data-only="running detail">00:24</span></li><li><i class="dot bad"></i><span class="trunc grow">Lint</span><svg class="i"><use href="#i-play"/></svg></li></ul><span class="hint">+2 more &middot; C:\dev\jasonshell</span></div>
+          <div class="gcard g-green"><h5><i class="sw8"></i>Release<span class="grow"></span><span class="roll">3</span></h5><ul><li><i class="dot"></i><span class="trunc grow">Deploy staging</span><svg class="i"><use href="#i-play"/></svg></li><li><i class="dot"></i><span class="trunc grow">Deploy production</span><svg class="i"><use href="#i-play"/></svg></li><li><i class="dot ok"></i><span class="trunc grow">Publish release</span><svg class="i"><use href="#i-play"/></svg></li></ul></div>
+          <div class="gcard g-amber"><h5><i class="sw8"></i>Housekeeping<span class="grow"></span><span class="roll">4</span></h5><ul><li><i class="dot"></i><span class="trunc grow">Clean target</span></li><li><i class="dot"></i><span class="trunc grow">Prune Docker</span></li><li><i class="dot"></i><span class="trunc grow">Empty temp</span></li></ul></div>
+          <div class="gcard g-violet emptyg"><h5><i class="sw8"></i>Homelab<span class="grow"></span><span class="roll">0</span></h5><div class="empty" style="padding:10px"><span class="small">Empty group. Drag commands here, or use "Move to group" from a row menu.</span></div></div>
+          <div class="gcard newg"><h5><svg class="i"><use href="#i-plus"/></svg><input class="rename" value="Work VPN" aria-label="New group name" style="width:100%"></h5><div class="swatches" style="padding:0"><i class="g-blue"></i><i class="g-green"></i><i class="g-amber"></i><i class="g-rose"></i><i class="g-violet"></i><i class="g-teal on"></i><i class="g-orange"></i><i class="g-grey"></i></div><div class="row"><button class="btn pri sm">Create group</button><span class="hint">Enter</span></div></div>
+          <div class="gcard" style="box-shadow:none;background:var(--js-color-surface)"><h5 class="muted"><svg class="i"><use href="#i-layers"/></svg>Ungrouped<span class="grow"></span><span class="roll">2</span></h5><ul><li><i class="dot"></i><span class="trunc grow">Pull main</span></li><li><i class="dot"></i><span class="trunc grow">Flush DNS</span></li></ul></div>
+        </div>
+        <div class="gdetail" data-only="detail">
+          <div class="crumb"><button class="btn sm">&larr; All groups</button><i class="sw8 g-blue"></i><b style="color:var(--js-color-text)">JasonShell</b><span class="grow"></span><button class="btn sm"><svg class="i"><use href="#i-play"/></svg>Run all in order</button><span class="newtag">New</span></div>
+          <ul class="list"><li><svg class="i grip"><use href="#i-grip"/></svg><i class="dot ok"></i><span class="lbl">Build shell</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li class="sel"><svg class="i grip"><use href="#i-grip"/></svg><div class="spin"></div><span class="lbl">Rust tests</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li></ul>
+          <div class="out"><pre class="term">test window::command_panel_restores_focus ... <span class="caret"></span></pre></div>
+        </div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groups[] with color; "Run all" (New) would run members in saved order, one at a time, stopping on failure.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Colour and grouping are the main visual; very scannable.</li><li>Run the top commands right from the card.</li><li>Empty and new group states are obvious.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Extra click to reach commands beyond the first three.</li><li>Tags are secondary; best when groups carry the meaning.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Group cards, colour picker, empty group drop target, Run all.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T7 LENSES -->
+  <section class="concept" id="t7" aria-labelledby="t7-t">
+    <div class="c-head"><span class="c-num">07</span><div><h2 id="t7-t">Lenses: your groups or automatic ones</h2><p>One switch regroups the same commands. My groups is what you set up. By folder groups by working directory with no effort. By recent groups by Today / This week / Older from history. By status puts failed and waiting commands first. Auto lenses need no setup, so you get structure even before making a single group.</p></div></div>
+    <div class="stage" data-state="idle">
+      <div class="states" role="group" aria-label="Lens"><span>Lens</span><button aria-pressed="true" data-set="idle">By folder</button><button aria-pressed="false" data-set="failed">By status</button><button aria-pressed="false" data-set="done">By recent</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="lens"><span class="hint">Group by</span><span class="chip">My groups</span><span class="chip run" data-only="idle">By folder</span><span class="chip" data-only="failed done">By folder</span><span class="chip run" data-only="done">By recent</span><span class="chip" data-only="idle failed">By recent</span><span class="chip run" data-only="failed">By status</span><span class="chip" data-only="idle done">By status</span><span class="grow"></span><span class="hint">Auto lenses are read-only; drag is off</span></div>
+        <div data-only="idle">
+          <div class="ghead"><svg class="i"><use href="#i-folder"/></svg><b>jasonshell</b><span class="path">C:\dev\jasonshell</span><span class="grow"></span><span class="roll">6</span><button class="btn sm">Save as group</button></div>
+          <ul class="list"><li><i class="dot ok"></i><span class="lbl">Build shell</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><i class="dot run"></i><span class="lbl">Rust tests</span><span class="small subtle mono">\src-tauri</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li><li><i class="dot"></i><span class="lbl">Deploy staging</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul>
+          <div class="ghead"><svg class="i"><use href="#i-folder"/></svg><b>homelab</b><span class="path">D:\homelab</span><span class="grow"></span><span class="roll">3</span><button class="btn sm">Save as group</button></div>
+          <ul class="list"><li><i class="dot"></i><span class="lbl">Restart Pi-hole</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li><li><i class="dot"></i><span class="lbl">Backup NAS</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul>
+          <div class="ghead"><svg class="i"><use href="#i-folder"/></svg><b>No working folder</b><span class="grow"></span><span class="roll">2</span></div>
+          <ul class="list"><li><i class="dot"></i><span class="lbl">Flush DNS</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul>
+        </div>
+        <div data-only="failed">
+          <div class="ghead"><i class="dot warn"></i><b>Needs input</b><span class="roll">1</span></div>
+          <ul class="list"><li class="sel"><i class="dot warn"></i><span class="lbl">Deploy staging</span><span class="tags"><span class="chip">Release</span></span><button class="btn pri sm">Answer</button></li></ul>
+          <div class="ghead"><i class="dot bad"></i><b>Failed last run</b><span class="roll">2</span></div>
+          <ul class="list"><li><i class="dot bad"></i><span class="lbl">Lint</span><span class="small subtle">exit 1 &middot; 1h ago</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li><li><i class="dot bad"></i><span class="lbl">Backup NAS</span><span class="small subtle">exit 2 &middot; yesterday</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li></ul>
+          <div class="ghead"><i class="dot run"></i><b>Running</b><span class="roll">1</span></div>
+          <ul class="list"><li><div class="spin"></div><span class="lbl">Rust tests</span><span class="chip run">00:24</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></li></ul>
+          <div class="ghead"><i class="dot ok"></i><b>Passed or never run</b><span class="roll">10</span><span class="grow"></span><a href="#t7" class="small">Show</a></div>
+        </div>
+        <div data-only="done">
+          <div class="ghead"><b>Today</b><span class="roll">4</span></div>
+          <ul class="list"><li><i class="dot run"></i><span class="lbl">Rust tests</span><span class="small subtle">now</span></li><li><i class="dot ok"></i><span class="lbl">Build shell</span><span class="small subtle">3m ago</span></li><li><i class="dot bad"></i><span class="lbl">Lint</span><span class="small subtle">1h ago</span></li></ul>
+          <div class="ghead"><b>This week</b><span class="roll">3</span></div>
+          <ul class="list"><li><i class="dot ok"></i><span class="lbl">Deploy staging</span><span class="small subtle">yesterday</span></li></ul>
+          <div class="ghead"><b>Not run recently</b><span class="roll">7</span><span class="grow"></span><span class="hint">Candidates to tidy up</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>Nothing stored for auto lenses: computed from cwd and history. "Save as group" writes a real group.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Useful structure on day one, with zero setup.</li><li>By status is a ready-made triage view.</li><li>"Save as group" turns an auto lens into a real group.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Commands jump around between lenses; harder to build muscle memory.</li><li>Recent lens is limited by bounded history.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Lens switch, folder/recent/status grouping, Save as group.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T8 QUERY -->
+  <section class="concept" id="t8" aria-labelledby="t8-t">
+    <div class="c-head"><span class="c-num">08</span><div><h2 id="t8-t">Query syntax and smart groups</h2><p>Keyboard first. The search box understands <code>#tag</code>, <code>@group</code> and <code>is:failed</code> / <code>is:running</code> / <code>is:waiting</code>, and turns them into tokens as you type, with suggestions. A useful query can be saved as a smart group that stays up to date. The same syntax could later work in JasonShell Search.</p></div></div>
+    <div class="stage" data-state="input">
+      <div class="states" role="group" aria-label="Query state"><span>State</span><button aria-pressed="false" data-set="idle">Typing</button><button aria-pressed="true" data-set="input">Results + input</button><button aria-pressed="false" data-set="failed">is:failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="qbox" role="combobox" aria-expanded="true" aria-label="Query">
+          <svg class="i subtle"><use href="#i-search"/></svg>
+          <span data-only="idle input" class="tok g g-green">@release</span>
+          <span data-only="input" class="tok t">#deploy</span>
+          <span data-only="idle" class="typing">#dep<span class="caret"></span></span>
+          <span data-only="failed" class="tok s">is:failed</span><span data-only="failed" class="typing"><span class="caret"></span></span>
+          <span class="grow"></span><kbd>Ctrl+S</kbd><span class="hint">save</span>
+        </div>
+        <div class="suggest" data-only="idle"><div class="pop"><div class="hd">Tags</div><div class="mi on"><svg class="i"><use href="#i-tag"/></svg>#deploy<span class="grow"></span><span class="hint">2 commands</span></div><div class="mi"><svg class="i"><use href="#i-tag"/></svg>#deps<span class="grow"></span><span class="hint">1</span></div><div class="sep"></div><div class="hd">Syntax</div><div class="mi"><code>@group</code><span class="hint">in a group</span></div><div class="mi"><code>is:failed</code><span class="hint">last run failed</span></div><div class="mi"><code>-#slow</code><span class="hint">exclude a tag</span></div></div></div>
+        <ul class="list" data-only="input">
+          <li class="sel"><i class="dot warn"></i><span class="lbl">Deploy staging</span><span class="tags"><span class="tag on">deploy</span></span><span class="chip warn">input</span></li>
+        </ul>
+        <div data-only="input" style="padding:0 10px 10px"><div class="inputreq"><span class="lbl"><svg class="i"><use href="#i-lock"/></svg>Deploy token for staging</span><div class="row"><div class="field focus grow"><input type="password" value="tok_xxxxxxxx" aria-label="Deploy token"></div><button class="btn pri sm">Send</button></div></div></div>
+        <ul class="list" data-only="input"><li><i class="dot"></i><span class="lbl">Deploy production</span><span class="tags"><span class="tag on">deploy</span></span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></li></ul>
+        <ul class="list" data-only="failed"><li><i class="dot bad"></i><span class="lbl">Lint</span><span class="chip g-blue" style="border-color:var(--g)">JasonShell</span><span class="small subtle">1h ago</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li><li><i class="dot bad"></i><span class="lbl">Backup NAS</span><span class="chip g-violet" style="border-color:var(--g)">Homelab</span><span class="small subtle">yesterday</span><button class="ib" aria-label="Run again"><svg class="i"><use href="#i-redo"/></svg></button></li></ul>
+        <div class="smart" style="border-top:1px solid var(--js-color-border-soft);padding-top:10px"><span class="hint">Smart groups</span><span class="newtag" style="margin:0">New</span><span class="chip">Broken lately <span class="subtle">is:failed</span></span><span class="chip">Ship <span class="subtle">@release #deploy</span></span><span class="chip">Quick <span class="subtle">-#slow</span></span></div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groupId + tags; smartGroups: { id, name, query }[] stored as text, evaluated on open.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Fastest for keyboard users; no mouse needed.</li><li>Smart groups give saved views without moving anything.</li><li>Same syntax could carry into Search (which stays label-only today).</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Syntax must be learned; suggestions carry the load.</li><li>Little visual structure when the box is empty.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Query parser and tokens, suggestions, smart groups.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T9 BOARD -->
+  <section class="concept" id="t9" aria-labelledby="t9-t">
+    <div class="c-head"><span class="c-num">09</span><div><h2 id="t9-t">Group board: drag between columns</h2><p>Groups are columns, commands are cards. Re-filing a command means dragging its card to another column, which is the most direct form of "move to group". Column headers carry a rollup and a Run all action. Ungrouped is its own dashed column; a dashed card at the end adds a group.</p></div></div>
+    <div class="stage" data-state="running">
+      <div class="states" role="group" aria-label="Board state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="running">Running + drag</button><button aria-pressed="false" data-set="failed">Failed</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="gboard">
+          <div class="gcol g-blue"><div class="gcol-h"><i class="sw8"></i>JasonShell<span class="roll" data-only="running"><span class="r-run">1 running</span></span><span class="roll" data-only="failed"><span class="r-bad">1 failed</span></span><span class="grow"></span><button class="ib" aria-label="Run all in JasonShell" title="Run all (New)"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="card"><div class="row"><i class="dot ok"></i><b class="grow trunc">Build shell</b></div><div class="tags"><span class="tag">build</span></div></div>
+            <div class="card run" data-only="running"><div class="row"><div class="spin"></div><b class="grow trunc">Rust tests</b><span class="small">00:24</span></div><pre class="term" style="padding:4px 6px;font-size:11px">test tray::hover_preview ... <span class="g">ok</span></pre></div>
+            <div class="card bad" data-only="failed"><div class="row"><i class="dot bad"></i><b class="grow trunc">Rust tests</b><span class="chip bad">101</span></div><pre class="term" style="padding:4px 6px;font-size:11px"><span class="r">1 failed</span></pre></div>
+            <div class="card" data-only="idle"><div class="row"><i class="dot ok"></i><b class="grow trunc">Rust tests</b></div></div>
+            <div class="card"><div class="row"><i class="dot ok"></i><b class="grow trunc">Lint</b></div></div>
+            <div class="dropline" data-only="running" aria-hidden="true"></div>
+          </div>
+          <div class="gcol g-green"><div class="gcol-h"><i class="sw8"></i>Release<span class="grow"></span><button class="ib" aria-label="Run all in Release"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="card"><div class="row"><i class="dot"></i><b class="grow trunc">Deploy staging</b></div><div class="tags"><span class="tag">deploy</span></div></div>
+            <div class="card"><div class="row"><i class="dot"></i><b class="grow trunc">Deploy production</b></div></div>
+            <div class="card"><div class="row"><i class="dot ok"></i><b class="grow trunc">Publish release</b></div></div>
+          </div>
+          <div class="gcol g-amber"><div class="gcol-h"><i class="sw8"></i>Housekeeping<span class="grow"></span><button class="ib" aria-label="Run all in Housekeeping"><svg class="i"><use href="#i-play"/></svg></button></div>
+            <div class="card ghost" data-only="running"><div class="row"><i class="dot"></i><b class="grow trunc">Clean target</b></div><span class="hint">dragging to JasonShell</span></div>
+            <div class="card" data-only="idle failed"><div class="row"><i class="dot"></i><b class="grow trunc">Clean target</b></div></div>
+            <div class="card"><div class="row"><i class="dot"></i><b class="grow trunc">Prune Docker</b></div></div>
+          </div>
+          <div class="gcol ungrp"><div class="gcol-h muted"><svg class="i"><use href="#i-layers"/></svg>Ungrouped</div>
+            <div class="card"><div class="row"><i class="dot"></i><b class="grow trunc">Pull main</b></div></div>
+            <div class="card" style="border-style:dashed;background:transparent;color:var(--js-color-text-subtle)"><div class="row"><svg class="i"><use href="#i-plus"/></svg>New group</div></div>
+          </div>
+        </div>
+        <p class="hint" style="padding:0 12px 12px;margin:0" data-only="running">Keyboard: select a card, Alt+Shift+&larr;/&rarr; moves it to the previous or next group; Alt+&uarr;/&darr; reorders within the column. The live region announces "Clean target moved to JasonShell, position 4 of 4".</p>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groupId + per-group order. Run all is New (sequential, stop on first failure).</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Re-filing is direct and obvious.</li><li>All groups visible side by side on a wide screen.</li><li>Column rollups show trouble at a glance.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Wide; columns scroll sideways past four groups.</li><li>Output needs a drawer or expand-in-card.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Group columns, cross-column drag and keyboard move, Run all.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- T10 TABLE -->
+  <section class="concept" id="t10" aria-labelledby="t10-t">
+    <div class="c-head"><span class="c-num">10</span><div><h2 id="t10-t">Table: inline group and tag editing, bulk moves</h2><p>For tidying a big collection. Each row has a Group cell (a dropdown pill) and a Tags cell (tokens with + add). Select several rows and a toolbar appears: Move to group, Add tag, Remove tag. Sort by group, last run or name. On a phone the row folds into a small card.</p></div></div>
+    <div class="stage" data-state="detail">
+      <div class="states" role="group" aria-label="Table state"><span>State</span><button aria-pressed="false" data-set="idle">Idle</button><button aria-pressed="true" data-set="detail">Bulk select</button><button aria-pressed="false" data-set="running">Running</button></div>
+      <div class="win">
+        <div class="win-h"><h4>Quick Commands</h4><button class="ib" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="tbl-tools" data-only="idle running"><div class="field" style="height:28px;flex:1;min-width:140px"><svg class="i subtle"><use href="#i-search"/></svg><input aria-label="Filter" placeholder="Filter"></div><span class="hint">Sort</span><span class="chip run">Group</span><span class="chip">Last run</span><span class="chip">Name</span></div>
+        <div class="tbl-tools sel" data-only="detail"><b class="small">3 selected</b><span class="grow"></span><span class="retag" style="position:relative"><button class="btn sm"><svg class="i"><use href="#i-layers"/></svg>Move to group</button></span><button class="btn sm"><svg class="i"><use href="#i-tag"/></svg>Tags</button><button class="ib" aria-label="Clear selection"><svg class="i"><use href="#i-x"/></svg></button></div>
+        <div class="trow th"><span></span><span>Command</span><span>Group</span><span>Tags</span><span>Last run</span><span></span></div>
+        <div class="trow" data-only="idle running"><span class="chk"></span><span class="row"><i class="dot ok"></i><span class="trunc">Build shell</span></span><span><span class="gpill g-blue"><i class="sw8"></i>JasonShell</span></span><span class="tags"><span class="tag">build</span><span class="tag add">tag</span></span><span class="small subtle">6.4s &middot; 3m</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+        <div class="trow" data-only="idle"><span class="chk"></span><span class="row"><i class="dot ok"></i><span class="trunc">Rust tests</span></span><span><span class="gpill g-blue"><i class="sw8"></i>JasonShell</span></span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><span class="small subtle">39s &middot; 12m</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+        <div class="trow on" data-only="running"><span class="chk"></span><span class="row"><div class="spin"></div><span class="trunc">Rust tests</span></span><span><span class="gpill g-blue"><i class="sw8"></i>JasonShell</span></span><span class="tags"><span class="tag">test</span><span class="tag">rust</span></span><span class="small" style="color:#dfe6ff">running 00:24</span><button class="ib" aria-label="Stop"><svg class="i"><use href="#i-stop"/></svg></button></div>
+        <div class="trow on" data-only="detail"><span class="chk on"></span><span class="row"><i class="dot"></i><span class="trunc">Clean target</span></span><span><span class="gpill none">No group</span></span><span class="tags"><span class="tag">rust</span></span><span class="small subtle">3d</span><button class="ib" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button></div>
+        <div class="trow on" data-only="detail"><span class="chk on"></span><span class="row"><i class="dot"></i><span class="trunc">Prune Docker</span></span><span><span class="gpill none">No group</span></span><span class="tags"><span class="tag add">tag</span></span><span class="small subtle">1w</span><button class="ib" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button></div>
+        <div class="trow on" data-only="detail"><span class="chk on"></span><span class="row"><i class="dot"></i><span class="trunc">Empty temp</span></span><span><span class="gpill none">No group</span></span><span class="tags"><span class="tag">windows</span></span><span class="small subtle">never</span><button class="ib" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button></div>
+        <div data-only="detail" style="padding:8px 10px;border-bottom:1px solid var(--js-color-border-soft)"><div class="pop" style="max-width:300px"><div class="hd">Move 3 commands to</div><div class="mi"><i class="sw8 g-blue"></i>JasonShell</div><div class="mi"><i class="sw8 g-green"></i>Release</div><div class="mi on"><i class="sw8 g-amber"></i>Housekeeping</div><div class="mi"><i class="sw8 g-violet"></i>Homelab</div><div class="sep"></div><div class="mi"><svg class="i"><use href="#i-plus"/></svg>New group...</div><div class="mi muted">Remove from group</div></div></div>
+        <div class="trow"><span class="chk"></span><span class="row"><i class="dot"></i><span class="trunc">Deploy staging</span></span><span><span class="gpill g-green"><i class="sw8"></i>Release</span></span><span class="tags"><span class="tag">deploy</span><span class="tag">asks-token</span></span><span class="small subtle">1m 12s &middot; 1d</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+        <div class="trow"><span class="chk"></span><span class="row"><i class="dot bad"></i><span class="trunc">Lint</span></span><span><span class="gpill g-blue"><i class="sw8"></i>JasonShell</span></span><span class="tags"><span class="tag">test</span></span><span class="small" style="color:var(--bad)">failed &middot; 1h</span><button class="ib" aria-label="Run"><svg class="i"><use href="#i-play"/></svg></button></div>
+        <div class="out" data-only="running"><pre class="term">test window::command_panel_restores_focus ... <span class="caret"></span></pre></div>
+      </div>
+    </div>
+    <div class="model"><b>Model</b>groupId + tags; bulk actions are batch writes of the same fields.</div>
+    <div class="assess">
+      <div class="pro"><h3>Pros</h3><ul><li>Best way to organize 20+ commands quickly.</li><li>Group and tags are edited right where you see them.</li><li>Sorting by last run surfaces stale commands.</li></ul></div>
+      <div class="con"><h3>Cons</h3><ul><li>Feels like admin, not a launcher; better as a "manage" mode.</li><li>Dense; small targets on touch.</li></ul></div>
+      <div class="new"><h3>New</h3><ul><li>Inline group pill, tag tokens, multi-select, bulk move and tag.</li></ul></div>
+    </div>
+  </section>
+
+  <!-- PATTERNS -->
+  <section class="concept" id="patterns" aria-labelledby="p-t">
+    <div class="c-head"><span class="c-num">+</span><div><h2 id="p-t">Editing patterns shared by every take</h2><p>How groups and tags get created, renamed, coloured and assigned, plus the empty and ungrouped states. Any take above can use these.</p></div></div>
+    <div class="pgrid">
+      <div class="pcell"><h5>Inline rename</h5><p>F2 or double-click a group header. Enter saves, Esc restores the old name. Duplicate names are refused with an inline message.</p>
+        <div class="ag g-rose" style="border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);overflow:hidden"><div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--js-color-surface-raised);box-shadow:inset 3px 0 0 var(--g)"><svg class="i"><use href="#i-chev"/></svg><input class="rename" value="Release" aria-label="Group name" style="flex:1"><button class="ib" aria-label="Save"><svg class="i"><use href="#i-check"/></svg></button></div><p class="small" style="padding:6px 10px;color:var(--js-color-error-text)">A group called "Release" already exists.</p></div></div>
+      <div class="pcell"><h5>Group menu and colour</h5><p>The group header menu: rename, colour, default working folder, collapse, delete (commands move to Ungrouped, nothing is deleted).</p>
+        <div class="pop"><div class="mi"><svg class="i"><use href="#i-edit"/></svg>Rename<span class="grow"></span><kbd>F2</kbd></div><div class="hd">Colour</div><div class="swatches"><i class="g-blue on"></i><i class="g-green"></i><i class="g-amber"></i><i class="g-rose"></i><i class="g-violet"></i><i class="g-teal"></i><i class="g-orange"></i><i class="g-grey"></i></div><div class="mi"><svg class="i"><use href="#i-folder"/></svg>Default working folder...</div><div class="sep"></div><div class="mi" style="color:var(--js-color-error-text)">Delete group (keeps 5 commands)</div></div></div>
+      <div class="pcell"><h5>Assign from the row menu</h5><p>The existing per-row action menu gains "Move to group" and "Tags" submenus. Escape still returns focus to the row.</p>
+        <div class="row" style="align-items:flex-start;gap:6px;flex-wrap:wrap"><div class="pop" style="flex:1 1 140px"><div class="mi"><svg class="i"><use href="#i-redo"/></svg>View output history</div><div class="mi"><svg class="i"><use href="#i-edit"/></svg>Edit command</div><div class="mi"><svg class="i"><use href="#i-copy"/></svg>Duplicate command</div><div class="sep"></div><div class="mi on"><svg class="i"><use href="#i-layers"/></svg>Move to group<span class="grow"></span><svg class="i"><use href="#i-chev"/></svg></div><div class="mi"><svg class="i"><use href="#i-tag"/></svg>Tags<span class="grow"></span><svg class="i"><use href="#i-chev"/></svg></div></div><div class="pop" style="flex:1 1 120px"><div class="mi"><i class="sw8 g-blue"></i>JasonShell</div><div class="mi on"><i class="sw8 g-amber"></i>Housekeeping</div><div class="mi"><svg class="i"><use href="#i-plus"/></svg>New group...</div></div></div></div>
+      <div class="pcell"><h5>Assign by drag</h5><p>Drag a row onto a group header (it highlights) or between rows (a line shows the drop point). Dropping on a collapsed group adds to its end.</p>
+        <div class="ag g-amber" style="border-radius:var(--r-md);overflow:hidden"><div class="dropzone" style="display:flex;align-items:center;gap:8px;padding:8px 10px;box-shadow:inset 3px 0 0 var(--g);font-weight:600"><svg class="i"><use href="#i-chev"/></svg>Housekeeping<span class="roll">4</span><span class="grow"></span><span class="hint">Drop to move</span></div></div>
+        <div><span class="drag-card"><svg class="i subtle"><use href="#i-grip"/></svg><i class="dot"></i>Clean target</span></div></div>
+      <div class="pcell"><h5>Tags in the command editor</h5><p>The command editor gets a Group select and a tag field. Typing a comma or Enter makes a token; Backspace removes the last one.</p>
+        <label class="small muted">Group</label><span class="gpill g-blue" style="width:max-content"><i class="sw8"></i>JasonShell &#9662;</span>
+        <label class="small muted">Tags</label><div class="field focus" style="height:auto;min-height:32px;flex-wrap:wrap;padding:4px 8px;gap:4px"><span class="tag">test<span class="x">&times;</span></span><span class="tag">rust<span class="x">&times;</span></span><span class="typing">sl<span class="caret"></span></span></div><div class="pop"><div class="mi on"><svg class="i"><use href="#i-tag"/></svg>slow</div><div class="mi"><svg class="i"><use href="#i-plus"/></svg>Create "sl"</div></div></div>
+      <div class="pcell"><h5>No groups yet</h5><p>First run after the update: everything is Ungrouped, with offers to start.</p>
+        <div class="empty" style="border:1px dashed var(--js-color-border);border-radius:var(--r-md)"><svg class="i"><use href="#i-layers"/></svg><b>Your 14 commands are not grouped</b><span class="small">Group by working folder automatically, or make your own.</span><div class="row" style="flex-wrap:wrap;justify-content:center"><button class="btn pri sm">Group by folder</button><button class="btn sm">New group</button></div></div></div>
+      <div class="pcell"><h5>Empty group</h5><p>Kept until deleted; it is a drop target and says how to fill it.</p>
+        <div class="ag g-violet" style="border:1px solid var(--js-color-border-soft);border-radius:var(--r-md);overflow:hidden"><div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--js-color-surface-raised);box-shadow:inset 3px 0 0 var(--g);font-weight:600"><svg class="i" style="transform:rotate(90deg)"><use href="#i-chev"/></svg>Homelab<span class="roll">0</span></div><p class="small muted" style="padding:10px;margin:0">Drag commands here, or choose "Move to group" from a command's menu.</p></div></div>
+      <div class="pcell"><h5>No commands at all</h5><p>The existing empty state, with a hint that groups come later.</p>
+        <div class="empty" style="border:1px dashed var(--js-color-border);border-radius:var(--r-md)"><svg class="i"><use href="#i-plus"/></svg><b>No quick commands saved.</b><button class="btn pri sm">Create command</button></div></div>
+    </div>
+  </section>
+
+  <!-- COMPARE -->
+  <section class="concept" id="compare" aria-labelledby="cmp-t">
+    <div class="c-head"><span class="c-num">&#8801;</span><div><h2 id="cmp-t">Side by side</h2><p>Rough relative scores (more filled = more). They combine well: for example Accordions as the main view, the Query syntax in its filter box, and the Table as a "manage" mode.</p></div></div>
+    <div class="cmp-wrap"><table>
+      <thead><tr><th>Take</th><th>Organizing model</th><th>Setup effort</th><th>Scales to many</th><th>Output room</th><th>Build cost</th><th>Best for</th></tr></thead>
+      <tbody>
+        <tr><td>01 Accordions</td><td>Groups + tags</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Default choice</td></tr>
+        <tr><td>02 Group tabs</td><td>Groups, tags filter</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>A few big groups</td></tr>
+        <tr><td>03 Tree</td><td>Groups, tags, views</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td>Wide flyout, many groups</td></tr>
+        <tr><td>04 Tag chips</td><td>Tags only</td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td>Overlapping categories</td></tr>
+        <tr><td>05 Facets</td><td>Everything combined</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td>Large collections</td></tr>
+        <tr><td>06 Swatch grid</td><td>Groups first</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Visual, colour-driven</td></tr>
+        <tr><td>07 Lenses</td><td>Auto + user groups</td><td><span class="meter"><i></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Zero setup</td></tr>
+        <tr><td>08 Query</td><td>Syntax + smart groups</td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td>Keyboard users</td></tr>
+        <tr><td>09 Group board</td><td>Groups as columns</td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span></td><td>Re-filing often</td></tr>
+        <tr><td>10 Table</td><td>Inline fields, bulk</td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span></td><td><span class="meter"><i class="f"></i><i></i><i></i><i></i></span></td><td><span class="meter"><i class="f"></i><i class="f"></i><i></i><i></i></span></td><td>Bulk tidying</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</main>
+<footer class="wrap">Static design study. Sample commands, folders, timings and output are invented. Tokens from src/app.css (base dark). No light theme and no pinned strip, by request.</footer>
+
+<script>
+  document.querySelectorAll('.states button[data-set]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var stage = b.closest('.stage');
+      stage.dataset.state = b.dataset.set;
+      b.parentElement.querySelectorAll('button').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+    });
+  });
+  var links = Array.prototype.slice.call(document.querySelectorAll('.nav a'));
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        links.forEach(function (l) { l.setAttribute('aria-current', String(l.getAttribute('href') === '#' + e.target.id)); });
+      });
+    }, { rootMargin: '-40% 0px -55% 0px' });
+    document.querySelectorAll('.concept').forEach(function (s) { io.observe(s); });
+  }
+</script>
+</body>
+</html>

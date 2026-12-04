@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 const NOTIFICATION_CENTER: &str = "notification-center";
+const ISLAND_PANEL: &str = "island-panel";
 const NINE: [&str; 9] = [
     "audio-panel",
     "calendar-panel",
@@ -72,8 +73,8 @@ fn both_commands_are_callable_from_exactly_the_nine_panels() {
     // The notification-center flyout plays the closing motion but stays opaque (no system backdrop), so it holds
     // `surface_closed_ack` and not `get_backdrop_status`.
     for (name, extra) in [
-        ("surface_closed_ack", Some(NOTIFICATION_CENTER)),
-        ("get_backdrop_status", None),
+        ("surface_closed_ack", vec![NOTIFICATION_CENTER, ISLAND_PANEL]),
+        ("get_backdrop_status", vec![]),
     ] {
         let windows: BTreeSet<String> = entry(name).windows.into_iter().collect();
         let expected: BTreeSet<String> = NINE
@@ -90,6 +91,12 @@ fn both_commands_are_callable_from_exactly_the_nine_panels() {
 fn the_notification_center_flyout_plays_the_closing_motion_but_has_no_backdrop() {
     assert!(permissions(NOTIFICATION_CENTER).contains("allow-surface-closed-ack"));
     assert!(!permissions(NOTIFICATION_CENTER).contains("allow-get-backdrop-status"));
+}
+
+#[test]
+fn the_island_panel_flyout_plays_the_closing_motion_but_has_no_backdrop() {
+    assert!(permissions(ISLAND_PANEL).contains("allow-surface-closed-ack"));
+    assert!(!permissions(ISLAND_PANEL).contains("allow-get-backdrop-status"));
 }
 
 #[test]

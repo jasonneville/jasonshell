@@ -30,6 +30,7 @@ pub const PARTICIPANTS: &[&str] = &[
     "audio-panel",
     "calendar-panel",
     "notification-center",
+    "island-panel",
     "tray-panel",
     "quick-launch-panel",
     "speech-history-panel",

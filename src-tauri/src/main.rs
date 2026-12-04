@@ -7,6 +7,7 @@ mod atomic_file;
 #[path = "atomic_file_tests.rs"]
 mod atomic_file_tests;
 mod audio;
+mod audio_peak;
 mod audio_panel;
 mod automation;
 #[cfg(test)]
@@ -51,6 +52,7 @@ mod graceful_exit;
 mod icon_store;
 mod installer_exit;
 mod ipc;
+mod island_panel;
 mod launchers;
 mod layout;
 mod lazy_windows;
@@ -550,6 +552,16 @@ fn main() {
                 && matches!(event, WindowEvent::Focused(false))
             {
                 let _ = notification_center::hide_notification_center_for(
+                    window.app_handle(),
+                    surface_hide::Reason::FocusLoss,
+                );
+                return;
+            }
+
+            if window.label() == shell_windows::ISLAND_PANEL_LABEL
+                && matches!(event, WindowEvent::Focused(false))
+            {
+                let _ = island_panel::hide_island_panel_for(
                     window.app_handle(),
                     surface_hide::Reason::FocusLoss,
                 );

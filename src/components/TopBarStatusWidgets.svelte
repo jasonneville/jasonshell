@@ -5,12 +5,8 @@
     batteryAriaLabel,
     batteryLevel,
     batteryText,
-    cpuAriaLabel,
-    cpuText,
     diskAriaLabel,
     diskText,
-    memoryAriaLabel,
-    memoryText,
     networkAriaLabel,
     type Battery,
     type BatteryLevel,
@@ -20,10 +16,10 @@
   import StatusGlyph, { type StatusGlyphName } from './icons/StatusGlyph.svelte';
   import MeltActionButton from './melt/MeltActionButton.svelte';
 
-  // PRD-34: battery, network, CPU, memory and disk between the reorderable controls and the clock. A fixed group
-  // (never part of the control order). Battery and network are read-only readouts; CPU, memory and disk open the
-  // Process Manager under the widget. A widget whose value is null (desktop battery, first CPU sample, unreadable
-  // disk) is simply absent.
+  // PRD-34: battery, network and disk between the reorderable controls and the clock. A fixed group (never part of
+  // the control order). Battery and network are read-only readouts; disk opens the Process Manager under the widget.
+  // A widget whose value is null (desktop battery, unreadable disk) is simply absent. CPU and memory moved into the
+  // island pill and its panel: their saved flags still parse but no longer render a chip.
   // Opens the Process Manager through the top bar's one launcher path (PanelsController).
   let { onOpenProcessManager }: { onOpenProcessManager: (target: EventTarget | null) => unknown } = $props();
   const controller = new StatusWidgetsController();
@@ -39,10 +35,8 @@
   const status = $derived(controller.status);
   const battery = $derived(widgets.battery ? status?.battery ?? null : null);
   const network = $derived(widgets.network ? status?.network ?? null : null);
-  const cpu = $derived(widgets.cpu ? status?.cpuPercent ?? null : null);
-  const memory = $derived(widgets.memory ? status?.memoryPercent ?? null : null);
   const disk = $derived(widgets.disk ? status?.disk ?? null : null);
-  const visible = $derived(battery !== null || network !== null || cpu !== null || memory !== null || disk !== null);
+  const visible = $derived(battery !== null || network !== null || disk !== null);
 
   const BATTERY_ICONS: Record<BatteryLevel, StatusGlyphName> = {
     critical: 'battery_000',
@@ -72,16 +66,6 @@
 
 {#if visible}
   <div class="top-bar-widget-group top-bar-status" role="group" aria-label="System status">
-    {#if cpu !== null}
-      <MeltActionButton class="top-bar-widget top-bar-widget-action top-bar-widget-cpu" ariaLabel={cpuAriaLabel(cpu)} ariaHaspopup="dialog" tooltip="Process Manager" onClick={showProcessManager}>
-        <span class="top-bar-widget-text">{cpuText(cpu)}</span>
-      </MeltActionButton>
-    {/if}
-    {#if memory !== null}
-      <MeltActionButton class="top-bar-widget top-bar-widget-action top-bar-widget-memory" ariaLabel={memoryAriaLabel(memory)} ariaHaspopup="dialog" tooltip="Process Manager" onClick={showProcessManager}>
-        <span class="top-bar-widget-text">{memoryText(memory)}</span>
-      </MeltActionButton>
-    {/if}
     {#if disk !== null}
       <MeltActionButton class="top-bar-widget top-bar-widget-action top-bar-widget-disk" ariaLabel={diskAriaLabel(disk)} ariaHaspopup="dialog" tooltip="Process Manager" onClick={showProcessManager}>
         <span class="top-bar-widget-text">{diskText(disk)}</span>

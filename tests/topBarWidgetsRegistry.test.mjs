@@ -1,4 +1,4 @@
-// PRD-34: every top-bar widget switch is searchable from Settings (RED until settingsRegistry.ts lists them).
+// PRD-34: every remaining top-bar widget switch (CPU and Memory moved into the island panel) is searchable from Settings (RED until settingsRegistry.ts lists them).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SETTINGS_REGISTRY, searchSettings } from '../dist-tests/features/settings/settingsRegistry.js';
@@ -6,8 +6,6 @@ import { SETTINGS_REGISTRY, searchSettings } from '../dist-tests/features/settin
 const WIDGETS = [
   ['bars-clock.widget-battery', 'Battery', 'battery'],
   ['bars-clock.widget-network', 'Network', 'wifi'],
-  ['bars-clock.widget-cpu', 'CPU', 'processor'],
-  ['bars-clock.widget-memory', 'Memory', 'ram'],
   ['bars-clock.widget-disk', 'Disk', 'storage']
 ];
 
@@ -32,5 +30,11 @@ test('searching a widget name or a synonym finds its entry on Bars & clock', () 
       assert.ok(hit, `"${query}" finds ${id}`);
       assert.match(hit.breadcrumb, /Bars & clock/);
     }
+  }
+});
+
+test('the CPU and Memory chip switches are gone: those metrics live in the island panel now', () => {
+  for (const id of ['bars-clock.widget-cpu', 'bars-clock.widget-memory']) {
+    assert.equal(SETTINGS_REGISTRY.find((item) => item.id === id), undefined, `${id} must not be registered`);
   }
 });

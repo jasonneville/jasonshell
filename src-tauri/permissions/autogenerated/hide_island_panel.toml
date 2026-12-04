@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hide-island-panel"
+description = "Enables the hide_island_panel command without any pre-configured scope."
+commands.allow = ["hide_island_panel"]
+
+[[permission]]
+identifier = "deny-hide-island-panel"
+description = "Denies the hide_island_panel command without any pre-configured scope."
+commands.deny = ["hide_island_panel"]

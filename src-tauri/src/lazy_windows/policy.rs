@@ -10,7 +10,7 @@
 //! `hide`/`query`/`ready`/`destroyed` keep working so shutdown can drain.
 //!
 //! The registry is pessimistic about teardown: only the stateless subset
-//! ([`IDLE_TEARDOWN_LABELS`]) can ever become due, only while hidden, with no pending open,
+//! (see `is_stateless`) can ever become due, only while hidden, with no pending open,
 //! and exactly at the threshold.
 #![cfg_attr(test, allow(dead_code))]
 
@@ -51,6 +51,7 @@ pub const LAZY_LABELS: &[&str] = &[
     "speech-history-panel",
     "calendar-panel",
     "notification-center",
+    "island-panel",
 ];
 
 /// Stateless subset of [`LAZY_LABELS`]: nothing in these windows outlives a close.
@@ -60,6 +61,7 @@ pub const IDLE_TEARDOWN_LABELS: &[&str] = &[
     "audio-panel",
     "calendar-panel",
     "notification-center",
+    "island-panel",
     "tray-panel",
     "speech-history-panel",
     "quick-launch-panel",

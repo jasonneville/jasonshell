@@ -15,6 +15,7 @@ const UI_STATE_WINDOWS: &[&str] = &[
     "calendar-panel",
     "command-panel",
     "context-menu-overlay",
+    "island-panel",
     "notification-center",
     "process-manager",
     "quick-command-notification",
@@ -47,10 +48,11 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     ("speech-history", &["speech-history-panel"]),
     ("speech-model", &["settings-panel"]),
     ("updater", &["settings-panel"]),
-    ("system-status", &["top-bar"]),
-    ("media", &["top-bar"]),
+    ("system-status", &["island-panel", "top-bar"]),
+    ("media", &["island-panel", "top-bar"]),
     ("virtual-desktops", &["top-bar"]),
     ("notification-center", &["notification-center", "top-bar"]),
+    ("audio-peak", &["top-bar"]),
 ];
 
 /// Topics a `secondary-bar-<n>` window may subscribe to. Nothing privileged (pins, launchers, media, ...).
