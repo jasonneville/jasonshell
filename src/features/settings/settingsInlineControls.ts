@@ -3,7 +3,7 @@
 // the row does. Getters read controller runes, so calling them from markup stays reactive.
 import { QUICK_COMMAND_COMPLETION_SOUND_OPTIONS } from '../../lib/quickCommands';
 import { WEB_SEARCH_ENGINES, type WebSearchEngine } from '../../lib/searchSettings';
-import { STACK_EDITOR_FONT_OPTIONS } from '../../lib/shellPreferences';
+import { STACK_EDITOR_FONT_OPTIONS, type TopBarWidgetKey } from '../../lib/shellPreferences';
 import { STACK_TERMINAL_PROFILE_OPTIONS } from '../../lib/stackPopup';
 import { BACKDROP_OPTIONS, isBackdropPreference } from './backdropController.svelte';
 import type { ShellSettingsController } from './shellSettingsController.svelte';
@@ -33,13 +33,19 @@ const STACK_EDITOR_FONT_SELECT_OPTIONS: readonly InlineOption[] = STACK_EDITOR_F
 const STACK_TERMINAL_OPTIONS: readonly InlineOption[] = STACK_TERMINAL_PROFILE_OPTIONS.map(({ value, label }) => ({ value, label }));
 const COMPLETION_SOUND_OPTIONS: readonly InlineOption[] = QUICK_COMMAND_COMPLETION_SOUND_OPTIONS.map(({ value, label }) => ({ value, label }));
 
-type PreferenceToggle = 'compactDensity' | 'strongFocusRing' | 'reducedTransparency' | 'showSearchShortcutHint' | 'terminalScreenReaderMode' | 'use24HourTime' | 'showSeconds';
+type PreferenceToggle = 'compactDensity' | 'strongFocusRing' | 'reducedTransparency' | 'showSearchShortcutHint' | 'terminalScreenReaderMode' | 'use24HourTime' | 'showSeconds' | 'mediaWidget';
 
 export function createSettingsInlineControls(shell: ShellSettingsController): Record<string, InlineAdapter> {
   const preference = (key: PreferenceToggle): ToggleAdapter => ({
     control: 'toggle',
     get: () => shell.preferences[key],
     set: (value) => shell.updatePreferences({ [key]: value })
+  });
+  // Patches only its own flag, merged over the current widgets so the other four switches keep their values.
+  const topBarWidget = (key: TopBarWidgetKey): ToggleAdapter => ({
+    control: 'toggle',
+    get: () => shell.preferences.topBarWidgets[key],
+    set: (value) => shell.updatePreferences({ topBarWidgets: { ...shell.preferences.topBarWidgets, [key]: value } })
   });
   const notLoaded = () => !shell.loaded;
 
@@ -69,6 +75,12 @@ export function createSettingsInlineControls(shell: ShellSettingsController): Re
     'appearance.terminalScreenReaderMode': preference('terminalScreenReaderMode'),
     'clock.use24Hour': preference('use24HourTime'),
     'clock.showSeconds': preference('showSeconds'),
+    'topBarWidgets.battery': topBarWidget('battery'),
+    'topBarWidgets.network': topBarWidget('network'),
+    'topBarWidgets.cpu': topBarWidget('cpu'),
+    'topBarWidgets.memory': topBarWidget('memory'),
+    'topBarWidgets.disk': topBarWidget('disk'),
+    'topBar.mediaWidget': preference('mediaWidget'),
     'bars.lockTopBar': {
       control: 'toggle',
       get: () => shell.shellSettings.ui.lockTopBarHeight,
@@ -78,6 +90,18 @@ export function createSettingsInlineControls(shell: ShellSettingsController): Re
       control: 'toggle',
       get: () => shell.shellSettings.ui.lockBottomBarHeight,
       set: (value) => shell.updateShellBarLock('bottom', value)
+    },
+    'taskbar.showAllDesktops': {
+      control: 'toggle',
+      get: () => shell.shellSettings.taskbar?.showAllDesktops ?? false,
+      set: (showAllDesktops) => void shell.saveSection((current) => ({ ...current, taskbar: { ...current.taskbar, showAllDesktops } })),
+      disabled: notLoaded
+    },
+    'ui.secondaryMonitorBars': {
+      control: 'toggle',
+      get: () => shell.shellSettings.ui.secondaryMonitorBars ?? false,
+      set: (secondaryMonitorBars) => void shell.saveSection((current) => ({ ...current, ui: { ...current.ui, secondaryMonitorBars } })),
+      disabled: notLoaded
     },
     'search.clipboardHistory': {
       control: 'toggle',

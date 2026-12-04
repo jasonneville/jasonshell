@@ -26,6 +26,8 @@ beforeEach(() => {
   tauriMocks().listen.mockImplementation(async (name: string, handler: (event: { payload: unknown }) => void) => { handlers.set(name, handler); return vi.fn(); });
   // Rust owns settings, speech model, updater and the UI state; Settings follows them on the state feed.
   rust = createUiStateIpc(undefined, 'settings-panel');
+  // A completed first-run tour: an empty ui-state document would open Settings on Get started (PRD-55).
+  rust.seed('preferences', { onboarding: { completedVersion: 1 } });
   rust.feed.publish('settings', structuredClone(defaultShellSettings()));
   rust.feed.publish('speech-model', { ...MISSING_SPEECH_MODEL });
   rust.feed.publish('updater', { ...IDLE_UPDATER });

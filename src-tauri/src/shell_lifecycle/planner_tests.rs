@@ -493,3 +493,65 @@ fn unchanged_relayouts_never_trip_the_breaker_or_reschedule() {
         "no cooldown after idempotent runs"
     );
 }
+
+#[test]
+fn secondary_request_plans_one_reconcile_after_its_short_delay() {
+    let t0 = Instant::now();
+    let mut planner = Planner::new();
+    planner.push(E::SecondaryBarsRequested, t0);
+    planner.push(E::SecondaryBarsRequested, t0 + ms(10));
+    assert_eq!(
+        planner.next_deadline(t0),
+        Some(t0 + SECONDARY_RECONCILE_DELAY)
+    );
+    assert!(drain(&mut planner, t0 + ms(50)).is_empty());
+    assert_eq!(
+        drain(&mut planner, t0 + SECONDARY_RECONCILE_DELAY),
+        vec![Action::ReconcileSecondaryBars]
+    );
+    assert_eq!(planner.next_deadline(t0 + SECONDARY_RECONCILE_DELAY), None);
+}
+
+#[test]
+fn secondary_backoff_retries_are_planned_at_their_due_instants_with_no_other_event() {
+    let t0 = Instant::now();
+    let mut planner = Planner::new();
+    // The executor reports each backoff end after the reconcile that failed: 1 s, then 5 s, then 30 s later.
+    let mut now = t0;
+    for wait in [ms(1_000), ms(5_000), ms(30_000)] {
+        let due = now + wait;
+        planner.push(E::SecondaryBarsRetry { at: due }, now);
+        assert_eq!(planner.next_deadline(now), Some(due));
+        assert!(
+            drain(&mut planner, due - ms(1)).is_empty(),
+            "not before the backoff ends"
+        );
+        assert_eq!(
+            drain(&mut planner, due),
+            vec![Action::ReconcileSecondaryBars]
+        );
+        now = due;
+    }
+    // Given up: nothing is reported, nothing is planned.
+    assert_eq!(planner.next_deadline(now), None);
+    assert!(drain(&mut planner, now + ms(3_600_000)).is_empty());
+}
+
+#[test]
+fn secondary_retry_keeps_the_earlier_due_instant_and_is_dropped_while_paused() {
+    let t0 = Instant::now();
+    let mut planner = Planner::new();
+    planner.push(E::SecondaryBarsRetry { at: t0 + ms(5_000) }, t0);
+    planner.push(E::SecondaryBarsRetry { at: t0 + ms(1_000) }, t0);
+    planner.push(E::SecondaryBarsRetry { at: t0 + ms(9_000) }, t0);
+    assert_eq!(planner.next_deadline(t0), Some(t0 + ms(1_000)));
+
+    let mut paused = Planner::new();
+    paused.push(E::SessionLock, t0);
+    let _ = drain(&mut paused, t0);
+    paused.push(E::SecondaryBarsRetry { at: t0 + ms(1_000) }, t0);
+    assert!(
+        !drain(&mut paused, t0 + ms(2_000)).contains(&Action::ReconcileSecondaryBars),
+        "paused: the resume resync reconciles instead"
+    );
+}

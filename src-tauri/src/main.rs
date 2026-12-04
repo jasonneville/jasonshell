@@ -54,10 +54,12 @@ mod ipc;
 mod launchers;
 mod layout;
 mod lazy_windows;
+mod media_session;
 mod native_release;
 #[cfg(test)]
 #[path = "native_release_tests.rs"]
 mod native_release_tests;
+mod notification_center;
 mod observability;
 mod process_flags;
 mod process_manager;
@@ -79,6 +81,7 @@ mod search_plugins;
 #[path = "search_plugins_tier3_tests.rs"]
 mod search_plugins_tier3_tests;
 mod search_sources;
+mod secondary_bars;
 #[cfg(test)]
 #[path = "security_guard_tests.rs"]
 mod security_guard_tests;
@@ -100,6 +103,7 @@ mod speech;
 mod speech_clipboard;
 mod speech_history_panel;
 mod speech_model;
+mod speech_model_download;
 mod speech_model_install;
 mod speech_model_pool;
 #[cfg(test)]
@@ -114,6 +118,7 @@ mod state_feed;
 mod surface_hide;
 mod sync_ext;
 mod system_power;
+mod system_status;
 mod task_gallery;
 mod task_preview;
 mod task_windows;
@@ -125,6 +130,7 @@ mod ui_state;
 mod updater;
 mod updater_machine;
 mod updater_stage;
+mod virtual_desktop;
 mod voice_command;
 #[cfg(test)]
 #[path = "voice_command_tier3_tests.rs"]
@@ -543,6 +549,16 @@ fn main() {
                 return;
             }
 
+            if window.label() == shell_windows::NOTIFICATION_CENTER_LABEL
+                && matches!(event, WindowEvent::Focused(false))
+            {
+                let _ = notification_center::hide_notification_center_for(
+                    window.app_handle(),
+                    surface_hide::Reason::FocusLoss,
+                );
+                return;
+            }
+
             if window.label() == shell_windows::SPEECH_HISTORY_PANEL_LABEL
                 && matches!(event, WindowEvent::Focused(false))
             {
@@ -658,7 +674,8 @@ fn main() {
             if matches!(
                 window.label(),
                 shell_windows::TOP_BAR_LABEL | shell_windows::BOTTOM_BAR_LABEL
-            ) {
+            ) || secondary_bars::is_secondary_bar_label(window.label())
+            {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                 }
@@ -756,6 +773,9 @@ fn main() {
 
             #[cfg(target_os = "windows")]
             {
+                // The opt-in secondary-monitor strips start empty; the lifecycle worker creates them only
+                // after the primary activation commits (and only while `ui.secondaryMonitorBars` is on).
+                secondary_bars::install(app.handle());
                 appbar::activate_shell_surfaces(app, &windows)?;
                 // Explorer restart / display / session / power lifecycle and
                 // argv forwarding from second launches. Neither is fatal.
@@ -765,6 +785,7 @@ fn main() {
                     eprintln!("shell lifecycle not installed: {error}");
                 }
                 shell_lifecycle::start_forwarding(app.handle().clone());
+                notification_center::install(app.handle());
                 task_windows::start_notification_tracking();
                 task_windows::start_taskbar_snapshot_pipeline(app.handle());
                 if let Err(error) = task_windows::start_taskbar_hooks(app.handle().clone()) {

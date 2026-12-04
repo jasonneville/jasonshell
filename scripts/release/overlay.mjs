@@ -114,6 +114,60 @@ function validateTimestampUrl(value) {
   return value;
 }
 
+// Read straight from the environment (not part of the frozen ENV table): it is set by GitHub Actions, never by a person.
+const REPOSITORY_ENV = 'GITHUB_REPOSITORY';
+const BASE_URL_ENV_NAME = 'JASONSHELL_UPDATE_BASE_URL';
+const REPOSITORY_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+
+/** A trimmed `owner/name` GITHUB_REPOSITORY, or undefined when unset or not strictly valid. Never echoed anywhere. */
+function validRepository(raw) {
+  if (raw === undefined || !REPOSITORY_PATTERN.test(raw)) return undefined;
+  const name = raw.slice(raw.indexOf('/') + 1);
+  return name === '.' || name === '..' ? undefined : raw;
+}
+
+/**
+ * Resolves the updater feed without any network or file access. Explicit configuration always wins; otherwise a valid
+ * GITHUB_REPOSITORY derives the GitHub Releases feed. The updater needs a public key to be enabled at all.
+ * `reason` names the missing or invalid variable, never its value.
+ */
+export function resolveUpdaterConfig(env, { version } = {}) {
+  const pubkey = read(env, ENV.UPDATER_PUBKEY);
+  const explicitEndpoints = read(env, ENV.UPDATER_ENDPOINTS);
+  // Only spaces and tabs are stripped: a value with an embedded or trailing newline is malformed, not a repository.
+  const repositoryRaw = read(env, REPOSITORY_ENV) === undefined ? undefined : env[REPOSITORY_ENV].replace(/^[ \t]+|[ \t]+$/g, '');
+  const repository = validRepository(repositoryRaw);
+  const explicitBase = read(env, BASE_URL_ENV_NAME);
+
+  let baseUrl;
+  let baseUrlSource = 'none';
+  if (explicitBase !== undefined) {
+    baseUrl = explicitBase.replace(/\/+$/, '');
+    baseUrlSource = 'explicit';
+  } else if (repository !== undefined && typeof version === 'string' && version !== '') {
+    baseUrl = `https://github.com/${repository}/releases/download/v${version}`;
+    baseUrlSource = 'derived';
+  }
+
+  const disabled = (reason) => ({ enabled: false, endpoints: [], endpointsSource: 'none', baseUrl, baseUrlSource, reason });
+  if (pubkey === undefined) return disabled(`${ENV.UPDATER_PUBKEY} is not set`);
+  if (explicitEndpoints !== undefined) {
+    return { enabled: true, endpoints: explicitEndpoints.split(',').map((entry) => entry.trim()), endpointsSource: 'explicit', baseUrl, baseUrlSource, reason: '' };
+  }
+  if (repository === undefined) {
+    const why = repositoryRaw === undefined ? `${REPOSITORY_ENV} is not set` : `${REPOSITORY_ENV} is not a valid owner/name`;
+    return disabled(`${ENV.UPDATER_ENDPOINTS} is not set and ${why}, so no update endpoint can be derived`);
+  }
+  return {
+    enabled: true,
+    endpoints: [`https://github.com/${repository}/releases/latest/download/latest.json`],
+    endpointsSource: 'derived',
+    baseUrl,
+    baseUrlSource,
+    reason: '',
+  };
+}
+
 /** `{ overlay, summary }` for a process environment. Throws `OverlayError` for any invalid or half-configured input. */
 export function buildOverlay(env) {
   const pubkeyRaw = read(env, ENV.UPDATER_PUBKEY);
@@ -121,10 +175,13 @@ export function buildOverlay(env) {
   const thumbprintRaw = read(env, ENV.SIGN_THUMBPRINT);
   const timestampRaw = read(env, ENV.SIGN_TIMESTAMP_URL);
   const hasPrivateKey = read(env, ENV.SIGNING_PRIVATE_KEY) !== undefined;
+  const updaterConfig = resolveUpdaterConfig(env, {});
 
-  if ((pubkeyRaw === undefined) !== (endpointsRaw === undefined)) {
-    const missing = pubkeyRaw === undefined ? ENV.UPDATER_PUBKEY : ENV.UPDATER_ENDPOINTS;
-    throw new OverlayError('incomplete-updater', missing, 'is required when the other updater variable is set');
+  if (pubkeyRaw === undefined && endpointsRaw !== undefined) {
+    throw new OverlayError('incomplete-updater', ENV.UPDATER_PUBKEY, 'is required when the other updater variable is set');
+  }
+  if (pubkeyRaw !== undefined && !updaterConfig.enabled) {
+    throw new OverlayError('incomplete-updater', ENV.UPDATER_ENDPOINTS, `is required when the other updater variable is set (or set a valid ${REPOSITORY_ENV} to use GitHub Releases)`);
   }
   if (timestampRaw !== undefined && thumbprintRaw === undefined) {
     throw new OverlayError('incomplete-signing', ENV.SIGN_THUMBPRINT, 'is required when a timestamp server is configured');
@@ -135,7 +192,7 @@ export function buildOverlay(env) {
   const updaterConfigured = pubkeyRaw !== undefined;
   if (updaterConfigured) {
     const pubkey = validatePubkey(pubkeyRaw);
-    const endpoints = parseEndpoints(endpointsRaw);
+    const endpoints = parseEndpoints(updaterConfig.endpoints.join(','));
     overlay.plugins = { updater: { pubkey, endpoints, windows: { installMode: 'passive' } } };
     if (hasPrivateKey) {
       overlay.bundle.createUpdaterArtifacts = true;
@@ -151,15 +208,14 @@ export function buildOverlay(env) {
     }
     overlay.bundle.windows = windows;
   }
-  return {
-    overlay,
-    summary: {
-      signed: thumbprintRaw !== undefined,
-      updater: updaterConfigured ? 'configured' : 'disabled',
-      updaterArtifacts: overlay.bundle.createUpdaterArtifacts,
-      warnings,
-    },
+  const summary = {
+    signed: thumbprintRaw !== undefined,
+    updater: updaterConfigured ? 'configured' : 'disabled',
+    updaterArtifacts: overlay.bundle.createUpdaterArtifacts,
+    warnings,
   };
+  if (updaterConfigured) summary.endpointsSource = updaterConfig.endpointsSource;
+  return { overlay, summary };
 }
 
 export function renderOverlay(overlay) {

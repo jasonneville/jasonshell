@@ -9,10 +9,14 @@ import type {
   PinnedStackFolder,
   PinnedTaskbarLauncher,
   StateTopic,
+  SystemStatus,
   SystemTrayIconSnapshot,
   TaskbarWindowsSnapshot,
+  MediaSnapshot,
   UiStateSnapshot,
-  UpdaterStatus
+  UpdaterStatus,
+  NotificationCenterSnapshot,
+  VirtualDesktopSnapshot
 } from '../ipc/bindings.js';
 import type { SpeechHistoryEntry, SpeechStatusEvent } from '../ipc/events.js';
 import type { QuickCommandRunHistoryEntry } from './quickCommands';
@@ -41,4 +45,12 @@ export interface StateTopicPayloads {
   /** The wire `ModelStatus` with its state narrowed to the values Rust produces. */
   'speech-model': SpeechModelStatus;
   updater: UpdaterStatus;
+  /** Battery, network, CPU, memory and system-drive readings for the top-bar widgets (top bar only). */
+  'system-status': SystemStatus;
+  /** The system now-playing media session, or `{ session: null }` (top bar only). */
+  media: MediaSnapshot;
+  /** The Windows virtual desktop list and the current desktop (top bar only). */
+  'virtual-desktops': VirtualDesktopSnapshot;
+  /** Notification center entries, unread count, Do Not Disturb and Focus Assist (top bar bell and the flyout only). */
+  'notification-center': NotificationCenterSnapshot;
 }

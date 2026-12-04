@@ -17,6 +17,7 @@ pub mod surfaces {
     pub const AUDIO_PANEL: &str = "audio-panel";
     pub const SPEECH_HISTORY_PANEL: &str = "speech-history-panel";
     pub const CALENDAR_PANEL: &str = "calendar-panel";
+    pub const NOTIFICATION_CENTER: &str = "notification-center";
     pub const CONTEXT_MENU_OVERLAY: &str = "context-menu-overlay";
     pub const SPEECH_INDICATOR: &str = "speech-indicator";
 
@@ -37,6 +38,7 @@ pub mod surfaces {
         AUDIO_PANEL,
         SPEECH_HISTORY_PANEL,
         CALENDAR_PANEL,
+        NOTIFICATION_CENTER,
         CONTEXT_MENU_OVERLAY,
         SPEECH_INDICATOR,
     ];
@@ -77,6 +79,8 @@ pub mod events {
         SPEECH_HISTORY_PANEL_OPEN = "speech-history-panel:open",
         SPEECH_HISTORY_PANEL_CLOSED = "speech-history-panel:closed",
         CALENDAR_PANEL_CLOSED = "calendar-panel:closed",
+        NOTIFICATION_CENTER_OPEN = "notification-center:open",
+        NOTIFICATION_CENTER_CLOSED = "notification-center:closed",
         COMMAND_PANEL_CLOSED = "command-panel:closed",
         TERMINAL_PANEL_OPEN = "terminal-panel:open",
         TERMINAL_PANEL_CLOSED = "terminal-panel:closed",
@@ -159,6 +163,7 @@ mod tests {
                 "audio-panel",
                 "speech-history-panel",
                 "calendar-panel",
+                "notification-center",
                 "context-menu-overlay",
                 "speech-indicator",
             ]
@@ -287,6 +292,8 @@ mod tests {
             "speech-history-panel:open",
             "speech-history-panel:closed",
             "calendar-panel:closed",
+            "notification-center:open",
+            "notification-center:closed",
             "command-panel:closed",
             "terminal-panel:open",
             "terminal-panel:closed",

@@ -74,17 +74,21 @@ test('import uses native filtered picker and ONNX loader callback before ready p
   assert.match(transaction, /ModelImportKind::Archive => crate::speech_model_install::install_archive\(\s*&source, &data, limits, validate,/);
   assert.match(transaction, /ModelImportKind::Folder => crate::speech_model_install::install_directory\(\s*&source, &data, limits, validate,/);
   assert.ok(transaction.indexOf('load(path)?') < transaction.indexOf('install_archive('));
-  assert.ok(transaction.indexOf('install_directory(') < transaction.indexOf('loaded.ok_or_else'));
-  assert.ok(transaction.indexOf('loaded.ok_or_else') < transaction.indexOf('state.model_pool.install(model)'));
+  // The validated model reaches the ready pool only after install succeeded, through the shared publisher.
+  assert.ok(transaction.indexOf('install_directory(') < transaction.indexOf('publish_loaded_model(state, loaded)?'));
+  const publish = body(runtime, 'publish_loaded_model');
+  assert.ok(publish.indexOf('loaded.ok_or_else') < publish.indexOf('state.model_pool.install(model)'));
 });
 
 test('import/capture admission is serialized and late load epoch cannot publish', () => {
   const importer = body(runtime, 'import_model_with');
-  assert.match(importer, /state\.commit\.lock\(\)/);
+  // Import and download share one admission; import passes no download-cancel token.
+  assert.match(importer, /let reservation = admit_model_operation\(state, None\)\?;\s*let result = choose\(\)/);
+  const admit = body(runtime, 'admit_model_operation');
+  assert.match(admit, /state\.commit\.lock\(\)/);
   for (const guard of [/\|\|\s*importing/, /PoolState::InUse/, /capture_active/, /SpeechStatusKind::Recording \| SpeechStatusKind::Transcribing/]) assert.match(body(runtime, 'import_admission'), guard);
-  assert.match(importer, /operation\.epoch = operation\.epoch\.wrapping_add\(1\)/);
   // Admission lexical block ends before picker and extraction side effects.
-  assert.match(importer, /operation\.epoch = [^;]+;\s*state\.model_pool\.reset_unready\(\);\s*state\.notify_model\(\);\s*\}\s*let reservation/);
+  assert.match(admit, /operation\.epoch = operation\.epoch\.wrapping_add\(1\);\s*state\.model_pool\.reset_unready\(\);\s*state\.notify_model\(\);\s*\}\s*Ok\(ImportReservation/);
   const capture = body(runtime, 'start_speech_capture_blocking');
   assert.match(capture, /state\.commit\.lock\(\)/);
   assert.ok(capture.indexOf('.importing') < capture.indexOf('create_capture_stream'));
@@ -101,9 +105,9 @@ test('missing/unloadable status stays truthful and cancelled/failed import reset
   assert.match(status, /state\.model_pool\.status\(installed\)/);
   assert.match(status, /"loading"/);
   const importer = body(runtime, 'import_model_with');
-  assert.match(importer, /state\.model_pool\.reset_unready\(\)/);
   assert.match(runtime, /struct ImportReservation[^]*state: &'a SpeechRuntimeState/);
   assert.match(runtime, /Drop for ImportReservation[\s\S]*operation\.importing = false;/);
   assert.match(body(runtime, 'import_model_blocking'), /\|\| model_on_disk\(&app\)/);
-  assert.match(importer, /drop\(reservation\);\s*let cancelled = result\?;\s*let model = model_status\(state, on_disk\(\)\)\?/);
+  assert.match(importer, /finish_model_operation\(state, reservation, result, on_disk\)/);
+  assert.match(body(runtime, 'finish_model_operation'), /drop\(reservation\);\s*let cancelled = result\?;\s*let model = model_status\(state, on_disk\(\)\)\?/);
 });

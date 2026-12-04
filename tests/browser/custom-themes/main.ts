@@ -10,11 +10,13 @@ import { applyShellPreferences, storedShellPreferences, installShellPreferencesS
 import { ledger, emit } from './bridge';
 import { SPEECH_VOICE_LEVEL_EVENT } from '../../../src/lib/speech';
 import { uiState } from '../../../src/lib/uiState';
+import { seedCompletedOnboarding } from '../support/mockRustUiState';
 
 const root = document.documentElement;
 const target = document.getElementById('app')!;
 const kind = new URLSearchParams(location.search).get('surface') ?? 'settings';
 // Same production pre-mount path as src/main.ts; capture before mounting any UI.
+seedCompletedOnboarding(); // these journeys are about the other pages (see mockRustUiState.ts)
 applyShellTheme(storedShellThemeId(), { storage: null });
 applyShellPreferences(storedShellPreferences());
 const bootstrap = { theme: root.dataset.theme, scheme: root.style.colorScheme,

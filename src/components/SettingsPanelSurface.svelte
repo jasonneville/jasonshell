@@ -21,6 +21,10 @@
   import ShortcutsPage from '../features/settings/pages/ShortcutsPage.svelte';
   import SpeechPage from '../features/settings/pages/SpeechPage.svelte';
   import UpdatesPowerPage from '../features/settings/pages/UpdatesPowerPage.svelte';
+  import WelcomePage from '../features/settings/pages/WelcomePage.svelte';
+  import { claimWelcomeLanding, onboardingPendingIn } from '../features/onboarding/onboarding';
+  import { stateFeed } from '../lib/stateFeed.svelte';
+  import { uiState } from '../lib/uiState';
   import { AutomationController } from '../features/settings/automationController.svelte';
   import { HotkeyController } from '../features/settings/hotkeyController.svelte';
   import { BackdropController } from '../features/settings/backdropController.svelte';
@@ -71,16 +75,55 @@
   onMount(() => {
     const disposers = [
       hotkeys.mount(), shell.mount(), backdrop.mount(), speech.mount(), updates.mount(), searchPlugins.mount(),
-      // Every show starts fresh on the search field, like the first open.
-      subscribeAll([() => listenHere(SURFACE_SHOWN_EVENT, () => { search.clear(); searchInput?.focus(); })])
+      // Every show starts fresh on the search field, like the first open (the first show of a pending tour lands on Get started).
+      subscribeAll([() => listenHere(SURFACE_SHOWN_EVENT, () => { search.clear(); if (!landOnWelcome()) searchInput?.focus(); })]),
+      followFirstSnapshot()
     ];
     // Spotlight: Settings opens on its search field, which shows the browse tiles.
-    searchInput?.focus();
+    if (!landOnWelcome()) searchInput?.focus();
     return () => {
       for (const dispose of disposers) dispose();
       clearHighlight();
     };
   });
+
+  /**
+   * First run (PRD-55): once per boot of this window, while a Rust-confirmed, writable ui-state snapshot says the tour
+   * is incomplete, Settings opens on Get started with focus on its heading (the search sheet would cover it). No
+   * snapshot (offline) or a read-only one keeps the default page, and later shows never re-land. Returns whether it landed.
+   */
+  function landOnWelcome(): boolean {
+    if (!onboardingPendingIn(uiState().snapshot) || !claimWelcomeLanding()) return false;
+    void browse('welcome');
+    return true;
+  }
+
+  /**
+   * The window may mount before its first snapshot: land then, unless the user already moved or typed. Settings
+   * also holds its own reference on the shared `ui-state` feed from mount, so the first snapshot does not wait for
+   * the client's lazily created transport (the feed is refcounted and the client drops duplicate revisions).
+   */
+  function followFirstSnapshot(): () => void {
+    const client = uiState();
+    let waiting = client.snapshot === null;
+    const stop = client.subscribe(() => {
+      if (!waiting) return;
+      waiting = false;
+      if (activePage !== DEFAULT_SETTINGS_PAGE || search.trimmed) return;
+      const moved = document.activeElement !== searchInput && document.activeElement !== document.body;
+      if (moved) return;
+      landOnWelcome();
+    });
+    const feed = stateFeed('ui-state');
+    const stopFeed = feed.onSnapshot((snapshot) => { client.accept(snapshot); });
+    const release = feed.start();
+    if (feed.value) client.accept(feed.value);
+    return () => {
+      stop();
+      stopFeed();
+      release();
+    };
+  }
 
   // Sidebar badges and unsaved dots (contract §3).
   const hotkeysDirty = $derived.by(() => {
@@ -344,6 +387,7 @@
         onbrowse={(id) => void browse(id)}
       />
       <div class="settings-content" bind:this={content}>
+        <WelcomePage {shell} {hotkeys} active={activePage === 'welcome'} onopenpage={(id) => void browse(id)} />
         <AppearancePage {shell} {backdrop} active={activePage === 'appearance'} bind:themeEditor />
         <BarsClockPage {shell} active={activePage === 'bars-clock'} />
         <ShortcutsPage {shell} {hotkeys} active={activePage === 'shortcuts'} />

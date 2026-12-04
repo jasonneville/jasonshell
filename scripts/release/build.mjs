@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildChecksums, buildManifest, expectedInstallerName, renderManifest, sha256Hex } from './checksums.mjs';
 import { BASE_URL_ENV, UpdaterFeedError, buildUpdaterFeed, normalizeBaseUrl, renderUpdaterFeed } from './updaterFeed.mjs';
-import { ENV, OverlayError, buildOverlay, describeSummary, renderOverlay } from './overlay.mjs';
+import { ENV, OverlayError, buildOverlay, describeSummary, renderOverlay, resolveUpdaterConfig } from './overlay.mjs';
 import { buildSizeReport, formatBytes, formatSizeReport, parsePeSections } from './sizeReport.mjs';
 import { checkVersions, readVersions } from './version.mjs';
 
@@ -139,17 +139,6 @@ export async function runRelease(options, deps) {
       stepStatus('preflight', 'failed', message);
       throw new Failure(2, `preflight: ${message}`);
     }
-    const baseUrlRaw = (deps.env ?? {})[BASE_URL_ENV];
-    let baseUrl;
-    if (typeof baseUrlRaw === 'string' && baseUrlRaw.trim() !== '') {
-      try {
-        baseUrl = normalizeBaseUrl(baseUrlRaw);
-      } catch (error) {
-        if (!(error instanceof UpdaterFeedError)) throw error;
-        stepStatus('preflight', 'failed', error.message);
-        throw new Failure(2, `preflight: ${error.message}`);
-      }
-    }
     report.signed = summary.signed;
     report.updater = summary.updater;
     report.warnings = [...summary.warnings];
@@ -165,8 +154,29 @@ export async function runRelease(options, deps) {
     report.version = version;
     stepStatus('verify-versions', 'ok', version);
 
+    // Feed URLs: explicit configuration wins, otherwise GitHub Releases is derived from GITHUB_REPOSITORY.
+    const feedConfig = resolveUpdaterConfig(deps.env ?? {}, { version });
+    let baseUrl = feedConfig.baseUrl;
+    if (feedConfig.baseUrlSource === 'explicit') {
+      try {
+        baseUrl = normalizeBaseUrl(feedConfig.baseUrl);
+      } catch (error) {
+        if (!(error instanceof UpdaterFeedError)) throw error;
+        stepStatus('preflight', 'failed', error.message);
+        throw new Failure(2, `preflight: ${error.message}`);
+      }
+    }
+    report.updaterFeed = {
+      endpoints: feedConfig.endpoints,
+      endpointsSource: feedConfig.endpointsSource,
+      baseUrl,
+      baseUrlSource: feedConfig.baseUrlSource,
+    };
+
     say(`${PRODUCT_NAME} release build ${version}${options.dryRun ? ' (dry run: nothing is built, written or started)' : ''}`);
     for (const line of describeSummary(summary)) say(`  ${line}`);
+    for (const endpoint of feedConfig.endpoints) say(`  update endpoint (${feedConfig.endpointsSource}): ${endpoint}`);
+    if (baseUrl !== undefined) say(`  update base URL (${feedConfig.baseUrlSource}${feedConfig.enabled ? '' : ', inactive: updater disabled'}): ${baseUrl}`);
     if (!summary.signed) say('  the installer will be UNSIGNED: Windows SmartScreen will warn when it is run');
 
     if (options.dryRun) {
@@ -226,7 +236,7 @@ export async function runRelease(options, deps) {
     } else if (baseUrl !== undefined) {
       report.warnings.push(`latest.json was not generated: no signed update artifact (${signatureName}) was produced`);
     } else if (produced.has(signatureName)) {
-      report.warnings.push(`latest.json was not generated: ${BASE_URL_ENV} is not set`);
+      report.warnings.push(`latest.json was not generated: no update base URL (set GITHUB_REPOSITORY or ${BASE_URL_ENV})`);
     }
 
     const exePath = join(root, ...EXE_PATH);

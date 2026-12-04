@@ -46,6 +46,7 @@ fn participants_and_never_lists_are_disjoint_and_pinned() {
             "search-panel",
             "audio-panel",
             "calendar-panel",
+            "notification-center",
             "tray-panel",
             "quick-launch-panel",
             "speech-history-panel",

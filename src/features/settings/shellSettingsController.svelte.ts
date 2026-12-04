@@ -400,7 +400,9 @@ export class ShellSettingsController {
       backdrop: defaultShellPreferences.backdrop,
       showSearchShortcutHint: true,
       // Accessibility, not presentation: Reset keeps the user's screen-reader choice.
-      terminalScreenReaderMode: this.preferences.terminalScreenReaderMode
+      terminalScreenReaderMode: this.preferences.terminalScreenReaderMode,
+      // Not presentation either: setShellPreferences keeps the stored tour completion, so the local copy does too.
+      onboarding: this.preferences.onboarding
     };
     this.#typedDateFormat = null;
     this.#persistPatch(normalizeShellPreferences(defaults), () => setShellPreferences(defaults));

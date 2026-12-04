@@ -18,10 +18,12 @@
       "calendar-panel",
       "command-panel",
       "context-menu-overlay",
+      "notification-center",
       "process-manager",
       "quick-command-notification",
       "quick-launch-panel",
       "search-panel",
+      "secondary-bar-*",
       "settings-panel",
       "speech-history-panel",
       "speech-indicator",
@@ -58,6 +60,7 @@
     "path": "task_windows::activate_task_window",
     "windows": [
       "bottom-bar",
+      "secondary-bar-*",
       "top-bar"
     ],
     "thread": "async",
@@ -113,6 +116,15 @@
     "note": "Rust also verifies the exact registered window instance."
   },
   {
+    "name": "cancel_speech_model_download",
+    "path": "speech_runtime::cancel_speech_model_download",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "main",
+    "reason": "in-memory: flips an atomic cancel flag under a briefly held in-process mutex; no I/O, no waits"
+  },
+  {
     "name": "cancel_update",
     "path": "updater::cancel_update",
     "windows": [
@@ -139,6 +151,14 @@
     ],
     "thread": "async",
     "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "clear_notifications",
+    "path": "notification_center::clear_notifications",
+    "windows": [
+      "notification-center"
+    ],
+    "thread": "async"
   },
   {
     "name": "close_task_gallery_previewed_window",
@@ -245,6 +265,14 @@
     "note": "rustGuard wider than callers: stack-popup."
   },
   {
+    "name": "dismiss_notification",
+    "path": "notification_center::dismiss_notification",
+    "windows": [
+      "notification-center"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "dismiss_snip",
     "path": "snipping::runtime::dismiss_snip",
     "windows": [
@@ -252,6 +280,14 @@
     ],
     "thread": "async",
     "note": "Rust also verifies the exact registered window instance."
+  },
+  {
+    "name": "download_speech_model",
+    "path": "speech_runtime::download_speech_model",
+    "windows": [
+      "settings-panel"
+    ],
+    "thread": "async"
   },
   {
     "name": "download_update",
@@ -488,6 +524,15 @@
     ],
     "thread": "main",
     "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+  },
+  {
+    "name": "hide_notification_center",
+    "path": "notification_center::hide_notification_center",
+    "windows": [
+      "notification-center",
+      "top-bar"
+    ],
+    "thread": "async"
   },
   {
     "name": "hide_process_manager",
@@ -752,6 +797,14 @@
     "note": "Only the Command panel still reads settings by command (its Quick Commands are not in the `settings` feed topic); the bars and Settings follow the topic. Rust redacts quickCommands for callers other than command-panel. rustGuard wider than callers: stack-popup."
   },
   {
+    "name": "mark_notifications_read",
+    "path": "notification_center::mark_notifications_read",
+    "windows": [
+      "notification-center"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "maximize_task_window",
     "path": "task_windows::maximize_task_window",
     "windows": [
@@ -759,6 +812,15 @@
     ],
     "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "media_control",
+    "path": "media_session::media_control",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "Play/pause or skip the chosen system media session. Rust authorizes the caller first and refuses once the exit is accepted; the request runs on the media worker with a bounded reply wait."
   },
   {
     "name": "migrate_ui_state_if_absent",
@@ -879,6 +941,14 @@
     "windows": [
       "stack-popup",
       "terminal-panel"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "open_task_view",
+    "path": "virtual_desktop::open_task_view",
+    "windows": [
+      "top-bar"
     ],
     "thread": "async"
   },
@@ -1295,6 +1365,14 @@
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
+    "name": "set_do_not_disturb",
+    "path": "notification_center::set_do_not_disturb",
+    "windows": [
+      "notification-center"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "set_master_volume",
     "path": "audio::set_master_volume",
     "windows": [
@@ -1360,10 +1438,19 @@
     "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
   },
   {
+    "name": "show_notification_center",
+    "path": "notification_center::show_notification_center",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "show_process_manager",
     "path": "process_manager::show_process_manager",
     "windows": [
-      "bottom-bar"
+      "bottom-bar",
+      "top-bar"
     ],
     "thread": "async",
     "note": "Rust also verifies the exact registered window instance."
@@ -1794,10 +1881,12 @@
       "calendar-panel",
       "command-panel",
       "context-menu-overlay",
+      "notification-center",
       "process-manager",
       "quick-command-notification",
       "quick-launch-panel",
       "search-panel",
+      "secondary-bar-*",
       "settings-panel",
       "speech-history-panel",
       "speech-indicator",
@@ -1828,6 +1917,7 @@
       "audio-panel",
       "calendar-panel",
       "command-panel",
+      "notification-center",
       "process-manager",
       "quick-launch-panel",
       "search-panel",
@@ -1845,6 +1935,7 @@
       "audio-panel",
       "calendar-panel",
       "command-panel",
+      "notification-center",
       "process-manager",
       "quick-launch-panel",
       "settings-panel",
@@ -1924,10 +2015,12 @@
       "calendar-panel",
       "command-panel",
       "context-menu-overlay",
+      "notification-center",
       "process-manager",
       "quick-command-notification",
       "quick-launch-panel",
       "search-panel",
+      "secondary-bar-*",
       "settings-panel",
       "speech-history-panel",
       "speech-indicator",

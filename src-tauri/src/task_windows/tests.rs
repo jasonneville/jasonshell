@@ -127,6 +127,9 @@ fn sorts_windows_by_handle_for_stable_taskbar_order() {
             notification_count: 0,
             attention_state: TaskbarWindowAttentionState::Idle,
             toast_count: 0,
+            on_current_desktop: true,
+            desktop_index: None,
+            monitor_key: String::new(),
         },
         TaskbarWindow {
             hwnd: "7".to_string(),
@@ -140,6 +143,9 @@ fn sorts_windows_by_handle_for_stable_taskbar_order() {
             notification_count: 0,
             attention_state: TaskbarWindowAttentionState::Idle,
             toast_count: 0,
+            on_current_desktop: true,
+            desktop_index: None,
+            monitor_key: String::new(),
         },
         TaskbarWindow {
             hwnd: "15".to_string(),
@@ -153,6 +159,9 @@ fn sorts_windows_by_handle_for_stable_taskbar_order() {
             notification_count: 0,
             attention_state: TaskbarWindowAttentionState::Idle,
             toast_count: 0,
+            on_current_desktop: true,
+            desktop_index: None,
+            monitor_key: String::new(),
         },
     ];
 

@@ -15,10 +15,12 @@ export type ShellSurface =
   | 'audio-panel'
   | 'speech-history-panel'
   | 'calendar-panel'
+  | 'notification-center'
   | 'speech-indicator'
   | 'context-menu-overlay'
   | 'snip-overlay'
   | 'snip-preview'
+  | 'secondary-bar'
   | 'unknown';
 
 type SurfaceMeta = {
@@ -32,6 +34,10 @@ export const shellSurfaceMetadata: Record<ShellSurface, SurfaceMeta> = {
   'bottom-bar': {
     subtitle: 'Primary workspace command rail',
     title: 'JasonShell Taskbar'
+  },
+  'secondary-bar': {
+    subtitle: 'Open windows on this monitor',
+    title: 'JasonShell Secondary Taskbar'
   },
   'task-gallery': {
     subtitle: 'Grouped task window gallery',
@@ -90,6 +96,10 @@ export const shellSurfaceMetadata: Record<ShellSurface, SurfaceMeta> = {
     subtitle: 'Clock calendar and timezone details',
     title: 'JasonShell Calendar'
   },
+  'notification-center': {
+    subtitle: 'Notifications and Do Not Disturb',
+    title: 'JasonShell Notifications'
+  },
   'speech-indicator': {
     subtitle: 'Noninteractive speech capture level',
     title: 'JasonShell Speech Indicator'
@@ -111,6 +121,8 @@ export function resolveSurfaceFromLabel(label: string | undefined): ShellSurface
       ?? /^(snip-preview)-([1-9][0-9]*)$/.exec(label);
     // Render routing only: native concrete-window registry owns authorization.
     if (match && BigInt(match[2]) <= 18446744073709551615n) return match[1] as ShellSurface;
+    // Opt-in secondary-monitor strips: the same grammar Rust enforces (`secondary_bars::is_secondary_bar_label`).
+    if (/^secondary-bar-[1-9][0-9]{0,5}$/.test(label)) return 'secondary-bar';
   }
   if (
     label === 'top-bar'
@@ -129,6 +141,7 @@ export function resolveSurfaceFromLabel(label: string | undefined): ShellSurface
     || label === 'audio-panel'
     || label === 'speech-history-panel'
     || label === 'calendar-panel'
+    || label === 'notification-center'
     || label === 'speech-indicator'
     || label === 'context-menu-overlay'
   ) {

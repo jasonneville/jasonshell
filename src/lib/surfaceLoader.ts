@@ -17,6 +17,7 @@ export const surfaceComponentLoaders: Record<LoadableShellSurface, SurfaceCompon
   'snip-preview': () => import('../components/SnipPreviewSurface.svelte'),
   'top-bar': () => import('../components/TopBar.svelte'),
   'bottom-bar': () => import('../components/BottomBar.svelte'),
+  'secondary-bar': () => import('../components/SecondaryBarSurface.svelte'),
   'task-gallery': () => import('../components/TaskGallerySurface.svelte'),
   'task-preview': () => import('../components/TaskPreviewSurface.svelte'),
   'search-panel': () => import('../components/SearchPanelSurface.svelte'),
@@ -31,6 +32,7 @@ export const surfaceComponentLoaders: Record<LoadableShellSurface, SurfaceCompon
   'audio-panel': () => import('../components/AudioPanelSurface.svelte'),
   'speech-history-panel': () => import('../components/SpeechHistoryPanelSurface.svelte'),
   'calendar-panel': () => import('../components/CalendarPanelSurface.svelte'),
+  'notification-center': () => import('../components/NotificationCenterSurface.svelte'),
   'speech-indicator': () => import('../components/SpeechIndicatorSurface.svelte'),
   'context-menu-overlay': () => import('../components/ContextMenuOverlaySurface.svelte')
 };

@@ -105,6 +105,8 @@ impl SettingsStore {
         if expected_revision.is_some_and(|expected| expected != self.revision()) {
             return false;
         }
+        let show_all_desktops = settings.taskbar.show_all_desktops;
+        let monitor_keys = settings.ui.secondary_monitor_bars;
         *entry = Some(StoreEntry {
             path: path.to_path_buf(),
             stamp,
@@ -112,6 +114,11 @@ impl SettingsStore {
         });
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        // Every published value (a save, a startup load, a reload after an outside edit) feeds the taskbar scan's
+        // mirror of this switch, so the scan never reads a stale one.
+        crate::task_windows::note_show_all_desktops(show_all_desktops);
+        // Taskbar snapshots carry a monitor key only while the secondary strips are on (empty otherwise).
+        crate::task_windows::note_monitor_keys(monitor_keys);
         true
     }
 
@@ -188,10 +195,16 @@ fn note_saved(app_handle: &AppHandle, path: &Path, saved: &ShellSettings) {
     note_cached(app_handle, path, saved);
     // Clipboard history starts and stops with its setting; the worker never blocks this write lock.
     crate::clipboard_history::request_setting(app_handle, saved.search.clipboard_history);
+    // The notification-center snapshot carries Do Not Disturb; it republishes only when that value changed.
+    crate::notification_center::note_settings_saved(app_handle, saved.notifications.do_not_disturb);
     // Called while the write lock is still held, so the feed's version order is the commit order. The
     // `settings` topic reads the cached settings at send time and projects them per window
     // (`settings_for_caller`): the Settings window gets custom shortcut targets, the bars get none.
     crate::state_feed::notify(app_handle, crate::state_feed::StateTopic::Settings);
+    // A committed save may have toggled `ui.secondaryMonitorBars` or the bottom height the strips match: ask the
+    // lifecycle worker for a reconcile (posts only; zero OS work while the setting is off and no strip exists).
+    #[cfg(windows)]
+    crate::shell_lifecycle::request_secondary_reconcile();
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, specta::Type)]
@@ -217,10 +230,44 @@ pub struct ShellSettings {
     /// Edited only by the Settings window; every other writer preserves it from disk.
     #[serde(default)]
     pub automation: AutomationSettings,
+    /// Bottom-bar window list options. A settings file from before this key loads with the defaults.
+    #[serde(default)]
+    pub taskbar: TaskbarSettings,
+    /// Do Not Disturb and Focus Assist handling for JasonShell's own banners. A file from before this key loads the defaults.
+    #[serde(default)]
+    pub notifications: NotificationSettings,
     /// Written only by the hotkey transaction. Entries that fail to parse are dropped at load.
     #[serde(default, deserialize_with = "deserialize_lenient_custom_hotkeys")]
     #[specta(type = Vec<CustomHotkey>)]
     pub custom_hotkeys: Vec<CustomHotkey>,
+}
+
+/// Window list options for the bars. `show_all_desktops` (off by default) lists windows from every virtual desktop.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskbarSettings {
+    #[serde(default)]
+    pub show_all_desktops: bool,
+}
+
+/// JasonShell's own notification handling. `do_not_disturb` drops JasonShell banners and chimes (they are still listed in
+/// the notification center); `follow_focus_assist` (on by default) also drops them while Windows is in a quiet state.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationSettings {
+    #[serde(default)]
+    pub do_not_disturb: bool,
+    #[serde(default = "default_true")]
+    pub follow_focus_assist: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            do_not_disturb: false,
+            follow_focus_assist: true,
+        }
+    }
 }
 
 /// The persisted automation switches (both off by default). No automation verb, hotkey or voice phrase can write
@@ -362,6 +409,10 @@ pub struct ShellUiSettings {
     pub command_panel_width_logical: f64,
     #[serde(default = "default_command_panel_height_logical")]
     pub command_panel_height_logical: f64,
+    /// Opt-in bottom task strips on every non-primary monitor (PRD-25 / WIN-23). Off by default; files written
+    /// before the field existed load as off.
+    #[serde(default)]
+    pub secondary_monitor_bars: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
@@ -441,7 +492,10 @@ pub struct QuickCommandsSettings {
     #[serde(default = "default_quick_commands_list_width")]
     pub list_width: u32,
     /// Completion chime id (see `completion_sound`). Unknown or malformed values load as the default.
-    #[serde(default = "default_completion_sound", deserialize_with = "lenient_completion_sound")]
+    #[serde(
+        default = "default_completion_sound",
+        deserialize_with = "lenient_completion_sound"
+    )]
     #[specta(type = String)]
     pub completion_sound: String,
 }
@@ -570,6 +624,8 @@ impl Default for ShellSettings {
             quick_commands: QuickCommandsSettings::default(),
             hotkeys: default_standard_hotkeys(),
             automation: AutomationSettings::default(),
+            taskbar: TaskbarSettings::default(),
+            notifications: NotificationSettings::default(),
             custom_hotkeys: Vec::new(),
         }
     }
@@ -587,6 +643,7 @@ impl Default for ShellUiSettings {
             bottom_bar_height_logical: default_bottom_bar_height_logical(),
             command_panel_width_logical: default_command_panel_width_logical(),
             command_panel_height_logical: default_command_panel_height_logical(),
+            secondary_monitor_bars: false,
         }
     }
 }
@@ -1340,6 +1397,19 @@ pub(crate) fn save_shell_bar_height_for_app(
 ) -> Result<ShellSettings, String> {
     locked_write(app_handle, |path| {
         save_shell_bar_height_locked(path, request)
+    })
+}
+
+/// Persists Do Not Disturb through the same locked, atomic write as every other settings writer; the cache and the
+/// `settings` topic follow.
+pub(crate) fn set_do_not_disturb_for_app(
+    app_handle: &AppHandle,
+    enabled: bool,
+) -> Result<ShellSettings, String> {
+    locked_write(app_handle, |path| {
+        update_settings_to_path(path, |settings| {
+            settings.notifications.do_not_disturb = enabled;
+        })
     })
 }
 
@@ -3268,10 +3338,7 @@ mod atomic_tests;
 /// or missing audio device never blocks the IPC reply or the UI.
 #[tauri::command]
 #[specta::specta]
-pub async fn preview_completion_sound(
-    window: WebviewWindow,
-    sound: String,
-) -> Result<(), String> {
+pub async fn preview_completion_sound(window: WebviewWindow, sound: String) -> Result<(), String> {
     crate::ipc::policy::authorize(&window, "preview_completion_sound")?;
     let resource = crate::completion_sound::validate_preview_sound(&sound)?;
     let app = window.app_handle().clone();

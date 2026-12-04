@@ -4,7 +4,8 @@
 //!
 //! Rust-side pollers exist only between a topic's demand start and stop: the audio endpoints change
 //! outside the process, so the audio dispatcher compares the live state with the last frame it sent every
-//! two seconds and notifies only on a difference. Nothing else polls.
+//! two seconds and notifies only on a difference. The system-status topic polls the same way for the top bar.
+//! Nothing else polls.
 
 use super::hub::ErrorCode;
 use super::StateTopic;
@@ -16,6 +17,9 @@ use tauri::AppHandle;
 
 /// How often the audio dispatcher compares the endpoints with the last frame while a panel subscribes.
 const AUDIO_POLL: Duration = Duration::from_secs(2);
+
+/// How often the system-status dispatcher samples while the top bar subscribes.
+const STATUS_POLL: Duration = Duration::from_secs(2);
 
 /// The audio state of the last frame produced (the poll baseline). `None` until the first frame and again
 /// after the last subscriber left.
@@ -115,6 +119,18 @@ pub(super) fn snapshot(
                 crate::updater::status_feed_snapshot(app).map_err(|error| failed(topic, &error))?;
             json(topic, &status)
         }
+        StateTopic::SystemStatus => {
+            let status = crate::system_status::snapshot().map_err(|error| failed(topic, &error))?;
+            json(topic, &status)
+        }
+        StateTopic::Media => json(topic, &crate::media_session::snapshot()),
+        StateTopic::VirtualDesktops => {
+            let desktops =
+                crate::virtual_desktop::snapshot().map_err(|error| failed(topic, &error))?;
+            json(topic, &desktops)
+        }
+        // Event driven: the toast poller and the commands in `notification_center` notify the topic.
+        StateTopic::NotificationCenter => json(topic, &crate::notification_center::snapshot(app)),
     }
 }
 
@@ -134,6 +150,7 @@ fn tray_icons(topic: StateTopic) -> Result<Value, ErrorCode> {
 pub(super) fn poll_interval(topic: StateTopic) -> Option<Duration> {
     match topic {
         StateTopic::Audio => Some(AUDIO_POLL),
+        StateTopic::SystemStatus => Some(STATUS_POLL),
         _ => None,
     }
 }
@@ -169,14 +186,21 @@ pub(super) fn poll(topic: StateTopic) -> bool {
             };
             audio_changed(audio_last().as_ref(), &live)
         }
+        // `round_and_diff` inside: whole-percent values, so jitter below one percent never notifies.
+        StateTopic::SystemStatus => crate::system_status::poll_changed(),
         _ => false,
     }
 }
 
 /// A topic gained its first subscriber (`active`) or lost its last one.
-pub(super) fn demand_changed(topic: StateTopic, active: bool) {
+pub(super) fn demand_changed(app: &tauri::AppHandle, topic: StateTopic, active: bool) {
     match topic {
+        StateTopic::Media if active => crate::media_session::start(app),
+        StateTopic::Media => crate::media_session::stop(),
+        StateTopic::VirtualDesktops if active => crate::virtual_desktop::start_watcher(app),
+        StateTopic::VirtualDesktops => crate::virtual_desktop::stop_watcher(),
         StateTopic::Audio if !active => *audio_last() = None,
+        StateTopic::SystemStatus if !active => crate::system_status::reset(),
         StateTopic::TaskbarWindows if active => crate::task_windows::feed_demand_started(),
         _ => {}
     }

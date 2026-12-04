@@ -11,6 +11,7 @@ const expectedSurfaceImports = {
   'snip-preview': '../components/SnipPreviewSurface.svelte',
   'top-bar': '../components/TopBar.svelte',
   'bottom-bar': '../components/BottomBar.svelte',
+  'secondary-bar': '../components/SecondaryBarSurface.svelte',
   'task-gallery': '../components/TaskGallerySurface.svelte',
   'task-preview': '../components/TaskPreviewSurface.svelte',
   'search-panel': '../components/SearchPanelSurface.svelte',
@@ -26,7 +27,8 @@ const expectedSurfaceImports = {
   'command-panel': '../components/CommandPanelSurface.svelte',
   'quick-command-notification': '../components/QuickCommandNotificationSurface.svelte',
   'audio-panel': '../components/AudioPanelSurface.svelte',
-  'calendar-panel': '../components/CalendarPanelSurface.svelte'
+  'calendar-panel': '../components/CalendarPanelSurface.svelte',
+  'notification-center': '../components/NotificationCenterSurface.svelte'
 };
 
 function shellSurfaceLabels() {

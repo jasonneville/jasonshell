@@ -19,15 +19,37 @@ export const SPEECH_VOICE_LEVEL_EVENT = IPC_EVENTS.speechVoiceLevel;
 export const SPEECH_HISTORY_PANEL_OPEN_EVENT = IPC_EVENTS.speechHistoryPanelOpen;
 export const SPEECH_HISTORY_PANEL_CLOSED_EVENT = IPC_EVENTS.speechHistoryPanelClosed;
 
+export interface SpeechModelDownload {
+  receivedBytes: number;
+  totalBytes: number;
+  file: string;
+}
+
 export interface SpeechModelStatus {
-  state: 'missing' | 'unloaded' | 'loading' | 'ready' | 'error';
+  state: 'missing' | 'unloaded' | 'loading' | 'downloading' | 'ready' | 'error';
   source: 'installed' | 'bundled' | null;
   error: string | null;
+  /** Present while `state` is `downloading`. */
+  download?: SpeechModelDownload | null;
 }
 
 export interface ImportSpeechModelResponse {
   cancelled: boolean;
   model: SpeechModelStatus;
+}
+
+/**
+ * Total size of the pinned model files, for the download button label only. Keep in sync with
+ * `MANIFEST` in `src-tauri/src/speech_model_download.rs` (652184014 + 8998286 + 9384 bytes).
+ */
+export const SPEECH_MODEL_DOWNLOAD_BYTES = 661_191_684;
+
+export function downloadSpeechModel(): Promise<ImportSpeechModelResponse> {
+  return invoke<ImportSpeechModelResponse>(IPC_COMMANDS.downloadSpeechModel);
+}
+
+export function cancelSpeechModelDownload(): Promise<void> {
+  return invoke<void>(IPC_COMMANDS.cancelSpeechModelDownload);
 }
 
 export function importSpeechModel(): Promise<ImportSpeechModelResponse> {

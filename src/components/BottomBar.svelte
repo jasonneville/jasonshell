@@ -21,7 +21,20 @@
   import { TaskStripController } from '../features/bottom-bar/taskStrip.svelte';
   import MaterialSymbolIcon from './icons/MaterialSymbolIcon.svelte';
   import MeltActionButton from './melt/MeltActionButton.svelte';
+  import SecondaryTaskStrip from './SecondaryTaskStrip.svelte';
   import TaskGroupView from './TaskGroupView.svelte';
+
+  /**
+   * `primary` (default): the full taskbar. `secondary`: the read-only strip of an opt-in secondary monitor
+   * (`secondary-bar-<n>`), which never starts any of the primary controllers, feeds or writers below.
+   */
+  let { variant = 'primary' }: { variant?: 'primary' | 'secondary' } = $props();
+  // Injected by Rust at window build (JSON-escaped device name); missing or malformed -> matches nothing.
+  const readMonitorKey = (): string => {
+    const key = (window as unknown as { __JASONSHELL_MONITOR_KEY__?: unknown }).__JASONSHELL_MONITOR_KEY__;
+    return typeof key === 'string' ? key : '';
+  };
+  const secondary = $derived(variant === 'secondary');
 
   const resize = new ShellBarResizeController('bottom');
   const preview = new TaskPreviewController();
@@ -91,6 +104,8 @@
   }
 
   onMount(() => {
+    // The secondary strip owns its own (read-only) feed; none of the primary wiring runs.
+    if (secondary) return;
     disposed = false;
     const stopListening = subscribeAll(bottomBarListeners({
       bar,
@@ -149,6 +164,9 @@
 
 <svelte:window onkeydown={handleGlobalKeydown} />
 
+{#if secondary}
+<SecondaryTaskStrip monitorKey={readMonitorKey()} />
+{:else}
 <div class="surface bottom-bar" {@attach trackRoot} style={`--bottom-bar-height-logical: ${resize.heightLogical}px; --preview-connector-left: ${preview.connector?.left ?? 0}px; --preview-connector-width: ${preview.connector?.width ?? 0}px; --preview-connector-color: ${preview.connector?.color ?? 'transparent'};`}>
   {#if !resize.locked}
     <MeltActionButton
@@ -208,3 +226,4 @@
     <MaterialSymbolIcon name="monitor_heart" />
   </MeltActionButton>
 </div>
+{/if}

@@ -77,6 +77,13 @@ pub enum LifecycleEvent {
     },
     /// The bounded queue dropped events; resynchronize conservatively.
     Overflow,
+    /// The secondary-monitor strips should be reconciled now (a committed settings save, the primary
+    /// activation commit). Posted by JasonShell itself, never classified from a window message.
+    SecondaryBarsRequested,
+    /// A secondary strip's failure backoff ends at `at`: reconcile then (no other event may come).
+    SecondaryBarsRetry {
+        at: std::time::Instant,
+    },
 }
 
 /// Classifies a message delivered to the lifecycle window.

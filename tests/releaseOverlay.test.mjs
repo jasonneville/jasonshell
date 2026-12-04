@@ -63,7 +63,7 @@ test('configured updater: public key and https endpoints only, passive install',
     windows: { installMode: 'passive' },
   });
   assert.equal(overlay.bundle.createUpdaterArtifacts, true);
-  assert.deepEqual(summary, { signed: false, updater: 'configured', updaterArtifacts: true, warnings: [] });
+  assert.deepEqual(summary, { signed: false, updater: 'configured', updaterArtifacts: true, warnings: [], endpointsSource: 'explicit' });
 });
 
 test('updater configured without the signing key: no update artifacts and a warning that names the variable only', () => {

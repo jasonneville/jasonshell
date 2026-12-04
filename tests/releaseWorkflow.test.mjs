@@ -119,14 +119,25 @@ test('checkouts do not persist credentials and build from the triggering ref', (
   assert.ok(!allSteps.some(({ step }) => step.with?.ref !== undefined && String(step.with.ref).includes('github.event')), 'no ref from event data');
 });
 
-test('publish creates DRAFT releases only and never flips a draft to published', () => {
+test('publish creates DRAFT releases by default; exactly one explicitly gated --latest path exists and nothing flips a draft', () => {
   const lines = runLines(jobs.publish);
   const create = lines.filter((line) => line.includes('gh release'));
   assert.ok(create.some((line) => line.includes('gh release create')), 'publish uses gh release create');
-  for (const line of create.filter((entry) => entry.includes('gh release create'))) {
-    assert.ok(line.split(/\s+/).includes('--draft'), `draft flag present: ${line}`);
-    assert.ok(!line.includes('--latest') && !line.includes('--prerelease=false') && !line.includes('--draft=false'), line);
+  const creates = create.filter((entry) => entry.includes('gh release create'));
+  assert.ok(creates.some((line) => line.split(/\s+/).includes('--draft')), 'the draft path stays');
+  assert.equal(creates.filter((line) => line.includes('--latest')).length, 1, 'exactly one non-draft publish command');
+  for (const line of creates) {
+    if (line.includes('--latest')) {
+      assert.ok(!line.includes('--draft'), `the publish path has no draft flag: ${line}`);
+      const step = stepsOf(jobs.publish).find((entry) => typeof entry.run === 'string' && entry.run.includes(line));
+      assert.match(step.if, /github\.ref_type == 'tag'/, 'gated on a tag run');
+      assert.match(step.if, /inputs\.publish == true/, 'gated on the explicit publish input');
+    } else {
+      assert.ok(line.split(/\s+/).includes('--draft'), `draft flag present: ${line}`);
+    }
+    assert.ok(!line.includes('--prerelease=false') && !line.includes('--draft=false'), line);
   }
+  assert.ok(!create.some((line) => /gh release (edit|upload)/.test(line)), 'a draft is never flipped by gh release edit');
   const everyRun = allSteps.map(({ step }) => step.run ?? '').join('\n');
   assert.ok(!everyRun.includes('--draft=false') && !everyRun.includes('draft: false'));
   assert.ok(!allSteps.some(({ step }) => typeof step.uses === 'string' && step.uses.includes('action-gh-release')), 'drafts are created with the preinstalled gh CLI, no extra third-party action');
@@ -238,6 +249,8 @@ test('the draft is created from the verified commit and the exact set of checksu
   assert.ok(create.includes('--draft') && create.includes('--target $env:GITHUB_SHA'), 'draft on the built commit');
   const verifyAt = lines.findIndex((line) => line.includes('Get-FileHash'));
   assert.ok(verifyAt >= 0 && verifyAt < lines.indexOf(create), 'hashes are verified before the release exists');
+  const latest = lines.find((line) => line.startsWith('gh release create') && line.includes('--latest'));
+  assert.ok(latest.includes('--target $env:GITHUB_SHA') && verifyAt < lines.indexOf(latest), 'the gated publish also uses the verified commit and follows the checksum gate');
   const all = lines.join('\n');
   for (const name of ['SHA256SUMS.txt', 'release-manifest.json', 'size-report.txt']) assert.ok(all.includes(name), name);
 });

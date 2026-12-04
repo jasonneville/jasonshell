@@ -13,6 +13,7 @@ type TaskbarWindowPayload = {
   activityState?: TaskbarWindowActivityState;
   attentionState?: TaskbarWindowAttentionState;
   toastCount?: number;
+  monitorKey?: string;
 };
 
 export type TaskbarWindowActivityState = 'idle' | 'busy';
@@ -29,6 +30,8 @@ export type TaskbarWindow = {
   activityState: TaskbarWindowActivityState;
   attentionState: TaskbarWindowAttentionState;
   toastCount: number;
+  /** Monitor device (`\\.\DISPLAYn`) while the secondary-monitor strips are on; empty or absent otherwise. */
+  monitorKey?: string;
 };
 
 export type TaskbarProcessWindow = {

@@ -28,11 +28,12 @@ test('Settings toggle is opt-in, reads native visibility before show, and reuses
 test('PM toggle authorizes origin, reads native visibility and hides before opening a new context', () => {
   assert.match(normalizeRust(manager), /#\[serde\(default\)\]\s+pub toggle: bool/);
   const dispatch = between(manager, 'pub async fn show_process_manager(', '/// Trusted native menu dispatcher');
-  assert.match(normalizeRust(dispatch), /same_registered_instance\(&window, BOTTOM_BAR_LABEL\)/);
+  // Authorized first; origin is limited to the two bars and must be the registered instance of that label (no spoofed same-label window).
+  assert.match(normalizeRust(dispatch), /crate::ipc::policy::authorize\(&window, "show_process_manager"\)\?; let caller = window\.label\(\)\.to_string\(\); if \(caller != BOTTOM_BAR_LABEL && caller != TOP_BAR_LABEL\) \|\| !same_registered_instance\(&window, &caller\)/);
   assert.match(normalizeRust(dispatch), /request\.toggle && request\.focus_pid\.is_none\(\)/);
   // Lazy window: an absent manager is not open, so the toggle reads the registry's visibility, not a window.
   assert.match(normalizeRust(dispatch), /if request\.toggle && request\.focus_pid\.is_none\(\) && crate::lazy_windows::is_open\(&app_handle, PROCESS_MANAGER_LABEL\)\s*\{\s*return \(?hide_process_manager_for\(&app_handle, Reason::ToggleOff\)/);
-  assert.ok(dispatch.indexOf('hide_process_manager_for(&app_handle, Reason::ToggleOff)') < dispatch.indexOf('open_process_manager(app_handle, request, Some(intent))'));
+  assert.ok(dispatch.indexOf('hide_process_manager_for(&app_handle, Reason::ToggleOff)') < dispatch.indexOf('open_process_manager(app_handle, request, Some(intent), below_top_bar)'));
   const hide = between(manager, 'pub(crate) fn hide_process_manager_for(', 'pub async fn list_processes(');
   assert.ok(hide.indexOf('retire_system_info(app_handle)?') < hide.indexOf('request_hide('));
   assert.doesNotMatch(normalizeRust(hide), /open_generation|\.open\(|show_process_manager_native/);

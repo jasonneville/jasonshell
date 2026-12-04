@@ -56,6 +56,8 @@ mockIPC((command, args) => {
     case 'set_process_manager_tab': return manager = context(data.openGeneration, data.tabRevision, data.tab);
     case 'get_system_info_snapshot': return snapshot(manager.openGeneration, manager.tabRevision);
     case 'hide_tray_panel': case 'hide_audio_panel': case 'hide_process_manager': return;
+    // Tray hover-pin relay on press/focus (feat(tray) b9542ba); the Rust side is not under test here.
+    case 'relay_shell_event': return;
     default: missing.push(command); throw new Error(`Unmocked panel audit command: ${command}`);
   }
 }, { shouldMockEvents: true });

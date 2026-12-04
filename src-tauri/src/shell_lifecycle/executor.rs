@@ -8,8 +8,8 @@ use super::window::EndSessionLatch;
 use super::worker::Executor;
 use crate::appbar::lifecycle_ops as ops;
 use crate::shell_windows::{
-    AUDIO_PANEL_LABEL, CALENDAR_PANEL_LABEL, SEARCH_PANEL_LABEL, SPEECH_HISTORY_PANEL_LABEL,
-    STACK_POPUP_LABEL, TRAY_PANEL_LABEL,
+    AUDIO_PANEL_LABEL, CALENDAR_PANEL_LABEL, NOTIFICATION_CENTER_LABEL, SEARCH_PANEL_LABEL,
+    SPEECH_HISTORY_PANEL_LABEL, STACK_POPUP_LABEL, TRAY_PANEL_LABEL,
 };
 use crate::surface_hide::Reason;
 use std::sync::Arc;
@@ -72,13 +72,31 @@ impl Executor for AppExecutor {
                 ActionResult::Done
             }
             Action::RehideTaskbar => ops::rehide_taskbars(&self.app).into_result(),
-            Action::ReregisterAppBars => ops::apply(&self.app, true).into_result(),
+            Action::ReregisterAppBars => {
+                // Explorer restarted: no command may reach a stale strip registration.
+                crate::secondary_bars::note_explorer_restarted();
+                let result = ops::apply(&self.app, true).into_result();
+                // The primary bars first. Any later reconcile (this one once Explorer accepts AppBars again, or the
+                // next relayout or settings save) re-registers every strip that lost its registration; the strips
+                // keep their windows and their feed meanwhile.
+                if result != ActionResult::Retry {
+                    crate::secondary_bars::reconcile(&self.app);
+                }
+                result
+            }
             Action::Relayout => {
                 let outcome = ops::apply(&self.app, false);
                 if outcome == ops::Outcome::Changed {
                     hide_open_panels(&self.app);
                 }
+                // After the primary relayout (display, DPI, work area, resume, any bar's ABN_POSCHANGED).
+                // Idempotent: matching geometry performs no OS work, so our own ABM echo cannot loop.
+                crate::secondary_bars::reconcile(&self.app);
                 outcome.into_result()
+            }
+            Action::ReconcileSecondaryBars => {
+                crate::secondary_bars::reconcile(&self.app);
+                ActionResult::Done
             }
             Action::RediscoverTray => rediscover_tray(&self.app),
             Action::ReregisterShellHook => reregister_shell_hook(&self.app),
@@ -203,6 +221,9 @@ fn hide_open_panels(app: &AppHandle) {
     });
     hide_if_visible(app, CALENDAR_PANEL_LABEL, |app| {
         let _ = crate::calendar_panel::hide_calendar_panel_for(app, Reason::Relayout);
+    });
+    hide_if_visible(app, NOTIFICATION_CENTER_LABEL, |app| {
+        let _ = crate::notification_center::hide_notification_center_for(app, Reason::Relayout);
     });
     hide_if_visible(app, SPEECH_HISTORY_PANEL_LABEL, |app| {
         let _ = crate::speech_history_panel::hide_speech_history_panel_for(app, Reason::Relayout);

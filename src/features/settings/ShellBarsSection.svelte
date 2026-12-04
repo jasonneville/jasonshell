@@ -29,6 +29,28 @@
     />
   </div>
   <p class="shell-bar-help">A locked bar keeps its height fixed.</p>
+  <div class="shell-bar-locks">
+    <Switch
+      class="shell-bar-lock"
+      data-setting-id="bars-clock.show-all-desktops"
+      checked={shell.shellSettings.taskbar?.showAllDesktops ?? false}
+      label="Show windows from all desktops"
+      aria-describedby="show-all-desktops-help"
+      onchange={(showAllDesktops) => void shell.saveSection((current) => ({ ...current, taskbar: { ...current.taskbar, showAllDesktops } }))}
+    />
+  </div>
+  <p id="show-all-desktops-help" class="shell-bar-help">The bottom bar lists windows on other virtual desktops too, with a dashed edge.</p>
+  <div class="shell-bar-locks">
+    <Switch
+      class="shell-bar-lock"
+      data-setting-id="bars-clock.secondary-monitor-bars"
+      checked={shell.shellSettings.ui.secondaryMonitorBars ?? false}
+      label="Show bars on other monitors"
+      aria-describedby="secondary-monitor-bars-help"
+      onchange={(secondaryMonitorBars) => void shell.saveSection((current) => ({ ...current, ui: { ...current.ui, secondaryMonitorBars } }))}
+    />
+  </div>
+  <p id="secondary-monitor-bars-help" class="shell-bar-help">Each other monitor gets a task strip with its own windows and a clock. Monitors where Windows still shows its own taskbar are skipped: turn off "Show taskbar on all displays" in Windows taskbar settings to use it there.</p>
 </SettingsExpander>
 
 <style>

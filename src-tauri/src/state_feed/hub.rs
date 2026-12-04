@@ -166,10 +166,20 @@ struct Inner<P> {
     next_id: u64,
 }
 
+/// Extra per-`(topic, label)` admission for labels a static table cannot list (the dynamic `secondary-bar-<n>`
+/// family). Called with the hub lock held: it must be quick and must never call back into the hub.
+pub type Admission = fn(topic: &str, label: &str) -> bool;
+
+#[allow(dead_code)] // `Hub::new`, used by tests/state_feed_hub.rs (the shell builds `with_admission`)
+fn exact_only(_topic: &str, _label: &str) -> bool {
+    false
+}
+
 pub struct Hub<P> {
     config: Config,
     inner: Mutex<Inner<P>>,
     gate: Mutex<()>,
+    admit: Admission,
 }
 
 fn relock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -178,7 +188,18 @@ fn relock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl<P: Send + 'static> Hub<P> {
+    /// A hub whose windows are exactly the table's.
+    #[allow(dead_code)] // tests/state_feed_hub.rs; the shell builds `with_admission`
     pub fn new(config: Config, topics: &'static [TopicSpec]) -> Hub<P> {
+        Self::with_admission(config, topics, exact_only)
+    }
+
+    /// A hub that also admits whatever `admit` accepts (on top of the exact table).
+    pub fn with_admission(
+        config: Config,
+        topics: &'static [TopicSpec],
+        admit: Admission,
+    ) -> Hub<P> {
         let topics = topics
             .iter()
             .map(|(name, windows)| Topic {
@@ -198,6 +219,7 @@ impl<P: Send + 'static> Hub<P> {
                 next_id: 1,
             }),
             gate: Mutex::new(()),
+            admit,
         }
     }
 
@@ -261,7 +283,7 @@ impl<P: Send + 'static> Hub<P> {
         let Some(entry) = inner.topics.iter_mut().find(|entry| entry.name == topic) else {
             return Err(SubscribeError::UnknownTopic);
         };
-        if !entry.windows.contains(&label) {
+        if !entry.windows.contains(&label) && !(self.admit)(topic, label) {
             return Err(SubscribeError::Unauthorized);
         }
         let mut close = Vec::new();

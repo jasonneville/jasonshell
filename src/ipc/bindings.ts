@@ -21,9 +21,20 @@ export const commands = {
 	beginStackPopupFocusLossHold: (options?: InvokeOptions) => __TAURI_INVOKE<void>("begin_stack_popup_focus_loss_hold", undefined, options),
 	beginStandardHotkeyCapture: (request: BeginStandardHotkeyCaptureRequest, options?: InvokeOptions) => __TAURI_INVOKE<HotkeyCaptureLease>("begin_standard_hotkey_capture", { request }, options),
 	cancelSnip: (generation: string, captureId: string, options?: InvokeOptions) => __TAURI_INVOKE<TokenView>("cancel_snip", { generation, captureId }, options),
+	/**
+	 *  Stops the running model download (a no-op when none runs). The download command then resolves as
+	 *  cancelled.
+	 */
+	cancelSpeechModelDownload: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_speech_model_download", undefined, options),
 	cancelUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("cancel_update", undefined, options),
 	captureSpeechPasteTarget: (capture: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<SafeU64>("capture_speech_paste_target", { capture }, options),
 	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("check_for_update", undefined, options),
+	/**
+	 *  Clears the list. With listener access exactly the Windows toasts listed here are removed from the Action Center one
+	 *  by one (best effort; never anything the user cannot see in the list). Every cleared Windows id is also remembered,
+	 *  so a toast whose removal failed is not listed again.
+	 */
+	clearNotifications: (options?: InvokeOptions) => __TAURI_INVOKE<void>("clear_notifications", undefined, options),
 	closeTaskGalleryPreviewedWindow: (args: TaskGalleryClosePreviewedWindowArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_task_gallery_previewed_window", { args }, options),
 	closeTaskGalleryWindow: (args: TaskGalleryCloseWindowArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_task_gallery_window", { args }, options),
 	closeTaskWindow: (hwnd: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_task_window", { hwnd }, options),
@@ -37,7 +48,10 @@ export const commands = {
 	deleteStackItems: (paths: string[], operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<StackDeleteResult>("delete_stack_items", { paths, operationId }, options),
 	/**  Stops delivery to the attached channel; output keeps accumulating in the replay ring. */
 	detachStackTerminalSession: (sessionId: string, owner: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("detach_stack_terminal_session", { sessionId, owner }, options),
+	/**  Removes one notification; a Windows toast is also removed from the Action Center through the listener. */
+	dismissNotification: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("dismiss_notification", { id }, options),
 	dismissSnip: (generation: string, captureId: string, options?: InvokeOptions) => __TAURI_INVOKE<TokenView>("dismiss_snip", { generation, captureId }, options),
+	downloadSpeechModel: (options?: InvokeOptions) => __TAURI_INVOKE<ImportModelResponse>("download_speech_model", undefined, options),
 	downloadUpdate: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<UpdaterStatus>("download_update", { version }, options),
 	endStackPopupFocusLossHold: (options?: InvokeOptions) => __TAURI_INVOKE<void>("end_stack_popup_focus_loss_hold", undefined, options),
 	endStandardHotkeyCapture: (request: StandardHotkeyCaptureRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("end_standard_hotkey_capture", { request }, options),
@@ -63,6 +77,8 @@ export const commands = {
 	hideCalendarPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_calendar_panel", undefined, options),
 	hideCommandPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_command_panel", undefined, options),
 	hideContextMenuOverlay: (request: ContextMenuOverlayHideRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_context_menu_overlay", { request }, options),
+	/**  A flyout that was never created is already hidden: still tells the top bar it is closed. */
+	hideNotificationCenter: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_notification_center", undefined, options),
 	hideProcessManager: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_process_manager", undefined, options),
 	/**
 	 *  UI thread. Always advances the generation first, so a show that is still
@@ -98,7 +114,11 @@ export const commands = {
 	listStackTerminals: (targetLabel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StackTerminalSessionSnapshot[]>("list_stack_terminals", { targetLabel }, options),
 	listTaskbarProcessWindows: (options?: InvokeOptions) => __TAURI_INVOKE<TaskbarProcessWindow[]>("list_taskbar_process_windows", undefined, options),
 	loadShellSettings: (options?: InvokeOptions) => __TAURI_INVOKE<ShellSettings>("load_shell_settings", undefined, options),
+	/**  Marks everything that arrived so far as read (the bell badge clears). */
+	markNotificationsRead: (options?: InvokeOptions) => __TAURI_INVOKE<void>("mark_notifications_read", undefined, options),
 	maximizeTaskWindow: (hwnd: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("maximize_task_window", { hwnd }, options),
+	/**  Plays, pauses or skips the chosen media session. Top bar only; refused once the exit is accepted. */
+	mediaControl: (action: MediaAction, options?: InvokeOptions) => __TAURI_INVOKE<void>("media_control", { action }, options),
 	migrateUiStateIfAbsent: (request: MigrateUiStateRequest, options?: InvokeOptions) => __TAURI_INVOKE<MigrateUiStateResponse>("migrate_ui_state_if_absent", { request }, options),
 	newStackFolder: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_folder", { parent, name }, options),
 	newStackTextFile: (parent: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_text_file", { parent }, options),
@@ -117,6 +137,11 @@ export const commands = {
 	openStackItemWithApp: (path: string, appId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("open_stack_item_with_app", { path, appId }, options),
 	openStackItemWithPicker: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("open_stack_item_with_picker", { path }, options),
 	openStackTerminalHere: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("open_stack_terminal_here", { path }, options),
+	/**
+	 *  Opens Windows Task View (the desktop switcher). Authorized for the top bar only; the target is fixed, never
+	 *  caller-supplied.
+	 */
+	openTaskView: (options?: InvokeOptions) => __TAURI_INVOKE<void>("open_task_view", undefined, options),
 	pasteStackItems: (destination: string, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<StackPasteResult>("paste_stack_items", { destination, operationId }, options),
 	pickQuickCommandArtifactLocation: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_quick_command_artifact_location", undefined, options),
 	pinStackFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PinnedStackFolder[]>("pin_stack_folder", { path }, options),
@@ -171,6 +196,11 @@ export const commands = {
 	setAppVolume: (request: SetAppVolumeRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_app_volume", { request }, options),
 	setDefaultAudioInputDevice: (request: SetAudioDeviceRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_default_audio_input_device", { request }, options),
 	setDefaultAudioOutputDevice: (request: SetAudioDeviceRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_default_audio_output_device", { request }, options),
+	/**
+	 *  Turns Do Not Disturb on or off. Persists `notifications.doNotDisturb` through the settings store (the same atomic
+	 *  save path as every settings writer) and republishes the topic.
+	 */
+	setDoNotDisturb: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_do_not_disturb", { enabled }, options),
 	setMasterVolume: (request: SetAudioVolumeRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_master_volume", { request }, options),
 	setProcessManagerTab: (openGeneration: SafeU64, tabRevision: SafeU64, tab: ProcessManagerTab, options?: InvokeOptions) => __TAURI_INVOKE<ProcessManagerContext>("set_process_manager_tab", { openGeneration, tabRevision, tab }, options),
 	/**
@@ -191,6 +221,8 @@ export const commands = {
 	 */
 	showCommandPanel: (request: ShowCommandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_command_panel", { request }, options),
 	showContextMenuOverlay: (request: ContextMenuOverlayShowRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_context_menu_overlay", { request }, options),
+	/**  Opens (or, with `toggle`, closes) the flyout under the bell. */
+	showNotificationCenter: (request: ShowNotificationCenterRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_notification_center", { request }, options),
 	/**
 	 *  Creates the process manager on first use. A toggle closes it when it is open or about to
 	 *  open (registry visibility: a window that does not exist yet is not open).
@@ -316,6 +348,8 @@ export const commands = {
 };
 
 /* Types */
+export type AccessState = "granted" | "denied" | "unavailable" | "unknown";
+
 /**  Token plus the acknowledged flag (`ready` for `snip_ready`, `accepted` for begin). */
 export type AckView = {
 	generation: string,
@@ -403,6 +437,14 @@ export type Banner = {
 export type BannerAction = "open" | "dismiss" | "pause" | "resume";
 
 export type BannerStatus = "success" | "failure";
+
+export type Battery = {
+	percent: number,
+	charging: boolean,
+	onAc: boolean,
+	saver: boolean,
+	minutesRemaining: number | null,
+};
 
 export type BeginStandardHotkeyCaptureRequest = {
 	revision: number,
@@ -513,6 +555,12 @@ export type DiagnosticLevel = "debug" | "info" | "warn" | "error";
 
 export type DisabledReason = "not-configured" | "missing-public-key" | "missing-endpoint" | "invalid-public-key" | "insecure-endpoint" | "invalid-endpoint" | "invalid-current-version";
 
+export type Disk = {
+	root: string,
+	freePercent: number,
+	freeBytes: number,
+};
+
 export type ErrorCode = "network" | "verification-failed" | "invalid-version" | "downgrade-refused" | "prerelease-refused" | "insecure-download-url" | "too-large" | "size-mismatch" | 
 /**  The previous start left an install-attempt marker but the version did not change. */
 "install-incomplete" | "failed";
@@ -540,6 +588,8 @@ export type ExplorerTaskbarDiagnosticsSnapshot = {
 	hideFailures: number,
 	lastError: string | null,
 };
+
+export type FocusAssist = "off" | "quietHours" | "busy" | "presentation" | "fullscreen" | "unknown";
 
 export type Frame = {
 	hwnd: string,
@@ -719,6 +769,28 @@ export type LoggingReport = {
 	filterSource?: string | null,
 };
 
+/**  A transport control the top bar can request. */
+export type MediaAction = "playPause" | "next" | "previous";
+
+/**  The chosen session as the top bar renders it. `album` is always serialised (`null` when absent). */
+export type MediaSession = {
+	appName: string,
+	title: string,
+	artist: string,
+	album: string | null,
+	status: MediaStatus,
+	canPlayPause: boolean,
+	canNext: boolean,
+	canPrevious: boolean,
+};
+
+export type MediaSnapshot = {
+	session: MediaSession | null,
+};
+
+/**  GSMTC `PlaybackStatus`, lowercase on the wire. */
+export type MediaStatus = "closed" | "opened" | "changing" | "stopped" | "playing" | "paused" | "unknown";
+
 export type Memory = {
 	totalBytes: Sample<number>,
 	availableBytes: Sample<number>,
@@ -740,10 +812,18 @@ export type MigrateUiStateResponse = {
 	skipped: string[],
 };
 
+/**  Progress of the one-click model download, as published on the `speech-model` feed. */
+export type ModelDownload = {
+	receivedBytes: SafeU64,
+	totalBytes: SafeU64,
+	file: string,
+};
+
 export type ModelStatus = {
 	state: string,
 	source: string | null,
 	error: string | null,
+	download: ModelDownload | null,
 };
 
 export type NativeHooksDiagnosticsSnapshot = {
@@ -761,6 +841,11 @@ export type NativeHooksSignalSnapshot = {
 	timestampMs: number,
 };
 
+export type Network = {
+	state: NetworkState,
+	kind: NetworkKind | null,
+};
+
 export type NetworkAdapter = {
 	id: string,
 	name: string,
@@ -775,11 +860,43 @@ export type NetworkAdapter = {
 	transmitBytesPerSecond: Sample<number | null>,
 };
 
+export type NetworkKind = "ethernet" | "wifi" | "cellular" | "other";
+
+export type NetworkState = "connected" | "offline" | "unknown";
+
 export type NoteSearchActivationRequest = {
 	sequence: number,
 	rowId: string,
 	recordKey: string,
 };
+
+export type NotificationCenterSnapshot = {
+	access: AccessState,
+	entries: NotificationEntry[],
+	unreadCount: number,
+	doNotDisturb: boolean,
+	focusAssist: FocusAssist,
+};
+
+export type NotificationEntry = {
+	id: string,
+	source: NotificationSource,
+	appName: string,
+	title: string,
+	body: string,
+	arrivedAtMs: number,
+};
+
+/**
+ *  JasonShell's own notification handling. `do_not_disturb` drops JasonShell banners and chimes (they are still listed in
+ *  the notification center); `follow_focus_assist` (on by default) also drops them while Windows is in a quiet state.
+ */
+export type NotificationSettings = {
+	doNotDisturb?: boolean,
+	followFocusAssist?: boolean,
+};
+
+export type NotificationSource = "windows" | "jasonshell";
 
 export type PackageIdentityStatus = {
 	available: boolean,
@@ -1373,6 +1490,10 @@ export type ShellSettings = {
 	hotkeys?: StandardHotkeySettings,
 	/**  Edited only by the Settings window; every other writer preserves it from disk. */
 	automation?: AutomationSettings,
+	/**  Bottom-bar window list options. A settings file from before this key loads with the defaults. */
+	taskbar?: TaskbarSettings,
+	/**  Do Not Disturb and Focus Assist handling for JasonShell's own banners. A file from before this key loads the defaults. */
+	notifications?: NotificationSettings,
 	/**  Written only by the hotkey transaction. Entries that fail to parse are dropped at load. */
 	customHotkeys?: CustomHotkey[],
 };
@@ -1397,6 +1518,11 @@ export type ShellUiSettings = {
 	bottomBarHeightLogical?: number | null,
 	commandPanelWidthLogical?: number | null,
 	commandPanelHeightLogical?: number | null,
+	/**
+	 *  Opt-in bottom task strips on every non-primary monitor (PRD-25 / WIN-23). Off by default; files written
+	 *  before the field existed load as off.
+	 */
+	secondaryMonitorBars?: boolean,
 };
 
 export type ShowAudioPanelRequest = {
@@ -1415,6 +1541,13 @@ export type ShowCommandPanelRequest = {
 	notificationId?: string | null,
 	/**  Shows this saved command without opening or starting a run. */
 	commandId?: string | null,
+};
+
+export type ShowNotificationCenterRequest = {
+	anchorLeft: number | null,
+	anchorWidth: number | null,
+	/**  A second click on the bell closes an open flyout instead of reopening it. */
+	toggle: boolean,
 };
 
 export type ShowProcessManagerRequest = {
@@ -1960,7 +2093,7 @@ export type StateSubscribed = {
 };
 
 /**  Every feed topic that has shipped. Mirrors [`topics::TOPICS`] exactly (unit test below). */
-export type StateTopic = "settings" | "ui-state" | "stack-pins" | "taskbar-windows" | "taskbar-launchers" | "audio" | "tray-icons" | "quick-command-history" | "speech-status" | "speech-history" | "speech-model" | "updater";
+export type StateTopic = "settings" | "ui-state" | "stack-pins" | "taskbar-windows" | "taskbar-launchers" | "audio" | "tray-icons" | "quick-command-history" | "speech-status" | "speech-history" | "speech-model" | "updater" | "system-status" | "media" | "virtual-desktops" | "notification-center";
 
 export type StopQuickCommandRequest = {
 	id: string,
@@ -2017,6 +2150,14 @@ export type SystemPowerAction = "sleep" | "restart" | "shutdown";
 
 export type SystemPowerActionRequest = {
 	action: SystemPowerAction,
+};
+
+export type SystemStatus = {
+	battery: Battery | null,
+	network: Network,
+	cpuPercent: number | null,
+	memoryPercent: number,
+	disk: Disk | null,
 };
 
 export type SystemTrayIconSnapshot = {
@@ -2131,6 +2272,11 @@ export type TaskbarRuntimeDiagnosticsSnapshot = {
 	explorer: ExplorerTaskbarDiagnosticsSnapshot,
 };
 
+/**  Window list options for the bars. `show_all_desktops` (off by default) lists windows from every virtual desktop. */
+export type TaskbarSettings = {
+	showAllDesktops?: boolean,
+};
+
 export type TaskbarWindow = {
 	hwnd: string,
 	title: string,
@@ -2144,6 +2290,18 @@ export type TaskbarWindow = {
 	notificationCount: number,
 	attentionState: TaskbarWindowAttentionState,
 	toastCount: number,
+	/**  False only for a window listed from another virtual desktop (`taskbar.showAllDesktops` on). */
+	onCurrentDesktop: boolean,
+	/**
+	 *  1-based virtual desktop of an other-desktop window (always set for those, since a window whose desktop is not
+	 *  in the current list is not listed); `None` for current-desktop windows.
+	 */
+	desktopIndex: number | null,
+	/**
+	 *  Device name (`MONITORINFOEXW::szDevice`, e.g. `\\.\DISPLAY2`) of the monitor the window is on (a minimized
+	 *  window by its restore rectangle). Filled only while `ui.secondaryMonitorBars` is on; empty otherwise.
+	 */
+	monitorKey: string,
 };
 
 export type TaskbarWindowActivityState = "idle" | "busy";
@@ -2241,6 +2399,22 @@ export type UiStateSnapshot = {
 
 export type UpdaterStatus = { state: "disabled"; currentVersion: string; reason: DisabledReason; message: string } | { state: "idle"; currentVersion: string } | { state: "checking" } | { state: "upToDate"; currentVersion: string } | { state: "available"; currentVersion: string; version: string; notes: string | null; sizeBytes: number | null } | { state: "downloading"; currentVersion: string; version: string; downloadedBytes: number; totalBytes: number | null } | { state: "readyToInstall"; currentVersion: string; version: string } | { state: "installing"; currentVersion: string; version: string } | { state: "error"; currentVersion: string; code: ErrorCode; message: string };
 
+export type VirtualDesktop = {
+	/**  `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` (uppercase, Windows byte order). */
+	id: string,
+	/**  1-based position in Task View order. */
+	index: number,
+	name: string,
+};
+
+export type VirtualDesktopSnapshot = {
+	count: number,
+	/**  1-based; `None` when the current desktop is unknown or not in the list. */
+	currentIndex: number | null,
+	currentName: string | null,
+	desktops: VirtualDesktop[],
+};
+
 /**  `{"kind": listening|ran|denied|ambiguous|noMatch|busy|timeout|error, "label"?: string}`. */
 export type VoiceFeedback = { kind: "listening" } | { kind: "ran"; label: string } | { kind: "denied"; label: string } | { kind: "ambiguous" } | { kind: "noMatch" } | { kind: "busy" } | { kind: "timeout" } | { kind: "error" };
 
@@ -2335,9 +2509,11 @@ export const COMMAND_NAMES = {
 	beginStackPopupFocusLossHold: "begin_stack_popup_focus_loss_hold",
 	beginStandardHotkeyCapture: "begin_standard_hotkey_capture",
 	cancelSnip: "cancel_snip",
+	cancelSpeechModelDownload: "cancel_speech_model_download",
 	cancelUpdate: "cancel_update",
 	captureSpeechPasteTarget: "capture_speech_paste_target",
 	checkForUpdate: "check_for_update",
+	clearNotifications: "clear_notifications",
 	closeTaskGalleryPreviewedWindow: "close_task_gallery_previewed_window",
 	closeTaskGalleryWindow: "close_task_gallery_window",
 	closeTaskWindow: "close_task_window",
@@ -2350,7 +2526,9 @@ export const COMMAND_NAMES = {
 	cutStackItems: "cut_stack_items",
 	deleteStackItems: "delete_stack_items",
 	detachStackTerminalSession: "detach_stack_terminal_session",
+	dismissNotification: "dismiss_notification",
 	dismissSnip: "dismiss_snip",
+	downloadSpeechModel: "download_speech_model",
 	downloadUpdate: "download_update",
 	endStackPopupFocusLossHold: "end_stack_popup_focus_loss_hold",
 	endStandardHotkeyCapture: "end_standard_hotkey_capture",
@@ -2375,6 +2553,7 @@ export const COMMAND_NAMES = {
 	hideCalendarPanel: "hide_calendar_panel",
 	hideCommandPanel: "hide_command_panel",
 	hideContextMenuOverlay: "hide_context_menu_overlay",
+	hideNotificationCenter: "hide_notification_center",
 	hideProcessManager: "hide_process_manager",
 	hideQuickLaunchPanel: "hide_quick_launch_panel",
 	hideQuickLaunchPanelOnFocusLoss: "hide_quick_launch_panel_on_focus_loss",
@@ -2403,7 +2582,9 @@ export const COMMAND_NAMES = {
 	listStackTerminals: "list_stack_terminals",
 	listTaskbarProcessWindows: "list_taskbar_process_windows",
 	loadShellSettings: "load_shell_settings",
+	markNotificationsRead: "mark_notifications_read",
 	maximizeTaskWindow: "maximize_task_window",
+	mediaControl: "media_control",
 	migrateUiStateIfAbsent: "migrate_ui_state_if_absent",
 	newStackFolder: "new_stack_folder",
 	newStackTextFile: "new_stack_text_file",
@@ -2418,6 +2599,7 @@ export const COMMAND_NAMES = {
 	openStackItemWithApp: "open_stack_item_with_app",
 	openStackItemWithPicker: "open_stack_item_with_picker",
 	openStackTerminalHere: "open_stack_terminal_here",
+	openTaskView: "open_task_view",
 	pasteStackItems: "paste_stack_items",
 	pickQuickCommandArtifactLocation: "pick_quick_command_artifact_location",
 	pinStackFolder: "pin_stack_folder",
@@ -2463,6 +2645,7 @@ export const COMMAND_NAMES = {
 	setAppVolume: "set_app_volume",
 	setDefaultAudioInputDevice: "set_default_audio_input_device",
 	setDefaultAudioOutputDevice: "set_default_audio_output_device",
+	setDoNotDisturb: "set_do_not_disturb",
 	setMasterVolume: "set_master_volume",
 	setProcessManagerTab: "set_process_manager_tab",
 	showAudioPanel: "show_audio_panel",
@@ -2470,6 +2653,7 @@ export const COMMAND_NAMES = {
 	showCenteredSearchPanel: "show_centered_search_panel",
 	showCommandPanel: "show_command_panel",
 	showContextMenuOverlay: "show_context_menu_overlay",
+	showNotificationCenter: "show_notification_center",
 	showProcessManager: "show_process_manager",
 	showQuickLaunchPanel: "show_quick_launch_panel",
 	showSearchPanel: "show_search_panel",
@@ -2541,18 +2725,20 @@ export type CommandName = (typeof COMMAND_NAMES)[keyof typeof COMMAND_NAMES];
 /** Window labels (or `prefix*` globs) allowed to call each command. */
 export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"ack_stack_terminal_output": ["terminal-panel"],
-	"ack_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"ack_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"act_on_quick_command_notification": ["quick-command-notification"],
 	"activate_task_gallery_window": ["task-gallery"],
-	"activate_task_window": ["bottom-bar", "top-bar"],
+	"activate_task_window": ["bottom-bar", "secondary-bar-*", "top-bar"],
 	"allocate_task_preview_request_id": ["bottom-bar"],
 	"attach_stack_terminal_session": ["terminal-panel"],
 	"begin_stack_popup_focus_loss_hold": ["stack-popup", "top-bar"],
 	"begin_standard_hotkey_capture": ["settings-panel"],
 	"cancel_snip": ["snip-overlay-*"],
+	"cancel_speech_model_download": ["settings-panel"],
 	"cancel_update": ["settings-panel"],
 	"capture_speech_paste_target": ["top-bar"],
 	"check_for_update": ["settings-panel"],
+	"clear_notifications": ["notification-center"],
 	"close_task_gallery_previewed_window": ["task-preview"],
 	"close_task_gallery_window": ["task-gallery"],
 	"close_task_window": ["task-preview"],
@@ -2565,7 +2751,9 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"cut_stack_items": ["stack-popup"],
 	"delete_stack_items": ["stack-popup"],
 	"detach_stack_terminal_session": ["terminal-panel"],
+	"dismiss_notification": ["notification-center"],
 	"dismiss_snip": ["snip-preview-*"],
+	"download_speech_model": ["settings-panel"],
 	"download_update": ["settings-panel"],
 	"end_stack_popup_focus_loss_hold": ["stack-popup", "top-bar"],
 	"end_standard_hotkey_capture": ["settings-panel"],
@@ -2590,6 +2778,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"hide_calendar_panel": ["calendar-panel", "top-bar"],
 	"hide_command_panel": ["command-panel", "top-bar"],
 	"hide_context_menu_overlay": ["context-menu-overlay"],
+	"hide_notification_center": ["notification-center", "top-bar"],
 	"hide_process_manager": ["process-manager"],
 	"hide_quick_launch_panel": ["bottom-bar", "quick-launch-panel"],
 	"hide_quick_launch_panel_on_focus_loss": ["quick-launch-panel"],
@@ -2618,7 +2807,9 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"list_stack_terminals": ["terminal-panel"],
 	"list_taskbar_process_windows": ["process-manager"],
 	"load_shell_settings": ["command-panel"],
+	"mark_notifications_read": ["notification-center"],
 	"maximize_task_window": ["task-preview"],
+	"media_control": ["top-bar"],
 	"migrate_ui_state_if_absent": ["bottom-bar", "settings-panel", "top-bar"],
 	"new_stack_folder": ["stack-popup"],
 	"new_stack_text_file": ["stack-popup"],
@@ -2633,6 +2824,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"open_stack_item_with_app": ["stack-popup"],
 	"open_stack_item_with_picker": ["stack-popup"],
 	"open_stack_terminal_here": ["stack-popup", "terminal-panel"],
+	"open_task_view": ["top-bar"],
 	"paste_stack_items": ["stack-popup"],
 	"pick_quick_command_artifact_location": ["command-panel"],
 	"pin_stack_folder": ["stack-popup", "top-bar"],
@@ -2678,6 +2870,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"set_app_volume": ["audio-panel"],
 	"set_default_audio_input_device": ["audio-panel"],
 	"set_default_audio_output_device": ["audio-panel"],
+	"set_do_not_disturb": ["notification-center"],
 	"set_master_volume": ["audio-panel"],
 	"set_process_manager_tab": ["process-manager"],
 	"show_audio_panel": ["top-bar"],
@@ -2685,7 +2878,8 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"show_centered_search_panel": ["top-bar"],
 	"show_command_panel": ["top-bar"],
 	"show_context_menu_overlay": ["bottom-bar", "top-bar"],
-	"show_process_manager": ["bottom-bar"],
+	"show_notification_center": ["top-bar"],
+	"show_process_manager": ["bottom-bar", "top-bar"],
 	"show_quick_launch_panel": ["bottom-bar"],
 	"show_search_panel": ["top-bar"],
 	"show_settings_panel": ["top-bar"],
@@ -2736,10 +2930,10 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"stop_stack_folder_watch": ["stack-popup"],
 	"stop_stack_terminal": ["terminal-panel"],
 	"stop_terminal_panel_sessions": [],
-	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"suggest_stack_paths": ["stack-popup"],
-	"surface_closed_ack": ["audio-panel", "calendar-panel", "command-panel", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
-	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
+	"surface_closed_ack": ["audio-panel", "calendar-panel", "command-panel", "notification-center", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
+	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "notification-center", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
 	"sync_task_gallery_thumbnails": ["task-gallery"],
 	"take_quick_command_notification_target": ["command-panel"],
 	"toggle_stack_popup": ["top-bar"],
@@ -2747,7 +2941,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"trust_stack_git_repository": ["stack-popup"],
 	"undo_stack_move": ["stack-popup"],
 	"unpin_stack_folder": ["top-bar"],
-	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"write_stack_terminal": ["terminal-panel"],
 };
 
@@ -2770,6 +2964,8 @@ export const EVENTS = {
 	speechHistoryPanelOpen: "speech-history-panel:open",
 	speechHistoryPanelClosed: "speech-history-panel:closed",
 	calendarPanelClosed: "calendar-panel:closed",
+	notificationCenterOpen: "notification-center:open",
+	notificationCenterClosed: "notification-center:closed",
 	commandPanelClosed: "command-panel:closed",
 	terminalPanelOpen: "terminal-panel:open",
 	terminalPanelClosed: "terminal-panel:closed",

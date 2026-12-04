@@ -39,6 +39,8 @@ pub const RETRY_BACKOFF: [Duration; 5] = [
     Duration::from_millis(4000),
     Duration::from_millis(8000),
 ];
+/// Short coalescing delay for an explicit secondary-strip reconcile request (a settings toggle).
+pub const SECONDARY_RECONCILE_DELAY: Duration = Duration::from_millis(100);
 /// Attempts (including the first) before a retryable action is abandoned. The
 /// slow fullscreen/taskbar guards remain the fallback after that.
 pub const MAX_ATTEMPTS: u32 = 8;
@@ -57,8 +59,16 @@ pub enum Action {
     ReregisterAppBars,
     Relayout,
     FullscreenHint(bool),
-    ForwardBarActivate { hwnd: isize, active: bool },
-    ForwardBarWindowPosChanged { hwnd: isize },
+    ForwardBarActivate {
+        hwnd: isize,
+        active: bool,
+    },
+    ForwardBarWindowPosChanged {
+        hwnd: isize,
+    },
+    /// Reconcile the opt-in secondary-monitor strips (also done by the executor after every
+    /// `Relayout`/`ReregisterAppBars`; this one answers an explicit request).
+    ReconcileSecondaryBars,
     RestoreForEndSession,
 }
 
@@ -152,6 +162,7 @@ pub struct Planner {
     activates: Vec<(isize, bool)>,
     position_forwards: Vec<isize>,
     position_forward_due: Option<Instant>,
+    secondary_due: Option<Instant>,
     reregister_needed: bool,
     end_session: bool,
     ended: bool,
@@ -178,6 +189,7 @@ impl Planner {
             activates: Vec::new(),
             position_forwards: Vec::new(),
             position_forward_due: None,
+            secondary_due: None,
             reregister_needed: false,
             end_session: false,
             ended: false,
@@ -324,6 +336,19 @@ impl Planner {
                         .get_or_insert(now + BAR_POSITION_FORWARD_DELAY);
                 }
             }
+            LifecycleEvent::SecondaryBarsRequested => {
+                // While paused the resume resync (a relayout) reconciles the strips anyway.
+                if !self.pause.any() {
+                    self.secondary_due
+                        .get_or_insert(now + SECONDARY_RECONCILE_DELAY);
+                }
+            }
+            LifecycleEvent::SecondaryBarsRetry { at } => {
+                // While paused the resume resync reconciles anyway (and the backoff will have expired by then).
+                if !self.pause.any() {
+                    self.secondary_due = Some(self.secondary_due.map_or(at, |due| due.min(at)));
+                }
+            }
             LifecycleEvent::Overflow => {
                 if self.pause.any() {
                     // Anything may have happened (including an Explorer restart)
@@ -365,6 +390,9 @@ impl Planner {
             if let Some(due) = self.position_forward_due {
                 consider(due);
             }
+            if let Some(due) = self.secondary_due {
+                consider(due);
+            }
         }
         earliest
     }
@@ -382,6 +410,7 @@ impl Planner {
             self.activates.clear();
             self.position_forwards.clear();
             self.position_forward_due = None;
+            self.secondary_due = None;
             return Some(Plan {
                 actions: vec![Action::RestoreForEndSession],
             });
@@ -421,6 +450,11 @@ impl Planner {
             if taken[kind as usize] {
                 actions.push(kind.action());
             }
+        }
+        // After any relayout of the primary bars in the same plan.
+        if self.secondary_due.is_some_and(|due| due <= now) {
+            self.secondary_due = None;
+            actions.push(Action::ReconcileSecondaryBars);
         }
         if let Some(entering) = self.fullscreen_hint.take() {
             actions.push(Action::FullscreenHint(entering));
@@ -505,6 +539,7 @@ impl Planner {
             self.activates.clear();
             self.position_forwards.clear();
             self.position_forward_due = None;
+            self.secondary_due = None;
         }
     }
 

@@ -302,6 +302,21 @@ pub fn all_taskbar_snapshots() -> Result<Vec<ExplorerTaskbarSnapshot>, WindowsEr
     Ok(snapshots)
 }
 
+/// Monitor rectangles that still carry Explorer's own secondary taskbar (`Shell_SecondaryTrayWnd`, present while
+/// Windows' "Show taskbar on all displays" is on). Read-only: JasonShell never hides these; the opt-in secondary
+/// strips simply skip such monitors.
+pub fn secondary_taskbar_monitor_rects() -> Vec<RECT> {
+    all_taskbar_snapshots()
+        .map(|snapshots| {
+            snapshots
+                .into_iter()
+                .filter(|snapshot| snapshot.identity.class_name == ExplorerTaskbarClass::Secondary)
+                .map(|snapshot| snapshot.monitor_rect)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn revalidate_snapshot_identity(snapshot: &ExplorerTaskbarSnapshot) -> bool {
     if !validate_identity(snapshot) {
         return false;

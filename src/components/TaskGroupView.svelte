@@ -2,6 +2,7 @@
   import { sizeTaskGroupGlyph } from '../features/bottom-bar/sizeTaskGroupGlyph';
   import { taskGroupStateLabel } from '../features/bottom-bar/taskbarUxState';
   import type { TaskbarContext } from '../features/bottom-bar/taskbarContext';
+  import { otherDesktopDescription } from '../features/bottom-bar/taskDesktop';
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import { taskGroupGalleryItems, type TaskWindowGroup } from '../lib/taskbarGroups';
   import { taskWindowLabel } from '../lib/taskbarUi';
@@ -17,6 +18,8 @@
   const galleryMode = $derived(gallery.mode(group));
   const hasVisibleAttention = (taskWindow: TaskbarWindow) =>
     taskWindow.attentionState === 'requested' && !taskWindow.isActive;
+  const uid = $props.id();
+  const desktopNoteId = (taskWindow: TaskbarWindow) => `${uid}-desktop-${taskWindow.hwnd}`;
 </script>
 
 <div
@@ -40,7 +43,10 @@
 >
   {#if direct}
     {#each group.windows as taskWindow (taskWindow.hwnd)}
+      {@const desktopNote = otherDesktopDescription(taskWindow)}
       <MeltActionButton
+        data={{ 'other-desktop': desktopNote ? 'true' : undefined }}
+        ariaDescribedby={desktopNote ? desktopNoteId(taskWindow) : undefined}
         class={`task-button${taskWindow.isActive ? ' task-button-active' : ''}${taskWindow.isMinimized ? ' task-button-minimized' : ''}${hasVisibleAttention(taskWindow) ? ' task-window-attention' : ''}${preview.connector?.hwnd === taskWindow.hwnd ? ' task-button-preview-connected' : ''}`}
         type="button"
         ariaCurrent={taskWindow.isActive ? true : undefined}
@@ -54,6 +60,7 @@
         <img class="task-icon" src={iconSrc(taskWindow.iconUrl)} alt="" draggable="false" onerror={() => markIconFailed(taskWindow.iconUrl)} />
         <span class="task-label"><OverflowTicker text={taskWindowLabel(taskWindow)} /></span>
       </MeltActionButton>
+      {#if desktopNote}<span id={desktopNoteId(taskWindow)} class="task-desktop-note">{desktopNote}</span>{/if}
     {/each}
   {:else}
     <MeltActionButton

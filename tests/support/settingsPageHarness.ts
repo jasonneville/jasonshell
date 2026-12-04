@@ -28,7 +28,7 @@ export interface PageHarness {
 }
 
 /** Installs the Tauri mock implementation. Call from `beforeEach` after `localStorage.clear()`. */
-export function installSettingsIpc(configure?: (h: PageHarness) => void, options: { uiState?: boolean } = {}): PageHarness {
+export function installSettingsIpc(configure?: (h: PageHarness) => void, options: { uiState?: boolean; onboarding?: 'complete' | 'fresh' } = {}): PageHarness {
   const h = {} as PageHarness;
   h.committed = defaultShellSettings();
   h.saves = [];
@@ -37,6 +37,9 @@ export function installSettingsIpc(configure?: (h: PageHarness) => void, options
   h.pluginReply = null;
   h.ui = options.uiState ? createUiStateIpc(undefined, 'settings-panel') : null;
   if (h.ui) {
+    // A Rust-confirmed snapshot with no saved preferences is a first run and opens Settings on "Get started" (PRD-55).
+    // Page tests are about other pages, so they start from a completed tour unless a test asks for `onboarding: 'fresh'`.
+    if (options.onboarding !== 'fresh') h.ui.seed('preferences', { onboarding: { completedVersion: 1 } });
     h.feed = h.ui.feed;
     h.feed.publish('settings', h.committed);
     h.feed.publish('speech-model', { ...MISSING_SPEECH_MODEL });

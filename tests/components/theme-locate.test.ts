@@ -28,6 +28,8 @@ beforeEach(() => {
   const tauri = tauriMocks();
   const events = createMockEvents();
   ui = createUiStateIpc(events, 'settings-panel');
+  // A completed first-run tour: an empty ui-state document would open Settings on Get started (PRD-55).
+  ui.seed('preferences', { onboarding: { completedVersion: 1 } });
   // Rust owns settings, speech model and updater; Settings follows them on the state feed (beside `ui-state`).
   ui.feed.publish('settings', defaultShellSettings());
   ui.feed.publish('speech-model', { ...MISSING_SPEECH_MODEL });

@@ -44,6 +44,36 @@ export interface ShellPreferences {
   terminalScreenReaderMode: boolean;
   /** Terminal pane keybinding overrides only (defaults live in terminalKeybindings.ts); '' = unbound. */
   terminalKeybindings: Partial<Record<TerminalKeybindingId, string>>;
+  /** First-run tour (PRD-55, `features/onboarding/onboarding.ts`): the tour version completed or skipped, else null. */
+  onboarding: ShellOnboardingPreference;
+  /** Which system status widgets the top bar shows (PRD-34). */
+  topBarWidgets: TopBarWidgetsPreference;
+  /** Whether the top bar shows the system now-playing widget (PRD-33). On by default. */
+  mediaWidget: boolean;
+}
+
+export interface TopBarWidgetsPreference {
+  battery: boolean;
+  network: boolean;
+  cpu: boolean;
+  memory: boolean;
+  disk: boolean;
+}
+
+export const TOP_BAR_WIDGET_KEYS = ['battery', 'network', 'cpu', 'memory', 'disk'] as const;
+export type TopBarWidgetKey = (typeof TOP_BAR_WIDGET_KEYS)[number];
+
+const DEFAULT_TOP_BAR_WIDGETS: Readonly<TopBarWidgetsPreference> = { battery: true, network: true, cpu: true, memory: true, disk: false };
+
+/** Each flag keeps its own default unless the stored value is a real boolean; unknown keys are dropped. */
+export function normalizeTopBarWidgets(value: unknown): TopBarWidgetsPreference {
+  const input = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const pick = (key: TopBarWidgetKey): boolean => (typeof input[key] === 'boolean' ? input[key] : DEFAULT_TOP_BAR_WIDGETS[key]);
+  return { battery: pick('battery'), network: pick('network'), cpu: pick('cpu'), memory: pick('memory'), disk: pick('disk') };
+}
+
+export interface ShellOnboardingPreference {
+  completedVersion: number | null;
 }
 
 export interface PreferenceStorageLike {
@@ -130,8 +160,17 @@ export const defaultShellPreferences: ShellPreferences = {
   backdrop: 'auto',
   showSearchShortcutHint: true,
   terminalScreenReaderMode: false,
-  terminalKeybindings: {}
+  terminalKeybindings: {},
+  onboarding: { completedVersion: null },
+  topBarWidgets: { ...DEFAULT_TOP_BAR_WIDGETS },
+  mediaWidget: true
 };
+
+/** Keep a completed tour version that is an integer of at least 1; anything else reads as not completed. */
+export function normalizeOnboardingPreference(value: unknown): ShellOnboardingPreference {
+  const version = value && typeof value === 'object' && !Array.isArray(value) ? (value as { completedVersion?: unknown }).completedVersion : null;
+  return { completedVersion: typeof version === 'number' && Number.isInteger(version) && version >= 1 ? version : null };
+}
 
 const FONT_IDS = new Set<string>(SHELL_FONT_OPTIONS.map((font) => font.id));
 const STACK_EDITOR_FONT_IDS = new Set<string>(STACK_EDITOR_FONT_OPTIONS.map((font) => font.id));
@@ -432,7 +471,10 @@ export function normalizeShellPreferences(value: unknown): ShellPreferences {
       ? defaultShellPreferences.showSearchShortcutHint
       : Boolean(input.showSearchShortcutHint),
     terminalScreenReaderMode: input.terminalScreenReaderMode === true,
-    terminalKeybindings: terminalKeybindingOverrides(normalizeTerminalKeybindings(input.terminalKeybindings))
+    terminalKeybindings: terminalKeybindingOverrides(normalizeTerminalKeybindings(input.terminalKeybindings)),
+    onboarding: normalizeOnboardingPreference(input.onboarding),
+    topBarWidgets: normalizeTopBarWidgets(input.topBarWidgets),
+    mediaWidget: input.mediaWidget !== false
   };
 }
 
@@ -547,7 +589,10 @@ export function patchShellPreferences(patch: Partial<ShellPreferences>): Promise
 
 /** Replace every preference (Reset, installing a font) through the same lane. */
 export function setShellPreferences(value: unknown): Promise<ShellPreferences> {
-  return patchShellPreferences(normalizeShellPreferences(value));
+  const next: Partial<ShellPreferences> = normalizeShellPreferences(value);
+  // Tour completion is not a presentation preference: a replace that does not name it keeps the stored value.
+  if (!(value && typeof value === 'object' && 'onboarding' in value)) delete next.onboarding;
+  return patchShellPreferences(next);
 }
 
 /**

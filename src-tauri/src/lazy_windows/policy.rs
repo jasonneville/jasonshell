@@ -50,6 +50,7 @@ pub const LAZY_LABELS: &[&str] = &[
     "audio-panel",
     "speech-history-panel",
     "calendar-panel",
+    "notification-center",
 ];
 
 /// Stateless subset of [`LAZY_LABELS`]: nothing in these windows outlives a close.
@@ -58,6 +59,7 @@ pub const LAZY_LABELS: &[&str] = &[
 pub const IDLE_TEARDOWN_LABELS: &[&str] = &[
     "audio-panel",
     "calendar-panel",
+    "notification-center",
     "tray-panel",
     "speech-history-panel",
     "quick-launch-panel",

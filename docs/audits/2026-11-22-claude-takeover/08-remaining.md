@@ -2,6 +2,8 @@
 
 Date: 2026-11-26. HEAD: 54e0349 (plus uncommitted working-tree changes, see "In progress").
 
+Update 2026-12-03: the ship-ready-daily-driver worktree (uncommitted; live Windows smoke pending) implements PRD-55, PRD-34, PRD-33, PRD-24 and PRD-32 (DONE), and partly BB-09, PRD-25, WIN-23 and WIN-25 (PARTIAL). SEC-11 stays blocked on a signing certificate (the PFX import pipeline is ready). The counts table below was not recomputed for this update, and the row statuses in the sections below supersede it for these IDs.
+
 ## Counts (398 IDs)
 
 | Done | Partial | Open | In progress | N/A | Total |
@@ -96,7 +98,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | RS-59 | (L) Clone and allocation hotspots in snapshot and diagnostic code | OPEN | S | No Arc<str> sweep |
 | FE-37 | (L) xterm chunking is accidental (chunk named after a small component) | OPEN | S | vite.config.ts:25-31 manualChunks covers only the editor core |
 | FE-43 | (L) Theme-preview presence pings run every 15 s in every window | OPEN | S | themePreview.ts interval unchanged |
-| WIN-25 | (L) Notification listener runs without a COM apartment and polls every second | OPEN | S | task_windows/notifications.rs. Registration script lacks the listener capability (register-notification-identity.ps1:101 runFullTrust only) |
+| WIN-25 | (L) Notification listener runs without a COM apartment and polls every second | PARTIAL | S | 2026-12-03: the listener capability is added to the dev identity script (uncommitted, ship-ready-daily-driver worktree). The poller cadence is unchanged and the COM apartment question is open (task_windows/notifications.rs) |
 
 ## Bugs & accessibility (24)
 
@@ -134,17 +136,17 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | PRD-28 | (H) Win+1..9 / Alt+1..9 activates a taskbar app by position | OPEN | S | No positional activation code |
 | PRD-56 | (H) Settings export/import and rolling backups | OPEN | S | Only corrupt-file backup exists |
 | PRD-07 | (H) Window switcher from search (Alt+Tab style, with thumbnails) | PARTIAL | M | Window actions exist (search/providers/window_actions.rs). No thumbnail switcher |
-| PRD-55 | (H) First-run tour and hotkey cheat sheet | OPEN | M | None |
+| PRD-55 | (H) First-run tour and hotkey cheat sheet | DONE | M | 2026-12-03: implemented in the ship-ready-daily-driver worktree (uncommitted): "Get started" Settings page with a 7-step tour and live hotkey cheat sheet. Live smoke pending |
 | PRD-13 | (H) Quick Commands with parameters / placeholders | OPEN | M | settings.rs QuickCommandEntry has no placeholders |
-| PRD-33 | (H) Media now-playing and play/pause controls (SMTC) [scope?] | OPEN | M | No GlobalSystemMediaTransportControls |
-| PRD-34 | (H) Top-bar status widgets: battery, network, CPU/RAM, disk | OPEN | M | None |
+| PRD-33 | (H) Media now-playing and play/pause controls (SMTC) [scope?] | DONE | M | 2026-12-03: implemented in the ship-ready-daily-driver worktree (uncommitted): SMTC `media` topic and `media_control`. Live smoke pending |
+| PRD-34 | (H) Top-bar status widgets: battery, network, CPU/RAM, disk | DONE | M | 2026-12-03: implemented in the ship-ready-daily-driver worktree (uncommitted): `system-status` topic with per-widget toggles. Live smoke pending |
 | PRD-37 | (H) Quick Look style preview (image, PDF, media) in Stack | OPEN | M | Markdown preview only |
 | PRD-44 | (H) Terminal session and layout restore | OPEN | M | @xterm/addon-serialize is a dependency but unused |
 | PRD-51 | (H) OCR text extraction from snips | OPEN | M | No OcrEngine |
 | VIS-31 | (H) Search results need Spotlight/Raycast-style sections and preview | PARTIAL | M | Action panel exists. Still a flat list with per-character highlight spans |
-| PRD-32 | (H) Notification center and Do Not Disturb [scope?] | OPEN | L | notifications.rs only counts notifications |
+| PRD-32 | (H) Notification center and Do Not Disturb [scope?] | DONE | L | 2026-12-03: implemented in the ship-ready-daily-driver worktree (uncommitted): `notification-center` flyout, unread badge, Do Not Disturb. Live smoke pending |
 | PRD-39 | (H) Git depth: hunk staging, blame, conflicts, amend | OPEN | L | None |
-| PRD-25 | (H) Bars on every monitor [scope?] | OPEN | L | Primary monitor only. Planning code unused |
+| PRD-25 | (H) Bars on every monitor [scope?] | PARTIAL | L | 2026-12-03: ship-ready-daily-driver worktree (uncommitted) adds opt-in secondary task strips (`ui.secondaryMonitorBars`). No secondary top bars and no hiding of the Explorer secondary taskbar. Live smoke pending |
 | PRD-05 | (M) Search prefix scopes and mode chips | PARTIAL | S | Only the `clip ` prefix (search/contracts.rs). No other prefixes or chips |
 | PRD-08 | (M) JasonShell's own settings pages searchable as deep links | OPEN | S | Settings provider indexes only Windows ms-settings |
 | PRD-09 | (M) System verbs in search (lock, sign out, empty Recycle Bin, restart Explorer) | OPEN | S | system_power.rs has Sleep/Restart/Shutdown only |
@@ -165,7 +167,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | PRD-52 | (M) Pin snip to screen and colour picker | OPEN | M | None |
 | PRD-11 | (M) Text snippets / expansions | OPEN | M | None |
 | PRD-15 | (M) Triggers and schedules for Quick Commands | OPEN | M | None |
-| PRD-24 | (M) Virtual desktop awareness [scope?] | OPEN | M | No IVirtualDesktopManager |
+| PRD-24 | (M) Virtual desktop awareness [scope?] | DONE | M | 2026-12-03: implemented in the ship-ready-daily-driver worktree (uncommitted): `virtual-desktops` topic, top-bar indicator, opt-in `taskbar.showAllDesktops`. Live smoke pending |
 | PRD-29 | (M) Jump lists and recent files per app | OPEN | M | None |
 | PRD-30 | (M) Taskbar progress and media thumbnail buttons | OPEN | M | No ITaskbarList3 |
 | PRD-36 | (M) Weather / calendar events / world clock widgets | OPEN | M | Calendar is a month grid only |
@@ -181,7 +183,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | PRD-53 | (M) Snip annotations, capture modes, history | OPEN | L | None |
 | PRD-23 | (M) Zones / tiling layouts (FancyZones-lite) | OPEN | L | None |
 | PRD-50 | (M) Optional local LLM integration | OPEN | L | None |
-| WIN-23 | (M) Multi-monitor layout (planning code exists, unused) [scope?] | OPEN | L | appbar.rs and shell_windows.rs primary monitor only. layout.rs planner unused |
+| WIN-23 | (M) Multi-monitor layout (planning code exists, unused) [scope?] | PARTIAL | L | 2026-12-03: the layout planner is now used for secondary strips (ship-ready-daily-driver worktree, uncommitted). The primary bars are still primary-monitor only. Live smoke pending |
 | PRD-12 | (L) Emoji / symbol picker | OPEN | S | None |
 | PRD-26 | (L) Show desktop / peek | OPEN | S | None |
 | VIS-21 | (L) Pinned-folder rail is plain text chips | OPEN | S | No icons or mask fade |
@@ -204,7 +206,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | BB-06 | Big bet: tiling-aware taskbar | OPEN | L | None |
 | BB-07 | Big bet: Peek everywhere | OPEN | L | None |
 | BB-08 | Big bet: status-bar widget platform | OPEN | L | None |
-| BB-09 | Big bet: unified notification / activity center [scope?] | OPEN | L | None |
+| BB-09 | Big bet: unified notification / activity center [scope?] | PARTIAL | L | 2026-12-03: ship-ready-daily-driver worktree (uncommitted) adds a unified center for toasts and Quick Command completions. No activity timeline. Live smoke pending |
 | BB-10 | Big bet: declarative, Git-synced config | OPEN | L | None |
 | BB-11 | Big bet: theme packs and dynamic themes | OPEN | L | None |
 | BB-12 | Big bet: smart clipboard transform actions | OPEN | L | None |
@@ -274,7 +276,7 @@ Scope flag: 00-summary.md:171 lists these under the "true shell replacement path
 | ID | Item | Status | Effort | What is left |
 |---|---|---|---|---|
 | HYG-01 | (H) 652 MB ONNX model and other large blobs remain in local git history | OPEN | M | Owner must delete the old local branches and run gc. Not fixable in-tree |
-| SEC-11 | (M) Windows app manifest and code signing | PARTIAL | S | Manifest done (src-tauri/windows/app.manifest: supportedOS, PerMonitorV2, longPathAware, embedded via build.rs:483-486). Left: code-signing certificate / secrets (release.yml signing is optional) |
+| SEC-11 | (M) Windows app manifest and code signing | PARTIAL | S | Manifest done (src-tauri/windows/app.manifest: supportedOS, PerMonitorV2, longPathAware, embedded via build.rs:483-486). Left: code-signing certificate / secrets (release.yml signing is optional). 2026-12-03: the PFX import pipeline is ready in the ship-ready-daily-driver worktree (uncommitted); still blocked on a certificate |
 | HYG-08 | (L) Branch, worktree and stash sprawl (local only) | OPEN | S | Owner cleanup of about 79 branches, 7 worktrees and 14 stashes |
 
 ## Newly completed since the previous recheck (30, committed)

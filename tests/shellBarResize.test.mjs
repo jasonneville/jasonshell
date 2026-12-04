@@ -22,7 +22,8 @@ test('JSON shell settings default both shell bar height locks on', () => {
     lockTopBarHeight: true,
     lockBottomBarHeight: true,
     topBarHeightLogical: 23.4,
-    bottomBarHeightLogical: 32.4
+    bottomBarHeightLogical: 32.4,
+    secondaryMonitorBars: false
   });
 });
 

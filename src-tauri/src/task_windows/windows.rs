@@ -5,6 +5,7 @@ use super::{
     TaskbarWindowsSnapshot,
 };
 use crate::sync_ext::LockExt;
+use crate::virtual_desktop::{WindowDesktops, WindowPlacement};
 use std::collections::HashMap;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,54 @@ const TASKBAR_REFRESH_MANUAL_COALESCE: Duration = Duration::from_millis(120);
 static TASKBAR_SNAPSHOT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static TASKBAR_SNAPSHOT_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
 static SNAPSHOTS_STOPPED: AtomicBool = AtomicBool::new(false);
+/// Mirror of `taskbar.showAllDesktops`, written by the settings store, read once per scan.
+static SHOW_ALL_DESKTOPS: AtomicBool = AtomicBool::new(false);
+
+/// Stores the setting; true when it changed.
+pub(super) fn set_show_all_desktops(show_all: bool) -> bool {
+    SHOW_ALL_DESKTOPS.swap(show_all, Ordering::AcqRel) != show_all
+}
+/// Mirror of `ui.secondaryMonitorBars`: only while it is on does a scan resolve each window's monitor key.
+static MONITOR_KEYS: AtomicBool = AtomicBool::new(false);
+
+/// Stores the setting; true when it changed.
+pub(super) fn set_monitor_keys(enabled: bool) -> bool {
+    MONITOR_KEYS.swap(enabled, Ordering::AcqRel) != enabled
+}
+
+/// `(device, monitor rect, work rect)` of every display, for one scan.
+type ScanMonitors = Vec<(String, crate::layout::Rect, crate::layout::Rect)>;
+
+/// The monitor (`MONITORINFOEXW::szDevice`) a task window belongs to: `MonitorFromWindow` for a normal window; a
+/// minimized one (parked off-screen at -32000) is assigned by its restore rectangle (`rcNormalPosition`, in
+/// workspace coordinates, converted per monitor). Empty when nothing resolves.
+fn window_monitor_key(
+    hwnd: HWND,
+    is_minimized: bool,
+    monitors: &[(String, crate::layout::Rect, crate::layout::Rect)],
+) -> String {
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
+    if is_minimized {
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `placement` is a live, correctly sized WINDOWPLACEMENT.
+        if unsafe { GetWindowPlacement(hwnd, &mut placement) }.is_ok() {
+            let normal = placement.rcNormalPosition;
+            return crate::secondary_bars::plan::monitor_key_for_workspace_rect(
+                crate::secondary_bars::ops::from_rect(normal),
+                monitors,
+            );
+        }
+    }
+    // SAFETY: plain query on a window handle from this scan.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    crate::secondary_bars::ops::monitor_details(monitor)
+        .map(|details| details.device)
+        .unwrap_or_default()
+}
 static SNAPSHOT_WORKERS: OnceLock<crate::shutdown_workers::WorkerGroup> = OnceLock::new();
 static TASKBAR_REFRESH_TX: OnceLock<mpsc::SyncSender<TaskbarRefreshRequest>> = OnceLock::new();
 static LAST_TASKBAR_SNAPSHOT: OnceLock<Mutex<Option<TaskbarWindowsSnapshot>>> = OnceLock::new();
@@ -470,12 +519,21 @@ fn refresh_taskbar_snapshot_with(app: Option<&AppHandle>, force_emit: bool) -> R
     let mut windows = Vec::new();
     let mut visible_attention_identities = Vec::new();
     let mut cpu_time_by_process_id: HashMap<u32, Option<u64>> = HashMap::new();
+    let mut desktops = WindowDesktops::new(SHOW_ALL_DESKTOPS.load(Ordering::Acquire));
+    // Only while the secondary strips are on: one monitor enumeration per scan, then a key per window.
+    let monitors: Option<ScanMonitors> = MONITOR_KEYS.load(Ordering::Acquire).then(|| {
+        crate::secondary_bars::ops::enumerate_monitors()
+            .into_iter()
+            .map(|monitor| (monitor.device, monitor.bounds, monitor.work))
+            .collect()
+    });
     for hwnd in handles {
-        let Some(candidate) = build_window_candidate(
+        let Some((candidate, placement)) = build_window_candidate(
             hwnd,
             foreground,
             current_process_id,
             &mut cpu_time_by_process_id,
+            &mut desktops,
         )?
         else {
             continue;
@@ -508,6 +566,10 @@ fn refresh_taskbar_snapshot_with(app: Option<&AppHandle>, force_emit: bool) -> R
             .or_insert_with(|| process_cpu_time_ticks(process_id));
         let activity_state =
             task_window_activity_state(&hwnd, process_id, &title, &process_name, cpu_time_ticks);
+        let monitor_key = monitors
+            .as_deref()
+            .map(|monitors| window_monitor_key(native_hwnd, is_minimized, monitors))
+            .unwrap_or_default();
 
         windows.push(TaskbarWindow {
             hwnd,
@@ -521,6 +583,9 @@ fn refresh_taskbar_snapshot_with(app: Option<&AppHandle>, force_emit: bool) -> R
             notification_count,
             attention_state: attention::attention_state_for(&attention_identity),
             toast_count: notification_count,
+            on_current_desktop: placement.on_current_desktop,
+            desktop_index: placement.desktop_index,
+            monitor_key,
         });
     }
 
@@ -629,12 +694,15 @@ pub(super) fn list_taskbar_process_windows() -> Result<Vec<TaskbarProcessWindow>
 
     let mut windows = Vec::new();
     let mut cpu_time_by_process_id: HashMap<u32, Option<u64>> = HashMap::new();
+    // The process list is current-desktop only whatever the taskbar setting says.
+    let mut desktops = WindowDesktops::new(false);
     for hwnd in handles {
-        let Some(candidate) = build_window_candidate(
+        let Some((candidate, _placement)) = build_window_candidate(
             hwnd,
             foreground,
             current_process_id,
             &mut cpu_time_by_process_id,
+            &mut desktops,
         )?
         else {
             continue;
@@ -729,7 +797,8 @@ fn build_window_candidate(
     foreground: HWND,
     current_process_id: u32,
     cpu_times: &mut HashMap<u32, Option<u64>>,
-) -> Result<Option<WindowCandidate>, String> {
+    desktops: &mut WindowDesktops,
+) -> Result<Option<(WindowCandidate, WindowPlacement)>, String> {
     let mut process_id = 0;
     unsafe {
         let _ = GetWindowThreadProcessId(hwnd, Some(&mut process_id));
@@ -764,7 +833,18 @@ fn build_window_candidate(
     if !cheap_flags_allow(&flags) {
         return Ok(None);
     }
-    flags.is_cloaked = is_window_cloaked(hwnd);
+    // A window the shell cloaked because it lives on another virtual desktop stays listed when the setting is on.
+    // `WindowDesktops` asks `IVirtualDesktopManager::IsWindowOnCurrentVirtualDesktop` (one manager per scan) and
+    // applies `virtual_desktop::include_cloaked`; with the setting off it never touches COM.
+    let cloak_flags = window_cloak_flags(hwnd);
+    let mut placement = WindowPlacement::default();
+    flags.is_cloaked = cloak_flags != 0;
+    if flags.is_cloaked {
+        if let Some(other_desktop) = desktops.include_cloaked(hwnd, cloak_flags) {
+            flags.is_cloaked = false;
+            placement = other_desktop;
+        }
+    }
 
     let Some(detail) = resolve_taskbar_candidacy(&flags, || {
         resolve_window_detail(hwnd, process_id, cpu_times)
@@ -772,23 +852,26 @@ fn build_window_candidate(
         return Ok(None);
     };
 
-    Ok(Some(WindowCandidate {
-        class_name: detail.class_name,
-        title: detail.title,
-        process_name: detail.process_name,
-        process_path: detail.process_path,
-        hwnd,
-        is_active: hwnd == foreground
-            || unsafe { GetAncestor(hwnd, GA_ROOTOWNER) }
-                == unsafe { GetAncestor(foreground, GA_ROOTOWNER) },
-        is_minimized,
-        has_owner,
-        is_cloaked: flags.is_cloaked,
-        is_shell_process,
-        is_visible,
-        ex_style: WINDOW_EX_STYLE(ex_style),
-        process_id,
-    }))
+    Ok(Some((
+        WindowCandidate {
+            class_name: detail.class_name,
+            title: detail.title,
+            process_name: detail.process_name,
+            process_path: detail.process_path,
+            hwnd,
+            is_active: hwnd == foreground
+                || unsafe { GetAncestor(hwnd, GA_ROOTOWNER) }
+                    == unsafe { GetAncestor(foreground, GA_ROOTOWNER) },
+            is_minimized,
+            has_owner,
+            is_cloaked: flags.is_cloaked,
+            is_shell_process,
+            is_visible,
+            ex_style: WINDOW_EX_STYLE(ex_style),
+            process_id,
+        },
+        placement,
+    )))
 }
 
 /// Flags obtainable without title / class / process-path / icon work.
@@ -1221,9 +1304,10 @@ fn resolve_process_name(process_path: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
-fn is_window_cloaked(hwnd: HWND) -> bool {
+/// The `DWMWA_CLOAKED` reason bits of `hwnd`; 0 when not cloaked or unreadable.
+fn window_cloak_flags(hwnd: HWND) -> u32 {
     let mut cloaked = 0_u32;
-    unsafe {
+    let read = unsafe {
         DwmGetWindowAttribute(
             hwnd,
             DWMWA_CLOAKED,
@@ -1231,8 +1315,12 @@ fn is_window_cloaked(hwnd: HWND) -> bool {
             size_of::<u32>() as u32,
         )
     }
-    .is_ok()
-        && cloaked != 0
+    .is_ok();
+    if read {
+        cloaked
+    } else {
+        0
+    }
 }
 
 pub(super) fn compare_window_handles(left: &str, right: &str) -> std::cmp::Ordering {

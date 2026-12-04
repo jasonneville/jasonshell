@@ -348,3 +348,38 @@ fn pause_reuses_the_existing_authorized_command_and_adds_no_acl_surface() {
         assert!(!include_str!("contracts.rs").contains(forbidden));
     }
 }
+
+/// Do Not Disturb / Focus Assist: `show_candidate` settles an acknowledged banner as "not shown" instead of showing it.
+/// The banner is dropped (never shown, never re-queued), the next one becomes current, and the wake deadline follows.
+#[test]
+fn a_suppressed_banner_is_dropped_not_queued_and_the_next_one_proceeds() {
+    let base = Instant::now();
+    let mut queue = Queue::default();
+    for run in [1, 2] {
+        assert!(queue.enqueue(
+            target(run),
+            format!("Build {run}"),
+            BannerStatus::Success,
+            true
+        ));
+    }
+    let first = queue.offer(base, true).expect("first offered").id.clone();
+    assert!(queue.acknowledge(&first, base));
+    assert_eq!(
+        queue.ready_to_show(base).map(|b| b.id.clone()),
+        Some(first.clone())
+    );
+    // The suppression decision: settle as not shown (no window, no chime).
+    assert!(!queue.settle_show(&first, false, base));
+    assert!(queue.banner().is_none(), "nothing was shown");
+    assert!(queue.ready_to_show(base).is_none());
+    // The dropped banner never comes back; the second is offered next and the timer follows its readiness deadline.
+    let second = queue.offer(base, true).expect("second offered").id.clone();
+    assert_ne!(first, second);
+    assert!(queue.wake_at().is_some_and(|wake| wake > base));
+    assert!(queue.acknowledge(&second, base));
+    assert!(queue.settle_show(&second, true, base));
+    assert_eq!(current(&queue).map(|b| b.id), Some(second));
+    // Nothing queued behind it: the dropped banner is gone for good.
+    assert!(!queue.settle_show(&first, true, base));
+}

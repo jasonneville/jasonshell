@@ -210,7 +210,8 @@ test('settings wrapper declares versioned schema and stable command names', () =
       lockTopBarHeight: true,
       lockBottomBarHeight: true,
       topBarHeightLogical: 23.4,
-      bottomBarHeightLogical: 32.4
+      bottomBarHeightLogical: 32.4,
+      secondaryMonitorBars: false
     },
     search: searchSettings.search,
     workspaces: [],
@@ -236,6 +237,8 @@ test('settings wrapper declares versioned schema and stable command names', () =
       quickCommands: 'Alt+Q'
     },
     automation: { allowMutations: false, allowVoiceMutations: false },
+    taskbar: { showAllDesktops: false },
+    notifications: { doNotDisturb: false, followFocusAssist: true },
     customHotkeys: []
   });
 });

@@ -137,7 +137,7 @@ describe('A: frame review findings', () => {
 
 function pageNameFor(tile: HTMLElement) {
   const text = (tile.getAttribute('aria-label') ?? tile.textContent ?? '').trim();
-  return ['Appearance', 'Bars & clock', 'Shortcuts', 'Speech', 'Search', 'Automation', 'Updates & power', 'Advanced'].some((label) => text.startsWith(label));
+  return ['Get started', 'Appearance', 'Bars & clock', 'Shortcuts', 'Speech', 'Search', 'Automation', 'Updates & power', 'Advanced'].some((label) => text.startsWith(label));
 }
 
 describe('B1 shortcut row model: terminal-only reserved chords', () => {

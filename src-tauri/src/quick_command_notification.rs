@@ -147,13 +147,19 @@ pub(crate) fn sample_completion(
     })
 }
 
-pub(crate) fn complete(
+pub fn complete(
     app: &AppHandle,
     sample: CompletionSample,
     target: RunTarget,
     label: String,
     saved: bool,
 ) {
+    // Listed in the notification center whether or not the banner below is later suppressed.
+    crate::notification_center::record_quick_command_completion(
+        app,
+        &label,
+        sample.status == BannerStatus::Success,
+    );
     let runtime = app.state::<Runtime>();
     let accepted = graceful_exit::while_running(app, || {
         let mut queue = runtime.queue.lock_or_recover();
@@ -330,6 +336,20 @@ fn show_candidate(app: &AppHandle, runtime: &Runtime, id: &str) -> bool {
         .ready_to_show(Instant::now())
         .is_some_and(|banner| banner.id == id)
     {
+        return false;
+    }
+    // Do Not Disturb, or a Windows quiet state while following Focus Assist: the banner and its chime are dropped, not
+    // queued for later. The completion is already listed in the notification center.
+    let (do_not_disturb, follow_focus_assist) = crate::notification_center::banner_preferences(app);
+    if crate::notification_center::should_suppress_banner(
+        do_not_disturb,
+        follow_focus_assist,
+        crate::notification_center::query_user_notification_state(),
+    ) {
+        runtime
+            .queue
+            .lock_or_recover()
+            .settle_show(id, false, Instant::now());
         return false;
     }
     let shown = position_window(app, true);

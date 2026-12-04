@@ -7,7 +7,7 @@ import { useBrowser, withFixture } from '../support/harness.mjs';
 // Contract: docs/plans/settings-overhaul-contract.md sections 2-3.
 useBrowser();
 
-const PAGES = ['Appearance', 'Bars & clock', 'Shortcuts', 'Speech', 'Search', 'Automation', 'Updates & power', 'Advanced'];
+const PAGES = ['Get started', 'Appearance', 'Bars & clock', 'Shortcuts', 'Speech', 'Search', 'Automation', 'Updates & power', 'Advanced'];
 const wait = (page, source, arg) => page.waitForFunction(source, arg, { timeout: 10_000 });
 const ledger = (page, command) => page.evaluate((name) => window.overhaulFixture.ledger.filter((entry) => entry.command === name), command);
 
@@ -26,10 +26,10 @@ test('Settings overhaul journey: sidebar, search, inline toggle, highlight, Esca
   await withFixture('settings-overhaul', 'journey', {}, async ({ page, base }) => {
     await open(page, base);
 
-    // Sidebar: eight pages, Appearance current, only its section visible.
+    // Sidebar: nine pages, Appearance current, only its section visible.
     for (const label of PAGES) await pageButton(page, label).waitFor({ timeout: 10_000 });
     assert.match(await current(page), /^Appearance/);
-    assert.equal(await page.locator('section[data-settings-page]').count(), 8);
+    assert.equal(await page.locator('section[data-settings-page]').count(), 9);
     assert.equal(await page.locator('section[data-settings-page]:not([hidden])').count(), 1);
 
     // Appearance -> Shortcuts -> Appearance.

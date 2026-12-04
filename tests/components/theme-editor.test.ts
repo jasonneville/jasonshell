@@ -28,6 +28,8 @@ beforeEach(() => {
   const tauri = tauriMocks();
   const events = createMockEvents();
   ui = createUiStateIpc(events, 'settings-panel');
+  // A completed first-run tour: an empty ui-state document would open Settings on Get started (PRD-55).
+  ui.seed('preferences', { onboarding: { completedVersion: 1 } });
   // Rust owns settings, speech model and updater; Settings follows them on the state feed (beside `ui-state`).
   ui.feed.publish('settings', defaultShellSettings());
   ui.feed.publish('speech-model', { ...MISSING_SPEECH_MODEL });
@@ -57,6 +59,10 @@ async function openCopy() {
   const name = await view.findByRole('textbox', { name: 'Theme name', }) as HTMLInputElement;
   return { view, name };
 }
+
+// The first test pays the cold import of the whole production Settings surface (every lane added pages and controls), which
+// took 16-18s under full-suite CPU contention against the global 15s budget. The assertions are unchanged.
+vi.setConfig({ testTimeout: 45_000 });
 
 describe('custom theme editor acceptance through production Settings', () => {
   it('builtin exposes Create copy without destructive builtin editing actions', () => {

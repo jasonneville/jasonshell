@@ -21,7 +21,7 @@ Current shell surfaces:
 
 Core shell rule: the top and bottom bars reserve primary-monitor AppBar work area.
 
-Current truth boundary: workspace restoration is reserved and not implemented; startup commands are not executed automatically; automation forwarding accepts read-only and UI-navigation verbs, plus a fixed set of mutating verbs only when you switch on **Allow automation to make changes** in Settings (off by default); workspace and destructive verbs are always rejected; multi-monitor support is planning-only, with live shell ownership remaining a single-monitor runtime. Installers and updates are unsigned by default and have not been smoke-tested live (see [Install, updates and releases](#install-updates-and-releases)).
+Current truth boundary: workspace restoration is reserved and not implemented; startup commands are not executed automatically; automation forwarding accepts read-only and UI-navigation verbs, plus a fixed set of mutating verbs only when you switch on **Allow automation to make changes** in Settings (off by default); workspace and destructive verbs are always rejected; multi-monitor support is limited to opt-in, read-only task strips on secondary monitors (Settings → Bars & clock → Show bars on other monitors, off by default and not yet live-tested), with the primary shell remaining a single-monitor runtime. Installers and updates are unsigned by default and have not been smoke-tested live (see [Install, updates and releases](#install-updates-and-releases)).
 
 Screen snipping is implemented as a scoped native flow, but its native Windows journey is not yet certified. The crop control is appended after Sound in the existing top-bar order; its configurable fifth hotkey defaults to `Alt+S`. A legacy `Alt+S` assigned to Search is preserved and reported as an actionable conflict rather than silently remapped (for example: “Legacy Alt+S on Search preserved; snipping inactive until shortcut conflict repaired”). The original five hotkeys and control order remain unchanged; Process Manager adds `Alt+P`, Settings adds `Alt+O`, and Quick Commands adds `Alt+Q` as the sixth, seventh, and eighth global shortcuts.
 
@@ -30,6 +30,21 @@ Global shortcuts are editable in Settings. The eight-key editor is draft-based: 
 Renderer entry remains limited to the exact live top-bar instance; the trusted native dispatcher is the separate hotkey entry. The resulting capture/focus origin may be a supported concrete registered ordinary JasonShell surface or an external app, with live monotonic HWND/PID/thread identity; it does not use external foreground history. Retired snipping generations cannot create new native helpers. Preparation holds are passive (they do not show or refocus a helper), queued close cleanup does not wait on observer validation, and hotkey feedback is monotonic and sanitized for retry UI. These are covered by automated contracts, but persistent native freeze and the real cross-window hotkey journey remain unverified. Live Windows E2E is required for acceptance and was not executed.
 
 The repository backports the official Wry PR 1795 teardown ordering fix (commit [`3fbf592feab29ffb269778a6f5573746a2f25a4a`](https://github.com/tauri-apps/wry/commit/3fbf592feab29ffb269778a6f5573746a2f25a4a)) into vendored Wry 0.54.4 at `src-tauri/vendor/wry/`, selected through `[patch.crates-io]` in `src-tauri/Cargo.toml`. Native subclass removal now precedes controller COM release; this is a minimal backport, not a broad framework upgrade. Original Wry licenses and notices remain. The callback facade's pre-patch RED ordering evidence is recorded in `docs/evidence/snipping-postmerge-crash-evidence.md`; validation is not a claim that the native app crash is solved.
+
+## Install
+
+1. Download `JasonShell_<version>_x64-setup.exe` from the [GitHub Releases](https://github.com/jasonneville/jasonshell/releases) page and run it.
+2. It installs for your user only: no administrator rights, and no Node.js, Rust or Git needed. If WebView2 is missing, Setup fetches it automatically.
+3. Windows SmartScreen may warn ("Windows protected your PC") while releases are unsigned: choose **More info** then **Run anyway** only if you downloaded the installer from this repository's Releases page. Compare it with `SHA256SUMS.txt` from the same release if you want to be sure.
+4. Start JasonShell from the Start menu (Setup does not add it to Windows startup).
+
+First run: Settings opens once on **Get started**, a seven-step tour with a cheat sheet of your shortcuts; skip or finish it and it will not open by itself again (replay it from that page any time).
+
+Updates: **Settings > Updates & power** checks for a new release and installs it after you confirm the version.
+
+Voice input needs a speech model: open **Settings > Speech > Download speech model** (or import one yourself, see [Speech model setup](#speech-model-setup)).
+
+The "Requirements" and "First run bootstrap" sections below are for developers building from source.
 
 ## What this repo is for
 
@@ -46,7 +61,7 @@ It explores:
 - process management with guarded end-process actions
 - shell-adjacent surfaces like audio, calendar, settings, and tray
 
-## Requirements
+## Requirements (developer setup, building from source)
 
 - Windows
 - Node.js 20+
@@ -57,9 +72,13 @@ It explores:
 
 ## Speech model setup
 
-Fresh bootstrap and native builds do not require a model in the repository. Import the model once from the running app:
+Fresh bootstrap and native builds do not require a model in the repository. Get the model once from the running app.
 
-1. Start JasonShell with the normal [bootstrap](#first-run-bootstrap) or later-run command.
+**One click (recommended).** Open **Settings → Speech** and choose **Download speech model (~661 MB)**. Nothing downloads until you click. The app fetches the three int8 ONNX files of a pinned revision of `istupakov/parakeet-tdt-0.6b-v2-onnx` from Hugging Face, checks each file's size and SHA-256 against values built into the app, loads the model to validate it, and only then installs it. A progress bar shows the transfer and **Cancel download** stops it and removes the partial files; a failed or cancelled download leaves any installed model untouched. The model card lists the CC-BY-4.0 license; the pinned hashes prove file integrity, not model quality.
+
+**Import instead.** If you are offline or prefer your own copy:
+
+1. Start JasonShell with the normal [bootstrap](#first-run-bootstrap-developer-setup) or later-run command.
 2. Open **Settings → Speech** and choose **Import speech model**.
 3. Select a trusted Parakeet TDT 0.6b v2 int8 ONNX `.tar`, `.tar.gz`, or `.tgz` archive.
 4. Wait for validation and installation to finish. The app validates the staged archive and loads the model before reporting it ready.
@@ -70,7 +89,7 @@ The installed model is kept in JasonShell's per-user local application data, is 
 
 Optional download source: [Handy's v0.6.0 model registry](https://github.com/cjpais/Handy/blob/v0.6.0/src-tauri/src/managers/model.rs) lists [the Parakeet v2 int8 archive](https://blob.handy.computer/parakeet-v2-int8.tar.gz). Use only an archive you trust. The registry link is provenance guidance, not a pinned hash or a license clearance; archive contents, revision, compatibility, and applicable usage terms have not been independently verified.
 
-## First run bootstrap
+## First run bootstrap (developer setup)
 
 Use this exact PowerShell bootstrap on first run; import a speech model after the app starts.
 
@@ -147,7 +166,7 @@ npm run tauri dev
 
 ### Custom themes
 
-Settings opens as a 960x640 flyout under the top bar (smaller on small screens) with a grouped sidebar: Appearance, Bars & clock, Shortcuts, Speech, Search, Automation, Updates & power, and Advanced. Use **Search settings** (Ctrl+F or `/`) to find any setting, flip simple toggles and selects right from the results, and jump to the rest. Badges flag updates, speech model problems, plugin errors and shortcut conflicts; a dot marks unsaved shortcut or theme drafts, which survive switching pages. **Exit JasonShell** sits at the bottom of the sidebar.
+Settings opens as a 960x640 flyout under the top bar (smaller on small screens) with a grouped sidebar: Get started, Appearance, Bars & clock, Shortcuts, Speech, Search, Automation, Updates & power, and Advanced. Use **Search settings** (Ctrl+F or `/`) to find any setting, flip simple toggles and selects right from the results, and jump to the rest. Badges flag updates, speech model problems, plugin errors and shortcut conflicts; a dot marks unsaved shortcut or theme drafts, which survive switching pages. **Exit JasonShell** sits at the bottom of the sidebar.
 
 Settings → Appearance includes the custom-theme editor. Select a built-in or saved theme, then use **Create copy** (or **Duplicate theme**) to make a named custom theme. Built-in themes remain unchanged. Saved custom themes can be edited, renamed through **Theme name**, duplicated, or deleted; deleting the active theme applies **Base Dark**.
 
@@ -163,7 +182,7 @@ The Control Plane window is gone: it had no working actions. The search row that
 
 After acceptance, the native JasonShell process exits within three seconds. This hard exit is independent of Tauri and cleanup completion. JasonShell-owned Quick Command job trees are verified when possible; verification may fail without blocking exit, and the kernel kill-on-close fallback is not a verified-drained result. AppBar and Explorer work is best effort and early, and never blocks exit. Only preaccept rejection is reported in the UI; there is no postaccept status, recovery screen, retry, or retained/reportable failure state. This is JasonShell exit, not an OS shutdown or whole-PC restart operation; no OS power action is performed. Live Windows/AppBar acceptance remains consent-gated and is not claimed here.
 
-Two other confirmed actions end the shell through this same graceful path rather than by killing it: installing an update you confirmed in **Settings → Updates**, and the installer's "close JasonShell" step after you answer Yes in Setup. Neither runs unattended.
+Two other confirmed actions end the shell through this same graceful path rather than by killing it: installing an update you confirmed in **Settings > Updates & power**, and the installer's "close JasonShell" step after you answer Yes in Setup. Neither runs unattended.
 
 Quick Command launch requires Windows job assignment at process creation, available on Windows 10 and later. If Windows cannot assign the job atomically, JasonShell refuses the launch rather than starting an untracked process.
 
@@ -177,6 +196,11 @@ Quick Command launch requires Windows job assignment at process creation, availa
 - hosts shell controls and search entry
 - opens settings, search, Stack Browser, terminal, Quick Commands, tray, audio, and calendar
 - reserves AppBar work area on the primary monitor
+- shows system status next to the clock: CPU, memory and system-drive free space (each opens Process Manager), network and battery (read-only; battery turns amber at 20% and red at 10%). Disk is off by default; switch any of them under Settings → Bars & clock → Top bar widgets. Narrow bars hide disk first, then memory, CPU and network
+- shows the system now-playing track (Spotify, browsers and other media apps) with play/pause and skip controls; switch it off under Settings → Bars & clock → Now playing. No album art
+- shows the current virtual desktop next to the clock when you have more than one (click it to open Task View); Settings → Bars & clock → Show windows from all desktops lists windows from every desktop in the bottom bar (off by default)
+- can show a task strip on your other monitors: Settings → Bars & clock → Show bars on other monitors (off by default) gives every secondary monitor a bottom strip listing only that monitor's windows, plus a clock. It is read-only (click to switch to a window; no launchers, previews or menus) and has no top bar. A monitor where Windows still shows its own taskbar is skipped, so turn off "Show taskbar on all displays" in Windows taskbar settings to use it there. Not yet smoke-tested on real multi-monitor hardware
+- has a notification center: the bell opens a flyout listing recent Windows notifications (grouped by app, dismissable, with an unread badge) and your Quick Command completions, plus a Do Not Disturb switch that silences JasonShell's own banners and chimes (they stay listed) and follows Windows Focus Assist unless turned off. Reading other apps' notifications needs Windows notification access and a packaged or development-registered identity (`scripts/register-notification-identity.ps1`); without it only JasonShell's own entries appear. Do Not Disturb does not silence other apps' Windows toasts, and JasonShell never changes Focus Assist. Clear all removes only the Windows notifications shown in the list (plus JasonShell's own entries), never ones you cannot see
 
 ### Bottom bar
 
@@ -374,7 +398,7 @@ Build an installer with `npm run release:build` (add `-- --dry-run` to print the
 
 - **Unsigned by default.** Without a code-signing certificate configured at build time the installer is unsigned, Windows SmartScreen will warn, and the build log and `release-manifest.json` say so. No signing key or certificate is generated or stored in this repository, and no signed release has been published.
 - **Install and uninstall never kill the shell.** If JasonShell is running, Setup asks first and then has the shell exit the same way **Exit JasonShell** does (taskbar restored); silent installs refuse instead. Setup does not add JasonShell to Windows startup and does not start it on its own. Uninstall keeps your settings, state and speech models.
-- **Updates are opt-in and Settings-only.** **Settings → Updates** can check for, download and install an update, but only when the build was configured with an update public key and https endpoint; otherwise it says updates are not configured. Nothing downloads or installs automatically, the package signature is verified, downgrades are refused, and installing needs your confirmation of the exact version, after which the shell exits gracefully and the installer runs.
+- **Updates are opt-in and Settings-only.** **Settings > Updates & power** can check for, download and install an update, but only when the build was configured with a public key and an endpoint (explicit, or derived from the GitHub repository); otherwise it says updates are not configured. Nothing downloads or installs automatically, the package signature is verified, downgrades are refused, and installing needs your confirmation of the exact version, after which the shell exits gracefully and the installer runs.
 - Live installer, upgrade, uninstall and update-flow behavior has not been smoke-tested; the consent-gated checklist is in `docs/smoke-test-windows.md`.
 
 Other tooling: `npm run motion:check` verifies the generated spring-motion tokens in `src/ui/tokens.css` against `scripts/generate-motion-tokens.mjs` (`npm run motion:generate` rewrites them; `npm run check` runs the check).
@@ -458,12 +482,12 @@ Validation note:
 
 - prototype, not final shell product
 - primary-monitor AppBar reservation is the current runtime target
-- multi-monitor support is planning-only; live shell ownership remains a single-monitor runtime until implemented and live-tested
+- multi-monitor support is limited to the opt-in, read-only secondary-monitor task strips (off by default, not yet live-tested on real multi-monitor hardware); the top bar, launchers and the primary shell stay on the primary monitor
 - workspace restoration is reserved and not implemented
 - workspace startup commands are not executed automatically
 - mutating automation verbs need the Settings switch (off by default); workspace and destructive verbs are always rejected
 - installer, update flow, lazy-window first open, speech idle unload, clipboard history, window snap, custom hotkeys and voice commands have automated evidence only; live Windows smoke is pending and consent-gated
-- builds are unsigned unless a certificate is configured; the updater is disabled unless a key and endpoint are configured
+- builds are unsigned unless a certificate is configured; the updater is disabled unless a public key and an endpoint (explicit, or derived from the GitHub repository) are configured
 - lifecycle handling (Explorer restart, display/DPI, session/power, end-session, watchdog) is covered by unit and hidden-window tests only; live behavior needs consent-gated smoke
 - tray behavior needs caution
 - native Windows behaviors require manual smoke

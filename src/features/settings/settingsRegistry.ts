@@ -50,7 +50,15 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
   plain('custom', 'bars-clock.date-format-examples', 'bars-clock', 'Date format examples', ['date', 'preset', 'preview']),
   toggle('bars-clock.24-hour-time', 'bars-clock', '24-hour time', 'clock.use24Hour', ['24h', 'military', 'am pm', 'time format']),
   toggle('bars-clock.show-seconds', 'bars-clock', 'Show seconds', 'clock.showSeconds', ['time', 'clock', 'second hand']),
-  toggle('bars-clock.lock-top-bar', 'bars-clock', 'Lock top bar', 'bars.lockTopBar', ['shell bar', 'height', 'resize', 'header']),
+  toggle('bars-clock.widget-battery', 'bars-clock', 'Battery widget', 'topBarWidgets.battery', ['top bar', 'status', 'power', 'charge', 'laptop']),
+  toggle('bars-clock.widget-network', 'bars-clock', 'Network widget', 'topBarWidgets.network', ['top bar', 'status', 'wifi', 'wi-fi', 'internet', 'ethernet', 'connection']),
+  toggle('bars-clock.widget-cpu', 'bars-clock', 'CPU widget', 'topBarWidgets.cpu', ['top bar', 'status', 'processor', 'usage', 'load']),
+  toggle('bars-clock.widget-memory', 'bars-clock', 'Memory widget', 'topBarWidgets.memory', ['top bar', 'status', 'ram', 'usage']),
+  toggle('bars-clock.widget-disk', 'bars-clock', 'Disk widget', 'topBarWidgets.disk', ['top bar', 'status', 'storage', 'drive', 'free space']),
+  toggle('bars-clock.show-all-desktops', 'bars-clock', 'Show windows from all desktops', 'taskbar.showAllDesktops', ['virtual desktop', 'task view', 'taskbar', 'bottom bar', 'windows', 'workspace']),
+  toggle('bars-clock.secondary-monitor-bars', 'bars-clock', 'Show bars on other monitors', 'ui.secondaryMonitorBars', ['multiple monitors', 'second monitor', 'multi-monitor', 'secondary display', 'taskbar on all displays', 'all displays', 'extended desktop']),
+  toggle('bars-clock.widget-media', 'bars-clock', 'Now playing', 'topBar.mediaWidget', ['top bar', 'music', 'spotify', 'media', 'song', 'player']),
+  toggle('bars-clock.lock-top-bar','bars-clock', 'Lock top bar', 'bars.lockTopBar', ['shell bar', 'height', 'resize', 'header']),
   toggle('bars-clock.lock-bottom-bar', 'bars-clock', 'Lock bottom bar', 'bars.lockBottomBar', ['shell bar', 'height', 'resize', 'footer', 'taskbar']),
 
   // Shortcuts
@@ -60,7 +68,8 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
   plain('custom', 'shortcuts.terminal-keybindings', 'shortcuts', 'Terminal keybindings', ['terminal', 'copy', 'paste', 'keys', 'reset', 'record']),
 
   // Speech
-  plain('action', 'speech.import-speech-model', 'speech', 'Import speech model', ['parakeet', 'dictation', 'voice', 'offline', 'archive', 'tar', 'install']),
+  plain('action', 'speech.download-speech-model', 'speech', 'Download speech model', ['speech model', 'parakeet', 'dictation', 'voice']),
+  plain('action', 'speech.import-speech-model','speech', 'Import speech model', ['parakeet', 'dictation', 'voice', 'offline', 'archive', 'tar', 'install']),
   plain('action', 'speech.import-speech-model-folder', 'speech', 'Import speech model folder', ['parakeet', 'dictation', 'voice', 'offline', 'directory']),
 
   // Search
@@ -78,7 +87,11 @@ export const SETTINGS_REGISTRY: readonly SettingsRegistryEntry[] = [
 
   // Advanced
   select('advanced.stack-browser-terminal', 'advanced', 'Stack Browser terminal', 'advanced.stackTerminalProfile', ['stack', 'profile', 'windows terminal', 'shell', 'powershell']),
-  select('advanced.completion-sound', 'advanced', 'Completion sound', 'advanced.completionSound', ['quick command', 'chime', 'audio', 'notification', 'droplet', 'preview'])
+  select('advanced.completion-sound', 'advanced', 'Completion sound', 'advanced.completionSound', ['quick command', 'chime', 'audio', 'notification', 'droplet', 'preview']),
+
+  // Get started (last: on an equal rank the established settings come first)
+  plain('custom', 'welcome.cheat-sheet', 'welcome', 'Keyboard shortcuts cheat sheet', ['hotkeys', 'keys', 'shortcut list', 'help', 'reference']),
+  plain('action', 'welcome.replay-tour', 'welcome', 'Replay the tour', ['onboarding', 'welcome', 'tutorial', 'introduction', 'first run', 'help'])
 ];
 
 export const SETTINGS_INLINE_KEYS: readonly string[] = SETTINGS_REGISTRY.flatMap((entry) => (entry.inline ? [entry.inline.key] : []));

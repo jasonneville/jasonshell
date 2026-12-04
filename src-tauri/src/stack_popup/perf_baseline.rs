@@ -524,6 +524,9 @@ fn payload_sizes(form: &str, distinct_icons: &[String]) {
             notification_count: 0,
             attention_state: TaskbarWindowAttentionState::Idle,
             toast_count: 0,
+            on_current_desktop: true,
+            desktop_index: None,
+            monitor_key: String::new(),
         })
         .collect();
     let with_icons = serde_json::to_vec(&windows)

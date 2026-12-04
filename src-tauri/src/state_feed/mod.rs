@@ -49,10 +49,14 @@ pub enum StateTopic {
     SpeechHistory,
     SpeechModel,
     Updater,
+    SystemStatus,
+    Media,
+    VirtualDesktops,
+    NotificationCenter,
 }
 
 impl StateTopic {
-    pub const ALL: [StateTopic; 12] = [
+    pub const ALL: [StateTopic; 16] = [
         StateTopic::Settings,
         StateTopic::UiState,
         StateTopic::StackPins,
@@ -65,6 +69,10 @@ impl StateTopic {
         StateTopic::SpeechHistory,
         StateTopic::SpeechModel,
         StateTopic::Updater,
+        StateTopic::SystemStatus,
+        StateTopic::Media,
+        StateTopic::VirtualDesktops,
+        StateTopic::NotificationCenter,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -81,6 +89,10 @@ impl StateTopic {
             StateTopic::SpeechHistory => "speech-history",
             StateTopic::SpeechModel => "speech-model",
             StateTopic::Updater => "updater",
+            StateTopic::SystemStatus => "system-status",
+            StateTopic::Media => "media",
+            StateTopic::VirtualDesktops => "virtual-desktops",
+            StateTopic::NotificationCenter => "notification-center",
         }
     }
 
@@ -100,9 +112,16 @@ impl StateTopic {
             | StateTopic::TaskbarLaunchers
             | StateTopic::TrayIcons
             | StateTopic::SpeechHistory => 256 * 1024,
+            // At most 100 entries of capped text (200 + 500 + 100 chars of up to 4 bytes each, plus a bounded id):
+            // about 380 KiB worst case, pinned by `notification_center_model.rs`.
+            StateTopic::NotificationCenter => 512 * 1024,
             // 20 runs x (16 KiB stdout + 16 KiB stderr + 256 transcript entries).
             StateTopic::QuickCommandHistory => 8 * 1024 * 1024,
             StateTopic::SpeechStatus => 8 * 1024,
+            StateTopic::SystemStatus => 8 * 1024,
+            StateTopic::Media => 16 * 1024,
+            // At most a few dozen desktops: ids and capped names.
+            StateTopic::VirtualDesktops => 16 * 1024,
             StateTopic::SpeechModel | StateTopic::Updater => 16 * 1024,
         }
     }
@@ -368,9 +387,14 @@ impl Shared {
             };
             if active {
                 self.start_worker(topic);
-            } else if let Some(worker) = self.workers().remove(topic.name()) {
-                worker.stop();
-                sources::demand_changed(topic, false);
+            } else {
+                // Take the worker out first: the `workers` guard must be gone before `demand_changed`, because a
+                // stop hook may join a thread (the virtual desktop watcher) whose `notify` locks `workers`.
+                let removed = self.workers().remove(topic.name());
+                if let Some(worker) = removed {
+                    worker.stop();
+                    sources::demand_changed(&self.app, topic, false);
+                }
             }
         }
     }
@@ -383,7 +407,7 @@ impl Shared {
         if let Some(old) = self.workers().insert(topic.name(), worker.clone()) {
             old.stop();
         }
-        sources::demand_changed(topic, true);
+        sources::demand_changed(&self.app, topic, true);
         if let Some((epoch, version)) = self.hub.position(topic.name()) {
             tracing::debug!(
                 topic = topic.name(),
@@ -403,7 +427,10 @@ impl Shared {
                 topic = topic.name(),
                 "state feed dispatcher could not start"
             );
-            self.workers().remove(topic.name());
+            let removed = self.workers().remove(topic.name());
+            drop(removed);
+            // `demand_changed(true)` already started the topic's source (watcher, media worker); undo it.
+            sources::demand_changed(&self.app, topic, false);
         }
     }
 
@@ -458,8 +485,8 @@ impl Shared {
     fn shutdown(self: &Arc<Self>) {
         self.shut_down.store(true, Ordering::Release);
         self.hub.shutdown();
-        let workers: Vec<_> = self.workers().drain().map(|(_, worker)| worker).collect();
-        for worker in workers {
+        let drained: Vec<_> = self.workers().drain().collect();
+        for (_, worker) in &drained {
             worker.stop();
         }
         // Deliberate detach: only admission closes, nothing waits. A dispatcher may be inside a blocking source
@@ -468,16 +495,34 @@ impl Shared {
         // flag and returns on its own; no frame is produced after `hub.shutdown()` (pump is a no-op).
         let _ = self.group.close();
         self.apply_demand();
+        // The drained workers never reach `apply_demand`'s stop edge, so their sources are told here, outside the
+        // `workers` lock: a topic's stop hook (media session, status sampler, virtual desktop watcher) runs on exit.
+        let _gate = self
+            .demand_gate
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for (name, _) in drained {
+            if let Some(topic) = StateTopic::from_name(name) {
+                sources::demand_changed(&self.app, topic, false);
+            }
+        }
     }
 }
 
 /// Managed state of the feed (cheap to clone out of the app).
 pub(crate) struct StateFeed(Arc<Shared>);
 
+/// `Hub::subscribe`'s second check for the dynamic `secondary-bar-<n>` family: the label grammar on exactly the
+/// strip topics (`topics::topic_admits_label`) AND a registered, live strip (`secondary_bars::is_live`), so a
+/// concrete label that the `secondary-bar-*` ACL glob admits but no live strip owns is refused.
+fn admit_secondary_bar(topic: &str, label: &str) -> bool {
+    topics::topic_admits_label(topic, label) && crate::secondary_bars::is_live(label)
+}
+
 /// Creates the feed. Call once from setup, before any window can subscribe.
 pub(crate) fn install(app: &tauri::App) {
     let shared = Arc::new(Shared {
-        hub: Hub::new(Config::DEFAULT, topics::TOPICS),
+        hub: Hub::with_admission(Config::DEFAULT, topics::TOPICS, admit_secondary_bar),
         origin: Instant::now(),
         app: app.handle().clone(),
         workers: Mutex::new(HashMap::new()),
@@ -518,7 +563,8 @@ pub(crate) fn drop_window<R: Runtime>(app: &AppHandle<R>, label: &str, instance:
 }
 
 /// Graceful exit: every subscriber gets `closed{shutdown}`, workers stop, later subscriptions are refused.
-/// Never waits for a worker.
+/// Never waits for a dispatcher. Topic stop hooks run here, and the virtual desktop watcher's join is bounded (its
+/// wait is interruptible; at worst it finishes a 100 ms debounce).
 pub(crate) fn shutdown(app: &AppHandle) {
     if let Some(shared) = feed(app) {
         shared.shutdown();

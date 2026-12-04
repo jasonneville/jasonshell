@@ -874,7 +874,10 @@ fn prewarm_creates_each_label_hidden_with_no_pending_open() {
             "{label}: no pending open or show"
         );
         // The mock runtime reports every window visible, so hidden-ness is asserted on the registry above.
-        assert!(handle.get_webview_window(label).is_some(), "{label}: window exists");
+        assert!(
+            handle.get_webview_window(label).is_some(),
+            "{label}: window exists"
+        );
     }
 }
 
@@ -911,7 +914,11 @@ fn a_user_open_during_prewarm_creation_shares_the_one_window_and_runs_once() {
     assert_eq!(opener.join().expect("opener").expect("open"), Some(9));
     prewarming.join().expect("prewarm");
     assert_eq!(created(&handle), 1, "single flight: exactly one instance");
-    assert_eq!(*order.lock().expect("order"), vec![9], "job ran exactly once");
+    assert_eq!(
+        *order.lock().expect("order"),
+        vec![9],
+        "job ran exactly once"
+    );
 }
 
 #[test]

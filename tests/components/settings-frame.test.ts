@@ -75,23 +75,23 @@ const hides = () => tauriMocks().invoke.mock.calls.filter(([command]) => command
 const calls = (name: string) => tauriMocks().invoke.mock.calls.filter(([command]) => command === name);
 
 describe('Settings frame: sidebar, pages and chrome', () => {
-  it('renders the Settings sections nav with the eight page buttons in order and Appearance current', async () => {
+  it('renders the Settings sections nav with the nine page buttons in order and Appearance current', async () => {
     const { nav, navButton } = await mount();
     const labels = SETTINGS_PAGES.map((page) => page.label);
-    expect(labels).toEqual(['Appearance', 'Bars & clock', 'Shortcuts', 'Speech', 'Search', 'Automation', 'Updates & power', 'Advanced']);
+    expect(labels).toEqual(['Get started', 'Appearance', 'Bars & clock', 'Shortcuts', 'Speech', 'Search', 'Automation', 'Updates & power', 'Advanced']);
     const buttons = labels.map((label) => navButton(label));
     const order = within(nav).getAllByRole('button');
     const indexes = buttons.map((button) => order.indexOf(button));
     expect(indexes.every((index) => index >= 0)).toBe(true);
     expect([...indexes].sort((a, b) => a - b)).toEqual(indexes);
-    expect(buttons.map((button) => button.getAttribute('aria-current'))).toEqual(['page', null, null, null, null, null, null, null]);
+    expect(buttons.map((button) => button.getAttribute('aria-current'))).toEqual([null, 'page', null, null, null, null, null, null, null]);
     for (const heading of ['Personalize', 'Input', 'Search & automation', 'System']) expect(within(nav).getByText(heading)).toBeTruthy();
   });
 
   it('switches pages with hidden, keeps every page mounted and moves aria-current', async () => {
     const { view, navButton, page } = await mount();
     const ids = SETTINGS_PAGES.map((p) => p.id);
-    expect(view.container.querySelectorAll('section[data-settings-page]')).toHaveLength(8);
+    expect(view.container.querySelectorAll('section[data-settings-page]')).toHaveLength(9);
     for (const id of ids) expect(page(id), id).toBeTruthy();
     expect(page('appearance').hasAttribute('hidden')).toBe(false);
     for (const id of ids.filter((id) => id !== 'appearance')) expect(page(id).hasAttribute('hidden'), id).toBe(true);
@@ -101,7 +101,7 @@ describe('Settings frame: sidebar, pages and chrome', () => {
     expect(navButton('Appearance').getAttribute('aria-current')).toBeNull();
     expect(page('shortcuts').hasAttribute('hidden')).toBe(false);
     expect(page('appearance').hasAttribute('hidden')).toBe(true);
-    expect(view.container.querySelectorAll('section[data-settings-page]')).toHaveLength(8);
+    expect(view.container.querySelectorAll('section[data-settings-page]')).toHaveLength(9);
     expect(within(page('shortcuts')).getByRole('heading', { level: 2, name: 'Shortcuts' })).toBeTruthy();
 
     await fireEvent.click(navButton('Appearance'));
@@ -146,8 +146,8 @@ describe('Settings frame: sidebar, pages and chrome', () => {
     await waitFor(() => expect(document.activeElement).toBe(navButton('Updates & power')));
 
     await fireEvent.keyDown(navButton('Updates & power'), { key: 'Home' });
-    await waitFor(() => expect(document.activeElement).toBe(navButton('Appearance')));
-    expect(navButton('Appearance').getAttribute('aria-current')).toBe('page');
+    await waitFor(() => expect(document.activeElement).toBe(navButton('Get started')));
+    expect(navButton('Get started').getAttribute('aria-current')).toBe('page');
     expect(page('advanced').hasAttribute('hidden')).toBe(true);
   });
 

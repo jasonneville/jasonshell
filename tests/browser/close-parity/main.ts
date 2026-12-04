@@ -25,6 +25,9 @@ const feed = createFakeStateFeed({
   'speech-history': []
 });
 mockIPC((command, payload) => {
+  // The tray panel pins its hover preview through a Rust relay on press/focus (feat(tray) b9542ba). It is not the close
+  // action under test, so it is acknowledged without entering the close-IPC ledger.
+  if (command === 'relay_shell_event') return;
   ledger.push(command);
   if (feed.handles(command)) return feed.invoke(command, payload as Record<string, unknown>, windowLabel);
   switch (command) {

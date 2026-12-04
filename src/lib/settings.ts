@@ -1,5 +1,5 @@
 import { invoke } from '../ipc/invoke.js';
-import type { AutomationSettings as GeneratedAutomationSettings, CustomHotkey } from '../ipc/bindings.js';
+import type { AutomationSettings as GeneratedAutomationSettings, CustomHotkey, NotificationSettings as GeneratedNotificationSettings, TaskbarSettings as GeneratedTaskbarSettings } from '../ipc/bindings.js';
 import { serialInvoke } from './ipcLane.js';
 import type { WorkspaceProfile } from './workspaces';
 import { defaultSearchSettings } from './searchSettings.js';
@@ -45,6 +45,8 @@ export interface ShellUiSettings {
   lockBottomBarHeight: boolean;
   topBarHeightLogical: number;
   bottomBarHeightLogical: number;
+  /** Opt-in bottom task strips on every non-primary monitor (Rust-owned; absent in older files = off). */
+  secondaryMonitorBars?: boolean;
 }
 
 export type ShellTaskHistoryEntry = Record<string, unknown>;
@@ -55,6 +57,12 @@ export interface StackBrowserSettings {
 
 /** Both switches are off unless the user turned them on in Settings. */
 export type AutomationSettings = Required<GeneratedAutomationSettings>;
+
+/** `showAllDesktops` lists windows from every virtual desktop in the bottom bar; off unless turned on in Settings. */
+export type TaskbarSettings = Required<GeneratedTaskbarSettings>;
+
+/** `doNotDisturb` drops JasonShell banners and chimes; `followFocusAssist` (on by default) also does so in Windows quiet states. */
+export type NotificationSettings = Required<GeneratedNotificationSettings>;
 
 export interface ShellSettings {
   schema: typeof SETTINGS_SCHEMA;
@@ -67,6 +75,10 @@ export interface ShellSettings {
   stackBrowser: StackBrowserSettings;
   hotkeys: StandardHotkeySettings;
   automation: AutomationSettings;
+  /** Bottom-bar window list options (Rust-owned, off by default). */
+  taskbar: TaskbarSettings;
+  /** Do Not Disturb (off) and Focus Assist handling (followed) for JasonShell banners; Rust-owned. */
+  notifications: NotificationSettings;
   customHotkeys: CustomHotkey[];
 }
 
@@ -88,7 +100,8 @@ export function defaultShellSettings(): ShellSettings {
       lockTopBarHeight: true,
       lockBottomBarHeight: true,
       topBarHeightLogical: 23.4,
-      bottomBarHeightLogical: 32.4
+      bottomBarHeightLogical: 32.4,
+      secondaryMonitorBars: false
     },
     search: searchSettings.search,
     workspaces: [],
@@ -97,6 +110,8 @@ export function defaultShellSettings(): ShellSettings {
     stackBrowser: defaultStackBrowserSettings(),
     hotkeys: defaultStandardHotkeySettings(),
     automation: { allowMutations: false, allowVoiceMutations: false },
+    taskbar: { showAllDesktops: false },
+    notifications: { doNotDisturb: false, followFocusAssist: true },
     customHotkeys: []
   };
 }

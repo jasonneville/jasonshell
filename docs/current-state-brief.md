@@ -25,11 +25,11 @@ Reserved or planning-only behavior:
 
 Tier 3 runtime facts (details in `master_spec.md`; live smoke pending and consent-gated):
 
-- six of eighteen windows are created at startup; twelve are lazy with a readiness-gated first open and seven stateless flyouts are torn down after 10 minutes hidden (`lazy_windows.rs`)
+- six of nineteen windows are created at startup; thirteen are lazy with a readiness-gated first open and eight stateless flyouts are torn down after 10 minutes hidden (`lazy_windows.rs`)
 - the speech model loads on first use and unloads after 5 idle minutes; status `unloaded` means installed but not loaded
 - search has `Ctrl+K` result actions, memory-only opt-in clipboard history, window snap, declarative plugins (`docs/search-plugins.md`), and Rust-owned usage and panel-size state
 - shared state reaches renderers through the state feed (12 topics: `settings`, `ui-state`, `stack-pins`, `taskbar-windows`, `taskbar-launchers`, `audio`, `tray-icons`, `quick-command-history`, `speech-status`, `speech-history`, `speech-model`, `updater`); the matching events and pull commands are gone. Process list, System Info, terminal output, quick-command output and search progress deliberately stay on their own paths (reasons in `master_spec.md`). Never save from a frame reaction unless the value truly differs
-- nine panels play a <=140 ms exit before native hides them (dismissal takes logical effect at the request; native hide after ack or 180 ms) and may sit on a system backdrop (`appearance.backdrop` auto|on|off; Windows 11 22H2+ automatic, Windows 10 only with `on`, experimental)
+- ten panels play a <=140 ms exit before native hides them (dismissal takes logical effect at the request; native hide after ack or 180 ms) and may sit on a system backdrop (`appearance.backdrop` auto|on|off; Windows 11 22H2+ automatic, Windows 10 only with `on`, experimental)
 - installer, updater and release pipeline exist but builds are unsigned by default (`docs/release.md`)
 
 Screen snipping is a current scoped surface with a pending native journey. It uses the existing primary-monitor AppBar shell scope, freezes all enumerated monitors for the capture, and does not change AppBar ownership. The native capture flow includes exact top-bar/overlay/preview instance authorization, binary image per monitor, first-monitor selection binding, truthful clipboard outcomes, a non-activating Copy/Save/Dismiss preview, and a path-free native picker save path. It has no annotations, spanning mode, autosave, history, upload, or renderer-controlled paths/handles. Legacy `Alt+S` bindings remain unchanged and disable the new fifth snipping binding until the conflict is repaired.

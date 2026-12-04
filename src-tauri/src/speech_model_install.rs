@@ -43,9 +43,30 @@ impl Drop for Staging {
     }
 }
 
+/// Removes `staging-*` directories left by a crash or hard exit. Only one model operation runs at a time
+/// (the caller holds the model-operation reservation), so none of them is live. Best effort; installed
+/// `model-*` generations and links are never touched.
+fn remove_orphaned_staging(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let is_staging = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with("staging-"));
+        let plain_dir = fs::symlink_metadata(entry.path())
+            .is_ok_and(|metadata| metadata.is_dir() && !is_reparse(&metadata));
+        if is_staging && plain_dir {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn create_staging(app_data: &Path) -> Result<(Staging, PathBuf), String> {
     let root = app_data.join("speech-models");
     fs::create_dir_all(&root).map_err(|_| STORAGE)?;
+    remove_orphaned_staging(&root);
     let previous = fs::read_dir(&root)
         .map_err(|_| STORAGE)?
         .filter_map(Result::ok)
@@ -81,6 +102,30 @@ where
     })?;
     fs::rename(&staging.0, &installed).map_err(|_| STORAGE)?;
     Ok(installed)
+}
+
+/// Why a downloaded install failed: the caller's own fill step, or staging/validation/publish.
+#[derive(Debug)]
+pub enum DownloadedInstallError<E> {
+    Fill(E),
+    Install(String),
+}
+
+/// Shares staging and atomic publish with the archive/folder imports for a network download. `fill`
+/// writes the three model files into the (private) staging directory; `validate` then runs once with
+/// the real loader before the generation is published. Staging is removed on every error.
+pub fn install_downloaded<E, Fill, V>(
+    app_data: &Path,
+    fill: Fill,
+    validate: V,
+) -> Result<PathBuf, DownloadedInstallError<E>>
+where
+    Fill: FnOnce(&Path) -> Result<(), E>,
+    V: FnOnce(&Path) -> Result<(), String>,
+{
+    let (staging, installed) = create_staging(app_data).map_err(DownloadedInstallError::Install)?;
+    fill(&staging.0).map_err(DownloadedInstallError::Fill)?;
+    publish(&staging, installed, validate).map_err(DownloadedInstallError::Install)
 }
 
 fn is_reparse(metadata: &fs::Metadata) -> bool {

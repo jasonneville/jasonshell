@@ -87,3 +87,16 @@ export function handleUiStateCommand(command: string, args: any): unknown {
   }
   return { snapshot: changed ? commit() : snapshot(doc, readOnly), skipped: [] };
 }
+
+/**
+ * A fresh document is a first run and opens Settings on "Get started" (PRD-55), which hides the page a fixture's journey
+ * drives. Fixtures about other pages call this before mounting so they start from a completed tour; it leaves an existing
+ * document (a reload, a second page of the same context) untouched. tests/browser/specs/onboarding.spec.mjs covers the first run.
+ */
+export function seedCompletedOnboarding(): void {
+  try {
+    if (localStorage.getItem(DOC_KEY)) return;
+    const empty = { revision: 0, value: null };
+    localStorage.setItem(DOC_KEY, JSON.stringify({ revision: 1, sections: { preferences: { revision: 1, value: { onboarding: { completedVersion: 1 } } }, themes: empty, launcherOrder: empty, controlOrder: empty, searchUsage: empty, searchPanel: empty } }));
+  } catch { /* storage unavailable: the fixture then starts as a first run */ }
+}

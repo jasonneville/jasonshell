@@ -178,7 +178,7 @@ const FULLSCREEN_RECT_TOLERANCE: i32 = 2;
 static FULLSCREEN_GUARD_WAKE_COUNT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
-enum AppBarEdge {
+pub(crate) enum AppBarEdge {
     Top,
     Bottom,
 }
@@ -446,6 +446,8 @@ fn finish_activation(
         }
         // Lifecycle handlers skip until the phase is committed; re-verify now.
         crate::shell_lifecycle::request_verification();
+        // Opt-in secondary strips are created only from here on (no-op while the setting is off).
+        crate::shell_lifecycle::request_secondary_reconcile();
         restore_if_exit_accepted_after_commit(
             crate::graceful_exit::is_exit_accepted(app_handle),
             || cleanup_shell_surfaces(app_handle),
@@ -522,6 +524,9 @@ pub(crate) fn restore_on_shell_exit(app: &AppHandle) {
     {
         tracing::error!("AppBar restoration was incomplete during JasonShell exit");
     }
+    // The primary shell is restored first; only then are the opt-in secondary strips released (each ABM
+    // reservation removed, then its window destroyed). No-op when none were ever created.
+    crate::secondary_bars::shutdown();
 }
 
 /// How long the restore lane waits for a busy activation/cleanup phase. Below the
@@ -1260,7 +1265,7 @@ fn commit_activation_plan(
     Ok(())
 }
 
-fn register_appbar(hwnd: HWND) -> AppResult<()> {
+pub(crate) fn register_appbar(hwnd: HWND) -> AppResult<()> {
     let mut appbar = new_appbar_data(hwnd, RECT::default());
     let result = unsafe { SHAppBarMessage(ABM_NEW, &mut appbar) };
 
@@ -1271,7 +1276,7 @@ fn register_appbar(hwnd: HWND) -> AppResult<()> {
     Ok(())
 }
 
-fn reserve_appbar(hwnd: HWND, edge: AppBarEdge, desired_rect: RECT) -> AppResult<RECT> {
+pub(crate) fn reserve_appbar(hwnd: HWND, edge: AppBarEdge, desired_rect: RECT) -> AppResult<RECT> {
     let mut appbar = new_appbar_data(hwnd, desired_rect);
     appbar.uEdge = edge.as_u32();
     let desired_thickness = rect_thickness(desired_rect, edge);
@@ -1291,7 +1296,7 @@ fn reserve_appbar(hwnd: HWND, edge: AppBarEdge, desired_rect: RECT) -> AppResult
     Ok(normalize_rect_thickness(appbar.rc, edge, desired_thickness))
 }
 
-fn unregister_appbar(hwnd: HWND) -> AppResult<()> {
+pub(crate) fn unregister_appbar(hwnd: HWND) -> AppResult<()> {
     let mut appbar = new_appbar_data(hwnd, RECT::default());
     unsafe {
         let result = SHAppBarMessage(ABM_REMOVE, &mut appbar);
@@ -1563,7 +1568,7 @@ fn set_work_area_with_retry_or_warn(rect: RECT, context: &str) -> AppResult<()> 
     }
 }
 
-fn move_window_to_rect(hwnd: HWND, rect: RECT) -> AppResult<()> {
+pub(crate) fn move_window_to_rect(hwnd: HWND, rect: RECT) -> AppResult<()> {
     let width = rect.right - rect.left;
     let height = rect.bottom - rect.top;
 
@@ -2120,6 +2125,9 @@ fn start_fullscreen_guard_owned(
                     }
                 }
             }
+            // Opt-in secondary strips: hide only the strip on the monitor running a fullscreen app (no-op, and no
+            // foreground query, while none is live).
+            crate::secondary_bars::sync_fullscreen(foreground_fullscreen_monitor_device);
             // 1 s fallback while AppBar fullscreen hints are live, 250 ms when
             // callback registration failed; a hint wakes this wait immediately.
             // While the bars are released or parked they are unregistered and
@@ -2714,6 +2722,50 @@ fn foreground_fullscreen_candidate(
         is_cloaked: is_window_cloaked(hwnd),
         has_window_frame,
     })
+}
+
+/// The device (`MONITORINFOEXW::szDevice`) of the monitor whose foreground window is a fullscreen app, by the same
+/// rule the primary guard uses against that monitor's own bounds and work area. Read-only.
+pub(crate) fn foreground_fullscreen_monitor_device() -> Option<String> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONULL,
+    };
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    // SAFETY: plain query on a (possibly stale) window handle.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) };
+    if monitor.is_invalid() {
+        return None;
+    }
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: `info` is a live, correctly sized MONITORINFOEXW; GetMonitorInfoW accepts it through its header.
+    if !unsafe {
+        GetMonitorInfoW(
+            monitor,
+            (&mut info as *mut MONITORINFOEXW).cast::<MONITORINFO>(),
+        )
+    }
+    .as_bool()
+    {
+        return None;
+    }
+    let candidate = foreground_fullscreen_candidate(
+        info.monitorInfo.rcMonitor,
+        info.monitorInfo.rcWork,
+        std::process::id(),
+    )?;
+    if !should_hide_shell_for_fullscreen_window(candidate) {
+        return None;
+    }
+    let end = info
+        .szDevice
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(info.szDevice.len());
+    Some(String::from_utf16_lossy(&info.szDevice[..end]))
 }
 
 fn should_hide_shell_for_fullscreen_window(candidate: FullscreenWindowCandidate) -> bool {

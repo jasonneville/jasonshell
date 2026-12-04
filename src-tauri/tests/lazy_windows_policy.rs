@@ -96,6 +96,7 @@ use std::collections::BTreeSet;
 
 const AUDIO: &str = "audio-panel";
 const CALENDAR: &str = "calendar-panel";
+const NOTIFICATIONS: &str = "notification-center";
 const COMMAND: &str = "command-panel";
 const SETTINGS: &str = "settings-panel";
 const PROCESS: &str = "process-manager";
@@ -158,11 +159,12 @@ fn eager_and_lazy_sets_are_the_decided_partition() {
             AUDIO,
             HISTORY,
             CALENDAR,
+            NOTIFICATIONS,
         ])
     );
     assert_eq!(
         EAGER_LABELS.len() + LAZY_LABELS.len(),
-        18,
+        19,
         "no duplicate or overlapping label"
     );
     assert!(set(EAGER_LABELS).is_disjoint(&set(LAZY_LABELS)));
@@ -175,6 +177,7 @@ fn only_stateless_flyouts_may_be_torn_down_when_idle() {
         set(&[
             AUDIO,
             CALENDAR,
+            NOTIFICATIONS,
             TRAY,
             HISTORY,
             QUICK_LAUNCH,
@@ -912,6 +915,7 @@ fn every_lazy_surface_keeps_its_first_open_payload_until_the_renderer_is_ready()
     let payloads: Vec<(&str, OpenRequest)> = vec![
         (AUDIO, OpenRequest::Plain),
         (CALENDAR, OpenRequest::Plain),
+        (NOTIFICATIONS, OpenRequest::Plain),
         (COMMAND, OpenRequest::NotificationTarget("run-42".into())),
         (SETTINGS, OpenRequest::Plain),
         (PROCESS, OpenRequest::Pid(4242)),

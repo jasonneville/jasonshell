@@ -27,6 +27,13 @@
       "core:event:allow-unlisten"
     ]
   },
+  "notification-center": {
+    "description": "Notification center flyout: listens to its own open/closed events.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
   "process-manager": {
     "description": "Process manager: listens to its own open/closed events.",
     "core": [
@@ -43,6 +50,13 @@
   },
   "search-panel": {
     "description": "Search panel: listens to payload updates.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
+  "secondary-bar-*": {
+    "description": "Opt-in secondary-monitor task strip (read-only): listens to theme and preference events.",
     "core": [
       "core:event:allow-listen",
       "core:event:allow-unlisten"

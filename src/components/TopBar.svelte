@@ -13,11 +13,16 @@
   import { TopBarRefs, trackRef } from '../features/top-bar/topBarRefs';
   import { SearchController } from '../features/top-bar/topBarSearch.svelte';
   import { SnipController } from '../features/top-bar/topBarSnip.svelte';
+  import { followFirstRun } from '../features/top-bar/topBarOnboarding';
   import MaterialSymbolIcon from './icons/MaterialSymbolIcon.svelte';
   import MeltActionButton from './melt/MeltActionButton.svelte';
   import TopBarClock from './TopBarClock.svelte';
   import TopBarControls from './TopBarControls.svelte';
   import TopBarPinRail from './TopBarPinRail.svelte';
+  import TopBarMediaWidget from './TopBarMediaWidget.svelte';
+  import TopBarStatusWidgets from './TopBarStatusWidgets.svelte';
+  import TopBarDesktopIndicator from './TopBarDesktopIndicator.svelte';
+  import TopBarNotificationBell from './TopBarNotificationBell.svelte';
 
   const refs = new TopBarRefs();
   const resize = new ShellBarResizeController('top');
@@ -79,6 +84,8 @@
       });
     }, 250);
     const stopWindows = search.followWindows();
+    // First run (PRD-55): open Settings on Get started once per boot.
+    const stopFirstRun = followFirstRun(() => document.querySelector('.shell-home-button'));
     // The first frame of the `settings` feed is the current settings; every committed write follows it.
     const stopSettings = followShellSettings((settings) => {
       void applyBarSettings(settings).catch((error) => {
@@ -96,6 +103,7 @@
       controlOrder.dispose();
       panels.hideAllNative();
       stopSettings();
+      stopFirstRun();
       stopListening();
     };
   });
@@ -127,6 +135,10 @@
   </MeltActionButton>
   <TopBarPinRail {pins} {snip} {refs} />
   <TopBarControls order={controlOrder} {panels} {snip} {refs} bind:mic />
+  <TopBarMediaWidget />
+  <TopBarStatusWidgets />
+  <TopBarDesktopIndicator />
+  <TopBarNotificationBell />
   <TopBarClock open={panels.calendarOpen} ontoggle={(target) => void panels.toggle('calendar', target)} />
   <div class="search-control" {@attach trackRef(refs, 'search')}>
     <MeltActionButton

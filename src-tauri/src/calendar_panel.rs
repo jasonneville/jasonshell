@@ -126,7 +126,7 @@ fn emit_calendar_panel_closed_to_panel(app_handle: &AppHandle) -> Result<(), Str
         })
 }
 
-fn anchored_panel_x(
+pub(crate) fn anchored_panel_x(
     host_x: i32,
     host_width: i32,
     anchor_left: f64,

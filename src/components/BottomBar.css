@@ -503,3 +503,26 @@
   white-space: nowrap;
   width: 1px;
 }
+
+/* PRD-24: a window on another virtual desktop. A dashed tile edge, a dimmed icon and muted label say "not here"
+   without competing with the active, attention or busy cues; the description says which desktop. */
+.bottom-bar .task-button[data-other-desktop='true'] {
+  border-style: dashed;
+  color: var(--js-color-text-muted);
+}
+
+.bottom-bar .task-button[data-other-desktop='true'] .task-icon {
+  opacity: 0.62;
+}
+
+.bottom-bar .task-desktop-note {
+  border: 0;
+  clip-path: inset(50%);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}

@@ -1,14 +1,93 @@
+use crate::notification_center::{AccessState, NotificationEntry, NotificationSource};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
+use windows::ApplicationModel::AppInfo;
 use windows::UI::Notifications::Management::{
     UserNotificationListener, UserNotificationListenerAccessStatus,
 };
-use windows::UI::Notifications::NotificationKinds;
+use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
+
+/// Milliseconds between the Windows epoch (1601) and the Unix epoch.
+const WINDOWS_TO_UNIX_EPOCH_MS: i64 = 11_644_473_600_000;
+
+/// The center entry of one toast: display name, then the first two `ToastGeneric` text elements (title, body). Any
+/// part Windows will not give is left empty; the pure model sanitizes and caps every field.
+fn center_entry(
+    notification: &UserNotification,
+    app_info: &AppInfo,
+    app_id: &str,
+    toast_id: u32,
+    initial: bool,
+) -> NotificationEntry {
+    let name = app_info
+        .DisplayInfo()
+        .and_then(|info| info.DisplayName())
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    let (first, second) = toast_texts(notification);
+    // Startup toasts keep their real age for display. Later toasts arrive "now" (observed at most one poll after
+    // creation), so the read marker, which compares arrival times, is never fooled by an old creation time.
+    let created_ms = initial
+        .then(|| notification.CreationTime().ok())
+        .flatten()
+        .and_then(|time| {
+            u64::try_from(time.UniversalTime / 10_000 - WINDOWS_TO_UNIX_EPOCH_MS).ok()
+        });
+    NotificationEntry::sanitized(
+        &crate::notification_center::windows_id(app_id, toast_id),
+        NotificationSource::Windows,
+        &name,
+        &first,
+        &second,
+        created_ms.unwrap_or_else(unix_now_ms),
+    )
+}
+
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// The first two text elements of the toast's `ToastGeneric` binding.
+fn toast_texts(notification: &UserNotification) -> (String, String) {
+    let elements = notification
+        .Notification()
+        .and_then(|toast| toast.Visual())
+        .and_then(|visual| {
+            KnownNotificationBindings::ToastGeneric().and_then(|name| visual.GetBinding(&name))
+        })
+        .and_then(|binding| binding.GetTextElements());
+    let Ok(elements) = elements else {
+        return (String::new(), String::new());
+    };
+    let mut lines = elements
+        .into_iter()
+        .filter_map(|element| element.Text().ok())
+        .map(|line| line.to_string_lossy());
+    (
+        lines.next().unwrap_or_default(),
+        lines.next().unwrap_or_default(),
+    )
+}
 
 const NOTIFICATION_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Without listener access there are no toasts to read, but the bell still shows Focus Assist: one cheap shell query
+/// per tick, republished only on a change. Returns when the shell stops.
+fn watch_focus_assist_only() {
+    while !STOPPED.load(std::sync::atomic::Ordering::Acquire) {
+        if !crate::shell_lifecycle::pollers::paused() {
+            crate::notification_center::refresh_focus();
+        }
+        thread::sleep(NOTIFICATION_POLL_INTERVAL);
+    }
+}
 const MAX_RETAINED_NOTIFICATION_IDS: usize = 4_096;
 const APP_INSTALL_PATH_TTL: Duration = Duration::from_secs(60);
 const APP_INSTALL_PATH_NEGATIVE_TTL: Duration = Duration::from_secs(10);
@@ -42,6 +121,8 @@ pub(super) fn start_notification_tracking() {
     let _ = WORKERS.get_or_init(Default::default).spawn(|| {
         let Ok(listener) = UserNotificationListener::Current() else {
             super::diagnostics::note_listener_status(super::ToastListenerStatus::Unavailable);
+            crate::notification_center::note_access(AccessState::Unavailable);
+            watch_focus_assist_only();
             return;
         };
         let Ok(access) = listener
@@ -49,18 +130,27 @@ pub(super) fn start_notification_tracking() {
             .and_then(|operation| operation.get())
         else {
             super::diagnostics::note_listener_status(super::ToastListenerStatus::Error);
+            crate::notification_center::note_access(AccessState::Unavailable);
+            watch_focus_assist_only();
             return;
         };
         if access == UserNotificationListenerAccessStatus::Denied {
             super::diagnostics::note_denied_request();
+            crate::notification_center::note_access(AccessState::Denied);
+            watch_focus_assist_only();
             return;
         }
         if access != UserNotificationListenerAccessStatus::Allowed {
             super::diagnostics::note_listener_status(super::ToastListenerStatus::Unavailable);
+            crate::notification_center::note_access(AccessState::Unavailable);
+            watch_focus_assist_only();
             return;
         }
         super::diagnostics::note_listener_status(super::ToastListenerStatus::Allowed);
+        // Text is read from here on, and only because Windows granted access.
+        crate::notification_center::note_access(AccessState::Granted);
 
+        let mut initial = true;
         loop {
             if STOPPED.load(std::sync::atomic::Ordering::Acquire) {
                 return;
@@ -80,6 +170,8 @@ pub(super) fn start_notification_tracking() {
             };
             super::diagnostics::note_listener_poll_success();
 
+            let mut present = HashSet::new();
+            let mut fresh = Vec::new();
             for notification in notifications {
                 let (Ok(id), Ok(app_info)) = (notification.Id(), notification.AppInfo()) else {
                     continue;
@@ -88,9 +180,19 @@ pub(super) fn start_notification_tracking() {
                     super::diagnostics::note_unresolved_app_id("<missing-app-id>");
                     continue;
                 };
-                super::diagnostics::note_resolved_app_id(&app_id.to_string_lossy());
-                record_notification(&app_id.to_string_lossy(), id);
+                let app_id = app_id.to_string_lossy();
+                super::diagnostics::note_resolved_app_id(&app_id);
+                record_notification(&app_id, id);
+                present.insert(crate::notification_center::windows_id(&app_id, id));
+                // A toast already listed is not read again: its text is only extracted once.
+                if !crate::notification_center::has_windows_entry(&app_id, id) {
+                    fresh.push(center_entry(&notification, &app_info, &app_id, id, initial));
+                }
             }
+            // Adds the new toasts and reconciles away the ones Windows no longer lists. Toasts the Action Center
+            // already held at startup are listed as read.
+            crate::notification_center::apply_windows_poll(fresh, &present, initial);
+            initial = false;
             thread::sleep(NOTIFICATION_POLL_INTERVAL);
         }
     });

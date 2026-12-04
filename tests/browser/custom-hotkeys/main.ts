@@ -2,7 +2,7 @@ import '../../../src/app.css';
 import { mount } from 'svelte';
 import SettingsPanelSurface from '../../../src/components/SettingsPanelSurface.svelte';
 import { defaultShellSettings } from '../../../src/lib/settings';
-import { handleUiStateCommand } from '../support/mockRustUiState';
+import { handleUiStateCommand, seedCompletedOnboarding } from '../support/mockRustUiState';
 import { installPageMockIpc } from '../support/pageMockIpc';
 import { createFakeStateFeed } from '../../support/mockStateFeed';
 
@@ -94,6 +94,7 @@ for (const command of REQUIRED) {
   }
 }
 
+seedCompletedOnboarding(); // this journey is about the Shortcuts page (see mockRustUiState.ts)
 mount(SettingsPanelSurface, { target: document.getElementById('surface')! });
 
 Object.assign(window, {

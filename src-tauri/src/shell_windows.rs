@@ -33,6 +33,7 @@ pub const QUICK_COMMAND_NOTIFICATION_LABEL: &str =
 pub const AUDIO_PANEL_LABEL: &str = "audio-panel";
 pub const SPEECH_HISTORY_PANEL_LABEL: &str = "speech-history-panel";
 pub const CALENDAR_PANEL_LABEL: &str = "calendar-panel";
+pub const NOTIFICATION_CENTER_LABEL: &str = "notification-center";
 pub const SPEECH_INDICATOR_LABEL: &str = "speech-indicator";
 pub const CONTEXT_MENU_OVERLAY_LABEL: &str = "context-menu-overlay";
 #[cfg(test)]
@@ -53,6 +54,7 @@ pub const ALL_LABELS: &[&str] = &[
     AUDIO_PANEL_LABEL,
     SPEECH_HISTORY_PANEL_LABEL,
     CALENDAR_PANEL_LABEL,
+    NOTIFICATION_CENTER_LABEL,
     CONTEXT_MENU_OVERLAY_LABEL,
     SPEECH_INDICATOR_LABEL,
 ];
@@ -93,6 +95,8 @@ pub const SPEECH_HISTORY_PANEL_WIDTH_LOGICAL: f64 = 360.0;
 pub const SPEECH_HISTORY_PANEL_HEIGHT_LOGICAL: f64 = 430.0;
 pub const CALENDAR_PANEL_WIDTH_LOGICAL: f64 = 360.0;
 pub const CALENDAR_PANEL_HEIGHT_LOGICAL: f64 = 430.0;
+pub const NOTIFICATION_CENTER_WIDTH_LOGICAL: f64 = 380.0;
+pub const NOTIFICATION_CENTER_HEIGHT_LOGICAL: f64 = 520.0;
 pub const CONTEXT_MENU_OVERLAY_WIDTH_LOGICAL: f64 = 360.0;
 pub const CONTEXT_MENU_OVERLAY_HEIGHT_LOGICAL: f64 = 360.0;
 pub const SPEECH_INDICATOR_WIDTH_LOGICAL: f64 = 280.0;
@@ -132,6 +136,7 @@ pub fn create_shell_windows<R: Runtime>(app: &mut App<R>) -> AppResult<CreatedSh
         "JasonShell Top Bar",
         logical_width,
         f64::from(preview_rects.top.height()) / scale_factor,
+        None,
     )?;
 
     let bottom = build_shell_window(
@@ -140,6 +145,7 @@ pub fn create_shell_windows<R: Runtime>(app: &mut App<R>) -> AppResult<CreatedSh
         "JasonShell Bottom Bar",
         logical_width,
         f64::from(preview_rects.bottom.height()) / scale_factor,
+        None,
     )?;
 
     let _search = build_search_panel_window(app)?;
@@ -245,9 +251,9 @@ pub(crate) struct LazySpec {
     transparent: bool,
 }
 
-/// The twelve lazy windows, with exactly the settings they had when they were built eagerly.
+/// The thirteen lazy windows, with exactly the settings the first twelve had when they were built eagerly.
 /// `lazy_windows::policy::LAZY_LABELS` is the same set (a unit test pins it).
-pub(crate) const LAZY_SPECS: [LazySpec; 12] = [
+pub(crate) const LAZY_SPECS: [LazySpec; 13] = [
     LazySpec {
         label: TASK_PREVIEW_LABEL,
         title: "JasonShell Task Preview",
@@ -359,6 +365,15 @@ pub(crate) const LAZY_SPECS: [LazySpec; 12] = [
         shadow: true,
         transparent: false,
     },
+    LazySpec {
+        label: NOTIFICATION_CENTER_LABEL,
+        title: "JasonShell Notifications",
+        width: NOTIFICATION_CENTER_WIDTH_LOGICAL,
+        height: NOTIFICATION_CENTER_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: true,
+        transparent: false,
+    },
 ];
 
 /// How a panel window that may sit on a system backdrop is built (decided by the `backdrop` module,
@@ -455,14 +470,17 @@ pub(crate) fn build_lazy_window<R: Runtime, M: Manager<R>>(
     Ok(builder.build()?)
 }
 
-fn build_shell_window<R: Runtime>(
-    app: &App<R>,
+/// Builds one hidden bar window (the eager top/bottom bars and the opt-in secondary-monitor strips). The primary
+/// bars pass no `init_script`, which is exactly the build they always had.
+fn build_shell_window<R: Runtime, M: Manager<R>>(
+    app: &M,
     label: &str,
     title: &str,
     logical_width: f64,
     logical_height: f64,
+    init_script: Option<&str>,
 ) -> AppResult<WebviewWindow<R>> {
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .always_on_top(true)
         .devtools(false)
         .decorations(false)
@@ -476,12 +494,47 @@ fn build_shell_window<R: Runtime>(
         .skip_taskbar(true)
         .theme(Some(Theme::Dark))
         .title(title)
-        .visible(false)
-        .build()?;
+        .visible(false);
+    if let Some(script) = init_script {
+        builder = builder.initialization_script(script);
+    }
+    let window = builder.build()?;
 
-    apply_no_alt_tab_shell_style(&window)?;
+    if let Err(error) = apply_no_alt_tab_shell_style(&window) {
+        if init_script.is_some() {
+            let _ = window.destroy();
+        }
+        return Err(error);
+    }
 
     Ok(window)
+}
+
+/// The initialization script that tells a secondary strip which monitor it serves. The device name is
+/// JSON-escaped (never formatted raw into script source).
+pub(crate) fn secondary_bar_init_script(device: &str) -> AppResult<String> {
+    Ok(format!(
+        "window.__JASONSHELL_MONITOR_KEY__ = {};",
+        serde_json::to_string(device)?
+    ))
+}
+
+/// Builds one hidden secondary-monitor strip (`secondary-bar-<n>`). UI thread only. The caller places, reserves
+/// and shows it; on any later failure the caller destroys it.
+pub(crate) fn build_secondary_bar_window<R: Runtime, M: Manager<R>>(
+    app: &M,
+    label: &str,
+    device: &str,
+) -> AppResult<WebviewWindow<R>> {
+    let script = secondary_bar_init_script(device)?;
+    build_shell_window(
+        app,
+        label,
+        "JasonShell Secondary Bar",
+        320.0,
+        BOTTOM_BAR_HEIGHT_LOGICAL,
+        Some(&script),
+    )
 }
 
 /// Whether the search panel keeps the Windows native shadow. Docked (anchored) search sits flush under

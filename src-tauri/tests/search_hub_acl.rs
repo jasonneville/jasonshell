@@ -31,6 +31,7 @@ const ALL_LABELS: &[&str] = &[
     "command-panel",
     "audio-panel",
     "calendar-panel",
+    "notification-center",
     "speech-history-panel",
     "speech-indicator",
     "context-menu-overlay",

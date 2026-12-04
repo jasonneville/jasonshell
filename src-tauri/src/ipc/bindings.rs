@@ -62,6 +62,10 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::settings::QuickCommandRunHistoryEntry>()
         .typ::<crate::speech::SpeechHistoryEntry>()
         .typ::<crate::speech_runtime::ModelStatus>()
+        .typ::<crate::system_status::SystemStatus>()
+        .typ::<crate::media_session::MediaSnapshot>()
+        .typ::<crate::virtual_desktop::VirtualDesktopSnapshot>()
+        .typ::<crate::notification_center::NotificationCenterSnapshot>()
         .disable_serde_phases()
 }
 

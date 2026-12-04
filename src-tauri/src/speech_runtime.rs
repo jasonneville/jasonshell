@@ -16,6 +16,7 @@ use crate::speech_streaming::{
     merge_tdt_window, BoundedIntake, InputCloseReason, IntakeResult, WorkerMessage,
     FINALIZATION_TIMEOUT, OVERLAP_SEGMENTS, SEGMENT_SAMPLES, WINDOW_SEGMENTS,
 };
+use crate::sync_ext::LockExt;
 use crate::voice_command::{
     route_transcript, SpeechIntent, Transcript, TranscriptSinks, VoiceCommandMachine,
     VoiceFeedback, VoiceState,
@@ -196,6 +197,19 @@ struct ModelOperation {
     epoch: u64,
     source: Option<&'static str>,
     error: Option<String>,
+    /// Latest progress of the in-flight one-click download (`Some` exactly while one runs).
+    download: Option<ModelDownload>,
+    /// Cancel flag of the in-flight download, watched by the transfer.
+    download_cancel: Option<Arc<AtomicBool>>,
+}
+
+/// Progress of the one-click model download, as published on the `speech-model` feed.
+#[derive(Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ModelDownload {
+    received_bytes: crate::ipc::wire::SafeU64,
+    total_bytes: crate::ipc::wire::SafeU64,
+    file: String,
 }
 
 #[derive(Clone, serde::Serialize, specta::Type)]
@@ -203,6 +217,7 @@ pub(crate) struct ModelStatus {
     state: &'static str,
     source: Option<&'static str>,
     error: Option<String>,
+    download: Option<ModelDownload>,
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -322,6 +337,39 @@ impl SpeechRuntimeState {
         if let Some(app) = self.feed_app.get() {
             crate::state_feed::notify(app, crate::state_feed::StateTopic::SpeechModel);
         }
+    }
+
+    /// Asks the in-flight model download (if any) to stop. True only while a download is running.
+    fn request_download_cancel(&self) -> bool {
+        let Ok(operation) = self.model_operation.lock() else {
+            return false;
+        };
+        match &operation.download_cancel {
+            Some(cancel) => {
+                cancel.store(true, Ordering::Release);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Publishes download progress on the feed (callers throttle).
+    fn report_download(&self, progress: &crate::speech_model_download::DownloadProgress) {
+        // Exit is draining: no progress notifications may contend with its locks.
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut operation) = self.model_operation.lock() {
+            if operation.download.is_none() {
+                return;
+            }
+            operation.download = Some(ModelDownload {
+                received_bytes: crate::ipc::wire::SafeU64(progress.received_bytes),
+                total_bytes: crate::ipc::wire::SafeU64(progress.total_bytes),
+                file: progress.file.clone(),
+            });
+        }
+        self.notify_model();
     }
 }
 
@@ -718,7 +766,9 @@ fn model_status(
 ) -> Result<ModelStatus, String> {
     let operation = state.model_operation.lock().map_err(|_| GENERIC_ERROR)?;
     let installed = on_disk.is_some();
-    let status = if operation.importing {
+    let status = if operation.download.is_some() {
+        "downloading"
+    } else if operation.importing {
         "loading"
     } else if state.model_pool.state() == PoolState::Failed(FailureKind::Missing) && installed {
         // The files came back since the failed load; the next use retries.
@@ -730,6 +780,7 @@ fn model_status(
         state: status,
         source: operation.source.or(on_disk),
         error: operation.error.clone(),
+        download: operation.download.clone(),
     })
 }
 
@@ -751,6 +802,8 @@ impl Drop for ImportReservation<'_> {
     fn drop(&mut self) {
         if let Ok(mut operation) = self.state.model_operation.lock() {
             operation.importing = false;
+            operation.download = None;
+            operation.download_cancel = None;
         }
         self.state.notify_model();
     }
@@ -870,27 +923,7 @@ where
     L: FnOnce(&std::path::Path) -> Result<parakeet_rs::ParakeetTDT, String>,
     S: FnOnce() -> Option<&'static str>,
 {
-    {
-        let _commit = state.commit.lock().map_err(|_| GENERIC_ERROR)?;
-        let mut operation = state.model_operation.lock().map_err(|_| GENERIC_ERROR)?;
-        let inner = state.inner.lock().map_err(|_| GENERIC_ERROR)?;
-        if !import_admission(
-            state.shutting_down.load(Ordering::Acquire),
-            operation.importing,
-            state.model_pool.state(),
-            inner.capture.is_some(),
-            inner.controller.status().status,
-        ) {
-            return Err("Speech is busy. Stop capture and wait before importing a model.".into());
-        }
-        operation.importing = true;
-        // Invalidates in-flight loads before releasing admission; no late publication. A ready
-        // model is kept: it stays valid if the import is cancelled or fails.
-        operation.epoch = operation.epoch.wrapping_add(1);
-        state.model_pool.reset_unready();
-        state.notify_model();
-    }
-    let reservation = ImportReservation { state };
+    let reservation = admit_model_operation(state, None)?;
     let result = choose().and_then(|selected| {
         if let Some(source) = selected {
             (|| {
@@ -909,23 +942,86 @@ where
                         &source, &data, limits, validate,
                     ),
                 }?;
-                let model = loaded.ok_or_else(|| "Model could not load.".to_owned())?;
-                let retired = state.model_pool.install(model).map_err(|_| {
-                    "Speech is busy. Stop capture and wait before importing a model.".to_owned()
-                })?;
-                ensure_idle_task(state);
-                let mut operation = state.model_operation.lock().map_err(|_| GENERIC_ERROR)?;
-                operation.source = Some("installed");
-                operation.error = None;
-                drop(operation);
-                // Model destruction can be slow; the pool never drops it under its lock.
-                drop(retired);
+                publish_loaded_model(state, loaded)?;
                 Ok(false)
             })()
         } else {
             Ok(true)
         }
     });
+    finish_model_operation(state, reservation, result, on_disk)
+}
+
+/// Shared admission of a model import or download: not exiting, not already importing or downloading,
+/// the model not leased, and no capture in flight. Reserves the model operation and bumps the epoch.
+/// `download_cancel` marks the reservation as a one-click download.
+fn admit_model_operation(
+    state: &SpeechRuntimeState,
+    download_cancel: Option<Arc<AtomicBool>>,
+) -> Result<ImportReservation<'_>, String> {
+    {
+        let _commit = state.commit.lock_or_recover();
+        let mut operation = state.model_operation.lock_or_recover();
+        let inner = state.inner.lock_or_recover();
+        if !import_admission(
+            state.shutting_down.load(Ordering::Acquire),
+            operation.importing,
+            state.model_pool.state(),
+            inner.capture.is_some(),
+            inner.controller.status().status,
+        ) {
+            return Err("Speech is busy. Stop capture and wait before importing a model.".into());
+        }
+        operation.importing = true;
+        if download_cancel.is_some() {
+            // A new download starts without the previous failure message. (An import keeps it: the
+            // existing contract is that a cancelled import leaves the last error visible.)
+            operation.error = None;
+            operation.download = Some(ModelDownload {
+                received_bytes: crate::ipc::wire::SafeU64(0),
+                total_bytes: crate::ipc::wire::SafeU64(0),
+                file: String::new(),
+            });
+            operation.download_cancel = download_cancel;
+        }
+        // Invalidates in-flight loads before releasing admission; no late publication. A ready
+        // model is kept: it stays valid if the operation is cancelled or fails.
+        operation.epoch = operation.epoch.wrapping_add(1);
+        state.model_pool.reset_unready();
+        state.notify_model();
+    }
+    Ok(ImportReservation { state })
+}
+
+/// Hands a freshly installed, loader-validated model to the pool.
+fn publish_loaded_model(
+    state: &SpeechRuntimeState,
+    loaded: Option<parakeet_rs::ParakeetTDT>,
+) -> Result<(), String> {
+    let model = loaded.ok_or_else(|| "Model could not load.".to_owned())?;
+    let retired = state.model_pool.install(model).map_err(|_| {
+        "Speech is busy. Stop capture and wait before importing a model.".to_owned()
+    })?;
+    ensure_idle_task(state);
+    let mut operation = state.model_operation.lock_or_recover();
+    operation.source = Some("installed");
+    operation.error = None;
+    drop(operation);
+    // Model destruction can be slow; the pool never drops it under its lock.
+    drop(retired);
+    Ok(())
+}
+
+/// Stores a failure, releases the reservation and reports the resulting status.
+fn finish_model_operation<S>(
+    state: &SpeechRuntimeState,
+    reservation: ImportReservation<'_>,
+    result: Result<bool, String>,
+    on_disk: S,
+) -> Result<ImportModelResponse, String>
+where
+    S: FnOnce() -> Option<&'static str>,
+{
     {
         let mut operation = state.model_operation.lock().map_err(|_| GENERIC_ERROR)?;
         if let Err(error) = &result {
@@ -936,6 +1032,223 @@ where
     let cancelled = result?;
     let model = model_status(state, on_disk())?;
     Ok(ImportModelResponse { cancelled, model })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn download_speech_model(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<ImportModelResponse, IpcError> {
+    require_model_settings(&window)?;
+    let admission = crate::graceful_exit::admit_mutation(&app)?;
+    let work = app.state::<SpeechRuntimeState>().workers.enter()?;
+    (tauri::async_runtime::spawn_blocking(move || {
+        let (_admission, _work) = (admission, work);
+        download_model_blocking(app)
+    })
+    .await
+    .map_err(|_| "Model download could not complete. Try again.".to_owned())?)
+    .map_err(IpcError::from)
+}
+
+/// Stops the running model download (a no-op when none runs). The download command then resolves as
+/// cancelled.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn cancel_speech_model_download(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<(), IpcError> {
+    require_model_settings(&window)?;
+    app.state::<SpeechRuntimeState>().request_download_cancel();
+    Ok(())
+}
+
+fn download_model_blocking(app: AppHandle) -> Result<ImportModelResponse, String> {
+    use crate::speech_model_download::{
+        download_and_install, DownloadProgress, ProgressThrottle, MANIFEST,
+    };
+    let state = app.state::<SpeechRuntimeState>();
+    download_model_with(
+        &state,
+        |cancel, validate| {
+            let data = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|_| "App model storage is unavailable.".to_owned())?;
+            let fetcher = HttpFetcher::new()?;
+            let total = MANIFEST.total_bytes();
+            let first = MANIFEST.files.first().map_or("", |file| file.name);
+            state.report_download(&DownloadProgress {
+                received_bytes: 0,
+                total_bytes: total,
+                file: first.to_owned(),
+            });
+            let mut throttle = ProgressThrottle::new(Duration::from_millis(250), 1);
+            download_and_install(
+                &fetcher,
+                &MANIFEST,
+                &data,
+                cancel,
+                &mut |progress| {
+                    if throttle.should_emit(
+                        Instant::now(),
+                        progress.received_bytes,
+                        progress.total_bytes,
+                    ) {
+                        state.report_download(&progress);
+                    }
+                },
+                |dir| validate(dir),
+            )
+            .map_err(|error| error.to_string())
+        },
+        |path| {
+            crate::speech_model::load_parakeet_tdt(path)
+                .map_err(|_| "Model could not load.".to_owned())
+        },
+        || model_on_disk(&app),
+    )
+}
+
+/// One-click model download transaction. `install` fetches and verifies into staging, calling `validate`
+/// (the real loader) once on the complete set, and returns the published directory. Admission, epoch,
+/// reservation and feed notifications are shared with the imports. A cancel request followed by an
+/// install error is a cancellation, not a failure.
+fn download_model_with<I, L, S>(
+    state: &SpeechRuntimeState,
+    install: I,
+    load: L,
+    on_disk: S,
+) -> Result<ImportModelResponse, String>
+where
+    I: FnOnce(
+        &AtomicBool,
+        &mut dyn FnMut(&std::path::Path) -> Result<(), String>,
+    ) -> Result<PathBuf, String>,
+    L: FnOnce(&std::path::Path) -> Result<parakeet_rs::ParakeetTDT, String>,
+    S: Fn() -> Option<&'static str>,
+{
+    // A model that is installed and not failed needs no download (the renderer gate is only a convenience).
+    if on_disk().is_some() && !matches!(state.model_pool.state(), PoolState::Failed(_)) {
+        return Err("A speech model is already installed.".into());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let reservation = admit_model_operation(state, Some(Arc::clone(&cancel)))?;
+    let mut loaded = None;
+    let mut load = Some(load);
+    let installed = install(&cancel, &mut |path: &std::path::Path| {
+        // Every byte is verified: the status moves from "downloading 100%" to "loading" (verifying).
+        if let Ok(mut operation) = state.model_operation.lock() {
+            operation.download = None;
+        }
+        state.notify_model();
+        let load = load
+            .take()
+            .ok_or_else(|| "Model could not load.".to_owned())?;
+        loaded = Some(load(path)?);
+        Ok(())
+    });
+    let result = match installed {
+        Ok(_) => publish_loaded_model(state, loaded).map(|()| false),
+        Err(_) if cancel.load(Ordering::Acquire) => {
+            if let Ok(mut operation) = state.model_operation.lock() {
+                operation.error = None;
+            }
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    };
+    finish_model_operation(state, reservation, result, on_disk)
+}
+
+/// How often a waiting transfer looks at the cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// Streaming https fetcher for the pinned model. Built only inside the download command, never at
+/// startup. Redirects stay on Hugging Face hosts; there is no total timeout (the model is large), only a
+/// connect timeout and a per-read stall timeout.
+struct HttpFetcher {
+    client: reqwest::Client,
+}
+
+impl HttpFetcher {
+    fn new() -> Result<Self, String> {
+        let client = reqwest::Client::builder()
+            .user_agent("JasonShell")
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if crate::speech_model_download::redirect_allowed(
+                    attempt.url().as_str(),
+                    attempt.previous().len(),
+                ) {
+                    attempt.follow()
+                } else {
+                    attempt.error("redirect not allowed")
+                }
+            }))
+            .build()
+            .map_err(|_| "Download failed. Check your connection and try again.".to_owned())?;
+        Ok(Self { client })
+    }
+}
+
+impl crate::speech_model_download::ModelFetcher for HttpFetcher {
+    fn fetch(
+        &self,
+        url: &str,
+        sink: &mut dyn std::io::Write,
+        cancel: &AtomicBool,
+    ) -> Result<(), crate::speech_model_download::FetchError> {
+        use crate::speech_model_download::FetchError;
+        let client = self.client.clone();
+        let url = url.to_owned();
+        let network = |error: reqwest::Error| FetchError::Network(error.without_url().to_string());
+        tauri::async_runtime::block_on(async move {
+            // Every wait (request and each chunk) is raced against a short tick that watches the cancel
+            // flag, so a stalled connection cannot delay cancel or exit; the response is dropped on cancel.
+            let mut tick = tokio::time::interval(CANCEL_POLL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let send = client.get(&url).send();
+            tokio::pin!(send);
+            let mut response = loop {
+                tokio::select! {
+                    sent = &mut send => break sent.map_err(network)?,
+                    _ = tick.tick() => {
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(FetchError::Cancelled);
+                        }
+                    }
+                }
+            };
+            if !response.status().is_success() {
+                return Err(FetchError::Network(format!("HTTP {}", response.status())));
+            }
+            loop {
+                if cancel.load(Ordering::Acquire) {
+                    return Err(FetchError::Cancelled);
+                }
+                let next = response.chunk();
+                tokio::pin!(next);
+                let chunk = loop {
+                    tokio::select! {
+                        chunk = &mut next => break chunk.map_err(network)?,
+                        _ = tick.tick() => {
+                            if cancel.load(Ordering::Acquire) {
+                                return Err(FetchError::Cancelled);
+                            }
+                        }
+                    }
+                };
+                match chunk {
+                    Some(chunk) => sink.write_all(&chunk).map_err(|_| FetchError::Aborted)?,
+                    None => return Ok(()),
+                }
+            }
+        })
+    }
 }
 
 /// Speech commands share one FIFO lane: capture target -> start -> stop must apply in
@@ -2191,6 +2504,9 @@ pub(crate) fn stop_and_drain_speech(
 ) -> Result<crate::graceful_exit::DrainReceipt, String> {
     let state = app.state::<SpeechRuntimeState>();
     state.shutting_down.store(true, Ordering::Release);
+    // An in-flight model download must not hold exit: it is asked to stop (within ~100 ms) and removes its
+    // staging best effort within the exit deadline; leftovers are removed by the next model operation.
+    state.request_download_cancel();
     {
         let mut focus = state
             .focus_admission
@@ -3019,6 +3335,11 @@ mod tests {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/speech_model_folder_runtime.rs"
+    ));
+
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/speech_model_download_runtime.rs"
     ));
 
     #[test]

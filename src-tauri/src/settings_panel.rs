@@ -245,7 +245,8 @@ mod tests {
 
     #[test]
     fn rect_follows_a_top_bar_on_a_monitor_with_negative_origin() {
-        let rect = settings_panel_rect(-1_920, 0, 1_920, 40, (-1_920, 0, 0, 1_080), 12.0, 96.0, 1.0);
+        let rect =
+            settings_panel_rect(-1_920, 0, 1_920, 40, (-1_920, 0, 0, 1_080), 12.0, 96.0, 1.0);
         assert_eq!(rect, (-1_908, 40, 960, 640));
     }
 

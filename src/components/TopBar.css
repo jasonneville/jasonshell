@@ -634,3 +634,285 @@
   white-space: nowrap;
   width: 1px;
 }
+
+/* Top-bar widgets (PRD-34 status; later now-playing and the desktop indicator). A widget group is a fixed run
+   of low-noise chips between the reorderable controls and the clock: transparent at rest, the bar's neutral
+   hover and press fills when the chip is an action, caption text with tabular figures so a changing number
+   never nudges its neighbours. `.top-bar-widget-action` is a button; `.top-bar-widget-readout` is read-only. */
+.top-bar .top-bar-widget-group {
+  align-items: center;
+  display: inline-flex;
+  /* Yield width before the controls and the clock do: the pin rail absorbs a squeeze first, then this group
+     clips (the breakpoints below hide whole chips long before that point). */
+  flex: 0 0.001 auto;
+  gap: var(--js-space-0-5);
+  justify-content: flex-end;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.top-bar .top-bar-widget {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--js-radius-sm);
+  color: var(--js-fg-muted);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: var(--js-text-caption);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--js-weight-semibold);
+  gap: var(--js-space-1);
+  height: 1.7rem;
+  justify-content: center;
+  padding: 0 var(--js-space-1-5);
+  white-space: nowrap;
+}
+
+.top-bar .top-bar-widget-action {
+  cursor: pointer;
+  transition: background-color var(--js-duration-fast) var(--js-ease-standard), color var(--js-duration-fast) var(--js-ease-standard);
+}
+
+.top-bar .top-bar-widget-action:hover {
+  background: var(--js-fill-hover);
+  color: var(--js-fg-on-hover);
+}
+
+.top-bar .top-bar-widget-action:active {
+  background: var(--js-fill-pressed);
+}
+
+.top-bar .top-bar-widget-readout {
+  cursor: default;
+}
+
+/* Reserve a two-digit value ("CPU 00%") so the common ticks (7% to 12%) do not shift the controls; the right
+   edge stays put. Only 100% grows the chip. */
+.top-bar :is(.top-bar-widget-cpu, .top-bar-widget-memory) .top-bar-widget-text {
+  min-inline-size: 7ch;
+  text-align: end;
+}
+
+.top-bar .top-bar-widget-battery .top-bar-widget-text {
+  min-inline-size: 4ch;
+  text-align: start;
+}
+
+.top-bar .top-bar-widget-readout .status-glyph {
+  color: var(--js-fg);
+}
+
+.top-bar .top-bar-widget-network.is-offline .status-glyph {
+  color: var(--js-fg-muted);
+}
+
+.top-bar .top-bar-widget-battery.battery-low,
+.top-bar .top-bar-widget-battery.battery-low .status-glyph {
+  color: var(--js-status-warning);
+}
+
+/* Critical is the one widget state allowed a fill: a soft danger tint, no border, so it reads as a warning and
+   not as a pressed button. */
+.top-bar .top-bar-widget-battery.battery-critical {
+  background: var(--js-fill-danger);
+}
+
+.top-bar .top-bar-widget-battery.battery-critical,
+.top-bar .top-bar-widget-battery.battery-critical .status-glyph {
+  color: var(--js-fg-danger);
+}
+
+/* Charging overrides the low colour: the level is recovering. */
+.top-bar .top-bar-widget-battery.is-charging .status-glyph {
+  color: var(--js-fg-success);
+}
+
+.top-bar .top-bar-widget-tooltip {
+  inset: auto;
+  background: var(--js-surface-flyout);
+  border: 1px solid var(--js-color-border);
+  border-radius: var(--js-radius-sm);
+  box-shadow: var(--js-elevation-2);
+  color: var(--js-color-text);
+  font-size: var(--js-text-caption);
+  margin: 0;
+  max-width: min(18rem, calc(100vw - 0.5rem));
+  overflow: hidden;
+  padding: var(--js-space-0-5) var(--js-space-1-5);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: var(--js-z-tooltip);
+}
+
+/* PRD-24 virtual desktop indicator: the desktop number in a small outlined tile (a desktop, not a percentage),
+   then a custom name when there is one. Names are user text, so only the name truncates; the label keeps it. */
+.top-bar .top-bar-desktop-indicator {
+  color: var(--js-fg);
+  min-width: 0;
+}
+
+.top-bar .top-bar-desktop-number {
+  border: 1px solid var(--js-stroke);
+  border-radius: var(--js-radius-sm);
+  line-height: 1;
+  min-inline-size: 2ch;
+  padding: var(--js-space-0-5) var(--js-space-1);
+  text-align: center;
+}
+
+.top-bar .top-bar-desktop-indicator:hover .top-bar-desktop-number {
+  border-color: var(--js-stroke-accent);
+}
+
+.top-bar .top-bar-desktop-name {
+  max-inline-size: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 760px) {
+  .top-bar .top-bar-desktop-name { display: none; }
+}
+
+@media (forced-colors: active) {
+  .top-bar .top-bar-desktop-number {
+    border-color: ButtonText;
+  }
+}
+
+/* PRD-33 now playing: the label is the one chip allowed to truncate (it is free text, not a number); its title
+   carries the full text. The transport buttons never shrink, so the group's minimum is the three buttons. */
+.top-bar .top-bar-media {
+  overflow: visible;
+}
+
+.top-bar .top-bar-media-label {
+  display: block;
+  flex: 0 1 auto;
+  line-height: 1.7rem;
+  max-inline-size: 16rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-bar .top-bar-media-button {
+  padding: 0;
+  width: 1.5rem;
+}
+
+.top-bar .top-bar-media-button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.top-bar .top-bar-media-button:disabled:hover {
+  background: transparent;
+}
+
+@media (max-width: 1040px) {
+  .top-bar .top-bar-media-label { max-inline-size: 10rem; }
+}
+
+@media (max-width: 760px) {
+  .top-bar .top-bar-media-label { display: none; }
+}
+
+@media (forced-colors: active) {
+  .top-bar .top-bar-media-button:disabled,
+  .top-bar .top-bar-media-button:disabled .status-glyph {
+    color: GrayText;
+    opacity: 1;
+  }
+}
+
+/* PRD-32 notification bell: an icon chip with the unread count as a small accent pill beside the bell (an overlay
+   would hide the glyph once the count reaches "99+" at the 12px text floor). Do Not Disturb swaps in the slashed
+   bell, muted. The bell is never hidden by the narrow-bar rules: it is the only way to reach the flyout. */
+.top-bar .top-bar-notification-bell {
+  color: var(--js-fg);
+  gap: var(--js-space-0-5);
+  min-width: 1.9rem;
+}
+
+.top-bar .top-bar-notification-bell.is-dnd {
+  color: var(--js-fg-muted);
+}
+
+.top-bar .top-bar-notification-badge {
+  background: var(--js-fill-accent);
+  border: 1px solid var(--js-bg-bar);
+  border-radius: var(--js-radius-full);
+  color: var(--js-fg-on-accent);
+  font-size: var(--js-text-caption);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--js-weight-bold);
+  line-height: 1;
+  min-inline-size: 1.5ch;
+  padding: 1px var(--js-space-1);
+  pointer-events: none;
+  text-align: center;
+}
+
+@media (forced-colors: active) {
+  .top-bar .top-bar-notification-badge {
+    background: Highlight;
+    border-color: Canvas;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
+/* Narrow bars hide whole chips, least essential first (disk, memory, CPU, network); battery stays longest.
+   A truncated number would misread, so chips never ellipsize. */
+@media (max-width: 1040px) {
+  .top-bar .top-bar-widget-disk { display: none; }
+}
+
+@media (max-width: 920px) {
+  .top-bar .top-bar-widget-memory { display: none; }
+}
+
+@media (max-width: 820px) {
+  .top-bar .top-bar-widget-cpu { display: none; }
+}
+
+@media (max-width: 680px) {
+  .top-bar .top-bar-widget-network { display: none; }
+}
+
+@media (max-width: 600px) {
+  .top-bar .top-bar-widget-group { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-bar .top-bar-widget-action {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .top-bar .top-bar-widget,
+  .top-bar .top-bar-widget .status-glyph {
+    color: CanvasText;
+  }
+
+  .top-bar .top-bar-widget-action {
+    color: ButtonText;
+  }
+
+  .top-bar .top-bar-widget-action:hover {
+    border-color: Highlight;
+    color: ButtonText;
+  }
+
+  .top-bar .top-bar-widget-battery.battery-low {
+    border-color: CanvasText;
+  }
+
+  .top-bar .top-bar-widget-battery.battery-critical {
+    background: Canvas;
+    border-color: Mark;
+  }
+}

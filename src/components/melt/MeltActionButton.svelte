@@ -15,6 +15,10 @@
     ariaDisabled?: boolean | 'true' | 'false';
     ariaControls?: string;
     ariaExpanded?: boolean | 'true' | 'false';
+    /** Extra description ids; merged with the tooltip's own description when one is shown. */
+    ariaDescribedby?: string;
+    /** `data-*` attributes by suffix, e.g. `{ 'other-desktop': 'true' }`; undefined values are omitted. */
+    data?: Record<string, string | undefined>;
     dataPath?: string;
     disabled?: boolean;
     draggable?: boolean | 'true' | 'false';
@@ -58,6 +62,8 @@
     ariaDisabled,
     ariaControls,
     ariaExpanded,
+    ariaDescribedby,
+    data,
     dataPath,
     disabled = false,
     draggable = false,
@@ -114,8 +120,12 @@
 
   const triggerAttrs = $derived.by(() => {
     const builder: Record<PropertyKey, unknown> = tooltipText ? { ...actionTooltip.trigger } : {};
+    const describedBy = [builder['aria-describedby'], ariaDescribedby].filter(Boolean).join(' ') || undefined;
+    const dataAttrs = Object.fromEntries(Object.entries(data ?? {}).map(([key, value]) => [`data-${key}`, value]));
     return {
+      ...dataAttrs,
       ...builder,
+      'aria-describedby': describedBy,
       onpointerdown: after<PointerEvent>(builder.onpointerdown, onPointerDown),
       onpointerenter: after<PointerEvent>(builder.onpointerenter, onPointerEnter),
       onpointerleave: after<PointerEvent>(builder.onpointerleave, onPointerLeave),

@@ -24,6 +24,7 @@ test('groups and pages keep the contract order and labels', () => {
     ['system', 'System']
   ]);
   assert.deepEqual(SETTINGS_PAGES.map((page) => [page.id, page.group, page.label]), [
+    ['welcome', 'personalize', 'Get started'],
     ['appearance', 'personalize', 'Appearance'],
     ['bars-clock', 'personalize', 'Bars & clock'],
     ['shortcuts', 'input', 'Shortcuts'],

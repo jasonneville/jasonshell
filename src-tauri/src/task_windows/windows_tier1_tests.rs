@@ -228,6 +228,9 @@ fn win(hwnd: &str) -> TaskbarWindow {
         notification_count: 0,
         attention_state: TaskbarWindowAttentionState::Idle,
         toast_count: 0,
+        on_current_desktop: true,
+        desktop_index: None,
+        monitor_key: String::new(),
     }
 }
 

@@ -5,7 +5,15 @@
 use super::*;
 use serde_json::json;
 
-const IDS: [&str; 7] = ["droplet", "confirmation-trill", "quiet-tick", "kalimba-pluck", "marimba-fifth", "warm-fm-bell", "settle"];
+const IDS: [&str; 7] = [
+    "droplet",
+    "confirmation-trill",
+    "quiet-tick",
+    "kalimba-pluck",
+    "marimba-fifth",
+    "warm-fm-bell",
+    "settle",
+];
 
 fn with_quick_commands(patch: impl FnOnce(&mut serde_json::Value)) -> ShellSettings {
     let mut value = serde_json::to_value(ShellSettings::default()).unwrap();
@@ -29,7 +37,8 @@ fn each_of_the_seven_ids_round_trips_and_validates() {
         let settings = with_quick_commands(|qc| qc["completionSound"] = json!(id));
         assert_eq!(sound_json(&settings), id);
         let validated = validate_settings(settings).expect(id);
-        let again: ShellSettings = serde_json::from_value(serde_json::to_value(&validated).unwrap()).unwrap();
+        let again: ShellSettings =
+            serde_json::from_value(serde_json::to_value(&validated).unwrap()).unwrap();
         assert_eq!(sound_json(&again), id);
     }
 }
@@ -45,7 +54,17 @@ fn omitted_value_is_valid_and_defaults_to_droplet() {
 
 #[test]
 fn unknown_or_malformed_values_load_as_droplet_and_do_not_fail_the_load() {
-    for bad in [json!("nope"), json!(""), json!("Droplet"), json!("../x"), json!(42), json!(null), json!(true), json!([]), json!({})] {
+    for bad in [
+        json!("nope"),
+        json!(""),
+        json!("Droplet"),
+        json!("../x"),
+        json!(42),
+        json!(null),
+        json!(true),
+        json!([]),
+        json!({}),
+    ] {
         let settings = with_quick_commands(|qc| qc["completionSound"] = bad.clone());
         assert_eq!(sound_json(&settings), "droplet", "{bad}");
         assert!(validate_settings(settings).is_ok(), "{bad}");

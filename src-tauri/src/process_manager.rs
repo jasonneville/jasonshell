@@ -15,7 +15,7 @@ pub mod system_info;
 #[cfg(target_os = "windows")]
 pub mod volume_probe;
 #[cfg(target_os = "windows")]
-mod windows_telemetry;
+pub(crate) mod windows_telemetry;
 #[cfg(target_os = "windows")]
 pub use native_runtime::SystemInfoRuntime;
 use system_info::{ProcessManagerContext, ProcessManagerTab, SystemInfoSnapshot};
@@ -173,7 +173,7 @@ pub fn get_system_info_snapshot(
 
 use crate::shell_windows::{
     BOTTOM_BAR_LABEL, PROCESS_MANAGER_HEIGHT_LOGICAL, PROCESS_MANAGER_LABEL,
-    PROCESS_MANAGER_WIDTH_LOGICAL,
+    PROCESS_MANAGER_WIDTH_LOGICAL, TOP_BAR_LABEL,
 };
 
 const PROCESS_MANAGER_MARGIN_PHYSICAL: i32 = 0;
@@ -308,11 +308,16 @@ pub async fn show_process_manager(
 ) -> Result<(), IpcError> {
     // The arrival ticket is claimed before anything can fail, so no outcome leaves it behind.
     let intent = crate::lazy_windows::begin_intent(&app_handle, PROCESS_MANAGER_LABEL);
-    if window.label() != BOTTOM_BAR_LABEL || !same_registered_instance(&window, BOTTOM_BAR_LABEL) {
+    crate::ipc::policy::authorize(&window, "show_process_manager")?;
+    let caller = window.label().to_string();
+    if (caller != BOTTOM_BAR_LABEL && caller != TOP_BAR_LABEL)
+        || !same_registered_instance(&window, &caller)
+    {
         return Err(IpcError::unauthorized(
             "Unauthorized caller for show_process_manager",
         ));
     }
+    let below_top_bar = caller == TOP_BAR_LABEL;
     // A hide that arrived after this show (IPC order) means it must not open anything.
     let Some(intent) = intent else {
         return Ok(());
@@ -323,7 +328,7 @@ pub async fn show_process_manager(
     {
         return (hide_process_manager_for(&app_handle, Reason::ToggleOff)).map_err(IpcError::from);
     }
-    open_process_manager(app_handle, request, Some(intent)).await
+    open_process_manager(app_handle, request, Some(intent), below_top_bar).await
 }
 
 /// Trusted native menu dispatcher; never registered as renderer IPC.
@@ -331,13 +336,14 @@ pub(crate) async fn show_process_manager_native(
     app_handle: AppHandle,
     request: ShowProcessManagerRequest,
 ) -> Result<(), IpcError> {
-    open_process_manager(app_handle, request, None).await
+    open_process_manager(app_handle, request, None, false).await
 }
 
 async fn open_process_manager(
     app_handle: AppHandle,
     request: ShowProcessManagerRequest,
     intent: Option<crate::lazy_windows::Intent>,
+    below_top_bar: bool,
 ) -> Result<(), IpcError> {
     if !request.anchor_left.is_finite()
         || !request.anchor_width.is_finite()
@@ -347,7 +353,7 @@ async fn open_process_manager(
     {
         return Err("invalid request".into());
     }
-    let place = move |popup: &WebviewWindow| place_and_show(popup, &request);
+    let place = move |popup: &WebviewWindow| place_and_show(popup, &request, below_top_bar);
     match intent {
         Some(intent) => crate::lazy_windows::open_for(&app_handle, intent, place).await,
         None => crate::lazy_windows::open(&app_handle, PROCESS_MANAGER_LABEL, place).await,
@@ -359,14 +365,20 @@ async fn open_process_manager(
 fn place_and_show(
     popup: &WebviewWindow,
     request: &ShowProcessManagerRequest,
+    below_top_bar: bool,
 ) -> Result<(), IpcError> {
     let app_handle = popup.app_handle();
+    let bar_label = if below_top_bar {
+        TOP_BAR_LABEL
+    } else {
+        BOTTOM_BAR_LABEL
+    };
     let bottom_bar = app_handle
-        .get_webview_window(BOTTOM_BAR_LABEL)
-        .ok_or_else(|| "Bottom bar window is unavailable".to_string())?;
+        .get_webview_window(bar_label)
+        .ok_or_else(|| format!("The {bar_label} window is unavailable"))?;
     let monitor = bottom_bar
         .current_monitor()
-        .map_err(|error| format!("Failed to inspect bottom-bar monitor: {error}"))?
+        .map_err(|error| format!("Failed to inspect bar monitor: {error}"))?
         .or_else(|| app_handle.primary_monitor().ok().flatten())
         .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
     let scale_factor = monitor.scale_factor();
@@ -397,9 +409,19 @@ fn place_and_show(
         - PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
     let x = (anchor_right - width as i32).clamp(min_x, max_x.max(min_x));
     let min_y = monitor_position.y + PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
-    let y = (bottom_position.y - height as i32 - PROCESS_MANAGER_MARGIN_PHYSICAL)
-        .max(min_y)
-        .min(bottom_position.y + bottom_size.height as i32);
+    let y = if below_top_bar {
+        // Opens beneath the top bar, kept inside the monitor.
+        let max_y = monitor_position.y + monitor_size.height as i32
+            - height as i32
+            - PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
+        (bottom_position.y + bottom_size.height as i32 + PROCESS_MANAGER_MARGIN_PHYSICAL)
+            .min(max_y.max(min_y))
+            .max(min_y)
+    } else {
+        (bottom_position.y - height as i32 - PROCESS_MANAGER_MARGIN_PHYSICAL)
+            .max(min_y)
+            .min(bottom_position.y + bottom_size.height as i32)
+    };
 
     popup
         .set_size(PhysicalSize::new(width, height))

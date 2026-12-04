@@ -212,6 +212,22 @@ pub(crate) fn resolve_heights(
     runtime.unwrap_or_else(settings)
 }
 
+/// The primary bottom bar's logical height once activation has committed (secondary strips match it):
+/// `Ok(None)` before the commit or after cleanup, `Err(())` while another operation (a resize) holds the runtime
+/// lock, so the caller can ask again shortly. The runtime lock is only tried, never waited on.
+pub(crate) fn committed_bottom_logical(app: &AppHandle) -> Result<Option<f64>, ()> {
+    let runtime = app.state::<Mutex<ShellRuntimeState>>();
+    let state = runtime.try_lock().map_err(|_| ())?;
+    if state.cleaned_up || state.activation_phase != ActivationPhase::CommittedReserved {
+        return Ok(None);
+    }
+    Ok(Some(
+        state
+            .bar_heights_logical
+            .map_or(BOTTOM_BAR_HEIGHT_LOGICAL, |(_, bottom)| bottom),
+    ))
+}
+
 #[derive(Clone, Copy)]
 struct Snapshot {
     layout: ShellSurfaceLayout,

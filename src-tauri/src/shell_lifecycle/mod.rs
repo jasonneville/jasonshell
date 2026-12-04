@@ -76,6 +76,52 @@ pub(crate) fn request_verification() {
     }
 }
 
+/// Asks the worker to reconcile the opt-in secondary-monitor strips (after a committed settings save, after the
+/// primary activation commits). Never blocks; a no-op before `install` (the install pass relayouts anyway).
+pub(crate) fn request_secondary_reconcile() {
+    if let Some(mailbox) = RUNTIME
+        .lock_or_recover()
+        .as_ref()
+        .and_then(|runtime| runtime.mailbox.clone())
+    {
+        mailbox.post(events::LifecycleEvent::SecondaryBarsRequested);
+    }
+}
+
+/// Asks the worker to reconcile the secondary strips at `at` (a device's failure backoff ends then). Never blocks;
+/// a no-op before `install`.
+pub(crate) fn request_secondary_reconcile_at(at: std::time::Instant) {
+    if let Some(mailbox) = RUNTIME
+        .lock_or_recover()
+        .as_ref()
+        .and_then(|runtime| runtime.mailbox.clone())
+    {
+        mailbox.post(events::LifecycleEvent::SecondaryBarsRetry { at });
+    }
+}
+
+/// Subclasses a freshly built secondary strip like the primary bars: its `ABN_*` callbacks reach the planner and
+/// its `WM_ACTIVATE`/`WM_WINDOWPOSCHANGED` are forwarded to Explorer as `ABM_ACTIVATE`/`ABM_WINDOWPOSCHANGED`.
+/// UI thread only (the thread that owns the window). Without an installed lifecycle the strip still works; it only
+/// misses those notifications.
+pub(crate) fn subclass_secondary_bar(hwnd: isize) {
+    let Some(mailbox) = RUNTIME
+        .lock_or_recover()
+        .as_ref()
+        .and_then(|runtime| runtime.mailbox.clone())
+    else {
+        return;
+    };
+    if let Err(error) =
+        window::subclass_bar(windows::Win32::Foundation::HWND(hwnd as *mut _), mailbox)
+    {
+        tracing::warn!(
+            "lifecycle: secondary bar not subclassed: {}",
+            crate::observability::one_line(&error)
+        );
+    }
+}
+
 static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
 
 /// Starts the lifecycle window, the AppBar subclasses and the worker. Must run

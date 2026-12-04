@@ -5,6 +5,7 @@
 use serde::Deserialize;
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
+const NOTIFICATION_CENTER: &str = "notification-center";
 const NINE: [&str; 9] = [
     "audio-panel",
     "calendar-panel",
@@ -68,14 +69,27 @@ fn permissions(label: &str) -> BTreeSet<String> {
 
 #[test]
 fn both_commands_are_callable_from_exactly_the_nine_panels() {
-    for name in ["surface_closed_ack", "get_backdrop_status"] {
+    // The notification-center flyout plays the closing motion but stays opaque (no system backdrop), so it holds
+    // `surface_closed_ack` and not `get_backdrop_status`.
+    for (name, extra) in [
+        ("surface_closed_ack", Some(NOTIFICATION_CENTER)),
+        ("get_backdrop_status", None),
+    ] {
         let windows: BTreeSet<String> = entry(name).windows.into_iter().collect();
-        assert_eq!(
-            windows,
-            NINE.iter().map(|label| (*label).to_owned()).collect(),
-            "{name}"
-        );
+        let expected: BTreeSet<String> = NINE
+            .iter()
+            .copied()
+            .chain(extra)
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(windows, expected, "{name}");
     }
+}
+
+#[test]
+fn the_notification_center_flyout_plays_the_closing_motion_but_has_no_backdrop() {
+    assert!(permissions(NOTIFICATION_CENTER).contains("allow-surface-closed-ack"));
+    assert!(!permissions(NOTIFICATION_CENTER).contains("allow-get-backdrop-status"));
 }
 
 #[test]

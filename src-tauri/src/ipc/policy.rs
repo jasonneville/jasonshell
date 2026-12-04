@@ -26,10 +26,22 @@ pub fn allowed_windows(command: &str) -> Option<&'static [&'static str]> {
         .map(|index| COMMAND_WINDOWS[index].1)
 }
 
+/// The dynamic secondary-strip family. Its glob cannot encode the label grammar or liveness.
+const SECONDARY_BAR_PREFIX: &str = "secondary-bar-";
+
+/// A `secondary-bar-*` caller must be a well-formed label of a strip the registry owns (created by the registry and
+/// not torn down; independent of its ABM registration); any other label passes.
+fn secondary_bar_label_admitted(label: &str) -> bool {
+    !label.starts_with(SECONDARY_BAR_PREFIX)
+        || (crate::secondary_bars::is_secondary_bar_label(label)
+            && crate::secondary_bars::is_live(label))
+}
+
 /// Checks a caller label against the generated policy.
 pub fn authorize_label(label: &str, command: &'static str) -> Result<(), IpcError> {
-    let allowed = allowed_windows(command)
-        .is_some_and(|windows| windows.iter().any(|pattern| label_matches(pattern, label)));
+    let allowed = secondary_bar_label_admitted(label)
+        && allowed_windows(command)
+            .is_some_and(|windows| windows.iter().any(|pattern| label_matches(pattern, label)));
     if allowed {
         Ok(())
     } else {
@@ -69,6 +81,23 @@ mod tests {
                 .code,
             super::super::IpcErrorCode::Unauthorized
         );
+    }
+
+    #[test]
+    fn secondary_bar_labels_need_the_grammar_and_a_live_strip() {
+        // No strip is registered in a unit test: every concrete family label is refused.
+        for label in [
+            "secondary-bar-1",
+            "secondary-bar-0",
+            "secondary-bar-x",
+            "secondary-bar-",
+        ] {
+            assert!(
+                authorize_label(label, "subscribe_state").is_err(),
+                "{label}"
+            );
+        }
+        assert!(authorize_label("bottom-bar", "subscribe_state").is_ok());
     }
 
     #[test]

@@ -128,7 +128,9 @@ impl LiveCollector {
             },
         }
     }
-    fn cpu_sample(&mut self, time: u64) -> Sample<f64> {
+    /// Whole-machine CPU load since the previous call on this collector (warming on the first call).
+    /// Shared with the top-bar status feed, which keeps its own collector for deltas.
+    pub(crate) fn cpu_sample(&mut self, time: u64) -> Sample<f64> {
         // GetSystemTimes covers the primary processor group only on >64 CPUs.
         // Never promote that subset to whole-machine telemetry.
         let processors = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };

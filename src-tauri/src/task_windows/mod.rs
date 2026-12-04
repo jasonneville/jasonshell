@@ -18,6 +18,14 @@ pub struct TaskbarWindow {
     pub notification_count: u32,
     pub attention_state: TaskbarWindowAttentionState,
     pub toast_count: u32,
+    /// False only for a window listed from another virtual desktop (`taskbar.showAllDesktops` on).
+    pub on_current_desktop: bool,
+    /// 1-based virtual desktop of an other-desktop window (always set for those, since a window whose desktop is not
+    /// in the current list is not listed); `None` for current-desktop windows.
+    pub desktop_index: Option<u32>,
+    /// Device name (`MONITORINFOEXW::szDevice`, e.g. `\\.\DISPLAY2`) of the monitor the window is on (a minimized
+    /// window by its restore rectangle). Filled only while `ui.secondaryMonitorBars` is on; empty otherwise.
+    pub monitor_key: String,
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -128,6 +136,31 @@ pub(crate) fn stop_and_drain_task_tracking() -> Result<crate::graceful_exit::Dra
     let notifications = notifications::stop_and_drain();
     hooks.and(snapshots).and(notifications)?;
     Ok(crate::graceful_exit::DrainReceipt { finished: true })
+}
+
+/// Records the `taskbar.showAllDesktops` setting for the scan. A change requests a scan so the list follows at once.
+pub(crate) fn note_show_all_desktops(show_all: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if windows::set_show_all_desktops(show_all) {
+            windows::request_taskbar_snapshot_refresh();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = show_all;
+}
+
+/// Records the `ui.secondaryMonitorBars` setting for the scan (monitor keys are resolved only while it is on). A
+/// change requests a scan so the strips' lists follow at once.
+pub(crate) fn note_monitor_keys(enabled: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if windows::set_monitor_keys(enabled) {
+            windows::request_taskbar_snapshot_refresh();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = enabled;
 }
 
 #[tauri::command]

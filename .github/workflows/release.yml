@@ -1,11 +1,18 @@
-name: Release (draft)
+name: Release
 
-# Builds the NSIS installer and uploads it, SHA256SUMS.txt, the manifest and the size report to a DRAFT GitHub release.
-# It never publishes: a person reviews the draft (signing status and updater state are in release-manifest.json) and
-# publishes it by hand. No key or certificate is generated here; signing and updater settings come from repository
-# secrets through the `release` environment and are optional (unset means an unsigned build with the updater disabled).
+# Builds the NSIS installer and uploads it, SHA256SUMS.txt, the manifest and the size report to a DRAFT GitHub release by
+# default: a person reviews the draft (signing status and updater state are in release-manifest.json) and publishes it
+# by hand. A maintainer can instead publish directly (and mark it latest) by dispatching this workflow from a v* tag with
+# `publish` set to true. No key or certificate is generated here; signing and updater settings come from secrets through
+# the `release` environment and are optional (unset means an unsigned build with the updater feed derived or disabled).
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the release (not a draft) and mark it latest. Only honored on a v* tag run.'
+        type: boolean
+        default: false
+        required: false
   push:
     tags:
       - 'v*'
@@ -89,20 +96,57 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci
+      # Optional Authenticode signing on a hosted runner: when the PFX secret exists it is imported into the runner's
+      # per-user store for this job only (the file lives under RUNNER_TEMP and is deleted right after the import) and
+      # its thumbprint is exported through GITHUB_ENV. Without the secret this step is skipped: an unsigned build.
+      - name: Import the code-signing certificate
+        env:
+          JASONSHELL_SIGN_PFX_BASE64: ${{ secrets.JASONSHELL_SIGN_PFX_BASE64 }}
+          JASONSHELL_SIGN_PFX_PASSWORD: ${{ secrets.JASONSHELL_SIGN_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $missing = [string]::IsNullOrEmpty($env:JASONSHELL_SIGN_PFX_BASE64)
+          if ($missing) {
+            Write-Host 'No signing certificate configured: the installer will be unsigned.'
+            exit 0
+          }
+          $path = Join-Path $env:RUNNER_TEMP 'jasonshell-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:JASONSHELL_SIGN_PFX_BASE64))
+            $secure = ConvertTo-SecureString -String $env:JASONSHELL_SIGN_PFX_PASSWORD -AsPlainText -Force
+            $imported = @(Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $secure)
+          } finally {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+          }
+          $all = @($imported | Where-Object { $null -ne $_ -and -not [string]::IsNullOrEmpty($_.Thumbprint) } | ForEach-Object { $_.Thumbprint })
+          if ($all.Count -gt 0) { Add-Content -Path $env:GITHUB_ENV -Value "JASONSHELL_IMPORTED_CERT_THUMBPRINTS=$($all -join ',')" }
+          $cert = @($imported | Where-Object { $null -ne $_ -and $_.HasPrivateKey })[0]
+          if ($null -eq $cert) { throw 'no certificate with a private key was found in the imported file' }
+          Add-Content -Path $env:GITHUB_ENV -Value "JASONSHELL_SIGN_CERT_THUMBPRINT=$($cert.Thumbprint)"
       - name: Build, checksum and report
         env:
           JASONSHELL_UPDATER_PUBKEY: ${{ secrets.JASONSHELL_UPDATER_PUBKEY }}
           JASONSHELL_UPDATER_ENDPOINTS: ${{ secrets.JASONSHELL_UPDATER_ENDPOINTS }}
-          # Signing uses a certificate that is already in the runner's Windows certificate store; this workflow never
-          # imports or handles a private key file. GitHub-hosted runners have no such certificate, so leave the thumbprint
-          # unset there (an unsigned build is reported as unsigned) and set it only for a runner that holds the certificate.
-          JASONSHELL_SIGN_CERT_THUMBPRINT: ${{ secrets.JASONSHELL_SIGN_CERT_THUMBPRINT }}
+          # The imported certificate's thumbprint (GITHUB_ENV) wins; otherwise a thumbprint secret for a certificate that is
+          # already in the store. A step-level value would override GITHUB_ENV, hence the fallback expression.
+          JASONSHELL_SIGN_CERT_THUMBPRINT: ${{ env.JASONSHELL_SIGN_CERT_THUMBPRINT || secrets.JASONSHELL_SIGN_CERT_THUMBPRINT }}
           JASONSHELL_SIGN_TIMESTAMP_URL: ${{ secrets.JASONSHELL_SIGN_TIMESTAMP_URL }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Public https base URL the installer is served from; with a signed update artifact it produces latest.json.
           JASONSHELL_UPDATE_BASE_URL: ${{ vars.JASONSHELL_UPDATE_BASE_URL }}
         run: npm run release:build
+      # Remove exactly the certificate this job imported (never the whole store) and any leftover decoded file.
+      - name: Remove the imported code-signing certificate
+        if: ${{ always() }}
+        run: |
+          # These variables are in the job environment only when the import step added them (GITHUB_ENV). A PFX can carry
+          # a chain, so every imported certificate is removed, each by its own validated thumbprint.
+          $listed = @($env:JASONSHELL_SIGN_CERT_THUMBPRINT) + @("$($env:JASONSHELL_IMPORTED_CERT_THUMBPRINTS)".Split(','))
+          foreach ($thumbprint in ($listed | Select-Object -Unique)) {
+            if ($thumbprint -match '^[0-9A-Fa-f]{40}$') { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -Force -ErrorAction SilentlyContinue }
+          }
+          Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'jasonshell-signing.pfx') -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         with:
           name: release-artifacts
@@ -117,7 +161,7 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Draft release
+    name: Release
     needs: build
     if: ${{ github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch }}
     runs-on: windows-latest
@@ -129,11 +173,8 @@ jobs:
         with:
           name: release-artifacts
           path: release-artifacts
-      - name: Verify the checksums, then create the draft release
+      - name: Verify the checksums and the tag
         working-directory: release-artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           $sums = Get-Content SHA256SUMS.txt
           foreach ($entry in $sums) { if ($entry -notmatch '^([0-9a-f]{64})  ([A-Za-z0-9._-]+)$') { throw "malformed line in SHA256SUMS.txt" }; $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Matches[2]).Hash.ToLowerInvariant(); if ($actual -ne $Matches[1]) { throw "checksum mismatch for $($Matches[2])" } }
@@ -146,5 +187,29 @@ jobs:
           $version = (Get-Content release-manifest.json -Raw | ConvertFrom-Json).version
           $tag = "v$version"
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) { throw "the tag does not match the built version" }
-          $files = $present + @('SHA256SUMS.txt')
+      # Default path: a DRAFT for a person to review and publish by hand (runs unless this is a tag run with publish == true).
+      - name: Create the draft release
+        if: ${{ !(github.ref_type == 'tag' && inputs.publish == true) }}
+        working-directory: release-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $tag = "v$((Get-Content release-manifest.json -Raw | ConvertFrom-Json).version)"
+          $files = @(Get-ChildItem -File | ForEach-Object { $_.Name })
           gh release create $tag --draft --title "JasonShell $tag" --notes "Draft created by the release workflow. Check signing and updater state in release-manifest.json and the checksums before publishing." --target $env:GITHUB_SHA @files
+      # Explicit opt-in: only a v* tag run dispatched with publish == true creates a published release and marks it latest.
+      - name: Publish the release
+        if: ${{ github.ref_type == 'tag' && inputs.publish == true }}
+        working-directory: release-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if ($env:REF_TYPE -ne 'tag' -or $env:PUBLISH -ne 'true') { throw "publishing needs a tag run with publish set to true" }
+          $tag = "v$((Get-Content release-manifest.json -Raw | ConvertFrom-Json).version)"
+          if ($env:GITHUB_REF_NAME -ne $tag) { throw "the tag does not match the built version" }
+          $files = @(Get-ChildItem -File | ForEach-Object { $_.Name })
+          gh release create $tag --title "JasonShell $tag" --notes "Published by the release workflow. Signing and updater state are in release-manifest.json." --target $env:GITHUB_SHA --latest @files
