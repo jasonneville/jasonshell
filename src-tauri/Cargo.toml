@@ -36,7 +36,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest = { version = "=0.13.2", default-features = false, features = ["native-tls"] }
 # Already in the tree via tauri/reqwest (same locked version); named for async timers (speech unload, download cancel-poll) and select!.
 tokio = { version = "=1.51.0", default-features = false, features = ["time", "macros"] }
-libloading = "0.8"
+libloading = "0.9"
 parakeet-rs = "0.3.7"
 png = "0.17"
 portable-pty = "0.8"
