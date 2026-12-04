@@ -799,13 +799,22 @@
   }
 }
 
-/* PRD-32 notification bell: an icon chip with the unread count as a small accent pill beside the bell (an overlay
-   would hide the glyph once the count reaches "99+" at the 12px text floor). Do Not Disturb swaps in the slashed
-   bell, muted. The bell is never hidden by the narrow-bar rules: it is the only way to reach the flyout. */
+/* PRD-32 notification bell, concept A1: unread shows as a small accent DOT on the bell's shoulder; hovering or
+   keyboard-focusing the chip opens the dot into a pill with the count (11px bold digits, the badge floor). The badge
+   is an absolutely positioned overlay, so the chip keeps one width at rest, on hover and on focus and the bar never
+   reflows. Only transform and opacity animate. Do Not Disturb swaps in the slashed bell and mutes the dot. The bell is
+   never hidden by the narrow-bar rules: it is the only way to reach the flyout. */
 .top-bar .top-bar-notification-bell {
   color: var(--js-fg);
   gap: var(--js-space-0-5);
   min-width: 1.9rem;
+  position: relative;
+  /* The chip (1.7rem) is taller than short bars (18px minimum, 23.4px default) and the top-bar window clips at its own
+     edge, so badge offsets are measured from the chip's centre (the bar's centre: the bar centres its children) and
+     clamped to stay a ring's width below the bar's top edge whatever the bar height. */
+  --top-bar-notification-bar-top: calc(50% - var(--top-bar-height-logical, 23.4px) / 2);
+  --top-bar-notification-badge-rest-top: max(calc(50% - 8px), calc(var(--top-bar-notification-bar-top) + 3px));
+  --top-bar-notification-badge-open-top: max(calc(50% - 9px), calc(var(--top-bar-notification-bar-top) + 3px));
 }
 
 .top-bar .top-bar-notification-bell.is-dnd {
@@ -813,24 +822,107 @@
 }
 
 .top-bar .top-bar-notification-badge {
+  align-items: center;
   background: var(--js-fill-accent);
-  border: 1px solid var(--js-bg-bar);
   border-radius: var(--js-radius-full);
+  /* A ring in the bar colour cuts the dot out of the glyph so both stay legible. */
+  box-shadow: 0 0 0 2px var(--js-bg-bar);
+  box-sizing: border-box;
   color: var(--js-fg-on-accent);
-  font-size: var(--js-text-caption);
+  display: inline-flex;
+  font-size: var(--js-badge-font-size);
   font-variant-numeric: tabular-nums;
   font-weight: var(--js-weight-bold);
+  height: 7px;
+  justify-content: center;
   line-height: 1;
-  min-inline-size: 1.5ch;
-  padding: 1px var(--js-space-1);
+  overflow: hidden;
   pointer-events: none;
-  text-align: center;
+  position: absolute;
+  transform-origin: left center;
+  right: var(--js-space-1-5);
+  top: var(--top-bar-notification-badge-rest-top);
+  white-space: nowrap;
+  width: 7px;
+}
+
+.top-bar .top-bar-notification-badge-count {
+  opacity: 0;
+  transition: opacity var(--js-duration-fast) var(--js-ease-standard);
+}
+
+/* Open: a compact superscript pill anchored on the glyph's top-right shoulder, growing rightward from where the dot
+   sits, so it reads as part of the bell rather than a second same-size disc beside it. Hover counts only where the
+   pointer can hover, and mouse focus after a click never matches :focus-visible, so the dot comes back as soon as the
+   pointer leaves even while the button keeps focus. */
+@media (hover: hover) {
+  .top-bar .top-bar-notification-bell:hover .top-bar-notification-badge {
+    animation: top-bar-notification-badge-open var(--js-duration-spring-enter) var(--js-ease-spring-enter);
+    height: 12px;
+    left: calc(50% + 1px);
+    min-width: 14px;
+    padding: 0 3px;
+    right: auto;
+    top: var(--top-bar-notification-badge-open-top);
+    width: auto;
+    z-index: var(--js-z-sticky);
+  }
+}
+
+.top-bar .top-bar-notification-bell:focus-visible .top-bar-notification-badge {
+  animation: top-bar-notification-badge-open var(--js-duration-spring-enter) var(--js-ease-spring-enter);
+  height: 12px;
+  left: calc(50% + 1px);
+  min-width: 14px;
+  padding: 0 3px;
+  right: auto;
+  top: var(--top-bar-notification-badge-open-top);
+  width: auto;
+  z-index: var(--js-z-sticky);
+}
+
+@media (hover: hover) {
+  .top-bar .top-bar-notification-bell:hover .top-bar-notification-badge-count {
+    opacity: 1;
+  }
+}
+
+.top-bar .top-bar-notification-bell:focus-visible .top-bar-notification-badge-count {
+  opacity: 1;
+}
+
+.top-bar .top-bar-notification-bell.is-dnd .top-bar-notification-badge {
+  background: var(--js-fg-muted);
+  color: var(--js-bg-bar);
+}
+
+@keyframes top-bar-notification-badge-open {
+  from {
+    opacity: 0.6;
+    transform: scale(0.55);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-bar .top-bar-notification-bell:hover .top-bar-notification-badge,
+  .top-bar .top-bar-notification-bell:focus-visible .top-bar-notification-badge {
+    animation: none;
+  }
+
+  .top-bar .top-bar-notification-badge-count {
+    transition: none;
+  }
 }
 
 @media (forced-colors: active) {
   .top-bar .top-bar-notification-badge {
     background: Highlight;
-    border-color: Canvas;
+    box-shadow: 0 0 0 2px Canvas;
     color: HighlightText;
     forced-color-adjust: none;
   }

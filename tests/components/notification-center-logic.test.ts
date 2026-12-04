@@ -10,7 +10,8 @@ import {
 } from '../../src/features/notifications/notificationCenter';
 
 // PRD-32 renderer helpers. Required API in src/features/notifications/notificationCenter.ts:
-//  * type NotificationEntry = { id; source: 'windows'|'jasonshell'; appName; title; body; arrivedAtMs: number }
+//  * type NotificationEntry = { id; source: 'windows'|'jasonshell'; appName; title; body; arrivedAtMs: number; iconUrl: string }
+//    (iconUrl is REQUIRED and strict: a string, '' meaning no icon; missing or non-string rejects the whole frame)
 //  * type NotificationCenterSnapshot = { access: 'granted'|'denied'|'unavailable'|'unknown'; entries: NotificationEntry[];
 //    unreadCount: number; doNotDisturb: boolean; focusAssist: 'off'|'quietHours'|'busy'|'presentation'|'fullscreen'|'unknown' }
 //  * parseNotificationCenterSnapshot(value: unknown): NotificationCenterSnapshot | null   (strict; copies; never aliases)
@@ -30,6 +31,7 @@ const entry = (over: Record<string, unknown> = {}) => ({
   title: 'Hello',
   body: 'World',
   arrivedAtMs: 1_000,
+  iconUrl: 'http://icon.localhost/0123456789abcdef0123456789abcdef',
   ...over
 });
 const snap = (over: Record<string, unknown> = {}) => ({
@@ -100,6 +102,20 @@ describe('parseNotificationCenterSnapshot', () => {
   it('rejects the whole frame when one entry is bad, and duplicate ids', () => {
     expect(parseNotificationCenterSnapshot(snap({ entries: [entry(), entry({ id: 'x', source: 'nope' })] }))).toBeNull();
     expect(parseNotificationCenterSnapshot(snap({ entries: [entry(), entry()] }))).toBeNull();
+  });
+
+  it('requires iconUrl on every entry: a string (empty means no icon) is kept verbatim', () => {
+    const url = 'http://icon.localhost/0123456789abcdef0123456789abcdef';
+    expect(parseNotificationCenterSnapshot(snap({ entries: [entry({ iconUrl: url })] }))!.entries[0].iconUrl).toBe(url);
+    expect(parseNotificationCenterSnapshot(snap({ entries: [entry({ iconUrl: '' })] }))!.entries[0].iconUrl).toBe('');
+  });
+
+  it('rejects the whole frame when an entry iconUrl is missing or not a string', () => {
+    for (const iconUrl of [undefined, null, 7, true, {}, ['x']]) {
+      expect(parseNotificationCenterSnapshot(snap({ entries: [entry(), entry({ id: 'b', iconUrl })] })), String(iconUrl)).toBeNull();
+    }
+    const { iconUrl: _dropped, ...withoutIcon } = entry();
+    expect(parseNotificationCenterSnapshot(snap({ entries: [withoutIcon] }))).toBeNull();
   });
 
   it('keeps hostile text as inert data (no markup interpretation here)', () => {

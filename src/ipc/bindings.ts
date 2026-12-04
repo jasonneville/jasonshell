@@ -902,6 +902,8 @@ export type NotificationEntry = {
 	title: string,
 	body: string,
 	arrivedAtMs: number,
+	/**  Icon store URL of the app's icon; `""` means none (the renderer shows an initial-letter fallback). */
+	iconUrl: string,
 };
 
 /**

@@ -376,3 +376,43 @@ fn show_orders_against_hide_like_the_other_flyouts_and_the_events_exist() {
     assert!(contracts.contains("\"notification-center:open\""));
     assert!(contracts.contains("\"notification-center:closed\""));
 }
+
+#[test]
+fn every_entry_source_attaches_an_icon_url_from_the_icon_store() {
+    // JasonShell completions carry the shell's own icon; Windows toasts carry the app's logo interned in the icon store.
+    // Both go through `with_icon_url`, so a source that forgets the icon would ship `iconUrl: ""` for everything.
+    let center = compact(&read("src/notification_center.rs"));
+    assert!(
+        center.contains(".with_icon_url("),
+        "the center attaches an icon url (JasonShell entries get the shell icon)"
+    );
+    assert!(
+        center.contains("icon_store"),
+        "icon urls come from the icon store, never an inline data URL"
+    );
+    let poller = compact(&read("src/task_windows/notifications.rs"));
+    assert!(
+        poller.contains("icon_store"),
+        "the Windows poller interns the toast app logo in the icon store and hands the url to the center"
+    );
+    let model = compact(&read("src/notification_center/model.rs"));
+    assert!(model.contains("pubicon_url:String"), "the wire model carries icon_url");
+    assert!(
+        model.contains("MAX_ICON_URL_CHARS"),
+        "the icon url is bounded like every other text field"
+    );
+    assert!(
+        !model.contains("crate::"),
+        "the model stays std + serde only"
+    );
+}
+
+#[test]
+fn generated_bindings_carry_the_entry_icon_url() {
+    let bindings = read("../src/ipc/bindings.ts");
+    let entry = between(&bindings, "export type NotificationEntry =", "};");
+    assert!(
+        entry.contains("iconUrl: string"),
+        "bindings:generate must be rerun: {entry}"
+    );
+}

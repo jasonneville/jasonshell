@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { IPC_COMMANDS } from '../ipc/commands';
   import { EVENTS } from '../ipc/events';
   import { invoke } from '../ipc/invoke';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { stateFeed } from '../lib/stateFeed.svelte';
+  import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import {
     focusAssistLabel,
     groupByApp,
@@ -18,6 +20,8 @@
   // the `notification-center` feed while it is open (the open event subscribes afresh, the closed event releases), and
   // every action is a command whose effect shows up in the next frame (no optimistic state). Notification text is
   // untrusted app content and is only ever rendered as text. No timers: relative times are computed per frame.
+  // Layout is concept B5 (docs/mockups/notification-bell-and-center-mockups.html): dense one-line rows under per-app
+  // headings that expand in place on demand; a row's Dismiss X shows on hover / focus-within at its right edge.
   const ACCESS_NOTE = 'Windows notifications need notification access; JasonShell notifications still appear here';
 
   const feed = stateFeed('notification-center');
@@ -38,10 +42,46 @@
 
   let dialog: HTMLElement | undefined = $state();
 
+  /** Rows the user expanded, by entry id; survives unrelated frames and is pruned when an entry leaves. */
+  const expanded = new SvelteSet<string>();
+  /**
+   * Entries that were unread while this opening of the flyout lasts: the newest `unreadCount` of each frame, collected
+   * before mark-read zeroes the count, so the bold emphasis survives the mark-read frame. Reset on every open.
+   */
+  const unread = new SvelteSet<string>();
+
+  function trackFrame(value: unknown) {
+    const next = parseNotificationCenterSnapshot(value);
+    if (!isOpen || !next) return;
+    const ids = new Set(next.entries.map((entry) => entry.id));
+    for (const id of expanded) if (!ids.has(id)) expanded.delete(id);
+    for (const id of unread) if (!ids.has(id)) unread.delete(id);
+    for (const entry of next.entries.slice(0, next.unreadCount)) unread.add(entry.id);
+  }
+
+  function toggleRow(id: string) {
+    if (expanded.has(id)) expanded.delete(id);
+    else expanded.add(id);
+  }
+
+  /** ArrowUp / ArrowDown walk the row toggles (no wrap); they never expand or collapse a row. */
+  function handleRowKeydown(event: KeyboardEvent) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const toggles = Array.from(dialog?.querySelectorAll<HTMLElement>('.notification-entry-toggle') ?? []);
+    const at = toggles.indexOf(event.currentTarget as HTMLElement);
+    if (at < 0) return;
+    event.preventDefault();
+    toggles[at + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  }
+
+  const initial = (name: string) => (Array.from(name.trim())[0] ?? '?').toUpperCase();
+
   function follow() {
     isOpen = true;
     lastMarked = '';
     pendingFocus = null;
+    expanded.clear();
+    unread.clear();
     releaseFeed?.();
     releaseFeed = feed.start();
     // Focus lands on the dialog itself so it announces "Notifications, dialog"; Tab then reaches the switch first.
@@ -130,12 +170,15 @@
       });
   }
 
+  const hide = () => call(IPC_COMMANDS.hideNotificationCenter, undefined, 'hide');
+
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') call(IPC_COMMANDS.hideNotificationCenter, undefined, 'hide');
+    if (event.key === 'Escape') hide();
   }
 
   onMount(() => {
     const stopSnapshots = feed.onSnapshot((value) => {
+      trackFrame(value);
       markReadIfNeeded(value);
       void restoreFocus(value);
     });
@@ -163,6 +206,7 @@
       disabled={!snapshot}
       onchange={(enabled) => call(IPC_COMMANDS.setDoNotDisturb, { enabled }, 'Do not disturb')}
     />
+    <IconButton class="notification-center-close" icon="close" label="Close notifications" onclick={hide} />
   </header>
   <div class="notification-center-meta">
     <p class="notification-center-focus">{snapshot ? focusAssistLabel(snapshot.focusAssist) : ''}</p>
@@ -175,7 +219,7 @@
     <InlineStatus tone="error" role="status">Notifications unavailable</InlineStatus>
   {:else if !snapshot}
     <InlineStatus tone="loading">Loading notifications…</InlineStatus>
-    <Skeleton lines={3} height="40px" />
+    <Skeleton lines={3} height="30px" />
   {:else}
     {#if accessMissing}
       <InlineStatus tone="info" class="notification-center-access">{ACCESS_NOTE}</InlineStatus>
@@ -184,17 +228,39 @@
       <div class="notification-center-list">
         {#each groups as group (group.appName)}
           <section class="notification-group" aria-label={group.appName}>
-            <h2 class="notification-group-name">{group.appName}</h2>
+            <h2 class="notification-group-name">
+              <span class="notification-group-label">{group.appName}</span>
+              <span class="notification-group-count" aria-hidden="true">{group.entries.length}</span>
+            </h2>
             <ul class="notification-group-entries">
               {#each group.entries as entry (entry.id)}
-                <li class="notification-entry">
-                  <div class="notification-entry-text">
-                    <div class="notification-entry-head">
-                      <p class="notification-entry-title" title={entry.title}>{entry.title}</p>
-                      <span class="notification-entry-time">{relativeTime(entry.arrivedAtMs, now)}</span>
-                    </div>
-                    {#if entry.body}<p class="notification-entry-body" title={entry.body}>{entry.body}</p>{/if}
-                  </div>
+                {@const isExpanded = expanded.has(entry.id)}
+                {@const src = iconSrc(entry.iconUrl)}
+                {@const time = relativeTime(entry.arrivedAtMs, now)}
+                <li class={['notification-entry', isExpanded && 'is-expanded']} data-unread={unread.has(entry.id) ? '' : undefined}>
+                  <button
+                    type="button"
+                    class="notification-entry-toggle"
+                    aria-expanded={isExpanded}
+                    onclick={() => toggleRow(entry.id)}
+                    onkeydown={handleRowKeydown}
+                  >
+                    <svg class="notification-entry-chevron" viewBox="0 -960 960 960" aria-hidden="true" focusable="false">
+                      <path d="M504-480 320-664l56-56 240 240-240 240-56-56 184-184Z" />
+                    </svg>
+                    {#if src}
+                      <img class="notification-entry-icon" {src} alt="" draggable="false" onerror={() => markIconFailed(entry.iconUrl)} />
+                    {:else}
+                      <span class="notification-entry-icon notification-entry-icon-fallback" data-notification-icon-fallback aria-hidden="true"
+                        >{initial(group.appName)}</span
+                      >
+                    {/if}
+                    <span class="notification-entry-title">{entry.title}</span>
+                    {#if entry.body && !isExpanded}<span class="notification-entry-snippet">{entry.body}</span>{/if}
+                    <span class="notification-entry-time"
+                      >{time.replace(/ ago$/, '')}{#if time.endsWith(' ago')}<span class="notification-entry-sr"> ago</span>{/if}</span
+                    >
+                  </button>
                   <IconButton
                     size="sm"
                     class="notification-entry-dismiss"
@@ -204,12 +270,18 @@
                     data-dismiss-id={entry.id}
                     onclick={() => dismiss(entry.id)}
                   />
+                  {#if isExpanded && entry.body}
+                    <p class="notification-entry-body">{entry.body}</p>
+                  {/if}
                 </li>
               {/each}
             </ul>
           </section>
         {/each}
       </div>
+      <p class="notification-center-keys" aria-hidden="true">
+        <kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> expand <kbd>Esc</kbd> close
+      </p>
     {:else}
       <EmptyState class="notification-center-empty" title="No notifications" />
     {/if}
@@ -246,17 +318,22 @@
     align-items: center;
     display: flex;
     gap: var(--js-space-2);
-    justify-content: space-between;
   }
 
   .notification-center-title {
     color: var(--js-fg-strong);
+    flex: 1 1 auto;
     font: var(--js-type-subtitle);
     margin: 0;
+    min-width: 0;
   }
 
   .notification-center-header :global(.notification-center-dnd) {
     flex-direction: row-reverse;
+    flex: 0 0 auto;
+  }
+
+  .notification-center-header :global(.notification-center-close) {
     flex: 0 0 auto;
   }
 
@@ -277,10 +354,10 @@
   }
 
   .notification-center-list {
+    align-content: start;
     display: grid;
     flex: 1 1 auto;
-    gap: var(--js-space-3);
-    align-content: start;
+    gap: var(--js-space-2);
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
@@ -290,88 +367,244 @@
 
   .notification-group {
     display: grid;
-    gap: var(--js-space-1);
+    gap: var(--js-space-0-5);
     min-width: 0;
   }
 
   .notification-group-name {
+    align-items: baseline;
     color: var(--js-fg-muted);
+    display: flex;
     font: var(--js-type-caption);
     font-weight: var(--js-weight-semibold);
+    gap: var(--js-space-1-5);
     margin: 0;
+    min-width: 0;
+    padding: var(--js-space-1) var(--js-space-1-5) 0;
+  }
+
+  .notification-group-label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .notification-group-count {
+    color: var(--js-fg-subtle);
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+    font-weight: var(--js-weight-regular);
+  }
+
   .notification-group-entries {
     display: grid;
-    gap: var(--js-space-1);
+    gap: 1px;
     list-style: none;
     margin: 0;
     padding: 0;
   }
 
+  /* B5 dense row: one line (chevron, app icon, title, body excerpt, time) and its Dismiss X at the right edge. The X
+     is always in the layout, so revealing it never shifts the row; only its opacity changes. */
   .notification-entry {
     align-items: start;
-    background: var(--js-color-surface-overlay);
-    border: 1px solid var(--js-stroke-soft);
     border-radius: var(--js-radius-md);
+    column-gap: var(--js-space-0-5);
     display: grid;
-    gap: var(--js-space-1);
     grid-template-columns: minmax(0, 1fr) auto;
-    padding: var(--js-space-2);
-  }
-
-  .notification-entry-text {
-    display: grid;
-    gap: var(--js-space-0-5);
     min-width: 0;
+    padding-inline-end: var(--js-space-1);
+    transition: background-color var(--js-duration-fast) var(--js-ease-standard);
   }
 
-  .notification-entry-head {
-    align-items: baseline;
+  .notification-entry:hover,
+  .notification-entry:focus-within,
+  .notification-entry.is-expanded {
+    background: var(--js-color-surface-overlay);
+  }
+
+  .notification-entry-toggle {
+    align-items: flex-start;
+    appearance: none;
+    background: none;
+    border: 0;
+    border-radius: var(--js-radius-md);
+    color: var(--js-fg);
+    cursor: pointer;
     display: flex;
+    font: var(--js-type-body);
     gap: var(--js-space-2);
+    margin: 0;
     min-width: 0;
+    padding: var(--js-space-1-5);
+    text-align: start;
+    width: 100%;
+  }
+
+  .notification-entry-toggle:focus-visible {
+    box-shadow: var(--js-focus-ring);
+    outline: none;
+  }
+
+  /* Every item on the line shares the body line box, so icons and text centre on the first line when a row expands. */
+  .notification-entry-toggle > * {
+    flex: 0 0 auto;
+    line-height: var(--js-leading-body);
+  }
+
+  .notification-entry-chevron {
+    color: var(--js-fg-subtle);
+    fill: currentColor;
+    height: var(--js-leading-body);
+    transition: transform var(--js-duration-fast) var(--js-ease-standard);
+    width: 12px;
+  }
+
+  .notification-entry.is-expanded .notification-entry-chevron {
+    transform: rotate(90deg);
+  }
+
+  .notification-entry-icon {
+    border-radius: var(--js-radius-sm);
+    height: 18px;
+    object-fit: contain;
+    width: 18px;
+  }
+
+  .notification-entry-icon-fallback {
+    align-items: center;
+    background: var(--js-fill-control);
+    box-shadow: inset 0 0 0 1px var(--js-stroke-soft);
+    color: var(--js-fg-strong);
+    display: inline-flex;
+    font: var(--js-type-caption);
+    font-weight: var(--js-weight-bold);
+    justify-content: center;
+    line-height: 1;
   }
 
   .notification-entry-title {
-    color: var(--js-fg-strong);
-    flex: 1 1 auto;
-    font: var(--js-type-body-strong);
-    margin: 0;
+    color: var(--js-fg);
+    flex: 0 1 auto;
+    font-weight: var(--js-weight-regular);
     min-width: 0;
-    overflow-wrap: anywhere;
-    /* Long titles clamp; the Dismiss button's name still carries the whole title. */
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .notification-entry[data-unread] .notification-entry-title {
+    color: var(--js-fg-strong);
+    font-weight: var(--js-weight-bold);
+  }
+
+  .notification-entry.is-expanded .notification-entry-title {
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .notification-entry-snippet {
+    color: var(--js-fg-subtle);
+    flex: 1 1 0;
+    font: var(--js-type-caption);
+    line-height: var(--js-leading-body);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .notification-entry-time {
     color: var(--js-fg-muted);
-    flex: 0 0 auto;
     font: var(--js-type-caption);
     font-variant-numeric: tabular-nums;
+    line-height: var(--js-leading-body);
+    margin-inline-start: auto;
     white-space: nowrap;
   }
 
+  .notification-entry-sr {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  /* Hidden at rest, revealed on row hover or keyboard focus anywhere in the row; it centres on the collapsed line. */
+  .notification-entry :global(.notification-entry-dismiss) {
+    margin-top: calc(var(--js-space-1-5) + (var(--js-leading-body) - var(--js-control-sm)) / 2);
+    opacity: 0;
+    transition: opacity var(--js-duration-fast) var(--js-ease-standard);
+  }
+
+  .notification-entry:hover :global(.notification-entry-dismiss),
+  .notification-entry:focus-within :global(.notification-entry-dismiss) {
+    opacity: 1;
+  }
+
+  /* No hover on touch: keep the X visible so it can be found. */
+  @media (hover: none) {
+    .notification-entry :global(.notification-entry-dismiss) {
+      opacity: 1;
+    }
+  }
+
   .notification-entry-body {
-    color: var(--js-fg);
+    color: var(--js-fg-muted);
     font: var(--js-type-body);
+    grid-column: 1 / -1;
     margin: 0;
     overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
-    overflow: hidden;
+    padding: 0 var(--js-space-2) var(--js-space-2) calc(var(--js-space-1-5) + 12px + 18px + 2 * var(--js-space-2));
+    white-space: pre-line;
+  }
+
+  .notification-center-keys {
+    align-items: center;
+    border-top: 1px solid var(--js-stroke-soft);
+    color: var(--js-fg-muted);
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    font: var(--js-type-caption);
+    gap: var(--js-space-1);
+    margin: 0;
+    padding-top: var(--js-space-2);
+  }
+
+  .notification-center-keys kbd {
+    border: 1px solid var(--js-stroke);
+    border-bottom-width: 2px;
+    border-radius: var(--js-radius-sm);
+    color: var(--js-fg-muted);
+    font: var(--js-type-caption);
+    font-family: var(--js-font-mono);
+    padding: 0 var(--js-space-1);
   }
 
   .notification-center :global(.notification-center-empty) {
     flex: 1 1 auto;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .notification-entry,
+    .notification-entry-chevron,
+    .notification-entry :global(.notification-entry-dismiss) {
+      transition: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .notification-entry-toggle:focus-visible {
+      outline: 2px solid Highlight;
+    }
+
+    .notification-entry :global(.notification-entry-dismiss) {
+      opacity: 1;
+    }
   }
 </style>

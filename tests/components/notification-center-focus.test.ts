@@ -8,7 +8,7 @@ import NotificationCenterSurface from '../../src/components/NotificationCenterSu
 
 // PRD-32 review follow-up: focus moves into the flyout when it opens, and after a focused Dismiss the next entry's
 // Dismiss button (else the previous one, else the Do not disturb switch) takes focus once the entry leaves.
-const entry = (id: string, title: string) => ({ id, source: 'windows', appName: 'Teams', title, body: '', arrivedAtMs: Date.now() - 60_000 });
+const entry = (id: string, title: string) => ({ id, source: 'windows', appName: 'Teams', title, body: '', arrivedAtMs: Date.now() - 60_000, iconUrl: '' });
 const snapshot = (entries: ReturnType<typeof entry>[]) => ({ access: 'granted', entries, unreadCount: 0, doNotDisturb: false, focusAssist: 'off' });
 const A = entry('a', 'Alpha');
 const B = entry('b', 'Bravo');

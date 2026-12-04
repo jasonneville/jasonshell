@@ -8,6 +8,11 @@ import { useBrowser, withFixture } from '../support/harness.mjs';
 // frames (arrive, removed outside the app), Dismiss / Clear all / Do not disturb send the exact IPC and the UI changes
 // only on the next frame, access-denied and empty states explain themselves, everything works from the keyboard, Escape asks
 // the shell to hide, and a narrow flyout never scrolls horizontally.
+// B5 dense rows (docs/mockups/notification-bell-and-center-mockups.html): each entry is ONE collapsed row (app icon, title,
+// relative time; a native `button[aria-expanded]` toggle inside its `li`) that expands in place; ArrowUp/ArrowDown walk the
+// rows; unread rows (`[data-unread]` on the toggle or an ancestor) are bold; a hovered or focused row reveals its Dismiss X
+// (`[data-dismiss-id]`) at the row's right edge; the header has a "Close notifications" button; rows show the app icon
+// (`img` from entry.iconUrl, else `[data-notification-icon-fallback]` with the app initial).
 useBrowser();
 
 const NAME = 'notification-center';
@@ -19,6 +24,11 @@ const open = async (page, base, query = '') => {
 const until = (page, expression) => page.waitForFunction(expression, undefined, { timeout: 5000 });
 const dialog = (page) => page.getByRole('dialog', { name: 'Notifications' });
 const calls = (page, command) => page.evaluate((name) => window.fixture.calls(name).map((call) => call.args), command);
+const rowOf = (page, id) => page.locator(`li:has([data-dismiss-id="${id}"])`);
+const toggleOf = (page, id) => rowOf(page, id).locator('button[aria-expanded]');
+const dismissOf = (page, id) => rowOf(page, id).locator('[data-dismiss-id]');
+const opacityOf = (locator) => locator.evaluate((node) => Number(getComputedStyle(node).opacity));
+const ID = { lunch: 'win:Teams:2', standup: 'win:Teams:1', build: 'js:1' };
 const shot = async (page, name) => {
   mkdirSync(resultsPath(NAME), { recursive: true });
   await page.screenshot({ path: resultsPath(NAME, `${name}.png`) });
@@ -33,8 +43,7 @@ test('lists entries grouped by app, newest first, with relative times and a Dism
     const text = await dialog(page).innerText();
     assert.ok(text.indexOf('Teams') < text.indexOf('JasonShell'), 'the app with the newest entry comes first');
     assert.ok(text.indexOf('Lunch?') < text.indexOf('Standup moved'), 'newest first inside a group');
-    assert.equal((text.match(/Teams/g) ?? []).length, 1, 'one heading per app');
-    assert.match(text, /\b(6m ago|20m ago|2h ago)\b/);
+    assert.match(text, /\b(6m|20m|2h)\b/);
     assert.match(text, /Focus Assist is off/);
     await shot(page, 'list');
   });
@@ -65,7 +74,8 @@ test('a new notification arrives on the next frame and a remote removal drops it
 test('Dismiss sends the exact id and the entry leaves with the next frame', async () => {
   await withFixture(NAME, 'dismiss', OPTIONS, async ({ page, base }) => {
     await open(page, base);
-    await page.getByRole('button', { name: 'Dismiss Lunch?' }).click();
+    await toggleOf(page, ID.lunch).hover();
+    await dismissOf(page, ID.lunch).click();
     await until(page, "window.fixture.calls('dismiss_notification').length === 1");
     assert.deepEqual(await calls(page, 'dismiss_notification'), [{ id: 'win:Teams:2' }]);
     await until(page, "!document.body.innerText.includes('Lunch?')");
@@ -77,7 +87,8 @@ test('Dismiss sends the exact id and the entry leaves with the next frame', asyn
 test('dismissing the last entry of an app removes its heading', async () => {
   await withFixture(NAME, 'dismiss-group', OPTIONS, async ({ page, base }) => {
     await open(page, base);
-    await page.getByRole('button', { name: 'Dismiss build finished' }).click();
+    await toggleOf(page, ID.build).hover();
+    await dismissOf(page, ID.build).click();
     await until(page, "!document.body.innerText.includes('build finished')");
     assert.ok(!(await dialog(page).innerText()).includes('JasonShell'), 'empty group heading is gone');
   });
@@ -86,7 +97,8 @@ test('dismissing the last entry of an app removes its heading', async () => {
 test('a dismiss that fails keeps the entry and the surface alive', async () => {
   await withFixture(NAME, 'dismiss-fails', OPTIONS, async ({ page, base }) => {
     await open(page, base, '?failDismiss=1');
-    await page.getByRole('button', { name: 'Dismiss Lunch?' }).click();
+    await toggleOf(page, ID.lunch).hover();
+    await dismissOf(page, ID.lunch).click();
     await until(page, "window.fixture.calls('dismiss_notification').length === 1");
     assert.ok((await dialog(page).innerText()).includes('Lunch?'));
     await page.getByRole('button', { name: 'Dismiss build finished' }).waitFor();
@@ -151,13 +163,17 @@ test('the whole flyout works from the keyboard and Escape asks the shell to hide
   await withFixture(NAME, 'keyboard', OPTIONS, async ({ page, base }) => {
     await open(page, base);
     await page.getByText('Standup moved').waitFor();
-    await page.keyboard.press('Tab');
-    const first = await page.evaluate(() => document.activeElement?.getAttribute('role') ?? document.activeElement?.getAttribute('aria-label'));
-    assert.equal(first, 'switch', 'the Do not disturb switch is the first stop');
+    // The header holds the Do not disturb switch and the Close button; either order, both come before the list.
+    let reachedSwitch = false;
+    for (let step = 0; step < 3 && !reachedSwitch; step += 1) {
+      await page.keyboard.press('Tab');
+      reachedSwitch = await page.evaluate(() => document.activeElement?.getAttribute('role') === 'switch');
+    }
+    assert.ok(reachedSwitch, 'the Do not disturb switch is one of the first stops');
     await page.keyboard.press('Space');
     await until(page, "window.fixture.calls('set_do_not_disturb').length === 1");
-    // Walk forward until the first Dismiss button, then activate it with Enter.
-    for (let step = 0; step < 6; step += 1) {
+    // Walk forward until the first Dismiss button (row toggles come first), then activate it with Enter.
+    for (let step = 0; step < 12; step += 1) {
       await page.keyboard.press('Tab');
       const label = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '');
       if (/^Dismiss /.test(label.trim())) break;
@@ -178,6 +194,8 @@ test('a long title and body wrap inside the flyout and the page never scrolls ho
       id: 'win:Long:1', appName: 'A'.repeat(90), title: 'W'.repeat(200), body: 'word '.repeat(100)
     }));
     await page.getByRole('button', { name: /^Dismiss W{200}$/ }).waitFor();
+    const longRow = page.locator('li:has([data-dismiss-id="win:Long:1"])').locator('button[aria-expanded]');
+    assert.ok((await longRow.boundingBox()).height <= 48, 'a long title stays on one collapsed line');
     const overflow = await page.evaluate(() => ({
       doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       body: document.body.scrollWidth - document.body.clientWidth
@@ -191,11 +209,11 @@ test('hostile notification text is shown literally and never executes', async ()
   await withFixture(NAME, 'hostile', OPTIONS, async ({ page, base }) => {
     await open(page, base);
     await page.evaluate(() => window.fixture.arrive({
-      id: 'win:Evil:1', appName: 'Evil', title: '<img src=x onerror="window.__pwn=1">', body: '<script>window.__pwn=2<\/script>'
+      id: 'win:Evil:1', appName: 'Evil', title: '<img src=x onerror="window.__pwn=1">', body: '<script>window.__pwn=2<\/script>', iconUrl: ''
     }));
     await page.getByText('<img src=x onerror="window.__pwn=1">').waitFor();
     assert.equal(await page.evaluate(() => window.__pwn), undefined);
-    assert.equal(await dialog(page).locator('img').count(), 0);
+    assert.equal(await dialog(page).locator('img[src="x"]').count(), 0);
   });
 });
 
@@ -205,5 +223,204 @@ test('light theme keeps the same structure and contrast-bearing text', async () 
     await page.getByText('Standup moved').waitFor();
     assert.equal(await page.getByRole('button', { name: /^Dismiss / }).count(), 3);
     await shot(page, 'light');
+  });
+});
+
+test('rows are dense: collapsed single-line toggles that expand in place and collapse again', async () => {
+  await withFixture(NAME, 'dense-expand', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    for (const id of Object.values(ID)) {
+      assert.equal(await toggleOf(page, id).getAttribute('aria-expanded'), 'false');
+      assert.ok((await toggleOf(page, id).boundingBox()).height <= 44, `${id} collapsed row is dense`);
+    }
+    const before = await rowOf(page, ID.lunch).boundingBox();
+    const standupBefore = await rowOf(page, ID.standup).boundingBox();
+    await toggleOf(page, ID.lunch).click();
+    assert.equal(await toggleOf(page, ID.lunch).getAttribute('aria-expanded'), 'true');
+    assert.equal(await toggleOf(page, ID.standup).getAttribute('aria-expanded'), 'false');
+    const after = await rowOf(page, ID.lunch).boundingBox();
+    assert.ok(after.height > before.height, `expanding grew the row in place (${before.height} -> ${after.height})`);
+    assert.ok((await rowOf(page, ID.standup).boundingBox()).y > standupBefore.y, 'rows below shift down');
+    await rowOf(page, ID.lunch).getByText('Anyone around').first().waitFor({ state: 'visible' });
+    assert.equal((await calls(page, 'dismiss_notification')).length, 0, 'expanding is not dismissing');
+    await shot(page, 'expanded');
+    await toggleOf(page, ID.lunch).click();
+    assert.equal(await toggleOf(page, ID.lunch).getAttribute('aria-expanded'), 'false');
+    assert.ok(Math.abs((await rowOf(page, ID.lunch).boundingBox()).height - before.height) <= 0.5);
+  });
+});
+
+test('Enter and Space toggle a focused row and ArrowUp / ArrowDown walk between rows', async () => {
+  await withFixture(NAME, 'dense-keys', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    await toggleOf(page, ID.lunch).focus();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('li')?.querySelector('[data-dismiss-id]')?.getAttribute('data-dismiss-id')), ID.standup);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('li')?.querySelector('[data-dismiss-id]')?.getAttribute('data-dismiss-id')), ID.build);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('li')?.querySelector('[data-dismiss-id]')?.getAttribute('data-dismiss-id')), ID.build, 'stops at the last row');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    assert.equal(await toggleOf(page, ID.standup).getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Space');
+    assert.equal(await toggleOf(page, ID.standup).getAttribute('aria-expanded'), 'false');
+    assert.equal((await calls(page, 'hide_notification_center')).length, 0);
+  });
+});
+
+test('hovering a collapsed row reveals an X on its right edge; leaving hides it; clicking it dismisses that entry', async () => {
+  await withFixture(NAME, 'hover-dismiss', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    const x = dismissOf(page, ID.lunch);
+    await page.mouse.move(5, 5);
+    assert.ok((await opacityOf(x)) < 0.05, 'hidden visually before hover');
+    await toggleOf(page, ID.lunch).hover();
+    await until(page, "[...document.querySelectorAll('[data-dismiss-id=\"win:Teams:2\"]')].every((n) => Number(getComputedStyle(n).opacity) > 0.95)");
+    const row = await rowOf(page, ID.lunch).boundingBox();
+    const box = await x.boundingBox();
+    assert.ok(box.width >= 20 && box.height >= 20, `X is a usable target, got ${box.width}x${box.height}`);
+    assert.ok(box.x + box.width <= row.x + row.width + 0.5, 'X stays inside the row');
+    assert.ok(row.x + row.width - (box.x + box.width) <= 16, `X hugs the right edge (gap ${row.x + row.width - (box.x + box.width)})`);
+    assert.ok(box.x > row.x + row.width / 2, 'X sits on the right half');
+    assert.ok(Math.abs((box.y + box.height / 2) - (row.y + (await toggleOf(page, ID.lunch).boundingBox()).height / 2)) <= 12, 'X is vertically on the collapsed line');
+    assert.equal(await dismissOf(page, ID.lunch).getAttribute('aria-label'), 'Dismiss Lunch?');
+    await shot(page, 'hover-x');
+    // Only the hovered row shows its X.
+    assert.ok((await opacityOf(dismissOf(page, ID.standup))) < 0.05);
+    await page.mouse.move(5, 5);
+    await until(page, "Number(getComputedStyle(document.querySelector('[data-dismiss-id=\"win:Teams:2\"]')).opacity) < 0.05");
+    await toggleOf(page, ID.lunch).hover();
+    await x.click();
+    await until(page, "window.fixture.calls('dismiss_notification').length === 1");
+    assert.deepEqual(await calls(page, 'dismiss_notification'), [{ id: ID.lunch }]);
+    await until(page, "!document.querySelector('[data-dismiss-id=\"win:Teams:2\"]')");
+  });
+});
+
+test('keyboard focus inside a row reveals its X too (focus-within)', async () => {
+  await withFixture(NAME, 'focus-dismiss', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    await page.mouse.move(5, 5);
+    await toggleOf(page, ID.standup).focus();
+    await until(page, "Number(getComputedStyle(document.querySelector('[data-dismiss-id=\"win:Teams:1\"]')).opacity) > 0.95");
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-dismiss-id')), ID.standup, 'Tab moves from the row to its own X');
+    assert.ok((await opacityOf(dismissOf(page, ID.standup))) > 0.95, 'the focused X is fully visible');
+    await page.keyboard.press('Enter');
+    await until(page, "window.fixture.calls('dismiss_notification').length === 1");
+    assert.deepEqual(await calls(page, 'dismiss_notification'), [{ id: ID.standup }]);
+    // Focus lands on a neighbouring row's control (not lost to <body>) once the entry leaves.
+    await until(page, "document.activeElement && document.activeElement !== document.body");
+  });
+});
+
+test('the header has a Close notifications button that asks the shell to hide the flyout', async () => {
+  await withFixture(NAME, 'close-button', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    const close = dialog(page).getByRole('button', { name: 'Close notifications' });
+    await close.waitFor();
+    const box = await close.boundingBox();
+    const bounds = await dialog(page).boundingBox();
+    assert.ok(box.y < bounds.y + 60, 'in the header');
+    assert.ok(box.x + box.width > bounds.x + bounds.width / 2, 'on the right half of the header');
+    assert.ok(box.width >= 24 && box.height >= 24);
+    await shot(page, 'close-button');
+    await close.click();
+    await until(page, "window.fixture.calls('hide_notification_center').length === 1");
+    assert.equal((await calls(page, 'hide_notification_center')).length, 1);
+  });
+});
+
+test('Close is keyboard reachable and works with Enter; Escape still hides', async () => {
+  await withFixture(NAME, 'close-keyboard', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    let found = false;
+    for (let step = 0; step < 4 && !found; step += 1) {
+      await page.keyboard.press('Tab');
+      found = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Close notifications');
+    }
+    assert.ok(found, 'Close notifications is one of the first Tab stops');
+    await page.keyboard.press('Enter');
+    await until(page, "window.fixture.calls('hide_notification_center').length === 1");
+    await page.keyboard.press('Escape');
+    await until(page, "window.fixture.calls('hide_notification_center').length === 2");
+  });
+});
+
+test('each row shows its app icon as a loaded image; entries without one show an initial tile', async () => {
+  await withFixture(NAME, 'icons', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    for (const id of Object.values(ID)) {
+      const img = rowOf(page, id).locator('img');
+      assert.equal(await img.count(), 1, `${id} has one icon`);
+      await until(page, `(() => { const i = document.querySelector('li:has([data-dismiss-id="${id}"]) img'); return i && i.complete && i.naturalWidth > 0; })()`);
+      const box = await img.boundingBox();
+      assert.ok(box.width >= 14 && box.width <= 40 && Math.abs(box.width - box.height) <= 1, `${id} icon ${box.width}x${box.height}`);
+      assert.equal(await img.getAttribute('alt'), '');
+    }
+    assert.match(await toggleOf(page, ID.build).locator('img').getAttribute('src'), /^http:\/\/icon\.localhost\/b{32}$/);
+    await shot(page, 'icons');
+  });
+  await withFixture(NAME, 'icons-fallback', OPTIONS, async ({ page, base }) => {
+    await open(page, base, '?noIcons=1');
+    await page.getByText('Standup moved').waitFor();
+    assert.equal(await dialog(page).locator('img').count(), 0);
+    assert.equal((await rowOf(page, ID.lunch).locator('[data-notification-icon-fallback]').innerText()).trim(), 'T');
+    assert.equal((await rowOf(page, ID.build).locator('[data-notification-icon-fallback]').innerText()).trim(), 'J');
+    const box = await rowOf(page, ID.lunch).locator('[data-notification-icon-fallback]').boundingBox();
+    assert.ok(box.width >= 14 && box.width <= 40);
+    await shot(page, 'icons-fallback');
+  });
+});
+
+test('an icon that fails to load falls back to the initial tile instead of a broken image', async () => {
+  await withFixture(NAME, 'icon-error', OPTIONS, async ({ page, base }) => {
+    const broken = `http://icon.localhost/${'d'.repeat(32)}`;
+    await page.route(broken, (route) => route.abort());
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    await page.evaluate((iconUrl) => window.fixture.arrive({ id: 'win:Mail:7', appName: 'Mail', title: 'Invoice due', body: 'x', iconUrl }), broken);
+    await page.getByText('Invoice due').waitFor();
+    const row = rowOf(page, 'win:Mail:7');
+    await row.locator('[data-notification-icon-fallback]').waitFor();
+    assert.equal((await row.locator('[data-notification-icon-fallback]').innerText()).trim(), 'M');
+    assert.equal(await row.locator('img').count(), 0);
+  });
+});
+
+test('unread rows are bold and stay bold after the panel marks everything read; read rows are lighter', async () => {
+  await withFixture(NAME, 'unread-bold', OPTIONS, async ({ page, base }) => {
+    await open(page, base, '?unread=2');
+    await page.getByText('Standup moved').waitFor();
+    await until(page, "window.fixture.calls('mark_notifications_read').length >= 1");
+    const weight = (id, title) => rowOf(page, id).getByText(title, { exact: true }).first().evaluate((node) => Number(getComputedStyle(node).fontWeight));
+    const unreadAttr = (id) => toggleOf(page, id).evaluate((node) => node.closest('[data-unread]') !== null);
+    assert.equal(await unreadAttr(ID.lunch), true);
+    assert.equal(await unreadAttr(ID.standup), true);
+    assert.equal(await unreadAttr(ID.build), false);
+    const unreadWeight = await weight(ID.lunch, 'Lunch?');
+    const readWeight = await weight(ID.build, 'build finished');
+    assert.ok(unreadWeight >= 600 && unreadWeight > readWeight, `unread ${unreadWeight} vs read ${readWeight}`);
+    // The mark-read frame (unreadCount 0) has arrived by now; the emphasis is the as-opened snapshot.
+    await until(page, "window.fixture.entryCount() === 3");
+    assert.equal(await unreadAttr(ID.lunch), true, 'still flagged after mark-read');
+    assert.equal(await weight(ID.lunch, 'Lunch?'), unreadWeight);
+    await shot(page, 'unread-bold');
+  });
+});
+
+test('with nothing unread no row is flagged unread', async () => {
+  await withFixture(NAME, 'unread-none', OPTIONS, async ({ page, base }) => {
+    await open(page, base, '?unread=0');
+    await page.getByText('Standup moved').waitFor();
+    assert.equal(await dialog(page).locator('[data-unread]').count(), 0);
   });
 });

@@ -58,5 +58,10 @@
   onClick={(event) => void toggle(event)}
 >
   <StatusGlyph name={snapshot?.doNotDisturb ? 'bell_off' : 'bell'} />
-  {#if badge}<span class="top-bar-notification-badge" data-notification-badge aria-hidden="true">{badge}</span>{/if}
+  <!-- Concept A1: a dot at rest that opens into the number on hover / keyboard focus (TopBar.css). The badge is an
+       absolutely positioned overlay, so the chip never changes width; the count stays in the DOM for the reveal and the
+       accessible name (bellAriaLabel) stays the single source of it. -->
+  {#if badge}<span class="top-bar-notification-badge" data-notification-badge data-badge-state="dot" aria-hidden="true"
+      ><span class="top-bar-notification-badge-count">{badge}</span></span
+    >{/if}
 </MeltActionButton>

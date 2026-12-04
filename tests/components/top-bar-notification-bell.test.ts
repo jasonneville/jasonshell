@@ -9,6 +9,9 @@ import { installTopBarEnv, type TopBarEnv } from '../support/topBarHarness';
 //  * accessible name from bellAriaLabel (src/features/notifications/notificationCenter.ts): "Notifications",
 //    "Notifications, 3 unread", "Notifications, do not disturb on", "Notifications, 3 unread, do not disturb on";
 //  * visible badge text from badgeText (hidden at 0, "99+" above 99), aria-hidden so the name stays the single source;
+//    the badge is a DOT at rest that opens into the number on hover / focus-visible (concept A1): the number text stays in
+//    the DOM, `data-badge-state="dot"` marks the resting state, and the bell chip never changes width (see the browser
+//    spec tests/browser/specs/notification-bell.spec.mjs for the geometry);
 //  * aria-haspopup="dialog", aria-expanded follows the flyout, aria-controls="notification-center";
 //  * click -> `show_notification_center { request: { anchorLeft: number, anchorWidth: number, toggle: boolean } }`,
 //    second click hides (`hide_notification_center`, or a toggle show), `notification-center:closed` collapses it.
@@ -16,7 +19,7 @@ vi.mock('@tauri-apps/api/event', async () => (await import('../support/topBarHar
 vi.mock('@tauri-apps/api/window', async () => (await import('../support/topBarHarness')).windowMockFactory());
 vi.mock('@tauri-apps/api/webviewWindow', async () => (await import('../support/topBarHarness')).webviewMockFactory());
 
-const entry = (id: string) => ({ id, source: 'windows', appName: 'Teams', title: `t${id}`, body: '', arrivedAtMs: 1_000 });
+const entry = (id: string) => ({ id, source: 'windows', appName: 'Teams', title: `t${id}`, body: '', arrivedAtMs: 1_000, iconUrl: '' });
 const snap = (over: Record<string, unknown> = {}) => ({
   access: 'granted', entries: [entry('a')], unreadCount: 3, doNotDisturb: false, focusAssist: 'off', ...over
 });
@@ -57,6 +60,23 @@ describe('label, badge and subscription', () => {
     await waitFor(() => expect(bell().getAttribute('aria-label')).toBe('Notifications, 3 unread'));
     expect(badge()?.textContent?.trim()).toBe('3');
     expect(badge()?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('rests as a dot (A1): the badge is flagged dot while the number text stays in the DOM for the hover/focus reveal', async () => {
+    await mount();
+    await waitFor(() => expect(badge()).not.toBeNull());
+    expect(badge()?.getAttribute('data-badge-state')).toBe('dot');
+    expect(badge()?.textContent?.trim()).toBe('3');
+    env.feed.publish('notification-center' as never, snap({ unreadCount: 150 }) as never);
+    await waitFor(() => expect(badge()?.textContent?.trim()).toBe('99+'));
+    expect(badge()?.getAttribute('data-badge-state')).toBe('dot');
+  });
+
+  it('Do Not Disturb still swaps in the slashed bell and keeps the accessible name', async () => {
+    await mount(snap({ unreadCount: 2, doNotDisturb: true }));
+    await waitFor(() => expect(bell().getAttribute('aria-label')).toBe('Notifications, 2 unread, do not disturb on'));
+    expect(bell().className).toContain('is-dnd');
+    expect(badge()?.textContent?.trim()).toBe('2');
   });
 
   it('caps the visible badge at 99+ while the name keeps the real count', async () => {

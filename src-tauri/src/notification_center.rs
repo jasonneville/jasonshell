@@ -212,18 +212,48 @@ fn record_completion(label: &str, succeeded: bool) -> String {
     let suffix = if succeeded { "finished" } else { "failed" };
     let label = sanitize_text(label, MAX_TITLE_CHARS - COMPLETION_SUFFIX_CHARS);
     let title = format!("{label} {suffix}");
+    // Resolved before the center lock: the first call extracts the exe icon.
+    let icon_url = jasonshell_icon_url();
     let mut center = center().lock_or_recover();
     let seq = center.next_seq;
     center.next_seq = seq.saturating_add(1);
-    center.store.push(NotificationEntry::sanitized(
-        &jasonshell_entry_id(seq),
-        NotificationSource::Jasonshell,
-        JASONSHELL_APP_NAME,
-        &title,
-        "",
-        now_ms(),
-    ));
+    center.store.push(
+        NotificationEntry::sanitized(
+            &jasonshell_entry_id(seq),
+            NotificationSource::Jasonshell,
+            JASONSHELL_APP_NAME,
+            &title,
+            "",
+            now_ms(),
+        )
+        .with_icon_url(&icon_url),
+    );
     title
+}
+
+/// Key of the shell's own icon in the `Notification` namespace; toast keys are `aumid:<id>`, so it cannot collide.
+#[cfg(windows)]
+const SELF_ICON_KEY: &str = "self|jasonshell";
+
+/// Icon store URL of JasonShell's own icon (the running exe's shell icon), `""` when unavailable. Cached in the icon
+/// store under one key, so it is extracted once.
+#[cfg(windows)]
+pub(crate) fn jasonshell_icon_url() -> String {
+    use crate::icon_store::{self, IconSource};
+    let resolved = icon_store::global().resolve(IconSource::Notification, SELF_ICON_KEY, || {
+        let exe = std::env::current_exe().ok()?;
+        // 64 px source so the row's 18 px icon stays sharp at high DPI; falls back to the small shell icon
+        // (also for a path that is not valid UTF-8).
+        exe.to_str()
+            .and_then(|path| icon_store::hicon::shell_item_icon_png(path, 64).ok())
+            .or_else(|| icon_store::hicon::file_icon_png(&exe).ok())
+    });
+    icon_store::url_or_empty(resolved.icon.as_ref())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn jasonshell_icon_url() -> String {
+    String::new()
 }
 
 // ------------------------------------------------------------------ commands
@@ -511,6 +541,8 @@ mod tests {
 
     #[test]
     fn a_completion_is_listed_whether_or_not_its_banner_is_suppressed() {
+        #[cfg(windows)]
+        let _shell = crate::icon_store::real_shell_icon_test_guard();
         // Recording never consults the suppression decision: Do Not Disturb on, quiet hours, anything.
         assert!(should_suppress_banner(true, true, 6));
         let ok = record_completion("Build unit-ok", true);
@@ -533,6 +565,39 @@ mod tests {
             .iter()
             .filter(|e| e.title.starts_with("Build unit-"))
             .all(|e| e.source == NotificationSource::Jasonshell && e.body.is_empty()));
+    }
+
+    #[test]
+    fn jasonshell_icon_url_is_empty_or_an_icon_store_url_and_stamps_completions() {
+        #[cfg(windows)]
+        let _shell = crate::icon_store::real_shell_icon_test_guard();
+        let url = jasonshell_icon_url();
+        let valid = url.is_empty()
+            || url
+                .strip_prefix(crate::icon_store::ICON_ORIGIN)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(|hash| {
+                    hash.len() == 32 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                });
+        assert!(valid, "unexpected icon url {url:?}");
+        assert_eq!(url, jasonshell_icon_url(), "cached: the same url every time");
+        record_completion("Icon stamp unit", true);
+        let center = center().lock_or_recover();
+        let entry = center
+            .store
+            .entries()
+            .iter()
+            .find(|e| e.title == "Icon stamp unit finished")
+            .expect("entry");
+        assert_eq!(entry.icon_url, url);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_shell_icon_resolves_for_the_running_exe() {
+        let _shell = crate::icon_store::real_shell_icon_test_guard();
+        let url = jasonshell_icon_url();
+        assert!(url.starts_with("http://icon.localhost/"), "{url:?}");
     }
 
     #[test]

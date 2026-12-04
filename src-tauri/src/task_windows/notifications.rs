@@ -44,6 +44,63 @@ fn center_entry(
         &second,
         created_ms.unwrap_or_else(unix_now_ms),
     )
+    .with_icon_url(&app_icon_url(app_info, app_id))
+}
+
+/// Logo requested from Windows; the flyout draws it at 16 to 20 px.
+const LOGO_SIZE: f32 = 64.0;
+
+/// Icon store URL of the toast app's logo, `""` when it has none. Cached per app id in the icon store (including a
+/// negative result), so the 1 s poller extracts each app once; no lock is held while Windows reads the logo.
+fn app_icon_url(app_info: &AppInfo, app_id: &str) -> String {
+    let store = crate::icon_store::global();
+    // Prefixed so a toast app id can never collide with another key in the Notification namespace.
+    let key = format!("aumid:{app_id}");
+    let resolved = store.resolve(crate::icon_store::IconSource::Notification, &key, || {
+        // The shell icon of the app's AUMID is primary: it works for packaged and Start-menu registered Win32 apps
+        // alike and gives one consistent size. The packaged logo stream is the fallback.
+        app_shell_icon_png(app_id).or_else(|| app_logo_png(app_info))
+    });
+    crate::icon_store::url_or_empty(resolved.icon.as_ref())
+}
+
+/// Shell icon PNG (48 px source) of `shell:AppsFolder\<AUMID>`. An id failing the shared `is_safe_aumid` rule is
+/// refused (spaces are allowed: unpackaged AUMIDs can contain them), and any failure is `None`.
+pub(super) fn app_shell_icon_png(app_id: &str) -> Option<Vec<u8>> {
+    if !crate::icon_store::hicon::is_safe_aumid(app_id) {
+        return None;
+    }
+    crate::icon_store::hicon::shell_item_icon_png(&format!("shell:AppsFolder\\{app_id}"), 48)
+        .ok()
+        .filter(|png| png.len() <= crate::icon_store::MAX_BLOB_BYTES)
+}
+
+/// The packaged app's logo bytes when they are a PNG within `MAX_BLOB_BYTES` (other formats and failures: `None`).
+fn app_logo_png(app_info: &AppInfo) -> Option<Vec<u8>> {
+    use windows::Foundation::Size;
+    use windows::Storage::Streams::DataReader;
+    let logo = app_info
+        .DisplayInfo()
+        .and_then(|info| {
+            info.GetLogo(Size {
+                Width: LOGO_SIZE,
+                Height: LOGO_SIZE,
+            })
+        })
+        .ok()?;
+    let stream = logo.OpenReadAsync().and_then(|op| op.get()).ok()?;
+    let len = usize::try_from(stream.Size().ok()?).ok()?;
+    if len == 0 || len > crate::icon_store::MAX_BLOB_BYTES {
+        return None;
+    }
+    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+    let loaded = reader
+        .LoadAsync(u32::try_from(len).ok()?)
+        .and_then(|op| op.get())
+        .ok()?;
+    let mut bytes = vec![0u8; usize::try_from(loaded).ok()?.min(len)];
+    reader.ReadBytes(&mut bytes).ok()?;
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n").then_some(bytes)
 }
 
 fn unix_now_ms() -> u64 {
@@ -333,4 +390,36 @@ pub(super) fn clear_notifications_for_app_id(app_id: &str) {
 #[cfg(test)]
 pub(super) fn record_notification_for_test(app_id: &str, notification_id: u32) {
     record_notification(app_id, notification_id);
+}
+
+#[cfg(all(test, windows))]
+mod icon_tests {
+    use super::app_shell_icon_png;
+
+    #[test]
+    fn unsafe_app_ids_never_reach_the_shell() {
+        for bad in [
+            String::new(),
+            "a".repeat(257),
+            "a\u{0}b".to_string(),
+            "a\"b".to_string(),
+            "a|b".to_string(),
+            "a<b".to_string(),
+            "a>b".to_string(),
+        ] {
+            assert!(app_shell_icon_png(&bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_but_safe_app_id_yields_no_icon() {
+        assert!(app_shell_icon_png("No.Such.App_zzzzzzzzzzzzz!App").is_none());
+    }
+
+    #[test]
+    #[ignore = "needs the Calculator app installed and an interactive shell"]
+    fn a_real_packaged_app_resolves_to_a_png() {
+        let png = app_shell_icon_png("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App").expect("icon");
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
 }

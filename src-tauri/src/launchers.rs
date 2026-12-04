@@ -597,7 +597,8 @@ mod imp {
         let Some(exact) = arguments.strip_prefix("shell:AppsFolder\\") else {
             return false;
         };
-        if exact.is_empty() || exact.contains(['"', ' ', '\t', '\r', '\n', ';', '&', '|']) {
+        if !crate::icon_store::hicon::is_safe_aumid(exact) || exact.contains([' ', '\t', ';', '&'])
+        {
             return false;
         }
         matches!(target_path.file_name().and_then(|name| name.to_str()), Some(name) if name.eq_ignore_ascii_case("explorer.exe"))
@@ -642,7 +643,8 @@ mod imp {
     fn safe_apps_folder_parsing_name(arguments: &str) -> Option<Vec<u16>> {
         let prefix = "shell:AppsFolder\\";
         let exact = arguments.strip_prefix(prefix)?;
-        if exact.is_empty() || exact.contains(['"', ' ', '\t', '\r', '\n', ';', '&', '|']) {
+        if !crate::icon_store::hicon::is_safe_aumid(exact) || exact.contains([' ', '\t', ';', '&'])
+        {
             return None;
         }
         Some(to_wide(arguments))
@@ -857,6 +859,7 @@ mod imp {
 
         #[test]
         fn launcher_icons_for_a_real_executable_shortcut_dedupe_in_the_store() {
+            let _shell = crate::icon_store::real_shell_icon_test_guard();
             // The same HICON bytes always intern to the same URL (no per-launcher copies).
             let png =
                 crate::icon_store::hicon::file_icon_png(Path::new(r"C:\Windows\explorer.exe"))
@@ -878,6 +881,17 @@ mod imp {
             assert!(icon_body.contains("apps_folder_shell_item_icon_png"));
             assert!(icon_body.contains("GetArguments"));
             assert!(icon_body.contains("SHCreateItemFromParsingName"));
+        }
+
+        #[test]
+        fn apps_folder_arguments_stay_stricter_than_the_shared_aumid_rule() {
+            // The shared rule allows spaces (unpackaged AUMIDs); a shortcut argument line must not, nor `;` or `&`.
+            for tail in ["a b", "a\tb", "a;b", "a&b", "a|b", "a\"b", ""] {
+                assert!(
+                    safe_apps_folder_parsing_name(&format!("shell:AppsFolder\\{tail}")).is_none(),
+                    "{tail:?}"
+                );
+            }
         }
 
         #[test]

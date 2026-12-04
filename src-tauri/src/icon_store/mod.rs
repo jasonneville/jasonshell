@@ -125,6 +125,8 @@ pub(crate) enum IconSource {
     Process,
     /// Search result icons (normalized path).
     Search,
+    /// Notification center entries (app user model id, or the shell's own marker).
+    Notification,
 }
 
 struct SourcePolicy {
@@ -134,7 +136,13 @@ struct SourcePolicy {
 }
 
 impl IconSource {
-    const ALL: [IconSource; 4] = [Self::Window, Self::Stack, Self::Process, Self::Search];
+    const ALL: [IconSource; 5] = [
+        Self::Window,
+        Self::Stack,
+        Self::Process,
+        Self::Search,
+        Self::Notification,
+    ];
 
     fn index(self) -> usize {
         match self {
@@ -142,6 +150,7 @@ impl IconSource {
             Self::Stack => 1,
             Self::Process => 2,
             Self::Search => 3,
+            Self::Notification => 4,
         }
     }
 
@@ -169,6 +178,12 @@ impl IconSource {
                 capacity: 1024,
                 positive_ttl: half_hour,
                 negative_ttl: Duration::from_secs(30),
+            },
+            // One entry per toast app; a failed extraction is retried only after a minute.
+            Self::Notification => SourcePolicy {
+                capacity: 256,
+                positive_ttl: half_hour,
+                negative_ttl: Duration::from_secs(60),
             },
         }
     }
@@ -208,7 +223,7 @@ pub(crate) struct IconStoreStats {
 
 pub(crate) struct IconStore {
     blobs: Mutex<Lru<IconHash, Arc<[u8]>>>,
-    sources: [Mutex<Lru<String, SourceEntry>>; 4],
+    sources: [Mutex<Lru<String, SourceEntry>>; 5],
     inflight: Mutex<HashMap<(usize, String), Arc<Flight>>>,
     pub(crate) stats: IconStoreStats,
 }
@@ -448,6 +463,16 @@ pub(crate) fn transparent_pixel_url() -> String {
 /// Renderer-facing URL string for an optional icon (`""` means "no icon", the renderer shows its glyph).
 pub(crate) fn url_or_empty(icon: Option<&IconRef>) -> String {
     icon.map(IconRef::url_string).unwrap_or_default()
+}
+
+/// Test-only: real shell icon extraction (`SHGetFileInfoW` / `IShellItemImageFactory`) flakes when many fresh test
+/// threads run it at once, so every test that does a real extraction holds this guard (poison-tolerant).
+#[cfg(all(test, windows))]
+pub(crate) fn real_shell_icon_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static REAL_SHELL_ICON_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    REAL_SHELL_ICON_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

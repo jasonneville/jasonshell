@@ -13,6 +13,8 @@ pub const MAX_ENTRIES: usize = 100;
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_BODY_CHARS: usize = 500;
 pub const MAX_APP_NAME_CHARS: usize = 100;
+/// Icon store URLs are 54 chars; anything longer than this is not one and is dropped.
+pub const MAX_ICON_URL_CHARS: usize = 128;
 /// App ids longer than this are shortened (with a hash of the whole id) inside entry ids, so every entry id has a
 /// bounded size and the feed frame stays under its cap.
 pub const MAX_APP_ID_CHARS: usize = 128;
@@ -50,6 +52,8 @@ pub struct NotificationEntry {
     pub body: String,
     #[specta(type = specta_typescript::Number)]
     pub arrived_at_ms: u64,
+    /// Icon store URL of the app's icon; `""` means none (the renderer shows an initial-letter fallback).
+    pub icon_url: String,
 }
 
 impl NotificationEntry {
@@ -69,7 +73,21 @@ impl NotificationEntry {
             title: sanitize_text(title, MAX_TITLE_CHARS),
             body: sanitize_text(body, MAX_BODY_CHARS),
             arrived_at_ms,
+            icon_url: String::new(),
         }
+    }
+
+    /// Sets the icon URL: control characters stripped, trimmed; a value over `MAX_ICON_URL_CHARS` is dropped.
+    #[must_use]
+    pub fn with_icon_url(mut self, url: &str) -> Self {
+        let cleaned: String = url.chars().filter(|c| !c.is_control()).collect();
+        let cleaned = cleaned.trim();
+        self.icon_url = if cleaned.chars().count() <= MAX_ICON_URL_CHARS {
+            cleaned.to_string()
+        } else {
+            String::new()
+        };
+        self
     }
 }
 

@@ -15,6 +15,8 @@ export interface NotificationEntry {
   title: string;
   body: string;
   arrivedAtMs: number;
+  /** Icon store URL of the app's icon; '' means none (show the initial-letter fallback). */
+  iconUrl: string;
 }
 
 export interface NotificationCenterSnapshot {
@@ -60,12 +62,13 @@ function isCount(value: unknown): value is number {
 
 function parseEntry(value: unknown): NotificationEntry | null {
   if (!isRecord(value)) return null;
-  const { id, source, appName, title, body, arrivedAtMs } = value;
+  const { id, source, appName, title, body, arrivedAtMs, iconUrl } = value;
   if (typeof id !== 'string' || id.length === 0) return null;
   if (typeof source !== 'string' || !SOURCES.includes(source as NotificationSource)) return null;
   if (typeof appName !== 'string' || typeof title !== 'string' || typeof body !== 'string') return null;
   if (!isCount(arrivedAtMs)) return null;
-  return { id, source: source as NotificationSource, appName, title, body, arrivedAtMs };
+  if (typeof iconUrl !== 'string') return null;
+  return { id, source: source as NotificationSource, appName, title, body, arrivedAtMs, iconUrl };
 }
 
 /** Strict: any malformed field, a duplicate id or an unknown enum value rejects the whole frame. The result is a copy. */

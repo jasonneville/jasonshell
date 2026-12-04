@@ -17,6 +17,11 @@
 //!   body: String, arrived_at_ms: u64 }` (`Debug + Clone + PartialEq + Serialize`, camelCase wire names) and
 //!   `NotificationEntry::sanitized(id, source, app_name, title, body, arrived_at_ms) -> NotificationEntry` taking
 //!   `&str` text and applying the caps above (the id is kept verbatim).
+//! * Entry icons: `NotificationEntry` also has `pub icon_url: String` (wire name `iconUrl`, ALWAYS serialized; `""`
+//!   means "no icon"). `sanitized(...)` keeps its six arguments and yields `icon_url == ""`; the builder
+//!   `NotificationEntry::with_icon_url(self, &str) -> Self` sets it: control characters stripped, trimmed, and a value
+//!   longer than `pub const MAX_ICON_URL_CHARS: usize = 128` chars never exceeds that cap (the implementation may drop
+//!   it to `""` or cut it). The icon store URL is `http://icon.localhost/<32 hex>` (54 chars), far under the cap.
 //! * `windows_entry_id(app_id: &str, toast_id: u32) -> String` = `win:<appId>:<toastId>`;
 //!   `jasonshell_entry_id(seq: u64) -> String` = `js:<seq>`.
 //! * `struct NotificationStore` (`Default + Debug`): `new()`, `push(NotificationEntry) -> bool` (true when inserted,
@@ -180,10 +185,64 @@ fn entry_serializes_with_camel_case_keys_and_lowercase_source() {
     );
     assert_eq!(
         serde_json::to_value(&e).unwrap(),
-        json!({"id":"win:A:1","source":"windows","appName":"Teams","title":"Hi","body":"There","arrivedAtMs":1234})
+        json!({"id":"win:A:1","source":"windows","appName":"Teams","title":"Hi","body":"There","arrivedAtMs":1234,"iconUrl":""})
     );
     let j = js("js:1", 1);
     assert_eq!(serde_json::to_value(&j).unwrap()["source"], "jasonshell");
+}
+
+const ICON: &str = "http://icon.localhost/0123456789abcdef0123456789abcdef";
+
+#[test]
+fn entry_serializes_its_icon_url_as_camel_case_even_when_empty() {
+    let with = NotificationEntry::sanitized("win:A:1", NotificationSource::Windows, "Teams", "Hi", "", 1)
+        .with_icon_url(ICON);
+    let value = serde_json::to_value(&with).unwrap();
+    assert_eq!(value["iconUrl"], ICON);
+    assert!(value.get("icon_url").is_none(), "snake_case key leaked: {value}");
+    let without = serde_json::to_value(js("js:1", 1)).unwrap();
+    assert_eq!(without["iconUrl"], "", "an entry without an icon still carries the key");
+    let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["appName", "arrivedAtMs", "body", "iconUrl", "id", "source", "title"]
+    );
+}
+
+#[test]
+fn sanitized_entries_have_no_icon_until_one_is_set() {
+    let e = NotificationEntry::sanitized("js:1", NotificationSource::Jasonshell, "JasonShell", "t", "b", 1);
+    assert_eq!(e.icon_url, "");
+    let set = e.clone().with_icon_url(ICON);
+    assert_eq!(set.icon_url, ICON);
+    assert_eq!((set.id.as_str(), set.title.as_str()), ("js:1", "t"), "the builder keeps every other field");
+}
+
+#[test]
+fn icon_url_is_cleaned_and_never_exceeds_its_cap() {
+    assert_eq!(MAX_ICON_URL_CHARS, 128);
+    let e = entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&format!(" \u{0}{ICON}\n "));
+    assert_eq!(e.icon_url, ICON, "control characters stripped and trimmed");
+    let exact = format!("http://icon.localhost/{}", "a".repeat(MAX_ICON_URL_CHARS - 22));
+    assert_eq!(exact.chars().count(), MAX_ICON_URL_CHARS);
+    assert_eq!(entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&exact).icon_url, exact);
+    let over = format!("{exact}{}", "b".repeat(500));
+    let capped = entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&over).icon_url;
+    assert!(capped.chars().count() <= MAX_ICON_URL_CHARS, "{} chars", capped.chars().count());
+    let hostile = entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&"🦀".repeat(MAX_ICON_URL_CHARS * 3)).icon_url;
+    assert!(hostile.chars().count() <= MAX_ICON_URL_CHARS);
+}
+
+#[test]
+fn the_snapshot_carries_each_entrys_icon_url_in_order() {
+    let mut store = NotificationStore::new();
+    store.push(win("win:A:1", 10).with_icon_url(ICON));
+    store.push(js("js:1", 20));
+    let value = serde_json::to_value(store.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
+    assert_eq!(value["entries"][0]["id"], "js:1");
+    assert_eq!(value["entries"][0]["iconUrl"], "");
+    assert_eq!(value["entries"][1]["iconUrl"], ICON);
 }
 
 #[test]
@@ -707,5 +766,39 @@ fn a_full_list_of_maximum_size_four_byte_entries_fits_the_512_kib_frame() {
     assert_eq!(store.len(), MAX_ENTRIES);
     let frame =
         serde_json::to_vec(&store.snapshot(AccessState::Granted, true, FocusAssist::Off)).unwrap();
+    assert!(frame.len() < 512 * 1024, "{} bytes", frame.len());
+}
+
+#[test]
+fn a_full_list_with_maximum_length_icon_urls_still_fits_the_512_kib_frame() {
+    let crab = "🦀";
+    let mut store = NotificationStore::new();
+    for i in 0..MAX_ENTRIES as u64 {
+        let id = windows_entry_id(&crab.repeat(2_000), i as u32);
+        store.push(
+            NotificationEntry::sanitized(
+                &id,
+                NotificationSource::Windows,
+                &crab.repeat(MAX_APP_NAME_CHARS * 2),
+                &crab.repeat(MAX_TITLE_CHARS * 2),
+                &crab.repeat(MAX_BODY_CHARS * 2),
+                i,
+            )
+            .with_icon_url(&crab.repeat(MAX_ICON_URL_CHARS * 2)),
+        );
+    }
+    assert_eq!(store.len(), MAX_ENTRIES);
+    let frame =
+        serde_json::to_vec(&store.snapshot(AccessState::Granted, true, FocusAssist::Off)).unwrap();
+    assert!(frame.len() < 512 * 1024, "{} bytes", frame.len());
+    // A real max-length ASCII icon url on every entry fits too.
+    let mut ascii = NotificationStore::new();
+    for i in 0..MAX_ENTRIES as u64 {
+        ascii.push(
+            win(&windows_entry_id("App", i as u32), i)
+                .with_icon_url(&format!("http://icon.localhost/{}", "a".repeat(MAX_ICON_URL_CHARS - 22))),
+        );
+    }
+    let frame = serde_json::to_vec(&ascii.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
     assert!(frame.len() < 512 * 1024, "{} bytes", frame.len());
 }

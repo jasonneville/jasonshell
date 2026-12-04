@@ -32,8 +32,12 @@ pub(crate) fn hbitmap_to_png(bitmap: HBITMAP) -> Result<Vec<u8>, String> {
 
 /// PNG bytes for the small shell icon of `path` (`SHGetFileInfoW`, `SHGFI_ICON | SHGFI_SMALLICON`).
 pub(crate) fn file_icon_png(path: &Path) -> Result<Vec<u8>, String> {
+    let _apartment = Apartment::enter();
     let path_wide = to_wide(path);
     let mut info = SHFILEINFOW::default();
+    // Concurrent `SHGetFileInfoW(SHGFI_ICON)` calls from fresh threads can fail intermittently. It is deliberately
+    // not serialized (a slow network-share icon must not stall other callers); callers rely on the icon store's
+    // negative cache to retry later.
     let result = unsafe {
         SHGetFileInfoW(
             PCWSTR(path_wide.as_ptr()),
@@ -50,6 +54,76 @@ pub(crate) fn file_icon_png(path: &Path) -> Result<Vec<u8>, String> {
     unsafe {
         let _ = DestroyIcon(info.hIcon);
     }
+    png
+}
+
+/// Longest AUMID accepted for a `shell:AppsFolder\<AUMID>` parsing name.
+const MAX_AUMID_CHARS: usize = 256;
+
+/// The base rule every `shell:AppsFolder\<AUMID>` caller shares: non-empty, bounded, and free of control characters
+/// and of `"`, `<`, `>`, `|`. Real unpackaged AUMIDs may contain spaces (`{GUID}\Mozilla Firefox\firefox.exe`), so
+/// callers that take the id from a shortcut argument line (launchers) add their own stricter checks on top.
+pub(crate) fn is_safe_aumid(aumid: &str) -> bool {
+    !aumid.is_empty()
+        && aumid.chars().count() <= MAX_AUMID_CHARS
+        && !aumid.contains(|c: char| c.is_control() || matches!(c, '"' | '<' | '>' | '|'))
+}
+
+/// Per-thread COM apartment for shell icon extraction (`SHGetFileInfoW`, `IShellItemImageFactory`), which needs one
+/// on the calling thread. Balanced `CoUninitialize` only when `CoInitializeEx` succeeded; an apartment of another
+/// model (`RPC_E_CHANGED_MODE`) is tolerated and left alone.
+struct Apartment(bool);
+
+impl Apartment {
+    fn enter() -> Self {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        // SAFETY: plain per-thread COM initialisation.
+        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() })
+    }
+}
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: balances the successful CoInitializeEx on this same thread.
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
+/// PNG bytes of the shell icon for a shell parsing name (a file path, or `shell:AppsFolder\<AUMID>` for a packaged
+/// or Start-menu registered app) at roughly `edge` px, through `IShellItemImageFactory` (icon only, a bigger size is
+/// fine). `edge` is clamped to 16..=256. Joins an apartment on the calling thread when it has none.
+pub(crate) fn shell_item_icon_png(parsing_name: &str, edge: i32) -> Result<Vec<u8>, String> {
+    use windows::core::Interface;
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::UI::Shell::{
+        IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+        SIIGBF_ICONONLY,
+    };
+
+    let _apartment = Apartment::enter();
+
+    let name = to_wide(parsing_name);
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }
+        .map_err(|error| format!("Failed to create shell item: {error}"))?;
+    let factory: IShellItemImageFactory = item
+        .cast()
+        .map_err(|error| format!("Failed to bind shell item image factory: {error}"))?;
+    let edge = edge.clamp(16, 256);
+    let bitmap = unsafe {
+        factory.GetImage(
+            SIZE { cx: edge, cy: edge },
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+        )
+    }
+    .map_err(|error| format!("Failed to get shell item image: {error}"))?;
+    if bitmap.0.is_null() {
+        return Err("Shell item has no image".to_string());
+    }
+    let png = hbitmap_to_png(bitmap);
+    // SAFETY: the bitmap was returned to us by GetImage and is not used afterwards.
+    unsafe { delete_bitmap(bitmap) };
     png
 }
 
@@ -187,6 +261,7 @@ mod tests {
 
     #[test]
     fn a_real_shell_file_icon_produces_a_png() {
+        let _shell = crate::icon_store::real_shell_icon_test_guard();
         // explorer.exe always exists and always has an icon; this exercises the real GDI path.
         // Shell icon extraction needs an apartment, as it has on the app's worker threads.
         // SAFETY: plain COM initialisation on this test thread.
@@ -198,5 +273,50 @@ mod tests {
         }
         let png = file_icon_png(Path::new(r"C:\Windows\explorer.exe")).expect("icon");
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
+
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+    #[test]
+    fn shell_item_icon_png_of_a_real_exe_is_a_bounded_png() {
+        let _shell = crate::icon_store::real_shell_icon_test_guard();
+        let exe = std::env::current_exe().expect("current exe");
+        for path in [
+            exe.to_string_lossy().into_owned(),
+            r"C:\Windows\explorer.exe".to_string(),
+        ] {
+            let png = shell_item_icon_png(&path, 64).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!(&png[..8], &PNG_SIGNATURE, "{path}");
+            assert!(png.len() <= crate::icon_store::MAX_BLOB_BYTES, "{path}");
+        }
+    }
+
+    #[test]
+    fn shell_item_icon_png_of_a_missing_item_is_an_error() {
+        let _shell = crate::icon_store::real_shell_icon_test_guard();
+        assert!(shell_item_icon_png(r"C:\definitely\not\here\nope-12345.exe", 64).is_err());
+        assert!(
+            shell_item_icon_png(r"shell:AppsFolder\No.Such.App_zzzzzzzzzzzzz!App", 64).is_err()
+        );
+    }
+
+    #[test]
+    fn is_safe_aumid_rejects_empty_oversized_control_and_shell_metacharacters() {
+        assert!(!is_safe_aumid(""));
+        assert!(!is_safe_aumid(&"a".repeat(257)));
+        assert!(is_safe_aumid(&"a".repeat(256)));
+        for bad in ["a\u{0}b", "a\nb", "a\tb", "a\"b", "a|b", "a<b", "a>b"] {
+            assert!(!is_safe_aumid(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn is_safe_aumid_accepts_packaged_and_spaced_win32_ids() {
+        assert!(is_safe_aumid(
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
+        assert!(is_safe_aumid(
+            r"{6D809377-6AF0-444B-8957-A3773F02200E}\Mozilla Firefox\firefox.exe"
+        ));
     }
 }

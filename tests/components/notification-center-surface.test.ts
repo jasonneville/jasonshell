@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeStateFeed, type FakeStateFeed } from '../support/mockStateFeed';
 import { createMockEvents, createMockIpc } from '../support/mockIpc';
 import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
+import { resetIconFailures } from '../../src/lib/iconFailures.svelte';
 import { tauriMocks } from './setup';
 import NotificationCenterSurface from '../../src/components/NotificationCenterSurface.svelte';
 
@@ -11,20 +13,30 @@ import NotificationCenterSurface from '../../src/components/NotificationCenterSu
 //  * Follows the feed while open (`notification-center:open` event starts it); no pull command, no timer.
 //  * Header: role=switch "Do not disturb" (aria-checked from the frame; click -> `set_do_not_disturb { enabled }`, never
 //    optimistic), a Focus Assist status line (focusAssistLabel), button "Clear all" (`clear_notifications`).
-//  * Body grouped by app (groupByApp); each entry shows title, body, relative time and a native button "Dismiss <title>"
-//    (`dismiss_notification { id }`). Entries leave only when the next frame no longer has them.
+//  * Body grouped by app (groupByApp). B5 dense rows: every entry is ONE collapsed row (app icon, title, relative time) whose
+//    toggle is a native button carrying aria-expanded; activating it (click / Enter / Space) expands the row in place to show
+//    the body; ArrowUp / ArrowDown move focus between row toggles. Unread rows (the newest `unreadCount` entries of the frame
+//    present when the panel opened, captured BEFORE mark-read) sit inside an element carrying `data-unread`.
+//  * Each row also holds a native sibling (not nested) button "Dismiss <title>" (`dismiss_notification { id }`, `data-dismiss-id`)
+//    that CSS reveals on row hover / focus-within at the row's right edge. Entries leave only when the next frame drops them.
+//  * Header: IconButton "Close notifications" -> `hide_notification_center` (like the other panels).
+//  * Icons: entry.iconUrl (required string) renders <img src=iconSrc(url) alt=""> inside the row; '' / invalid / a failed load
+//    renders a fallback tile `[data-notification-icon-fallback]` holding the app's uppercase initial instead.
 //  * Empty: "No notifications". Access denied: the explanation text below, and JasonShell entries still listed.
 //  * Opening (and a new frame while open with unreadCount > 0) calls `mark_notifications_read` (no args).
 //  * Escape -> `hide_notification_center` (no args). All text is rendered as text, never markup.
+const TEAMS_ICON = 'http://icon.localhost/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const SHELL_ICON = 'http://icon.localhost/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const entry = (over: Record<string, unknown> = {}) => ({
-  id: 'win:Teams:1', source: 'windows', appName: 'Teams', title: 'Standup moved', body: 'Now at 10:30', arrivedAtMs: Date.now() - 5 * 60_000, ...over
+  id: 'win:Teams:1', source: 'windows', appName: 'Teams', title: 'Standup moved', body: 'Now at 10:30', arrivedAtMs: Date.now() - 5 * 60_000,
+  iconUrl: TEAMS_ICON, ...over
 });
 const snapshot = (over: Record<string, unknown> = {}) => ({
   access: 'granted',
   entries: [
     entry(),
     entry({ id: 'win:Teams:2', title: 'Lunch?', body: 'Anyone', arrivedAtMs: Date.now() - 6 * 60_000 }),
-    entry({ id: 'js:1', source: 'jasonshell', appName: 'JasonShell', title: 'build finished', body: '', arrivedAtMs: Date.now() - 2 * 3_600_000 })
+    entry({ id: 'js:1', source: 'jasonshell', appName: 'JasonShell', title: 'build finished', body: '', arrivedAtMs: Date.now() - 2 * 3_600_000, iconUrl: SHELL_ICON })
   ],
   unreadCount: 3,
   doNotDisturb: false,
@@ -53,6 +65,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  resetIconFailures();
   resetStateFeedsForTests();
 });
 
@@ -68,15 +81,13 @@ async function open(payload: Record<string, unknown> | undefined = undefined) {
 }
 
 describe('list', () => {
-  it('shows entries grouped by app with title, body and a labelled dismiss button each', async () => {
+  it('shows entries grouped by app with a title and a labelled dismiss button each', async () => {
     await open();
     await screen.findByText('Standup moved');
     const d = within(dialog());
-    expect(d.getByText('Teams')).toBeTruthy();
-    expect(d.getByText('JasonShell')).toBeTruthy();
-    expect(d.getAllByText('Teams')).toHaveLength(1);
-    expect(d.getByText('Now at 10:30')).toBeTruthy();
-    expect(d.getByText('Lunch?')).toBeTruthy();
+    expect(d.getAllByText('Teams').length).toBeGreaterThanOrEqual(1);
+    expect(d.getAllByText('JasonShell').length).toBeGreaterThanOrEqual(1);
+    expect(d.getAllByText('Lunch?').length).toBeGreaterThanOrEqual(1);
     expect(d.getByRole('button', { name: 'Dismiss Standup moved' })).toBeTruthy();
     expect(d.getByRole('button', { name: 'Dismiss Lunch?' })).toBeTruthy();
     expect(d.getByRole('button', { name: 'Dismiss build finished' })).toBeTruthy();
@@ -86,7 +97,7 @@ describe('list', () => {
   it('shows how long ago each entry arrived', async () => {
     await open();
     await screen.findByText('Standup moved');
-    expect(within(dialog()).getAllByText(/^(5m ago|6m ago|2h ago|just now)$/).length).toBeGreaterThanOrEqual(3);
+    expect(within(dialog()).getAllByText(/^(5m|6m|2h)( ago)?$|^just now$/).length).toBeGreaterThanOrEqual(3);
   });
 
   it('subscribes as the notification-center window and nothing else polls', async () => {
@@ -105,7 +116,7 @@ describe('list', () => {
   });
 
   it('renders hostile text as text, never as markup', async () => {
-    await open(snapshot({ entries: [entry({ title: '<b id="pwn">bold</b>', body: '<img src=x onerror="window.__pwn=1">' })], unreadCount: 1 }));
+    await open(snapshot({ entries: [entry({ title: '<b id="pwn">bold</b>', body: '<img src=x onerror="window.__pwn=1">', iconUrl: '' })], unreadCount: 1 }));
     await screen.findByText('<b id="pwn">bold</b>');
     expect(document.getElementById('pwn')).toBeNull();
     expect(dialog().querySelector('img')).toBeNull();
@@ -281,5 +292,240 @@ describe('keyboard and semantics', () => {
     const firstDismiss = order.findIndex((el) => /^Dismiss /.test(el.getAttribute('aria-label') ?? el.textContent ?? ''));
     expect(toggle).toBeGreaterThanOrEqual(0);
     expect(firstDismiss).toBeGreaterThan(toggle);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// B5 dense rows, hover/focus dismiss, close button, icons, unread emphasis (concepts B5 in
+// docs/mockups/notification-bell-and-center-mockups.html). jsdom has no :hover, so the hover reveal itself is asserted in
+// tests/browser/specs/notification-center.spec.mjs; here the DOM contract that makes it possible is pinned.
+const rowToggles = () => Array.from(dialog().querySelectorAll<HTMLButtonElement>('button[aria-expanded]'));
+const rowToggle = (title: string) => {
+  const found = rowToggles().find((button) => (button.textContent ?? '').includes(title));
+  if (!found) throw new Error(`no row toggle for ${title}`);
+  return found;
+};
+
+describe('dense rows (B5)', () => {
+  it('lists every entry as one collapsed row with a native aria-expanded toggle', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    const toggles = rowToggles();
+    expect(toggles).toHaveLength(3);
+    for (const toggle of toggles) {
+      expect(toggle.tagName).toBe('BUTTON');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect((toggle.textContent ?? '').trim().length).toBeGreaterThan(0);
+    }
+    expect(rowToggle('Lunch?').textContent).toMatch(/6m/);
+  });
+
+  it('clicking a row expands only that row in place and shows the body; clicking again collapses it', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    const lunch = rowToggle('Lunch?');
+    await fireEvent.click(lunch);
+    expect(lunch.getAttribute('aria-expanded')).toBe('true');
+    expect(rowToggle('Standup moved').getAttribute('aria-expanded')).toBe('false');
+    expect(rowToggle('build finished').getAttribute('aria-expanded')).toBe('false');
+    expect(within(dialog()).getAllByText('Anyone').length).toBeGreaterThanOrEqual(1);
+    expect(calls('dismiss_notification')).toHaveLength(0);
+    await fireEvent.click(lunch);
+    expect(lunch.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('Enter and Space on a focused row toggle it', async () => {
+    const user = userEvent.setup();
+    await open();
+    await screen.findByText('Standup moved');
+    const standup = rowToggle('Standup moved');
+    standup.focus();
+    await user.keyboard('{Enter}');
+    expect(standup.getAttribute('aria-expanded')).toBe('true');
+    await user.keyboard(' ');
+    expect(standup.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('ArrowDown / ArrowUp move focus between row toggles and stop at the ends', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    const [first, second, third] = rowToggles();
+    first.focus();
+    await fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    await fireEvent.keyDown(second, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(third);
+    await fireEvent.keyDown(third, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(third);
+    await fireEvent.keyDown(third, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(second);
+    first.focus();
+    await fireEvent.keyDown(first, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(first);
+    expect(calls('hide_notification_center')).toHaveLength(0);
+  });
+
+  it('arrow keys never expand or collapse a row', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    const [first] = rowToggles();
+    first.focus();
+    await fireEvent.keyDown(first, { key: 'ArrowDown' });
+    for (const toggle of rowToggles()) expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps a row expanded across an unrelated frame and drops it with its entry', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    await fireEvent.click(rowToggle('Standup moved'));
+    server.publish('notification-center', snapshot({ doNotDisturb: true }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Do not disturb' }).getAttribute('aria-checked')).toBe('true'));
+    expect(rowToggle('Standup moved').getAttribute('aria-expanded')).toBe('true');
+    server.publish('notification-center', snapshot({ entries: [entry({ id: 'win:Teams:2', title: 'Lunch?', body: 'Anyone' })], unreadCount: 0 }));
+    await waitFor(() => expect(rowToggles()).toHaveLength(1));
+    expect(rowToggle('Lunch?').getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('unread emphasis', () => {
+  const unreadFlag = (title: string) => rowToggle(title).closest('[data-unread]') !== null;
+
+  it('flags exactly the newest unreadCount entries', async () => {
+    await open(snapshot({ unreadCount: 2 }));
+    await screen.findByText('Standup moved');
+    expect(unreadFlag('Standup moved')).toBe(true);
+    expect(unreadFlag('Lunch?')).toBe(true);
+    expect(unreadFlag('build finished')).toBe(false);
+  });
+
+  it('flags nothing when nothing is unread', async () => {
+    await open(snapshot({ unreadCount: 0 }));
+    await screen.findByText('Standup moved');
+    expect(dialog().querySelector('[data-unread]')).toBeNull();
+  });
+
+  it('keeps the as-opened emphasis after mark-read zeroes the count', async () => {
+    await open(snapshot({ unreadCount: 2 }));
+    await screen.findByText('Standup moved');
+    await waitFor(() => expect(calls('mark_notifications_read').length).toBeGreaterThanOrEqual(1));
+    server.publish('notification-center', snapshot({ unreadCount: 0 }));
+    await waitFor(() => expect(dialog().querySelector('[data-unread]')).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(unreadFlag('Standup moved')).toBe(true);
+    expect(unreadFlag('Lunch?')).toBe(true);
+    expect(unreadFlag('build finished')).toBe(false);
+  });
+});
+
+describe('hover and focus dismiss', () => {
+  it('each row owns its Dismiss button as a sibling of the toggle, never nested inside it', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    for (const title of ['Standup moved', 'Lunch?', 'build finished']) {
+      const toggle = rowToggle(title);
+      const dismiss = screen.getByRole('button', { name: `Dismiss ${title}` });
+      expect(toggle.contains(dismiss)).toBe(false);
+      const row = toggle.closest('li');
+      expect(row, title).not.toBeNull();
+      expect(row!.contains(dismiss)).toBe(true);
+      expect(row!.querySelectorAll('[data-dismiss-id]')).toHaveLength(1);
+    }
+  });
+
+  it('Dismiss still sends the exact id from a collapsed and from an expanded row', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss Lunch?' }));
+    await waitFor(() => expect(calls('dismiss_notification')).toHaveLength(1));
+    await fireEvent.click(rowToggle('Standup moved'));
+    const dismiss = within(rowToggle('Standup moved').closest('li')!).getAllByRole('button', { name: 'Dismiss Standup moved' });
+    await fireEvent.click(dismiss[0]);
+    await waitFor(() => expect(calls('dismiss_notification')).toHaveLength(2));
+    expect(args('dismiss_notification')).toEqual([{ id: 'win:Teams:2' }, { id: 'win:Teams:1' }]);
+  });
+
+  it('clicking Dismiss does not toggle the row', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss Lunch?' }));
+    expect(rowToggle('Lunch?').getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('close button', () => {
+  it('has a Close notifications button that asks the shell to hide the flyout', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    const close = within(dialog()).getByRole('button', { name: 'Close notifications' });
+    expect(close.tagName).toBe('BUTTON');
+    expect((close as HTMLButtonElement).disabled).toBe(false);
+    expect(close.closest('header')).not.toBeNull();
+    await fireEvent.click(close);
+    await waitFor(() => expect(calls('hide_notification_center')).toHaveLength(1));
+    expect(args('hide_notification_center')[0] ?? {}).toEqual({});
+  });
+
+  it('is present even in the empty and unavailable states', async () => {
+    await open(snapshot({ entries: [], unreadCount: 0 }));
+    await screen.findByText('No notifications');
+    expect(within(dialog()).getByRole('button', { name: 'Close notifications' })).toBeTruthy();
+  });
+
+  it('leaves the Do not disturb switch working', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    await fireEvent.click(screen.getByRole('switch', { name: 'Do not disturb' }));
+    await waitFor(() => expect(args('set_do_not_disturb')).toEqual([{ enabled: true }]));
+    expect(calls('hide_notification_center')).toHaveLength(0);
+  });
+});
+
+describe('app icons', () => {
+  const rowOf = (title: string) => rowToggle(title).closest('li')!;
+
+  it('renders the entry icon url as an image inside its row, decorative, one per row', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    const img = rowOf('Standup moved').querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img!.getAttribute('src')).toBe(TEAMS_ICON);
+    expect(img!.getAttribute('alt')).toBe('');
+    expect(rowOf('build finished').querySelector('img')!.getAttribute('src')).toBe(SHELL_ICON);
+    expect(dialog().querySelectorAll('img')).toHaveLength(3);
+    expect(rowOf('Standup moved').querySelector('[data-notification-icon-fallback]')).toBeNull();
+  });
+
+  it('shows an initial tile instead of an image when iconUrl is empty', async () => {
+    await open(snapshot({ entries: [entry({ iconUrl: '', appName: 'teams' })], unreadCount: 0 }));
+    await screen.findByText('Standup moved');
+    const row = rowOf('Standup moved');
+    expect(row.querySelector('img')).toBeNull();
+    const tile = row.querySelector('[data-notification-icon-fallback]');
+    expect(tile).not.toBeNull();
+    expect(tile!.textContent?.trim()).toBe('T');
+  });
+
+  it('falls back to the initial tile when the url is not a valid icon url (never loads a foreign url)', async () => {
+    await open(snapshot({ entries: [entry({ iconUrl: 'https://evil.example/x.png', appName: 'Mail' })], unreadCount: 0 }));
+    await screen.findByText('Standup moved');
+    const row = rowOf('Standup moved');
+    expect(row.querySelector('img')).toBeNull();
+    expect(row.querySelector('[data-notification-icon-fallback]')?.textContent?.trim()).toBe('M');
+  });
+
+  it('swaps to the tile when the image fails to load', async () => {
+    await open();
+    await screen.findByText('Standup moved');
+    const img = rowOf('Standup moved').querySelector('img')!;
+    await fireEvent.error(img);
+    await waitFor(() => expect(rowOf('Standup moved').querySelector('img')).toBeNull());
+    expect(rowOf('Standup moved').querySelector('[data-notification-icon-fallback]')?.textContent?.trim()).toBe('T');
+  });
+
+  it('a frame whose entry has no iconUrl is rejected whole (strict contract)', async () => {
+    const { iconUrl: _dropped, ...bare } = entry();
+    await open(snapshot({ entries: [bare] }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByText('Standup moved')).toBeNull();
   });
 });
