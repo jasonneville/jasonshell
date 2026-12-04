@@ -43,6 +43,8 @@ impl BannerStatus {
 pub(crate) struct RunTarget {
     pub(crate) command_id: String,
     pub(crate) run_id: String,
+    /// The panel should open the declared-inputs form for this command (reveal only, never a run).
+    pub(crate) focus_inputs: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, specta::Type)]

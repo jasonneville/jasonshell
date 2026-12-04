@@ -62,5 +62,5 @@ test('native closed-event producers carry retired context so delayed closes are 
   for(const [path,source] of [['process_manager.rs',bridge],['main.rs',main]]) {
     assert.doesNotMatch(source,/\.emit\(\s*(?:process_manager::)?PROCESS_MANAGER_CLOSED_EVENT\s*,\s*\(\)\s*\)/,`${path}: unversioned close can retire a later opening`);
   }
-  assert.match(bridge,/ipc::emit::to_label\([\s\S]*?PROCESS_MANAGER_CLOSED_EVENT\s*,[\s\S]*?\bcontext\b/,'closed payload includes authoritative retired context');
+  assert.match(bridge,/ipc::emit::to_labels?\([\s\S]*?PROCESS_MANAGER_CLOSED_EVENT\s*,[\s\S]*?\bcontext\b/,'closed payload includes authoritative retired context');
 });

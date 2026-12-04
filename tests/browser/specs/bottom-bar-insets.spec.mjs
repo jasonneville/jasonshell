@@ -14,7 +14,8 @@ test('bottom bar insets, motion and focus checks all pass (dark, then light + re
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     // Let the media-query switch finish its CSS transitions (width of the busy cue) before measuring.
     await page.waitForFunction('document.getAnimations({ subtree: true }).every((animation) => animation.playState === "finished" || animation.playState === "idle")');
-    for (let index = 0; index < 5; index++) {
+    // Four tab stops remain (Quick Launch, active tile, capsule, attention tile): the Process Manager launcher moved to the top bar.
+    for (let index = 0; index < 4; index++) {
       await page.keyboard.press('Tab');
       const next = await page.evaluate('window.checkBottomBarMotionAndFocus()');
       report.total += next.total;

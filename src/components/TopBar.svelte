@@ -47,7 +47,7 @@
         if (panels.isOpen(kind)) await panels.close(kind);
       }
     },
-    revealQuickCommand: (commandId) => panels.revealQuickCommand(commandId),
+    revealQuickCommand: (commandId, options) => panels.revealQuickCommand(commandId, options),
     openStackPath: (path) => panels.openStackPath(path, document.querySelector('.stack-browser-button')),
     openSettings: () => panels.openSettings(document.querySelector('.shell-home-button'))
   });
@@ -136,7 +136,7 @@
   <TopBarPinRail {pins} {snip} {refs} />
   <TopBarControls order={controlOrder} {panels} {snip} {refs} bind:mic />
   <TopBarMediaWidget />
-  <TopBarStatusWidgets />
+  <TopBarStatusWidgets onOpenProcessManager={(target) => panels.openProcessManager(target)} />
   <TopBarDesktopIndicator />
   <TopBarNotificationBell />
   <TopBarClock open={panels.calendarOpen} ontoggle={(target) => void panels.toggle('calendar', target)} />

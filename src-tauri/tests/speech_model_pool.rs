@@ -970,3 +970,153 @@ fn reset_unready_clears_loading_and_failed_but_never_a_ready_or_leased_model() {
     assert_eq!(pool.state(), PoolState::InUse);
     drop(lease);
 }
+
+// ---------- unload right after a dictation session (unload_now) ----------
+//
+// Contract for the new primitive (name chosen by the tests; fixer must provide exactly this):
+//   pub(crate) fn unload_now(&self) -> Option<Retired<M>>;
+// Ready + no lease out + not shut down -> slot becomes NotLoaded, returns the model (no idle
+// threshold, no epoch requirement), wakes waiters. Every other state -> None, state unchanged.
+
+#[test]
+fn unload_now_takes_an_unleased_ready_model_at_once_and_the_next_acquire_reloads() {
+    let log = Log::new();
+    let (pool, _clock) = pool_with(&log);
+    install_ready(&pool, &log, 1);
+    // No clock advance: last_used == now, so only an idle-gated unload would refuse.
+    assert!(
+        pool.unload_if_idle(IDLE).is_none(),
+        "control: idle gate still holds"
+    );
+    let retired = pool
+        .unload_now()
+        .expect("ready and unleased unloads immediately");
+    assert!(!retired.is_empty());
+    assert_eq!(pool.state(), PoolState::NotLoaded);
+    assert_eq!(
+        pool.status(true),
+        "unloaded",
+        "Settings shows unloaded, not missing"
+    );
+    assert!(
+        matches!(pool.acquire(wait_for(20)), Err(AcquireError::NotLoaded)),
+        "reload path engages"
+    );
+    assert!(
+        log.events().is_empty(),
+        "the pool never drops the model itself"
+    );
+    drop(retired);
+    assert_eq!(
+        log.events()
+            .into_iter()
+            .map(|e| (e.id, e.pool_unlocked))
+            .collect::<Vec<_>>(),
+        vec![(1, true)],
+        "dropped by the caller with the pool lock free"
+    );
+    // The cycle is repeatable: reload, lease, release, unload again.
+    install_ready(&pool, &log, 2);
+    let lease = pool.acquire(wait_for(50)).unwrap();
+    lease.release();
+    assert!(pool.unload_now().is_some());
+    assert_eq!(pool.state(), PoolState::NotLoaded);
+}
+
+#[test]
+fn unload_now_refuses_while_leased_and_the_lease_still_returns_the_model_to_ready() {
+    let log = Log::new();
+    let (pool, _) = pool_with(&log);
+    install_ready(&pool, &log, 1);
+    let lease = pool.acquire(wait_for(50)).unwrap();
+    assert!(
+        pool.unload_now().is_none(),
+        "a newer session's lease is never robbed"
+    );
+    assert_eq!(pool.state(), PoolState::InUse);
+    assert_eq!(lease.deref().id, 1, "lease still owns a live model");
+    drop(lease);
+    assert_eq!(pool.state(), PoolState::Ready);
+    assert!(log.events().is_empty(), "nothing was dropped");
+    assert!(pool.unload_now().is_some(), "once released it can unload");
+}
+
+#[test]
+fn unload_now_never_touches_an_in_flight_load_and_the_load_still_installs() {
+    let log = Log::new();
+    let (pool, _) = pool_with(&log);
+    let ticket = start(&pool);
+    assert!(pool.unload_now().is_none());
+    assert_eq!(pool.state(), PoolState::Loading);
+    assert!(
+        matches!(
+            pool.finish_load(ticket, Ok(probe(&log, 3))),
+            FinishOutcome::Installed
+        ),
+        "ticket epoch must not have been invalidated by unload_now"
+    );
+    assert_eq!(pool.state(), PoolState::Ready);
+    assert!(matches!(pool.begin_load(), LoadDecision::AlreadyLoaded));
+}
+
+#[test]
+fn unload_now_is_a_no_op_for_not_loaded_failed_and_shutdown() {
+    let log = Log::new();
+    let (pool, _) = pool_with(&log);
+    assert!(pool.unload_now().is_none());
+    assert_eq!(pool.state(), PoolState::NotLoaded);
+
+    for kind in [FailureKind::Failed, FailureKind::Missing] {
+        let ticket = start(&pool);
+        pool.finish_load(ticket, Err(kind));
+        assert!(pool.unload_now().is_none());
+        assert_eq!(
+            pool.state(),
+            PoolState::Failed(kind),
+            "failure is not cleared by unload_now"
+        );
+        pool.reset_unready();
+    }
+
+    install_ready(&pool, &log, 4);
+    let retired = pool.shutdown();
+    assert!(!retired.is_empty());
+    let epoch = pool.epoch();
+    assert!(
+        pool.unload_now().is_none(),
+        "after shutdown there is nothing to unload"
+    );
+    assert_eq!(pool.epoch(), epoch, "no state change");
+    drop(retired);
+    assert!(matches!(pool.begin_load(), LoadDecision::ShuttingDown));
+}
+
+#[test]
+fn unload_now_does_not_make_a_parked_idle_task_unload_a_later_model_early() {
+    let log = Log::new();
+    let (pool, _clock) = pool_with(&log);
+    install_ready(&pool, &log, 1);
+    let idle = {
+        let pool = pool.clone();
+        thread::spawn(move || matches!(pool.idle_step(IDLE), IdleStep::Exit))
+    };
+    thread::sleep(Duration::from_millis(40));
+    drop(
+        pool.unload_now()
+            .expect("unloads while the idle task is sleeping"),
+    );
+    thread::sleep(Duration::from_millis(40));
+    assert!(
+        !idle.is_finished(),
+        "idle task re-parks on NotLoaded instead of returning"
+    );
+    install_ready(&pool, &log, 2);
+    thread::sleep(Duration::from_millis(40));
+    assert_eq!(
+        pool.state(),
+        PoolState::Ready,
+        "a fresh model is not unloaded by a stale timer"
+    );
+    drop(pool.shutdown());
+    assert!(idle.join().unwrap(), "idle task exits on shutdown");
+}

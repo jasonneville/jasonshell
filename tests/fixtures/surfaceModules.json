@@ -1,7 +1,6 @@
 {
   "src/components/BottomBar.svelte": [
     "src/components/TaskGroupView.svelte",
-    "src/features/bottom-bar/processManagerLauncher.ts",
     "src/features/bottom-bar/sizeTaskGroupGlyph.ts",
     "src/features/bottom-bar/taskGroupDrag.svelte.ts",
     "src/features/bottom-bar/taskStrip.svelte.ts",
@@ -18,15 +17,30 @@
   "src/components/CommandPanelSurface.svelte": [
     "src/features/command-panel/CommandEditorView.svelte",
     "src/features/command-panel/CommandInputRequest.svelte",
+    "src/features/command-panel/CommandLinesField.svelte",
     "src/features/command-panel/CommandList.svelte",
+    "src/features/command-panel/CommandOutputView.svelte",
+    "src/features/command-panel/CommandRunForm.svelte",
     "src/features/command-panel/CommandRunList.svelte",
     "src/features/command-panel/CommandRunTranscript.svelte",
+    "src/features/command-panel/InputsEditor.svelte",
+    "src/features/command-panel/RunPreview.svelte",
+    "src/features/command-panel/ValidationSummary.svelte",
+    "src/features/command-panel/commandArtifactController.svelte.ts",
+    "src/features/command-panel/commandContextMenuController.svelte.ts",
+    "src/features/command-panel/commandDeleteController.svelte.ts",
     "src/features/command-panel/commandEditor.ts",
     "src/features/command-panel/commandHistoryController.svelte.ts",
+    "src/features/command-panel/commandListResizeController.svelte.ts",
+    "src/features/command-panel/commandNotificationTargetController.svelte.ts",
     "src/features/command-panel/commandPanelController.svelte.ts",
     "src/features/command-panel/commandReorderController.svelte.ts",
+    "src/features/command-panel/commandRunFormController.svelte.ts",
+    "src/features/command-panel/inputsEditor.ts",
+    "src/features/command-panel/inputsEditorController.svelte.ts",
     "src/features/command-panel/settingsMutationQueue.svelte.ts",
-    "src/features/command-panel/transcript.ts"
+    "src/features/command-panel/transcript.ts",
+    "src/features/command-panel/UnsavedChangesDialog.svelte"
   ],
   "src/components/SearchPanelSurface.svelte": [
     "src/features/search/searchPanelEmits.ts"

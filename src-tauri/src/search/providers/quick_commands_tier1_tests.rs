@@ -55,6 +55,7 @@ fn direct(id: &str, label: &str, target: &str) -> QuickCommandEntry {
         commands: Vec::new(),
         cwd: None,
         artifact_location: None,
+        inputs: Vec::new(),
     }
 }
 
@@ -68,6 +69,7 @@ fn block(id: &str, label: &str, commands: &[&str]) -> QuickCommandEntry {
         commands: commands.iter().map(|c| c.to_string()).collect(),
         cwd: None,
         artifact_location: None,
+        inputs: Vec::new(),
     }
 }
 
@@ -304,7 +306,7 @@ fn launch_plan_opens_the_panel_instead_of_running_input_driven_commands() {
         assert!(
             matches!(
                 plan_search_quick_command_launch(&settings, id, &[]),
-                Ok(SearchQuickCommandLaunch::OpenPanel(_))
+                Ok(SearchQuickCommandLaunch::OpenPanel { .. })
             ),
             "{id}"
         );
@@ -333,7 +335,7 @@ fn launch_plan_opens_the_panel_for_the_injected_input_helper() {
         assert!(
             matches!(
                 plan_search_quick_command_launch(&settings, id, &[]),
-                Ok(SearchQuickCommandLaunch::OpenPanel(_))
+                Ok(SearchQuickCommandLaunch::OpenPanel { .. })
             ),
             "{id}"
         );

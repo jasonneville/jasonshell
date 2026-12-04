@@ -557,7 +557,7 @@ it('TopBar renders snipping control after sound and a 4px reorder never starts c
   native.label = 'top-bar'; const view = render(await component('TopBar'));
   const button = await view.findByRole('button', { name: 'Capture screen region' });
   const ids = Array.from(view.container.querySelectorAll('[data-top-bar-control]')).map((item) => item.getAttribute('data-top-bar-control'));
-  expect(ids).toEqual(['terminal', 'command', 'tray', 'mic', 'sound', 'snip']);
+  expect(ids).toEqual(['terminal', 'command', 'tray', 'mic', 'processes', 'sound', 'snip']);
   await pointer(button, 'pointerdown', 100, 10); await pointer(button, 'pointermove', 104, 10);
   await pointer(button, 'pointerup', 104, 10); await fireEvent.click(button, { detail: 1 });
   expect(calls('start_snip')).toHaveLength(0);
@@ -624,7 +624,7 @@ it('TopBar keyboard activation preserves migrated user control order in rendered
   native.label = 'top-bar'; const view = render(await component('TopBar'));
   const button = await view.findByRole('button', { name: 'Capture screen region' });
   expect(Array.from(view.container.querySelectorAll('[data-top-bar-control]')).map(e => e.getAttribute('data-top-bar-control')))
-    .toEqual([...old, 'snip']);
+    .toEqual(['sound', 'tray', 'terminal', 'mic', 'processes', 'command', 'snip']);
   await fireEvent.keyDown(button, { key: 'Enter' }); await fireEvent.keyUp(button, { key: 'Enter' });
   // jsdom does not generate the browser's keyboard click; deliver its detail=0 event.
   await fireEvent.click(button, { detail: 0 });

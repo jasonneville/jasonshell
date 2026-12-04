@@ -5,11 +5,6 @@
   import { reportShellSurfaceRuntimeMetrics } from '../lib/runtimeMetrics';
   import { followShellSettings, type ShellSettings } from '../lib/settings';
   import { ShellBarResizeController } from '../lib/shellBarResizeController.svelte';
-  import {
-    openProcessManager,
-    processManagerClick,
-    processManagerPointerDown
-  } from '../features/bottom-bar/processManagerLauncher';
   import type { TaskbarContext } from '../features/bottom-bar/taskbarContext';
   import { TaskContextMenusController } from '../features/bottom-bar/taskbarContextMenus.svelte';
   import { bottomBarListeners } from '../features/bottom-bar/taskbarEvents';
@@ -19,7 +14,6 @@
   import { QuickLaunchController } from '../features/bottom-bar/taskbarQuickLaunch.svelte';
   import { TaskGroupDragController } from '../features/bottom-bar/taskGroupDrag.svelte';
   import { TaskStripController } from '../features/bottom-bar/taskStrip.svelte';
-  import MaterialSymbolIcon from './icons/MaterialSymbolIcon.svelte';
   import MeltActionButton from './melt/MeltActionButton.svelte';
   import SecondaryTaskStrip from './SecondaryTaskStrip.svelte';
   import TaskGroupView from './TaskGroupView.svelte';
@@ -70,9 +64,6 @@
   const quickLaunch = new QuickLaunchController({ strip, launchers: () => model.launchers });
   const bar: TaskbarContext = { model, strip, preview, gallery, groupDrag, menus };
 
-  let disposed = false;
-  const openManager = (target: EventTarget | null) => void openProcessManager(target, () => preview.hide());
-
   // A capsule whose group stopped being a capsule (windows closed, strip width changed) cannot keep its gallery.
   $effect(() => {
     const openKey = gallery.openGroupKey;
@@ -106,13 +97,7 @@
   onMount(() => {
     // The secondary strip owns its own (read-only) feed; none of the primary wiring runs.
     if (secondary) return;
-    disposed = false;
-    const stopListening = subscribeAll(bottomBarListeners({
-      bar,
-      quickLaunch,
-      openProcessManager: () => openManager(preview.root?.querySelector('.process-manager-button') ?? null),
-      isDisposed: () => disposed
-    }));
+    const stopListening = subscribeAll(bottomBarListeners({ bar, quickLaunch }));
     const stopFeeds = model.start();
     // The first frame of the `settings` feed is the current settings; every committed write follows it.
     const stopSettings = followShellSettings((settings) => {
@@ -129,7 +114,6 @@
     }, 250);
 
     return () => {
-      disposed = true;
       preview.dispose();
       quickLaunch.dispose();
       gallery.dispose();
@@ -215,15 +199,5 @@
     </div>
   </section>
   <div class="taskbar-reorder-status" aria-live="polite" aria-atomic="true">{strip.announcer.message}</div>
-  <MeltActionButton
-    class="process-manager-button"
-    type="button"
-    title="Processes"
-    ariaLabel="Open process manager"
-    onPointerDown={processManagerPointerDown(openManager)}
-    onClick={processManagerClick(openManager)}
-  >
-    <MaterialSymbolIcon name="monitor_heart" />
-  </MeltActionButton>
 </div>
 {/if}

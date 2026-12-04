@@ -398,16 +398,13 @@ fn slice6_topic_media_exists_for_the_top_bar_only() {
 
 #[test]
 fn slice5_top_bar_can_open_the_process_manager_for_the_cpu_memory_disk_widgets() {
+    // One launcher path: the top bar (the reorderable control and the status widgets) is the only caller.
     let entry = command("show_process_manager").expect("show_process_manager stays");
-    for window in ["bottom-bar", "top-bar"] {
-        assert!(
-            entry.windows.iter().any(|w| w == window),
-            "show_process_manager must be callable from {window}"
-        );
-    }
-    let mut sorted = entry.windows.clone();
-    sorted.sort();
-    assert_eq!(entry.windows, sorted, "keep the inventory sorted");
+    assert_eq!(
+        entry.windows,
+        vec!["top-bar"],
+        "show_process_manager is top-bar only"
+    );
 }
 
 // ---------------------------------------------------------------- slice 7: virtual desktop awareness (PRD-24)

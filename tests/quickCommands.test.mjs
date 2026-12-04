@@ -436,3 +436,52 @@ test('quick command duplicate labels stay unique case-insensitively', () => {
   assert.equal(nextDuplicateQuickCommandLabel('Build', ['Build', 'build (1)', 'BUILD (2)']), 'Build (3)');
   assert.equal(nextUniqueQuickCommandId('Build', ['build', 'build-1']), 'build-2');
 });
+
+const inputsBlock = (inputs, commands = ['echo {tag}']) => ({
+  id: 'with-inputs',
+  label: 'With inputs',
+  mode: 'commandBlock',
+  targetPath: '',
+  args: [],
+  commands,
+  cwd: null,
+  artifactLocation: null,
+  inputs
+});
+
+test('quick command coercion preserves declared inputs in order', () => {
+  const inputs = [
+    { kind: 'text', name: 'tag', label: 'Tag', required: true, maxLength: 64, default: 'v1' },
+    { kind: 'secret', name: 'pw', label: 'Password', required: false, maxLength: 128, env: 'MY_PW' }
+  ];
+  const settings = coerceQuickCommandsSettings({ entries: [inputsBlock(structuredClone(inputs))] });
+  assert.deepEqual(settings.entries[0].inputs, inputs);
+});
+
+test('quick command coercion omits inputs for entries that declare none (byte-identical with Rust skip)', () => {
+  const settings = coerceQuickCommandsSettings({
+    entries: [
+      inputsBlock([], ['if ($x) {exit}']),
+      { id: 'no-key', label: 'No key', mode: 'direct', targetPath: 'git.exe', args: ['{keep}'], commands: [], cwd: null }
+    ]
+  });
+  for (const entry of settings.entries) {
+    assert.equal('inputs' in entry, false, `${entry.id} must not carry an inputs key`);
+  }
+  assert.deepEqual(settings.entries[1].args, ['{keep}'], 'D1: legacy braces untouched without inputs');
+});
+
+test('quick command coercion rejects invalid or unsafe inputs', () => {
+  const bad = (inputs, commands, pattern) =>
+    assert.throws(() => coerceQuickCommandsSettings({ entries: [inputsBlock(inputs, commands)] }), pattern);
+  bad([{ kind: 'text', name: 'Bad', label: 'x', required: false }], ['echo hi'], /input 'bad'.*invalid name/iu);
+  bad([{ kind: 'secret', name: 'pw', label: 'pw', required: false, default: 'hunter2' }], ['echo hi'], /unknown field/iu);
+  bad([{ kind: 'secret', name: 'pw', label: 'pw', required: false, env: 'PATH' }], ['echo hi'], /reserved env/iu);
+  bad([{ kind: 'text', name: 'tag', label: 'Tag', required: false }], ['echo {nope}'], /unknown placeholder/iu);
+  bad([{ kind: 'secret', name: 'pw', label: 'pw', required: false }], ['echo {pw}'], /secret input/iu);
+  bad([{ kind: 'text', name: 'a', label: 'a', required: false, default: 'sk-abcdef123456' }], ['echo {a}'], /invalid default/iu);
+  assert.throws(
+    () => coerceQuickCommandsSettings({ entries: [{ ...inputsBlock([{ kind: 'text', name: 'tag', label: 'Tag', required: false }]), mode: 'direct', targetPath: 'C:\\tools\\{tag}.exe', commands: [] }] }),
+    /target path/iu
+  );
+});

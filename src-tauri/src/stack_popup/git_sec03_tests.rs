@@ -24,15 +24,37 @@
 use super::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::RwLock;
 use std::time::{Duration, SystemTime};
 
-static GLOBAL_ENV_LOCK: Mutex<()> = Mutex::new(());
+pub(super) static GLOBAL_ENV_LOCK: RwLock<()> = RwLock::new(());
 
-struct Sandbox(PathBuf);
+/// Held for the sandbox's lifetime by the `sec03_tests` and `trust_tests` sandboxes only: shared by their
+/// tests, exclusive for tests that override the process-wide `GIT_CONFIG_GLOBAL`. Other modules' git-spawning
+/// tests (git_refresh_tests, in-file git_status.rs tests) do NOT take this lock, so they may still run
+/// concurrently with an exclusive holder.
+pub(super) enum EnvHold {
+    Shared(#[allow(dead_code)] std::sync::RwLockReadGuard<'static, ()>),
+    Exclusive(#[allow(dead_code)] std::sync::RwLockWriteGuard<'static, ()>),
+}
+
+struct Sandbox(PathBuf, EnvHold);
 
 impl Sandbox {
     fn new(tag: &str) -> Self {
+        Self::with(tag, false)
+    }
+
+    pub(super) fn exclusive(tag: &str) -> Self {
+        Self::with(tag, true)
+    }
+
+    fn with(tag: &str, exclusive: bool) -> Self {
+        let hold = if exclusive {
+            EnvHold::Exclusive(GLOBAL_ENV_LOCK.write().unwrap_or_else(|e| e.into_inner()))
+        } else {
+            EnvHold::Shared(GLOBAL_ENV_LOCK.read().unwrap_or_else(|e| e.into_inner()))
+        };
         let nanos = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
@@ -42,7 +64,7 @@ impl Sandbox {
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        Self(root)
+        Self(root, hold)
     }
 }
 
@@ -261,12 +283,12 @@ fn read_side_run_git_diff_and_log_do_not_run_repo_local_filter() {
     );
 }
 
-struct GlobalConfigGuard {
+pub(super) struct GlobalConfigGuard {
     previous: Option<std::ffi::OsString>,
 }
 
 impl GlobalConfigGuard {
-    fn set(path: &Path) -> Self {
+    pub(super) fn set(path: &Path) -> Self {
         let previous = std::env::var_os("GIT_CONFIG_GLOBAL");
         std::env::set_var("GIT_CONFIG_GLOBAL", path);
         Self { previous }
@@ -284,8 +306,7 @@ impl Drop for GlobalConfigGuard {
 
 #[test]
 fn global_scope_filter_stays_active_so_lfs_style_repos_are_not_falsely_dirty() {
-    let _lock = GLOBAL_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let sandbox = Sandbox::new("global");
+    let sandbox = Sandbox::exclusive("global");
     let marker = sandbox.0.join("marker.txt");
     let global = sandbox.0.join("global.cfg");
     std::fs::write(&global, config_file_filter(&marker)).unwrap();
@@ -612,4 +633,161 @@ fn local_driver_name_with_double_quote_fails_closed() {
 #[test]
 fn local_driver_name_with_backslash_fails_closed() {
     assert_unsafe_driver_name_fails_closed("backslash", r#""a\\b""#);
+}
+
+// ---- gap G1: repo-local log.showSignature + gpg.program must not run on automatic reads ----
+
+/// Repo with local `log.showSignature=true`, a marker-writing `gpg.program`, and HEAD plus
+/// `refs/stash` both pointing at a commit carrying a junk `gpgsig` header.
+/// Returns (repo, marker, signed commit hash).
+fn signature_repo(sandbox: &Sandbox) -> (PathBuf, PathBuf, String) {
+    let repo = sandbox.0.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--initial-branch=master"]);
+    git(&repo, &["config", "core.autocrlf", "false"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-m", "base"]);
+    let base = git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+    let tree = git(&repo, &["rev-parse", "HEAD^{tree}"]).trim().to_string();
+
+    let marker = sandbox.0.join("gpg-marker.txt");
+    let program = sandbox.0.join("fake-gpg.sh");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\necho ran >> \"{}\"\nexit 1\n", fwd(&marker)),
+    )
+    .unwrap();
+    git(&repo, &["config", "log.showSignature", "true"]);
+    git(&repo, &["config", "gpg.program", &fwd(&program)]);
+
+    let body = format!(
+        "tree {tree}\nparent {base}\nauthor t <t@t> 1700000000 +0000\ncommitter t <t@t> 1700000000 +0000\n\
+         gpgsig -----BEGIN PGP SIGNATURE-----\n \n junkjunkjunk\n -----END PGP SIGNATURE-----\n\nsigned\n"
+    );
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let signed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    git(&repo, &["update-ref", "refs/heads/master", &signed]);
+    git(
+        &repo,
+        &[
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "WIP on master: fixture",
+            "refs/stash",
+            &signed,
+        ],
+    );
+    (repo, marker, signed)
+}
+
+fn assert_signature_helper_fires_for_plain_git(repo: &Path, marker: &Path, signed: &str) {
+    for args in [
+        vec!["log", "--format=%H", "-n", "1"],
+        vec!["stash", "list", "--format=%gd"],
+        vec!["show", "--format=", "--name-status", signed],
+    ] {
+        let _ = std::fs::remove_file(marker);
+        let _ = git(repo, &args);
+        assert!(
+            marker.exists(),
+            "precondition: plain `git {args:?}` must run gpg.program (non-vacuous fixture)"
+        );
+    }
+    let _ = std::fs::remove_file(marker);
+}
+
+#[test]
+fn stack_history_read_does_not_run_repo_local_gpg_program() {
+    let sandbox = Sandbox::new("sigLog");
+    let (repo, marker, signed) = signature_repo(&sandbox);
+    assert_signature_helper_fires_for_plain_git(&repo, &marker, &signed);
+
+    let log = stack_git_log(StackGitLogRequest {
+        folder_path: repo.to_string_lossy().into_owned(),
+        limit: Some(5),
+    });
+
+    let log = log.expect("production log read must still succeed");
+    assert!(
+        log.entries.iter().any(|e| e.commit_hash == signed),
+        "{:?}",
+        log.entries.len()
+    );
+    assert!(
+        !marker.exists(),
+        "Stack history read ran repo-local gpg.program"
+    );
+}
+
+#[test]
+fn stack_stash_list_read_does_not_run_repo_local_gpg_program() {
+    let sandbox = Sandbox::new("sigStash");
+    let (repo, marker, signed) = signature_repo(&sandbox);
+    assert_signature_helper_fires_for_plain_git(&repo, &marker, &signed);
+
+    let stashes =
+        stack_git_stashes(&repo.to_string_lossy()).expect("stash list must still succeed");
+
+    assert_eq!(stashes.entries.len(), 1, "{:?}", stashes.entries.len());
+    assert!(!marker.exists(), "stash list ran repo-local gpg.program");
+}
+
+#[test]
+fn stack_commit_show_reads_do_not_run_repo_local_gpg_program() {
+    let sandbox = Sandbox::new("sigShow");
+    let (repo, marker, signed) = signature_repo(&sandbox);
+    assert_signature_helper_fires_for_plain_git(&repo, &marker, &signed);
+
+    let files = stack_git_commit_files(StackGitCommitFilesRequest {
+        folder_path: repo.to_string_lossy().into_owned(),
+        commit_hash: signed.clone(),
+    });
+    assert!(files.is_ok(), "{:?}", files.err());
+    assert!(
+        !marker.exists(),
+        "commit files read ran repo-local gpg.program"
+    );
+
+    let diff = stack_git_commit_file_diff(StackGitCommitFileDiffRequest {
+        folder_path: repo.to_string_lossy().into_owned(),
+        commit_hash: signed.clone(),
+        path: "a.txt".to_string(),
+    });
+    assert!(diff.is_ok(), "{:?}", diff.err());
+    assert!(
+        !marker.exists(),
+        "commit file diff read ran repo-local gpg.program"
+    );
+
+    let shown = run_git(&repo, &["show", "--format=", "--name-status", &signed]);
+    assert!(shown.is_ok(), "{shown:?}");
+    assert!(
+        !marker.exists(),
+        "run_git show <commit> ran repo-local gpg.program"
+    );
 }

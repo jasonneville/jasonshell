@@ -325,6 +325,10 @@
   flex: 0 0 auto;
 }
 
+.top-bar .processes-control {
+  flex: 0 0 auto;
+}
+
 .top-bar .tray-control {
   flex: 0 0 auto;
 }
@@ -353,6 +357,23 @@
   height: 1.7rem;
   justify-content: center;
   width: 1.9rem;
+}
+
+.top-bar .process-manager-button {
+  align-items: center;
+  background: transparent;
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text);
+  cursor: pointer;
+  display: inline-flex;
+  height: 1.7rem;
+  justify-content: center;
+  width: 1.9rem;
+}
+
+.top-bar .process-manager-button:hover {
+  background: var(--js-fill-hover);
+  border-color: var(--js-color-accent-border);
 }
 
 .top-bar .terminal-button:hover,

@@ -43,6 +43,7 @@ These are not current behavior. Read only when the task names the feature or iss
 
 - `rust-ui-frontend-feasibility-2026-10-07.md`: dated Rust/UI/Dioxus versus Tauri and browser-free native migration feasibility; research, not a migration decision or benchmark.
 - `plans/egui-bottom-bar-prototype.md`: draft source-grounded native bottom-bar experiment/spec, complete feature inventory and separate standalone/integration evidence tracks; pending approval, not authorization to build or smoke.
+- `plans/quick-commands-console-input-editor.md`: Quick Commands console, declared inputs and in-place editor plan; implemented on `feat/quick-commands-inputs-editor`, current behavior is in `master_spec.md` and `README.md`.
 - `stack-browser-*research*.md`
 - `stack-browser-*plan*.md`
 - `stack-text-editor-p*.md`

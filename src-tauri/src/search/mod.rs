@@ -8,6 +8,8 @@
 
 pub(crate) mod actions;
 #[cfg(test)]
+mod actions_inputs_tests;
+#[cfg(test)]
 mod actions_tier3_tests;
 pub(crate) mod contracts;
 pub(crate) mod icons;

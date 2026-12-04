@@ -43,6 +43,7 @@
 //! `unauthorized` code + details survive. The gate runs inside `run_git_command`
 //! for `LocalMutation` and `Remote` modes BEFORE `refresh_acceptance::record_command`
 //! so a blocked run is never recorded as (or spawned as) a git command.
+use super::sec03_tests::{EnvHold, GLOBAL_ENV_LOCK};
 use super::*;
 use crate::ipc::error::{IpcError, IpcErrorCode};
 use crate::stack_popup::git_trust::{self, DriveKind};
@@ -51,10 +52,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-struct Sandbox(PathBuf);
+struct Sandbox(PathBuf, #[allow(dead_code)] EnvHold);
 
 impl Sandbox {
     fn new(tag: &str) -> Self {
+        Self::with(tag, false)
+    }
+
+    fn exclusive(tag: &str) -> Self {
+        Self::with(tag, true)
+    }
+
+    fn with(tag: &str, exclusive: bool) -> Self {
+        let hold = if exclusive {
+            EnvHold::Exclusive(GLOBAL_ENV_LOCK.write().unwrap_or_else(|e| e.into_inner()))
+        } else {
+            EnvHold::Shared(GLOBAL_ENV_LOCK.read().unwrap_or_else(|e| e.into_inner()))
+        };
         let nanos = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
@@ -64,7 +78,7 @@ impl Sandbox {
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        Self(root)
+        Self(root, hold)
     }
 }
 
@@ -1012,5 +1026,1527 @@ fn hook_names_are_sanitized_and_bounded_in_reasons() {
     assert!(
         joined.split('\n').all(|r| r.chars().count() <= 6 + 64),
         "{joined:?}"
+    );
+}
+
+// ------------------------------------------- gap G2: global core.hooksPath
+
+use super::sec03_tests::GlobalConfigGuard;
+
+fn global_config(sandbox: &Sandbox, text: &str) -> PathBuf {
+    let path = sandbox.0.join("global.cfg");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn hook_reasons(risk: &git_trust::RepoRisk) -> Vec<String> {
+    reasons(risk)
+        .into_iter()
+        .filter(|r| r.starts_with("hooks:"))
+        .collect()
+}
+
+#[test]
+fn relative_global_hooks_path_inside_the_repo_is_assessed_and_gates_commit() {
+    let sandbox = Sandbox::exclusive("g2rel");
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        "[core]\n\thooksPath = .githooks\n",
+    ));
+    let repo = clean_repo(&sandbox, "r");
+    let marker = sandbox.0.join("m.txt");
+    write_hook(&repo.join(".githooks"), "pre-commit", &marker);
+    stage_change(&repo, "a.txt", "two\n");
+
+    assert_eq!(
+        hook_reasons(&assess(&repo)),
+        vec!["hooks:pre-commit".to_string()]
+    );
+    let before = head(&repo);
+    let error = expect_trust_required(stack_git_commit(commit_request(&repo, "msg")));
+    assert!(reasons_of(&error).contains(&"hooks:pre-commit".to_string()));
+    assert!(!marker.exists(), "hook must not run");
+    assert_eq!(head(&repo), before);
+}
+
+#[test]
+fn absolute_global_hooks_path_outside_the_repo_adds_no_hook_reasons() {
+    let sandbox = Sandbox::exclusive("g2abs");
+    let outside = sandbox.0.join("global-hooks");
+    write_hook(&outside, "pre-commit", &sandbox.0.join("m.txt"));
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        &format!("[core]\n\thooksPath = {}\n", fwd(&outside)),
+    ));
+    let repo = clean_repo(&sandbox, "r");
+
+    let risk = assess(&repo);
+    assert_eq!(
+        hook_reasons(&risk),
+        Vec::<String>::new(),
+        "{:?}",
+        risk.reasons
+    );
+    assert!(risk.reasons.is_empty(), "{:?}", risk.reasons);
+}
+
+#[test]
+fn relative_global_hooks_path_escaping_the_repo_adds_no_hook_reasons() {
+    let sandbox = Sandbox::exclusive("g2esc");
+    write_hook(
+        &sandbox.0.join("shared-hooks"),
+        "pre-commit",
+        &sandbox.0.join("m.txt"),
+    );
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        "[core]\n\thooksPath = ../shared-hooks\n",
+    ));
+    let repo = clean_repo(&sandbox, "r");
+    assert_eq!(hook_reasons(&assess(&repo)), Vec::<String>::new());
+}
+
+#[test]
+fn absolute_global_hooks_path_inside_the_repo_is_assessed_case_insensitively() {
+    let sandbox = Sandbox::exclusive("g2inside");
+    let repo_dir = sandbox.0.join("r");
+    let inside = repo_dir.join(".githooks");
+    let mut text = fwd(&inside);
+    if cfg!(windows) {
+        text = text.to_ascii_uppercase();
+    }
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        &format!("[core]\n\thooksPath = {text}\n"),
+    ));
+    let repo = clean_repo(&sandbox, "r");
+    write_hook(&inside, "pre-push", &sandbox.0.join("m.txt"));
+    assert_eq!(
+        hook_reasons(&assess(&repo)),
+        vec!["hooks:pre-push".to_string()]
+    );
+}
+
+#[test]
+fn local_hooks_path_wins_over_a_relative_global_one() {
+    let sandbox = Sandbox::exclusive("g2local");
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        "[core]\n\thooksPath = .githooks\n",
+    ));
+    let repo = clean_repo(&sandbox, "r");
+    write_hook(
+        &repo.join(".githooks"),
+        "pre-commit",
+        &sandbox.0.join("m.txt"),
+    );
+    let empty = sandbox.0.join("empty-hooks");
+    std::fs::create_dir_all(&empty).unwrap();
+    git(&repo, &["config", "core.hooksPath", &fwd(&empty)]);
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"config:core.hookspath".to_string()),
+        "{found:?}"
+    );
+    assert_eq!(
+        hook_reasons(&assess(&repo)),
+        Vec::<String>::new(),
+        "{found:?}"
+    );
+}
+
+// ------------------------------------------- gap G3: submodule git dirs
+
+fn modules_dir(repo: &Path) -> PathBuf {
+    repo.join(".git").join("modules")
+}
+
+fn module_with_hook(repo: &Path, name: &str, hook: &str, body: &str) -> PathBuf {
+    let module = modules_dir(repo).join(name);
+    std::fs::create_dir_all(module.join("hooks")).unwrap();
+    std::fs::write(module.join("config"), "[core]\n\tbare = false\n").unwrap();
+    std::fs::write(module.join("hooks").join(hook), body).unwrap();
+    module
+}
+
+#[test]
+fn repo_without_modules_dir_has_no_submodule_reason() {
+    let sandbox = Sandbox::new("g3none");
+    let repo = clean_repo(&sandbox, "r");
+    assert!(assess(&repo).reasons.is_empty());
+}
+
+#[test]
+fn empty_modules_dir_has_no_submodule_reason() {
+    let sandbox = Sandbox::new("g3empty");
+    let repo = clean_repo(&sandbox, "r");
+    std::fs::create_dir_all(modules_dir(&repo)).unwrap();
+    assert!(assess(&repo).reasons.is_empty());
+}
+
+#[test]
+fn submodule_git_dir_hook_is_a_submodules_reason_and_gates_commit() {
+    let sandbox = Sandbox::new("g3hook");
+    let repo = clean_repo(&sandbox, "r");
+    let marker = sandbox.0.join("m.txt");
+    module_with_hook(
+        &repo,
+        "sub",
+        "post-checkout",
+        &format!("#!/bin/sh\necho ran >> \"{}\"\n", fwd(&marker)),
+    );
+    let found = reasons(&assess(&repo));
+    assert!(found.contains(&"submodules".to_string()), "{found:?}");
+    assert!(!marker.exists(), "assessment must never run a hook");
+    stage_change(&repo, "a.txt", "two\n");
+    let error = expect_trust_required(stack_git_commit(commit_request(&repo, "msg")));
+    assert!(reasons_of(&error).contains(&"submodules".to_string()));
+}
+
+#[test]
+fn submodule_hook_edit_changes_fingerprint_and_re_prompts_after_trust() {
+    let sandbox = Sandbox::new("g3fp");
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    let before = assess(&repo).fingerprint;
+
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("trusted fingerprint passes");
+
+    std::fs::write(
+        module.join("hooks").join("post-checkout"),
+        "#!/bin/sh\necho swapped\n",
+    )
+    .unwrap();
+    assert_ne!(
+        before,
+        assess(&repo).fingerprint,
+        "hook edit must change fingerprint"
+    );
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+#[test]
+fn submodule_config_edit_changes_the_fingerprint() {
+    let sandbox = Sandbox::new("g3cfg");
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    let before = assess(&repo).fingerprint;
+    std::fs::write(
+        module.join("config"),
+        "[core]\n\tbare = false\n\thooksPath = x\n",
+    )
+    .unwrap();
+    assert_ne!(
+        before,
+        assess(&repo).fingerprint,
+        "modules/**/config bytes feed the fingerprint"
+    );
+}
+
+// ------------------------------------------- round 2: two trust kinds (one-shot grants)
+//
+// Inspectable risk (hooks, risky config, readable submodules) is remembered per
+// (common dir, fingerprint). Uninspectable state (`*:too-many` from the modules walk,
+// `hooks:too-many-files`, `submodules:uninspectable`) is NEVER remembered: `trust_repository`
+// records a one-shot grant for (common dir, fingerprint) with a ~10 s TTL, the next
+// `require_trusted` for the same pair consumes it, the following action prompts again.
+
+const GRANT_TTL_SECS: u64 = 10;
+
+fn write_modules(repo: &Path, count: usize) {
+    for index in 0..count {
+        std::fs::create_dir_all(modules_dir(repo).join(format!("m{index:02}"))).unwrap();
+    }
+}
+
+/// refuse -> trust -> next action runs -> the one after is refused again.
+fn assert_one_shot(repo: &Path) {
+    let first = expect_trust_required(stack_git_add_paths(stage_request(repo)));
+    git_trust::trust_repository(&folder(repo), &token_of(&first)).expect("trust call");
+    stack_git_add_paths(stage_request(repo)).expect("one-shot grant lets the next action run");
+    expect_trust_required(stack_git_add_paths(stage_request(repo)));
+}
+
+fn write_gitmodules(repo: &Path, path: &str) {
+    std::fs::write(
+        repo.join(".gitmodules"),
+        format!("[submodule \"{path}\"]\n\tpath = {path}\n\turl = ../elsewhere.git\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn more_than_64_module_dirs_report_too_many_and_grant_is_one_shot() {
+    let sandbox = Sandbox::new("g3many");
+    let repo = clean_repo(&sandbox, "r");
+    write_modules(&repo, 65);
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"submodules:too-many".to_string()),
+        "{found:?}"
+    );
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn one_shot_grant_is_not_remembered_by_a_second_trust_round_either() {
+    let sandbox = Sandbox::new("g3twice");
+    let repo = clean_repo(&sandbox, "r");
+    write_modules(&repo, 65);
+    assert_one_shot(&repo);
+    // A fresh prompt/trust cycle works again (the lockout is gone), and is again single use.
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn one_shot_grant_is_valid_within_its_ttl() {
+    let sandbox = Sandbox::new("g3ttlok");
+    let repo = clean_repo(&sandbox, "r");
+    write_modules(&repo, 65);
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    git_trust::advance_clock_for_tests(Duration::from_secs(1));
+    stack_git_add_paths(stage_request(&repo)).expect("still inside the grant TTL");
+}
+
+#[test]
+fn expired_one_shot_grant_is_refused_and_a_new_cycle_works() {
+    let sandbox = Sandbox::new("g3ttlexp");
+    let repo = clean_repo(&sandbox, "r");
+    write_modules(&repo, 65);
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    // Past the ~10 s grant TTL but well inside the 120 s token TTL.
+    git_trust::advance_clock_for_tests(Duration::from_secs(GRANT_TTL_SECS + 5));
+    let again = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&again)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("fresh grant");
+}
+
+#[test]
+fn one_shot_grant_does_not_cover_another_repository() {
+    // The grant clock is real time plus a test offset. b's refused action spawns git, which can
+    // outlast the grant window under load; rewind the clock by the measured elapsed time so a's
+    // grant is judged as if b's refusal were instantaneous. Assertions are unchanged.
+    let sandbox = Sandbox::new("g3other");
+    let a = clean_repo(&sandbox, "a");
+    let b = clean_repo(&sandbox, "b");
+    write_modules(&a, 65);
+    write_modules(&b, 65);
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&a)));
+    git_trust::trust_repository(&folder(&a), &token_of(&first)).unwrap();
+    let granted = std::time::Instant::now();
+    expect_trust_required(stack_git_add_paths(stage_request(&b)));
+    git_trust::rewind_clock_for_tests(granted.elapsed());
+    stack_git_add_paths(stage_request(&a)).expect("a's grant is still unspent");
+}
+
+#[test]
+fn hooks_too_many_files_grant_is_one_shot() {
+    let sandbox = Sandbox::new("g3hooksmany");
+    let repo = clean_repo(&sandbox, "r");
+    write_many_files(&hooks_dir(&repo), "h", "", 300);
+    assert!(reasons(&assess(&repo)).contains(&"hooks:too-many-files".to_string()));
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn inspectable_risk_is_still_remembered_not_one_shot() {
+    let sandbox = Sandbox::new("g3remember");
+    let repo = ssh_risky_repo(&sandbox, "r");
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("first run");
+    stack_git_add_paths(stage_request(&repo)).expect("remembered trust, second run");
+}
+
+// ------------------------------------------- round 2: submodule detection beyond .git/modules
+
+#[test]
+fn gitmodules_file_alone_is_a_submodules_reason() {
+    let sandbox = Sandbox::new("g3gm");
+    let repo = clean_repo(&sandbox, "r");
+    write_gitmodules(&repo, "sub");
+    let found = reasons(&assess(&repo));
+    assert_eq!(
+        found,
+        vec!["submodules".to_string()],
+        "no modules dir, nothing on disk: {found:?}"
+    );
+}
+
+#[test]
+fn local_submodule_config_keys_are_a_submodules_reason() {
+    let sandbox = Sandbox::new("g3key");
+    let repo = clean_repo(&sandbox, "r");
+    git(&repo, &["config", "submodule.sub.url", "../x.git"]);
+    assert_eq!(reasons(&assess(&repo)), vec!["submodules".to_string()]);
+}
+
+#[test]
+fn recursive_submodule_config_is_a_submodules_reason_unless_false() {
+    for (key, value) in [
+        ("submodule.recurse", "true"),
+        ("push.recurseSubmodules", "on-demand"),
+        ("push.recurseSubmodules", "check"),
+        ("fetch.recurseSubmodules", "true"),
+        ("fetch.recurseSubmodules", "on-demand"),
+    ] {
+        let sandbox = Sandbox::new("g3rec");
+        let repo = clean_repo(&sandbox, "r");
+        git(&repo, &["config", key, value]);
+        assert_eq!(
+            reasons(&assess(&repo)),
+            vec!["submodules".to_string()],
+            "{key}={value}"
+        );
+    }
+    for (key, value) in [
+        ("submodule.recurse", "false"),
+        ("push.recurseSubmodules", "no"),
+        ("fetch.recurseSubmodules", "false"),
+    ] {
+        let sandbox = Sandbox::new("g3recoff");
+        let repo = clean_repo(&sandbox, "r");
+        git(&repo, &["config", key, value]);
+        assert!(
+            assess(&repo).reasons.is_empty(),
+            "{key}={value} is not a risk"
+        );
+    }
+}
+
+#[test]
+fn embedded_legacy_submodule_git_dir_hook_is_inspected_and_edit_re_prompts() {
+    let sandbox = Sandbox::new("g3embed");
+    let repo = clean_repo(&sandbox, "r");
+    write_gitmodules(&repo, "sub");
+    let embedded = repo.join("sub").join(".git");
+    std::fs::create_dir_all(embedded.join("hooks")).unwrap();
+    std::fs::write(embedded.join("HEAD"), "ref: refs/heads/master\n").unwrap();
+    std::fs::write(embedded.join("config"), "[core]\n\tbare = false\n").unwrap();
+    std::fs::write(
+        embedded.join("hooks").join("pre-push"),
+        "#!/bin/sh\nexit 0\n",
+    )
+    .unwrap();
+
+    let found = reasons(&assess(&repo));
+    assert!(found.contains(&"submodules".to_string()), "{found:?}");
+    assert!(
+        !found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
+    );
+    let before = assess(&repo).fingerprint;
+
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("trusted");
+    stack_git_add_paths(stage_request(&repo)).expect("embedded hook is inspectable, so remembered");
+
+    std::fs::write(
+        embedded.join("hooks").join("pre-push"),
+        "#!/bin/sh\necho swapped\n",
+    )
+    .unwrap();
+    assert_ne!(before, assess(&repo).fingerprint);
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+
+    // Embedded config bytes feed the fingerprint too.
+    let after_hook = assess(&repo).fingerprint;
+    std::fs::write(embedded.join("config"), "[core]\n\thooksPath = elsewhere\n").unwrap();
+    assert_ne!(after_hook, assess(&repo).fingerprint);
+}
+
+#[test]
+fn submodule_gitfile_pointing_outside_the_modules_dir_is_uninspectable_one_shot() {
+    let sandbox = Sandbox::new("g3gitfile");
+    let repo = clean_repo(&sandbox, "r");
+    write_gitmodules(&repo, "sub");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    std::fs::write(repo.join("sub").join(".git"), "gitdir: ../elsewhere\n").unwrap();
+    let found = reasons(&assess(&repo));
+    assert!(found.contains(&"submodules".to_string()), "{found:?}");
+    assert!(
+        found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
+    );
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn unparseable_submodule_gitfile_is_uninspectable() {
+    let sandbox = Sandbox::new("g3badgit");
+    let repo = clean_repo(&sandbox, "r");
+    write_gitmodules(&repo, "sub");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    std::fs::write(repo.join("sub").join(".git"), "this is not a gitfile\n").unwrap();
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn submodule_gitfile_pointing_into_the_modules_dir_is_covered_by_the_walk() {
+    let sandbox = Sandbox::new("g3okgit");
+    let repo = clean_repo(&sandbox, "r");
+    write_gitmodules(&repo, "sub");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    assert!(module.is_dir());
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    std::fs::write(
+        repo.join("sub").join(".git"),
+        "gitdir: ../.git/modules/sub\n",
+    )
+    .unwrap();
+    let found = reasons(&assess(&repo));
+    assert!(found.contains(&"submodules".to_string()), "{found:?}");
+    assert!(
+        !found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
+    );
+}
+
+#[cfg(windows)]
+struct Junction(PathBuf);
+
+#[cfg(windows)]
+impl Drop for Junction {
+    fn drop(&mut self) {
+        // Removes the reparse point only, never its target.
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(windows)]
+fn make_junction(link: &Path, target: &Path) -> Junction {
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let output = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .expect("spawn cmd");
+    assert!(
+        output.status.success(),
+        "mklink /J failed: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    Junction(link.to_path_buf())
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_inside_the_modules_dir_is_uninspectable_never_skipped() {
+    let sandbox = Sandbox::new("g3junc");
+    let repo = clean_repo(&sandbox, "r");
+    let outside = sandbox.0.join("outside-module");
+    std::fs::create_dir_all(outside.join("hooks")).unwrap();
+    std::fs::write(outside.join("config"), "[core]\n\tbare = false\n").unwrap();
+    std::fs::write(
+        outside.join("hooks").join("post-checkout"),
+        "#!/bin/sh\nexit 0\n",
+    )
+    .unwrap();
+    let _junction = make_junction(&modules_dir(&repo).join("jn"), &outside);
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
+    );
+    assert_one_shot(&repo);
+}
+
+// ------------------------------------------- round 2: nested modules, module hooksPath, depth
+
+#[test]
+fn nested_module_hook_edit_changes_the_fingerprint_and_re_prompts() {
+    let sandbox = Sandbox::new("g3nest");
+    let repo = clean_repo(&sandbox, "r");
+    let outer = module_with_hook(&repo, "outer", "post-checkout", "#!/bin/sh\nexit 0\n");
+    let inner = outer.join("modules").join("inner");
+    std::fs::create_dir_all(inner.join("hooks")).unwrap();
+    std::fs::write(inner.join("config"), "[core]\n\tbare = false\n").unwrap();
+    std::fs::write(inner.join("hooks").join("pre-push"), "#!/bin/sh\nexit 0\n").unwrap();
+    let before = assess(&repo).fingerprint;
+
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("trusted");
+
+    std::fs::write(
+        inner.join("hooks").join("pre-push"),
+        "#!/bin/sh\necho swapped\n",
+    )
+    .unwrap();
+    assert_ne!(
+        before,
+        assess(&repo).fingerprint,
+        "nested module hook feeds the fingerprint"
+    );
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+#[test]
+fn nested_module_config_edit_changes_the_fingerprint() {
+    let sandbox = Sandbox::new("g3nestcfg");
+    let repo = clean_repo(&sandbox, "r");
+    let outer = module_with_hook(&repo, "outer", "post-checkout", "#!/bin/sh\nexit 0\n");
+    let inner = outer.join("modules").join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("config"), "[core]\n\tbare = false\n").unwrap();
+    let before = assess(&repo).fingerprint;
+    std::fs::write(
+        inner.join("config"),
+        "[core]\n\tbare = false\n\tfsmonitor = x\n",
+    )
+    .unwrap();
+    assert_ne!(before, assess(&repo).fingerprint);
+}
+
+#[test]
+fn module_config_with_core_hooks_path_is_uninspectable_one_shot() {
+    for text in [
+        "[core]\n\thooksPath = ../../../hooks-elsewhere\n",
+        "[core]\n\thookspath=x\n",
+        "[CORE]\n\tHooksPath = x\n",
+    ] {
+        let sandbox = Sandbox::new("g3modhp");
+        let repo = clean_repo(&sandbox, "r");
+        let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+        std::fs::write(module.join("config"), text).unwrap();
+        let found = reasons(&assess(&repo));
+        assert!(
+            found.contains(&"submodules:uninspectable".to_string()),
+            "{text:?}: {found:?}"
+        );
+        assert_one_shot(&repo);
+    }
+}
+
+#[test]
+fn module_named_with_more_than_four_components_is_too_many() {
+    let sandbox = Sandbox::new("g3deep");
+    let repo = clean_repo(&sandbox, "r");
+    let deep = modules_dir(&repo)
+        .join("a")
+        .join("b")
+        .join("c")
+        .join("d")
+        .join("e");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join("config"), "[core]\n\tbare = false\n").unwrap();
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"submodules:too-many".to_string()),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn module_named_with_exactly_four_components_is_inspected() {
+    let sandbox = Sandbox::new("g3four");
+    let repo = clean_repo(&sandbox, "r");
+    let deep = modules_dir(&repo).join("a").join("b").join("c").join("d");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join("config"), "[core]\n\tbare = false\n").unwrap();
+    assert_eq!(reasons(&assess(&repo)), vec!["submodules".to_string()]);
+}
+
+// ------------------------------------------- round 2: global core.hooksPath hardening
+
+#[cfg(windows)]
+#[test]
+fn relative_global_hooks_path_is_scanned_even_when_the_repo_shipped_dir_is_a_junction_outside() {
+    let sandbox = Sandbox::exclusive("g2junc");
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        "[core]\n\thooksPath = .githooks\n",
+    ));
+    let repo = clean_repo(&sandbox, "r");
+    let outside = sandbox.0.join("outside-hooks");
+    write_hook(&outside, "pre-commit", &sandbox.0.join("m.txt"));
+    let _junction = make_junction(&repo.join(".githooks"), &outside);
+    assert_eq!(
+        hook_reasons(&assess(&repo)),
+        vec!["hooks:pre-commit".to_string()]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn absolute_global_hooks_path_lexically_inside_is_scanned_even_if_it_resolves_outside() {
+    let sandbox = Sandbox::exclusive("g2abslex");
+    let repo_dir = sandbox.0.join("r");
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        &format!(
+            "[core]\n\thooksPath = {}\n",
+            fwd(&repo_dir.join(".githooks"))
+        ),
+    ));
+    let repo = clean_repo(&sandbox, "r");
+    let outside = sandbox.0.join("outside-hooks");
+    write_hook(&outside, "pre-commit", &sandbox.0.join("m.txt"));
+    let _junction = make_junction(&repo.join(".githooks"), &outside);
+    assert_eq!(
+        hook_reasons(&assess(&repo)),
+        vec!["hooks:pre-commit".to_string()]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn absolute_global_hooks_path_that_canonically_resolves_inside_is_scanned() {
+    let sandbox = Sandbox::exclusive("g2abscanon");
+    let repo = clean_repo(&sandbox, "r");
+    write_hook(
+        &repo.join(".githooks"),
+        "pre-push",
+        &sandbox.0.join("m.txt"),
+    );
+    let alias = sandbox.0.join("alias-hooks");
+    let _junction = make_junction(&alias, &repo.join(".githooks"));
+    let _guard = GlobalConfigGuard::set(&global_config(
+        &sandbox,
+        &format!("[core]\n\thooksPath = {}\n", fwd(&alias)),
+    ));
+    assert_eq!(
+        hook_reasons(&assess(&repo)),
+        vec!["hooks:pre-push".to_string()]
+    );
+}
+
+// ------------------------------------------- round 2: one total assessment budget
+//
+// Assumed budget constants (production): 4096 directory entries and 64 MiB of read bytes for the
+// WHOLE assessment (hooks dir + every module). Every `read_dir` entry counts, `.sample` included.
+// No test-only budget override seam exists, so the byte budget is not exercised.
+
+#[test]
+fn thousands_of_sample_entries_exhaust_the_entry_budget_and_report_too_many_files() {
+    let sandbox = Sandbox::new("g3budget");
+    let repo = clean_repo(&sandbox, "r");
+    write_many_files(&hooks_dir(&repo), "s", ".sample", 4100);
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"hooks:too-many-files".to_string()),
+        "{found:?}"
+    );
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn entry_budget_is_shared_across_modules_not_per_module() {
+    let sandbox = Sandbox::new("g3sharedbudget");
+    let repo = clean_repo(&sandbox, "r");
+    for name in ["one", "two"] {
+        let module = module_with_hook(&repo, name, "post-checkout", "#!/bin/sh\nexit 0\n");
+        // 2100 entries each: under 4096 alone, over it together.
+        write_many_files(&module.join("hooks"), "s", ".sample", 2100);
+    }
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"submodules:too-many".to_string()),
+        "{found:?}"
+    );
+    assert_one_shot(&repo);
+}
+
+// ------------------------------------------- round 2b: one gate decision per user action
+//
+// An uninspectable-repo grant is single use, so an action that spawns several gated git commands
+// must consume it once and carry that decision through its follow-on spawns.
+// Audit (git_status.rs): only `stack_git_delete_branch` gates more than once per action:
+// explicit `require_trusted` (~1339), `worktree remove` (~1262), force-fallback `worktree prune`
+// (~1311) and `branch -d/-D` (~1372). Even without `remove_worktree` it gates twice (explicit
+// check + branch delete). add/commit/unstage/revert/stash(push|apply|pop|drop)/switch/create-branch/
+// fetch/pull/push each spawn exactly one gated command.
+
+fn delete_request(repo: &Path, branch: &str, linked: Option<&Path>) -> StackGitBranchRequest {
+    let mut request = branch_request(repo, branch);
+    if let Some(linked) = linked {
+        request.remove_worktree = Some(true);
+        request.worktree_path = Some(linked.to_string_lossy().into_owned());
+    }
+    request
+}
+
+#[test]
+fn delete_branch_in_an_uninspectable_repo_completes_on_one_grant_then_re_prompts() {
+    let sandbox = Sandbox::new("g3delplain");
+    let repo = clean_repo(&sandbox, "r");
+    git(&repo, &["branch", "topic"]);
+    write_modules(&repo, 65);
+
+    let first = expect_trust_required(stack_git_delete_branch(delete_request(
+        &repo, "topic", None,
+    )));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_delete_branch(delete_request(&repo, "topic", None))
+        .expect("one grant covers the whole delete action");
+    assert!(!git(&repo, &["branch", "--list", "topic"]).contains("topic"));
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+#[test]
+fn delete_branch_with_worktree_removal_completes_on_one_grant_then_re_prompts() {
+    let sandbox = Sandbox::new("g3delwt");
+    let repo = clean_repo(&sandbox, "r");
+    let linked = sandbox.0.join("linked");
+    git(&repo, &["worktree", "add", "-b", "side", &fwd(&linked)]);
+    write_modules(&repo, 65);
+
+    let first = expect_trust_required(stack_git_delete_branch(delete_request(
+        &repo,
+        "side",
+        Some(&linked),
+    )));
+    assert!(linked.exists(), "refusal must not remove the worktree");
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    let outcome = stack_git_delete_branch(delete_request(&repo, "side", Some(&linked)));
+    assert!(
+        outcome.is_ok(),
+        "one grant covers worktree remove and branch delete: {outcome:?}"
+    );
+    assert!(!linked.exists(), "worktree removed");
+    assert!(
+        !git(&repo, &["branch", "--list", "side"]).contains("side"),
+        "branch deleted"
+    );
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+#[test]
+fn delete_branch_with_worktree_in_a_gitfile_uninspectable_repo_never_ends_half_done() {
+    let sandbox = Sandbox::new("g3delwtgf");
+    let repo = clean_repo(&sandbox, "r");
+    let linked = sandbox.0.join("linked");
+    git(&repo, &["worktree", "add", "-b", "side", &fwd(&linked)]);
+    write_gitmodules(&repo, "sub");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    std::fs::write(repo.join("sub").join(".git"), "gitdir: ../elsewhere\n").unwrap();
+
+    let first = expect_trust_required(stack_git_delete_branch(delete_request(
+        &repo,
+        "side",
+        Some(&linked),
+    )));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    let outcome = stack_git_delete_branch(delete_request(&repo, "side", Some(&linked)));
+    let worktree_gone = !linked.exists();
+    let branch_gone = !git(&repo, &["branch", "--list", "side"]).contains("side");
+    assert_eq!(
+        worktree_gone, branch_gone,
+        "no half-done delete: {outcome:?}"
+    );
+    assert!(
+        outcome.is_ok() && worktree_gone && branch_gone,
+        "{outcome:?}"
+    );
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+// ------------------------------------------- round 3: BOM/odd configs, gitlinks, commondir, cloud, gate binding
+//
+// Production target: module and embedded configs are read through a Read-mode
+// `git config -z --file <dir>/config --list` (include.path is not followed, so it shows up as a
+// key), so anything git itself parses is judged the way git parses it.
+
+/// Writes `bytes` as the config of a fresh module git dir (hook present so the walk finds it).
+fn module_with_config_bytes(repo: &Path, bytes: &[u8]) -> PathBuf {
+    let module = module_with_hook(repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    std::fs::write(module.join("config"), bytes).unwrap();
+    module
+}
+
+/// `.gitmodules` entry plus an embedded legacy `sub/.git/` directory with a hook.
+fn embedded_sub(repo: &Path) -> PathBuf {
+    write_gitmodules(repo, "sub");
+    let embedded = repo.join("sub").join(".git");
+    std::fs::create_dir_all(embedded.join("hooks")).unwrap();
+    std::fs::write(embedded.join("HEAD"), "ref: refs/heads/master\n").unwrap();
+    std::fs::write(embedded.join("config"), "[core]\n\tbare = false\n").unwrap();
+    std::fs::write(
+        embedded.join("hooks").join("pre-push"),
+        "#!/bin/sh\nexit 0\n",
+    )
+    .unwrap();
+    embedded
+}
+
+fn assert_uninspectable(repo: &Path, what: &str) {
+    let found = reasons(&assess(repo));
+    assert!(
+        found.contains(&"submodules".to_string()),
+        "{what}: {found:?}"
+    );
+    assert!(
+        found.contains(&"submodules:uninspectable".to_string()),
+        "{what}: {found:?}"
+    );
+}
+
+/// Configs that redirect hooks or pull in more config, in spellings git parses but a naive
+/// line scanner can miss (leading UTF-8 BOM) or that stress the parser (CRLF, no spaces,
+/// boolean key, mixed case).
+fn redirecting_configs() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        (
+            "bom core.hooksPath",
+            b"\xEF\xBB\xBF[core]\n\thooksPath = elsewhere\n".to_vec(),
+        ),
+        (
+            "bom include.path",
+            b"\xEF\xBB\xBF[include]\n\tpath = x\n".to_vec(),
+        ),
+        (
+            "bom includeIf",
+            b"\xEF\xBB\xBF[includeIf \"gitdir:/\"]\n\tpath = x\n".to_vec(),
+        ),
+        (
+            "bom crlf core.hookspath no spaces",
+            b"\xEF\xBB\xBF[core]\r\nhooksPath=x\r\n".to_vec(),
+        ),
+        ("crlf core.hooksPath", b"[core]\r\nhooksPath=x\r\n".to_vec()),
+        ("crlf include", b"[Include]\r\n\tpath=x\r\n".to_vec()),
+        ("boolean hooksPath key", b"[core]\n\tHOOKSPATH\n".to_vec()),
+    ]
+}
+
+#[test]
+fn module_config_with_bom_crlf_or_odd_spelling_redirect_is_uninspectable_one_shot() {
+    for (what, bytes) in redirecting_configs() {
+        let sandbox = Sandbox::new("r3modbom");
+        let repo = clean_repo(&sandbox, "r");
+        module_with_config_bytes(&repo, &bytes);
+        assert_uninspectable(&repo, what);
+        assert_one_shot(&repo);
+    }
+}
+
+#[test]
+fn embedded_git_dir_config_with_bom_crlf_or_odd_spelling_redirect_is_uninspectable_one_shot() {
+    for (what, bytes) in redirecting_configs() {
+        let sandbox = Sandbox::new("r3embbom");
+        let repo = clean_repo(&sandbox, "r");
+        let embedded = embedded_sub(&repo);
+        std::fs::write(embedded.join("config"), &bytes).unwrap();
+        assert_uninspectable(&repo, what);
+        assert_one_shot(&repo);
+    }
+}
+
+#[test]
+fn bom_prefixed_benign_module_config_is_not_uninspectable() {
+    let sandbox = Sandbox::new("r3bomok");
+    let repo = clean_repo(&sandbox, "r");
+    module_with_config_bytes(&repo, b"\xEF\xBB\xBF[core]\n\tbare = false\n");
+    assert_eq!(reasons(&assess(&repo)), vec!["submodules".to_string()]);
+}
+
+// ---- gitlinks from the index (no work-tree .gitmodules)
+
+fn add_gitlink(repo: &Path, path: &str) {
+    let sha = head(repo);
+    git(
+        repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sha},{path}"),
+        ],
+    );
+}
+
+#[test]
+fn index_gitlink_with_gitfile_outside_modules_is_uninspectable_without_gitmodules() {
+    let sandbox = Sandbox::new("r3gl");
+    let repo = clean_repo(&sandbox, "r");
+    add_gitlink(&repo, "sub");
+    git(&repo, &["config", "submodule.recurse", "true"]);
+    assert!(!repo.join(".gitmodules").exists());
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    std::fs::write(repo.join("sub").join(".git"), "gitdir: ../elsewhere\n").unwrap();
+    assert_uninspectable(&repo, "gitlink + outside gitfile");
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn index_gitlink_with_embedded_git_dir_is_inspected_and_hook_edit_re_prompts() {
+    let sandbox = Sandbox::new("r3glemb");
+    let repo = clean_repo(&sandbox, "r");
+    add_gitlink(&repo, "sub");
+    git(&repo, &["config", "submodule.recurse", "true"]);
+    let embedded = repo.join("sub").join(".git");
+    std::fs::create_dir_all(embedded.join("hooks")).unwrap();
+    std::fs::write(embedded.join("HEAD"), "ref: refs/heads/master\n").unwrap();
+    std::fs::write(embedded.join("config"), "[core]\n\tbare = false\n").unwrap();
+    let hook = embedded.join("hooks").join("pre-push");
+    std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
+    assert!(!repo.join(".gitmodules").exists());
+
+    let found = reasons(&assess(&repo));
+    assert!(found.contains(&"submodules".to_string()), "{found:?}");
+    assert!(
+        !found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
+    );
+    let before = assess(&repo).fingerprint;
+
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("trusted");
+    stack_git_add_paths(stage_request(&repo)).expect("inspectable, so remembered");
+
+    std::fs::write(&hook, "#!/bin/sh\necho swapped\n").unwrap();
+    assert_ne!(
+        before,
+        assess(&repo).fingerprint,
+        "gitlink-discovered embedded hook feeds the fingerprint"
+    );
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+// ---- embedded git dir holding nested modules
+
+#[test]
+fn embedded_git_dir_nested_module_hook_edit_changes_fingerprint_and_re_prompts() {
+    let sandbox = Sandbox::new("r3embnest");
+    let repo = clean_repo(&sandbox, "r");
+    let embedded = embedded_sub(&repo);
+    let inner = embedded.join("modules").join("inner");
+    std::fs::create_dir_all(inner.join("hooks")).unwrap();
+    std::fs::write(inner.join("config"), "[core]\n\tbare = false\n").unwrap();
+    let hook = inner.join("hooks").join("post-checkout");
+    std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
+    let before = assess(&repo).fingerprint;
+    assert!(
+        !reasons(&assess(&repo)).contains(&"submodules:uninspectable".to_string()),
+        "plain nested module is inspectable"
+    );
+
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("trusted");
+
+    std::fs::write(&hook, "#!/bin/sh\necho swapped\n").unwrap();
+    assert_ne!(
+        before,
+        assess(&repo).fingerprint,
+        "sub/.git/modules/inner hook feeds the fingerprint"
+    );
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+// ---- commondir redirection
+
+#[test]
+fn module_git_dir_with_commondir_file_is_uninspectable_one_shot() {
+    let sandbox = Sandbox::new("r3modcd");
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    std::fs::write(module.join("commondir"), "../../..\n").unwrap();
+    assert_uninspectable(&repo, "module commondir");
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn embedded_git_dir_with_commondir_file_is_uninspectable_one_shot() {
+    let sandbox = Sandbox::new("r3embcd");
+    let repo = clean_repo(&sandbox, "r");
+    let embedded = embedded_sub(&repo);
+    std::fs::write(embedded.join("commondir"), "../../.git\n").unwrap();
+    assert_uninspectable(&repo, "embedded commondir");
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn nested_module_with_commondir_file_is_uninspectable() {
+    let sandbox = Sandbox::new("r3nestcd");
+    let repo = clean_repo(&sandbox, "r");
+    let outer = module_with_hook(&repo, "outer", "post-checkout", "#!/bin/sh\nexit 0\n");
+    let inner = outer.join("modules").join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("config"), "[core]\n\tbare = false\n").unwrap();
+    std::fs::write(inner.join("commondir"), "../../../..\n").unwrap();
+    assert_uninspectable(&repo, "nested commondir");
+}
+
+// ---- cloud-files placeholders are ordinary, junctions are not
+
+#[cfg(windows)]
+struct TreeCleanup(PathBuf);
+
+#[cfg(windows)]
+impl Drop for TreeCleanup {
+    fn drop(&mut self) {
+        crate::stack_popup::reparse_test_support::remove_tree(&self.0);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn unreadable_cloud_placeholder_module_config_is_uninspectable_one_shot() {
+    use crate::stack_popup::reparse_test_support::{fixture_or_skip, set_reparse_tag, TAG_CLOUD};
+    let sandbox = Sandbox::new("r3cloudcfg");
+    let _cleanup = TreeCleanup(sandbox.0.clone());
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    if fixture_or_skip(
+        "cloud-tagged module config",
+        set_reparse_tag(&module.join("config"), TAG_CLOUD),
+    )
+    .is_none()
+    {
+        return;
+    }
+    // Git cannot read the placeholder's content, so the config verdict is unknown: fail closed.
+    assert_uninspectable(&repo, "unreadable cloud config");
+    assert_one_shot(&repo);
+}
+
+#[cfg(windows)]
+#[test]
+fn cloud_placeholder_module_hook_file_is_not_uninspectable() {
+    use crate::stack_popup::reparse_test_support::{fixture_or_skip, set_reparse_tag, TAG_CLOUD};
+    let sandbox = Sandbox::new("r3cloudhook");
+    let _cleanup = TreeCleanup(sandbox.0.clone());
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    if fixture_or_skip(
+        "cloud-tagged module hook",
+        set_reparse_tag(&module.join("hooks").join("post-checkout"), TAG_CLOUD),
+    )
+    .is_none()
+    {
+        return;
+    }
+    assert_eq!(reasons(&assess(&repo)), vec!["submodules".to_string()]);
+}
+
+#[cfg(windows)]
+#[test]
+fn cloud_placeholder_module_directory_is_not_uninspectable() {
+    use crate::stack_popup::reparse_test_support::{fixture_or_skip, set_reparse_tag, TAG_CLOUD};
+    let sandbox = Sandbox::new("r3clouddir");
+    let _cleanup = TreeCleanup(sandbox.0.clone());
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    if fixture_or_skip(
+        "cloud-tagged module dir",
+        set_reparse_tag(&module, TAG_CLOUD),
+    )
+    .is_none()
+    {
+        return;
+    }
+    let found = reasons(&assess(&repo));
+    assert!(
+        !found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_module_config_directory_stays_uninspectable() {
+    let sandbox = Sandbox::new("r3junchooks");
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_hook(&repo, "sub", "post-checkout", "#!/bin/sh\nexit 0\n");
+    let outside = sandbox.0.join("outside-hooks");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::remove_dir_all(module.join("hooks")).unwrap();
+    let _junction = make_junction(&module.join("hooks"), &outside);
+    assert_uninspectable(&repo, "junctioned hooks dir");
+}
+
+// ---- GateDecision is bound to the repository it was issued for
+
+fn staged_names(repo: &Path) -> String {
+    git(repo, &["diff", "--cached", "--name-only"])
+}
+
+#[test]
+fn gate_decision_issued_for_repo_a_is_not_honored_for_risky_untrusted_repo_b() {
+    let sandbox = Sandbox::new("r3bind");
+    let a = clean_repo(&sandbox, "a");
+    let b = ssh_risky_repo(&sandbox, "b");
+    let decision = git_trust::require_trusted(&a).expect("clean repo A passes the gate");
+    std::fs::write(b.join("a.txt"), "two\n").unwrap();
+
+    let outcome = run_git_ipc_authorized(&b, &["add", "a.txt"], &decision).map(|_| ());
+    expect_trust_required(outcome);
+    assert!(
+        staged_names(&b).trim().is_empty(),
+        "B must not be mutated with A's decision"
+    );
+}
+
+#[test]
+fn gate_decision_of_a_trusted_risky_repo_is_not_honored_for_another_risky_repo() {
+    let sandbox = Sandbox::new("r3bind2");
+    let a = ssh_risky_repo(&sandbox, "a");
+    let b = ssh_risky_repo(&sandbox, "b");
+    let first = expect_trust_required(git_trust::require_trusted(&a));
+    git_trust::trust_repository(&folder(&a), &token_of(&first)).unwrap();
+    let decision = git_trust::require_trusted(&a).expect("A trusted");
+    std::fs::write(b.join("a.txt"), "two\n").unwrap();
+
+    let outcome = run_git_ipc_authorized(&b, &["add", "a.txt"], &decision).map(|_| ());
+    expect_trust_required(outcome);
+    assert!(staged_names(&b).trim().is_empty());
+}
+
+#[test]
+fn gate_decision_is_still_honored_for_the_repository_it_was_issued_for() {
+    let sandbox = Sandbox::new("r3bindok");
+    let repo = clean_repo(&sandbox, "r");
+    write_modules(&repo, 65);
+    let first = expect_trust_required(git_trust::require_trusted(&repo));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    let decision = git_trust::require_trusted(&repo).expect("one-shot grant consumed");
+    std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+
+    run_git_ipc_authorized(&repo, &["add", "a.txt"], &decision)
+        .map(|_| ())
+        .expect("same-repo decision carries the follow-on spawn without a second grant");
+    assert_eq!(staged_names(&repo).trim(), "a.txt");
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+// ------------------------------------------- round 4: real submodule, index parser, verdict cache
+
+fn real_submodule_repo(sandbox: &Sandbox) -> PathBuf {
+    let source = clean_repo(sandbox, "src");
+    let repo = clean_repo(sandbox, "r");
+    git(
+        &repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            &fwd(&source),
+            "sub",
+        ],
+    );
+    repo
+}
+
+fn assert_remembered_submodules_only(repo: &Path, what: &str) {
+    assert_eq!(
+        reasons(&assess(repo)),
+        vec!["submodules".to_string()],
+        "{what}: a real submodule is plain `submodules`, never uninspectable/too-many"
+    );
+    let first = expect_trust_required(stack_git_add_paths(stage_request(repo)));
+    git_trust::trust_repository(&folder(repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(repo)).expect("trusted");
+    stack_git_add_paths(stage_request(repo)).expect("remembered, second action passes");
+}
+
+#[test]
+fn real_git_submodule_add_is_inspectable_remembered_and_hook_edit_re_prompts() {
+    let sandbox = Sandbox::new("r4real");
+    let repo = real_submodule_repo(&sandbox);
+    assert!(repo.join("sub").join(".git").is_file(), "gitfile submodule");
+    let module = modules_dir(&repo).join("sub");
+    assert!(module.join("config").is_file());
+    assert_remembered_submodules_only(&repo, "after submodule add");
+
+    std::fs::create_dir_all(module.join("hooks")).unwrap();
+    std::fs::write(
+        module.join("hooks").join("pre-push"),
+        "#!/bin/sh\necho swapped\n",
+    )
+    .unwrap();
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+#[test]
+fn real_git_submodule_after_deinit_is_still_inspectable_and_remembered() {
+    let sandbox = Sandbox::new("r4deinit");
+    let repo = real_submodule_repo(&sandbox);
+    git(&repo, &["submodule", "deinit", "-f", "sub"]);
+    assert!(
+        modules_dir(&repo).join("sub").is_dir(),
+        "module git dir stays"
+    );
+    assert_remembered_submodules_only(&repo, "after deinit");
+}
+
+// ---- index gitlink record parser (pure). Seam: `git_trust::parse_index_gitlinks(&[u8])
+// -> Result<Vec<String>, String>` over the raw `git ls-files -s -z` bytes.
+
+#[cfg(not(any()))]
+mod index_parser {
+    use super::git_trust::parse_index_gitlinks;
+
+    fn record(mode: &str, path: &str) -> Vec<u8> {
+        format!("{mode} 0123456789abcdef0123456789abcdef01234567 0\t{path}\0").into_bytes()
+    }
+
+    #[test]
+    fn only_gitlink_records_are_returned() {
+        let mut bytes = record("100644", "a.txt");
+        bytes.extend(record("160000", "sub"));
+        bytes.extend(record("100755", "run.sh"));
+        bytes.extend(record("160000", "dir/inner sub"));
+        bytes.extend(record("120000", "link"));
+        assert_eq!(
+            parse_index_gitlinks(&bytes).unwrap(),
+            vec!["sub".to_string(), "dir/inner sub".to_string()]
+        );
+    }
+
+    #[test]
+    fn empty_input_has_no_gitlinks() {
+        assert_eq!(parse_index_gitlinks(b"").unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn record_without_tab_is_an_error() {
+        let mut bytes = record("100644", "a.txt");
+        bytes.extend(b"160000 0123456789abcdef0123456789abcdef01234567 0 sub\0");
+        assert!(parse_index_gitlinks(&bytes).is_err());
+    }
+
+    #[test]
+    fn non_utf8_gitlink_path_is_an_error() {
+        let mut bytes = b"160000 0123456789abcdef0123456789abcdef01234567 0\t".to_vec();
+        bytes.extend([0xff, 0xfe, b'x', 0]);
+        assert!(parse_index_gitlinks(&bytes).is_err());
+    }
+
+    #[test]
+    fn gitlink_after_more_than_8_mib_of_other_records_is_found() {
+        let mut bytes = Vec::new();
+        let mut index = 0usize;
+        while bytes.len() < 9 * 1024 * 1024 {
+            bytes.extend(record("100644", &format!("dir/file-{index:07}.txt")));
+            index += 1;
+        }
+        bytes.extend(record("160000", "late/sub"));
+        assert!(bytes.len() > 8 * 1024 * 1024);
+        assert_eq!(
+            parse_index_gitlinks(&bytes).unwrap(),
+            vec!["late/sub".to_string()]
+        );
+    }
+}
+
+// ---- config verdict cache. Seam: `git_trust::config_redirect_spawns_for_tests() -> usize`,
+// a THREAD-LOCAL count of Read-mode `git config --file <module>/config` verdict spawns made by
+// the calling thread (assessment is synchronous). Verdicts are cached by config content hash.
+
+#[cfg(not(any()))]
+#[test]
+fn unchanged_module_configs_are_not_re_spawned_and_an_edited_one_is_still_detected() {
+    let sandbox = Sandbox::new("r4cache");
+    let repo = clean_repo(&sandbox, "r");
+    let mut modules = Vec::new();
+    for index in 0..5 {
+        modules.push(module_with_hook(
+            &repo,
+            &format!("m{index}"),
+            "post-checkout",
+            "#!/bin/sh\nexit 0\n",
+        ));
+        // Distinct content per module so a content-keyed cache has several entries.
+        std::fs::write(
+            modules[index].join("config"),
+            format!("[core]\n\tbare = false\n\tfilemode = {}\n", index % 2 == 0),
+        )
+        .unwrap();
+    }
+    let before = git_trust::config_redirect_spawns_for_tests();
+    let first = assess(&repo);
+    let after_first = git_trust::config_redirect_spawns_for_tests();
+    assert!(
+        after_first > before,
+        "first assessment must evaluate the configs"
+    );
+
+    let second = assess(&repo);
+    assert_eq!(
+        git_trust::config_redirect_spawns_for_tests(),
+        after_first,
+        "unchanged configs are served from the verdict cache"
+    );
+    assert_eq!(first.fingerprint, second.fingerprint);
+
+    std::fs::write(
+        modules[2].join("config"),
+        "[core]\n\tbare = false\n\thooksPath = elsewhere\n",
+    )
+    .unwrap();
+    let third = assess(&repo);
+    assert!(
+        reasons(&third).contains(&"submodules:uninspectable".to_string()),
+        "edited config is re-evaluated (cache is keyed by content hash)"
+    );
+    assert_eq!(
+        git_trust::config_redirect_spawns_for_tests(),
+        after_first + 1,
+        "only the edited config is re-spawned"
+    );
+}
+
+// ------------------------------------------- round 5: files larger than the 4 MiB read cap
+//
+// Production target: git judges exactly the bytes that were hashed (config piped over stdin to
+// `git config -z --file - --list`); any read that hit the 4 MiB cap, or whose metadata length
+// exceeds the bytes read, is uninspectable and never cached. Content past the cap must never be
+// invisible to the fingerprint or to the process-wide verdict cache.
+
+const READ_CAP: usize = 4 * 1024 * 1024;
+const HOOKS_PATH_TAIL: &str = "[core]\n\thooksPath = elsewhere\n";
+
+/// Benign git config padding (comment lines) strictly longer than the read cap.
+fn benign_padding() -> Vec<u8> {
+    let line = "# padding padding padding padding padding padding padding padding padding\n";
+    let mut out = String::with_capacity(READ_CAP + 8192);
+    while out.len() < READ_CAP + 4096 {
+        out.push_str(line);
+    }
+    out.into_bytes()
+}
+
+fn padded_with_tail(tail: &str) -> Vec<u8> {
+    let mut bytes = benign_padding();
+    bytes.extend_from_slice(tail.as_bytes());
+    bytes
+}
+
+#[test]
+fn r5_module_config_over_4mib_with_hooks_path_past_the_cap_is_uninspectable_one_shot() {
+    let sandbox = Sandbox::new("r5big");
+    let repo = clean_repo(&sandbox, "r");
+    module_with_config_bytes(&repo, &padded_with_tail(HOOKS_PATH_TAIL));
+    assert_uninspectable(&repo, "hooksPath beyond 4 MiB");
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn r5_cached_benign_verdict_for_a_4mib_prefix_is_not_inherited_by_a_longer_config() {
+    let sandbox = Sandbox::new("r5cache");
+    let first = clean_repo(&sandbox, "a");
+    module_with_config_bytes(&first, &benign_padding());
+    // Whatever the verdict for the padding-only file, it must not poison the next repo.
+    let _ = assess(&first);
+
+    let second = clean_repo(&sandbox, "b");
+    module_with_config_bytes(&second, &padded_with_tail(HOOKS_PATH_TAIL));
+    assert_uninspectable(&second, "same 4 MiB prefix + hooksPath tail");
+    assert_one_shot(&second);
+}
+
+#[test]
+fn r5_remembered_trust_lapses_when_module_config_grows_past_the_cap_with_hooks_path() {
+    let sandbox = Sandbox::new("r5lapse");
+    let repo = clean_repo(&sandbox, "r");
+    let module = module_with_config_bytes(&repo, b"[core]\n\tbare = false\n");
+    let before = assess(&repo);
+    assert_eq!(reasons(&before), vec!["submodules".to_string()]);
+
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("remembered");
+    stack_git_add_paths(stage_request(&repo)).expect("still remembered");
+
+    std::fs::write(module.join("config"), padded_with_tail(HOOKS_PATH_TAIL)).unwrap();
+    let after = assess(&repo);
+    assert_ne!(before.fingerprint, after.fingerprint);
+    assert!(
+        reasons(&after).contains(&"submodules:uninspectable".to_string()),
+        "{:?}",
+        reasons(&after)
+    );
+    expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+}
+
+#[test]
+fn r5_hook_file_over_4mib_is_uninspectable_one_shot() {
+    let sandbox = Sandbox::new("r5hook");
+    let repo = clean_repo(&sandbox, "r");
+    let mut body = b"#!/bin/sh\n".to_vec();
+    body.extend_from_slice(&benign_padding());
+    body.extend_from_slice(b"exit 0\n");
+    std::fs::create_dir_all(hooks_dir(&repo)).unwrap();
+    std::fs::write(hooks_dir(&repo).join("pre-commit"), body).unwrap();
+    let found = reasons(&assess(&repo));
+    assert!(
+        found.contains(&"hooks:too-many-files".to_string()),
+        "{found:?}"
+    );
+    assert_one_shot(&repo);
+}
+
+#[test]
+fn r5_benign_module_config_within_the_cap_stays_inspectable_and_remembered() {
+    let sandbox = Sandbox::new("r5ok");
+    let repo = clean_repo(&sandbox, "r");
+    module_with_config_bytes(&repo, b"[core]\n\tbare = false\n");
+    assert_eq!(reasons(&assess(&repo)), vec!["submodules".to_string()]);
+    let first = expect_trust_required(stack_git_add_paths(stage_request(&repo)));
+    git_trust::trust_repository(&folder(&repo), &token_of(&first)).unwrap();
+    stack_git_add_paths(stage_request(&repo)).expect("first run");
+    stack_git_add_paths(stage_request(&repo)).expect("remembered, not one-shot");
+}
+
+// ---------------------------------------------------------------------------------------
+// Round 6: module configs piped through `git config -z --file - --list` must not deadlock
+// the process runner (stdin written before stdout drains started).
+// ---------------------------------------------------------------------------------------
+
+/// ~1.5 MiB of distinct benign `key = value` entries, strictly under the 4 MiB cap.
+fn r6_distinct_benign_config() -> Vec<u8> {
+    let mut out = String::new();
+    let mut n = 0usize;
+    while out.len() < 3 * 512 * 1024 {
+        out.push_str(&format!("[s]\n\tk{n} = v{n}\n"));
+        n += 1;
+    }
+    assert!(out.len() < READ_CAP, "fixture must stay under the cap");
+    out.into_bytes()
+}
+
+fn r6_assess_bounded(repo: &Path) -> git_trust::RepoRisk {
+    let repo = repo.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(assess(&repo));
+    });
+    rx.recv_timeout(Duration::from_secs(90))
+        .expect("deadlock: assessment hung on a large module config")
+}
+
+#[test]
+fn r6_large_benign_module_config_assesses_without_deadlock_as_submodules_only() {
+    let sandbox = Sandbox::new("r6big");
+    let repo = clean_repo(&sandbox, "r");
+    module_with_config_bytes(&repo, &r6_distinct_benign_config());
+    let risk = r6_assess_bounded(&repo);
+    assert_eq!(reasons(&risk), vec!["submodules".to_string()]);
+}
+
+#[test]
+fn r6_large_module_config_with_trailing_hooks_path_is_uninspectable_without_deadlock() {
+    let sandbox = Sandbox::new("r6hook");
+    let repo = clean_repo(&sandbox, "r");
+    let mut bytes = r6_distinct_benign_config();
+    bytes.extend_from_slice(HOOKS_PATH_TAIL.as_bytes());
+    assert!(bytes.len() < READ_CAP);
+    module_with_config_bytes(&repo, &bytes);
+    let found = reasons(&r6_assess_bounded(&repo));
+    assert!(
+        found.contains(&"submodules:uninspectable".to_string()),
+        "{found:?}"
     );
 }

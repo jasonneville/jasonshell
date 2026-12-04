@@ -1,6 +1,14 @@
 import { invoke } from '../ipc/invoke.js';
 import { serialInvoke } from './ipcLane.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
+import {
+  coerceQuickCommandInputs,
+  isSecretLikeText,
+  validateQuickCommandInputs,
+  type QuickCommandInput
+} from './quickCommandInputs.js';
+
+export type { QuickCommandInput } from './quickCommandInputs.js';
 
 export const QUICK_COMMAND_MODES = ['direct', 'commandBlock'] as const;
 export type QuickCommandMode = (typeof QUICK_COMMAND_MODES)[number];
@@ -41,6 +49,8 @@ export interface QuickCommandEntry {
   commands: string[];
   cwd: string | null;
   artifactLocation: string | null;
+  /** Declared console inputs. Omitted (never an empty array) when the entry declares none. */
+  inputs?: QuickCommandInput[];
 }
 
 export interface QuickCommandTranscriptEntry {
@@ -79,8 +89,22 @@ export interface QuickCommandsSettings {
   completionSound: QuickCommandCompletionSound;
 }
 
+/** One value for a declared input. Secrets travel here only for the run that asked for them; never stored. */
+export interface QuickCommandInputValue {
+  name: string;
+  value: string;
+}
+
 export interface RunQuickCommandRequest {
   id: string;
+  /** Omitted (the old `{ id }` shape) when the command declares no inputs or none were supplied. */
+  inputs?: QuickCommandInputValue[];
+}
+
+/** A remembered text value (Rust-owned store; secrets are never remembered). */
+export interface RememberedQuickCommandValue {
+  name: string;
+  value: string;
 }
 
 export interface QuickCommandSpawnResult {
@@ -141,8 +165,6 @@ const DEFAULT_QUICK_COMMANDS_SETTINGS: QuickCommandsSettings = {
 const MIN_QUICK_COMMANDS_LIST_WIDTH = 128;
 const MAX_QUICK_COMMANDS_LIST_WIDTH = 420;
 
-const SECRET_KEY_PATTERN = /(token|secret|password|credential|api[_-]?key|authorization|cookie)/iu;
-const SECRET_VALUE_PATTERN = /\b(?:bearer\s+\S+|ghp_[A-Za-z0-9_.-]+|gho_[A-Za-z0-9_.-]+|github_pat_[A-Za-z0-9_.-]+|xoxb-[A-Za-z0-9_.-]+|sk-[A-Za-z0-9_.-]+|akia[A-Za-z0-9_.-]*)\b/iu;
 const DEFAULT_MAX_QUICK_COMMAND_INPUT_LENGTH = 4096;
 const MIN_QUICK_COMMAND_INPUT_LENGTH = 1;
 const MAX_QUICK_COMMAND_INPUT_LENGTH = 16384;
@@ -307,13 +329,27 @@ export async function saveQuickCommandsSettings(
   return coerceQuickCommandsSettings(saved);
 }
 
-export function quickCommandRunRequest(id: string): RunQuickCommandRequest {
-  return { id: normalizeNonEmpty(id, 'Quick command id') };
+export function quickCommandRunRequest(id: string, inputs?: QuickCommandInputValue[]): RunQuickCommandRequest {
+  const normalizedId = normalizeNonEmpty(id, 'Quick command id');
+  return inputs && inputs.length > 0 ? { id: normalizedId, inputs } : { id: normalizedId };
 }
 
 export function runQuickCommand(request: RunQuickCommandRequest): Promise<QuickCommandSpawnResult> {
-  const normalized = quickCommandRunRequest(request.id);
+  const normalized = quickCommandRunRequest(request.id, request.inputs);
   return invoke<QuickCommandSpawnResult>(IPC_COMMANDS.runQuickCommand, { request: normalized });
+}
+
+/** Remembered text values for one command, from Rust. A missing or malformed reply is "nothing remembered". */
+export async function getQuickCommandInputMemory(id: string): Promise<RememberedQuickCommandValue[]> {
+  const reply = await invoke<unknown>(IPC_COMMANDS.getQuickCommandInputMemory, {
+    request: { id: normalizeNonEmpty(id, 'Quick command id') }
+  });
+  if (!Array.isArray(reply)) return [];
+  return reply.flatMap((item): RememberedQuickCommandValue[] => {
+    if (typeof item !== 'object' || item === null) return [];
+    const { name, value } = item as Record<string, unknown>;
+    return typeof name === 'string' && typeof value === 'string' ? [{ name, value }] : [];
+  });
 }
 
 /**
@@ -360,6 +396,10 @@ export function deriveQuickCommandPendingInputRequest(
   if (control) return control.pending;
   for (let index = run.transcript.length - 1; index >= 0; index -= 1) {
     const entry = run.transcript[index];
+    // The `inputs` line (declared input values at spawn) is inert history, never a prompt.
+    if (entry.kind === 'inputs') {
+      continue;
+    }
     if (entry.pending === false || !entry.requestId || (entry.kind !== 'text' && entry.kind !== 'password' && entry.kind !== 'confirm' && entry.kind !== 'input-request')) {
       continue;
     }
@@ -495,6 +535,7 @@ function coerceQuickCommandEntry(value: unknown, index: number): QuickCommandEnt
   const commands = normalizeCommandLines(record, mode, targetPath, args);
   const cwd = asOptionalString(record.cwd);
   const artifactLocation = normalizeOptionalAbsoluteWindowsPath(record.artifactLocation, `Quick command '${id}' artifact location`);
+  const inputs = coerceQuickCommandInputs(record.inputs, id.toLowerCase());
   const normalized = {
     id: id.toLowerCase(),
     label,
@@ -503,7 +544,8 @@ function coerceQuickCommandEntry(value: unknown, index: number): QuickCommandEnt
     args: mode === 'direct' ? args : [],
     commands,
     cwd,
-    artifactLocation
+    artifactLocation,
+    ...(inputs.length > 0 ? { inputs } : {})
   } satisfies QuickCommandEntry;
   validateQuickCommandEntry(normalized, index);
   return normalized;
@@ -538,6 +580,10 @@ function validateQuickCommandEntry(entry: QuickCommandEntry, index: number): voi
     if (isSecretLikeText(command)) {
       throw new Error(`Quick command '${entry.id}' command block must not include secret-like values.`);
     }
+  }
+  const inputsError = validateQuickCommandInputs(entry);
+  if (inputsError) {
+    throw new Error(inputsError);
   }
 }
 
@@ -766,15 +812,6 @@ function validWindowsPathTail(value: string): boolean {
 
 function isSafeCommandToken(value: string): boolean {
   return /^[A-Za-z0-9._-]+$/u.test(value) && !/[\\/]/u.test(value) && !value.includes(':');
-}
-
-function isSecretLikeText(value: string): boolean {
-  if (SECRET_VALUE_PATTERN.test(value)) {
-    return true;
-  }
-  const [left] = value.split('=');
-  const key = left.trim().replace(/^--?/u, '').split(/\s+/u, 1)[0];
-  return SECRET_KEY_PATTERN.test(key);
 }
 
 function transcriptFallbackKey(entry: QuickCommandTranscriptEntry): string {

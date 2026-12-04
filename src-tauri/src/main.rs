@@ -453,10 +453,7 @@ fn main() {
                     }
                     let panel = window.clone();
                     tauri::async_runtime::spawn(async move {
-                        let _ = tauri::async_runtime::spawn_blocking(|| {
-                            std::thread::sleep(Duration::from_millis(150));
-                        })
-                        .await;
+                        tokio::time::sleep(Duration::from_millis(150)).await;
                         let dispatcher = panel.clone();
                         // Guards and effect must share the UI delivery turn: checking
                         // on this worker and then queueing hide races a later refocus.
@@ -611,10 +608,7 @@ fn main() {
                 let focus_loss_nonce = command_panel::invalidate_command_panel_focus_loss_nonce();
                 let app_handle = window.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = tauri::async_runtime::spawn_blocking(move || {
-                        std::thread::sleep(Duration::from_millis(150));
-                    })
-                    .await;
+                    tokio::time::sleep(Duration::from_millis(150)).await;
                     let _ = app_handle.clone().run_on_main_thread(move || {
                         if !command_panel::command_panel_focus_loss_nonce_is_current(
                             focus_loss_nonce,

@@ -32,6 +32,7 @@ fn target(n: u32) -> RunTarget {
     RunTarget {
         command_id: "build".into(),
         run_id: n.to_string(),
+        focus_inputs: false,
     }
 }
 

@@ -17,5 +17,5 @@ const loaders: Record<string, () => Promise<any>> = {
 const component = await loaders[label!]();
 mount(component.default, { target: document.querySelector('#surface')! });
 // Test-only entry executes the production explicit-show IPC wrappers.
-if (label === 'bottom-bar') (window as any).__explicitPanelShow = (request: any) => import('../../../src/lib/processManager').then(api => api.showProcessManager(request));
+if (label === 'top-bar') (window as any).__explicitProcessManagerShow = (request: any) => import('../../../src/lib/processManager').then(api => api.showProcessManager(request));
 if (label === 'top-bar') (window as any).__explicitPanelShow = (request: any) => import('../../../src/lib/settingsPanel').then(api => api.showSettingsPanel(request));

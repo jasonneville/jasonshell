@@ -34,7 +34,7 @@ tauri-plugin-updater = { version = "=2.10.1", default-features = false, features
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Same crate the updater plugin uses (no new code): named here only to restrict redirects to plain https.
 reqwest = { version = "=0.13.2", default-features = false, features = ["native-tls"] }
-# Already in the tree via tauri/reqwest (same locked version); named for the download's cancel-poll timer and select!.
+# Already in the tree via tauri/reqwest (same locked version); named for async timers (speech unload, download cancel-poll) and select!.
 tokio = { version = "=1.51.0", default-features = false, features = ["time", "macros"] }
 libloading = "0.8"
 parakeet-rs = "0.3.7"
@@ -49,6 +49,8 @@ specta = { version = "=2.0.0-rc.28", features = ["derive", "function", "serde_js
 specta-typescript = "=0.0.15"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+# Already in the tree transitively; named so Quick Command input values and the child environment block are wiped on drop.
+zeroize = { version = "1", features = ["serde"] }
 tracing = "=0.1.44"
 tracing-appender = "=0.2.5"
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["std", "env-filter", "registry", "fmt"] }

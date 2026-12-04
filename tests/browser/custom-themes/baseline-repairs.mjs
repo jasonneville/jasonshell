@@ -58,7 +58,7 @@ try {
   await gallery.wait('!!window.galleryFixture && !!document.querySelector(".task-gallery-tile") && !!document.querySelector(".bottom-bar .task-button")');
   report.tiles = await gallery.evaluate(`(() => {
     const result={};
-    for(const selector of ['.bottom-bar','.bottom-bar .process-manager-button','.bottom-bar .quick-launch-button','.bottom-bar .task-button','.task-gallery-tile','.task-gallery-panel']){
+    for(const selector of ['.bottom-bar','.bottom-bar .quick-launch-button','.bottom-bar .task-button','.task-gallery-tile','.task-gallery-panel']){
       result[selector]=[...document.querySelectorAll(selector)].map(node=>{const css=getComputedStyle(node),r=node.getBoundingClientRect();return {image:css.backgroundImage,width:r.width,height:r.height,radius:css.borderRadius,border:css.borderTopWidth,shadow:css.boxShadow};});
     }return result;
   })()`);

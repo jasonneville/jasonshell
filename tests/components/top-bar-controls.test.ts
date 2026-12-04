@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
+import { MATERIAL_SYMBOL_ICON_PATHS } from '../../src/components/icons/materialSymbolIcons';
 import { installTopBarEnv, pointerEvent, stubSiblingRects, type TopBarEnv } from '../support/topBarHarness';
 
 // Non-search TopBar behaviour: hotkey/native events, panel toggles and dismissal, Stack Browser toggle, settings
@@ -69,6 +70,24 @@ describe('native and hotkey events', () => {
     await env.events.emit('settings:open-requested');
     await waitFor(() => expect(count('show_settings_panel')).toBe(1));
     expect(env.ipc.argsOf('show_settings_panel')[0].request).toMatchObject({ toggle: true });
+  });
+
+  it('the process manager open request shows the Process Manager as a toggle anchored to the top-bar button, closing Search first', async () => {
+    await mount();
+    await env.events.emit('process-manager:open-requested');
+    await waitFor(() => expect(count('show_process_manager')).toBe(1));
+    const request = env.ipc.argsOf('show_process_manager')[0].request as { anchorLeft: number; anchorWidth: number; focusPid: number | null; toggle: boolean };
+    expect(request).toMatchObject({ focusPid: null, toggle: true });
+    expect(typeof request.anchorLeft).toBe('number');
+    expect(typeof request.anchorWidth).toBe('number');
+    const list = env.commands();
+    expect(list.indexOf('hide_search_panel')).toBeGreaterThanOrEqual(0);
+    expect(list.indexOf('hide_search_panel')).toBeLessThan(list.indexOf('show_process_manager'));
+  });
+
+  it('the top bar owns the process manager open-request subscription', async () => {
+    await mount();
+    expect(env.events.listenerCount('process-manager:open-requested')).toBe(1);
   });
 
   it('the Stack Browser hotkey toggles the popup', async () => {
@@ -315,6 +334,134 @@ describe('settings button press semantics', () => {
   });
 });
 
+describe('Process Manager button', () => {
+  const launcher = () => button('Open process manager');
+  const shows = () => env.ipc.argsOf('show_process_manager').map((args) => args.request as Record<string, any>);
+
+  it('renders right after the microphone with the monitor_heart icon and a Process Manager tooltip', async () => {
+    await mount();
+    const ids = Array.from(document.querySelectorAll('[data-top-bar-control]')).map((node) => node.getAttribute('data-top-bar-control'));
+    expect(ids.indexOf('processes')).toBe(ids.indexOf('mic') + 1);
+    expect(launcher().closest('[data-top-bar-control]')?.getAttribute('data-top-bar-control')).toBe('processes');
+    expect(launcher().classList.contains('process-manager-button')).toBe(true);
+    expect(launcher().querySelector('svg path')?.getAttribute('d')).toBe(MATERIAL_SYMBOL_ICON_PATHS.monitor_heart);
+    await fireEvent.focus(launcher());
+    await waitFor(() => expect(Array.from(document.querySelectorAll('[role="tooltip"], .melt-action-button-tooltip')).some((node) => node.textContent?.trim() === 'Process Manager')).toBe(true));
+  });
+
+  it('a primary press released without moving opens it immediately as a toggle anchored to the button and closes Search first', async () => {
+    await mount();
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await fireEvent(launcher(), pointerEvent('pointerup', { button: 0, isPrimary: true, x: 170 }));
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    expect(shows()[0]).toMatchObject({ focusPid: null, toggle: true });
+    expect(typeof shows()[0].anchorLeft).toBe('number');
+    expect(typeof shows()[0].anchorWidth).toBe('number');
+    expect(env.commands()).toContain('hide_search_panel');
+  });
+
+  it('a press held past 120ms without moving opens it exactly once, even after release and the trailing click', async () => {
+    await mount();
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await waitFor(() => expect(shows()).toHaveLength(1), { timeout: 1000 });
+    await fireEvent(launcher(), pointerEvent('pointerup', { button: 0, isPrimary: true, x: 170 }));
+    await fireEvent.click(launcher(), { detail: 1 });
+    await settle(250);
+    expect(shows()).toHaveLength(1);
+  });
+
+  it('a press that turns into a reorder drag never opens it', async () => {
+    await mount();
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await fireEvent(launcher(), pointerEvent('pointermove', { x: 240 }));
+    await fireEvent(launcher(), pointerEvent('pointerup', { x: 240 }));
+    await fireEvent.click(launcher(), { detail: 1 });
+    await settle(250);
+    expect(shows()).toHaveLength(0);
+  });
+
+  it('a cancelled press never opens it', async () => {
+    await mount();
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await fireEvent(launcher(), pointerEvent('pointercancel', { x: 170 }));
+    await settle(250);
+    expect(shows()).toHaveLength(0);
+  });
+
+  it('the click that follows a press-release does not open it a second time', async () => {
+    await mount();
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await fireEvent(launcher(), pointerEvent('pointerup', { button: 0, isPrimary: true, x: 170 }));
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    await fireEvent.click(launcher(), { detail: 1 });
+    await settle(250);
+    expect(shows()).toHaveLength(1);
+  });
+
+  it('the top bar follows the Process Manager open and closed events with one listener each', async () => {
+    await mount();
+    expect(env.events.listenerCount('process-manager:open')).toBe(1);
+    expect(env.events.listenerCount('process-manager:closed')).toBe(1);
+  });
+
+  it('while the Process Manager is open a press toggles it immediately, without waiting for release or the hold delay', async () => {
+    await mount();
+    await env.events.emit('process-manager:open', { focusPid: null, context: {} });
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await waitFor(() => expect(shows()).toHaveLength(1), { timeout: 60 });
+    expect(shows()[0]).toMatchObject({ focusPid: null, toggle: true });
+    await fireEvent(launcher(), pointerEvent('pointerup', { button: 0, isPrimary: true, x: 170 }));
+    await fireEvent.click(launcher(), { detail: 1 });
+    await settle(250);
+    expect(shows()).toHaveLength(1);
+  });
+
+  it('after the Process Manager closes, a press is delayed again: release opens it and a drag drops it', async () => {
+    await mount();
+    await env.events.emit('process-manager:open', { focusPid: null, context: {} });
+    await env.events.emit('process-manager:closed', { context: {} });
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await settle(30);
+    expect(shows()).toHaveLength(0);
+    await fireEvent(launcher(), pointerEvent('pointerup', { button: 0, isPrimary: true, x: 170 }));
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    await fireEvent.click(launcher(), { detail: 1 });
+    await env.events.emit('process-manager:closed', { context: {} });
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: true, x: 170 }));
+    await fireEvent(launcher(), pointerEvent('pointermove', { x: 240 }));
+    await fireEvent(launcher(), pointerEvent('pointerup', { x: 240 }));
+    await settle(250);
+    expect(shows()).toHaveLength(1);
+  });
+
+  it('keyboard activation (click without a pointer press) still opens it', async () => {
+    await mount();
+    await fireEvent.click(launcher(), { detail: 0 });
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    expect(shows()[0]).toMatchObject({ focusPid: null, toggle: true });
+  });
+
+  it('secondary-button and non-primary pointer presses do nothing', async () => {
+    await mount();
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 2, isPrimary: true }));
+    await fireEvent(launcher(), pointerEvent('pointerdown', { button: 0, isPrimary: false }));
+    await settle();
+    expect(shows()).toHaveLength(0);
+  });
+
+  it('a failing show does not break the bar', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    env.ipc.on('show_process_manager', () => { throw new Error('boom'); });
+    await mount();
+    await fireEvent.click(launcher(), { detail: 0 });
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    await settle();
+    await fireEvent.click(button('Open search'));
+    await waitFor(() => expect(expanded('Open search')).toBe('true'));
+    errors.mockRestore();
+  });
+});
+
 describe('snip button', () => {
   it('starts one snip per click and is disabled while the request is pending', async () => {
     let finish!: () => void;
@@ -492,7 +639,7 @@ describe('control reordering', () => {
   const down = (target: Element, x: number, extra: { button?: number } = {}) => fireEvent(target, pointerEvent('pointerdown', { x, ...extra }));
   const moveTo = (target: Element, x: number) => fireEvent(target, pointerEvent('pointermove', { x }));
   const up = (target: Element, x: number) => fireEvent(target, pointerEvent('pointerup', { x }));
-  const DEFAULT = ['terminal', 'command', 'tray', 'mic', 'sound', 'snip'];
+  const DEFAULT = ['terminal', 'command', 'tray', 'mic', 'processes', 'sound', 'snip'];
 
   it('never writes the untouched default order into an absent Rust section', async () => {
     await mount();
@@ -503,7 +650,7 @@ describe('control reordering', () => {
     env = installTopBarEnv();
     env.uiState.seed('controlOrder', ['snip', 'bogus', 'snip', 'terminal']);
     await mount();
-    expect(stored()).toEqual(['snip', 'terminal', 'command', 'tray', 'mic', 'sound']);
+    expect(stored()).toEqual(['snip', 'terminal', 'command', 'tray', 'mic', 'processes', 'sound']);
   });
 
   it('an order with nothing usable falls back to the default order', async () => {
@@ -520,7 +667,7 @@ describe('control reordering', () => {
     await moveTo(terminal, 14);
     await moveTo(terminal, 95);
     await up(terminal, 95);
-    expect(stored()).toEqual(['command', 'tray', 'terminal', 'mic', 'sound', 'snip']);
+    expect(stored()).toEqual(['command', 'tray', 'terminal', 'mic', 'processes', 'sound', 'snip']);
     await fireEvent.click(terminal, { detail: 1 });
     await settle();
     expect(count('show_terminal_panel')).toBe(0);
@@ -565,6 +712,28 @@ describe('control reordering', () => {
     await fireEvent(terminal, pointerEvent('pointercancel', { x: 95 }));
     await up(terminal, 95);
     expect(stored()).toBeNull();
+  });
+
+  it('a saved order from before the Process Manager control gets it right after the microphone', async () => {
+    env = installTopBarEnv();
+    env.uiState.seed('controlOrder', ['snip', 'mic', 'terminal', 'command', 'tray', 'sound']);
+    await mount();
+    expect(stored()).toEqual(['snip', 'mic', 'processes', 'terminal', 'command', 'tray', 'sound']);
+    expect(Array.from(document.querySelectorAll('[data-top-bar-control]')).map((node) => node.getAttribute('data-top-bar-control')))
+      .toEqual(stored());
+  });
+
+  it('dragging the Process Manager control reorders it and suppresses the release click instead of opening it', async () => {
+    await mount();
+    const processes = button('Open process manager');
+    await down(processes, 170);
+    await moveTo(processes, 174);
+    await moveTo(processes, 240);
+    await up(processes, 240);
+    expect(stored()?.indexOf('processes')).toBeGreaterThan(DEFAULT.indexOf('processes'));
+    await fireEvent.click(processes, { detail: 1 });
+    await settle();
+    expect(count('show_process_manager')).toBe(0);
   });
 
   it('the snip button reorders like any other control and does not start a snip when dragged', async () => {

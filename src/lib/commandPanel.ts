@@ -8,6 +8,8 @@ export interface ShowCommandPanelRequest {
   notificationId?: string;
   /** Saved command to show without opening or starting a run. */
   commandId?: string;
+  /** With `commandId`: open that command's inputs form (declared inputs still need a value). */
+  focusInputs?: boolean;
 }
 
 export const COMMAND_PANEL_CLOSED_EVENT = EVENTS.commandPanelClosed;

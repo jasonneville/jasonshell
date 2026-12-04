@@ -1,4 +1,4 @@
-export const TOP_BAR_CONTROL_IDS = ['terminal', 'command', 'tray', 'mic', 'sound', 'snip'] as const;
+export const TOP_BAR_CONTROL_IDS = ['terminal', 'command', 'tray', 'mic', 'processes', 'sound', 'snip'] as const;
 export type TopBarControlId = (typeof TOP_BAR_CONTROL_IDS)[number];
 
 export const DEFAULT_TOP_BAR_CONTROL_ORDER: TopBarControlId[] = [...TOP_BAR_CONTROL_IDS];
@@ -50,7 +50,11 @@ export function normalizeTopBarControlOrder(serialized: string | null): TopBarCo
     }
   }
   for (const id of TOP_BAR_CONTROL_IDS) {
-    if (!seen.has(id)) normalized.push(id);
+    if (seen.has(id)) continue;
+    // A saved order from before Process Manager existed gets it next to the microphone, not at the far end.
+    const micIndex = id === 'processes' ? normalized.indexOf('mic') : -1;
+    if (micIndex >= 0) normalized.splice(micIndex + 1, 0, id);
+    else normalized.push(id);
   }
   return normalized;
 }
@@ -107,6 +111,7 @@ export const TOP_BAR_CONTROL_NAMES: Record<TopBarControlId, string> = {
   command: 'Quick commands',
   tray: 'Notification area icons',
   mic: 'Microphone',
+  processes: 'Process Manager',
   sound: 'Sound controls',
   snip: 'Capture screen region'
 };

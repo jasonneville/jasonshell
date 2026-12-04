@@ -10,7 +10,7 @@ use crate::speech::{
 };
 use crate::speech_model_pool::{
     AcquireError, AcquireWait, FailureKind, IdleStep, Lease, LoadDecision, LoadTicket, ModelPool,
-    PoolState, SystemClock,
+    PoolState, Retired, SystemClock,
 };
 use crate::speech_streaming::{
     merge_tdt_window, BoundedIntake, InputCloseReason, IntakeResult, WorkerMessage,
@@ -37,8 +37,10 @@ const MODEL_RESOURCE: &str = "resources/speech-models/parakeet-tdt-0.6b-v2-int8"
 const GENERIC_ERROR: &str = "Speech operation failed";
 const TERMINAL_RESET_DELAY: Duration = Duration::from_millis(1500);
 const MIN_CAPTURE_SAMPLES: usize = 1_600;
-/// Unused time after which a ready model is dropped to return its memory.
-const MODEL_IDLE_UNLOAD: Duration = Duration::from_secs(300);
+/// Fallback only: every session unloads the model when it ends (`unload_after_session`), so this
+/// timer covers a missed or refused session-end unload. Not zero: the idle task would otherwise
+/// unload a freshly loaded model before the worker acquires it and cause a reload loop.
+const MODEL_IDLE_UNLOAD: Duration = Duration::from_secs(60);
 /// While the model loads, the worker drains captured audio at least this often.
 const MODEL_POLL_SLICE: Duration = Duration::from_millis(25);
 /// Pre-model audio cap: a full recording plus the bounded tail segments.
@@ -706,7 +708,14 @@ impl<F: FnOnce(LoadTicket, LoadResult)> Drop for LoadGuard<F> {
 
 fn load_model(path: &std::path::Path) -> Result<parakeet_rs::ParakeetTDT, FailureKind> {
     crate::speech_model::validate_parakeet_tdt_layout(path).map_err(|_| FailureKind::Missing)?;
-    crate::speech_model::load_parakeet_tdt(path).map_err(|_| FailureKind::Failed)
+    let started = std::time::Instant::now();
+    let loaded = crate::speech_model::load_parakeet_tdt(path).map_err(|_| FailureKind::Failed);
+    tracing::info!(
+        load_ms = started.elapsed().as_millis() as u64,
+        success = loaded.is_ok(),
+        "speech model load finished"
+    );
+    loaded
 }
 
 /// Publishes a load result. The pool's epoch decides whether the model is kept; the operation
@@ -1140,9 +1149,7 @@ where
     let mut load = Some(load);
     let installed = install(&cancel, &mut |path: &std::path::Path| {
         // Every byte is verified: the status moves from "downloading 100%" to "loading" (verifying).
-        if let Ok(mut operation) = state.model_operation.lock() {
-            operation.download = None;
-        }
+        state.model_operation.lock_or_recover().download = None;
         state.notify_model();
         let load = load
             .take()
@@ -1587,7 +1594,61 @@ fn stop_speech_capture_blocking(
     })
 }
 
+/// Session-end unload predicate: true when no newer session needs the model. The ending session's
+/// own status (Copied/Error/CommandDone/Idle, or a stuck Transcribing/Recording of its own nonce)
+/// never blocks; shutdown, an active capture, or Recording/Transcribing for another nonce does.
+/// Generation is deliberately not compared: cancel/failure bump it with no newer session.
+fn session_end_unload_allowed(state: &SpeechRuntimeState, nonce: SpeechSessionNonce) -> bool {
+    if state.shutting_down.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok(inner) = state.inner.lock() else {
+        return false;
+    };
+    if inner.capture.is_some() {
+        return false;
+    }
+    let status = inner.controller.status();
+    !(matches!(
+        status.status,
+        SpeechStatusKind::Recording | SpeechStatusKind::Transcribing
+    ) && status.nonce != Some(nonce))
+}
+
+/// Runs `publish` (the session's terminal work), then unloads the model if `allowed()`. The
+/// retired model is returned so the caller drops it with no lock held.
+fn unload_after_session<M: Send + 'static, R>(
+    pool: &ModelPool<M>,
+    publish: impl FnOnce() -> R,
+    allowed: impl FnOnce() -> bool,
+) -> (R, Option<Retired<M>>) {
+    let result = publish();
+    let retired = if allowed() { pool.unload_now() } else { None };
+    (result, retired)
+}
+
 fn run_streaming_worker(
+    app: AppHandle,
+    nonce: SpeechSessionNonce,
+    generation: u64,
+    session: (SpeechIntent, u64),
+    intake: Arc<BoundedIntake>,
+    receiver: Receiver<WorkerMessage>,
+) {
+    let state = app.state::<SpeechRuntimeState>();
+    let ((), retired) = unload_after_session(
+        &state.model_pool,
+        || run_streaming_session(app.clone(), nonce, generation, session, intake, receiver),
+        || session_end_unload_allowed(&state, nonce),
+    );
+    if let Some(retired) = retired {
+        // Terminal event is already emitted and no lock is held here.
+        drop(retired);
+        state.notify_model();
+    }
+}
+
+fn run_streaming_session(
     app: AppHandle,
     nonce: SpeechSessionNonce,
     generation: u64,

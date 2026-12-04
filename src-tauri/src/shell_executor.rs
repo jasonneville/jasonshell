@@ -13,7 +13,7 @@ use crate::shell_action::{
     Governed, Governor, Invoker, ListEntry, MutationGate, ShellAction, ShellActionKind,
     ShellExecutor, StatusData, ThemeEntry, MUTATION_RATE_LIMIT, MUTATION_RATE_WINDOW,
 };
-use crate::shell_windows::{BOTTOM_BAR_LABEL, TOP_BAR_LABEL};
+use crate::shell_windows::TOP_BAR_LABEL;
 use crate::voice_command::{
     plan_voice, Grammar, GrammarSource, NamedEntry, VoiceFeedback, VoiceMatch, VoicePlan,
 };
@@ -428,13 +428,20 @@ impl AppExecutor {
         use crate::quick_commands::{run_for_automation, AutomationRun, AutomationRunError};
         match run_for_automation(&self.app, id) {
             Ok(AutomationRun::Started) => Ok(ActionOutput::message("quick command started")),
-            Ok(AutomationRun::PanelOpenRequired) => {
-                // Open-only: this is the notification "open the panel on this command" request, never the
-                // toggle, so an already open panel is not closed and nothing was launched.
+            Ok(AutomationRun::PanelOpenRequired { focus_inputs }) => {
+                // Open-only: this is the "open the panel on this command" request, never the toggle, so an
+                // already open panel is not closed and nothing was launched. The payload names the saved command
+                // (`kind: "command"`, which the top bar tells apart from a banner wake) and carries one flag (open
+                // its inputs form). No input value is ever in it, nor in the reply.
+                let reason = if focus_inputs {
+                    crate::quick_commands::OpenPanelReason::DeclaredInputs
+                } else {
+                    crate::quick_commands::OpenPanelReason::RuntimeInput
+                };
                 self.emit_payload(
                     TOP_BAR_LABEL,
                     events::QUICK_COMMAND_NOTIFICATION_OPEN_PANEL,
-                    json!({ "id": id }),
+                    crate::quick_commands::panel_open_event_payload(id, reason),
                     "requested the Quick Commands panel; this command needs input and was not started",
                 )?;
                 Ok(ActionOutput::with_data(
@@ -643,7 +650,7 @@ impl ShellExecutor for AppExecutor {
                 "settings requested",
             ),
             ShellActionKind::ShowProcessManager => self.emit_unit(
-                BOTTOM_BAR_LABEL,
+                TOP_BAR_LABEL,
                 events::PROCESS_MANAGER_OPEN_REQUESTED,
                 "process manager requested",
             ),

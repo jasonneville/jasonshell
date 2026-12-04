@@ -28,10 +28,10 @@ test('top-bar controls: Alt+Shift+Arrow reorders, keeps focus, announces, clamps
     await page.focus('[aria-label="Open persistent terminal"]');
     await press(page, 'Alt+Shift+ArrowRight');
     await until(page, "window.fixture.stored('controlOrder')?.[1] === 'terminal'");
-    assert.deepEqual(await controlOrder(page), ['command', 'terminal', 'tray', 'mic', 'sound', 'snip']);
+    assert.deepEqual(await controlOrder(page), ['command', 'terminal', 'tray', 'mic', 'processes', 'sound', 'snip']);
     assert.equal(await active(page), 'Open persistent terminal', 'focus stays on the moved control');
-    await until(page, "document.body.innerText.length >= 0 && /Terminal moved to position 2 of 6/.test(Array.from(document.querySelectorAll('[aria-live=polite],[role=status]')).map((n) => n.textContent).join(' '))");
-    assert.match(await live(page), /Terminal moved to position 2 of 6/);
+    await until(page, "document.body.innerText.length >= 0 && /Terminal moved to position 2 of 7/.test(Array.from(document.querySelectorAll('[aria-live=polite],[role=status]')).map((n) => n.textContent).join(' '))");
+    assert.match(await live(page), /Terminal moved to position 2 of 7/);
 
     await press(page, 'Alt+Shift+ArrowRight');
     await until(page, "window.fixture.stored('controlOrder')?.[2] === 'terminal'");
@@ -54,8 +54,8 @@ test('top-bar controls: Alt+Shift+Arrow reorders, keeps focus, announces, clamps
     await press(page, 'Alt+Shift+ArrowRight');
     await until(page, "window.fixture.stored('controlOrder')?.[1] === 'terminal'");
     await open(page, base, 'top');
-    await until(page, "document.querySelectorAll('[data-top-bar-control]').length === 6");
-    assert.deepEqual(await controlOrder(page), ['command', 'terminal', 'tray', 'mic', 'sound', 'snip']);
+    await until(page, "document.querySelectorAll('[data-top-bar-control]').length === 7");
+    assert.deepEqual(await controlOrder(page), ['command', 'terminal', 'tray', 'mic', 'processes', 'sound', 'snip']);
   });
 });
 

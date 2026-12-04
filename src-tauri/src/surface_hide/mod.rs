@@ -35,6 +35,9 @@ mod policy;
 #[cfg(test)]
 mod glue_tests;
 
+#[cfg(all(test, windows))]
+mod raw_hide_tests;
+
 use crate::contracts::events::{SURFACE_CLOSING, SURFACE_CLOSING_CANCELLED, SURFACE_SHOWN};
 use crate::ipc::IpcError;
 pub(crate) use policy::Reason;
@@ -236,7 +239,36 @@ fn os_animations_enabled() -> bool {
 }
 
 fn native_hide<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
-    window.hide()
+    window.hide()?;
+    // Load-bearing for the tray hover preview; `raw_hide_tests` cover the helper, not this wiring.
+    hide_raw_shown(window);
+    Ok(())
+}
+
+/// tao's `hide()` only calls `SW_HIDE` when its own cached VISIBLE flag changes. A panel shown with a
+/// raw non-activating `ShowWindow` (the tray hover preview) is on screen while that flag is still clear,
+/// so tao skips the hide: the content plays its exit, but the window and its backdrop stay up. Hide the
+/// HWND itself whenever it is still visible.
+#[cfg(windows)]
+fn hide_raw_shown<R: Runtime>(window: &WebviewWindow<R>) {
+    if let Ok(hwnd) = window.hwnd() {
+        hide_hwnd_if_visible(hwnd);
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_raw_shown<R: Runtime>(_window: &WebviewWindow<R>) {}
+
+/// `SW_HIDE` for a window that is still visible; a hidden or destroyed HWND is left alone.
+#[cfg(windows)]
+pub(crate) fn hide_hwnd_if_visible(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE};
+    // SAFETY: both calls take any HWND value; a stale handle makes them fail harmlessly.
+    unsafe {
+        if IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
 }
 
 /// Hides the native window, once more if the first attempt fails.

@@ -102,6 +102,7 @@ export function transcriptLineClass(kind: string): string {
   if (kind === 'input-request') return 'command-transcript-line--prompt';
   if (kind === 'input-submitted') return 'command-transcript-line--command';
   if (kind === 'confirm') return 'command-transcript-line--success';
+  if (kind === 'inputs') return 'command-transcript-line--inputs';
   return '';
 }
 
@@ -124,6 +125,16 @@ export function historyRunStatus(run: QuickCommandRunHistoryEntry): string {
   if (run.exitCode === 0) return 'Completed';
   if (run.exitCode === null) return 'Ended';
   return `Exit ${run.exitCode}`;
+}
+
+/** The run Output shows for a command: a live run first, otherwise the most recently started one. */
+export function latestRunFor(runs: readonly QuickCommandRunHistoryEntry[], commandId: string): QuickCommandRunHistoryEntry | null {
+  let latest: QuickCommandRunHistoryEntry | null = null;
+  for (const run of runs) {
+    if (run.commandId !== commandId) continue;
+    if (!latest || (run.running && !latest.running) || (run.running === latest.running && run.startedAtEpochMs > latest.startedAtEpochMs)) latest = run;
+  }
+  return latest;
 }
 
 /** The newest stop/exit control line of a run, or null while none has been seen. */

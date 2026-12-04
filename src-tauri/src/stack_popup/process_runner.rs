@@ -1,6 +1,6 @@
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -106,16 +106,21 @@ pub fn run_process(spec: ProcessRunSpec) -> Result<ProcessRunOutput, ProcessRunE
             return Err(ProcessRunError::Spawn(reason));
         }
     };
-    if let Some(stdin) = spec.stdin {
-        if let Err(reason) = write_child_stdin(&mut child, stdin) {
-            return Err(cleanup_after_stdin_write_failure(child, reason));
-        }
-    }
-
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let (stdout_rx, stdout_handle) = spawn_drain(stdout, spec.stdout_cap);
     let (stderr_rx, stderr_handle) = spawn_drain(stderr, spec.stderr_cap);
+    // Both drains are running, so a child echoing stdin to stdout cannot block on a full
+    // pipe. The write runs off this thread so the deadline below bounds a stuck writer:
+    // the timeout path kills the child, which breaks the pipe and frees the writer.
+    let stdin_writer = spec.stdin.map(|input| {
+        let pipe = child.stdin.take();
+        let (done_tx, done_rx) = mpsc::channel();
+        crate::sync_ext::spawn_named("jasonshell-process-stdin", move || {
+            let _ = done_tx.send(write_child_stdin(pipe, input));
+        });
+        done_rx
+    });
     let deadline = Instant::now() + spec.timeout;
     match wait_with_deadline(&mut child, deadline, spec.poll_interval) {
         Ok(status) => {
@@ -124,6 +129,18 @@ pub fn run_process(spec: ProcessRunSpec) -> Result<ProcessRunOutput, ProcessRunE
             // paths below end the whole tree.
             if let Some(tree) = tree.as_ref() {
                 tree.release_on_close();
+            }
+            // The child exited, so a pending write fails fast; bound the wait in case a
+            // detached descendant still holds the pipe, then abandon the writer.
+            let write_failure = stdin_writer.and_then(|done_rx| {
+                match done_rx.recv_timeout(Duration::from_secs(2)) {
+                    Ok(Err(reason)) => Some(reason),
+                    _ => None,
+                }
+            });
+            if let Some(reason) = write_failure {
+                // Same ownership/reap contract as the former inline write failure.
+                return Err(cleanup_after_stdin_write_failure(child, reason));
             }
             finish_success(
                 child,
@@ -166,25 +183,34 @@ fn cleanup_after_wait(
     )
 }
 
-fn write_child_stdin(child: &mut Child, input: Vec<u8>) -> Result<(), String> {
-    write_child_stdin_with(child, input, |child, input| {
-        let mut stdin = child.stdin.take().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stdin not piped")
-        })?;
-        stdin.write_all(&input)
-    })
+fn write_child_stdin(pipe: Option<ChildStdin>, input: Vec<u8>) -> Result<(), String> {
+    // Dropping the pipe at the end closes it so the child sees EOF.
+    let result = match pipe {
+        Some(mut stdin) => stdin.write_all(&input),
+        None => Err(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "stdin not piped",
+        )),
+    };
+    result.map_err(|err| stdin_write_failure(&err))
 }
 
+fn stdin_write_failure(err: &std::io::Error) -> String {
+    let cause = err.to_string();
+    let cause = cause.chars().take(512).collect::<String>();
+    format!("stdin write failed: {cause}")
+}
+
+// Fault-injection seam kept for the stdin write-failure tests; production writes through
+// `write_child_stdin` on the writer thread. (Deliberately not test-gated: a source-guard test
+// splits the production text at the first test-gate marker.)
+#[allow(dead_code)]
 fn write_child_stdin_with(
     child: &mut Child,
     input: Vec<u8>,
     write: impl FnOnce(&mut Child, Vec<u8>) -> std::io::Result<()>,
 ) -> Result<(), String> {
-    write(child, input).map_err(|err| {
-        let cause = err.to_string();
-        let cause = cause.chars().take(512).collect::<String>();
-        format!("stdin write failed: {cause}")
-    })
+    write(child, input).map_err(|err| stdin_write_failure(&err))
 }
 
 fn cleanup_after_stdin_write_failure(child: Child, reason: String) -> ProcessRunError {
@@ -1401,13 +1427,89 @@ mod tests {
         ] {
             assert!(production.contains(needle), "missing {needle}");
         }
-        // The child must join the job before it runs, and run before any stdin write.
+        // The child must join the job before it runs; both drains start before any stdin
+        // write, and the write runs off the caller thread so the deadline bounds it.
         let runner = production.split("pub fn run_process(").nth(1).unwrap();
         let suspend = runner.find("suspend_for_job(").unwrap();
         let spawn = runner.find(".spawn()").unwrap();
         let start = runner.find("start_in_tree(").unwrap();
-        let stdin = runner.find("write_child_stdin(&mut child").unwrap();
-        assert!(suspend < spawn && spawn < start && start < stdin);
+        let drain_out = runner.find("spawn_drain(stdout").unwrap();
+        let drain_err = runner.find("spawn_drain(stderr").unwrap();
+        let deadline = runner.find("wait_with_deadline(").unwrap();
+        let stdin = runner.find("write_child_stdin(").unwrap();
+        assert!(suspend < spawn && spawn < start, "job before run");
+        assert!(
+            start < drain_out && start < drain_err,
+            "drains start after the job"
+        );
+        assert!(
+            drain_out < stdin && drain_err < stdin,
+            "stdout/stderr drains must start before stdin is written (pipe deadlock)"
+        );
+        assert!(
+            stdin < deadline,
+            "stdin writer starts before the deadline wait so the wait bounds it"
+        );
+        assert!(
+            !runner.contains("write_child_stdin(&mut child, stdin)"),
+            "stdin must not be written inline on the caller thread"
+        );
+        let around = &runner[stdin.saturating_sub(300)..stdin];
+        assert!(
+            around.contains("spawn"),
+            "stdin write must run on its own thread: {around}"
+        );
+    }
+
+    #[test]
+    fn round6_child_echoing_large_stdin_to_stdout_does_not_deadlock() {
+        // Pass-through child: reads stdin while writing stdout. With 2 MiB in and out,
+        // both pipes fill unless stdout is drained while stdin is still being written.
+        let input: Vec<u8> = (0..2 * 1024 * 1024)
+            .map(|i| b'a' + (i % 26) as u8)
+            .collect();
+        let expected = input.clone();
+        let spec = ProcessRunSpec {
+            stdin: Some(input),
+            timeout: Duration::from_secs(20),
+            stdout_cap: 8 * 1024 * 1024,
+            ..powershell_command(
+                "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())",
+            )
+        };
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(run_process(spec));
+        });
+        let result = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("deadlock: run_process hung writing stdin while the child blocked on stdout");
+        let out = result.expect("echo child must complete with its full output");
+        assert_eq!(out.stdout_total_bytes, expected.len() as u64);
+        assert!(!out.stdout_truncated);
+        assert_eq!(out.stdout, expected);
+    }
+
+    #[test]
+    fn round6_stuck_stdin_writer_is_bounded_by_the_deadline() {
+        // Child never reads stdin and never exits: a big stdin write blocks forever.
+        // The deadline must still fire and kill the tree.
+        let spec = ProcessRunSpec {
+            stdin: Some(vec![b'x'; 4 * 1024 * 1024]),
+            timeout: Duration::from_secs(2),
+            ..powershell_command("Start-Sleep -Seconds 120")
+        };
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(run_process(spec));
+        });
+        let result = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("deadlock: deadline did not bound a blocked stdin write");
+        assert!(
+            matches!(result, Err(ProcessRunError::Timeout { .. })),
+            "expected deadline timeout, got {result:?}"
+        );
     }
 
     #[test]

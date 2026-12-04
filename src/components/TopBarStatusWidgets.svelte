@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { Tooltip } from 'melt/builders';
-  import { openProcessManager } from '../features/bottom-bar/processManagerLauncher';
   import {
     batteryAriaLabel,
     batteryLevel,
@@ -25,6 +24,8 @@
   // (never part of the control order). Battery and network are read-only readouts; CPU, memory and disk open the
   // Process Manager under the widget. A widget whose value is null (desktop battery, first CPU sample, unreadable
   // disk) is simply absent.
+  // Opens the Process Manager through the top bar's one launcher path (PanelsController).
+  let { onOpenProcessManager }: { onOpenProcessManager: (target: EventTarget | null) => unknown } = $props();
   const controller = new StatusWidgetsController();
 
   onMount(() => controller.followPreferences());
@@ -66,7 +67,7 @@
   const networkTip = new Tooltip(tooltipOptions);
   const readout = (tip: Tooltip) => ({ ...tip.trigger, 'aria-describedby': undefined });
 
-  const showProcessManager = (event: MouseEvent) => void openProcessManager(event.currentTarget, async () => {});
+  const showProcessManager = (event: MouseEvent) => void onOpenProcessManager(event.currentTarget);
 </script>
 
 {#if visible}

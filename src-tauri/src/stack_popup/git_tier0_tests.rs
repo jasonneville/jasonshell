@@ -292,3 +292,74 @@ fn git_candidates_are_absolute_and_drop_relative_or_missing_env() {
         .iter()
         .all(|p| p.is_absolute()));
 }
+
+// ---- SEC-03 gap G1: signature verification must not run helpers on automatic reads ----
+
+#[test]
+fn read_modes_disable_signature_verification_and_submodule_diff_before_the_subcommand() {
+    for mode in [GitRunMode::OptionalProbe, GitRunMode::Read] {
+        for user in [
+            vec!["log", "--format=%H", "-n", "5"],
+            vec!["stash", "list", "--format=%gd%x1f%gs%x1e"],
+            vec!["show", "--format=", "--first-parent", "abc123"],
+        ] {
+            let args = hardened_git_args(mode, Path::new(r"C:\repo"), &user);
+            for pair in ["log.showSignature=false", "diff.submodule=short"] {
+                assert!(has_config(&args, pair), "{mode:?} missing {pair}: {args:?}");
+            }
+            // Both pairs sit inside the leading config block, not after the subcommand.
+            let end = config_end(&args);
+            assert_eq!(&args[end..][0], user[0], "{mode:?}: {args:?}");
+            assert!(args[..end]
+                .windows(2)
+                .any(|w| w[0] == "-c" && w[1] == "log.showSignature=false"));
+        }
+    }
+}
+
+#[test]
+fn mutation_and_remote_modes_do_not_gain_signature_or_submodule_overrides() {
+    for mode in [GitRunMode::LocalMutation, GitRunMode::Remote] {
+        let args = hardened_git_args(mode, Path::new(r"C:\repo"), &["commit", "-m", "x"]);
+        for pair in ["log.showSignature=false", "diff.submodule=short"] {
+            assert!(
+                !has_config(&args, pair),
+                "{mode:?} must not have {pair}: {args:?}"
+            );
+        }
+    }
+}
+
+/// Signature verification runs `gpg.program`; no production argv may request it, in any run mode.
+#[test]
+fn production_git_argv_never_asks_for_signature_verification() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("stack_popup");
+    let needles = [
+        format!("%{}", 'G'),
+        format!("--show-{}", "signature"),
+        format!("--verify-{}", "signatures"),
+        format!("show{}", "Signature"),
+    ];
+    let mut scanned = 0;
+    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("git_") || !name.ends_with(".rs") || name.contains("_tests") {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        let production = text.split("#[cfg(test)]").next().unwrap();
+        scanned += 1;
+        for needle in &needles {
+            assert!(
+                !production.contains(needle.as_str()),
+                "{name} contains {needle:?}"
+            );
+        }
+    }
+    assert!(
+        scanned >= 3,
+        "scan found only {scanned} production git files"
+    );
+}

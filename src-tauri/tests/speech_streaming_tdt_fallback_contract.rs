@@ -702,24 +702,28 @@ fn start_recording_emit_is_inside_commit_guard_after_shutdown_recheck_and_captur
 #[test]
 fn worker_returns_model_to_available_pool_before_terminal_event_emit() {
     let source = runtime_source();
-    let worker = function_body(&source, "run_streaming_worker");
+    // The session body (`run_streaming_session`) owns the terminal emit; `run_streaming_worker` only wraps it
+    // with the session-end unload.
+    let worker = function_body(&source, "run_streaming_session");
 
     let terminal_emit = terminal_status_emit(worker).unwrap_or_else(|| {
-        panic!("run_streaming_worker must emit terminal speech event through SPEECH_STATUS_CHANGED")
+        panic!(
+            "run_streaming_session must emit terminal speech event through SPEECH_STATUS_CHANGED"
+        )
     });
     let explicit_return_before_emit = worker[..terminal_emit].contains("model.release()")
         || worker[..terminal_emit].contains("drop(model)");
 
     assert!(
         explicit_return_before_emit,
-        "run_streaming_worker must release the model lease before terminal event emit so immediate restart observes model Ready instead of InUse; terminal_emit={terminal_emit}"
+        "run_streaming_session must release the model lease before terminal event emit so immediate restart observes model Ready instead of InUse; terminal_emit={terminal_emit}"
     );
 }
 
 #[test]
 fn worker_completion_terminal_emit_rechecks_shutdown_generation_under_lifecycle_gate() {
     let source = runtime_source();
-    let worker = function_body(&source, "run_streaming_worker");
+    let worker = function_body(&source, "run_streaming_session");
     let terminal_emit_scope = block_starting_at(worker, "if let Some(event) = event");
 
     assert_deferred_terminal_emit_has_lifecycle_gate(

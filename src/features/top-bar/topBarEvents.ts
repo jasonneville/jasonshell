@@ -62,10 +62,21 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
   return [
     // Requests addressed to the bar.
     () => listenHere(IPC_EVENTS.settingsOpenRequested, onUi(() => void panels.openSettings(document.querySelector('.shell-home-button')))),
+    () => listenHere(IPC_EVENTS.processManagerOpenRequested, onUi(() => void panels.openProcessManagerFromRequest())),
+    () => listenHere(EVENTS.processManagerOpen, () => { panels.processManagerOpen = true; }),
+    () => listenHere(EVENTS.processManagerClosed, () => { panels.processManagerOpen = false; }),
     () => listenHere(IPC_EVENTS.quickCommandsToggle, onUi(() => void panels.toggleCommand(command()))),
-    () => listenHere<{ id: string }>(IPC_EVENTS.quickCommandNotificationOpenPanel, ({ payload }) => {
-      if (!target.isDisposed() && typeof payload?.id === 'string' && payload.id) {
-        void panels.queueTransition(() => panels.openCommand(command(), payload.id));
+    // Two senders share this event. A banner wake is `{ id }` with a NOTIFICATION id (claimed by Rust). The
+    // hotkey / voice / CLI "needs input" request is `{ id, kind: 'command', focusInputs }` with a saved COMMAND id:
+    // it reveals that command (never a claim), and opens its inputs form only for a literal `true`. Anything
+    // without `kind: 'command'` stays on the notification path.
+    () => listenHere<{ id: string; kind?: unknown; focusInputs?: unknown }>(IPC_EVENTS.quickCommandNotificationOpenPanel, ({ payload }) => {
+      if (target.isDisposed() || typeof payload?.id !== 'string' || !payload.id) return;
+      const id = payload.id;
+      if (payload.kind === 'command') {
+        void panels.queueTransition(() => panels.openCommand(command(), undefined, id, payload.focusInputs === true));
+      } else {
+        void panels.queueTransition(() => panels.openCommand(command(), id));
       }
     }),
     // Automation (CLI, voice) navigation. None of these activates a search result or writes anything itself:

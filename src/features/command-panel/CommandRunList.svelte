@@ -11,7 +11,7 @@
   const formatRunTime = (epochMs: number) => new Date(epochMs).toLocaleString();
 </script>
 
-<div id="command-panel-previous-runs" class="command-pane" role="tabpanel" aria-busy={history.loading}>
+<div id="command-panel-history" class="command-pane" role="tabpanel" aria-labelledby="command-tab-history" aria-busy={history.loading}>
   <div class="command-history-host">
     {#if history.loading && !history.history.length}
       <p class="command-list-state command-history-loading">Loading output…</p>

@@ -60,6 +60,8 @@ export const commands = {
 	/**  The calling panel's own backdrop. Window-scoped: each of the nine panels reads only itself. */
 	getBackdropStatus: (options?: InvokeOptions) => __TAURI_INVOKE<BackdropStatus>("get_backdrop_status", undefined, options),
 	getProcessManagerContext: (options?: InvokeOptions) => __TAURI_INVOKE<ProcessManagerContext>("get_process_manager_context", undefined, options),
+	/**  The remembered text values for one command, for the panel's pre-run form. Secrets are never stored. */
+	getQuickCommandInputMemory: (request: GetQuickCommandInputMemoryRequest, options?: InvokeOptions) => __TAURI_INVOKE<RememberedValue[]>("get_quick_command_input_memory", { request }, options),
 	getQuickCommandNotification: (channel: string | null, renderedId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Banner | null>("get_quick_command_notification", { channel, renderedId }, options),
 	getSearchPanelPayload: (options?: InvokeOptions) => __TAURI_INVOKE<SearchPanelPayload | null>("get_search_panel_payload", undefined, options),
 	getSnipContext: (options?: InvokeOptions) => __TAURI_INVOKE<ContextView>("get_snip_context", undefined, options),
@@ -361,7 +363,9 @@ export type AckView = {
 /**  Work only the top bar's own UI can do, because it is anchored to top-bar controls. */
 export type ActionFollowUp = 
 /**  Show the Quick Commands panel on this saved command. */
-{ kind: "revealQuickCommand"; commandId: string } | 
+{ kind: "revealQuickCommand"; commandId: string; 
+/**  Open the command's inputs form: declared inputs still need a value. Absent in older payloads. */
+focusInputs?: boolean } | 
 /**  Open the Stack browser on this folder. */
 { kind: "openInStack"; path: string } | 
 /**  Run a built-in command row (`command:open-settings`, ...) the top bar owns. */
@@ -601,6 +605,10 @@ export type FrontendSurfaceMetrics = {
 	outerHeight: number,
 	innerHeight: number,
 	clientHeight: number,
+};
+
+export type GetQuickCommandInputMemoryRequest = {
+	id: string,
 };
 
 export type GpuMetric = {
@@ -898,6 +906,13 @@ export type NotificationSettings = {
 
 export type NotificationSource = "windows" | "jasonshell";
 
+/**  Why a launch asks for the panel instead of running. */
+export type OpenPanelReason = 
+/**  The script itself asks for input at run time (the OSC 777 marker or helper). */
+"runtimeInput" | 
+/**  Declared inputs lack a required value (a required secret, or a required text with no value or default). */
+"declaredInputs";
+
 export type PackageIdentityStatus = {
 	available: boolean,
 	checked: boolean,
@@ -1033,6 +1048,23 @@ export type QuickCommandEntry = {
 	commands?: string[],
 	cwd: string | null,
 	artifactLocation?: string | null,
+	/**  Declared console inputs. Older builds ignore the field; empty lists are never written. */
+	inputs?: QuickCommandInput[],
+};
+
+/**
+ *  A declared Quick Command input. `deny_unknown_fields` keeps a hand-edited secret `default` from being
+ *  saved: it fails the load instead.
+ */
+export type QuickCommandInput = { kind: "text"; name: string; label: string; required: boolean; maxLength: number | null; default: string | null } | { kind: "secret"; name: string; label: string; required: boolean; maxLength: number | null; env: string | null };
+
+/**
+ *  One value the panel supplies for a declared input. Deserialize only: the value is wiped on drop (best effort,
+ *  serde and the WebView keep their own copies) and `Debug` never prints it.
+ */
+export type QuickCommandInputValue = {
+	name: string,
+	value: string,
 };
 
 export type QuickCommandMode = "direct" | "commandBlock" | "powershellFile" | "cmdFile";
@@ -1121,6 +1153,11 @@ export type RedactedDiagnosticEvent = {
 	timestampMs: number,
 };
 
+export type RememberedValue = {
+	name: string,
+	value: string,
+};
+
 export type ResizeSearchPanelRequest = {
 	width: number | null,
 	height: number | null,
@@ -1152,6 +1189,7 @@ export type ResultActionId = "open" | "openFileLocation" | "copyPath" | "copyNam
 
 export type RunQuickCommandRequest = {
 	id: string,
+	inputs?: QuickCommandInputValue[],
 };
 
 export type RunSearchQuickCommandRequest = {
@@ -1163,6 +1201,8 @@ export type RunSearchResultActionResponse = { outcome: "done"; message: string |
 export type RunTarget = {
 	commandId: string,
 	runId: string,
+	/**  The panel should open the declared-inputs form for this command (reveal only, never a run). */
+	focusInputs: boolean,
 };
 
 export type RunTaskWindowActionRequest = {
@@ -1382,7 +1422,7 @@ export type SearchQueryRequest = {
 
 export type SearchQuickCommandRunResult = { outcome: "started"; runId: string; processId: number } | 
 /**  Nothing was launched: the command asks for input only the panel can give. */
-{ outcome: "openPanel"; commandId: string };
+{ outcome: "openPanel"; commandId: string; reason: OpenPanelReason };
 
 export type SearchResult = {
 	id: string,
@@ -1541,6 +1581,8 @@ export type ShowCommandPanelRequest = {
 	notificationId?: string | null,
 	/**  Shows this saved command without opening or starting a run. */
 	commandId?: string | null,
+	/**  With `command_id`: the panel opens that command's inputs form (declared inputs need a value). */
+	focusInputs?: boolean,
 };
 
 export type ShowNotificationCenterRequest = {
@@ -2536,6 +2578,7 @@ export const COMMAND_NAMES = {
 	extractStackArchive: "extract_stack_archive",
 	getBackdropStatus: "get_backdrop_status",
 	getProcessManagerContext: "get_process_manager_context",
+	getQuickCommandInputMemory: "get_quick_command_input_memory",
 	getQuickCommandNotification: "get_quick_command_notification",
 	getSearchPanelPayload: "get_search_panel_payload",
 	getSnipContext: "get_snip_context",
@@ -2761,6 +2804,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"extract_stack_archive": ["stack-popup"],
 	"get_backdrop_status": ["audio-panel", "calendar-panel", "command-panel", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
 	"get_process_manager_context": ["process-manager"],
+	"get_quick_command_input_memory": ["command-panel"],
 	"get_quick_command_notification": ["quick-command-notification"],
 	"get_search_panel_payload": ["search-panel"],
 	"get_snip_context": ["snip-overlay-*", "snip-preview-*"],
@@ -2879,7 +2923,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"show_command_panel": ["top-bar"],
 	"show_context_menu_overlay": ["bottom-bar", "top-bar"],
 	"show_notification_center": ["top-bar"],
-	"show_process_manager": ["bottom-bar", "top-bar"],
+	"show_process_manager": ["top-bar"],
 	"show_quick_launch_panel": ["bottom-bar"],
 	"show_search_panel": ["top-bar"],
 	"show_settings_panel": ["top-bar"],

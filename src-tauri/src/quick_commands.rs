@@ -13,6 +13,21 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
+pub(crate) mod inputs;
+#[cfg(test)]
+mod inputs_tests;
+#[cfg(test)]
+mod launch_inputs_tests;
+#[cfg(all(test, windows))]
+mod live_masking_marker_tests;
+#[cfg(all(test, windows))]
+mod live_masking_tests;
+pub(crate) mod masking;
+#[cfg(test)]
+mod masking_tests;
+pub(crate) mod memory;
+#[cfg(test)]
+mod memory_tests;
 #[cfg(windows)]
 #[path = "quick_commands/windows_launch.rs"]
 mod windows_launch;
@@ -26,6 +41,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use zeroize::Zeroizing;
 
 const QUICK_COMMAND_ARTIFACT_OPEN_AUTH: StackCommandAuth = StackCommandAuth::AllowedCallers {
     command: crate::contracts::commands::OPEN_QUICK_COMMAND_ARTIFACT_LOCATION,
@@ -282,9 +298,55 @@ pub(crate) fn drain_owned_quick_commands(deadline: Instant) -> Result<(), String
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+/// One value the panel supplies for a declared input. Deserialize only: the value is wiped on drop (best effort,
+/// serde and the WebView keep their own copies) and `Debug` never prints it.
+#[derive(Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickCommandInputValue {
+    pub name: String,
+    #[specta(type = String)]
+    pub value: Zeroizing<String>,
+}
+
+impl QuickCommandInputValue {
+    #[cfg(test)]
+    pub(crate) fn new(name: &str, value: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            value: Zeroizing::new(value.to_string()),
+        }
+    }
+}
+
+impl std::fmt::Debug for QuickCommandInputValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuickCommandInputValue")
+            .field("name", &self.name)
+            .field("value", &"[redacted]")
+            .finish()
+    }
+}
+
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RunQuickCommandRequest {
+    pub id: String,
+    #[serde(default)]
+    pub inputs: Vec<QuickCommandInputValue>,
+}
+
+impl std::fmt::Debug for RunQuickCommandRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunQuickCommandRequest")
+            .field("id", &self.id)
+            .field("inputs", &self.inputs)
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GetQuickCommandInputMemoryRequest {
     pub id: String,
 }
 
@@ -303,7 +365,7 @@ pub struct StopQuickCommandRequest {
     pub run_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SendQuickCommandInputRequest {
     pub id: String,
@@ -311,6 +373,18 @@ pub struct SendQuickCommandInputRequest {
     pub run_id: String,
     pub request_id: String,
     pub value: String,
+}
+
+impl std::fmt::Debug for SendQuickCommandInputRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SendQuickCommandInputRequest")
+            .field("id", &self.id)
+            .field("process_id", &self.process_id)
+            .field("run_id", &self.run_id)
+            .field("request_id", &self.request_id)
+            .field("value", &"[redacted]")
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -337,6 +411,9 @@ struct QuickCommandRunState {
     stderr: Vec<u8>,
     stdout_carry: AnsiCarry,
     stderr_carry: AnsiCarry,
+    /// D8: per-stream secret maskers. Hold the run's secret values only here; zeroized when the run is dropped.
+    stdout_masker: masking::SecretMasker,
+    stderr_masker: masking::SecretMasker,
     stdout_truncated: bool,
     stderr_truncated: bool,
     finished_at_epoch_ms: Option<u64>,
@@ -475,16 +552,18 @@ fn run_quick_command_blocking(
     }
     let settings = settings::load_shell_settings_for_app(&app_handle)?;
     let entry = resolve_quick_command_entry(&settings, &request.id)?;
-    let plan = build_spawn_plan(&entry)?;
+    let remembered = memory::values_map_for_app(&app_handle, &entry);
+    let prepared = prepare_launch(&entry, &request.inputs, &remembered)?;
     let run_id = new_run_id();
     let command_id = request.id.clone();
     let app_for_exit = app_handle.clone();
     let process_id = spawn_quick_command_with_completion(
         app_handle.clone(),
-        &plan,
+        &prepared.plan,
+        &prepared.env,
         command_id.clone(),
         run_id.clone(),
-        Some(entry.label),
+        Some(entry.label.clone()),
         move |history| {
             let saved_id = history.run_id.clone();
             settings::update_shell_settings_for_app(&app_for_exit, |settings| {
@@ -502,6 +581,7 @@ fn run_quick_command_blocking(
             })
         },
     )?;
+    remember_text_values(&app_handle, &entry, &prepared.env);
     emit_run_snapshot(
         &app_handle,
         &QuickCommandRunUpdatedPayload {
@@ -521,6 +601,62 @@ fn run_quick_command_blocking(
         },
     );
     Ok(QuickCommandSpawnResult { run_id, process_id })
+}
+
+/// Stores the text values a successful launch resolved. Read back from the non-secret env entries, so a secret
+/// can never reach the store. Failure to store never affects the run.
+fn remember_text_values(
+    app_handle: &AppHandle,
+    entry: &QuickCommandEntry,
+    env: &[inputs::RenderedEnv],
+) {
+    let values = text_values_from_env(entry, env);
+    memory::remember_for_app(app_handle, entry, &values, current_epoch_ms());
+}
+
+fn text_values_from_env(
+    entry: &QuickCommandEntry,
+    env: &[inputs::RenderedEnv],
+) -> HashMap<String, String> {
+    entry
+        .inputs
+        .iter()
+        .filter_map(|input| match input {
+            settings::QuickCommandInput::Text { name, .. } => {
+                let env_name = inputs::derived_env_name(name);
+                env.iter()
+                    .find(|item| !item.secret && item.name == env_name)
+                    .map(|item| (name.clone(), item.value.as_str().to_string()))
+            }
+            settings::QuickCommandInput::Secret { .. } => None,
+        })
+        .collect()
+}
+
+/// The remembered text values for one command, for the panel's pre-run form. Secrets are never stored.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_quick_command_input_memory(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+    request: GetQuickCommandInputMemoryRequest,
+) -> Result<Vec<memory::RememberedValue>, IpcError> {
+    crate::ipc::policy::authorize(&window, "get_quick_command_input_memory")?;
+    (crate::ipc::blocking::run_blocking("get_quick_command_input_memory", move || {
+        // Read through the saved entry: only its current Text inputs come back.
+        let settings = settings::load_shell_settings_for_app(&app_handle)?;
+        Ok::<_, String>(
+            settings
+                .quick_commands
+                .entries
+                .iter()
+                .find(|entry| entry.id == request.id)
+                .map(|entry| memory::values_for_app(&app_handle, entry))
+                .unwrap_or_default(),
+        )
+    })
+    .await)
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -900,7 +1036,12 @@ fn save_quick_commands_settings_blocking(
         settings.quick_commands.entries = quick_commands.entries;
         settings.quick_commands.list_width = quick_commands.list_width;
     })
-    .map(|s| s.quick_commands)
+    .map(|s| {
+        // Remembered values follow the saved inputs: deleted commands, removed inputs and inputs that became
+        // secret lose theirs. Best effort; the settings save already committed.
+        memory::prune_for_app(&app_handle, &s.quick_commands);
+        s.quick_commands
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
@@ -924,13 +1065,27 @@ pub enum SearchQuickCommandRunResult {
     /// Nothing was launched: the command asks for input only the panel can give.
     OpenPanel {
         command_id: String,
+        reason: OpenPanelReason,
     },
+}
+
+/// Why a launch asks for the panel instead of running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenPanelReason {
+    /// The script itself asks for input at run time (the OSC 777 marker or helper).
+    RuntimeInput,
+    /// Declared inputs lack a required value (a required secret, or a required text with no value or default).
+    DeclaredInputs,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SearchQuickCommandLaunch {
     Run(QuickCommandEntry),
-    OpenPanel(QuickCommandEntry),
+    OpenPanel {
+        entry: QuickCommandEntry,
+        reason: OpenPanelReason,
+    },
 }
 
 /// Makes the already-running check and the spawn one step for search activations.
@@ -969,8 +1124,34 @@ pub(crate) fn run_search_quick_command_for_actions(
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AutomationRun {
     Started,
-    /// The command asks for input only the panel can give; nothing was launched.
-    PanelOpenRequired,
+    /// The command asks for input only the panel can give; nothing was launched. `focus_inputs` is true when the
+    /// panel should open the inputs form (declared inputs), false for a runtime prompt.
+    PanelOpenRequired {
+        focus_inputs: bool,
+    },
+}
+
+/// Maps a search-path launch outcome onto the automation reply kinds.
+pub(crate) fn automation_run_for_outcome(outcome: &SearchQuickCommandRunResult) -> AutomationRun {
+    match outcome {
+        SearchQuickCommandRunResult::Started { .. } => AutomationRun::Started,
+        SearchQuickCommandRunResult::OpenPanel { reason, .. } => AutomationRun::PanelOpenRequired {
+            focus_inputs: *reason == OpenPanelReason::DeclaredInputs,
+        },
+    }
+}
+
+/// Event payload that asks the top bar to open the panel on a saved command. Carries ids and one flag only,
+/// never an input value.
+pub(crate) fn panel_open_event_payload(
+    command_id: &str,
+    reason: OpenPanelReason,
+) -> serde_json::Value {
+    serde_json::json!({
+        "id": command_id,
+        "kind": "command",
+        "focusInputs": reason == OpenPanelReason::DeclaredInputs,
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -999,8 +1180,7 @@ pub(crate) fn run_for_automation(
     }
     drop(settings);
     match run_search_quick_command_for_actions(app_handle, id) {
-        Ok(SearchQuickCommandRunResult::Started { .. }) => Ok(AutomationRun::Started),
-        Ok(SearchQuickCommandRunResult::OpenPanel { .. }) => Ok(AutomationRun::PanelOpenRequired),
+        Ok(outcome) => Ok(automation_run_for_outcome(&outcome)),
         Err(message) if message.contains("already running") => {
             Err(AutomationRunError::Busy(message))
         }
@@ -1039,23 +1219,34 @@ fn run_search_quick_command_blocking(
         .unwrap_or_else(|poison| poison.into_inner());
     let settings = settings::load_shell_settings_for_app(&app_handle)?;
     let running = running_command_ids()?;
-    let entry = match plan_search_quick_command_launch(&settings, &request.id, &running)? {
-        SearchQuickCommandLaunch::Run(entry) => entry,
-        SearchQuickCommandLaunch::OpenPanel(entry) => {
-            return Ok(SearchQuickCommandRunResult::OpenPanel {
-                command_id: entry.id,
-            });
-        }
-    };
-    let plan = build_spawn_plan(&entry)?;
+    let remembered = settings
+        .quick_commands
+        .entries
+        .iter()
+        .find(|entry| entry.id == request.id)
+        .map(|entry| memory::values_map_for_app(&app_handle, entry))
+        .unwrap_or_default();
+    let entry =
+        match plan_quick_command_launch_with_memory(&settings, &request.id, &running, &remembered)?
+        {
+            SearchQuickCommandLaunch::Run(entry) => entry,
+            SearchQuickCommandLaunch::OpenPanel { entry, reason } => {
+                return Ok(SearchQuickCommandRunResult::OpenPanel {
+                    command_id: entry.id,
+                    reason,
+                });
+            }
+        };
+    let prepared = prepare_launch(&entry, &[], &remembered)?;
     let run_id = new_run_id();
     let app_for_exit = app_handle.clone();
     let process_id = spawn_quick_command_with_completion(
         app_handle.clone(),
-        &plan,
+        &prepared.plan,
+        &prepared.env,
         entry.id.clone(),
         run_id.clone(),
-        Some(entry.label),
+        Some(entry.label.clone()),
         move |history| {
             let saved_id = history.run_id.clone();
             settings::update_shell_settings_for_app(&app_for_exit, |settings| {
@@ -1073,6 +1264,7 @@ fn run_search_quick_command_blocking(
             })
         },
     )?;
+    remember_text_values(&app_handle, &entry, &prepared.env);
     emit_run_snapshot(
         &app_handle,
         &QuickCommandRunUpdatedPayload {
@@ -1108,6 +1300,38 @@ pub(crate) fn plan_search_quick_command_launch(
     id: &str,
     running_command_ids: &[String],
 ) -> Result<SearchQuickCommandLaunch, String> {
+    plan_quick_command_launch_with_memory(settings, id, running_command_ids, &HashMap::new())
+}
+
+/// True when a required declared input cannot be satisfied without the panel: any required secret (remembered
+/// values never satisfy one), or a required text input with no remembered value and no default.
+fn declared_inputs_need_panel(
+    entry: &QuickCommandEntry,
+    remembered: &HashMap<String, String>,
+) -> bool {
+    entry.inputs.iter().any(|input| match input {
+        settings::QuickCommandInput::Secret { required, .. } => *required,
+        settings::QuickCommandInput::Text {
+            name,
+            required,
+            default,
+            ..
+        } => {
+            *required
+                && remembered.get(name).is_none_or(|value| {
+                    value.is_empty() || !inputs::remembered_value_usable(input, value)
+                })
+                && default.as_deref().is_none_or(str::is_empty)
+        }
+    })
+}
+
+pub(crate) fn plan_quick_command_launch_with_memory(
+    settings: &settings::ShellSettings,
+    id: &str,
+    running_command_ids: &[String],
+    remembered: &HashMap<String, String>,
+) -> Result<SearchQuickCommandLaunch, String> {
     if id.trim().is_empty() {
         return Err("quick command id must not be empty".into());
     }
@@ -1121,9 +1345,100 @@ pub(crate) fn plan_search_quick_command_launch(
         return Err(format!("quick command '{id}' is already running"));
     }
     if requests_panel_input(saved) {
-        return Ok(SearchQuickCommandLaunch::OpenPanel(saved.clone()));
+        return Ok(SearchQuickCommandLaunch::OpenPanel {
+            entry: saved.clone(),
+            reason: OpenPanelReason::RuntimeInput,
+        });
+    }
+    if declared_inputs_need_panel(saved, remembered) {
+        return Ok(SearchQuickCommandLaunch::OpenPanel {
+            entry: saved.clone(),
+            reason: OpenPanelReason::DeclaredInputs,
+        });
     }
     validate_quick_command_entry(saved).map(SearchQuickCommandLaunch::Run)
+}
+
+/// A spawn plan plus the environment variables to set on the child. `Debug` never prints a secret.
+#[derive(Debug)]
+pub(crate) struct PreparedLaunch {
+    pub(crate) plan: QuickCommandSpawnPlan,
+    pub(crate) env: Vec<inputs::RenderedEnv>,
+}
+
+/// `resolve_inputs` -> `render_launch` -> `build_spawn_plan`. Block mode keeps every value out of the script (it
+/// travels in `env`); direct mode substitutes inside one argument. Errors name an input, never a value.
+pub(crate) fn prepare_launch(
+    entry: &QuickCommandEntry,
+    supplied: &[QuickCommandInputValue],
+    remembered: &HashMap<String, String>,
+) -> Result<PreparedLaunch, String> {
+    let resolved = inputs::resolve_inputs(entry, supplied, remembered)?;
+    // Validates the saved template (cwd, secret-like content) exactly as a plain launch does.
+    let template_plan = build_spawn_plan(entry)?;
+    if entry.inputs.is_empty() {
+        return Ok(PreparedLaunch {
+            plan: template_plan,
+            env: Vec::new(),
+        });
+    }
+    let rendered = inputs::render_launch(entry, &resolved);
+    let plan = match entry.mode {
+        QuickCommandMode::Direct => {
+            if is_batch_target(&entry.target_path) {
+                // D10: a double quote cannot be passed to cmd.exe safely.
+                for input in &entry.inputs {
+                    if let settings::QuickCommandInput::Text { name, .. } = input {
+                        if resolved.get(name).is_some_and(|value| value.contains('"')) {
+                            return Err(format!(
+                                "input '{name}' must not contain a double quote for a batch file target"
+                            ));
+                        }
+                    }
+                }
+            }
+            QuickCommandSpawnPlan {
+                args: rendered.args,
+                ..template_plan
+            }
+        }
+        QuickCommandMode::CommandBlock => {
+            let commands: Vec<String> = rendered
+                .commands
+                .iter()
+                .map(|command| command.trim().to_string())
+                .collect();
+            QuickCommandSpawnPlan {
+                args: vec![
+                    "-NoLogo".into(),
+                    "-NoProfile".into(),
+                    "-Command".into(),
+                    build_command_block_script(&commands),
+                ],
+                ..template_plan
+            }
+        }
+        _ => return Err("this command mode does not support inputs".into()),
+    };
+    Ok(PreparedLaunch {
+        plan,
+        env: rendered.env,
+    })
+}
+
+fn is_batch_target(target: &str) -> bool {
+    is_batch_path(Path::new(target))
+}
+
+/// True when Win32 resolves the path to a `.bat`/`.cmd` file. Win32 strips trailing dots and spaces from the
+/// final component before the extension is considered, so `build.bat.` and `build.cmd ` are batch files. The one
+/// rule shared by the launch check and the Windows command-line builder.
+pub(crate) fn is_batch_path(path: &Path) -> bool {
+    let text = path.as_os_str().to_string_lossy();
+    let trimmed = text.trim_end_matches(['.', ' ']);
+    Path::new(trimmed).extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("bat") || extension.eq_ignore_ascii_case("cmd")
+    })
 }
 
 /// Commands that emit the input marker, directly or through the injected helper, would wait for
@@ -1223,6 +1538,7 @@ pub(crate) fn spawn_quick_command(
     spawn_quick_command_with_completion(
         app_handle,
         plan,
+        &[],
         command_id,
         run_id,
         None,
@@ -1237,6 +1553,7 @@ pub(crate) fn spawn_quick_command(
 fn spawn_quick_command_with_completion(
     app_handle: AppHandle,
     plan: &QuickCommandSpawnPlan,
+    env: &[inputs::RenderedEnv],
     command_id: String,
     run_id: String,
     notification_label: Option<String>,
@@ -1264,7 +1581,7 @@ fn spawn_quick_command_with_completion(
     // CreateProcessW. Creation may block, so no admission lock is held here.
     let launch = (|| {
         let (child, primary_thread) =
-            windows_launch::create_suspended(plan, job_handle.0, owned.holder_job.0)?;
+            windows_launch::create_suspended(plan, env, job_handle.0, owned.holder_job.0)?;
         #[cfg(test)]
         if let Some(callback) = AFTER_SUSPENDED_CREATE.with(std::cell::RefCell::take) {
             callback(child.id);
@@ -1292,6 +1609,18 @@ fn spawn_quick_command_with_completion(
     // Keep the original process handle alive independently of the output pipes.
     let (process, stdin, stdout, stderr) = child.into_parts();
     let started_at_epoch_ms = current_epoch_ms();
+    // D8: secret values live only in the maskers (zeroized on drop), never in the run's visible state.
+    let secret_values: Zeroizing<Vec<String>> = Zeroizing::new(
+        env.iter()
+            .filter(|item| item.secret)
+            .map(|item| item.value.as_str().to_string())
+            .collect(),
+    );
+    let mut transcript = VecDeque::new();
+    if let Some(line) = inputs::inputs_transcript_entry(env, next_sequence(), started_at_epoch_ms) {
+        transcript.push_back(line);
+    }
+    let history_masker = masking::SecretMasker::new(&secret_values);
     runs()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -1307,11 +1636,13 @@ fn spawn_quick_command_with_completion(
                 running: true,
                 stopping: false,
                 pending: None,
-                transcript: VecDeque::new(),
+                transcript,
                 stdout: vec![],
                 stderr: vec![],
                 stdout_carry: AnsiCarry::default(),
                 stderr_carry: AnsiCarry::default(),
+                stdout_masker: masking::SecretMasker::new(&secret_values),
+                stderr_masker: masking::SecretMasker::new(&secret_values),
                 stdout_truncated: false,
                 stderr_truncated: false,
                 finished_at_epoch_ms: None,
@@ -1447,6 +1778,8 @@ fn spawn_quick_command_with_completion(
                 stderr_truncated: snapshot.stderr_truncated,
                 running: false,
             };
+            // D8: the saved history is masked again, whole-text, before it is persisted or emitted.
+            let history = finalize_history(history, &history_masker);
             let notification = notification_label.and_then(|label| {
                 let sample = crate::quick_command_notification::sample_completion(
                     &app_handle,
@@ -1456,6 +1789,7 @@ fn spawn_quick_command_with_completion(
                 let target = crate::quick_command_notification_queue::RunTarget {
                     command_id: history.command_id.clone(),
                     run_id: history.run_id.clone(),
+                    focus_inputs: false,
                 };
                 Some((sample, target, label))
             });
@@ -1498,6 +1832,7 @@ fn spawn_quick_command_with_completion(
 fn spawn_quick_command_with_completion(
     _app: AppHandle,
     _plan: &QuickCommandSpawnPlan,
+    _env: &[inputs::RenderedEnv],
     _command_id: String,
     _run_id: String,
     _notification_label: Option<String>,
@@ -1534,7 +1869,19 @@ fn capture_stream(
     for chunk in feed(&mut carry, &[], true) {
         emit_chunk(app_handle, &run_id, is_stdout, chunk);
     }
+    // D8: at end of stream a held-back partial secret match is plain text; release it.
+    if let Some(payload) = flush_masked_tail(&run_id, is_stdout) {
+        emit_run_snapshot(app_handle, &payload);
+    }
     (out, truncated)
+}
+
+/// The last step before a finished run is persisted or emitted: D8 masking of the saved history.
+fn finalize_history(
+    history: settings::QuickCommandRunHistoryEntry,
+    masker: &masking::SecretMasker,
+) -> settings::QuickCommandRunHistoryEntry {
+    masking::mask_history_entry(history, masker)
 }
 
 fn feed(carry: &mut MarkerCarry, bytes: &[u8], eof: bool) -> Vec<QuickCommandOutputChunk> {
@@ -1684,7 +2031,7 @@ fn emit_chunk(
         None
     };
     if let Some(marker) = chunk.marker {
-        let _ = handle_marker(app_handle, run_id, marker);
+        let _ = handle_marker(app_handle, run_id, is_stdout, marker);
     }
     if let Some(payload) = payload {
         emit_run_snapshot(app_handle, &payload);
@@ -1694,8 +2041,28 @@ fn emit_chunk(
 fn handle_marker(
     app_handle: &AppHandle,
     run_id: &str,
+    is_stdout: bool,
     marker: QuickCommandInputMarker,
 ) -> Option<QuickCommandRunUpdatedPayload> {
+    // RS-11: the RUNS lock is released inside `apply_marker` before any IPC emit.
+    let (released, payload) = apply_marker(run_id, is_stdout, marker)?;
+    if let Some(released) = &released {
+        emit_run_snapshot(app_handle, released);
+    }
+    emit_run_snapshot(app_handle, &payload);
+    Some(payload)
+}
+
+/// The locked, AppHandle-free half of `handle_marker`. Returns the released stream tail (if any) and the prompt
+/// payload, in emit order. Only the marker's own stream tail is released, on that stream's reader thread.
+fn apply_marker(
+    run_id: &str,
+    is_stdout: bool,
+    marker: QuickCommandInputMarker,
+) -> Option<(
+    Option<QuickCommandRunUpdatedPayload>,
+    QuickCommandRunUpdatedPayload,
+)> {
     let kind = marker.kind.unwrap_or_else(|| "text".into());
     if !matches!(kind.as_str(), "text" | "password" | "confirm") {
         return None;
@@ -1717,6 +2084,10 @@ fn handle_marker(
             let prompt = marker.prompt.clone();
             let request_id = pending.request_id.clone();
             let secret = pending.secret;
+            // D8: the held tail of the stream that carried the marker is output that came BEFORE the prompt.
+            // Release it as its own transcript entry first, so a complete-but-held secret is masked and the
+            // transcript order is output, then prompt. Runs on this stream's own reader thread.
+            let released = release_masked_tail(run, is_stdout);
             let payload = emit_run_updated_from_transcript(
                 run,
                 run_id,
@@ -1734,10 +2105,7 @@ fn handle_marker(
                 max_length,
                 ..pending
             });
-            // RS-11: release the RUNS lock before the IPC emit.
-            drop(runs);
-            emit_run_snapshot(app_handle, &payload);
-            return Some(payload);
+            return Some((released, payload));
         }
     }
     None
@@ -1751,82 +2119,141 @@ fn append_running_output(
     // RS-11: the ANSI decode is the expensive part and both reader threads contend on the global RUNS lock.
     // Phase 1 (short lock) takes this stream's carry; each stream has exactly one reader thread, so nothing else
     // touches it meanwhile. Decode runs unlocked; phase 2 puts the carry back and appends under the lock.
-    let mut carry = {
+    // Invariant: each stream has exactly one reader thread, so its masker slot is never detached by two threads.
+    // D8 follows the same pattern: the stream's masker state (its held-back tail) is detached in phase 1 and
+    // pushed to unlocked, so scanning output for secrets never runs under the global lock.
+    let (mut carry, mut masker) = {
         let mut runs = runs().lock_or_recover();
         let run = runs.get_mut(run_id)?;
         if !run.running {
             return None;
         }
-        std::mem::take(if is_stdout {
-            &mut run.stdout_carry
+        let (carry, masker) = if is_stdout {
+            (&mut run.stdout_carry, &mut run.stdout_masker)
         } else {
-            &mut run.stderr_carry
-        })
+            (&mut run.stderr_carry, &mut run.stderr_masker)
+        };
+        (std::mem::take(carry), masker.detach())
     };
     let body = decode_terminal_text_stateful(chunk, &mut carry, false);
+    let masked = if masker.is_active() {
+        masker.push(&body)
+    } else {
+        body
+    };
     {
         let mut runs = runs().lock_or_recover();
         if let Some(run) = runs.get_mut(run_id) {
-            *(if is_stdout {
-                &mut run.stdout_carry
+            let (carry_slot, masker_slot) = if is_stdout {
+                (&mut run.stdout_carry, &mut run.stdout_masker)
             } else {
-                &mut run.stderr_carry
-            }) = carry;
+                (&mut run.stderr_carry, &mut run.stderr_masker)
+            };
+            *carry_slot = carry;
+            masker_slot.reattach(masker);
             if !run.running {
                 return None;
             }
-            let sequence = next_sequence();
-            let at_epoch_ms = current_epoch_ms();
-            let kind = if is_stdout { "stdout" } else { "stderr" }.to_string();
-            let target = if is_stdout {
-                &mut run.stdout
-            } else {
-                &mut run.stderr
-            };
-            if target.len() < OUTPUT_LIMIT {
-                target.extend_from_slice(body.as_bytes());
-                if target.len() > OUTPUT_LIMIT {
-                    target.truncate(OUTPUT_LIMIT);
-                    if is_stdout {
-                        run.stdout_truncated = true;
-                    } else {
-                        run.stderr_truncated = true;
-                    }
-                }
+            if masked.is_empty() && run_has_secrets(run) {
+                // Everything is held back for a possible secret: nothing to show yet.
+                return None;
             }
-            push_transcript(
-                &mut run.transcript,
-                QuickCommandTranscriptEntry {
-                    kind: kind.clone(),
-                    body: body.clone(),
-                    request_id: None,
-                    prompt: None,
-                    secret: false,
-                    max_length: None,
-                    redacted: false,
-                    sequence,
-                    at_epoch_ms,
-                    pending: false,
-                },
-            );
-            return Some(QuickCommandRunUpdatedPayload {
-                run_id: run.run_id.clone(),
-                command_id: run.command_id.clone(),
-                process_id: run.process_id,
-                kind,
-                body,
-                prompt: None,
-                request_id: None,
-                max_length: None,
-                secret: false,
-                redacted: false,
-                sequence,
-                at_epoch_ms,
-                pending: false,
-            });
+            return append_output_text(run, is_stdout, masked);
         }
     }
     None
+}
+
+fn run_has_secrets(run: &QuickCommandRunState) -> bool {
+    run.stdout_masker.is_active()
+}
+
+/// D8 end of stream: whatever the stream's masker held back is plain text now. Appended like any other output.
+fn flush_masked_tail(run_id: &str, is_stdout: bool) -> Option<QuickCommandRunUpdatedPayload> {
+    // Invariant: called from the stream's own (single) reader thread after its last push, so the masker slot is
+    // attached here and never detached by another thread.
+    let mut runs = runs().lock_or_recover();
+    let run = runs.get_mut(run_id)?;
+    release_masked_tail(run, is_stdout)
+}
+
+/// Releases a stream's held-back masker tail as its own transcript entry (own sequence number). `None` when the
+/// run is finished or nothing was held. Pure over the run state: the caller owns the RUNS lock and emits the
+/// returned payload after dropping it.
+fn release_masked_tail(
+    run: &mut QuickCommandRunState,
+    is_stdout: bool,
+) -> Option<QuickCommandRunUpdatedPayload> {
+    if !run.running {
+        return None;
+    }
+    let tail = if is_stdout {
+        run.stdout_masker.finish()
+    } else {
+        run.stderr_masker.finish()
+    };
+    if tail.is_empty() {
+        return None;
+    }
+    append_output_text(run, is_stdout, tail)
+}
+
+/// Appends already-masked output text to a run's stream buffer and transcript and builds the update payload.
+/// Pure over the run state; masking happened before (`append_running_output`) or is the masker's `finish`.
+fn append_output_text(
+    run: &mut QuickCommandRunState,
+    is_stdout: bool,
+    body: String,
+) -> Option<QuickCommandRunUpdatedPayload> {
+    let sequence = next_sequence();
+    let at_epoch_ms = current_epoch_ms();
+    let kind = if is_stdout { "stdout" } else { "stderr" }.to_string();
+    let target = if is_stdout {
+        &mut run.stdout
+    } else {
+        &mut run.stderr
+    };
+    if target.len() < OUTPUT_LIMIT {
+        target.extend_from_slice(body.as_bytes());
+        if target.len() > OUTPUT_LIMIT {
+            target.truncate(OUTPUT_LIMIT);
+            if is_stdout {
+                run.stdout_truncated = true;
+            } else {
+                run.stderr_truncated = true;
+            }
+        }
+    }
+    push_transcript(
+        &mut run.transcript,
+        QuickCommandTranscriptEntry {
+            kind: kind.clone(),
+            body: body.clone(),
+            request_id: None,
+            prompt: None,
+            secret: false,
+            max_length: None,
+            redacted: false,
+            sequence,
+            at_epoch_ms,
+            pending: false,
+        },
+    );
+    Some(QuickCommandRunUpdatedPayload {
+        run_id: run.run_id.clone(),
+        command_id: run.command_id.clone(),
+        process_id: run.process_id,
+        kind,
+        body,
+        prompt: None,
+        request_id: None,
+        max_length: None,
+        secret: false,
+        redacted: false,
+        sequence,
+        at_epoch_ms,
+        pending: false,
+    })
 }
 fn emit_run_snapshot(app_handle: &AppHandle, snapshot: &QuickCommandRunUpdatedPayload) {
     let _ = app_handle.emit_to(
@@ -1856,6 +2283,17 @@ fn emit_run_updated_from_transcript(
     redacted: bool,
     pending: bool,
 ) -> QuickCommandRunUpdatedPayload {
+    // Held masker tails are NOT released here: this runs from threads that do not own the stream (IPC input,
+    // the other stream's marker), and `finish()` mid-secret would split it. `apply_marker` releases the
+    // marker's own stream tail before calling this.
+    // D8: a prompt (or any body) that echoes a secret is masked before it is emitted or stored. The stateless
+    // `mask` is used: the secrets are shared by both stream maskers.
+    let (body, prompt) = if run.stdout_masker.is_active() {
+        let prompt = prompt.map(|prompt| run.stdout_masker.mask(&prompt));
+        (run.stdout_masker.mask(&body), prompt)
+    } else {
+        (body, prompt)
+    };
     let payload = QuickCommandRunUpdatedPayload {
         run_id: run_id.to_string(),
         command_id: run.command_id.clone(),
@@ -2508,11 +2946,22 @@ mod tests {
     use crate::settings::QuickCommandRunHistoryEntry;
     const QUICK_COMMANDS_SOURCE: &str = include_str!("quick_commands.rs");
 
+    /// The production half of this file, with line endings normalised. Never falls back to the whole file: that
+    /// would let test literals satisfy the structure assertions.
     fn quick_commands_production_source() -> &'static str {
-        QUICK_COMMANDS_SOURCE
-            .split("#[cfg(test)]\nmod tests {")
-            .next()
-            .unwrap_or(QUICK_COMMANDS_SOURCE)
+        static PRODUCTION: OnceLock<String> = OnceLock::new();
+        PRODUCTION.get_or_init(|| {
+            let normalised = QUICK_COMMANDS_SOURCE.replace("\r\n", "\n");
+            let marker = ["#[cfg(test)]", "mod tests {"].join("\n");
+            let (production, _tests) = normalised.split_once(marker.as_str()).expect(
+                "the unit-test module marker must be present, or production/test split fails",
+            );
+            assert!(
+                !production.contains("fn quick_commands_production_source"),
+                "the split must separate production code from this test module"
+            );
+            production.to_string()
+        })
     }
 
     fn quick_command_test_state(run_id: &str) -> QuickCommandRunState {
@@ -2542,6 +2991,8 @@ mod tests {
             stderr: b"warn".to_vec(),
             stdout_carry: AnsiCarry::default(),
             stderr_carry: AnsiCarry::default(),
+            stdout_masker: Default::default(),
+            stderr_masker: Default::default(),
             stdout_truncated: false,
             stderr_truncated: false,
             finished_at_epoch_ms: None,
@@ -2652,6 +3103,7 @@ mod tests {
             commands: vec![],
             cwd: None,
             artifact_location: Some("C:\\build\\artifacts".into()),
+            inputs: vec![],
         });
         settings.quick_commands.entries.push(QuickCommandEntry {
             id: "no-artifacts".into(),
@@ -2662,6 +3114,7 @@ mod tests {
             commands: vec![],
             cwd: None,
             artifact_location: None,
+            inputs: vec![],
         });
         assert_eq!(
             resolve_quick_command_artifact_location(&settings, "build").unwrap(),
@@ -2812,7 +3265,7 @@ mod tests {
         let native_launch = include_str!("quick_commands/windows_launch.rs");
         assert!(native_launch.contains("ResumeThread(HANDLE(thread.as_raw_handle())) } != 1"));
         let assign = source
-            .split_once("windows_launch::create_suspended(plan, job_handle.0,")
+            .split_once("windows_launch::create_suspended(plan, env, job_handle.0,")
             .unwrap()
             .1;
         let capture = assign
@@ -3342,6 +3795,8 @@ mod tests {
             stderr: vec![],
             stdout_carry: AnsiCarry::default(),
             stderr_carry: AnsiCarry::default(),
+            stdout_masker: Default::default(),
+            stderr_masker: Default::default(),
             stdout_truncated: false,
             stderr_truncated: false,
             finished_at_epoch_ms: None,
@@ -3385,6 +3840,8 @@ mod tests {
             stderr: vec![],
             stdout_carry: AnsiCarry::default(),
             stderr_carry: AnsiCarry::default(),
+            stdout_masker: Default::default(),
+            stderr_masker: Default::default(),
             stdout_truncated: false,
             stderr_truncated: false,
             finished_at_epoch_ms: None,
@@ -3513,6 +3970,8 @@ mod tests {
             stderr: vec![2],
             stdout_carry: AnsiCarry::default(),
             stderr_carry: AnsiCarry::default(),
+            stdout_masker: Default::default(),
+            stderr_masker: Default::default(),
             stdout_truncated: true,
             stderr_truncated: false,
             finished_at_epoch_ms: Some(99),

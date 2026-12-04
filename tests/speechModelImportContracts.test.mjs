@@ -85,7 +85,7 @@ test('import/capture admission is serialized and late load epoch cannot publish'
   // Import and download share one admission; import passes no download-cancel token.
   assert.match(importer, /let reservation = admit_model_operation\(state, None\)\?;\s*let result = choose\(\)/);
   const admit = body(runtime, 'admit_model_operation');
-  assert.match(admit, /state\.commit\.lock\(\)/);
+  assert.match(admit, /state\.commit\.lock(?:_or_recover)?\(\)/);
   for (const guard of [/\|\|\s*importing/, /PoolState::InUse/, /capture_active/, /SpeechStatusKind::Recording \| SpeechStatusKind::Transcribing/]) assert.match(body(runtime, 'import_admission'), guard);
   // Admission lexical block ends before picker and extraction side effects.
   assert.match(admit, /operation\.epoch = operation\.epoch\.wrapping_add\(1\);\s*state\.model_pool\.reset_unready\(\);\s*state\.notify_model\(\);\s*\}\s*Ok\(ImportReservation/);

@@ -19,8 +19,8 @@ use windows::{
                 CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
                 GetExitCodeProcess, InitializeProcThreadAttributeList, ResumeThread,
                 TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW,
-                CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
-                LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+                CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+                INFINITE, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                 PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, STARTF_USESTDHANDLES, STARTUPINFOEXW,
                 STARTUPINFOW,
@@ -29,6 +29,7 @@ use windows::{
     },
 };
 
+use super::inputs::{build_environment_block, RenderedEnv};
 use super::QuickCommandSpawnPlan;
 
 pub(super) struct Child {
@@ -169,11 +170,19 @@ impl Drop for Attributes {
 
 pub(super) fn create_suspended(
     plan: &QuickCommandSpawnPlan,
+    env: &[RenderedEnv],
     job: HANDLE,
     holder_job: HANDLE,
 ) -> Result<(Child, OwnedHandle), String> {
     let exe = resolve_executable(&plan.executable)?;
     let (app, mut args) = launch_arguments(&exe, &plan.args)?;
+    // `None` without declared inputs: the child then inherits our environment exactly as before. Otherwise a full
+    // UTF-16 block (inherited variables plus the overrides) that is wiped as soon as CreateProcessW returned.
+    let env_block = build_environment_block(&std::env::vars_os().collect::<Vec<_>>(), env)?;
+    let mut flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW;
+    if env_block.is_some() {
+        flags |= CREATE_UNICODE_ENVIRONMENT;
+    }
     let cwd = plan
         .cwd
         .as_deref()
@@ -234,22 +243,26 @@ pub(super) fn create_suspended(
     // unsupported-host or nested-job error is retried without the attributes.
     // Console images use the explicit pipes rather than console startup state
     // associated with the never-resumed designated parent.
-    unsafe {
+    // The block is double-NUL terminated UTF-16 and outlives the call; `env_block` is dropped (zeroized) right after.
+    let created = unsafe {
         CreateProcessW(
             PCWSTR(app.as_ptr()),
             Some(PWSTR(args.as_mut_ptr())),
             None,
             None,
             true,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW,
-            None,
+            flags,
+            env_block
+                .as_ref()
+                .map(|block| block.as_ptr().cast::<c_void>()),
             cwd.as_ref()
                 .map_or(PCWSTR::null(), |cwd| PCWSTR(cwd.as_ptr())),
             &startup.StartupInfo,
             &mut info,
         )
-    }
-    .map_err(|error| format!("Failed to create contained Quick Command: {error}"))?;
+    };
+    drop(env_block);
+    created.map_err(|error| format!("Failed to create contained Quick Command: {error}"))?;
     // SAFETY: a successful CreateProcessW gives us ownership of both handles.
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess.0) };
     let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread.0) };
@@ -391,14 +404,11 @@ fn read_system_path(read: impl FnOnce(&mut [u16]) -> u32) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_wide(&buffer[..written])))
 }
 
-fn launch_arguments(exe: &Path, args: &[String]) -> Result<(Vec<u16>, Vec<u16>), String> {
-    let batch = exe
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("bat") || extension.eq_ignore_ascii_case("cmd")
-        });
-    if batch {
+pub(super) fn launch_arguments(
+    exe: &Path,
+    args: &[String],
+) -> Result<(Vec<u16>, Vec<u16>), String> {
+    if super::is_batch_path(exe) {
         let cmd = read_system_path(|buffer| unsafe { GetSystemDirectoryW(Some(buffer)) })
             .ok_or("System command processor unavailable")?
             .join("cmd.exe");
@@ -494,6 +504,8 @@ fn append_batch_arg(out: &mut Vec<u16>, arg: &str) -> Result<(), String> {
         append_batch_unit(out, c);
     }
     if quote {
+        // Rust std's rule, kept as is so saved batch arguments behave exactly as before: a trailing backslash run
+        // is doubled before the closing quote (a batch's `%~1` then sees both). Documented limitation.
         out.extend(std::iter::repeat_n(92, slashes));
         out.push(34);
     }

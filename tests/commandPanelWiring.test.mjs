@@ -11,6 +11,7 @@ const surfaceLoaderSource = readFileSync(new URL('../src/lib/surfaceLoader.ts', 
 const topBarSource = readFileSync(new URL('../src/components/TopBar.svelte', import.meta.url), 'utf8');
 const topBarCss = readFileSync(new URL('../src/components/TopBar.css', import.meta.url), 'utf8');
 const commandPanelSource = readFileSync(new URL('../src/components/CommandPanelSurface.svelte', import.meta.url), 'utf8');
+const commandListSource = readFileSync(new URL('../src/features/command-panel/CommandList.svelte', import.meta.url), 'utf8');
 const commandPanelCss = readFileSync(new URL('../src/components/CommandPanelSurface.css', import.meta.url), 'utf8');
 const commandPanelNewIconPath = new URL('../src/assets/icons/add_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg', import.meta.url);
 const commandPanelDeleteIconPath = new URL('../src/assets/icons/delete_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg', import.meta.url);
@@ -76,8 +77,8 @@ test('top bar command button is left of tray button and enforces popup exclusivi
 
 test('command panel surface includes compact list actions, resize controls, and command-block editor flow', () => {
   assert.match(commandPanelSource, /id="command-panel"[\s\S]*role="dialog"/);
-  assert.doesNotMatch(commandPanelSource, /role="listbox"/);
-  assert.doesNotMatch(commandPanelSource, /role="option"/);
+  assert.doesNotMatch(commandListSource, /role="listbox"/);
+  assert.doesNotMatch(commandListSource, /role="option"/);
   assert.doesNotMatch(commandPanelSource, /aria-selected=\{editor\.id === entry\.id\}/);
   assert.match(commandPanelSource, /command-run-button/);
   assert.match(commandPanelSource, /Edit/);
@@ -107,14 +108,14 @@ test('command panel surface includes compact list actions, resize controls, and 
   assert.match(commandPanelSource, /stopQuickCommand/);
   assert.match(commandPanelSource, /stateFeed\('quick-command-history'\)/);
   assert.match(commandPanelSource, /const allRuns = await readQuickCommandHistory\(\);/);
-  assert.match(commandPanelSource, /Configuration/);
-  assert.match(commandPanelSource, /Previous runs/);
+  assert.doesNotMatch(commandPanelSource, /Configuration|Previous runs/);
+  assert.match(commandPanelSource, /id: 'output'[\s\S]*id: 'history'[\s\S]*id: 'edit'/);
   assert.doesNotMatch(commandPanelSource, /history\.slice\(0, 12\)/);
   assert.match(commandPanelSource, /historyRunStatus/);
   assert.doesNotMatch(commandPanelSource, /history = \[\];/);
   assert.match(commandPanelSource, /openKeyboardContextMenu/);
   assert.match(commandPanelSource, /View output history/);
-  assert.match(commandPanelSource, /activeTab = 'previousRuns'/);
+  assert.match(commandPanelSource, /activeTab = 'history'/);
   assert.match(commandPanelSource, /Merged transcript/);
   assert.match(commandPanelSource, /command-transcript-line/);
   assert.doesNotMatch(commandPanelSource, /aria-label=\{`Transcript \$\{line\.kind\}`\}/);
@@ -137,7 +138,7 @@ test('command panel surface includes compact list actions, resize controls, and 
   assert.match(commandPanelCss, /display: block;/);
   assert.match(commandPanelSource, /command-list-resize-grip/);
   assert.match(commandPanelSource, /historyRunStatus/);
-  assert.match(commandPanelSource, /activeTab === 'previousRuns'/);
+  assert.match(commandPanelSource, /activeTab === 'history'/);
   assert.match(commandPanelSource, /command-history-run/);
   assert.doesNotMatch(commandPanelSource, /<summary[^>]*on:(?:click|keydown)=/);
   assert.match(commandPanelSource, /command-transcript-shell/);
@@ -242,11 +243,11 @@ test('command panel keeps stopping run visible with disabled stop affordance', (
   assert.match(commandPanelSource, /Stopping…|Stopping\.\.\./);
 });
 
-test('context Edit command always opens Configuration without changing ordinary row selection behavior', () => {
+test('context Edit command always opens the Edit tab without changing ordinary row selection behavior', () => {
   assert.doesNotMatch(commandPanelSource, /function editContextEntry\(\) \{[^}]*selectCommand\(contextEntry\)/);
 });
 
-test('context Previous runs selects its command and refreshes history exactly once', () => {
+test('context View output history selects its command and refreshes history exactly once', () => {
   const showHistorySource = commandPanelSource.slice(
     commandPanelSource.indexOf('function showHistory()'),
     commandPanelSource.indexOf('function editContextEntry()')
