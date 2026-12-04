@@ -88,11 +88,13 @@ for (const [theme, width] of [['dark', 440], ['light', 440], ['translucent', 440
           same(id, 'header alignment', Math.abs(idle.centerOffset ?? Infinity) <= 1, true);
           const actions = {};
           for (const action of ['space', 'click', 'escape']) {
-            await page.evaluate('window.closeParityLedger.length = 0');
+            await page.evaluate('window.closeParityLedger.length = 0; window.closeParityRelays.length = 0');
             if (action === 'click') await playwrightPage.mouse.click(point.x, point.y);
             else await press(playwrightPage, action === 'space' ? ' ' : 'Escape');
             actions[action] = await page.evaluate('window.closeParityLedger.slice()');
             same(id, `${action} original IPC once`, actions[action], [hide]);
+            // Only the tray panel relays: a pointer press inside it pins the hover preview before the close runs.
+            same(id, `${action} relays`, await page.evaluate('window.closeParityRelays.slice()'), panel === 'tray' && action === 'click' ? ['tray-panel:hover:pin'] : []);
           }
           rows.push({ id, idle, focused, tooltipVisible, actions });
         } catch (error) {

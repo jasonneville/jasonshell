@@ -16,6 +16,7 @@ const panels = { calendar: Calendar, audio: Audio, tray: Tray, speech: Speech };
 const query = new URLSearchParams(location.search);
 const panel = query.get('panel') ?? 'calendar';
 const ledger: string[] = [];
+const relays: string[] = [];
 const session = { sessionId: 'close-fixture', cwd: 'C:\\fixture', profile: 'powershell', title: 'PowerShell', running: true };
 // The audio, tray and speech-history panels follow state-feed topics; this fixture serves them as the panel under test.
 const windowLabel = panel === 'speech' ? 'speech-history-panel' : `${panel}-panel`;
@@ -26,8 +27,12 @@ const feed = createFakeStateFeed({
 });
 mockIPC((command, payload) => {
   // The tray panel pins its hover preview through a Rust relay on press/focus (feat(tray) b9542ba). It is not the close
-  // action under test, so it is acknowledged without entering the close-IPC ledger.
-  if (command === 'relay_shell_event') return;
+  // action under test, so it is recorded in its own ledger (the spec pins it) rather than the close-IPC ledger.
+  if (command === 'relay_shell_event') {
+    const { event } = payload as { event: { event: string; payload?: { state?: string } } };
+    relays.push(`${event.event}:${event.payload?.state ?? ''}`);
+    return;
+  }
   ledger.push(command);
   if (feed.handles(command)) return feed.invoke(command, payload as Record<string, unknown>, windowLabel);
   switch (command) {
@@ -60,4 +65,4 @@ if (panel === 'terminal') {
   if (!Object.hasOwn(panels, panel)) throw new Error(`Unknown fixture panel: ${panel}`);
   mount(panels[panel as keyof typeof panels], { target });
 }
-Object.assign(window, { closeParityLedger: ledger });
+Object.assign(window, { closeParityLedger: ledger, closeParityRelays: relays });
