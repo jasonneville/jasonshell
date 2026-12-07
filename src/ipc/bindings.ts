@@ -144,7 +144,7 @@ export const commands = {
 	/**  Marks everything that arrived so far as read (the bell badge clears). */
 	markNotificationsRead: (options?: InvokeOptions) => __TAURI_INVOKE<void>("mark_notifications_read", undefined, options),
 	maximizeTaskWindow: (hwnd: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("maximize_task_window", { hwnd }, options),
-	/**  Plays, pauses or skips the chosen media session. Top bar only; refused once the exit is accepted. */
+	/**  Plays, pauses or skips the chosen media session. Top bar and island panel only; refused once the exit is accepted. */
 	mediaControl: (action: MediaAction, options?: InvokeOptions) => __TAURI_INVOKE<void>("media_control", { action }, options),
 	migrateUiStateIfAbsent: (request: MigrateUiStateRequest, options?: InvokeOptions) => __TAURI_INVOKE<MigrateUiStateResponse>("migrate_ui_state_if_absent", { request }, options),
 	newStackFolder: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_folder", { parent, name }, options),
@@ -222,6 +222,8 @@ export const commands = {
 	saveStackBasicTextFile: (path: string, content: string, expectedContent: string, expectedIdentity: string, options?: InvokeOptions) => __TAURI_INVOKE<StackBasicTextFile>("save_stack_basic_text_file", { path, content, expectedContent, expectedIdentity }, options),
 	saveStandardHotkeys: (request: SaveStandardHotkeysRequest, options?: InvokeOptions) => __TAURI_INVOKE<SaveStandardHotkeysResponse>("save_standard_hotkeys", { request }, options),
 	saveUiState: (request: SaveUiStateRequest, options?: InvokeOptions) => __TAURI_INVOKE<UiStateSnapshot>("save_ui_state", { request }, options),
+	/**  Saves the island weather state (cities, units, last tab) to the `weather` UI-state section only. */
+	saveWeatherState: (value: WeatherState, expectedRevision: number | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("save_weather_state", { value, expectedRevision }, options),
 	searchEngine: (request: SearchQueryRequest, options?: InvokeOptions) => __TAURI_INVOKE<SearchEngineResponse>("search_engine", { request }, options),
 	selectQuickLaunchPanel: (args: QuickLaunchPanelSelectArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("select_quick_launch_panel", { args }, options),
 	sendQuickCommandInput: (request: SendQuickCommandInputRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("send_quick_command_input", { request }, options),
@@ -233,6 +235,11 @@ export const commands = {
 	 *  save path as every settings writer) and republishes the topic.
 	 */
 	setDoNotDisturb: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_do_not_disturb", { enabled }, options),
+	/**
+	 *  Sets which island page the pill and the panel are on: writes ONLY `lastTab` of the `weather` section (a fresh
+	 *  default state when the section is absent). Top bar only; the bar has no generic UI-state or weather writer.
+	 */
+	setIslandPage: (page: WeatherTab, options?: InvokeOptions) => __TAURI_INVOKE<number>("set_island_page", { page }, options),
 	setMasterVolume: (request: SetAudioVolumeRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_master_volume", { request }, options),
 	setProcessManagerTab: (openGeneration: SafeU64, tabRevision: SafeU64, tab: ProcessManagerTab, options?: InvokeOptions) => __TAURI_INVOKE<ProcessManagerContext>("set_process_manager_tab", { openGeneration, tabRevision, tab }, options),
 	/**
@@ -380,6 +387,10 @@ export const commands = {
 	unpinStackFolder: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PinnedStackFolder[]>("unpin_stack_folder", { path }, options),
 	/**  Ends the subscription of `owner` (a stale owner cannot remove a newer subscription). */
 	unsubscribeState: (topic: StateTopic, owner: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("unsubscribe_state", { topic, owner }, options),
+	/**  Fetches the forecast for coordinates. Island panel only; air quality is best effort. */
+	weatherForecast: (latitude: number | null, longitude: number | null, options?: InvokeOptions) => __TAURI_INVOKE<WeatherForecast>("weather_forecast", { latitude, longitude }, options),
+	/**  Searches cities by name. Island panel only; the query goes to the geocoding host and is never kept. */
+	weatherSearchCities: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<WeatherCity[]>("weather_search_cities", { query }, options),
 	writeStackTerminal: (sessionId: string, input: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("write_stack_terminal", { sessionId, input }, options),
 };
 
@@ -591,12 +602,34 @@ export type CopySpeechHistoryTranscriptRequest = {
 
 export type CopyStatus = "committed" | "committed-warning" | "rejected" | "publication-unknown";
 
+export type CurrentWeather = {
+	tempC: number | null,
+	feelsC: number | null,
+	humidity: number | null,
+	weatherCode: number,
+	isDay: boolean,
+	windKmh: number | null,
+	windDirDeg: number | null,
+	gustKmh: number | null,
+	uv: number | null,
+};
+
 export type CustomHotkey = {
 	id: string,
 	binding: CanonicalHotkeyBinding,
 	action: ShellActionKind,
 	/**  Serialized as `null`, never omitted. */
 	target: string | null,
+};
+
+export type DailyPoint = {
+	date: string,
+	weatherCode: number,
+	minC: number | null,
+	maxC: number | null,
+	/**  Empty when the sun does not rise or set that day. */
+	sunrise: string,
+	sunset: string,
 };
 
 export type DiagnosticEntry = {
@@ -730,6 +763,14 @@ export type HotkeyCaptureLease = {
 	registeredBindings: string[],
 };
 
+export type HourlyPoint = {
+	/**  Local ISO time without offset (`2026-12-07T14:00`). */
+	time: string,
+	tempC: number | null,
+	weatherCode: number,
+	precipProb: number,
+};
+
 export type HoverEnter = {
 	source: HoverSource,
 	/**  Required for the gallery, absent for the preview. */
@@ -801,6 +842,23 @@ export type IpcErrorCode =
 "unavailable" | 
 /**  Anything not classified more precisely. */
 "internal";
+
+/**  The topic payload. */
+export type IslandGlance = {
+	page: WeatherTab,
+	units: WeatherUnits,
+	hasCity: boolean,
+	weather: IslandGlanceWeather | null,
+};
+
+/**  One current-conditions reading for the chosen city. */
+export type IslandGlanceWeather = {
+	cityName: string,
+	tempC: number | null,
+	weatherCode: number,
+	isDay: boolean,
+	fetchedAtMs: number | null,
+};
 
 export type ListEntry = {
 	id: string,
@@ -882,12 +940,18 @@ export type MigrateUiStateRequest = {
 	controlOrder?: unknown | null,
 	searchUsage?: unknown | null,
 	searchPanel?: unknown | null,
+	weather?: unknown | null,
 };
 
 /**  Result of a migration attempt: the store afterwards and the sections that were not accepted. */
 export type MigrateUiStateResponse = {
 	snapshot: UiStateSnapshot,
 	skipped: string[],
+};
+
+export type MinutelyPoint = {
+	time: string,
+	precipMm: number | null,
 };
 
 /**  Progress of the one-click model download, as published on the `speech-model` feed. */
@@ -1731,6 +1795,8 @@ export type ShowIslandPanelRequest = {
 	anchorWidth: number | null,
 	/**  A second click on the pill closes an open panel instead of reopening it. */
 	toggle: boolean,
+	/**  The tab to open on (the pill's current page); absent keeps the panel's own rule. */
+	tab: WeatherTab | null,
 };
 
 export type ShowNetworkCardRequest = {
@@ -2291,7 +2357,7 @@ export type StateSubscribed = {
 };
 
 /**  Every feed topic that has shipped. Mirrors [`topics::TOPICS`] exactly (unit test below). */
-export type StateTopic = "settings" | "ui-state" | "stack-pins" | "taskbar-windows" | "taskbar-launchers" | "audio" | "tray-icons" | "quick-command-history" | "speech-status" | "speech-history" | "speech-model" | "updater" | "system-status" | "media" | "virtual-desktops" | "notification-center" | "audio-peak";
+export type StateTopic = "settings" | "ui-state" | "stack-pins" | "taskbar-windows" | "taskbar-launchers" | "audio" | "tray-icons" | "quick-command-history" | "speech-status" | "speech-history" | "speech-model" | "updater" | "system-status" | "media" | "virtual-desktops" | "notification-center" | "audio-peak" | "island-glance";
 
 export type StopQuickCommandRequest = {
 	id: string,
@@ -2582,7 +2648,7 @@ export type UiStateSection = {
 	value?: unknown | null,
 };
 
-export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel";
+export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel" | "weather";
 
 /**  What every renderer sees: the sections plus how trustworthy they are. */
 export type UiStateSnapshot = {
@@ -2599,6 +2665,8 @@ export type UiStateSnapshot = {
 	controlOrder: UiStateSection,
 	searchUsage: UiStateSection,
 	searchPanel: UiStateSection,
+	/**  Saved cities and units of the island weather tab; written only through `save_weather_state`. */
+	weather: UiStateSection,
 };
 
 export type UpdaterStatus = { state: "disabled"; currentVersion: string; reason: DisabledReason; message: string } | { state: "idle"; currentVersion: string } | { state: "checking" } | { state: "upToDate"; currentVersion: string } | { state: "available"; currentVersion: string; version: string; notes: string | null; sizeBytes: number | null } | { state: "downloading"; currentVersion: string; version: string; downloadedBytes: number; totalBytes: number | null } | { state: "readyToInstall"; currentVersion: string; version: string } | { state: "installing"; currentVersion: string; version: string } | { state: "error"; currentVersion: string; code: ErrorCode; message: string };
@@ -2621,6 +2689,43 @@ export type VirtualDesktopSnapshot = {
 
 /**  `{"kind": listening|ran|denied|ambiguous|noMatch|busy|timeout|error, "label"?: string}`. */
 export type VoiceFeedback = { kind: "listening" } | { kind: "ran"; label: string } | { kind: "denied"; label: string } | { kind: "ambiguous" } | { kind: "noMatch" } | { kind: "busy" } | { kind: "timeout" } | { kind: "error" };
+
+/**  A searchable or saved city. `id` is `om:<geonames id>`. */
+export type WeatherCity = {
+	id: string,
+	name: string,
+	admin1: string | null,
+	country: string,
+	countryCode: string,
+	latitude: number | null,
+	longitude: number | null,
+	timezone: string,
+};
+
+export type WeatherForecast = {
+	fetchedAtMs: number | null,
+	timezone: string,
+	utcOffsetSeconds: number,
+	current: CurrentWeather,
+	hourly: HourlyPoint[],
+	minutely: MinutelyPoint[],
+	daily: DailyPoint[],
+	aqi: number | null,
+};
+
+/**  The persisted weather tab state (the `weather` UI-state section). */
+export type WeatherState = {
+	version: number,
+	cities: WeatherCity[],
+	defaultCityId: string | null,
+	activeCityId: string | null,
+	units: WeatherUnits,
+	lastTab: WeatherTab,
+};
+
+export type WeatherTab = "media" | "weather";
+
+export type WeatherUnits = "auto" | "metric" | "imperial";
 
 export type WebSearchEngine = "google" | "duckduckgo" | "bing" | "brave";
 
@@ -2862,6 +2967,7 @@ export const COMMAND_NAMES = {
 	saveStackBasicTextFile: "save_stack_basic_text_file",
 	saveStandardHotkeys: "save_standard_hotkeys",
 	saveUiState: "save_ui_state",
+	saveWeatherState: "save_weather_state",
 	searchEngine: "search_engine",
 	selectQuickLaunchPanel: "select_quick_launch_panel",
 	sendQuickCommandInput: "send_quick_command_input",
@@ -2869,6 +2975,7 @@ export const COMMAND_NAMES = {
 	setDefaultAudioInputDevice: "set_default_audio_input_device",
 	setDefaultAudioOutputDevice: "set_default_audio_output_device",
 	setDoNotDisturb: "set_do_not_disturb",
+	setIslandPage: "set_island_page",
 	setMasterVolume: "set_master_volume",
 	setProcessManagerTab: "set_process_manager_tab",
 	showAudioPanel: "show_audio_panel",
@@ -2942,6 +3049,8 @@ export const COMMAND_NAMES = {
 	undoStackMove: "undo_stack_move",
 	unpinStackFolder: "unpin_stack_folder",
 	unsubscribeState: "unsubscribe_state",
+	weatherForecast: "weather_forecast",
+	weatherSearchCities: "weather_search_cities",
 	writeStackTerminal: "write_stack_terminal",
 } as const;
 
@@ -3097,6 +3206,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"save_stack_basic_text_file": ["stack-popup"],
 	"save_standard_hotkeys": ["settings-panel"],
 	"save_ui_state": ["bottom-bar", "settings-panel", "top-bar"],
+	"save_weather_state": ["island-panel"],
 	"search_engine": ["top-bar"],
 	"select_quick_launch_panel": ["quick-launch-panel"],
 	"send_quick_command_input": ["command-panel"],
@@ -3104,6 +3214,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"set_default_audio_input_device": ["audio-panel"],
 	"set_default_audio_output_device": ["audio-panel"],
 	"set_do_not_disturb": ["notification-center"],
+	"set_island_page": ["top-bar"],
 	"set_master_volume": ["audio-panel"],
 	"set_process_manager_tab": ["process-manager"],
 	"show_audio_panel": ["top-bar"],
@@ -3177,6 +3288,8 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"undo_stack_move": ["stack-popup"],
 	"unpin_stack_folder": ["top-bar"],
 	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "network-card", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"weather_forecast": ["island-panel"],
+	"weather_search_cities": ["island-panel"],
 	"write_stack_terminal": ["terminal-panel"],
 };
 

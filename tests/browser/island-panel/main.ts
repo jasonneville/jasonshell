@@ -5,6 +5,8 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import IslandPanelSurface from '../../../src/components/IslandPanelSurface.svelte';
 import { uiState } from '../../../src/lib/uiState';
 import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
+import { seedSectionOnce } from '../support/mockRustUiState';
+import { LONDON, SEATTLE, TOKYO, forecastFor, geocode, numberedCity, weatherFailure, weatherState } from '../../support/weatherFixtures';
 
 // Island panel journey: the PRODUCTION IslandPanelSurface behind the real @tauri-apps/api transport, as window `island-panel`.
 // Mocked: the `media` and `system-status` feeds (frames pushed by the spec through `window.fixture`) and every command (recorded
@@ -13,6 +15,13 @@ import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
 // white-cover palette for the contrast stress), `?icon=1` only the app icon, `?paused=1` starts paused. The `audio-peak` feed is
 // pushed through `fixture.publishPeak(n)` / failed through `fixture.failPeak(code)`; the spec routes `http://icon.localhost/*`
 // (art and icon URLs) to placeholder images. Real: layout, focus, clicks, keyboard and the production stylesheets.
+// Carousel + weather: the `weather` UI-state section lives in the shared mock Rust document (seeded once, so a reload keeps what
+// the page saved) and is written only through `save_weather_state` (the panel has no `save_ui_state` grant).
+//   `?tab=weather` seeds lastTab 'weather'; `?cities=seattle,tokyo,london` seeds those saved cities (default none), `?cities=ten`
+//   seeds ten; `?units=metric|imperial|auto` (default metric); `?forecast=ok|offline|error|slow|garbage` picks the forecast
+//   behaviour (switchable at runtime with `fixture.setForecast(mode)`); `?aqi=null` drops the air quality; `?searchDelay=<ms>`.
+//   `fixture.weatherState()` returns the stored section value, `fixture.calls('weather_forecast' | 'weather_search_cities' |
+//   'save_weather_state')` the recorded arguments.
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'base-dark';
 const metric = (name: string, fallback: number | null) => {
@@ -39,6 +48,22 @@ const status = () => ({
   cpuPercent: metric('cpu', 23), memoryPercent: metric('mem', 41), disk: null
 });
 
+const CITY_BY_NAME = { seattle: SEATTLE, tokyo: TOKYO, london: LONDON } as const;
+const cityParam = params.get('cities');
+const seededCities = cityParam === 'ten'
+  ? Array.from({ length: 10 }, (_, index) => numberedCity(index + 1))
+  : (cityParam ?? '').split(',').map((name) => CITY_BY_NAME[name.trim() as keyof typeof CITY_BY_NAME]).filter(Boolean);
+if (seededCities.length || params.get('tab') === 'weather' || params.get('units')) {
+  seedSectionOnce('weather', weatherState({
+    cities: seededCities,
+    units: (params.get('units') as 'auto' | 'metric' | 'imperial' | null) ?? 'metric',
+    lastTab: params.get('tab') === 'weather' ? 'weather' : 'media'
+  }));
+}
+let forecastMode = params.get('forecast') ?? 'ok';
+const searchDelay = Number(params.get('searchDelay') ?? 0);
+const offsets: Array<[number, number, string]> = [[SEATTLE.latitude, -28800, SEATTLE.timezone], [TOKYO.latitude, 32400, TOKYO.timezone], [LONDON.latitude, 0, LONDON.timezone]];
+
 const { feed, handle } = createBridgeFeed('island-panel', {
   media: { session: params.get('empty') === '1' ? null : session() },
   'system-status': status()
@@ -56,6 +81,18 @@ mockIPC((command, args) => {
       if (params.get('controlFails') === '1') throw { code: 'unavailable', message: 'no session' };
       return undefined;
     case 'hide_island_panel': return undefined;
+    case 'weather_search_cities': {
+      const result = geocode(String(payload.query ?? ''));
+      return searchDelay > 0 ? new Promise((resolve) => setTimeout(() => resolve(result), searchDelay)) : result;
+    }
+    case 'weather_forecast': {
+      if (forecastMode === 'offline') throw weatherFailure('offline');
+      if (forecastMode === 'error') throw weatherFailure('badResponse');
+      if (forecastMode === 'garbage') return { current: 'rain' };
+      const [, offsetSeconds, timezone] = offsets.find(([latitude]) => Math.abs(latitude - Number(payload.latitude)) < 0.001) ?? ([0, 0, 'UTC'] as [number, number, string]);
+      const forecast = forecastFor({ nowMs: Date.now(), offsetSeconds, timezone, aqi: params.get('aqi') === 'null' ? null : 41 });
+      return forecastMode === 'slow' ? new Promise((resolve) => setTimeout(() => resolve(forecast), 1500)) : forecast;
+    }
     default: return undefined;
   }
 }, { shouldMockEvents: true });
@@ -73,6 +110,10 @@ host.fixture = {
   publishPeak: (peak: unknown) => feed.publish('audio-peak', { peak }),
   failPeak: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('audio-peak', code),
   subscribers: (topic: string) => feed.subscribers(topic).length,
+  /** The `weather` section value Rust holds (what the panel saved). */
+  weatherState: () => (uiState().section('weather' as never) as { value: unknown } | null)?.value ?? null,
+  /** Switch the forecast behaviour at runtime: ok | offline | error | slow | garbage. */
+  setForecast: (mode: string) => { forecastMode = mode; },
   /** Mirrors Rust showing / hiding the window. */
   open: () => emit('island-panel:open'),
   closed: () => emit('island-panel:closed')

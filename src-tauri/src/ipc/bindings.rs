@@ -54,6 +54,9 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
         // Payloads of the state-feed topics (`src/lib/stateFeedTopics.ts` types each topic from these).
         .typ::<crate::state_feed::StateFrame>()
         .typ::<crate::ui_state::UiStateSnapshot>()
+        .typ::<crate::weather::WeatherCity>()
+        .typ::<crate::weather::WeatherState>()
+        .typ::<crate::weather::WeatherForecast>()
         .typ::<crate::task_windows::TaskbarWindowsSnapshot>()
         .typ::<crate::launchers::PinnedTaskbarLauncher>()
         .typ::<crate::audio::AudioState>()
@@ -65,6 +68,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::system_status::SystemStatus>()
         .typ::<crate::media_session::MediaSnapshot>()
         .typ::<crate::audio_peak::AudioPeakSnapshot>()
+        .typ::<crate::island_glance::IslandGlance>()
         .typ::<crate::virtual_desktop::VirtualDesktopSnapshot>()
         .typ::<crate::notification_center::NotificationCenterSnapshot>()
         .disable_serde_phases()

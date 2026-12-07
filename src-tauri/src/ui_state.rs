@@ -53,6 +53,9 @@ const SEARCH_PANEL_MIN_WIDTH: u64 = 420;
 const SEARCH_PANEL_MAX_WIDTH: u64 = 1_200;
 const SEARCH_PANEL_MIN_HEIGHT: u64 = 320;
 const SEARCH_PANEL_MAX_HEIGHT: u64 = 900;
+const MAX_WEATHER_BYTES: usize = 16 * 1024;
+const MAX_WEATHER_CITIES: usize = 10;
+const MAX_WEATHER_TEXT_CHARS: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +66,7 @@ pub enum UiStateSectionName {
     ControlOrder,
     SearchUsage,
     SearchPanel,
+    Weather,
 }
 
 impl UiStateSectionName {
@@ -74,6 +78,7 @@ impl UiStateSectionName {
             Self::ControlOrder => "control order",
             Self::SearchUsage => "search usage",
             Self::SearchPanel => "search panel",
+            Self::Weather => "weather",
         }
     }
 }
@@ -105,6 +110,8 @@ struct Document {
     search_usage: UiStateSection,
     #[serde(default)]
     search_panel: UiStateSection,
+    #[serde(default)]
+    weather: UiStateSection,
 }
 
 impl Document {
@@ -116,6 +123,7 @@ impl Document {
             UiStateSectionName::ControlOrder => &self.control_order,
             UiStateSectionName::SearchUsage => &self.search_usage,
             UiStateSectionName::SearchPanel => &self.search_panel,
+            UiStateSectionName::Weather => &self.weather,
         }
     }
 
@@ -127,6 +135,7 @@ impl Document {
             UiStateSectionName::ControlOrder => &mut self.control_order,
             UiStateSectionName::SearchUsage => &mut self.search_usage,
             UiStateSectionName::SearchPanel => &mut self.search_panel,
+            UiStateSectionName::Weather => &mut self.weather,
         }
     }
 }
@@ -148,6 +157,8 @@ pub struct UiStateSnapshot {
     pub control_order: UiStateSection,
     pub search_usage: UiStateSection,
     pub search_panel: UiStateSection,
+    /// Saved cities and units of the island weather tab; written only through `save_weather_state`.
+    pub weather: UiStateSection,
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -189,6 +200,9 @@ pub struct MigrateUiStateRequest {
     #[serde(default)]
     #[specta(type = Option<specta_typescript::Unknown>)]
     pub search_panel: Option<Value>,
+    #[serde(default)]
+    #[specta(type = Option<specta_typescript::Unknown>)]
+    pub weather: Option<Value>,
 }
 
 struct Inner {
@@ -303,6 +317,7 @@ impl UiStateStore {
             (UiStateSectionName::ControlOrder, request.control_order),
             (UiStateSectionName::SearchUsage, request.search_usage),
             (UiStateSectionName::SearchPanel, request.search_panel),
+            (UiStateSectionName::Weather, request.weather),
         ] {
             let Some(value) = value else { continue };
             if next.section(name).revision != 0 {
@@ -363,6 +378,7 @@ fn snapshot_of(inner: &Inner) -> UiStateSnapshot {
         control_order: document.control_order.clone(),
         search_usage: document.search_usage.clone(),
         search_panel: document.search_panel.clone(),
+        weather: document.weather.clone(),
     }
 }
 
@@ -522,6 +538,96 @@ fn validate_search_panel(value: &Value) -> Result<(), IpcError> {
     Ok(())
 }
 
+/// Text of a saved city: at most 100 characters, no control characters.
+fn weather_text(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| {
+        text.chars().count() <= MAX_WEATHER_TEXT_CHARS && !text.chars().any(char::is_control)
+    })
+}
+
+fn validate_weather_city(city: &Value) -> Result<&str, IpcError> {
+    let bad = || IpcError::invalid("Saved weather cities must have the documented shape");
+    let object = city.as_object().filter(|o| o.len() == 8).ok_or_else(bad)?;
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| {
+            id.strip_prefix("om:")
+                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+                && id.len() <= MAX_WEATHER_TEXT_CHARS
+        })
+        .ok_or_else(bad)?;
+    let name_ok = object
+        .get("name")
+        .and_then(weather_text)
+        .is_some_and(|name| !name.trim().is_empty());
+    let admin1_ok = object
+        .get("admin1")
+        .is_some_and(|admin1| admin1.is_null() || weather_text(admin1).is_some());
+    let text_ok = ["country", "countryCode", "timezone"]
+        .iter()
+        .all(|key| object.get(*key).and_then(weather_text).is_some());
+    let in_range = |key: &str, limit: f64| {
+        object
+            .get(key)
+            .filter(|v| v.is_number())
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n.is_finite() && (-limit..=limit).contains(&n))
+    };
+    if name_ok && admin1_ok && text_ok && in_range("latitude", 90.0) && in_range("longitude", 180.0)
+    {
+        Ok(id)
+    } else {
+        Err(bad())
+    }
+}
+
+fn validate_weather(value: &Value) -> Result<(), IpcError> {
+    let bad = |message: &str| IpcError::invalid(message.to_string());
+    if serialized_len(value) > MAX_WEATHER_BYTES {
+        return Err(bad("Weather settings exceed 16KiB"));
+    }
+    let object = value
+        .as_object()
+        .filter(|o| o.len() == 6 && o.get("version").and_then(Value::as_u64) == Some(1))
+        .ok_or_else(|| bad("Unsupported weather settings schema"))?;
+    let cities = object
+        .get("cities")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("Weather cities must be a list"))?;
+    if cities.len() > MAX_WEATHER_CITIES {
+        return Err(IpcError::invalid(format!(
+            "Weather holds at most {MAX_WEATHER_CITIES} cities"
+        )));
+    }
+    let mut ids = std::collections::HashSet::new();
+    for city in cities {
+        if !ids.insert(validate_weather_city(city)?) {
+            return Err(bad("Duplicate weather city"));
+        }
+    }
+    for key in ["defaultCityId", "activeCityId"] {
+        match object.get(key) {
+            Some(Value::Null) => {}
+            Some(Value::String(id)) if ids.contains(id.as_str()) => {}
+            _ => return Err(bad("Weather city selection must be null or a saved city")),
+        }
+    }
+    let units_ok = matches!(
+        object.get("units").and_then(Value::as_str),
+        Some("auto" | "metric" | "imperial")
+    );
+    let tab_ok = matches!(
+        object.get("lastTab").and_then(Value::as_str),
+        Some("media" | "weather")
+    );
+    if units_ok && tab_ok {
+        Ok(())
+    } else {
+        Err(bad("Weather units or tab are not supported"))
+    }
+}
+
 /// Commits the centered search panel size from Rust, so the panel window needs no save grant.
 /// A lost compare-and-swap race is retried against the freshly read revision.
 pub(crate) fn commit_search_panel_size(
@@ -575,6 +681,7 @@ fn validate_section(name: UiStateSectionName, value: &Value) -> Result<(), IpcEr
     match name {
         UiStateSectionName::SearchUsage => validate_search_usage(value),
         UiStateSectionName::SearchPanel => validate_search_panel(value),
+        UiStateSectionName::Weather => validate_weather(value),
         UiStateSectionName::Preferences => {
             if !value.is_object() {
                 return Err(IpcError::invalid("UI preferences must be an object"));
@@ -717,10 +824,12 @@ pub fn initial_surface_color(app_handle: &tauri::AppHandle) -> Option<[u8; 3]> {
 /// Every shell surface renders themes and preferences, so every subscriber of the `ui-state` feed hears a
 /// commit. The commit is already durable; the feed reads the store at send time (latest wins), so a
 /// subscriber that is slow or absent reconciles on its next snapshot.
-fn notify_changed(app_handle: &tauri::AppHandle) {
+pub(crate) fn notify_changed(app_handle: &tauri::AppHandle) {
     crate::state_feed::notify(app_handle, crate::state_feed::StateTopic::UiState);
     // The panel backdrop follows the saved preference and the theme mode: re-evaluated off this thread.
     crate::backdrop::preferences_changed();
+    // The island pill page and units mirror the weather section: its refresher re-checks it.
+    crate::island_glance::ui_state_changed(app_handle);
 }
 
 #[tauri::command]
@@ -1201,3 +1310,7 @@ mod search_tier3_tests;
 #[cfg(test)]
 #[path = "ui_state_atomic_tests.rs"]
 mod atomic_tests;
+
+#[cfg(test)]
+#[path = "ui_state_weather_tests.rs"]
+mod weather_tests;

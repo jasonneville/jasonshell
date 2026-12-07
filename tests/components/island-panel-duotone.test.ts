@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
-const dialog = () => screen.getByRole('dialog', { name: 'Now playing and system' });
+const dialog = () => screen.getByRole('dialog', { name: 'Media and weather' });
 const backdrop = () => screen.queryByTestId('island-backdrop');
 const strip = () => screen.queryByTestId('island-waveform') as HTMLElement | null;
 const bars = () => Array.from(strip()?.querySelectorAll('i') ?? []) as HTMLElement[];
@@ -236,7 +236,7 @@ describe('art tile and source line', () => {
     await open(rich());
     await screen.findByText('Song');
     for (const name of ['Previous track', 'Pause', 'Next track']) expect(within(dialog()).getByRole('button', { name })).toBeTruthy();
-    expect(within(dialog()).getAllByRole('button')).toHaveLength(3);
+    expect(within(screen.getByRole('tabpanel')).getAllByRole('button')).toHaveLength(3);
   });
 });
 

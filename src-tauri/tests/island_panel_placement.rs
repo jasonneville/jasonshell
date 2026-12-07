@@ -10,14 +10,15 @@
 //!
 //! * `struct PxRect { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }`
 //!   (`Debug + Clone + Copy + PartialEq + Eq`), physical pixels, right/bottom exclusive.
-//! * consts `PANEL_WIDTH_LOGICAL: f64 = 380.0`, `PANEL_HEIGHT_LOGICAL: f64 = 292.0`, `PANEL_MARGIN_LOGICAL: f64 = 8.0`.
+//! * consts `PANEL_WIDTH_LOGICAL: f64 = 380.0`, `PANEL_HEIGHT_LOGICAL: f64 = 600.0`, `PANEL_MARGIN_LOGICAL: f64 = 8.0`.
 //! * `fn panel_rect(top_bar: PxRect, work_area: PxRect, anchor_left_logical: f64, anchor_width_logical: f64,
 //!   scale: f64) -> PxRect`
 //!   - `top_bar`: outer physical rect of the top-bar window. `work_area`: physical work area of its monitor.
 //!   - `anchor_left_logical`/`anchor_width_logical`: the pill rect in CSS px relative to the top-bar window's left
 //!     edge (what the renderer sends as `anchorLeft`/`anchorWidth`).
 //!   - `margin = round(8 * scale)`; `width = min(round(380 * scale), work_width - 2 * margin)` (at least 1);
-//!     `height = round(292 * scale)`.
+//!     `height = min(round(600 * scale), work_height - 2 * margin)` (at least 1; the carousel + weather flyout is a
+//!     fixed 380x600 logical window that only shrinks on a work area too short to hold it).
 //!   - pill midpoint (physical) = `top_bar.left + round((anchor_left + anchor_width / 2) * scale)`;
 //!     `left = clamp(midpoint - width / 2, work.left + margin, max(work.right - width - margin, work.left + margin))`.
 //!   - `top = top_bar.bottom + margin`: ALWAYS at or below the bar's outer bottom (the hard product rule), never
@@ -59,7 +60,7 @@ fn monitor(origin_x: i32, scale: f64) -> (PxRect, PxRect) {
 #[test]
 fn constants_match_the_product_decision() {
     assert_eq!(PANEL_WIDTH_LOGICAL, 380.0);
-    assert_eq!(PANEL_HEIGHT_LOGICAL, 292.0);
+    assert_eq!(PANEL_HEIGHT_LOGICAL, 600.0);
     assert_eq!(PANEL_MARGIN_LOGICAL, 8.0);
 }
 
@@ -253,4 +254,114 @@ fn the_pure_module_is_std_only_so_it_stays_testable_without_win32() {
         !source.contains("windows::") && !source.contains("tauri::"),
         "no windows/tauri import"
     );
+}
+
+#[test]
+fn the_carousel_flyout_is_a_fixed_380_by_600_logical_window_on_a_normal_monitor() {
+    assert_eq!(PANEL_WIDTH_LOGICAL, 380.0);
+    assert_eq!(PANEL_HEIGHT_LOGICAL, 600.0);
+    for scale in SCALES {
+        let (bar, work) = monitor(0, scale);
+        let panel = panel_rect(bar, work, 900.0, 120.0, scale);
+        assert_eq!(
+            panel.right - panel.left,
+            px(380.0, scale),
+            "scale {scale} width"
+        );
+        assert_eq!(
+            panel.bottom - panel.top,
+            px(600.0, scale),
+            "scale {scale} height"
+        );
+        assert!(
+            panel.bottom <= work.bottom - px(PANEL_MARGIN_LOGICAL, scale),
+            "scale {scale}: inside the work area"
+        );
+    }
+}
+
+#[test]
+fn a_work_area_too_short_for_600_shrinks_the_panel_so_its_bottom_stays_inside_the_work_area() {
+    for scale in SCALES {
+        let margin = px(PANEL_MARGIN_LOGICAL, scale);
+        let width = px(1920.0, scale);
+        for work_logical in [500.0, 616.0, 617.0, 640.0, 700.0] {
+            // The bar sits at the top of the work area, so the panel starts bar.bottom + margin down.
+            let bar = rect(0, 0, width, px(40.0, scale));
+            let work = rect(0, 0, width, px(work_logical, scale));
+            let panel = panel_rect(bar, work, 900.0, 120.0, scale);
+            let top = bar.bottom + margin;
+            assert_eq!(panel.top, top, "scale {scale} work {work_logical}");
+            let expected = px(600.0, scale).min(work.bottom - top - margin).max(1);
+            assert_eq!(
+                panel.bottom - panel.top,
+                expected,
+                "scale {scale} work height {work_logical}"
+            );
+            assert!(
+                panel.bottom <= work.bottom - margin,
+                "scale {scale} work {work_logical}: panel bottom {} must stay one margin above the work bottom {}",
+                panel.bottom,
+                work.bottom
+            );
+        }
+    }
+}
+
+#[test]
+fn a_work_area_with_room_gives_the_full_600_even_below_a_tall_bar() {
+    for scale in SCALES {
+        let margin = px(PANEL_MARGIN_LOGICAL, scale);
+        let width = px(1920.0, scale);
+        let bar = rect(0, 0, width, px(40.0, scale));
+        // Exactly enough room: bar + margin + 600 + margin.
+        let exact = rect(0, 0, width, bar.bottom + margin + px(600.0, scale) + margin);
+        let panel = panel_rect(bar, exact, 900.0, 120.0, scale);
+        assert_eq!(
+            panel.bottom - panel.top,
+            px(600.0, scale),
+            "scale {scale} exact fit"
+        );
+        assert_eq!(panel.bottom, exact.bottom - margin);
+        // One physical pixel less room shrinks it by exactly that pixel.
+        let tight = rect(0, 0, width, exact.bottom - 1);
+        let panel = panel_rect(bar, tight, 900.0, 120.0, scale);
+        assert_eq!(
+            panel.bottom - panel.top,
+            px(600.0, scale) - 1,
+            "scale {scale} one pixel short"
+        );
+        assert!(panel.bottom <= tight.bottom - margin);
+        // A normal 1080p monitor keeps the fixed size.
+        let (bar, work) = monitor(0, scale);
+        let panel = panel_rect(bar, work, 900.0, 120.0, scale);
+        assert_eq!(panel.bottom - panel.top, px(600.0, scale));
+    }
+}
+
+#[test]
+fn a_work_area_whose_top_is_below_zero_or_offset_still_keeps_the_bottom_inside() {
+    let scale = 1.0;
+    let margin = px(PANEL_MARGIN_LOGICAL, scale);
+    // Secondary monitor above the primary: negative work coordinates, bar at the work top.
+    let bar = rect(0, -1080, 1920, -1040);
+    let work = rect(0, -1080, 1920, -1080 + 500);
+    let panel = panel_rect(bar, work, 900.0, 120.0, scale);
+    assert_eq!(panel.top, bar.bottom + margin);
+    assert!(
+        panel.bottom <= work.bottom - margin,
+        "{panel:?} vs {work:?}"
+    );
+    assert!(panel.bottom - panel.top >= 1);
+}
+
+#[test]
+fn a_tiny_work_area_height_keeps_a_positive_panel_height_and_never_panics() {
+    let bar = rect(0, 0, 400, 20);
+    for work_bottom in [0, 10, 16, 17, 40] {
+        let work = rect(0, 0, 400, work_bottom);
+        let panel = panel_rect(bar, work, 100.0, 40.0, 1.0);
+        assert!(panel.bottom - panel.top >= 1, "work bottom {work_bottom}");
+        assert!(panel.top >= bar.bottom);
+    }
 }

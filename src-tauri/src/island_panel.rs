@@ -10,8 +10,9 @@ pub(crate) mod placement;
 use crate::ipc::IpcError;
 use crate::shell_windows::{ISLAND_PANEL_LABEL, TOP_BAR_LABEL};
 use crate::surface_hide::{request_hide, Outcome, Reason};
+use crate::weather::WeatherTab;
 use placement::PxRect;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 pub const ISLAND_PANEL_OPEN_EVENT: &str = crate::contracts::events::ISLAND_PANEL_OPEN;
@@ -25,6 +26,14 @@ pub struct ShowIslandPanelRequest {
     pub anchor_width: f64,
     /// A second click on the pill closes an open panel instead of reopening it.
     pub toggle: bool,
+    /// The tab to open on (the pill's current page); absent keeps the panel's own rule.
+    pub tab: Option<WeatherTab>,
+}
+
+/// Payload of the `island-panel:open` event.
+#[derive(Clone, Copy, Debug, Serialize)]
+struct IslandPanelOpen {
+    tab: Option<WeatherTab>,
 }
 
 /// Opens (or, with `toggle`, closes) the panel under the pill.
@@ -118,8 +127,13 @@ fn place_and_show(panel: &WebviewWindow, request: &ShowIslandPanelRequest) -> Re
     panel
         .set_focus()
         .map_err(|error| format!("Failed to focus the island panel: {error}"))?;
-    crate::ipc::emit::to_label(panel, panel.label(), ISLAND_PANEL_OPEN_EVENT, ()).map_err(
-        |error| IpcError::unavailable(format!("Failed to publish island panel open event: {error}")),
+    let payload = IslandPanelOpen { tab: request.tab };
+    crate::ipc::emit::to_label(panel, panel.label(), ISLAND_PANEL_OPEN_EVENT, payload).map_err(
+        |error| {
+            IpcError::unavailable(format!(
+                "Failed to publish island panel open event: {error}"
+            ))
+        },
     )
 }
 

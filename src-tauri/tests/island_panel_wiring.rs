@@ -163,8 +163,14 @@ fn the_panel_has_no_backdrop_so_it_may_not_query_it() {
 
 #[test]
 fn media_control_is_callable_from_the_bar_middle_click_and_the_panel_transport_buttons() {
-    assert_eq!(windows_of("media_control"), set(&["island-panel", "top-bar"]));
-    assert_eq!(command("media_control").path, "media_session::media_control");
+    assert_eq!(
+        windows_of("media_control"),
+        set(&["island-panel", "top-bar"])
+    );
+    assert_eq!(
+        command("media_control").path,
+        "media_session::media_control"
+    );
 }
 
 /// Window labels of one `TOPICS` row, order-insensitive.
@@ -187,7 +193,10 @@ fn topic_row(topic: &str) -> BTreeSet<String> {
 #[test]
 fn media_and_system_status_admit_the_panel_in_the_topic_table_and_nothing_else_changed() {
     assert_eq!(topic_row("media"), set(&["island-panel", "top-bar"]));
-    assert_eq!(topic_row("system-status"), set(&["island-panel", "top-bar"]));
+    assert_eq!(
+        topic_row("system-status"),
+        set(&["island-panel", "top-bar"])
+    );
     // D1: the panel's 32-bar waveform strip follows the live peak feed.
     assert_eq!(topic_row("audio-peak"), set(&["island-panel", "top-bar"]));
     // Notification text and the private topics stay out of the panel.
@@ -219,7 +228,12 @@ fn the_panel_has_its_own_generated_capability_with_the_handshake_and_closing_ack
             "island-panel capability must allow {permission}: {held:?}"
         );
     }
-    for forbidden in ["allow-show-island-panel", "allow-get-backdrop-status"] {
+    for forbidden in [
+        "allow-show-island-panel",
+        "allow-get-backdrop-status",
+        // Weather state goes through its own narrow command; the generic UI-state writer stays out of the flyout.
+        "allow-save-ui-state",
+    ] {
         assert!(
             !held.iter().any(|p| p.contains(forbidden)),
             "island-panel capability must not hold {forbidden}"
@@ -246,9 +260,7 @@ fn the_top_bar_capability_can_show_hide_and_control_media() {
 fn the_window_is_registered_to_listen_to_its_own_open_and_closed_events() {
     let windows: serde_json::Value =
         serde_json::from_str(&read("ipc/windows.json")).expect("windows.json parses");
-    let entry = windows
-        .get(LABEL)
-        .expect("windows.json lists island-panel");
+    let entry = windows.get(LABEL).expect("windows.json lists island-panel");
     let core: Vec<&str> = entry["core"]
         .as_array()
         .expect("core list")
@@ -264,8 +276,14 @@ fn the_ui_state_feed_admits_the_panel_so_it_can_follow_the_theme() {
     let source = compact(&read("src/state_feed/topics.rs"));
     let marker = "constUI_STATE_WINDOWS:&[&str]=&[";
     let at = source.find(marker).expect("UI_STATE_WINDOWS const");
-    let list: String = source[at + marker.len()..].chars().take_while(|c| *c != ']').collect();
-    assert!(list.contains("\"island-panel\""), "UI_STATE_WINDOWS: {list}");
+    let list: String = source[at + marker.len()..]
+        .chars()
+        .take_while(|c| *c != ']')
+        .collect();
+    assert!(
+        list.contains("\"island-panel\""),
+        "UI_STATE_WINDOWS: {list}"
+    );
 }
 
 #[test]
@@ -287,7 +305,10 @@ fn both_events_are_in_the_contracts_inventory_and_have_constants() {
 #[test]
 fn the_window_is_a_lazy_idle_teardown_closing_motion_participant() {
     let lazy = read("src/lazy_windows/policy.rs");
-    assert!(const_list(&lazy, "LAZY_LABELS").contains(LABEL), "LAZY_LABELS");
+    assert!(
+        const_list(&lazy, "LAZY_LABELS").contains(LABEL),
+        "LAZY_LABELS"
+    );
     assert!(
         const_list(&lazy, "IDLE_TEARDOWN_LABELS").contains(LABEL),
         "IDLE_TEARDOWN_LABELS"
@@ -297,7 +318,10 @@ fn the_window_is_a_lazy_idle_teardown_closing_motion_participant() {
         "stateless flyouts are never prewarmed"
     );
     let hide = read("src/surface_hide/policy.rs");
-    assert!(const_list(&hide, "PARTICIPANTS").contains(LABEL), "PARTICIPANTS");
+    assert!(
+        const_list(&hide, "PARTICIPANTS").contains(LABEL),
+        "PARTICIPANTS"
+    );
     assert!(
         !const_list(&hide, "NEVER_ANIMATED").contains(LABEL),
         "participants and never-animated lists stay disjoint"
@@ -394,18 +418,218 @@ fn the_panel_never_logs_or_persists_media_text() {
     }
 }
 
-/// D1: the 32-bar strip row grows the window from 260 to 292 logical px; the shell registry and the pure placement
+/// Carousel + weather: the flyout is a fixed 380x600 logical window; the shell registry and the pure placement
 /// geometry must agree, or the window is clipped / leaves a gap.
 #[test]
-fn the_shell_window_height_and_the_placement_height_agree_at_292() {
+fn the_shell_window_height_and_the_placement_height_agree_at_600() {
     let shell = read("src/shell_windows.rs");
     assert!(
-        shell.contains("pub const ISLAND_PANEL_HEIGHT_LOGICAL: f64 = 292.0;"),
-        "shell_windows.rs ISLAND_PANEL_HEIGHT_LOGICAL must be 292.0"
+        shell.contains("pub const ISLAND_PANEL_HEIGHT_LOGICAL: f64 = 600.0;"),
+        "shell_windows.rs ISLAND_PANEL_HEIGHT_LOGICAL must be 600.0"
+    );
+    assert!(
+        shell.contains("pub const ISLAND_PANEL_WIDTH_LOGICAL: f64 = 380.0;"),
+        "shell_windows.rs ISLAND_PANEL_WIDTH_LOGICAL stays 380.0"
     );
     let placement = read("src/island_panel/placement.rs");
     assert!(
-        placement.contains("pub const PANEL_HEIGHT_LOGICAL: f64 = 292.0;"),
-        "placement.rs PANEL_HEIGHT_LOGICAL must be 292.0"
+        placement.contains("pub const PANEL_HEIGHT_LOGICAL: f64 = 600.0;"),
+        "placement.rs PANEL_HEIGHT_LOGICAL must be 600.0"
     );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pager + Wash: the pill pages the shared island page through its own narrow command and opens the panel on a tab.
+// Topic / refresher wiring: `island_glance_topic.rs`; pure policy: `island_glance_policy.rs`.
+
+/// Every non-test `.rs` file under `src/`, as `(relative path, text)`.
+fn src_files() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root().join("src"), &mut files);
+    files
+        .into_iter()
+        .filter(|path| {
+            !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("_tests.rs") || n == "tests.rs")
+        })
+        .map(|path| {
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|_| panic!("{} must be readable", path.display()))
+                .replace("\r\n", "\n");
+            (path.display().to_string(), text)
+        })
+        .collect()
+}
+
+fn set_island_page_body() -> String {
+    let (_, source) = src_files()
+        .into_iter()
+        .find(|(_, text)| text.contains("pub async fn set_island_page"))
+        .expect("a `pub async fn set_island_page` must exist under src/");
+    let at = source.find("pub async fn set_island_page").unwrap();
+    fn_body(&source[at..], "pub async fn set_island_page")
+}
+
+#[test]
+fn set_island_page_is_a_top_bar_only_async_command_in_the_inventory() {
+    let entry = command("set_island_page");
+    assert_eq!(entry.windows, vec!["top-bar".to_string()]);
+    assert_eq!(entry.thread.as_deref(), Some("async"));
+    assert!(
+        entry.path.ends_with("::set_island_page"),
+        "path {}",
+        entry.path
+    );
+    assert!(
+        root()
+            .join("permissions/autogenerated/set_island_page.toml")
+            .exists(),
+        "the generated permission file exists"
+    );
+}
+
+#[test]
+fn set_island_page_is_granted_to_the_top_bar_and_not_to_the_panel_or_the_weather_commands() {
+    assert!(
+        permissions("top-bar")
+            .iter()
+            .any(|p| p.contains("allow-set-island-page")),
+        "top-bar must allow set_island_page"
+    );
+    assert!(
+        !permissions(LABEL)
+            .iter()
+            .any(|p| p.contains("allow-set-island-page")),
+        "the panel writes through save_weather_state, not set_island_page"
+    );
+    // The bar never fetches weather and never writes the weather section generically.
+    for forbidden in [
+        "allow-weather-forecast",
+        "allow-weather-search-cities",
+        "allow-save-weather-state",
+    ] {
+        assert!(
+            !permissions("top-bar").iter().any(|p| p.contains(forbidden)),
+            "top-bar must not hold {forbidden}"
+        );
+    }
+    for name in ["weather_forecast", "weather_search_cities", "save_weather_state"] {
+        assert!(
+            !windows_of(name).contains("top-bar"),
+            "{name} stays closed to top-bar"
+        );
+    }
+}
+
+#[test]
+fn set_island_page_authorizes_first_then_admits_the_mutation_and_writes_only_last_tab() {
+    let body = set_island_page_body();
+    let authorize = body
+        .find("authorize")
+        .expect("set_island_page calls crate::ipc::policy::authorize");
+    let admit = body
+        .find("admit_mutation")
+        .expect("set_island_page admits the mutation like save_weather_state");
+    assert!(
+        authorize < admit,
+        "authorize runs before admit_mutation (caller check first)"
+    );
+    assert!(
+        body.contains("run_blocking_ipc"),
+        "the store write runs on the blocking pool"
+    );
+    assert!(
+        body.contains("UiStateSectionName::Weather"),
+        "writes the `weather` section"
+    );
+    assert!(body.contains("last_tab"), "writes last_tab");
+    assert!(
+        body.contains("notify_changed"),
+        "notifies the feed when the page changed"
+    );
+    assert!(
+        body.contains("default") || body.contains("Default"),
+        "creates the default weather state when the section is absent"
+    );
+    for untouched in [
+        "cities",
+        "units",
+        "default_city_id",
+        "active_city_id",
+        "SearchUsage",
+        "Preferences",
+        "Themes",
+    ] {
+        assert!(
+            !compact(&body).contains(&format!(".{untouched}=")),
+            "set_island_page must never assign {untouched}"
+        );
+    }
+    for other in ["Preferences", "Themes", "LauncherOrder", "ControlOrder", "SearchUsage", "SearchPanel"] {
+        assert!(
+            !body.contains(&format!("UiStateSectionName::{other}")),
+            "never the {other} section"
+        );
+    }
+}
+
+#[test]
+fn the_show_request_carries_an_optional_tab_and_the_open_event_forwards_it() {
+    let source = read("src/island_panel.rs");
+    let compacted = compact(&source);
+    assert!(
+        compacted.contains("tab:Option<"),
+        "ShowIslandPanelRequest gains `tab: Option<WeatherTab>`"
+    );
+    assert!(
+        source.contains("request.tab") || source.contains("tab: request"),
+        "place_and_show reads the requested tab"
+    );
+    assert!(
+        !compacted.contains("ISLAND_PANEL_OPEN_EVENT,()"),
+        "the open event no longer carries `()`: its payload holds the tab (null when absent)"
+    );
+    assert!(
+        source.contains("serde::Serialize") || source.contains("Serialize"),
+        "the open payload is a serialized struct"
+    );
+}
+
+#[test]
+fn the_generated_bindings_carry_the_tab_the_command_and_the_glance_type() {
+    let bindings = fs::read_to_string(root().join("../src/ipc/bindings.ts"))
+        .expect("bindings.ts")
+        .replace("\r\n", "\n");
+    let compacted = compact(&bindings);
+    assert!(
+        bindings.contains("\"set_island_page\": [\"top-bar\"]"),
+        "COMMAND_WINDOWS[set_island_page]"
+    );
+    assert!(bindings.contains("setIslandPage"), "setIslandPage command wrapper");
+    assert!(compacted.contains("\"set_island_page\",{page}"), "invokes with {{ page }}");
+    assert!(
+        compacted.contains("exporttypeShowIslandPanelRequest={")
+            && compacted.contains("tab:WeatherTab|null"),
+        "ShowIslandPanelRequest.tab: WeatherTab | null"
+    );
+    for field in ["page:WeatherTab", "units:WeatherUnits", "hasCity:boolean", "weather:IslandGlanceWeather|null"] {
+        assert!(compacted.contains(field), "IslandGlance carries {field}");
+    }
+    for field in ["cityName:string", "tempC:number", "weatherCode:number", "isDay:boolean", "fetchedAtMs:number"] {
+        assert!(compacted.contains(field), "the glance weather carries {field}");
+    }
 }

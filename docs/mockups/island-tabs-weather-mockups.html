@@ -1,0 +1,1454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island panel: tab switcher + ambient weather</title>
+<style>
+
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --flyout: rgb(17, 22, 33);
+    --raised: rgba(24, 30, 43, 0.985);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --active: rgba(138, 167, 255, 0.24);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --warn: #ffd54f;
+    --err: #ff7789;
+    --rain: #8aa7ff;
+    --shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.48);
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code, kbd { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--overlay); }
+  .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  .page { max-width: 1320px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 980px; }
+  .notes { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+  .globals { display: flex; gap: 16px; align-items: center; margin-top: 10px; color: var(--muted); font-size: 12px; }
+  .globals label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+  section.dir { margin-top: 56px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
+  .vhead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .vhead .tag { font: 600 12px var(--mono); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 999px; padding: 1px 9px; }
+  .vhead h2 { margin: 0; font-size: 18px; color: var(--strong); font-weight: 600; }
+  .vhead p { margin: 0; color: var(--muted); flex-basis: 100%; max-width: 1000px; }
+  .dgrid { display: grid; grid-template-columns: 404px 404px minmax(280px, 1fr); gap: 20px; margin-top: 16px; align-items: start; }
+  @media (max-width: 1240px) { .dgrid { grid-template-columns: 404px 404px; } .dnotes { grid-column: 1 / -1; } }
+  @media (max-width: 860px) { .dgrid { grid-template-columns: 404px; } }
+  .dnotes { font-size: 12px; color: var(--muted); display: grid; gap: 10px; }
+  .dnotes h3 { margin: 0 0 2px; font-size: 12px; color: var(--strong); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+  .dnotes ul { margin: 0; padding-left: 16px; }
+  .dnotes li { margin: 2px 0; }
+  .dnotes .box { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); padding: 10px 12px; }
+
+  /* ---------- stage chrome ---------- */
+  .stagewrap { display: grid; gap: 8px; }
+  .stagecap { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--subtle); }
+  .stagecap b { color: var(--muted); font-weight: 600; }
+  .demo { display: flex; gap: 4px; flex-wrap: wrap; }
+  .demo button { border: 1px solid var(--border-soft); background: transparent; border-radius: 999px; padding: 1px 8px; font-size: 11px; color: var(--muted); }
+  .demo button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--strong); }
+  .desk { background: radial-gradient(120% 90% at 50% 0%, #1a2238 0%, #0b0f19 60%); border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 0 0 16px; overflow: hidden; }
+  .mbar { height: 30px; background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: var(--inset); display: flex; align-items: center; justify-content: center; position: relative; font-size: 11px; color: var(--subtle); }
+  .mbar .clock { position: absolute; right: 10px; }
+  .mbar .ws { position: absolute; left: 10px; }
+  .pill { height: 22px; min-width: 84px; padding: 0 10px 0 4px; border-radius: 11px; background: #000; border: 1px solid rgba(255,255,255,.1); display: flex; align-items: center; gap: 6px; box-shadow: 0 0 0 3px rgba(138,167,255,.18); }
+  .pill .pp { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.12); }
+  .pill .bars { display: flex; gap: 2px; align-items: center; height: 12px; }
+  .pill .bars i { width: 2px; height: 12px; border-radius: 1px; background: #cfe0ff; transform-origin: center; animation: pb 1s ease-in-out infinite alternate; }
+  .pill .wxh { margin-left: 2px; display: grid; place-items: center; opacity: .9; }
+  @keyframes pb { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+  .stage { display: flex; justify-content: center; padding-top: 8px; position: relative; }
+  .sizecap { text-align: center; font: 11px var(--mono); color: var(--subtle); padding-top: 8px; }
+  .sizecap b { color: var(--accent); font-weight: 600; }
+  .toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: #000; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 11px; color: var(--muted); z-index: 30; pointer-events: none; }
+
+  /* ---------- panel base (mirrors IslandPanelSurface) ---------- */
+  .measure { width: 380px; display: flex; flex-direction: column; }
+  .panel { width: 380px; background: var(--flyout); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big), var(--inset); padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; position: relative; isolation: isolate; overflow: hidden; }
+  .panel > * { position: relative; z-index: 1; }
+  .backdrop { position: absolute; inset: 0; z-index: 0 !important; pointer-events: none; transition: opacity 320ms var(--ease), background 320ms var(--ease); }
+  .backdrop.duo { background: radial-gradient(140% 90% at 18% 0%, #3a2350 0%, #1a1530 45%, rgb(17,22,33) 100%); opacity: .9; }
+
+  .mrow { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center; }
+  .art { width: 52px; height: 52px; border-radius: var(--r-md); background: linear-gradient(135deg, #b48cff, #3a2160); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); position: relative; overflow: hidden; }
+  .art::after { content: ''; position: absolute; inset: 22% 22%; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); }
+  .meta { min-width: 0; }
+  .meta p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mt { color: var(--strong); font-weight: 600; font-size: 14px; }
+  .ms { color: var(--muted); font-size: 12px; }
+  .src { display: flex; gap: 6px; align-items: center; color: var(--subtle); font-size: 11.5px; margin-top: 2px; }
+  .appi { width: 16px; height: 16px; border-radius: 4px; background: #1ed760; display: inline-block; }
+  .wave { display: flex; justify-content: center; align-items: center; gap: 3px; height: 18px; }
+  .wave i { width: 3px; height: 18px; border-radius: 2px; background: #d9c6ff; animation: pb 900ms ease-in-out infinite alternate; transform-origin: center; }
+  .transport { display: flex; justify-content: center; gap: 14px; }
+  .tbtn { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--control); display: grid; place-items: center; }
+  .tbtn:hover { background: var(--hover); }
+  .tbtn.pri { background: var(--strong); color: #0b0f19; }
+  .rings { display: flex; gap: 12px; }
+  .ring-item { flex: 1; display: grid; grid-template-columns: 44px 1fr; grid-template-rows: 1fr 1fr; column-gap: 10px; align-items: center; min-width: 0; text-align: left; background: none; border: 0; padding: 0; border-radius: var(--r-md); }
+  .ring-wrap { grid-row: 1 / 3; position: relative; width: 44px; height: 44px; display: grid; place-items: center; }
+  .ring-wrap svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ring-wrap .trk { fill: none; stroke: var(--control); stroke-width: 3.5; }
+  .ring-wrap .fil { fill: none; stroke-width: 3.5; stroke-linecap: round; }
+  .ring-val { font-size: 11px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; position: relative; }
+  .ring-lab { align-self: end; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+  .ring-det { align-self: start; color: var(--subtle); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* mini media row (used when weather is expanded in some directions) */
+  .mini { display: grid; grid-template-columns: 30px 1fr auto auto; gap: 10px; align-items: center; }
+  .mini .art { width: 30px; height: 30px; border-radius: 6px; }
+  .mini .art::after { inset: 25%; border-width: 1.5px; }
+  .mini .tbtn { width: 30px; height: 30px; }
+  .chipstat { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; gap: 8px; }
+  .chipstat b { color: var(--text); font-weight: 600; }
+
+  /* ---------- shared weather atoms ---------- */
+  .ico { display: inline-grid; place-items: center; flex: none; }
+  .ico svg { display: block; }
+  .btn { border: 1px solid var(--border-soft); background: var(--control); border-radius: var(--r-md); padding: 3px 10px; font-size: 12px; color: var(--text); }
+  .btn:hover { background: var(--hover); }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--text); background: var(--control); }
+  .iconbtn { width: 28px; height: 28px; border-radius: var(--r-md); border: 0; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
+  .iconbtn:hover { background: var(--control); color: var(--text); }
+  .iconbtn:disabled { opacity: .3; cursor: default; background: none; }
+  .seg { display: inline-flex; border: 1px solid var(--border-soft); border-radius: 999px; padding: 2px; background: rgba(0,0,0,.2); }
+  .seg button { border: 0; background: transparent; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; color: var(--muted); min-width: 30px; }
+  .seg button[aria-pressed="true"] { background: var(--active); color: var(--strong); }
+  .mut { color: var(--muted); }
+  .sub { color: var(--subtle); }
+  .rainc { color: var(--rain); }
+  .tabnum { font-variant-numeric: tabular-nums; }
+
+  .sumrow { display: grid; grid-template-columns: 28px 1fr auto 20px; gap: 10px; align-items: center; width: 100%; text-align: left; border: 1px solid var(--border-soft); background: var(--overlay); border-radius: var(--r-md); padding: 6px 10px; min-height: 42px; }
+  .sumrow:hover { background: var(--hover); border-color: var(--accent-border); }
+  .sumrow .l1 { color: var(--strong); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sumrow .l1 .t { font-size: 15px; margin-right: 6px; }
+  .sumrow .l2 { color: var(--subtle); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chev { transition: transform 200ms var(--ease); color: var(--muted); }
+  [aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+  .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
+  .chip { flex: none; display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border-soft); background: transparent; border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--muted); }
+  .chip[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--strong); }
+  .chip .star { color: var(--warn); font-size: 10px; }
+  .chip.add { color: var(--accent); border-style: dashed; }
+
+  .cur { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; }
+  .cur .big { font-size: 40px; line-height: 1; font-weight: 300; color: var(--strong); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .cur .cond { color: var(--strong); font-weight: 600; }
+  .cur .feel { color: var(--muted); font-size: 12px; }
+  .cur .hl { text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cur .hl b { color: var(--text); font-weight: 600; }
+
+  .precip { display: grid; gap: 6px; }
+  .precip .head { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text); }
+  .precip .head .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rain); }
+  .pbars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; align-items: end; height: 22px; }
+  .pbars i { background: var(--rain); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .85; }
+  .pbars i.z { background: var(--control); opacity: 1; }
+  .paxis { display: flex; justify-content: space-between; font-size: 10px; color: var(--subtle); }
+
+  .hourly { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; margin: 0 -4px; padding: 0 4px 2px; list-style: none; }
+  .hourly li { flex: none; width: 42px; display: grid; justify-items: center; gap: 3px; padding: 4px 0; border-radius: var(--r-md); }
+  .hourly li:first-child { background: var(--overlay); }
+  .hourly .h { font-size: 10.5px; color: var(--subtle); }
+  .hourly b { font-size: 12.5px; color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hourly .pp { font-size: 10px; color: var(--rain); min-height: 13px; }
+  .hourly .sunev { font-size: 10px; color: var(--warn); min-height: 13px; }
+
+  .daily { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+  .daily li { display: grid; grid-template-columns: 46px 22px 32px 30px 1fr 30px; gap: 6px; align-items: center; height: 28px; font-size: 12px; border-top: 1px solid var(--border-soft); }
+  .daily li:first-child { border-top: 0; }
+  .daily .d { color: var(--text); }
+  .daily .pp { font-size: 10.5px; color: var(--rain); text-align: right; }
+  .daily .lo { color: var(--subtle); text-align: right; font-variant-numeric: tabular-nums; }
+  .daily .hi { color: var(--strong); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .rbar { display: block; position: relative; height: 4px; border-radius: 2px; background: var(--control); }
+  .rbar i { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+  .rbar em { position: absolute; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: #fff; border: 2px solid var(--flyout); transform: translateX(-50%); }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .tile { border: 1px solid var(--border-soft); background: var(--overlay); border-radius: var(--r-md); padding: 6px 8px; min-width: 0; }
+  .tile .k { display: block; font-size: 10.5px; color: var(--subtle); text-transform: uppercase; letter-spacing: .04em; }
+  .tile b { display: block; color: var(--strong); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .s { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .wfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--subtle); }
+  .wfoot .r { display: flex; gap: 6px; align-items: center; }
+  .sect { font-size: 10.5px; color: var(--subtle); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; font-weight: 600; }
+
+  .banner { display: flex; gap: 8px; align-items: center; border-radius: var(--r-md); padding: 6px 10px; font-size: 12px; }
+  .banner.warn { background: rgba(245,191,92,.12); border: 1px solid rgba(245,191,92,.4); color: #ffe7b0; }
+  .banner.err { background: rgba(255,84,104,.12); border: 1px solid rgba(255,119,137,.42); color: #ffdfe4; }
+  .banner .btn { margin-left: auto; }
+  .stale .wdata { opacity: .72; }
+  .errcard { border: 1px dashed rgba(255,119,137,.42); border-radius: var(--r-md); padding: 14px; display: grid; gap: 6px; justify-items: start; }
+  .errcard b { color: var(--strong); }
+
+  /* empty state */
+  .empty { display: grid; gap: 8px; border: 1px dashed var(--border); border-radius: var(--r-md); padding: 14px; background: rgba(138,167,255,.04); }
+  .empty h4 { margin: 0; color: var(--strong); font-size: 14px; font-weight: 600; }
+  .empty p { margin: 0; color: var(--muted); font-size: 12px; }
+
+  /* combobox + results */
+  .cb { position: relative; display: grid; gap: 4px; }
+  .cb input { width: 100%; height: 32px; border-radius: var(--r-md); border: 1px solid var(--border); background: rgba(0,0,0,.28); padding: 0 10px 0 30px; color: var(--strong); outline: none; }
+  .cb input:focus { border-color: var(--accent-border); box-shadow: 0 0 0 2px rgba(160,190,255,.35); }
+  .cb .mag { position: absolute; left: 9px; top: 8px; color: var(--subtle); pointer-events: none; }
+  .results { font-size: 12px; }
+  .results .hint { color: var(--subtle); padding: 4px 2px; font-size: 11.5px; }
+  .results ul { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-panel); max-height: 176px; overflow: auto; }
+  .results li { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+  .results li[aria-selected="true"], .results li:hover { background: var(--hover); }
+  .results li[aria-disabled="true"] { opacity: .55; cursor: default; }
+  .results li b { color: var(--strong); font-weight: 600; }
+  .results li .rg { color: var(--muted); grid-column: 1; font-size: 11.5px; }
+  .results li .lt { grid-row: 1 / 3; grid-column: 2; align-self: center; color: var(--subtle); font-size: 11px; text-align: right; }
+  .results mark { background: none; color: var(--accent); font-weight: 700; }
+
+  /* manager */
+  .mgr { display: grid; gap: 10px; }
+  .mgr-h { display: flex; align-items: center; gap: 8px; }
+  .mgr-h b { color: var(--strong); font-size: 14px; }
+  .mgr-h .btn { margin-left: auto; }
+  .saved { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .saved li { display: grid; grid-template-columns: 28px 1fr auto auto auto auto; gap: 2px; align-items: center; border-radius: var(--r-md); padding: 2px 2px; }
+  .saved li:hover, .saved li:focus-within { background: var(--overlay); }
+  .saved .nm { text-align: left; background: none; border: 0; padding: 3px 4px; border-radius: 6px; min-width: 0; }
+  .saved .nm b { display: block; color: var(--strong); font-weight: 600; font-size: 12.5px; }
+  .saved .nm span { display: block; color: var(--subtle); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .saved .tmp { color: var(--text); font-variant-numeric: tabular-nums; padding: 0 6px; font-size: 12.5px; }
+  .starbtn { width: 28px; height: 28px; border: 0; background: none; border-radius: var(--r-md); color: var(--subtle); font-size: 14px; }
+  .starbtn[aria-pressed="true"] { color: var(--warn); }
+  .starbtn:hover { background: var(--control); }
+  .undo { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); background: #000; border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px 6px 4px 10px; }
+  .undo .btn { margin-left: auto; }
+  .fine { font-size: 11px; color: var(--subtle); margin: 0; }
+
+  /* ---------- direction-specific ---------- */
+  /* B tabs */
+  .tabs { display: flex; gap: 4px; padding: 3px; background: rgba(0,0,0,.25); border-radius: 999px; border: 1px solid var(--border-soft); }
+  .tabs [role="tab"] { flex: 1; border: 0; background: transparent; border-radius: 999px; padding: 4px 8px; font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; justify-content: center; align-items: center; }
+  .tabs [role="tab"][aria-selected="true"] { background: var(--active); color: var(--strong); font-weight: 600; }
+  .bhead { display: flex; gap: 8px; align-items: center; }
+  .citybtn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 2px 6px; margin-left: -6px; border-radius: var(--r-md); color: var(--strong); font-weight: 600; font-size: 14px; }
+  .citybtn:hover { background: var(--control); }
+  .citybtn .star { color: var(--warn); font-size: 10px; }
+  .pop { position: absolute; left: 12px; right: 12px; top: 92px; z-index: 20 !important; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 10px; box-shadow: var(--shadow-big); animation: popin 160ms var(--ease); }
+  @keyframes popin { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+
+  /* C drawer */
+  .pulltab { align-self: center; margin-top: -1px; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 12px 12px; background: var(--flyout); padding: 3px 14px 5px; display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text); box-shadow: var(--shadow-panel); position: relative; z-index: 2; }
+  .pulltab:hover { background: #18203a; }
+  .drawer { margin-top: 6px; width: 380px; background: var(--flyout); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big), var(--inset); display: grid; grid-template-columns: 118px 1fr; min-height: 320px; overflow: hidden; animation: drawin 240ms var(--ease); }
+  @keyframes drawin { from { opacity: 0; transform: translateY(-10px); } }
+  .rail { border-right: 1px solid var(--border-soft); padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; background: rgba(0,0,0,.18); }
+  .rail [role="tab"] { text-align: left; border: 0; background: transparent; border-radius: var(--r-md); padding: 5px 7px; display: grid; grid-template-columns: 1fr auto; gap: 0 4px; }
+  .rail [role="tab"][aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  .rail .n { color: var(--strong); font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rail .t { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .rail .s2 { grid-column: 1 / 3; color: var(--subtle); font-size: 10.5px; display: flex; gap: 4px; align-items: center; }
+  .rail .tools { margin-top: auto; display: grid; gap: 4px; }
+  .rail .editrow { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 3px 4px; border-radius: var(--r-md); background: var(--overlay); }
+  .rail .editrow .n { font-size: 11.5px; }
+  .rail .editrow .acts { display: flex; }
+  .rail .editrow .iconbtn { width: 20px; height: 22px; font-size: 11px; }
+  .dpane { padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .hgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+  .hgrid div { display: grid; justify-items: center; gap: 1px; font-size: 10.5px; color: var(--subtle); padding: 3px 0; }
+  .hgrid b { color: var(--strong); font-size: 12px; font-weight: 600; }
+  .drawer .daily li { grid-template-columns: 34px 20px 1fr 26px 26px; }
+
+  /* D twin card + ambient */
+  .twin { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; padding: 4px; margin: -4px; border-radius: var(--r-md); }
+  .twin:hover { background: var(--overlay); }
+  .wtile { width: 52px; height: 52px; border-radius: var(--r-md); display: grid; place-items: center; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .twin .big { font-size: 28px; font-weight: 300; color: var(--strong); font-variant-numeric: tabular-nums; }
+  .amb-rain { background: linear-gradient(170deg, #1d3354 0%, #142036 40%, rgb(17,22,33) 100%); }
+  .amb-drizzle { background: linear-gradient(170deg, #1f3047 0%, #152033 40%, rgb(17,22,33) 100%); }
+  .amb-clear { background: linear-gradient(170deg, #1d3d6e 0%, #16294a 40%, rgb(17,22,33) 100%); }
+  .amb-night { background: linear-gradient(170deg, #1a1d4a 0%, #121638 40%, rgb(17,22,33) 100%); }
+  .amb-cloudy, .amb-fog { background: linear-gradient(170deg, #2a313d 0%, #1b212c 40%, rgb(17,22,33) 100%); }
+  .amb-partly { background: linear-gradient(170deg, #22385a 0%, #172540 40%, rgb(17,22,33) 100%); }
+  .amb-pnight { background: linear-gradient(170deg, #1d2346 0%, #151a36 40%, rgb(17,22,33) 100%); }
+  .amb-storm { background: linear-gradient(170deg, #2b2148 0%, #1b1734 40%, rgb(17,22,33) 100%); }
+  .amb-snow { background: linear-gradient(170deg, #2b3a4f 0%, #1c2638 40%, rgb(17,22,33) 100%); }
+  .pager { display: flex; align-items: center; gap: 6px; }
+  .dots { display: flex; gap: 5px; align-items: center; flex: 1; justify-content: center; }
+  .dots button { width: 7px; height: 7px; padding: 0; border-radius: 50%; border: 0; background: rgba(255,255,255,.25); }
+  .dots button[aria-selected="true"] { background: #fff; width: 18px; border-radius: 4px; }
+  .dots button.def::after { content: ''; }
+  .hero { text-align: center; display: grid; gap: 2px; }
+  .hero .city { color: var(--strong); font-weight: 600; font-size: 15px; }
+  .hero .big { font-size: 56px; font-weight: 200; line-height: 1; color: var(--strong); font-variant-numeric: tabular-nums; }
+  .hero .cond { color: var(--muted); font-size: 12.5px; }
+  .curve { width: 100%; height: 86px; display: block; }
+  .chiprow { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .chiprow .tile { flex: none; min-width: 92px; }
+  .sheet { position: absolute; inset: 0; z-index: 25 !important; display: flex; flex-direction: column; justify-content: flex-end; background: rgba(5,7,12,.55); }
+  .sheet > div { background: var(--raised); border-top: 1px solid var(--border); border-radius: 14px 14px 0 0; padding: 12px 16px 14px; max-height: 92%; overflow: auto; animation: sheetin 220ms var(--ease); }
+  @keyframes sheetin { from { transform: translateY(24px); opacity: 0; } }
+
+  /* E gauge */
+  .gauge { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: center; }
+  .gauge svg { width: 130px; height: 74px; }
+  .gauge .facts { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .gauge .facts b { color: var(--strong); font-weight: 600; }
+  .ring-item.wx { cursor: pointer; padding: 2px; margin: -2px; }
+  .ring-item.wx:hover { background: var(--overlay); }
+  .ring-item.wx[aria-expanded="true"] { background: var(--accent-soft); }
+
+  /* F timeline */
+  .sumspark { display: block; }
+  .chart { position: relative; border-radius: var(--r-md); background: rgba(0,0,0,.22); border: 1px solid var(--border-soft); cursor: crosshair; }
+  .chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chart svg { display: block; width: 100%; height: 150px; }
+  .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; font-size: 12px; min-height: 40px; }
+  .readout .rt { font-size: 22px; font-weight: 300; color: var(--strong); grid-row: 1 / 3; font-variant-numeric: tabular-nums; }
+  .readout .r1 { color: var(--strong); font-weight: 600; }
+  .readout .r2 { color: var(--muted); font-size: 11.5px; }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .tbl td { padding: 3px 2px; border-top: 1px solid var(--border-soft); }
+  .tbl tr:first-child td { border-top: 0; }
+  .tbl .w { width: 24px; }
+  .palette { position: absolute; left: 10px; right: 10px; top: 10px; z-index: 30 !important; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big); padding: 8px; display: grid; gap: 6px; animation: popin 140ms var(--ease); }
+  .palette .grp { font-size: 10.5px; color: var(--subtle); text-transform: uppercase; letter-spacing: .06em; padding: 4px 6px 2px; }
+  .palette ul { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
+  .palette li { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+  .palette li[aria-selected="true"] { background: var(--hover); }
+  .palette li .rg { color: var(--subtle); font-size: 11px; }
+  .palette li .k { font-size: 10.5px; color: var(--subtle); }
+  .palette .acts { display: flex; gap: 2px; }
+  .palette .hintbar { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10.5px; color: var(--subtle); padding: 4px 6px 0; border-top: 1px solid var(--border-soft); }
+
+  /* G board */
+  .board { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .brow { display: grid; grid-template-columns: 1fr 22px 92px 44px; gap: 8px; align-items: center; width: 100%; text-align: left; border: 1px solid var(--border-soft); background: var(--overlay); border-radius: var(--r-md); padding: 6px 10px; }
+  .brow:hover { border-color: var(--accent-border); background: var(--hover); }
+  .brow .nm b { color: var(--strong); font-weight: 600; font-size: 13px; }
+  .brow .nm .star { color: var(--warn); font-size: 10px; margin-left: 4px; font-style: normal; }
+  .brow .nm span { display: block; color: var(--subtle); font-size: 11px; }
+  .brow .now { font-size: 20px; font-weight: 300; color: var(--strong); text-align: right; font-variant-numeric: tabular-nums; }
+  .brow .rng { display: grid; gap: 3px; font-size: 10px; color: var(--subtle); }
+  .brow .rng .lh { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .erow { display: grid; grid-template-columns: 28px 1fr auto auto auto; gap: 2px; align-items: center; border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 2px 4px; }
+  .erow .nm b { color: var(--strong); font-size: 12.5px; }
+  .erow .nm span { display: block; color: var(--subtle); font-size: 11px; }
+  .backbtn { display: inline-flex; gap: 4px; align-items: center; border: 0; background: none; color: var(--accent); padding: 2px 4px; margin-left: -4px; border-radius: 6px; font-size: 12px; }
+
+  /* comparison */
+  table.cmp { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+  table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+  table.cmp th { color: var(--strong); font-weight: 600; background: var(--overlay); }
+  table.cmp td { color: var(--muted); }
+  table.cmp td:first-child { color: var(--text); font-weight: 600; white-space: nowrap; }
+  table.cmp tr.rec td { background: rgba(138,167,255,.07); }
+  .score { font-family: var(--mono); color: var(--accent); }
+  .recbox { margin-top: 18px; border: 1px solid var(--accent-border); background: rgba(138,167,255,.06); border-radius: var(--r-lg); padding: 16px 18px; }
+  .recbox h3 { margin: 0 0 6px; color: var(--strong); font-size: 15px; }
+  .recbox p, .recbox li { color: var(--muted); }
+
+  /* reduced motion: real media query + page-level simulation */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+  body.rm *, body.rm *::before, body.rm *::after { animation: none !important; transition: none !important; }
+  body.rm .wave i, body.rm .pill .bars i { transform: scaleY(.5); }
+
+  /* ================= round 2 additions ================= */
+  .panel { outline: none; }
+  .tabshell { gap: 10px; }
+  .tabshell .col { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; min-width: 0; position: relative; z-index: 1; }
+  .panel.has-rail { flex-direction: row; gap: 0; padding-left: 8px; }
+  .tabbody { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+  .tabbody:focus { outline: none; }
+  .tabbody.slide-l { animation: slidel 220ms var(--ease); }
+  .tabbody.slide-r { animation: slider 220ms var(--ease); }
+  .tabbody.fade { animation: fadein 160ms var(--ease); }
+  @keyframes slidel { from { opacity: 0; transform: translateX(18px); } }
+  @keyframes slider { from { opacity: 0; transform: translateX(-18px); } }
+  @keyframes fadein { from { opacity: 0; } }
+  .backdrop.media-duo { background: radial-gradient(140% 70% at 18% 0%, #3a2350 0%, #1a1530 45%, rgb(17,22,33) 100%); opacity: .9; }
+  .ph { font-size: 10px; color: var(--subtle); border: 1px dashed var(--border); border-radius: 999px; padding: 0 6px; margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
+  .up { color: var(--ok); }
+  .down { color: var(--err); }
+  .ti { display: inline-grid; place-items: center; flex: none; }
+  .ti svg { display: block; }
+  .stagecap .rbtns { display: flex; gap: 4px; }
+  .stagecap .rbtns button { border: 1px dashed var(--border-soft); background: transparent; border-radius: 999px; padding: 1px 8px; font-size: 11px; color: var(--subtle); }
+  .stagecap .rbtns button:hover { color: var(--text); }
+  .stagecap { flex-wrap: wrap; gap: 4px; }
+
+  /* tall media pane (fixed-height windows) */
+  .media.tall { display: grid; gap: 10px; justify-items: center; text-align: center; }
+  .media.tall .art { width: 116px; height: 116px; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.08); }
+  .media.tall .meta { width: 100%; }
+  .media.tall .src { justify-content: center; }
+  .media.tall .wave { width: 100%; }
+
+  /* sky weather pane */
+  .sky .hero .big { font-size: 44px; }
+  .sky .hero { gap: 0; }
+  .sky .precip { gap: 4px; }
+  .sky .curve { height: 78px; }
+  .sky .tiles4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .sky .tiles4 .tile { padding: 4px 7px; }
+  .sky .tiles4 .tile b { font-size: 13px; }
+  .sky .daily li { height: 25px; }
+
+  /* S1 adaptive segmented */
+  .swrow { display: flex; gap: 6px; align-items: center; position: relative; }
+  .seg1 { display: flex; gap: 3px; padding: 3px; background: rgba(0,0,0,.28); border: 1px solid var(--border-soft); border-radius: 999px; flex: 1; min-width: 0; }
+  .seg1 [role="tab"] { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; border-radius: 999px; height: 28px; padding: 0 9px; color: var(--muted); font-size: 12px; position: relative; transition: flex-grow 220ms var(--ease), background 160ms; white-space: nowrap; min-width: 34px; }
+  .seg1[data-few="true"] [role="tab"] { flex: 1 1 0; }
+  .seg1[data-few="false"] [role="tab"][aria-selected="true"] { flex-grow: 1; }
+  .seg1 [role="tab"]:hover { color: var(--text); background: var(--control); }
+  .seg1 [role="tab"][aria-selected="true"] { background: var(--active); color: var(--strong); font-weight: 600; }
+  .pk { font-size: 11px; color: var(--subtle); font-variant-numeric: tabular-nums; font-weight: 400; display: inline-flex; align-items: center; gap: 2px; }
+  [aria-selected="true"] .pk { color: var(--muted); }
+  .bdg { position: absolute; top: 2px; right: 3px; min-width: 14px; height: 14px; border-radius: 7px; background: var(--accent); color: #0b0f19; font-size: 9.5px; font-weight: 700; display: grid; place-items: center; padding: 0 3px; line-height: 1; }
+  .bdg.dot { min-width: 6px; width: 6px; height: 6px; padding: 0; top: 5px; right: 6px; }
+  .bdg.dot.up { background: var(--ok); }
+  .morebtn { height: 34px; border-radius: 999px; border: 1px solid var(--border-soft); background: rgba(0,0,0,.28); color: var(--muted); padding: 0 10px; display: inline-flex; gap: 4px; align-items: center; font-size: 12px; flex: none; position: relative; }
+  .morebtn[aria-expanded="true"] { border-color: var(--accent-border); color: var(--strong); }
+  .menu { position: absolute; z-index: 35 !important; min-width: 190px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big); padding: 4px; display: grid; gap: 1px; animation: popin 140ms var(--ease); }
+  .menu button { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 8px; align-items: center; text-align: left; border: 0; background: transparent; border-radius: 6px; padding: 6px 8px; font-size: 12.5px; color: var(--text); }
+  .menu button:hover, .menu button:focus-visible { background: var(--hover); }
+  .menu .kb { font: 10.5px var(--mono); color: var(--subtle); }
+  .menu hr { border: 0; border-top: 1px solid var(--border-soft); margin: 3px 4px; }
+
+  /* S2 peek strip */
+  .strip { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent); }
+  .strip::-webkit-scrollbar { display: none; }
+  .pills { display: flex; gap: 6px; padding: 2px 22px 2px 2px; width: max-content; }
+  .pills [role="tab"] { border: 1px solid var(--border-soft); border-radius: 999px; padding: 4px 11px; display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); background: rgba(0,0,0,.2); white-space: nowrap; }
+  .pills [role="tab"]:hover { border-color: var(--accent-border); color: var(--text); }
+  .pills [role="tab"][aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--strong); font-weight: 600; }
+  .addpill { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px dashed var(--accent-border); background: transparent; color: var(--accent); display: grid; place-items: center; }
+
+  /* S3 rail */
+  .rail2 { width: 46px; flex: none; display: flex; flex-direction: column; gap: 3px; align-items: center; padding: 2px 6px 2px 0; border-right: 1px solid var(--border-soft); margin-right: 12px; position: relative; z-index: 2; }
+  .rail2 [role="tab"], .rail2 .rbtn { width: 40px; min-height: 44px; display: grid; justify-items: center; align-content: center; gap: 2px; border: 0; background: transparent; border-radius: 10px; color: var(--muted); position: relative; padding: 4px 0; font-size: 9.5px; font-variant-numeric: tabular-nums; }
+  .rail2 [role="tab"]:hover, .rail2 .rbtn:hover { background: var(--control); color: var(--text); }
+  .rail2 [role="tab"][aria-selected="true"] { background: var(--active); color: var(--strong); }
+  .rail2 [role="tab"][aria-selected="true"]::before { content: ''; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 3px; border-radius: 2px; background: var(--accent); }
+  .rail2 .tip { position: absolute; left: 46px; top: 50%; transform: translateY(-50%); background: #000; border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; font-size: 11.5px; color: var(--strong); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 120ms; z-index: 40; }
+  .rail2 [role="tab"]:hover .tip, .rail2 [role="tab"]:focus-visible .tip, .rail2 .rbtn:hover .tip, .rail2 .rbtn:focus-visible .tip { opacity: 1; }
+  .rail2 .spacer { flex: 1; }
+
+  /* S4 dock */
+  .dock { display: flex; border-top: 1px solid var(--border-soft); margin: 0 -16px -12px; padding: 4px 6px 6px; background: rgba(0,0,0,.25); position: relative; }
+  .dock [role="tab"], .dock .dbtn { flex: 1; display: grid; justify-items: center; gap: 2px; border: 0; background: transparent; color: var(--subtle); font-size: 10.5px; padding: 5px 0 3px; border-radius: 8px; position: relative; }
+  .dock [role="tab"]:hover, .dock .dbtn:hover { color: var(--text); background: var(--control); }
+  .dock [role="tab"][aria-selected="true"] { color: var(--strong); }
+  .dock [role="tab"][aria-selected="true"]::before { content: ''; position: absolute; top: -5px; left: 30%; right: 30%; height: 2px; border-radius: 2px; background: var(--accent); }
+  .dock .bdg { right: calc(50% - 18px); }
+
+  /* S5 island morph */
+  .isl { display: flex; align-items: center; justify-content: center; gap: 4px; position: relative; }
+  .islbtn { height: 32px; border-radius: 16px; background: #000; border: 1px solid rgba(255,255,255,.12); padding: 0 14px; display: inline-flex; gap: 8px; align-items: center; color: var(--strong); font-weight: 600; font-size: 12.5px; min-width: 190px; justify-content: center; transition: min-width 220ms var(--ease), box-shadow 200ms; }
+  .islbtn:hover { box-shadow: 0 0 0 3px rgba(138,167,255,.18); }
+  .islbtn[aria-expanded="true"] { min-width: 250px; }
+  .islbtn .pk { color: var(--muted); }
+  .hub { position: absolute; left: 10px; right: 10px; top: 52px; z-index: 32 !important; background: #05070c; border: 1px solid rgba(255,255,255,.12); border-radius: 20px; padding: 10px; box-shadow: var(--shadow-big); animation: islin 220ms var(--ease); transform-origin: 50% 0; }
+  @keyframes islin { from { opacity: 0; transform: scale(.7, .4); } }
+  .hubgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .htile { border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 12px; padding: 8px; text-align: left; display: grid; gap: 1px; min-height: 66px; align-content: start; position: relative; }
+  .htile:hover { border-color: var(--accent-border); background: var(--hover); }
+  .htile[aria-current="true"] { border-color: var(--accent-border); background: var(--accent-soft); }
+  .htile .l { font-size: 11px; color: var(--muted); display: flex; gap: 5px; align-items: center; }
+  .htile .v { font-size: 15px; color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .htile .s { font-size: 10.5px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .htile .kb { position: absolute; top: 6px; right: 8px; font: 10px var(--mono); color: var(--subtle); }
+  .hubfoot { display: flex; justify-content: space-between; align-items: center; padding: 8px 2px 0; font-size: 10.5px; color: var(--subtle); }
+
+  /* S6 glance home */
+  .grow { display: grid; grid-template-columns: 26px 1fr auto 14px; gap: 10px; align-items: center; width: 100%; text-align: left; border: 1px solid var(--border-soft); background: var(--overlay); border-radius: var(--r-md); padding: 7px 10px; }
+  .grow:hover { background: var(--hover); border-color: var(--accent-border); }
+  .grow .l1 { color: var(--strong); font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .grow .l2 { color: var(--subtle); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .grow .r { font-variant-numeric: tabular-nums; color: var(--text); font-size: 13px; }
+  .modhead { display: flex; align-items: center; gap: 8px; }
+  .modhead b { color: var(--strong); font-size: 14px; }
+  .modhead .steps { margin-left: auto; display: flex; gap: 2px; }
+
+  /* S7 carousel */
+  .car { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; }
+  .car .nb { border: 0; background: transparent; color: var(--subtle); font-size: 12px; display: inline-flex; gap: 4px; align-items: center; padding: 3px 6px; border-radius: 6px; max-width: 110px; overflow: hidden; white-space: nowrap; }
+  .car .nb:hover { color: var(--text); background: var(--control); }
+  .car .nb.r { justify-self: end; }
+  .car .nb.l { justify-self: start; }
+  .car h3 { margin: 0; font-size: 15px; color: var(--strong); display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+  .cdots { display: flex; justify-content: center; gap: 4px; margin-top: -4px; }
+  .cdots [role="tab"] { width: 24px; height: 18px; border: 0; border-radius: 9px; background: transparent; color: var(--subtle); display: grid; place-items: center; padding: 0; transition: width 200ms var(--ease), background 160ms; }
+  .cdots [role="tab"][aria-selected="true"] { width: 40px; background: var(--active); color: var(--strong); }
+  .cdots [role="tab"]:hover { color: var(--text); }
+
+  /* S8 pinned + launcher */
+  .launch { width: 34px; height: 34px; flex: none; border-radius: 50%; border: 1px solid var(--border-soft); background: rgba(0,0,0,.28); color: var(--muted); display: grid; place-items: center; position: relative; }
+  .launch[aria-expanded="true"], .launch.on { border-color: var(--accent-border); color: var(--strong); background: var(--accent-soft); }
+  .launch .bdg { top: -3px; right: -3px; }
+  .unpinned { display: inline-flex; gap: 6px; align-items: center; height: 34px; border-radius: 999px; border: 1px solid var(--accent-border); background: var(--accent-soft); padding: 0 10px; font-size: 12px; color: var(--strong); font-weight: 600; flex: none; }
+  .pinbtn { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--subtle); display: grid; place-items: center; font-size: 12px; }
+  .pinbtn[aria-pressed="true"] { color: var(--accent); }
+  .pinbtn:hover { background: var(--control); }
+
+  /* placeholder panes */
+  .nrow { display: grid; grid-template-columns: 8px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border-soft); }
+  .nrow:first-of-type { border-top: 0; }
+  .nrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-top: 6px; }
+  .nrow i.read { background: transparent; }
+  .nrow b { color: var(--strong); font-weight: 600; font-size: 12.5px; display: block; }
+  .nrow span { color: var(--subtle); font-size: 11px; }
+  .srow { display: grid; grid-template-columns: 1fr 64px 64px 58px; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border-soft); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+  .srow:first-of-type { border-top: 0; }
+  .srow b { color: var(--strong); display: block; }
+  .srow .n { color: var(--subtle); font-size: 11px; }
+  .srow .p { text-align: right; color: var(--text); }
+  .srow .c { text-align: right; font-weight: 600; }
+  .crow { display: grid; grid-template-columns: 3px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; }
+  .crow i { align-self: stretch; border-radius: 2px; }
+  .crow b { color: var(--strong); font-size: 12.5px; display: block; font-weight: 600; }
+  .crow span { color: var(--subtle); font-size: 11px; }
+  .crow .when { font-size: 11.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; border-radius: 3px; background: var(--control); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .sysrow { display: grid; gap: 4px; font-size: 12px; }
+  .sysrow .lh { display: flex; justify-content: space-between; color: var(--muted); }
+  .sysrow .lh b { color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .phhead { display: flex; align-items: center; gap: 8px; }
+  .phhead b { color: var(--strong); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Island panel round 2: scalable tab switcher + ambient-sky Weather</h1>
+    <p>This round builds on round-1 direction <b>B</b> (Media / Weather tabs), with the Weather tab drawn in direction <b>D</b>'s ambient-sky style. The main problem is the <b>tab switcher</b>: it has to look good with 2 tabs and still be fast with 6 or more (News, Stocks, Calendar, System later). There are eight directions. Each shows a <b>2-tab</b> stage (left, opens on Weather) and a <b>6-tab</b> stage (right, opens on Media). Both are interactive. News, Stocks, Calendar and System are <b>placeholders</b> with fake content, there only so the switcher reads realistically.</p>
+    <p>Things to try: click the tabs; press <kbd>1</kbd>–<kbd>6</kbd>, or <kbd>Ctrl</kbd>+<kbd>PgDn</kbd>/<kbd>PgUp</kbd> (<kbd>Ctrl</kbd>+<kbd>Tab</kbd> works in the native WebView; the browser keeps it here); use arrow keys inside a tab list; on Weather press <kbd>[</kbd> / <kbd>]</kbd> for the previous / next city; open "Cities" and type <code>springfield</code>; use the Live / Empty / Offline / Error buttons. Directions that support it can add or remove tabs ("Edit tabs"). On the 2-tab stage, try adding News and Stocks to watch the switcher adapt.</p>
+    <div class="notes">
+      <b>Rules every direction follows</b>
+      <ul>
+        <li><b>Weather tab = D's ambient sky.</b> It keeps the dark gradient tinted by condition, the city pager (dots plus ‹ ›), the hero temperature, the "rain stops in ~40 min" line with a 60-minute chart, the 12-hour curve, 5-day range bars with a now-dot, and the footer (Updated · °F/°C · Cities). Two things changed from D. The <b>mini media row and the "Hide weather" button are gone</b>, because the tab replaces them (that saves about 80 px). The details row is now a <b>4-column grid (Wind, UV, Sunset, Humidity)</b>, so nothing is clipped at the right edge. AQI moved into the Humidity tile's second line.</li>
+        <li><b>Typed cities only.</b> There is no location button and no IP lookup. Search shows region, country and local time so cities with the same name are easy to tell apart. Empty, Offline (stale data with its age) and Error (Retry, no made-up data) are on every stage.</li>
+        <li><b>Which tab opens:</b> the panel reopens on the <b>last-used tab</b>. One exception: if media <i>started playing</i> since the panel was last open, it opens on <b>Media</b>, because that's what you probably came for. Try "Reopen" and "Reopen after music starts" above each stage.</li>
+        <li><b>Keyboard everywhere:</b> <kbd>1</kbd>–<kbd>9</kbd> jump to a tab (only when focus is not in a text field). <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>PgDn</kbd> go to the next tab. The tab list uses the ARIA pattern with roving tabindex and arrow keys. <kbd>Esc</kbd> closes the innermost thing first: menu / hub / sheet, then (in G only) back to Home, then the panel itself.</li>
+        <li><b>Window sizes</b> are compared against today's <code>380×292</code> and round-1 D's <code>684</code>. Captions under each stage are live mockup measurements (round 1 found that the mockup's media block is about 64 px shorter than the native one, but that offset doesn't apply to the fixed-height directions).</li>
+        <li><b>Reduced motion:</b> use the checkbox or the OS setting. Tab slides, morphs and pop-ins become instant, the waveform freezes, and the ambient tint swaps without a crossfade.</li>
+      </ul>
+    </div>
+    <div class="globals"><label><input type="checkbox" id="rmToggle"> Simulate reduced motion</label></div>
+    <nav class="toc" aria-label="Directions">
+      <a href="#dir-S1">A · Adaptive segmented</a>
+      <a href="#dir-S2">B · Peek pill strip</a>
+      <a href="#dir-S3">C · Icon rail</a>
+      <a href="#dir-S4">D · Bottom dock</a>
+      <a href="#dir-S5">E · Island morph hub</a>
+      <a href="#dir-S6">F · Glance home</a>
+      <a href="#dir-S7">G · Carousel title</a>
+      <a href="#dir-S8">H · Pinned + launcher</a>
+      <a href="#compare">Comparison and recommendation</a>
+    </nav>
+  </header>
+
+  <!-- A -->
+  <section class="dir" id="dir-S1">
+    <div class="vhead"><span class="tag">A</span><h2>Adaptive segmented control</h2>
+      <p><b>Concept:</b> B's segmented control, made to adapt. With 2–3 tabs every segment shows its icon, label and a peek value (Weather "☂ 46°"). With 4–5 tabs the inactive segments shrink to icons with a badge, and the active one widens to show its label. The width change is animated. With 6 or more, four slots plus <b>More ▾</b> appear. If you pick a tab from More, it takes the last slot so the active tab is always visible. "⋯" opens Edit tabs (show, hide, reorder).</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S1" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S1" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>Weather is one click or the <kbd>2</kbd> key away from media, with no separate app, no ads and no "featured video". The 2-tab version keeps B's look exactly.</li><li>The peek value in the tab answers "how cold is it" without even switching.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Icon-only segments with 4+ tabs rely on recognisable icons. Tooltips, <code>aria-label</code> and number-key hints make up for it.</li><li>The width change is a little "jumpy" if you click through tabs quickly. It is easy to turn off under reduced motion.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Fixed 380×600</b> for every tab, so the window never resizes at runtime (B's advantage). That is 308 px taller than today and 84 px shorter than D's 684, because the mini row and Hide button are gone. Media fills the space with a larger art hero, and the placeholders get room to grow.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>Weather for the 2nd saved city: <b>2 clicks</b> (Weather, then ›) or <b>2 keys</b> (<kbd>2</kbd> <kbd>]</kbd>).</li><li>Any tab: <b>1 click</b> (2 if it is in More) or <b>1 key</b> (<kbd>1</kbd>–<kbd>9</kbd>).</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li><code>role=tablist</code> with roving tabindex. <kbd>←</kbd>/<kbd>→</kbd>/<kbd>Home</kbd>/<kbd>End</kbd> activate tabs automatically (panes are cheap to render). The peek value is part of each tab's accessible name ("Weather, 46°").</li><li>More is a menu button outside the tablist. Its items show their number key.</li><li>Focus order: switcher → More → ⋯ → pane. <kbd>Esc</kbd>: menu, then sheet, then panel.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The width change and pane fade are instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- B -->
+  <section class="dir" id="dir-S2">
+    <div class="vhead"><span class="tag">B</span><h2>Peek pill strip</h2>
+      <p><b>Concept:</b> a horizontal row of pills. Each pill always shows its label <i>and</i> a live peek value (Weather "☂ 46°", Stocks "▲1.2%", News "3 new", Calendar "in 25m"), so the strip works as a status bar in its own right. It scrolls sideways with a fade at the edge. The mouse wheel over the strip switches tabs, and the active pill scrolls into view. "+" opens Edit tabs. The window height follows the active tab.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S2" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S2" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>It shows the most at a glance: one look at the strip gives temperature, markets, unread news and the next meeting, without switching.</li><li>Wheel-to-switch means no aiming at all.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>With 6 tabs some pills scroll out of view. The fade, wheel and number keys help, but the tabs aren't all visible.</li><li>The window changes height per tab (resize work in Rust), and the strip's position moves as the panel grows.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Height per tab:</b> Media about 325 native (close to today's 292), Weather about 570 (115 px under D's 684), placeholders 300–380. The window is top-anchored, so the switcher never moves under the cursor. Grow the window first, then the content; shrink it after. Clamp to the work area.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>2nd city weather: <b>2 clicks</b> or <b>2 keys</b>.</li><li>Any tab: <b>1 click</b> (plus a scroll for tabs off-screen) or <b>1 key</b> or one wheel notch per step.</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>Tablist with roving tabindex. The arrow keys scroll the strip so the focused pill is visible. The wheel only acts on the strip, never on the pane.</li><li>"+" (Edit tabs) comes after the tablist in focus order.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The height change and strip auto-scroll are instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- C -->
+  <section class="dir" id="dir-S3">
+    <div class="vhead"><span class="tag">C</span><h2>Icon rail</h2>
+      <p><b>Concept:</b> a vertical rail down the left edge, like the shell's side launchers. It has an icon per tab, a small peek under each icon (46°, ▲1.2, 3), an accent bar on the active tab, and the full label as a tooltip on hover or focus. Edit tabs sits at the bottom of the rail. It scales to 8+ tabs vertically, and all of them stay visible.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S3" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S3" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>Every tab is visible with its peek value, at any count, with no overflow menu and no scrolling.</li><li>The content area never shares rows with the switcher, so the Weather pane gets its full height.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>It takes width. To keep the content at today's 348 px the window grows to <b>424 px wide</b>.</li><li>With only 2 tabs a rail looks over-built.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Fixed 424×560.</b> It is 44 px wider than today, so the content stays 348 px, and a shorter height is possible because the switcher no longer takes a row. Width is the only new native change. The placement code already centres on the pill.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>2nd city weather: <b>2 clicks</b> or <b>2 keys</b>.</li><li>Any tab: <b>1 click</b> or <b>1 key</b>.</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>Vertical tablist (<code>aria-orientation=vertical</code>): <kbd>↑</kbd>/<kbd>↓</kbd>/<kbd>Home</kbd>/<kbd>End</kbd>. The tooltip appears on <code>:focus-visible</code> as well as hover. The accessible name is the label plus the peek.</li><li>Focus order: rail → Edit → pane.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The tooltip and pane fade are instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- D -->
+  <section class="dir" id="dir-S4">
+    <div class="vhead"><span class="tag">D</span><h2>Bottom dock</h2>
+      <p><b>Concept:</b> a phone-style tab bar along the bottom edge of the flyout. Each slot has an icon, a short label and a badge. The content starts directly under the pill, and the dock stays out of the way until you want it. With more than 5 tabs the 5th slot becomes <b>More</b>, which opens a sheet of the rest with their peek values.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S4" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S4" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>The pattern is familiar from phones. Labels are always visible, so nobody has to guess what an icon means.</li><li>The content leads: the Weather hero sits right under the bar, where your eye already is after clicking the pill.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>The pointer travels furthest, from the pill at the top to the dock at the bottom of a 600 px flyout. That's poor for a top-bar control.</li><li>A 2-slot dock looks empty.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Fixed 380×600.</b> The dock has to stay put, so the height can't vary.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>2nd city weather: <b>2 clicks</b> or <b>2 keys</b>.</li><li>Any tab: <b>1 click</b> (2 through More) or <b>1 key</b>.</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>Tablist after the pane in the DOM, but focus order puts it <b>first</b>. Visual order is bottom; announced order is "tabs, then content".</li><li>The More sheet is a dialog with focus moved into it. <kbd>Esc</kbd> returns focus to More.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The indicator and sheet are instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- E -->
+  <section class="dir" id="dir-S5">
+    <div class="vhead"><span class="tag">E</span><h2>Island morph hub</h2>
+      <p><b>Concept:</b> the switcher is a small black capsule that echoes the top-bar pill: "☂ Weather · 46° ▾" with ‹ › on each side. Clicking it (or <kbd>↓</kbd>/<kbd>Space</kbd>) <b>morphs it open into a hub</b>, a 3-column grid of every tab with a larger peek ("46° Light rain", "ACME ▲1.2%", "Standup in 25m"). Picking a tile morphs it closed. The wheel over the capsule steps through tabs. The hub also works as a dashboard of everything.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S5" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S5" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>It is the most "JasonShell": it repeats the island's capsule shape and morph inside the panel. The hub gives a richer glance than any tab bar.</li><li>It scales to 9+ tabs with no overflow (the grid just adds a row).</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Switching to a tab that isn't next door takes <b>2 clicks</b> (open, pick). Number keys and ‹ › help.</li><li>The tabs are hidden when the hub is closed, so it's less discoverable than A or B.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Height per tab</b> (as in B): Media about 325, Weather about 570. The hub overlays the pane, so opening it never resizes the window.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>2nd city weather: <b>2 clicks</b> (› once, then city ›) or <b>2 keys</b>.</li><li>Any tab: <b>1–2 clicks</b> or <b>1 key</b> or a wheel notch.</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The capsule is a <code>button[aria-expanded][aria-controls]</code> whose name includes the current tab. The hub is a group of buttons with <code>aria-current</code> on the active one. <kbd>←↑→↓</kbd> move around the grid and <kbd>Enter</kbd> picks.</li><li>When the hub opens, focus moves to the current tile. <kbd>Esc</kbd> closes it and returns focus to the capsule.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>No scale morph. The hub appears and disappears instantly.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- F -->
+  <section class="dir" id="dir-S6">
+    <div class="vhead"><span class="tag">F</span><h2>Glance home</h2>
+      <p><b>Concept:</b> no tab bar at all. The panel opens on <b>Home</b>: the full media card and rings, plus one glance row per module ("☂ 46° Light rain · Seattle", "3 new stories", "ACME ▲1.2%"). Activating a row opens that module full-size with a "‹ Home" header and ‹ › to step between modules. With 2 tabs this is round-1 A's summary row, just opening into a page instead of growing the window.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S6" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S6" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>Home is a real dashboard: media controls and every glance value on one screen, with no clicks.</li><li>Rows can hold a whole sentence ("Light rain stops in ~40 min"), not just a number.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Home gets taller with every module (+46 px each). Past about 6 it scrolls.</li><li>Moving between two non-Home modules needs Home → row, or ‹ ›. It isn't "tabs" in the strict sense.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Height per view:</b> Home is about 292 + 46 per module (about 340 with 2 tabs, about 600 with 6, which is where it hits the cap). Modules are about 570. Capped at 600 with internal scroll.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>2nd city weather: <b>2 clicks</b> (row, ›) or <b>2 keys</b>.</li><li>Any module: <b>1 click</b> from Home, 2 from another module, or <b>1 key</b> (<kbd>1</kbd> = Home).</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>Home rows are a list of buttons. <kbd>↑</kbd>/<kbd>↓</kbd> move between them. Each module view is a region with a heading. "‹ Home" is first in focus order.</li><li><kbd>Esc</kbd> from a module goes back to Home and focuses the row you came from. A second <kbd>Esc</kbd> closes the panel.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The drill-in slide is instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- G -->
+  <section class="dir" id="dir-S7">
+    <div class="vhead"><span class="tag">G</span><h2>Carousel title</h2>
+      <p><b>Concept:</b> like a widget stack. The current tab's name is the title, and the neighbouring tabs' names sit faded on either side ("‹ Media · <b>Weather</b> · News ›"). Below are small icon dots, one per tab, with the active one stretched. The wheel, ‹ › or arrow keys slide between tabs, and the pane slides with them.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S7" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S7" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>It's calm: one clear title, with the neighbours showing what's to either side. It's the most elegant with 2–3 tabs.</li><li>Wheel and arrows give continuous browsing, like flicking through cards.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Going straight to a tab far away means aiming at small dots or using number keys. With 6+ dots it gets fiddly.</li><li>Peek values only show for the neighbours.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Fixed 380×600</b>. The slide only works if the frame stays the same size.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>2nd city weather: <b>2 clicks</b> or <b>2 keys</b>.</li><li>Any tab: <b>1 click</b> on a dot (small target, 24×18 px) or n× ‹ ›, or <b>1 key</b>.</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The dots are the tablist (roving tabindex, arrow keys). The title is the tabpanel's label. ‹ › are labelled "Previous: Media" and "Next: News".</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>No slide. The pane swaps instantly.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- H -->
+  <section class="dir" id="dir-S8">
+    <div class="vhead"><span class="tag">H</span><h2>Pinned segment + launcher</h2>
+      <p><b>Concept:</b> two levels. Up to <b>3 pinned tabs</b> appear as a full-label segmented control with peek values (Media, Weather by default). Everything else sits behind a <b>launcher</b> button (grid icon) that opens a tile grid with peek values and a pin toggle on each tile. When you're on an unpinned tab, it shows as a temporary chip next to the launcher, so you always know where you are.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="S8" data-tabs="2" data-start="weather"></div>
+      <div class="stagewrap" data-dir="S8" data-tabs="6" data-start="media"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>Your top 2–3 tabs are one click away with full labels and peek values, so they never shrink to icons as more tabs are added. The long tail stays out of the way.</li><li>Pinning happens in the same place you browse (the launcher), so you don't need a separate settings page.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Unpinned tabs need 2 clicks. There are two ideas to learn (pinned vs launcher).</li><li>Capped at 3 pinned tabs to keep them readable at 380 px.</li></ul></div>
+        <div class="box"><h3>Window</h3><b>Fixed 380×600</b>. The launcher overlays the pane.</div>
+        <div class="box"><h3>Interactions</h3><ul><li>2nd city weather: <b>2 clicks</b> or <b>2 keys</b> (Weather is pinned).</li><li>Pinned tab: <b>1 click</b>. Unpinned: <b>2 clicks</b>. Any tab: <b>1 key</b>.</li></ul></div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The pinned tabs are the tablist. The launcher is a <code>button[aria-expanded]</code>, and its grid buttons use <code>aria-current</code>. Pin toggles use <code>aria-pressed</code> with labels ("Pin Stocks to the bar"). <kbd>←↑→↓</kbd> move around the grid.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The launcher pop-in is instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- comparison -->
+  <section class="dir" id="compare">
+    <div class="vhead"><span class="tag">≡</span><h2>Comparison</h2><p>Scores are 1 to 5 (higher is better). Clicks count from the panel opening on Media. "Any tab" is the worst case at 6 tabs.</p></div>
+    <table class="cmp">
+      <thead><tr><th>Direction</th><th>Scales 2→6+</th><th>Glance (peek)</th><th>Clicks: any tab / 2nd-city weather</th><th>Keys</th><th>Accessibility</th><th>Window</th><th>Build cost</th><th>Main risk</th></tr></thead>
+      <tbody>
+        <tr class="rec"><td>A · Adaptive segmented</td><td class="score">5</td><td class="score">4</td><td>1 (2 in More) / 2</td><td>1 / 2</td><td class="score">5</td><td>Fixed 380×600</td><td>Low: one component plus width rules</td><td>Icon-only segments at 4–5 tabs</td></tr>
+        <tr><td>B · Peek pill strip</td><td class="score">4</td><td class="score">5</td><td>1 (+scroll) / 2</td><td>1 / 2</td><td class="score">4</td><td>Per tab (325–570)</td><td>Medium: runtime resize</td><td>Tabs off-screen at 6+; window jumps</td></tr>
+        <tr><td>C · Icon rail</td><td class="score">5</td><td class="score">4</td><td>1 / 2</td><td>1 / 2</td><td class="score">5</td><td>Fixed 424×560</td><td>Low (width change)</td><td>Over-built for 2 tabs; wider flyout</td></tr>
+        <tr><td>D · Bottom dock</td><td class="score">4</td><td class="score">3</td><td>1 (2 in More) / 2</td><td>1 / 2</td><td class="score">4</td><td>Fixed 380×600</td><td>Low</td><td>Long pointer travel from a top-bar pill</td></tr>
+        <tr><td>E · Island morph hub</td><td class="score">5</td><td class="score">5 (in hub)</td><td>2 / 2</td><td>1 / 2</td><td class="score">4</td><td>Per tab</td><td>Medium-high: morph, grid nav, resize</td><td>Tabs hidden until opened</td></tr>
+        <tr><td>F · Glance home</td><td class="score">3</td><td class="score">5</td><td>1 from Home, 2 otherwise / 2</td><td>1 / 2</td><td class="score">4</td><td>Per view (340–600 cap)</td><td>Medium</td><td>Home grows with every module</td></tr>
+        <tr><td>G · Carousel title</td><td class="score">2</td><td class="score">2</td><td>1 (tiny dot) / 2</td><td>1 / 2</td><td class="score">3</td><td>Fixed 380×600</td><td>Low-medium</td><td>Small targets, weak with 6+</td></tr>
+        <tr><td>H · Pinned + launcher</td><td class="score">5</td><td class="score">4</td><td>2 (unpinned) / 2</td><td>1 / 2</td><td class="score">5</td><td>Fixed 380×600</td><td>Medium</td><td>Two ideas to learn</td></tr>
+      </tbody>
+    </table>
+    <div class="recbox">
+      <h3>Recommendation: A · Adaptive segmented, at a fixed 380×600, plus H's pinning and B's peek values</h3>
+      <p>A keeps exactly the B look the user picked for the case that ships first (2 tabs: Media | Weather, both with a label and peek value). It also scales cleanly: icons from 4 tabs, More from 6. It needs no new ideas, it gives 1 click or 1 key to any visible tab, and it's the simplest to make accessible (a textbook tablist). A fixed 380×600 window keeps B's "no runtime resize" advantage: a one-time change from 292 that is 84 px shorter than D's 684, because the tab replaces D's mini row and Hide button.</p>
+      <ul>
+        <li><b>From H:</b> let Edit tabs pin which tabs keep their full label when the control shrinks to icons (default: Media, Weather), so your favourites never become icons.</li>
+        <li><b>From B:</b> keep peek values in the labelled segments (Weather "☂ 46°", Stocks "▲1.2%") and as badges on icon-only ones.</li>
+        <li><b>Everywhere:</b> <kbd>1</kbd>–<kbd>9</kbd>, <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, <kbd>[</kbd>/<kbd>]</kbd> for cities. Remember the last tab, but open on Media if music started since the panel was last open.</li>
+      </ul>
+      <p>E (island morph hub) is the most distinctive alternative if a signature look matters more than one-click switching. It could be added later as a <i>long-press on the segmented control</i> that opens the hub.</p>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+'use strict';
+  /* ------------------------------------------------------------------ data */
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const NOW_UTC = 22 * 60 + 14; // 22:14 UTC == 2:14 PM in Seattle (Dec 7)
+  const GAZ = [
+    { id: 'sea', name: 'Seattle', region: 'Washington', ab: 'WA', country: 'United States', cc: 'US', tz: -8 },
+    { id: 'spi', name: 'Springfield', region: 'Illinois', ab: 'IL', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'spm', name: 'Springfield', region: 'Missouri', ab: 'MO', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'spa', name: 'Springfield', region: 'Massachusetts', ab: 'MA', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'spo', name: 'Springfield', region: 'Oregon', ab: 'OR', country: 'United States', cc: 'US', tz: -8 },
+    { id: 'tok', name: 'Tokyo', region: 'Tokyo', ab: '', country: 'Japan', cc: 'JP', tz: 9 },
+    { id: 'aus', name: 'Austin', region: 'Texas', ab: 'TX', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'lon', name: 'London', region: 'England', ab: '', country: 'United Kingdom', cc: 'UK', tz: 0 },
+    { id: 'lnc', name: 'London', region: 'Ontario', ab: 'ON', country: 'Canada', cc: 'CA', tz: -5 },
+    { id: 'par', name: 'Paris', region: 'Île-de-France', ab: '', country: 'France', cc: 'FR', tz: 1 },
+    { id: 'ptx', name: 'Paris', region: 'Texas', ab: 'TX', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'rey', name: 'Reykjavík', region: 'Capital Region', ab: '', country: 'Iceland', cc: 'IS', tz: 0 },
+    { id: 'syd', name: 'Sydney', region: 'New South Wales', ab: 'NSW', country: 'Australia', cc: 'AU', tz: 11 },
+    { id: 'por', name: 'Portland', region: 'Oregon', ab: 'OR', country: 'United States', cc: 'US', tz: -8 },
+    { id: 'pme', name: 'Portland', region: 'Maine', ab: 'ME', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'coh', name: 'Columbus', region: 'Ohio', ab: 'OH', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'cga', name: 'Columbus', region: 'Georgia', ab: 'GA', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'cpt', name: 'Cape Town', region: 'Western Cape', ab: '', country: 'South Africa', cc: 'ZA', tz: 2 },
+    { id: 'ber', name: 'Berlin', region: 'Berlin', ab: '', country: 'Germany', cc: 'DE', tz: 1 },
+    { id: 'mex', name: 'Mexico City', region: 'CDMX', ab: '', country: 'Mexico', cc: 'MX', tz: -6 },
+  ];
+  const CITY = Object.fromEntries(GAZ.map((c) => [c.id, c]));
+  const hm = (h, m = 0) => h * 60 + m;
+  const PROF = {
+    sea: { t: 8, hi: 9, lo: 4, feels: 5, dry: 'cloudy', wet: 'rain', now: 'rain', rain: [0, 2, 80], wind: 14, dir: 'SW', gust: 24, uv: 1, hum: 88, aqi: 18, rise: hm(7, 46), set: hm(16, 18), mm: [.7, .6, .6, .5, .4, .3, .2, .1, 0, 0, 0, 0], head: 'Light rain stops in ~40 min', week: ['rain', 'cloudy', 'rain', 'partly', 'rain', 'cloudy'] },
+    spi: { t: 3, hi: 5, lo: -3, feels: -1, dry: 'cloudy', wet: 'snow', now: 'cloudy', rain: [5, 10, 70], wind: 18, dir: 'NW', gust: 30, uv: 1, hum: 71, aqi: 34, rise: hm(7, 2), set: hm(16, 23), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'Dry this hour · snow likely from 9 PM', week: ['snow', 'cloudy', 'partly', 'clear', 'partly', 'rain'] },
+    tok: { t: 9, hi: 14, lo: 6, feels: 8, dry: 'clear', wet: 'rain', now: 'clear', rain: null, wind: 6, dir: 'N', gust: 11, uv: 3, hum: 52, aqi: 41, rise: hm(6, 35), set: hm(16, 28), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'No rain expected today', week: ['clear', 'partly', 'clear', 'cloudy', 'rain', 'clear'] },
+    aus: { t: 21, hi: 23, lo: 9, feels: 21, dry: 'clear', wet: 'storm', now: 'clear', rain: null, wind: 9, dir: 'S', gust: 15, uv: 4, hum: 38, aqi: 47, rise: hm(7, 13), set: hm(17, 31), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'No rain expected today', week: ['partly', 'clear', 'storm', 'partly', 'clear', 'clear'] },
+    lon: { t: 7, hi: 10, lo: 5, feels: 4, dry: 'cloudy', wet: 'drizzle', now: 'cloudy', rain: [0, 4, 60], wind: 20, dir: 'W', gust: 33, uv: 0, hum: 90, aqi: 26, rise: hm(7, 52), set: hm(15, 52), mm: [0, 0, 0, 0, .2, .3, .3, .4, .3, .3, .2, .2], head: 'Drizzle starting in ~20 min', week: ['drizzle', 'cloudy', 'rain', 'cloudy', 'partly', 'rain'] },
+    rey: { t: -2, hi: 1, lo: -4, feels: -9, dry: 'cloudy', wet: 'snow', now: 'snow', rain: [0, 3, 65], wind: 38, dir: 'NE', gust: 55, uv: 0, hum: 80, aqi: 9, rise: hm(11, 4), set: hm(15, 32), mm: [.3, .3, .4, .4, .3, .2, .2, .3, .3, .2, .1, .1], head: 'Snow showers continuing for the next hour', week: ['snow', 'cloudy', 'snow', 'clear', 'cloudy', 'snow'] },
+    syd: { t: 24, hi: 28, lo: 19, feels: 25, dry: 'partly', wet: 'storm', now: 'partly', rain: [6, 9, 40], wind: 16, dir: 'NE', gust: 26, uv: 10, hum: 61, aqi: 21, rise: hm(5, 38), set: hm(19, 58), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'Dry this hour · storms possible this afternoon', week: ['storm', 'partly', 'clear', 'clear', 'partly', 'cloudy'] },
+    par: { t: 4, hi: 7, lo: 2, feels: 2, dry: 'fog', wet: 'rain', now: 'fog', rain: [8, 12, 50], wind: 7, dir: 'S', gust: 12, uv: 0, hum: 95, aqi: 55, rise: hm(8, 30), set: hm(16, 53), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'Dense fog · rain likely tomorrow morning', week: ['cloudy', 'rain', 'rain', 'cloudy', 'partly', 'clear'] },
+  };
+  function hash(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function rng(seed) { let s = seed || 1; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+  function genericProfile(id) {
+    const r = rng(hash(id)); const t = Math.round(-3 + r() * 26); const conds = ['clear', 'partly', 'cloudy', 'rain'];
+    const now = conds[Math.floor(r() * 4)];
+    return { t, hi: t + 3, lo: t - 6, feels: t - 2, dry: now === 'rain' ? 'cloudy' : now, wet: 'rain', now, rain: now === 'rain' ? [0, 3, 70] : null, wind: Math.round(5 + r() * 20), dir: ['N', 'E', 'S', 'W', 'NW'][Math.floor(r() * 5)], gust: 30, uv: Math.round(r() * 5), hum: Math.round(40 + r() * 50), aqi: Math.round(10 + r() * 50), rise: hm(7, 20), set: hm(17, 0), mm: now === 'rain' ? [.4, .4, .3, .3, .3, .2, .2, .2, .1, .1, 0, 0] : new Array(12).fill(0), head: now === 'rain' ? 'Rain easing over the next hour' : 'No rain expected in the next hour', week: ['partly', 'cloudy', 'clear', 'rain', 'partly', 'clear'] };
+  }
+  const localMin = (c) => (((NOW_UTC + c.tz * 60) % 1440) + 1440) % 1440;
+  const fmtTime = (min) => { min = ((min % 1440) + 1440) % 1440; const h = Math.floor(min / 60), m = min % 60; const ap = h < 12 ? 'AM' : 'PM'; return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${ap}`; };
+  const fmtHour = (h) => { h = ((h % 24) + 24) % 24; return `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`; };
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const COND = { clear: 'Clear', night: 'Clear', partly: 'Partly cloudy', pnight: 'Partly cloudy', cloudy: 'Cloudy', rain: 'Light rain', drizzle: 'Drizzle', storm: 'Thunderstorms', snow: 'Snow showers', fog: 'Fog' };
+  const WXCACHE = {};
+  function wx(id) {
+    if (WXCACHE[id]) return WXCACHE[id];
+    const c = CITY[id]; const p = PROF[id] || genericProfile(id); const r = rng(hash(id + 'w'));
+    const lm = localMin(c); const h0 = Math.floor(lm / 60);
+    const isNight = (h) => { const mm = (((h % 24) + 24) % 24) * 60 + 30; return mm < p.rise || mm > p.set; };
+    const nightify = (cond, h) => isNight(h) ? (cond === 'clear' ? 'night' : cond === 'partly' ? 'pnight' : cond) : cond;
+    // local weekday: Dec 7 2026 is a Monday in UTC; adjust by date rollover
+    const dayShift = Math.floor((NOW_UTC + c.tz * 60) / 1440 + (NOW_UTC + c.tz * 60 < 0 ? -1 : 0));
+    const todayIdx = (1 + dayShift + 7) % 7;
+    const days = [];
+    for (let d = 0; d < 7; d++) {
+      if (d === 0) { days.push({ name: 'Today', hi: p.hi, lo: p.lo, cond: p.now === 'fog' ? 'fog' : p.now, pp: p.rain ? p.rain[2] : 5 }); continue; }
+      const cond = p.week[(d - 1) % p.week.length];
+      const hi = p.hi + Math.round(r() * 6 - 3), lo = Math.min(hi - 3, p.lo + Math.round(r() * 5 - 3));
+      const pp = { rain: 70, drizzle: 50, storm: 60, snow: 60, cloudy: 20, fog: 15, partly: 10, clear: 0 }[cond] + Math.round(r() * 15);
+      days.push({ name: DAYS[(todayIdx + d) % 7], hi, lo, cond, pp: Math.min(pp, 95) });
+    }
+    const shape = (h) => 0.5 + 0.5 * Math.cos((2 * Math.PI * (h - 14.5)) / 24);
+    const hours = [];
+    for (let i = 0; i < 24; i++) {
+      const h = h0 + i; const day = days[h >= 24 ? 1 : 0];
+      let t = i === 0 ? p.t : day.lo + (day.hi - day.lo) * shape(h % 24);
+      let pp = Math.round(r() * 12);
+      if (p.rain && i >= p.rain[0] && i <= p.rain[1]) pp = p.rain[2] - Math.round(r() * 15);
+      let cond = pp >= 50 ? p.wet : pp >= 30 ? 'cloudy' : p.dry;
+      if (i === 0) cond = p.now;
+      hours.push({ h: h % 24, t, pp, cond: nightify(cond, h), wind: Math.max(2, p.wind + Math.round(r() * 8 - 4)), uv: isNight(h) ? 0 : Math.max(0, Math.round(p.uv * shape(h % 24))), hum: Math.min(99, p.hum + Math.round(r() * 10 - 5)) });
+    }
+    const out = { c, p, lm, hours, days, cond: nightify(p.now, h0), night: isNight(h0) };
+    WXCACHE[id] = out; return out;
+  }
+
+  /* ------------------------------------------------------------- formatters */
+  const T = (st, c) => Math.round(st.units === 'F' ? c * 9 / 5 + 32 : c) + '°';
+  const Tn = (st, c) => Math.round(st.units === 'F' ? c * 9 / 5 + 32 : c);
+  const WIND = (st, kmh) => st.units === 'F' ? `${Math.round(kmh / 1.609)} mph` : `${kmh} km/h`;
+  const uvLabel = (u) => u <= 2 ? 'Low' : u <= 5 ? 'Moderate' : u <= 7 ? 'High' : 'Very high';
+  const aqiLabel = (a) => a <= 50 ? 'Good' : a <= 100 ? 'Moderate' : 'Unhealthy for some';
+  function tcol(c) { const stops = [[-10, 225], [0, 210], [10, 190], [18, 120], [24, 50], [32, 20]]; let hue = c <= -10 ? 225 : 20; for (let i = 0; i < stops.length - 1; i++) { const [a, ha] = stops[i], [b, hb] = stops[i + 1]; if (c >= a && c <= b) { hue = ha + ((c - a) / (b - a)) * (hb - ha); break; } } return `hsl(${hue.toFixed(0)} 78% 62%)`; }
+  const place = (c) => `${c.region}${c.cc === 'US' || c.cc === 'CA' || c.cc === 'AU' ? '' : ''}, ${c.cc}`;
+
+  /* ------------------------------------------------------------------ icons */
+  const CLOUD = (y = 0, fill = 'rgba(222,230,248,.78)') => `<path transform="translate(0 ${y})" d="M7 18h10.2a3.8 3.8 0 0 0 .4-7.58A5.6 5.6 0 0 0 6.9 10.8 3.6 3.6 0 0 0 7 18z" fill="${fill}"/>`;
+  const SUN = (cx, cy, r) => { let rays = ''; for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4; rays += `<line x1="${cx + Math.cos(a) * (r + 2)}" y1="${cy + Math.sin(a) * (r + 2)}" x2="${cx + Math.cos(a) * (r + 4)}" y2="${cy + Math.sin(a) * (r + 4)}" stroke="#ffd54f" stroke-width="1.6" stroke-linecap="round"/>`; } return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#ffd54f"/>${rays}`; };
+  const MOON = (tx = 0, ty = 0, s = 1) => `<path transform="translate(${tx} ${ty}) scale(${s})" d="M15.5 3.5a8 8 0 1 0 5 13.9A7 7 0 0 1 15.5 3.5z" fill="#c9d4ff"/>`;
+  function icon(cond, size = 20) {
+    let g = '';
+    switch (cond) {
+      case 'clear': g = SUN(12, 12, 4.5); break;
+      case 'night': g = MOON(0, 0, 1); break;
+      case 'partly': g = `<g transform="translate(-2 -3) scale(.8)">${SUN(10, 9, 3.6)}</g>${CLOUD(1)}`; break;
+      case 'pnight': g = `${MOON(-4, -3, .7)}${CLOUD(1)}`; break;
+      case 'cloudy': g = CLOUD(-1); break;
+      case 'rain': g = `${CLOUD(-3)}<g stroke="#8aa7ff" stroke-width="1.7" stroke-linecap="round"><line x1="8" y1="18" x2="7" y2="21"/><line x1="12" y1="18" x2="11" y2="21"/><line x1="16" y1="18" x2="15" y2="21"/></g>`; break;
+      case 'drizzle': g = `${CLOUD(-3)}<g fill="#8aa7ff"><circle cx="8" cy="19.5" r="1"/><circle cx="12" cy="20.5" r="1"/><circle cx="16" cy="19.5" r="1"/></g>`; break;
+      case 'storm': g = `${CLOUD(-3, 'rgba(200,190,240,.8)')}<path d="M12.5 15l-3 4.5h2.5l-1 3.5 3.8-5h-2.6l1.3-3z" fill="#ffd54f"/>`; break;
+      case 'snow': g = `${CLOUD(-3)}<g fill="#e8f1ff"><circle cx="8" cy="19.5" r="1.2"/><circle cx="12" cy="21" r="1.2"/><circle cx="16" cy="19.5" r="1.2"/></g>`; break;
+      case 'fog': g = `<g stroke="rgba(222,230,248,.7)" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="4" y1="16" x2="20" y2="16"/></g>`; break;
+      default: g = CLOUD();
+    }
+    return `<span class="ico" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24">${g}</svg></span>`;
+  }
+  const SVGI = {
+    chev: '<svg class="chev" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    mag: '<svg class="mag" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    up: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    down: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    x: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    plus: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    prev: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M13 3L6 8l7 5z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+    next: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M12 3v10M3 3l7 5-7 5z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+    pause: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>',
+    left: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    right: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    offline: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2l12 12M5 9.5a4 4 0 0 1 3-1M2.5 6.5A8 8 0 0 1 6 4.6M10 4.8a8 8 0 0 1 3.5 1.7M8 12.5h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  };
+
+  /* --------------------------------------------------------------- state */
+  const STAGES = [];
+  let UID = 0;
+  function newState(dir, start, el) {
+    return { dir, el, uid: 'u' + (++UID), cities: ['sea', 'spi', 'tok', 'aus'], def: 'sea', active: 'sea', units: 'F', expanded: start === 'expanded', view: 'main', tab: start === 'expanded' ? 'weather' : 'media', q: '', results: [], resIdx: -1, searching: false, searchErr: false, demo: 'live', undo: null, scrub: 0, edit: false, refreshing: false, backup: null, toast: '', focusNext: null };
+  }
+  const activeCity = (st) => (st.cities.includes(st.active) ? st.active : st.def);
+
+  /* ---------------------------------------------------- shared fragments */
+  function ring(label, pct, detail, color) {
+    const C = 2 * Math.PI * 18; const f = Math.max(0, Math.min(1, pct / 100));
+    return `<div class="ring-item"><span class="ring-wrap"><svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><circle class="trk" cx="22" cy="22" r="18"/><circle class="fil" cx="22" cy="22" r="18" stroke="${color}" stroke-dasharray="${(f * C).toFixed(1)} ${C.toFixed(1)}"/></svg><span class="ring-val">${pct}%</span></span><span class="ring-lab">${label}</span><span class="ring-det">${detail}</span></div>`;
+  }
+  const RINGS = () => `<section class="rings" aria-label="System">${ring('CPU', 34, '8 cores · 2.9 GHz', 'var(--accent)')}${ring('RAM', 61, '19.4 / 32 GB', 'var(--accent)')}</section>`;
+  const WAVE = () => `<div class="wave" aria-hidden="true">${Array.from({ length: 32 }, (_, i) => `<i style="opacity:${(0.35 + 0.65 * (i / 31)).toFixed(2)};animation-delay:${(-(i * 137) % 900)}ms"></i>`).join('')}</div>`;
+  const MEDIA = () => `<section class="media" aria-label="Media" style="display:grid;gap:12px">
+      <div class="mrow"><div class="art" aria-hidden="true"></div><div class="meta"><p class="mt">Weightless</p><p class="ms">Marconi Union · Ambient Transmissions</p><div class="src"><span class="appi" aria-hidden="true"></span><span>Spotify</span></div></div></div>
+      ${WAVE()}
+      <div class="transport"><button class="tbtn" aria-label="Previous track">${SVGI.prev}</button><button class="tbtn pri" aria-label="Pause">${SVGI.pause}</button><button class="tbtn" aria-label="Next track">${SVGI.next}</button></div>
+    </section>`;
+  const MINI = (withStats = true) => `<section class="mini" aria-label="Media"><div class="art" aria-hidden="true"></div><div class="meta"><p class="mt" style="font-size:12.5px">Weightless</p><p class="ms" style="font-size:11px">Marconi Union · Spotify</p></div>${withStats ? `<span class="chipstat" aria-label="CPU 34 percent, RAM 61 percent"><span>CPU <b>34%</b></span><span>RAM <b>61%</b></span></span>` : '<span></span>'}<button class="tbtn" aria-label="Pause">${SVGI.pause}</button></section>`;
+
+  function unitsSeg(st) {
+    return `<div class="seg" role="group" aria-label="Temperature units"><button data-a="units" data-u="F" aria-pressed="${st.units === 'F'}" aria-label="Fahrenheit">°F</button><button data-a="units" data-u="C" aria-pressed="${st.units === 'C'}" aria-label="Celsius">°C</button></div>`;
+  }
+  function updated(st) {
+    if (st.refreshing) return '<span role="status">Refreshing…</span>';
+    if (st.demo === 'stale') return '<span>Updated 12:02 PM · 2 h ago</span>';
+    return '<span>Updated 2:10 PM</span>';
+  }
+  function staleBanner(st) {
+    return st.demo === 'stale' ? `<div class="banner warn" role="status">${SVGI.offline}<span>Offline · showing data from 12:02 PM</span><button class="btn" data-a="retry">Retry</button></div>` : '';
+  }
+  function errCard() {
+    return `<div class="errcard" role="alert"><b>Weather unavailable</b><span class="mut" style="font-size:12px">Couldn't reach the weather service and there's no saved forecast yet. Your cities are kept.</span><button class="btn" data-a="retry">Retry</button></div>`;
+  }
+  function cur(st, w, opts = {}) {
+    const feelsNote = w.p.feels < w.p.t - 2 ? 'Wind makes it feel colder' : w.p.feels > w.p.t + 2 ? 'Humidity makes it feel warmer' : 'Similar to actual';
+    return `<div class="cur"><span class="big">${T(st, w.p.t)}</span><div><div class="cond">${COND[w.cond]}</div><div class="feel">Feels ${T(st, w.p.feels)} · ${opts.short ? '' : feelsNote}</div></div><div class="hl">H <b>${T(st, w.p.hi)}</b> L <b>${T(st, w.p.lo)}</b><br><span class="sub">${esc(w.c.name)} · ${fmtTime(w.lm)}</span></div></div>`;
+  }
+  function precip(w) {
+    const any = w.p.mm.some((v) => v > 0);
+    const bars = w.p.mm.map((v) => `<i class="${v ? '' : 'z'}" style="height:${Math.max(2, v * 22)}px"></i>`).join('');
+    return `<div class="precip" role="group" aria-label="Next hour: ${esc(w.p.head)}"><div class="head"><span class="dot" style="${any ? '' : 'background:var(--subtle)'}"></span><span>${esc(w.p.head)}</span></div>${any ? `<div class="pbars" aria-hidden="true">${bars}</div><div class="paxis" aria-hidden="true"><span>Now</span><span>+20m</span><span>+40m</span><span>+60m</span></div>` : ''}</div>`;
+  }
+  function hourly(st, w, n = 12) {
+    const items = w.hours.slice(0, n).map((h, i) => {
+      const riseH = Math.floor(w.p.rise / 60), setH = Math.floor(w.p.set / 60);
+      const ev = h.h === setH ? `↓${fmtTime(w.p.set).replace(' PM', '').replace(' AM', '')}` : h.h === riseH ? `↑${fmtTime(w.p.rise).replace(' AM', '').replace(' PM', '')}` : '';
+      return `<li><span class="h">${i === 0 ? 'Now' : fmtHour(h.h)}</span>${icon(h.cond, 18)}<b>${T(st, h.t)}</b>${ev ? `<span class="sunev">${ev}</span>` : `<span class="pp">${h.pp >= 20 ? h.pp + '%' : ''}</span>`}</li>`;
+    }).join('');
+    return `<ul class="hourly" aria-label="Hourly forecast" tabindex="0" data-scroll="h">${items}</ul>`;
+  }
+  function rangeBar(st, d, min, max, curT) {
+    const span = Math.max(1, max - min); const l = ((d.lo - min) / span) * 100, wdt = ((d.hi - d.lo) / span) * 100;
+    const dot = curT != null ? `<em style="left:${((curT - min) / span) * 100}%"></em>` : '';
+    return `<span class="rbar" aria-hidden="true"><i style="left:${l}%;width:${Math.max(4, wdt)}%;background:linear-gradient(90deg, ${tcol(d.lo)}, ${tcol(d.hi)})"></i>${dot}</span>`;
+  }
+  function daily(st, w, n = 7) {
+    const ds = w.days.slice(0, n); const min = Math.min(...ds.map((d) => d.lo)), max = Math.max(...ds.map((d) => d.hi));
+    return `<ul class="daily" aria-label="${n}-day forecast">${ds.map((d, i) => `<li aria-label="${d.name}: ${COND[d.cond]}, high ${T(st, d.hi)}, low ${T(st, d.lo)}, ${d.pp}% chance of precipitation"><span class="d">${d.name}</span>${icon(d.cond, 18)}<span class="pp">${d.pp >= 20 ? d.pp + '%' : ''}</span><span class="lo">${T(st, d.lo)}</span>${rangeBar(st, d, min, max, i === 0 ? w.p.t : null)}<span class="hi">${T(st, d.hi)}</span></li>`).join('')}</ul>`;
+  }
+  function tiles(st, w, keys = ['feels', 'precip', 'wind', 'uv', 'sun', 'aqi']) {
+    const sunsetIn = w.p.set - w.lm;
+    const map = {
+      feels: ['Feels like', T(st, w.p.feels), w.p.feels < w.p.t - 2 ? 'Wind chill' : 'Near actual'],
+      precip: ['Precip', (w.days[0].pp) + '%', w.p.rain ? (st.units === 'F' ? '0.2 in today' : '5 mm today') : 'None expected'],
+      wind: ['Wind', WIND(st, w.p.wind), `${w.p.dir} · gusts ${WIND(st, w.p.gust).split(' ')[0]}`],
+      uv: ['UV index', w.p.uv, uvLabel(w.p.uv)],
+      sun: sunsetIn > 0 && w.lm > w.p.rise ? ['Sunset', fmtTime(w.p.set), `in ${Math.floor(sunsetIn / 60)} h ${sunsetIn % 60} m`] : ['Sunrise', fmtTime(w.p.rise), `Sunset ${fmtTime(w.p.set)}`],
+      hum: ['Humidity', w.p.hum + '%', `Dew point ${T(st, w.p.t - (100 - w.p.hum) / 5)}`],
+      aqi: ['Air quality', w.p.aqi, aqiLabel(w.p.aqi)],
+    };
+    return `<div class="tiles">${keys.map((k) => { const [a, b, c] = map[k]; return `<div class="tile"><span class="k">${a}</span><b>${b}</b><span class="s">${c}</span></div>`; }).join('')}</div>`;
+  }
+  function chips(st) {
+    const a = activeCity(st);
+    return `<div class="chips" role="tablist" aria-label="Saved cities">${st.cities.map((id) => { const c = CITY[id]; const sel = id === a; return `<button class="chip" role="tab" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-a="city" data-id="${id}" title="${esc(c.name)}, ${esc(c.region)} · ${fmtTime(localMin(c))} local">${id === st.def ? '<span class="star" aria-label="Default">★</span>' : ''}${esc(c.name)}${dupName(st, id) ? ` <span class="sub">${esc(c.ab || c.cc)}</span>` : ''}</button>`; }).join('')}<button class="chip add" data-a="manage" aria-label="Add or manage cities">${SVGI.plus} Cities</button></div>`;
+  }
+  const dupName = (st, id) => st.cities.filter((x) => CITY[x].name === CITY[id].name).length > 1;
+  const cityLabel = (st, id) => CITY[id].name + (dupName(st, id) ? ', ' + (CITY[id].ab || CITY[id].cc) : '');
+
+  /* ---------------------------------------------------- search + manager */
+  function norm(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+  function search(q) {
+    const toks = norm(q).split(/[\s,]+/).filter(Boolean); if (!toks.length) return [];
+    return GAZ.filter((c) => { const hay = [c.name, c.region, c.ab, c.country, c.cc].map(norm); const words = hay.join(' ').split(/\s+/); return toks.every((t, i) => (i === 0 ? norm(c.name).startsWith(t) || words.some((w) => w.startsWith(t)) : words.some((w) => w.startsWith(t)))); }).map((c) => c.id);
+  }
+  function hl(name, q) { const t = norm(q).split(/[\s,]+/)[0] || ''; if (t && norm(name).startsWith(t)) return `<mark>${esc(name.slice(0, t.length))}</mark>${esc(name.slice(t.length))}`; return esc(name); }
+  function resultsHTML(st) {
+    const q = st.q.trim();
+    if (q.length < 2) return `<div class="hint">Type at least 2 letters. Each result shows its region, country and local time so you can pick the right one.</div>`;
+    if (st.searching) return `<div class="hint" role="status">Searching…</div>`;
+    if (st.searchErr) return `<div class="banner err" role="alert">Couldn't search right now. Check your connection.<button class="btn" data-a="research">Try again</button></div>`;
+    if (!st.results.length) return `<div class="hint" role="status">No cities match "${esc(q)}". Try another spelling, or add the region, e.g. "Paris, France".</div>`;
+    return `<span class="vh" role="status">${st.results.length} results</span><ul role="listbox" id="${st.uid}-lb" aria-label="Matching cities">${st.results.map((id, i) => { const c = CITY[id]; const saved = st.cities.includes(id); return `<li role="option" id="${st.uid}-opt${i}" aria-selected="${i === st.resIdx}" ${saved ? 'aria-disabled="true"' : `data-a="add" data-id="${id}"`}><b>${hl(c.name, q)}</b><span class="rg">${esc(c.region)}, ${esc(c.country)}</span><span class="lt">${saved ? 'Saved' : fmtTime(localMin(c)) + ' local'}</span></li>`; }).join('')}</ul>`;
+  }
+  function combobox(st, ph = 'Type a city, e.g. Springfield') {
+    const open = st.q.trim().length >= 2 && st.results.length > 0 && !st.searching;
+    return `<div class="cb"><label class="vh" for="${st.uid}-q">Search for a city</label>${SVGI.mag}<input id="${st.uid}-q" data-q data-fk="q" role="combobox" aria-autocomplete="list" aria-expanded="${open}" aria-controls="${st.uid}-lb" ${st.resIdx >= 0 ? `aria-activedescendant="${st.uid}-opt${st.resIdx}"` : ''} autocomplete="off" spellcheck="false" placeholder="${ph}" value="${esc(st.q)}"><div class="results" data-results>${resultsHTML(st)}</div></div>`;
+  }
+  function savedList(st, opts = {}) {
+    return `<ol class="saved" aria-label="Saved cities, in order">${st.cities.map((id, i) => { const c = CITY[id]; const w = wx(id); const n = esc(cityLabel(st, id)); return `<li data-row="${id}"><button class="starbtn" data-a="star" data-id="${id}" aria-pressed="${id === st.def}" aria-label="Default city: ${n}" title="${id === st.def ? 'Default city' : 'Set as default'}">${id === st.def ? '★' : '☆'}</button><button class="nm" data-a="pick" data-id="${id}" aria-label="Show ${n}"><b>${n}</b><span>${esc(c.region)}, ${esc(c.cc)} · ${fmtTime(localMin(c))}</span></button><span class="tmp">${T(st, w.p.t)}</span><button class="iconbtn" data-a="up" data-id="${id}" aria-label="Move ${n} up" ${i === 0 ? 'disabled' : ''}>${SVGI.up}</button><button class="iconbtn" data-a="down" data-id="${id}" aria-label="Move ${n} down" ${i === st.cities.length - 1 ? 'disabled' : ''}>${SVGI.down}</button><button class="iconbtn" data-a="rm" data-id="${id}" aria-label="Remove ${n}">${SVGI.x}</button></li>`; }).join('')}</ol>`;
+  }
+  const undoBar = (st) => st.undo ? `<div class="undo" role="status">Removed ${esc(CITY[st.undo.id].name)}<button class="btn" data-a="undo">Undo</button></div>` : '';
+  function manager(st, title = 'Cities') {
+    return `<div class="mgr" role="region" aria-label="Manage cities"><div class="mgr-h"><b>${title}</b><span class="sub">${st.cities.length} saved</span><button class="btn" data-a="closeMgr">Done</button></div>${combobox(st)}${savedList(st)}${undoBar(st)}<p class="fine">★ marks the default city, which the summary shows. <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> reorders. JasonShell never uses your location; it only shows cities you add.</p></div>`;
+  }
+  function empty(st, compact = false) {
+    return `<div class="empty"><h4>Add a city</h4><p>Type any city to see its weather here. JasonShell never asks for or uses your location.</p>${combobox(st)}${compact ? '' : '<p class="fine">You can save several cities and star one as the default.</p>'}</div>`;
+  }
+  function sumRow(st, extra = '') {
+    if (!st.cities.length) return `<button class="sumrow" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx">${SVGI.plus}<span><span class="l1">Add a city for weather</span><span class="l2" style="display:block">Typed cities only, no location services</span></span><span></span>${SVGI.chev}</button>`;
+    if (st.demo === 'error') return `<button class="sumrow" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx">${SVGI.offline}<span><span class="l1">Weather unavailable</span><span class="l2" style="display:block">Open to retry</span></span><span></span>${SVGI.chev}</button>`;
+    const w = wx(st.def);
+    return `<button class="sumrow" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx" aria-label="Weather in ${esc(w.c.name)}: ${T(st, w.p.t)}, ${COND[w.cond]}. ${esc(w.p.head)}. ${st.expanded ? 'Hide' : 'Show'} forecast">${icon(w.cond, 26)}<span style="min-width:0"><span class="l1" style="display:block"><span class="t">${T(st, w.p.t)}</span>${COND[w.cond]} · ${esc(w.c.name)}</span><span class="l2" style="display:block">${st.demo === 'stale' ? 'Offline · 12:02 PM data' : esc(w.p.head)}</span></span><span class="sub tabnum" style="font-size:11.5px">${extra || `H ${T(st, w.p.hi)} L ${T(st, w.p.lo)}`}</span>${SVGI.chev}</button>`;
+  }
+  function wrapState(st, body) {
+    if (!st.cities.length) return empty(st);
+    if (st.demo === 'error') return errCard();
+    return `${staleBanner(st)}<div class="wdata" style="display:flex;flex-direction:column;gap:12px">${body}</div>`;
+  }
+
+  
+  /* =============================================================== round 2 */
+  const HOOKS = {};
+  const DIRS = {};
+  const P = (d, w = 1.6) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const TI = {
+    media: P('M6 12.5V4l7-1.5v8') + '<circle cx="4.5" cy="12.5" r="1.8" fill="currentColor"/><circle cx="11.5" cy="11" r="1.8" fill="currentColor"/>',
+    weather: '<path d="M4.5 13h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.4 7.6 2.7 2.7 0 0 0 4.5 13z" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+    news: P('M3 3.5h8v9H4a1 1 0 0 1-1-1v-8zM11 6h2v5.5a1 1 0 0 1-2 0M5 6h4M5 8.5h4M5 11h2.5', 1.4),
+    stocks: P('M2.5 11.5l3.5-4 3 2.5 4-5M10 5h3v3'),
+    cal: P('M3 4.5h10v8.5H3zM3 7.5h10M6 3v3M10 3v3', 1.4),
+    sys: P('M5 5h6v6H5zM7 2.5V5M9 2.5V5M7 11v2.5M9 11v2.5M2.5 7H5M2.5 9H5M11 7h2.5M11 9h2.5', 1.3),
+    grid: '<g fill="currentColor"><rect x="2.5" y="2.5" width="4" height="4" rx="1"/><rect x="9.5" y="2.5" width="4" height="4" rx="1"/><rect x="2.5" y="9.5" width="4" height="4" rx="1"/><rect x="9.5" y="9.5" width="4" height="4" rx="1"/></g>',
+    edit: '<g fill="currentColor"><circle cx="4" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12" cy="8" r="1.3"/></g>',
+    home: P('M3 7.5L8 3l5 4.5V13H3z'),
+  };
+  const ti = (id, s = 16) => `<span class="ti" aria-hidden="true"><svg width="${s}" height="${s}" viewBox="0 0 16 16">${TI[id]}</svg></span>`;
+  const ALL = ['media', 'weather', 'news', 'stocks', 'cal', 'sys'];
+  const PLACEHOLDER = new Set(['news', 'stocks', 'cal', 'sys']);
+  const wxOK = (st) => st.cities.length && st.demo !== 'error';
+  const MODS = {
+    media: { label: 'Media', peek: () => '', peekLong: () => ['Weightless', 'Marconi Union · Spotify'], text: () => 'playing' },
+    weather: { label: 'Weather', peek: (st) => wxOK(st) ? `${icon(wx(st.def).cond, 14)}${T(st, wx(st.def).p.t)}` : st.cities.length ? '—' : '+', peekLong: (st) => wxOK(st) ? [`${T(st, wx(st.def).p.t)} ${COND[wx(st.def).cond]}`, `${CITY[st.def].name} · ${wx(st.def).p.head}`] : st.cities.length ? ['Unavailable', 'Retry inside'] : ['Add a city', 'Typed cities only'], text: (st) => wxOK(st) ? `${T(st, wx(st.def).p.t)} ${COND[wx(st.def).cond]}` : 'no data' },
+    news: { label: 'News', peek: () => '3 new', badge: '3', peekLong: () => ['3 new', 'Transit line approved'], text: () => '3 new stories' },
+    stocks: { label: 'Stocks', peek: () => '<span class="up">▲1.2%</span>', badge: 'up', peekLong: () => ['<span class="up">ACME ▲1.2%</span>', 'Watchlist · 4 symbols'], text: () => 'ACME up 1.2 percent' },
+    cal: { label: 'Calendar', peek: () => 'in 25m', badge: '•', peekLong: () => ['in 25 min', 'Standup · 2:40 PM'], text: () => 'Standup in 25 minutes' },
+    sys: { label: 'System', peek: () => '34%', peekLong: () => ['CPU 34%', 'RAM 61% · C: 62%'], text: () => 'CPU 34 percent' },
+  };
+  const tabsOf = (st) => st.order.filter((id) => st.shown.has(id));
+  const labelOf = (st, id) => (st.dir === 'S6' && id === 'media' ? 'Home' : MODS[id].label);
+  const nameOf = (st, id) => { const t = MODS[id].text(st); return `${labelOf(st, id)}${t && id !== 'media' ? ', ' + t : ''}`; };
+
+  /* ---------- panes ---------- */
+  function mediaPane(st, tall) {
+    if (!tall) return `${MEDIA()}${RINGS()}`;
+    return `<section class="media tall" aria-label="Media"><div class="art" aria-hidden="true"></div><div class="meta"><p class="mt" style="font-size:16px">Weightless</p><p class="ms">Marconi Union · Ambient Transmissions</p><div class="src"><span class="appi" aria-hidden="true"></span><span>Spotify</span></div></div>${WAVE()}<div class="transport"><button class="tbtn" aria-label="Previous track">${SVGI.prev}</button><button class="tbtn pri" aria-label="Pause">${SVGI.pause}</button><button class="tbtn" aria-label="Next track">${SVGI.next}</button></div></section><div style="flex:1"></div>${RINGS()}`;
+  }
+  function curveSVG(st, w) {
+    const pts = w.hours.slice(0, 12); const ts = pts.map((h) => h.t); const mn = Math.min(...ts) - 1, mx = Math.max(...ts) + 1;
+    const X = (i) => 14 + i * (320 / 11), Y = (t) => 52 - ((t - mn) / (mx - mn)) * 30;
+    const path = pts.map((h, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(h.t).toFixed(1)}`).join(' ');
+    return `<svg class="curve" viewBox="0 0 348 78" role="img" aria-label="Temperature next 12 hours, from ${T(st, ts[0])} to ${T(st, ts[11])}"><defs><linearGradient id="${st.uid}-cg" x1="0" x2="1"><stop offset="0" stop-color="${tcol(ts[0])}"/><stop offset="1" stop-color="${tcol(ts[11])}"/></linearGradient></defs><path d="${path} L${X(11)} 58 L${X(0)} 58Z" fill="url(#${st.uid}-cg)" opacity=".12"/><path d="${path}" fill="none" stroke="url(#${st.uid}-cg)" stroke-width="2" stroke-linecap="round"/>${pts.map((h, i) => i % 2 === 0 ? `<circle cx="${X(i)}" cy="${Y(h.t)}" r="2.5" fill="#fff"/><text x="${X(i)}" y="${Y(h.t) - 7}" fill="#eef3ff" font-size="10" text-anchor="middle">${Tn(st, h.t)}°</text><text x="${X(i)}" y="73" fill="rgba(222,230,248,.5)" font-size="9.5" text-anchor="middle">${i ? fmtHour(h.h).replace(' ', '') : 'Now'}</text>` : '').join('')}</svg>`;
+  }
+  function skyPane(st) {
+    if (!st.cities.length) return empty(st);
+    if (st.demo === 'error') return errCard();
+    const a = activeCity(st), w = wx(a), idx = st.cities.indexOf(a);
+    const pager = `<div class="pager"><button class="iconbtn" data-a="page" data-v="-1" aria-label="Previous city" ${idx <= 0 ? 'disabled' : ''}>${SVGI.left}</button><div class="dots" role="tablist" aria-label="Saved cities">${st.cities.map((id) => `<button role="tab" aria-selected="${id === a}" tabindex="${id === a ? 0 : -1}" data-a="city" data-id="${id}" aria-label="${esc(cityLabel(st, id))}${id === st.def ? ' (default)' : ''}"></button>`).join('')}</div><button class="iconbtn" data-a="page" data-v="1" aria-label="Next city" ${idx >= st.cities.length - 1 ? 'disabled' : ''}>${SVGI.right}</button></div>`;
+    const sunsetIn = w.p.set - w.lm; const sun = sunsetIn > 0 && w.lm > w.p.rise ? ['Sunset', fmtTime(w.p.set), `in ${Math.floor(sunsetIn / 60)} h ${sunsetIn % 60} m`] : ['Sunrise', fmtTime(w.p.rise), `Sunset ${fmtTime(w.p.set)}`];
+    const tl = [['Wind', WIND(st, w.p.wind), `${w.p.dir} · gusts ${WIND(st, w.p.gust).split(' ')[0]}`], ['UV', w.p.uv, uvLabel(w.p.uv)], sun, ['Humidity', w.p.hum + '%', `AQI ${w.p.aqi} ${aqiLabel(w.p.aqi)}`]];
+    return `<div class="sky" style="display:flex;flex-direction:column;gap:8px">${pager}${staleBanner(st)}<div class="wdata" style="display:flex;flex-direction:column;gap:7px"><div class="hero"><span class="city">${a === st.def ? '<span style="color:var(--warn);font-size:11px" aria-label="Default">★ </span>' : ''}${esc(cityLabel(st, a))} <span class="sub" style="font-weight:400;font-size:12px">· ${fmtTime(w.lm)}</span></span><span class="big">${T(st, w.p.t)}</span><span class="cond">${COND[w.cond]} · Feels ${T(st, w.p.feels)} · H ${T(st, w.p.hi)} L ${T(st, w.p.lo)}</span></div>${precip(w)}${curveSVG(st, w)}${daily(st, w, 5)}<div class="tiles4">${tl.map(([k, v, s]) => `<div class="tile"><span class="k">${k}</span><b>${v}</b><span class="s">${s}</span></div>`).join('')}</div></div><div class="wfoot">${updated(st)}<span class="r">${unitsSeg(st)}<button class="btn ghost" data-a="manage">Cities</button></span></div></div>`;
+  }
+  const phHead = (id) => `<div class="phhead">${ti(id, 18)}<b>${MODS[id].label}</b><span class="ph">placeholder</span></div>`;
+  function newsPane() {
+    const items = [['City council approves new transit line', 'Local desk · 12 min ago', 0], ['Storm system expected to reach the coast tonight', 'Weather desk · 40 min ago', 0], ['Open-source release adds faster search', 'Tech desk · 1 h ago', 0], ['Museum extends weekend hours through January', 'Arts desk · 3 h ago', 1], ['Regional league announces new season schedule', 'Sports desk · 5 h ago', 1]];
+    return `${phHead('news')}<div>${items.map(([h, s, r]) => `<div class="nrow"><i class="${r ? 'read' : ''}" aria-hidden="true"></i><div><b>${h}</b><span>${s}</span></div></div>`).join('')}</div>`;
+  }
+  function stocksPane() {
+    const rows = [['ACME', 'Acme Corp', 182.4, 1.2, [3, 4, 3, 5, 6, 5, 7, 8]], ['GLBX', 'Globex', 64.18, -0.8, [7, 6, 6, 5, 6, 4, 4, 3]], ['INIT', 'Initech', 23.05, 0.3, [4, 4, 5, 4, 5, 5, 6, 5]], ['UMBR', 'Umbrella', 310.9, 2.6, [2, 3, 3, 5, 6, 6, 8, 9]]];
+    const sp = (a, up) => `<svg width="64" height="20" viewBox="0 0 64 20" aria-hidden="true"><path d="${a.map((v, i) => `${i ? 'L' : 'M'}${i * 9 + 1} ${18 - v * 1.8}`).join(' ')}" fill="none" stroke="${up ? 'var(--ok)' : 'var(--err)'}" stroke-width="1.5"/></svg>`;
+    return `${phHead('stocks')}<div>${rows.map(([t, n, p, c, a]) => `<div class="srow"><span><b>${t}</b><span class="n">${n}</span></span>${sp(a, c >= 0)}<span class="p">${p.toFixed(2)}</span><span class="c ${c >= 0 ? 'up' : 'down'}">${c >= 0 ? '▲' : '▼'}${Math.abs(c).toFixed(1)}%</span></div>`).join('')}</div><p class="fine">Fictional symbols, for layout only.</p>`;
+  }
+  function calPane() {
+    const ev = [['#8aa7ff', 'Standup', '2:40 – 2:55 PM', 'in 25 min'], ['#5cd695', 'Design review', '3:30 – 4:15 PM', 'in 1 h 16 m'], ['#ffd54f', 'Dentist', '5:00 PM', 'in 2 h 46 m']];
+    return `${phHead('cal')}<p class="sect" style="margin:0">Today · Mon Dec 7</p>${ev.map(([c, t, h, w]) => `<div class="crow"><i style="background:${c}"></i><div><b>${t}</b><span>${h}</span></div><span class="when">${w}</span></div>`).join('')}<p class="sect" style="margin:6px 0 0">Tomorrow</p><div class="crow"><i style="background:#c9a3ff"></i><div><b>Flight to Austin</b><span>9:05 AM</span></div><span class="when" style="color:var(--subtle)">Tue</span></div>`;
+  }
+  function sysPane() {
+    const r = [['Disk C:', '62%', 62, '296 / 476 GB'], ['Network', '12 Mb/s ↓', 30, 'Wi-Fi · 1.2 Mb/s ↑'], ['Battery', '84%', 84, 'Plugged in']];
+    return `${phHead('sys')}${RINGS()}${r.map(([k, v, f, s]) => `<div class="sysrow"><div class="lh"><span>${k}</span><b>${v}</b></div><div class="bar"><i style="width:${f}%"></i></div><span class="sub" style="font-size:11px">${s}</span></div>`).join('')}`;
+  }
+  function paneFor(st, id, tall) {
+    switch (id) { case 'media': return mediaPane(st, tall); case 'weather': return skyPane(st); case 'news': return newsPane(); case 'stocks': return stocksPane(); case 'cal': return calPane(); default: return sysPane(); }
+  }
+  function bgFor(st) {
+    if (st.tab === 'weather') return wxOK(st) ? `amb-${wx(activeCity(st)).cond}` : '';
+    if (st.tab === 'media' && st.dir !== 'S6') return 'media-duo';
+    if (st.dir === 'S6' && st.tab === 'media') return 'media-duo';
+    return '';
+  }
+
+  /* ---------- overlays ---------- */
+  function cityMgrSheet(st) { return st.view === 'manage' ? `<div class="sheet"><div role="dialog" aria-modal="true" aria-label="Manage cities">${manager(st)}</div></div>` : ''; }
+  function tabsMgrSheet(st) {
+    if (st.view !== 'tabs') return '';
+    const n = tabsOf(st).length;
+    return `<div class="sheet"><div role="dialog" aria-modal="true" aria-label="Edit tabs"><div class="mgr"><div class="mgr-h"><b>Tabs</b><span class="sub">${n} shown</span><button class="btn" data-a="closeTabs">Done</button></div><ol class="saved" aria-label="Tabs, in order">${st.order.map((id, i) => { const on = st.shown.has(id); return `<li data-trow="${id}" style="grid-template-columns:28px 1fr auto auto auto"><button class="starbtn" data-a="tabShow" data-id="${id}" aria-pressed="${on}" aria-label="Show ${MODS[id].label} in the switcher" ${on && n === 1 ? 'disabled' : ''} style="color:${on ? 'var(--accent)' : ''}">${on ? '✓' : '+'}</button><span class="nm" style="display:flex;gap:8px;align-items:center">${ti(id)}<span><b style="display:block;color:${on ? 'var(--strong)' : 'var(--subtle)'}">${MODS[id].label}</b><span style="font-size:11px;color:var(--subtle)">${PLACEHOLDER.has(id) ? 'Placeholder module' : id === 'weather' ? 'Ambient sky' : 'Now playing + rings'}${on ? ` · key ${tabsOf(st).indexOf(id) + 1}` : ' · hidden'}</span></span></span><span></span><button class="iconbtn" data-a="tabUp" data-id="${id}" aria-label="Move ${MODS[id].label} up" ${i === 0 ? 'disabled' : ''}>${SVGI.up}</button><button class="iconbtn" data-a="tabDown" data-id="${id}" aria-label="Move ${MODS[id].label} down" ${i === st.order.length - 1 ? 'disabled' : ''}>${SVGI.down}</button></li>`; }).join('')}</ol><p class="fine">Shown tabs keep this order. <kbd>1</kbd>–<kbd>9</kbd> follow it. <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> reorders. At least one tab stays shown.</p></div></div></div>`;
+  }
+  function moreMenu(st, items, pos) {
+    if (!st.menu) return '';
+    const all = tabsOf(st);
+    return `<div class="menu" role="menu" aria-label="More tabs" style="${pos}">${items.map((id) => `<button role="menuitem" data-a="tab" data-v="${id}">${ti(id)}<span>${MODS[id].label}</span><span class="pk">${MODS[id].peek(st)}</span><span class="kb">${all.indexOf(id) + 1}</span></button>`).join('')}<hr><button role="menuitem" data-a="tabsMgr">${ti('edit')}<span>Edit tabs…</span><span></span><span></span></button></div>`;
+  }
+  function hubTiles(st, ids, opts = {}) {
+    const all = tabsOf(st);
+    return `<div class="hubgrid" role="group" aria-label="All tabs">${ids.map((id) => { const [v, s] = MODS[id].peekLong(st); const pinned = (st.pinned || []).includes(id); return `<div style="position:relative"><button class="htile" data-a="tab" data-v="${id}" data-tile aria-current="${st.tab === id}" aria-label="${esc(nameOf(st, id))}"><span class="l">${ti(id, 14)}${MODS[id].label}</span><span class="v">${v}</span><span class="s">${esc(s)}</span>${opts.pin ? '' : `<span class="kb" aria-hidden="true">${all.indexOf(id) + 1}</span>`}</button>${opts.pin ? `<button class="pinbtn" data-a="pin" data-id="${id}" aria-pressed="${pinned}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${MODS[id].label} ${pinned ? 'from' : 'to'} the bar" title="${pinned ? 'Pinned' : 'Pin to bar'}">${pinned ? '●' : '○'}</button>` : ''}</div>`; }).join('')}</div>`;
+  }
+
+  /* ---------- shell ---------- */
+  function tabAttrs(st, id, extra = '') {
+    const sel = st.tab === id; const k = tabsOf(st).indexOf(id) + 1;
+    return `role="tab" id="${st.uid}-tab-${id}" aria-selected="${sel}" aria-controls="${st.uid}-panel" tabindex="${sel ? 0 : -1}" data-a="tab" data-v="${id}" ${k ? `aria-keyshortcuts="${k}"` : ''} ${extra}`;
+  }
+  function shell(st, o) {
+    const width = o.width || 380; const tall = !!o.fixed;
+    const fixedH = o.fixed ? `height:${o.fixed}px;` : st.tab === 'weather' ? '' : '';
+    const labelled = st.dir === 'S6' ? `aria-label="${labelOf(st, st.tab)}"` : `aria-labelledby="${st.uid}-tab-${st.tab}"`;
+    const role = st.dir === 'S6' || st.dir === 'S5' ? 'region' : 'tabpanel';
+    const lbl = st.dir === 'S5' ? `aria-label="${labelOf(st, st.tab)}"` : labelled;
+    const body = o.body != null ? o.body : paneFor(st, st.tab, tall);
+    return `<div class="measure" style="width:${width}px"><div class="panel tabshell ${o.rail ? 'has-rail' : ''} ${st.demo === 'stale' ? 'stale' : ''}" tabindex="-1" style="width:${width}px;${fixedH}${st.hub ? `min-height:${Math.ceil(tabsOf(st).length / 3) * 74 + 100}px;` : ''}"><div class="backdrop ${bgFor(st)}"></div>${o.rail || ''}<div class="col">${o.top || ''}<div class="tabbody ${st.slide || ''}" role="${role}" id="${st.uid}-panel" ${lbl} tabindex="-1" data-scroll="body">${body}</div>${o.bottom || ''}</div>${o.overlay || ''}${cityMgrSheet(st)}${tabsMgrSheet(st)}</div></div>`;
+  }
+
+  // A — adaptive segmented
+  DIRS.S1 = (st) => {
+    const tabs = tabsOf(st); const few = tabs.length <= 3;
+    let visible = tabs, overflow = [];
+    if (tabs.length > 5) { visible = tabs.slice(0, 4); overflow = tabs.slice(4); if (overflow.includes(st.tab)) { overflow = [visible[3], ...overflow.filter((x) => x !== st.tab)]; visible = [...visible.slice(0, 3), st.tab]; } }
+    const seg = `<div class="seg1" role="tablist" aria-label="Panel" data-few="${few}">${visible.map((id) => { const sel = st.tab === id; const b = MODS[id].badge; const showLabel = few || sel; return `<button ${tabAttrs(st, id, `aria-label="${esc(nameOf(st, id))}" title="${MODS[id].label} (${tabs.indexOf(id) + 1})"`)}>${ti(id)}${showLabel ? `<span>${MODS[id].label}</span>` : ''}${few && MODS[id].peek(st) ? `<span class="pk">${MODS[id].peek(st)}</span>` : ''}${!few && !sel && b ? `<i class="bdg ${b === 'up' || b === '•' ? 'dot' : ''} ${b === 'up' ? 'up' : ''}" aria-hidden="true">${b === 'up' || b === '•' ? '' : b}</i>` : ''}${!few && sel && MODS[id].peek(st) ? `<span class="pk">${MODS[id].peek(st)}</span>` : ''}</button>`; }).join('')}</div>`;
+    const more = overflow.length ? `<button class="morebtn" data-a="more" aria-haspopup="menu" aria-expanded="${!!st.menu}">More ${SVGI.chev}${overflow.some((x) => MODS[x].badge && MODS[x].badge !== 'up' && MODS[x].badge !== '•') ? '<i class="bdg dot" aria-hidden="true"></i>' : ''}</button>` : '';
+    const top = `<div class="swrow">${seg}${more}<button class="iconbtn" data-a="tabsMgr" aria-label="Edit tabs" title="Edit tabs">${ti('edit')}</button></div>`;
+    return shell(st, { fixed: 600, top, overlay: moreMenu(st, overflow, 'top:52px;right:40px') });
+  };
+
+  // B — peek strip
+  DIRS.S2 = (st) => {
+    const tabs = tabsOf(st);
+    const strip = `<div class="swrow"><div class="strip" data-wheel data-strip><div class="pills" role="tablist" aria-label="Panel">${tabs.map((id) => `<button ${tabAttrs(st, id, `aria-label="${esc(nameOf(st, id))}"`)}>${ti(id, 14)}<span>${MODS[id].label}</span>${MODS[id].peek(st) ? `<span class="pk">${MODS[id].peek(st)}</span>` : ''}</button>`).join('')}</div></div><button class="addpill" data-a="tabsMgr" aria-label="Edit tabs" title="Edit tabs">${SVGI.plus}</button></div>`;
+    return shell(st, { top: strip });
+  };
+
+  // C — rail
+  DIRS.S3 = (st) => {
+    const tabs = tabsOf(st);
+    const small = { media: '♪', weather: wxOK(st) ? T(st, wx(st.def).p.t) : '—', news: '3', stocks: '<span class="up">▲1.2</span>', cal: '25m', sys: '34%' };
+    const rail = `<nav class="rail2" aria-label="Panel tabs"><div role="tablist" aria-orientation="vertical" aria-label="Panel" style="display:flex;flex-direction:column;gap:3px">${tabs.map((id, i) => `<button ${tabAttrs(st, id, `aria-label="${esc(nameOf(st, id))}"`)}>${ti(id, 18)}<span>${small[id]}</span><span class="tip" aria-hidden="true">${MODS[id].label} · ${i + 1}</span></button>`).join('')}</div><span class="spacer"></span><button class="rbtn" data-a="tabsMgr" aria-label="Edit tabs">${ti('edit', 18)}<span class="tip" aria-hidden="true">Edit tabs</span></button></nav>`;
+    return shell(st, { fixed: 560, width: 424, rail });
+  };
+
+  // D — bottom dock
+  DIRS.S4 = (st) => {
+    const tabs = tabsOf(st); let vis = tabs, over = [];
+    if (tabs.length > 5) { vis = tabs.slice(0, 4); over = tabs.slice(4); if (over.includes(st.tab)) { over = [vis[3], ...over.filter((x) => x !== st.tab)]; vis = [...vis.slice(0, 3), st.tab]; } }
+    const dock = `<div class="dock"><div role="tablist" aria-label="Panel" style="display:flex;flex:${vis.length}">${vis.map((id) => { const b = MODS[id].badge; return `<button ${tabAttrs(st, id, `aria-label="${esc(nameOf(st, id))}"`)}>${ti(id, 18)}<span>${MODS[id].label}</span>${b && st.tab !== id ? `<i class="bdg ${b === 'up' || b === '•' ? 'dot' : ''} ${b === 'up' ? 'up' : ''}" aria-hidden="true">${b === 'up' || b === '•' ? '' : b}</i>` : ''}</button>`; }).join('')}</div>${over.length ? `<button class="dbtn" data-a="more" aria-haspopup="menu" aria-expanded="${!!st.menu}">${ti('grid', 18)}<span>More</span></button>` : `<button class="dbtn" data-a="tabsMgr" aria-label="Edit tabs">${ti('edit', 18)}<span>Edit</span></button>`}</div>`;
+    return shell(st, { fixed: 600, bottom: dock, overlay: moreMenu(st, over, 'bottom:64px;right:10px') });
+  };
+
+  // E — island morph hub
+  DIRS.S5 = (st) => {
+    const tabs = tabsOf(st); const i = tabs.indexOf(st.tab);
+    const prev = tabs[(i - 1 + tabs.length) % tabs.length], next = tabs[(i + 1) % tabs.length];
+    const isl = `<div class="isl" data-wheel><button class="iconbtn" data-a="step" data-v="-1" aria-label="Previous tab: ${MODS[prev].label}" ${tabs.length < 2 ? 'disabled' : ''}>${SVGI.left}</button><button class="islbtn" data-a="hub" aria-expanded="${!!st.hub}" aria-controls="${st.uid}-hub" aria-label="${esc(nameOf(st, st.tab))}. Show all tabs">${ti(st.tab, 15)}<span>${MODS[st.tab].label}</span>${MODS[st.tab].peek(st) ? `<span class="pk">· ${MODS[st.tab].peek(st)}</span>` : ''}${SVGI.chev}</button><button class="iconbtn" data-a="step" data-v="1" aria-label="Next tab: ${MODS[next].label}" ${tabs.length < 2 ? 'disabled' : ''}>${SVGI.right}</button></div>`;
+    const hub = st.hub ? `<div class="hub" id="${st.uid}-hub">${hubTiles(st, tabs)}<div class="hubfoot"><span>←↑→↓ move · Enter open · Esc close</span><button class="btn ghost" data-a="tabsMgr" style="font-size:11px">Edit tabs</button></div></div>` : '';
+    return shell(st, { top: isl, overlay: hub });
+  };
+
+  // F — glance home
+  DIRS.S6 = (st) => {
+    const tabs = tabsOf(st); const mods = tabs.filter((x) => x !== 'media');
+    if (st.tab === 'media') {
+      const rows = mods.map((id) => { const [v, s] = MODS[id].peekLong(st); const ic = id === 'weather' && wxOK(st) ? icon(wx(st.def).cond, 24) : ti(id, 18); return `<li><button class="grow" data-a="tab" data-v="${id}" data-row-g="${id}" aria-label="${esc(nameOf(st, id))}. Open ${MODS[id].label}">${ic}<span style="min-width:0"><span class="l1">${v}</span><span class="l2">${esc(s)}</span></span><span class="sub" style="font-size:10.5px">${tabs.indexOf(id) + 1}</span>${SVGI.right}</button></li>`; }).join('');
+      const body = `${MEDIA()}${RINGS()}<ul style="list-style:none;margin:0;padding:0;display:grid;gap:6px" aria-label="Modules">${rows}</ul><div class="wfoot"><span>Home · press 1–${tabs.length}</span><button class="btn ghost" data-a="tabsMgr">Edit</button></div>`;
+      return shell(st, { body });
+    }
+    const i = mods.indexOf(st.tab);
+    const head = `<div class="modhead"><button class="backbtn" data-a="home">${SVGI.left} Home</button><b>${MODS[st.tab].label}</b><span class="steps"><button class="iconbtn" data-a="stepMod" data-v="-1" aria-label="Previous module" ${i <= 0 ? 'disabled' : ''}>${SVGI.left}</button><button class="iconbtn" data-a="stepMod" data-v="1" aria-label="Next module" ${i >= mods.length - 1 ? 'disabled' : ''}>${SVGI.right}</button></span></div>`;
+    return shell(st, { top: head });
+  };
+
+  // G — carousel
+  DIRS.S7 = (st) => {
+    const tabs = tabsOf(st); const i = tabs.indexOf(st.tab); const prev = tabs[i - 1], next = tabs[i + 1];
+    const car = `<div class="car" data-wheel>${prev ? `<button class="nb l" data-a="step" data-v="-1" aria-label="Previous: ${MODS[prev].label}">${SVGI.left}${MODS[prev].label}</button>` : '<span></span>'}<h3 id="${st.uid}-title">${ti(st.tab, 16)}${MODS[st.tab].label}${MODS[st.tab].peek(st) ? ` <span class="pk" style="font-size:12px">${MODS[st.tab].peek(st)}</span>` : ''}</h3>${next ? `<button class="nb r" data-a="step" data-v="1" aria-label="Next: ${MODS[next].label}">${MODS[next].label}${SVGI.right}</button>` : '<span></span>'}</div><div class="cdots" role="tablist" aria-label="Panel">${tabs.map((id) => `<button ${tabAttrs(st, id, `aria-label="${esc(nameOf(st, id))}" title="${MODS[id].label} (${tabs.indexOf(id) + 1})"`)}>${ti(id, 12)}</button>`).join('')}</div>`;
+    return shell(st, { fixed: 600, top: car });
+  };
+
+  // H — pinned + launcher
+  DIRS.S8 = (st) => {
+    const tabs = tabsOf(st); const pins = st.pinned.filter((x) => tabs.includes(x)); const unp = tabs.filter((x) => !pins.includes(x));
+    const seg = `<div class="seg1" role="tablist" aria-label="Pinned tabs" data-few="true">${pins.map((id) => `<button ${tabAttrs(st, id, `aria-label="${esc(nameOf(st, id))}"`)}>${ti(id)}<span>${MODS[id].label}</span>${MODS[id].peek(st) ? `<span class="pk">${MODS[id].peek(st)}</span>` : ''}</button>`).join('')}</div>`;
+    const temp = !pins.includes(st.tab) ? `<span class="unpinned" id="${st.uid}-tab-${st.tab}">${ti(st.tab, 14)}${MODS[st.tab].label}</span>` : '';
+    const launch = `<button class="launch ${unp.length ? '' : ''}" data-a="hub" aria-expanded="${!!st.hub}" aria-controls="${st.uid}-hub" aria-label="All tabs (${tabs.length})" title="All tabs">${ti('grid')}${unp.some((x) => MODS[x].badge === '3') ? '<i class="bdg dot" aria-hidden="true"></i>' : ''}</button>`;
+    const top = `<div class="swrow">${seg}${temp}${launch}</div>`;
+    const hub = st.hub ? `<div class="hub" id="${st.uid}-hub" style="background:var(--raised);border-radius:14px">${hubTiles(st, tabs, { pin: true })}<div class="hubfoot"><span>● pinned (max 3) · keys 1–${tabs.length}</span><button class="btn ghost" data-a="tabsMgr" style="font-size:11px">Edit tabs</button></div></div>` : '';
+    return shell(st, { fixed: 600, top, overlay: hub });
+  };
+
+  HOOKS.esc = (st) => {
+    if (st.menu) { st.menu = false; st.focusNext = '[data-a="more"]'; render(st); return true; }
+    if (st.hub) { st.hub = false; st.focusNext = '[data-a="hub"]'; render(st); return true; }
+    if (st.view === 'tabs') { ACT.closeTabs(st); return true; }
+    if (st.dir === 'S6' && st.tab !== 'media' && st.view === 'main') { const from = st.tab; goTab(st, 'media'); st.focusNext = `[data-row-g="${from}"]`; render(st); return true; }
+    return false;
+  };
+  HOOKS.after = (st) => {
+    const strip = st.el.querySelector('[data-strip]'); const sel = strip && strip.querySelector('[aria-selected="true"]');
+    if (sel) { const l = sel.offsetLeft, r = l + sel.offsetWidth; if (l < strip.scrollLeft) strip.scrollLeft = l - 4; else if (r > strip.scrollLeft + strip.clientWidth - 24) strip.scrollLeft = r - strip.clientWidth + 28; }
+    st.slide = '';
+  };
+  function goTab(st, id, focus) {
+    const tabs = tabsOf(st); if (!tabs.includes(id)) return;
+    const a = tabs.indexOf(st.tab), b = tabs.indexOf(id);
+    st.slide = id === st.tab ? '' : st.dir === 'S7' || st.dir === 'S6' ? (b > a ? 'slide-l' : 'slide-r') : 'fade';
+    st.tab = id; st.last = id; st.menu = false; st.hub = false; st.view = 'main';
+    if (focus) st.focusNext = st.dir === 'S6' ? (id === 'media' ? '.grow' : '[data-a="home"]') : st.dir === 'S5' ? '.islbtn' : `[role="tab"][data-v="${id}"], #${st.uid}-panel`;
+  }
+/* -------------------------------------------------------------- render */
+  const reduced = () => document.body.classList.contains('rm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const keyOf = (el) => el.dataset.fk || (el.dataset.a ? `${el.dataset.a}:${el.dataset.id || el.dataset.u || el.dataset.v || ''}` : null);
+  function render(st) {
+    const stage = st.el.querySelector('.stage');
+    const prev = stage.querySelector('.measure'); const oldH = prev ? prev.getBoundingClientRect().height : 0;
+    const ae = document.activeElement; const fk = ae && stage.contains(ae) ? keyOf(ae) : null;
+    const scrolls = {}; stage.querySelectorAll('[data-scroll]').forEach((s) => { scrolls[s.dataset.scroll] = s.scrollLeft; });
+    stage.innerHTML = DIRS[st.dir](st) + (st.toast ? `<div class="toast" role="status">${esc(st.toast)}</div>` : '');
+    stage.querySelectorAll('[data-scroll]').forEach((s) => { if (scrolls[s.dataset.scroll] != null) s.scrollLeft = scrolls[s.dataset.scroll]; });
+    const m = stage.querySelector('.measure'); const newH = m.getBoundingClientRect().height;
+    if (oldH && Math.abs(newH - oldH) > 2 && !reduced()) {
+      m.style.height = oldH + 'px'; m.style.overflow = 'hidden'; void m.offsetHeight;
+      m.style.transition = 'height 240ms cubic-bezier(.2,.8,.2,1)'; m.style.height = newH + 'px';
+      const done = () => { m.style.height = ''; m.style.transition = ''; m.style.overflow = ''; };
+      m.addEventListener('transitionend', done, { once: true }); setTimeout(done, 400);
+    }
+    st.el.querySelector('.sizecap').innerHTML = `window <b>${Math.round(m.getBoundingClientRect().width)} × ${Math.round(newH)}</b> <span>(mockup · today 380 × 292 · round-1 D 684)</span>`;
+    HOOKS.after && HOOKS.after(st);
+    // demo buttons
+    st.el.querySelectorAll('.demo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.demo === st.demo)));
+    // focus
+    let target = null;
+    if (st.focusNext) { target = stage.querySelector(st.focusNext); st.focusNext = null; }
+    else if (fk) { target = [...stage.querySelectorAll('button, input, [tabindex]')].find((el) => keyOf(el) === fk && !el.disabled); }
+    if (!target && fk) target = stage.querySelector('.panel');
+    if (target) { target.focus({ preventScroll: true }); if (target.matches('input')) { const v = target.value; target.setSelectionRange(v.length, v.length); } }
+  }
+  function renderResults(st) {
+    const box = st.el.querySelector('[data-results]'); const inp = st.el.querySelector('[data-q]'); if (!box || !inp) return;
+    box.innerHTML = resultsHTML(st);
+    inp.setAttribute('aria-expanded', String(st.q.trim().length >= 2 && st.results.length > 0 && !st.searching));
+    if (st.resIdx >= 0) inp.setAttribute('aria-activedescendant', `${st.uid}-opt${st.resIdx}`); else inp.removeAttribute('aria-activedescendant');
+    const sel = box.querySelector('[aria-selected="true"]'); if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+  function renderPalette(st) {
+    const box = st.el.querySelector('[data-plist]'); const inp = st.el.querySelector('[data-pq]'); if (!box) return;
+    const p = paletteHTML(st); st.resIdx = p.idx; box.innerHTML = p.html;
+    if (p.all.length) inp.setAttribute('aria-activedescendant', `${st.uid}-po${p.idx}`); else inp.removeAttribute('aria-activedescendant');
+    const sel = box.querySelector('[aria-selected="true"]'); if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+  function toast(st, msg) { st.toast = msg; render(st); clearTimeout(st._tt); st._tt = setTimeout(() => { st.toast = ''; const t = st.el.querySelector('.toast'); if (t) t.remove(); }, 1600); }
+
+  /* ------------------------------------------------------------- actions */
+  let searchTimer = 0;
+  function runSearch(st) {
+    clearTimeout(searchTimer);
+    st.resIdx = -1; st.searchErr = false;
+    if (st.q.trim().length < 2) { st.results = []; st.searching = false; renderResults(st); return; }
+    st.searching = true; renderResults(st);
+    searchTimer = setTimeout(() => { st.searching = false; if (/fail/i.test(st.q)) { st.searchErr = true; st.results = []; } else { st.results = search(st.q); st.resIdx = st.results.findIndex((id) => !st.cities.includes(id)); } renderResults(st); }, 260);
+  }
+  function addCity(st, id) {
+    if (!id || st.cities.includes(id)) return;
+    const wasEmpty = !st.cities.length;
+    st.cities.push(id); if (wasEmpty) { st.def = id; st.demo = 'live'; st.backup = null; }
+    st.active = id; st.q = ''; st.results = []; st.resIdx = -1; st.undo = null;
+    if (wasEmpty) { st.view = 'main'; st.tab = 'weather'; st.focusNext = '[aria-selected="true"][role="tab"], .twin, .sumrow, .brow, .ring-item.wx'; toast(st, `${CITY[id].name} added as default`); return; }
+    if (st.dir === 'F') { st.view = 'main'; st.focusNext = '[data-chart]'; toast(st, `Added ${CITY[id].name}`); return; }
+    st.focusNext = '[data-q]'; toast(st, `Added ${cityLabel(st, id)}`);
+  }
+  function removeCity(st, id) {
+    const i = st.cities.indexOf(id); if (i < 0) return;
+    st.undo = { id, i, wasDef: st.def === id };
+    st.cities.splice(i, 1);
+    if (st.def === id) st.def = st.cities[0] || null;
+    if (st.active === id) st.active = st.def;
+    if (!st.cities.length) { st.view = 'main'; st.edit = false; st.focusNext = '[data-q]'; }
+    else st.focusNext = '[data-a="undo"]';
+    render(st);
+  }
+  function move(st, id, d) {
+    const i = st.cities.indexOf(id), j = i + d; if (i < 0 || j < 0 || j >= st.cities.length) return;
+    [st.cities[i], st.cities[j]] = [st.cities[j], st.cities[i]];
+    st.focusNext = `[data-a="${d < 0 ? 'up' : 'down'}"][data-id="${id}"]:not(:disabled), [data-a="${d < 0 ? 'down' : 'up'}"][data-id="${id}"], [data-row="${id}"] button`;
+    render(st);
+  }
+  const ACT = {
+    toggle(st) { st.expanded = !st.expanded; st.view = 'main'; st.edit = false; st.focusNext = '[data-a="toggle"]'; render(st); },
+    tab(st, el) { st.tab = el.dataset.v; st.view = 'main'; st.focusNext = `[data-a="tab"][data-v="${st.tab}"]`; render(st); },
+    city(st, el) { st.active = el.dataset.id; st.scrub = 0; st.focusNext = `[data-a="city"][data-id="${st.active}"]`; render(st); },
+    page(st, el) { const i = st.cities.indexOf(activeCity(st)) + Number(el.dataset.v); if (i >= 0 && i < st.cities.length) { st.active = st.cities[i]; render(st); } },
+    manage(st) { st.view = st.view === 'manage' ? 'main' : 'manage'; st.q = ''; st.results = []; st.undo = null; st.focusNext = st.view === 'manage' ? '[data-q]' : '[data-a="manage"]'; render(st); },
+    closeMgr(st) { st.view = 'main'; st.undo = null; st.focusNext = '[data-a="manage"]'; render(st); },
+    palette(st) { st.view = 'palette'; st.q = ''; st.resIdx = 0; st.undo = null; st.focusNext = '[data-pq]'; render(st); },
+    add(st, el) { addCity(st, el.dataset.id); if (st.dir === 'F' || !st.toast) render(st); },
+    pick(st, el) { st.active = el.dataset.id; st.view = 'main'; st.undo = null; st.focusNext = st.dir === 'F' ? '[data-chart]' : '[data-a="manage"], [data-a="city"][aria-selected="true"]'; render(st); },
+    star(st, el) { st.def = el.dataset.id; st.focusNext = `[data-a="star"][data-id="${st.def}"]`; render(st); },
+    up(st, el) { move(st, el.dataset.id, -1); },
+    down(st, el) { move(st, el.dataset.id, 1); },
+    rm(st, el) { removeCity(st, el.dataset.id); },
+    undo(st) { const u = st.undo; if (!u) return; st.cities.splice(u.i, 0, u.id); if (u.wasDef || !st.def) st.def = u.id; st.undo = null; st.focusNext = `[data-row="${u.id}"] button, [data-id="${u.id}"]`; render(st); },
+    units(st, el) { st.units = el.dataset.u; render(st); },
+    retry(st) { st.refreshing = true; if (st.demo === 'error') { st.demo = 'live'; } render(st); setTimeout(() => { st.refreshing = false; st.demo = 'live'; render(st); }, 700); },
+    research(st) { st.q = st.q.replace(/fail/i, '').trim() || 'spring'; const inp = st.el.querySelector('[data-q]'); if (inp) inp.value = st.q; runSearch(st); },
+    edit(st) { st.edit = !st.edit; st.q = ''; st.results = []; st.undo = null; st.focusNext = st.edit ? '[data-q]' : '[data-a="edit"]'; render(st); },
+    drill(st, el) { st.active = el.dataset.id; st.view = 'detail'; st.from = el.dataset.id; st.focusNext = '[data-a="back"]'; render(st); },
+    back(st) { st.view = 'main'; st.focusNext = `[data-fk="row:${st.from}"]`; render(st); },
+  };
+  function setDemo(st, d) {
+    if (d === 'empty') { if (st.cities.length) st.backup = { cities: [...st.cities], def: st.def, active: st.active }; st.cities = []; st.def = null; st.active = null; st.view = 'main'; st.edit = false; }
+    else if (st.backup && !st.cities.length) { Object.assign(st, st.backup); st.backup = null; }
+    else if (!st.cities.length) { st.cities = ['sea', 'spi', 'tok', 'aus']; st.def = st.active = 'sea'; }
+    st.demo = d === 'empty' ? 'live' : d; st._demoLabel = d; render(st);
+    st.el.querySelectorAll('.demo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.demo === d)));
+  }
+
+  /* -------------------------------------------------------------- events */
+  function bind(st) {
+    const el = st.el;
+    el.addEventListener('click', (e) => {
+      const db = e.target.closest('[data-demo]'); if (db) { setDemo(st, db.dataset.demo); return; }
+      const t = e.target.closest('[data-a]'); if (!t || !el.contains(t) || t.disabled || t.getAttribute('aria-disabled') === 'true') return;
+      e.stopPropagation(); ACT[t.dataset.a]?.(st, t);
+    });
+    el.addEventListener('input', (e) => {
+      if (e.target.matches('[data-q]')) { st.q = e.target.value; runSearch(st); }
+      else if (e.target.matches('[data-pq]')) { st.q = e.target.value; st.resIdx = 0; renderPalette(st); }
+    });
+    el.addEventListener('pointermove', (e) => {
+      const c = e.target.closest('[data-chart]'); if (!c) return;
+      const r = c.getBoundingClientRect(); const i = Math.max(0, Math.min(23, Math.round(((e.clientX - r.left) / r.width * 346 - 8) / ((346 - 16) / 23))));
+      if (i !== st.scrub) { st.scrub = i; st.focusNext = document.activeElement === c ? '[data-chart]' : null; render(st); }
+    });
+    el.addEventListener('keydown', (e) => {
+      const t = e.target;
+      // combobox (shared search)
+      if (t.matches('[data-q]')) {
+        const n = st.results.length;
+        if (e.key === 'ArrowDown' && n) { e.preventDefault(); st.resIdx = (st.resIdx + 1) % n; renderResults(st); return; }
+        if (e.key === 'ArrowUp' && n) { e.preventDefault(); st.resIdx = (st.resIdx - 1 + n) % n; renderResults(st); return; }
+        if (e.key === 'Enter') { e.preventDefault(); const id = st.results[st.resIdx >= 0 ? st.resIdx : 0]; if (id && !st.cities.includes(id)) { addCity(st, id); if (!st.toast) render(st); } return; }
+        if (e.key === 'Escape' && st.q) { e.preventDefault(); e.stopPropagation(); st.q = ''; t.value = ''; runSearch(st); return; }
+      }
+      // palette
+      if (t.matches('[data-pq]')) {
+        const { all } = paletteItems(st); const n = all.length; const cur = all[st.resIdx];
+        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && cur && cur.k === 'saved') { e.preventDefault(); const i = st.cities.indexOf(cur.id), j = i + (e.key === 'ArrowUp' ? -1 : 1); if (j >= 0 && j < st.cities.length) { [st.cities[i], st.cities[j]] = [st.cities[j], st.cities[i]]; st.resIdx = j; } renderPalette(st); return; }
+        if (e.key === 'ArrowDown' && n) { e.preventDefault(); st.resIdx = (st.resIdx + 1) % n; renderPalette(st); return; }
+        if (e.key === 'ArrowUp' && n) { e.preventDefault(); st.resIdx = (st.resIdx - 1 + n) % n; renderPalette(st); return; }
+        if (e.key === 'Enter' && cur) { e.preventDefault(); if (cur.k === 'saved') { ACT.pick(st, { dataset: { id: cur.id } }); } else { addCity(st, cur.id); } return; }
+        if ((e.key === 'd' || e.key === 'D') && e.ctrlKey && cur && cur.k === 'saved') { e.preventDefault(); st.def = cur.id; renderPalette(st); return; }
+        if (e.key === 'Delete' && cur && cur.k === 'saved') { e.preventDefault(); const i = st.cities.indexOf(cur.id); st.undo = { id: cur.id, i, wasDef: st.def === cur.id }; st.cities.splice(i, 1); if (st.def === cur.id) st.def = st.cities[0] || null; if (st.active === cur.id) st.active = st.def; st.focusNext = '[data-pq]'; render(st); return; }
+      }
+      // chart slider
+      if (t.matches('[data-chart]')) {
+        const map = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 6, PageDown: -6 };
+        if (e.key in map) { e.preventDefault(); st.scrub = Math.max(0, Math.min(23, st.scrub + map[e.key])); st.focusNext = '[data-chart]'; render(st); return; }
+        if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); st.scrub = e.key === 'Home' ? 0 : 23; st.focusNext = '[data-chart]'; render(st); return; }
+      }
+      // tablists (chips, rail, dots, B tabs)
+      if (t.getAttribute('role') === 'tab') {
+        const list = [...t.closest('[role="tablist"]').querySelectorAll('[role="tab"]')]; const i = list.indexOf(t);
+        const vert = t.closest('[role="tablist"]').getAttribute('aria-orientation') === 'vertical';
+        const nextK = vert ? 'ArrowDown' : 'ArrowRight', prevK = vert ? 'ArrowUp' : 'ArrowLeft';
+        let j = -1;
+        if (e.key === nextK) j = (i + 1) % list.length; else if (e.key === prevK) j = (i - 1 + list.length) % list.length; else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = list.length - 1;
+        if (j >= 0) { e.preventDefault(); ACT[list[j].dataset.a](st, list[j]); return; }
+      }
+      // reorder with Alt+arrows in any saved row
+      const row = t.closest('[data-row]');
+      if (row && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(st, row.dataset.row, e.key === 'ArrowUp' ? -1 : 1); st.focusNext = null; const b = st.el.querySelector(`[data-row="${row.dataset.row}"] button`); if (b) b.focus(); return; }
+      // G board arrows
+      if (t.matches('.brow') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); const rows = [...st.el.querySelectorAll('.brow')]; const i = rows.indexOf(t); rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus(); return; }
+      // "/" palette in F
+      if (st.dir === 'F' && e.key === '/' && !t.matches('input') && st.expanded && st.cities.length) { e.preventDefault(); ACT.palette(st); return; }
+      // Escape ladder
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (HOOKS.esc && HOOKS.esc(st)) return;
+        if (st.view === 'manage') return ACT.closeMgr(st);
+        if (st.view === 'palette') { st.view = 'main'; st.undo = null; st.focusNext = '[data-a="palette"]'; return render(st); }
+        if (st.view === 'detail') return ACT.back(st);
+        if (st.edit) return ACT.edit(st);
+        if (st.expanded && st.dir !== 'B') { st.expanded = false; st.focusNext = '[data-a="toggle"]'; return render(st); }
+        return toast(st, 'Esc would close the native panel');
+      }
+    });
+  }
+
+  
+  /* ---------------------------------------------------------------- boot */
+  Object.assign(ACT, {
+    tab(st, el) { goTab(st, el.dataset.v, true); render(st); },
+    step(st, el) { const t = tabsOf(st); const i = t.indexOf(st.tab) + Number(el.dataset.v); const j = st.dir === 'S7' ? Math.max(0, Math.min(t.length - 1, i)) : (i + t.length) % t.length; goTab(st, t[j]); st.focusNext = `[data-a="step"][data-v="${el.dataset.v}"]:not(:disabled), .islbtn, [role="tab"][aria-selected="true"]`; render(st); },
+    stepMod(st, el) { const m = tabsOf(st).filter((x) => x !== 'media'); const i = m.indexOf(st.tab) + Number(el.dataset.v); if (m[i]) { goTab(st, m[i]); st.focusNext = `[data-a="stepMod"][data-v="${el.dataset.v}"]:not(:disabled), [data-a="home"]`; render(st); } },
+    home(st) { const from = st.tab; goTab(st, 'media'); st.focusNext = `[data-row-g="${from}"]`; render(st); },
+    more(st) { st.menu = !st.menu; st.focusNext = st.menu ? '.menu [role="menuitem"]' : '[data-a="more"]'; render(st); },
+    hub(st) { st.hub = !st.hub; st.focusNext = st.hub ? '.htile[aria-current="true"], .htile' : '[data-a="hub"]'; render(st); },
+    tabsMgr(st) { st.menu = false; st.hub = false; st.view = 'tabs'; st.opener = st.dir; st.focusNext = '[data-a="closeTabs"]'; render(st); },
+    closeTabs(st) { st.view = 'main'; st.focusNext = '[data-a="tabsMgr"], [data-a="more"], [data-a="hub"]'; render(st); },
+    tabShow(st, el) { const id = el.dataset.id; if (st.shown.has(id)) { if (tabsOf(st).length > 1) st.shown.delete(id); if (st.tab === id) st.tab = tabsOf(st)[0]; } else st.shown.add(id); st.focusNext = `[data-a="tabShow"][data-id="${id}"]`; render(st); },
+    tabUp(st, el) { moveTab(st, el.dataset.id, -1); },
+    tabDown(st, el) { moveTab(st, el.dataset.id, 1); },
+    pin(st, el) { const id = el.dataset.id; const i = st.pinned.indexOf(id); if (i >= 0) { if (st.pinned.length > 1) st.pinned.splice(i, 1); } else if (st.pinned.length >= 3) { st.focusNext = `[data-a="pin"][data-id="${id}"]`; return toast(st, 'Up to 3 pinned tabs. Unpin one first.'); } else st.pinned.push(id); st.focusNext = `[data-a="pin"][data-id="${id}"]`; render(st); },
+    reopen(st, el) { const music = el.dataset.v === 'music'; st.view = 'main'; st.menu = false; st.hub = false; if (music) { st.tab = 'media'; } else { st.tab = tabsOf(st).includes(st.last) ? st.last : tabsOf(st)[0]; } st.slide = 'fade'; toast(st, music ? 'Music started since last open: opens on Media' : `Reopened on ${labelOf(st, st.tab)} (last used)`); if (!music) st.last = st.tab; },
+  });
+  function moveTab(st, id, d) { const i = st.order.indexOf(id), j = i + d; if (j < 0 || j >= st.order.length) return; [st.order[i], st.order[j]] = [st.order[j], st.order[i]]; st.focusNext = `[data-a="${d < 0 ? 'tabUp' : 'tabDown'}"][data-id="${id}"]:not(:disabled), [data-trow="${id}"] button`; render(st); }
+
+  document.querySelectorAll('.stagewrap').forEach((el) => {
+    const dir = el.dataset.dir, n = Number(el.dataset.tabs), start = el.dataset.start;
+    el.innerHTML = `<div class="stagecap"><b>${n} tabs</b><div class="rbtns"><button data-a="reopen" data-v="last">Reopen</button><button data-a="reopen" data-v="music">Reopen after music starts</button></div><div class="demo" role="group" aria-label="Weather preview state"><button data-demo="live" aria-pressed="true">Live</button><button data-demo="empty">Empty</button><button data-demo="stale">Offline</button><button data-demo="error">Error</button></div></div>
+      <div class="desk"><div class="mbar"><span class="ws">1 2 3</span><div class="pill" aria-hidden="true"><span class="pp">${SVGI.pause.replace('width="16" height="16"', 'width="9" height="9"')}</span><span class="bars">${Array.from({ length: 9 }, (_, i) => `<i style="animation-delay:${-Math.abs(4 - i) * 120}ms"></i>`).join('')}</span></div><span class="clock">Mon 2:14 PM</span></div><div class="stage"></div><div class="sizecap"></div></div>`;
+    const st = newState(dir, 'collapsed', el);
+    st.expanded = false; st.order = [...ALL]; st.shown = new Set(n === 2 ? ['media', 'weather'] : ALL); st.pinned = ['media', 'weather'];
+    st.tab = start; st.last = start; st.menu = false; st.hub = false; st.slide = '';
+    STAGES.push(st);
+    // round-2 keys: run before the shared handler
+    el.addEventListener('keydown', (e) => {
+      const t = e.target; const inInput = t.matches('input'); const tabs = tabsOf(st);
+      if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); e.stopPropagation(); const d = (e.key === 'PageUp' || (e.key === 'Tab' && e.shiftKey)) ? -1 : 1; goTab(st, tabs[(tabs.indexOf(st.tab) + d + tabs.length) % tabs.length], true); render(st); return; }
+      if (!inInput && !e.ctrlKey && !e.altKey && !e.metaKey && /^[1-9]$/.test(e.key)) { const id = tabs[Number(e.key) - 1]; if (id) { e.preventDefault(); e.stopPropagation(); goTab(st, id, true); render(st); } return; }
+      if (!inInput && st.tab === 'weather' && st.view === 'main' && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.stopPropagation(); const i = st.cities.indexOf(activeCity(st)) + (e.key === ']' ? 1 : -1); if (st.cities[i]) { st.active = st.cities[i]; st.focusNext = null; render(st); } return; }
+      const tr = t.closest('[data-trow]'); if (tr && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); moveTab(st, tr.dataset.trow, e.key === 'ArrowUp' ? -1 : 1); return; }
+      if (t.matches('[data-tile]') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); const ts = [...st.el.querySelectorAll('[data-tile]')]; const i = ts.indexOf(t); const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }[e.key]; const j = i + d; if (ts[j]) ts[j].focus(); return; }
+      if (t.matches('.grow') && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); const rs = [...st.el.querySelectorAll('.grow')]; const j = rs.indexOf(t) + (e.key === 'ArrowDown' ? 1 : -1); if (rs[j]) rs[j].focus(); return; }
+      if (t.matches('.menu [role="menuitem"]') && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); const ms = [...st.el.querySelectorAll('.menu [role="menuitem"]')]; const j = (ms.indexOf(t) + (e.key === 'ArrowDown' ? 1 : -1) + ms.length) % ms.length; ms[j].focus(); return; }
+      if (t.matches('.islbtn') && (e.key === 'ArrowDown') && !st.hub) { e.preventDefault(); e.stopPropagation(); ACT.hub(st); return; }
+    }, true);
+    let wheelAt = 0;
+    el.addEventListener('wheel', (e) => {
+      const z = e.target.closest('[data-wheel]'); if (!z) return; e.preventDefault();
+      const now = Date.now(); if (now - wheelAt < 260) return; wheelAt = now;
+      const d = Math.sign(e.deltaY || e.deltaX); if (!d) return; const t = tabsOf(st); const i = t.indexOf(st.tab) + d;
+      const j = st.dir === 'S7' ? Math.max(0, Math.min(t.length - 1, i)) : (i + t.length) % t.length; if (t[j] !== st.tab) { goTab(st, t[j]); render(st); }
+    }, { passive: false });
+    bind(st); render(st);
+  });
+  const rmT = document.getElementById('rmToggle');
+  rmT.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.body.classList.toggle('rm', rmT.checked);
+  rmT.addEventListener('change', () => document.body.classList.toggle('rm', rmT.checked));
+})();
+</script>
+</body>
+</html>

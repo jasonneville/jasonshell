@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-weather-search-cities"
+description = "Enables the weather_search_cities command without any pre-configured scope."
+commands.allow = ["weather_search_cities"]
+
+[[permission]]
+identifier = "deny-weather-search-cities"
+description = "Denies the weather_search_cities command without any pre-configured scope."
+commands.deny = ["weather_search_cities"]

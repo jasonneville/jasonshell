@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell top bar: island pager + wash (detailed mockup)</title>
+<style>
+  /* Dark only. Values mirror the shipped dark --js-* palette (src/ui/tokens.css + earlier island mockups). */
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --faint: rgba(222, 230, 248, 0.26);
+    --raised: rgba(24, 30, 43, 0.985);
+    --flyout: #181e2b;
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --warn: #ffd54f;
+    --err: #ff7789;
+    --island: #04060a;
+    --island-edge: rgba(227, 235, 255, 0.08);
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --fast: 120ms; --normal: 160ms; --slow: 200ms;
+    --ease: cubic-bezier(0.33, 0, 0.67, 1);
+    --spring: cubic-bezier(0.2, 0.9, 0.3, 1.02);
+    /* glance text colours used for the contrast table */
+    --g-text: #f4f7ff;
+    --g-sec: #c8d0e4;
+    --g-up: #5cd695;
+    --g-down: #ff8a98;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--font); }
+  button, select { font: inherit; color: inherit; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  .page { max-width: 1240px; margin: 0 auto; padding: 32px 24px 96px; }
+  h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  h2 { margin: 38px 0 8px; font-size: 16px; color: var(--strong); font-weight: 600; padding-top: 16px; border-top: 1px solid var(--border-soft); }
+  h3 { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--subtle); font-weight: 600; }
+  p { margin: 0 0 8px; color: var(--muted); max-width: 1000px; }
+  .lead { max-width: 1000px; }
+  .card { border: 1px solid var(--border-soft); border-radius: 10px; background: var(--overlay); padding: 12px 14px; }
+  .decisions { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 10px; margin-top: 12px; }
+  .decisions .card b { color: var(--strong); display: block; margin-bottom: 4px; font-size: 13px; }
+  .decisions .card { color: var(--muted); font-size: 12.5px; }
+  ul.rules { margin: 6px 0 0; padding-left: 20px; color: var(--muted); max-width: 1040px; }
+  ul.rules li { margin: 3px 0; }
+  ul.rules b { color: var(--text); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border-bottom: 1px solid var(--border-soft); padding: 6px 8px; text-align: left; vertical-align: middle; }
+  th { color: var(--subtle); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  td code { font-size: 11px; }
+  .pass { color: var(--ok); font-weight: 600; }
+  .fail { color: var(--err); font-weight: 600; }
+  .sw { display: inline-block; width: 60px; height: 16px; border-radius: 999px; vertical-align: middle; border: 1px solid var(--border-soft); }
+
+  /* ---------- top bar ---------- */
+  .desk { position: relative; height: 92px; border-radius: 10px; border: 1px solid var(--border-soft);
+    background: radial-gradient(120% 140% at 20% 120%, #1b2440 0%, #0d1220 55%, #090c13 100%); }
+  .desk.fcsim { background: #000; }
+  .bar { position: absolute; inset: 0 0 auto 0; height: 30px; display: flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 10px 10px 0 0;
+    background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: inset 0 1px 0 rgba(255,255,255,.065); font-size: 12px; z-index: 2; }
+  .bar .sp { flex: 1; }
+  .chip { height: 22px; min-width: 24px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border-radius: 4px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .chip.pin { background: var(--control); }
+  .chip.logo { color: var(--accent); font: 700 11px var(--mono); }
+  .appsq { width: 14px; height: 14px; border-radius: 3px; }
+  .desk-ind { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; height: 18px; display: inline-flex; align-items: center; }
+  .clock { font-variant-numeric: tabular-nums; padding: 0 6px; color: var(--text); white-space: nowrap; }
+  .sico { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; }
+
+  /* ======================================================================
+     THE PILL
+     ====================================================================== */
+  .pw { position: relative; display: inline-block; }
+  .cap { --glow: transparent; --acc: var(--accent); position: relative; display: inline-flex; align-items: center; height: 22px; padding: 0 2px;
+    border-radius: 999px; background: var(--island); border: 1px solid var(--island-edge); color: var(--g-text);
+    box-shadow: 0 0 0 1px var(--glow), 0 0 8px var(--glow); font: 500 11px/1 var(--font); white-space: nowrap;
+    transition: border-color var(--fast) var(--ease), box-shadow var(--normal) var(--ease); }
+  .washes { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+  .wash { position: absolute; inset: 0; opacity: 0; background: linear-gradient(90deg, var(--hi), var(--lo)); transition: opacity var(--slow) var(--ease); }
+  .wash.on { opacity: 1; }
+  .washes::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 1px 0 rgba(255,255,255,.07); }
+  .row { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 2px; }
+  .cap:hover, .cap.is-hover { border-color: var(--accent-border); }
+  .cap.a-cpu, .cap.a-both { --glow: rgba(255,119,137,.6); border-color: var(--glow); }
+  .cap.a-mem { --glow: rgba(255,213,79,.55); border-color: var(--glow); }
+  .pp { width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; color: var(--acc); background: none; border: 0; padding: 0; cursor: pointer; flex: none; }
+  .pp svg { width: 11px; height: 11px; fill: currentColor; }
+  .pp:hover { background: rgba(255,255,255,.12); }
+  .main { height: 18px; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; border: 0; background: none; border-radius: 999px; cursor: pointer; color: inherit; font: inherit; outline: none; }
+  .pp:focus-visible, .main:focus-visible, .main.is-focus { box-shadow: 0 0 0 2px var(--accent); outline: none; }
+  .gl { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+  .gl.enter { animation: glin var(--normal) var(--ease); }
+  @keyframes glin { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+  .gtxt { overflow: hidden; text-overflow: ellipsis; max-width: 6.25rem; }
+  /* Alert icons borrow width from the glance text so the capsule never passes its hard max. */
+  .cap.a-cpu .gtxt, .cap.a-mem .gtxt { max-width: 5rem; }
+  .cap.a-both .gtxt { max-width: 4rem; }
+  .sec { color: var(--g-sec); }
+  .up { color: var(--g-up); } .down { color: var(--g-down); }
+  .num { font-variant-numeric: tabular-nums; }
+  .ic { width: 12px; height: 12px; flex: none; display: block; }
+  .art { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+  .paused .art { filter: grayscale(.8) brightness(.7); }
+  .pips { display: inline-flex; gap: 3px; align-items: center; margin-left: 1px; }
+  .pips i { width: 4px; height: 4px; border-radius: 999px; background: rgba(244,247,255,.38); display: block; transition: width var(--normal) var(--spring), background-color var(--fast); }
+  .pips i.on { width: 10px; background: var(--g-text); }
+  .pips i.empty { background: none; box-shadow: inset 0 0 0 1px rgba(244,247,255,.45); }
+  .cap:hover .pips i:not(.on), .cap.is-hover .pips i:not(.on) { background: rgba(244,247,255,.6); }
+  .cap:hover .pips i.empty, .cap.is-hover .pips i.empty { background: none; }
+  .al { display: inline-flex; gap: 3px; align-items: center; }
+  .al .cpu { color: var(--err); } .al .mem { color: var(--warn); }
+  .take { font-weight: 600; color: #fff; }
+  .bump { animation: bump var(--slow) var(--ease); }
+  @keyframes bump { 0%,100% { transform: none; } 40% { transform: translateX(var(--bx, 2px)); } }
+  .tip { position: absolute; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -2px); opacity: 0; pointer-events: none; z-index: 5;
+    background: var(--flyout); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font: 500 10px var(--font); color: var(--muted);
+    box-shadow: var(--shadow-big); white-space: nowrap; transition: opacity var(--normal) var(--ease) .6s, transform var(--normal) var(--ease) .6s; }
+  .pw:hover .tip, .pw.is-hover .tip { opacity: 1; transform: translate(-50%, 0); }
+  .tip kbd { font: 600 9.5px var(--mono); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; }
+
+  /* Reduced motion: real media query plus the page toggle (html.rm). */
+  html.rm *, html.rm *::before, html.rm *::after { animation: none !important; transition: none !important; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+  /* Real forced-colors rules (what production would ship). */
+  @media (forced-colors: active) {
+    .cap { background: ButtonFace; border-color: ButtonText; box-shadow: none; color: ButtonText; }
+    .washes { display: none; }
+    .cap.a-cpu, .cap.a-mem, .cap.a-both { outline: 2px solid Mark; }
+    .pips i { background: GrayText; } .pips i.on { background: ButtonText; } .pips i.empty { background: none; box-shadow: inset 0 0 0 1px GrayText; }
+    .al .cpu, .al .mem, .up, .down, .sec { color: ButtonText; }
+    .main:focus-visible, .pp:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; box-shadow: none; }
+  }
+  /* Simulated forced colors (Windows "Night sky"-like values) so the mockup can show it without the OS setting. */
+  .fcsim .cap { background: #000; border-color: #fff; box-shadow: none !important; color: #fff; --acc: #fff; }
+  .fcsim .washes, .fcsim .art { display: none; }
+  .fcsim .cap.a-cpu, .fcsim .cap.a-mem, .fcsim .cap.a-both { outline: 2px solid #ffff00; outline-offset: 1px; }
+  .fcsim .pips i { background: #a6a6a6; } .fcsim .pips i.on { background: #fff; } .fcsim .pips i.empty { background: none; box-shadow: inset 0 0 0 1px #a6a6a6; }
+  .fcsim .al .cpu, .fcsim .al .mem, .fcsim .up, .fcsim .down, .fcsim .sec, .fcsim .take { color: #fff; }
+  .fcsim .main.is-focus { box-shadow: none; outline: 2px solid #1aebff; outline-offset: 1px; }
+  .fcsim .strip { background: #000 !important; border-color: #fff !important; }
+
+  /* ---------- demo ---------- */
+  .demo { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; margin-top: 10px; }
+  .ctl { display: grid; gap: 10px; align-content: start; font-size: 12px; color: var(--muted); }
+  .ctl .grp { display: grid; gap: 4px; }
+  .ctl .lbl { font-size: 11px; color: var(--subtle); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+  .segc { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .segc button { background: none; border: 0; padding: 3px 9px; font-size: 11.5px; color: var(--muted); cursor: pointer; }
+  .segc button + button { border-left: 1px solid var(--border-soft); }
+  .segc button[aria-pressed='true'] { background: var(--accent-soft); color: var(--strong); }
+  .ctl label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .zoom3 { margin-top: 10px; height: 118px; border: 1px solid var(--border-soft); border-radius: 10px; background: #0b0f19; position: relative; overflow: hidden; }
+  .zoom3 .stage { zoom: 3; position: relative; height: 39px; }
+  .zoom3 .strip { position: absolute; inset: 0 0 auto 0; height: 30px; background: var(--raised); border-bottom: 1px solid var(--border-soft); }
+  .zoom3 .center { top: 15px; }
+  .panelsim { margin-top: 10px; width: 380px; max-width: 100%; border: 1px solid var(--border); border-radius: 12px; background: var(--flyout); box-shadow: var(--shadow-big); padding: 10px 12px; display: none; }
+  .panelsim.open { display: block; }
+  .panelsim .hd { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; font-size: 11px; color: var(--subtle); }
+  .panelsim .hd h4 { margin: 0; font-size: 14px; color: var(--strong); text-align: center; }
+  .panelsim .hd .nx { text-align: right; }
+  .panelsim .dots { display: flex; justify-content: center; gap: 2px; margin: 8px 0 6px; }
+  .panelsim .dots button { width: 24px; height: 24px; border: 0; background: none; display: grid; place-items: center; cursor: pointer; border-radius: 999px; }
+  .panelsim .dots button i { width: 6px; height: 6px; border-radius: 999px; background: var(--faint); display: block; }
+  .panelsim .dots button[aria-selected='true'] i { width: 16px; background: var(--text); }
+  .panelsim .dots button:focus-visible { box-shadow: 0 0 0 2px var(--accent); outline: none; }
+  .panelsim .body { font-size: 12px; color: var(--muted); border-radius: 8px; padding: 10px; min-height: 54px; }
+  .log { margin-top: 8px; font: 11px var(--mono); color: var(--subtle); min-height: 18px; }
+
+  /* ---------- matrix ---------- */
+  .matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(410px, 1fr)); gap: 10px; margin-top: 8px; align-items: start; }
+  .zc { border: 1px solid var(--border-soft); border-radius: 8px; background: #0b0f19; overflow: hidden; }
+  .zc .lab { font-size: 11px; color: var(--subtle); padding: 5px 10px; border-bottom: 1px solid var(--border-soft); display: flex; justify-content: space-between; gap: 8px; }
+  .zc .lab b { color: var(--text); font-weight: 600; }
+  .zc .sw2 { padding: 8px 0 10px; overflow: hidden; }
+  .stage { zoom: 2; position: relative; height: 30px; }
+  .zc.tall .stage { height: 56px; }
+  .stage .strip { position: absolute; inset: 0 0 auto 0; height: 30px; background: var(--raised); border-top: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft); }
+  .stage .center { top: 15px; }
+  .zc.fcbox { background: #000; }
+  .zc.hidden .stage .center::after { content: 'pill hidden (visibility: hidden, box kept for collision)'; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 6px; color: var(--subtle); white-space: nowrap; }
+
+  /* ---------- icon sheet ---------- */
+  .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+  .icons .card { display: grid; gap: 8px; }
+  .irow { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+  .ibox { display: grid; gap: 4px; justify-items: center; font: 10px var(--mono); color: var(--subtle); }
+  .ibox .well { display: grid; place-items: center; padding: 6px; border-radius: 6px; background: var(--island); border: 1px solid var(--border-soft); }
+  .ibox .well.fc { background: #000; border-color: #fff; }
+  .pixel { width: 96px; height: 96px; display: grid; place-items: center; border-radius: 6px; border: 1px solid var(--border-soft);
+    background-color: var(--island); background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px); background-size: 8px 8px; }
+  .pixel svg { width: 96px; height: 96px; shape-rendering: crispEdges; }
+
+  /* ---------- anatomy ---------- */
+  .anat { position: relative; padding: 70px 20px 30px; border: 1px solid var(--border-soft); border-radius: 10px; background: #0b0f19; overflow-x: auto; }
+  .anat .stage4 { zoom: 4; display: flex; justify-content: center; position: relative; }
+  .mk { position: absolute; z-index: 9; transform: translate(-50%, -100%); font: 700 10px/1 var(--mono); color: #0b0f19; background: var(--accent); border-radius: 999px; width: 16px; height: 16px; display: grid; place-items: center; }
+  .mk::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: var(--h, 22px); background: var(--accent); opacity: .7; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Island pill: Pager + Wash (single detailed direction)</h1>
+  <p class="lead">This combines direction D (Carousel pager) and direction I (Ambient wash) from <code>topbar-island-hub-pill-mockups.html</code>. The pill shows one hub page at a time with page pips, its fill takes on a tint for the active glance, and the CPU/memory alert dots are replaced by real chip and RAM-stick icons. Dark mode only. Everything below is interactive or rendered live from the same code.</p>
+
+  <div class="decisions">
+    <div class="card"><b>1. No auto-advance by default</b>The bar is visible all day, and rotating text in peripheral vision is the main complaint against tickers (WCAG 2.2.2). The page changes only when the user scrolls, presses arrows or uses the panel, or when the lead rule below fires. Auto-cycling is an opt-in setting (every 8s). It pauses on hover, focus, an open panel or an alert takeover, skips empty pages, and is never active under reduced motion.</div>
+    <div class="card"><b>2. Lead with Media when it starts playing</b>When a session goes from idle to playing, the pill jumps to Media once, unless it is hovered, focused or the panel is open. Track changes and pause/resume never move the page. Otherwise the pill shows the last page the user chose. If that is Media while nothing is playing, it falls through to Weather.</div>
+    <div class="card"><b>3. One shared page with the panel</b>The pill page and the panel tab are one persisted value, generalising today's <code>weather.lastTab</code>. Clicking opens the panel on the pill's page. Paging inside the panel moves the pill, so after closing, the pill shows what was last viewed. Pager limits match the panel carousel: clamped, no wrap, with a 2px bump at the ends.</div>
+    <div class="card"><b>4. Play/pause stays on every page while a session exists</b>It stays in the same leading slot, so the hit target never moves and the capsule does not jump in width as you page. People want "pause" whatever glance is showing, and middle-click alone is not discoverable. Off the Media page the glyph picks up that wash's accent, so it never looks out of place.</div>
+    <div class="card"><b>5. Alerts are icons, not dots</b>A 12px CPU chip (error colour) and RAM stick (warning colour); both together shows both icons. Crossing 85% triggers a 4s takeover: a dark alert wash with a word label, "CPU high" or "Memory high". When both fire, the chip and RAM icons name the resources and the word is just "High"; "CPU + memory high" measured 13.6rem, over the 12rem maximum. <b style="display:inline;color:var(--text);font-size:inherit">No percentages appear anywhere on the pill</b>; exact values stay in the panel's CPU/RAM rings. It then settles to the trailing icon plus the existing glow. It re-arms only after the value drops below 80% (hysteresis). During the takeover a click opens Media, where the CPU/RAM rings live.</div>
+    <div class="card"><b>6. Colour never carries meaning alone</b>Each page leads with its category glyph. Stocks show ▲/▼ plus a sign. Weather shows a condition glyph and a word. Paused media says "Paused". The active pip is wider, not just brighter, and empty pages are hollow rings. CPU and memory are told apart by icon shape. Every wash is checked against a contrast floor (table below).</div>
+  </div>
+
+  <!-- ================= DEMO ================= -->
+  <h2 id="demo">Interactive demo</h2>
+  <p>Hover the pill and scroll to page. Focus it with Tab, then use ←/→ (Home/End) to page, Enter to open the simulated panel, or middle-click to toggle play/pause. The panel's dots stay in sync with the pill. Turning an alert on runs the 4s takeover.</p>
+  <div class="demo">
+    <div>
+      <div class="desk" id="demoDesk"><div class="bar" id="demoBar"></div></div>
+      <div class="zoom3" aria-hidden="true"><div class="stage"><div class="strip"></div><div class="center" id="mirror"></div></div></div>
+      <div class="panelsim" id="panel" role="dialog" aria-label="Island hub (simulated)">
+        <div class="hd"><span id="pPrev"></span><h4 id="pTitle"></h4><span class="nx" id="pNext"></span></div>
+        <div class="dots" role="tablist" aria-label="Panel" id="pDots"></div>
+        <div class="body" id="pBody" role="tabpanel"></div>
+      </div>
+      <div class="log" id="log" aria-live="polite"></div>
+    </div>
+    <div class="ctl">
+      <div class="grp"><span class="lbl">Media session</span><span class="segc" data-k="media"><button data-v="idle">Idle</button><button data-v="playing">Playing</button><button data-v="paused">Paused</button></span></div>
+      <div class="grp"><span class="lbl">Simulated load (control, not pill output)</span><span class="segc" data-k="alert"><button data-v="">Normal</button><button data-v="cpu">CPU ≥ 85%</button><button data-v="mem">Memory ≥ 85%</button><button data-v="both">Both ≥ 85%</button></span></div>
+      <div class="grp"><span class="lbl">Weather condition</span><span class="segc" data-k="wx"><button data-v="clear">Clear</button><button data-v="cloudy">Cloudy</button><button data-v="rain">Rain</button><button data-v="night">Night</button><button data-v="storm">Storm</button></span></div>
+      <div class="grp"><span class="lbl">Market</span><span class="segc" data-k="stock"><button data-v="up">Up</button><button data-v="down">Down</button></span></div>
+      <div class="grp"><span class="lbl">Art palette</span><span class="segc" data-k="art"><button data-v="m83">Magenta</button><button data-v="teal">Teal</button></span></div>
+      <div class="grp"><span class="lbl">Width tier</span><span class="segc" data-k="tier"><button data-v="full">Full</button><button data-v="compact">Compact</button><button data-v="minimal">Minimal</button></span></div>
+      <div class="grp"><span class="lbl">Options</span>
+        <label><input type="checkbox" id="optCal" checked> Calendar page (optional)</label>
+        <label><input type="checkbox" id="optAuto"> Auto-cycle every 8s (opt-in setting)</label>
+        <label><input type="checkbox" id="optRm"> Simulate reduced motion</label>
+        <label><input type="checkbox" id="optFc"> Simulate forced colors</label>
+      </div>
+    </div>
+  </div>
+
+  <h3>Paging rules</h3>
+  <ul class="rules">
+    <li><b>Pages, in panel order:</b> Media, Weather, Stocks (planned), News (planned), then optional Calendar and System. A page only exists if its tab exists in the panel. The pips always show every page, so the count matches the panel's dot tablist.</li>
+    <li><b>Inputs:</b> each wheel gesture over the pill moves one step (about 250ms throttle, like the panel header; vertical and horizontal both count). With the pill focused, ←/↑ go to the previous page, →/↓ to the next, and Home/End to the first/last. The pips are display-only in the pill: 4px is far below the 24px target size, so dot paging lives in the panel's dot tablist. Clicking opens the panel on the current page. Middle-click still toggles play/pause.</li>
+    <li><b>Limits:</b> paging is clamped with no wrap, matching <code>carousel.ts</code>. At the ends the capsule nudges 2px instead (no nudge under reduced motion).</li>
+    <li><b>Empty pages:</b> Media with nothing playing stays reachable ("Nothing playing") and its pip becomes a hollow ring. Auto-cycle and the lead rule skip empty pages.</li>
+    <li><b>Lead rule:</b> on idle → playing, go to Media once, unless the pill is hovered or focused or the panel is open. Otherwise restore the shared last page, and if that is Media while idle, show Weather.</li>
+    <li><b>Sync:</b> the pill and the panel read and write one persisted page value (today <code>weather.lastTab: media|weather</code>, which needs to widen to the new tab ids). Opening the panel uses it, panel paging writes it, and the pill follows live while the panel is open.</li>
+    <li><b>Announcements:</b> a polite live region speaks "Weather, 2 of 5: 18 degrees, cloudy" only after a user paging action. Auto-cycle and lead-rule moves are silent, and the button's accessible name always holds the current page.</li>
+  </ul>
+
+  <!-- ================= MATRIX ================= -->
+  <h2 id="matrix">State matrix (2x)</h2>
+  <h3>Pages × media state</h3>
+  <div class="matrix" id="mxPages"></div>
+  <h3>Interaction</h3>
+  <div class="matrix" id="mxInteract"></div>
+  <h3>Alerts: takeover (first 4s), then settled</h3>
+  <div class="matrix" id="mxAlerts"></div>
+  <h3>Crowded width tiers</h3>
+  <p>The tiers step down as the free centre space shrinks, before today's collision hide. Full has the glance text and pips. Compact keeps the glyph, a short value and the pips. Minimal keeps the play button, the glyph and any alert icon. Hidden is today's <code>data-crowded</code> visibility:hidden, or ≤600px. Alert icons are dropped last.</p>
+  <div class="matrix" id="mxTiers"></div>
+  <h3>Reduced motion</h3>
+  <p>Visually identical at rest. Under <code>prefers-reduced-motion</code>, the wash and glance swap instantly (no 200ms crossfade or 3px rise), the pip stretch and end nudge are off, auto-cycle is forced off (the setting is disabled with the hint "Off while reduced motion is on"), and the takeover text still appears and settles, because it is content rather than motion.</p>
+  <div class="matrix" id="mxRm"></div>
+  <h3>Forced colors (simulated)</h3>
+  <p>The washes and art are hidden, and the capsule becomes ButtonFace with a ButtonText border. Alerts get a 2px Mark outline, and the CPU and RAM icons are told apart by shape alone. The active pip is ButtonText and wide, the others GrayText, and empty pages are GrayText rings. Focus is a 2px Highlight outline. The real <code>@media (forced-colors: active)</code> rules are in this file's CSS.</p>
+  <div class="matrix" id="mxFc"></div>
+
+  <!-- ================= WASH + CONTRAST ================= -->
+  <h2 id="wash">Wash palette and contrast</h2>
+  <p>Each wash is a left-to-right gradient from <code>hi</code> to <code>lo</code>, drawn over the near-black capsule. Contrast below is computed live in this page (WCAG 2 relative luminance) against the <em>worse</em> of the two stops. Glance text and the ▲/▼ values need ≥4.5:1. Icons and the play glyph are non-text and need ≥3:1. The media wash copies the panel's D1 duotone clamp: lo = secondary with L ≤ 0.008, hi = dominant with L ≤ 0.115, accent lifted to L ≥ 0.45. White glance text therefore keeps ≥6.3:1 on any album art, the same guarantee the panel makes.</p>
+  <table id="contrast"></table>
+
+  <!-- ================= ICONS ================= -->
+  <h2 id="icons">Alert icon spec sheet</h2>
+  <p>The icons are built on whole pixels. At 12px, 1px strokes sit on .5 coordinates so they render crisply at 100% scale. The die and memory chips are solid fills, so the icons still read at a glance. The 16px versions are redrawn rather than scaled up. Both icons use <code>currentColor</code>: <code>--js-status-error</code> for CPU, <code>--js-status-warning</code> for memory, ButtonText or CanvasText under forced colors.</p>
+  <div class="icons" id="iconSheet"></div>
+
+  <!-- ================= ANATOMY ================= -->
+  <h2 id="anatomy">Anatomy and redlines (4x)</h2>
+  <div class="anat" id="anat"></div>
+  <table id="anatTable" style="margin-top:10px"></table>
+
+  <!-- ================= WIDTH ================= -->
+  <h2 id="width">Width budget (measured live at 1x)</h2>
+  <p>The width is measured from the rendered pills in this page, with 1rem = 16px. Glance text is capped at 6.25rem and truncates with an ellipsis; the full text stays in the accessible name. While alert icons show, the cap tightens to 5rem with one icon and 4rem with both. This rule is still needed after the percentages were removed: the settled state (glance text plus trailing icons) never had numbers, and without the tightening it measures 201px, over the maximum. The takeover now uses words only ("CPU high", "Memory high", or icons plus "High"), so it is narrower than the old "CPU 91%" text. The capsule width follows the page with a 160ms width transition (instant under reduced motion), so wheel paging shifts the centred capsule by at most the difference between pages. <b>Rest: about 9.6–11.4rem with a session, 8.4–10.1rem idle (Full tier). Hard maximum: 12rem</b> (Full tier, play button, longest glance, 5 pips, any alert state including the takeover). A 6th page (System) adds 7px.</p>
+  <table id="widthTable"></table>
+
+  <!-- ================= A11Y ================= -->
+  <h2 id="a11y">Accessible name per page</h2>
+  <p>The main button keeps <code>aria-haspopup="dialog"</code>, <code>aria-controls="island-panel"</code> and <code>aria-expanded</code>, plus <code>aria-keyshortcuts="ArrowLeft ArrowRight Home End"</code>. The name has a fixed order: page and position, then glance, then alert. The play button keeps its own name ("Pause" or "Play").</p>
+  <p><b style="color:var(--text)">Alert wording, a change from production:</b> today's <code>islandAriaLabel()</code> (<code>src/features/island/island.ts</code>) always appends <code>CPU n%, memory n%</code>, even when nothing is wrong. This direction uses words only, and only while an alert is active: "Alert: CPU high." / "Alert: memory high." / "Alert: CPU and memory high." The reasons:
+    (1) the label in the name matches what is visible (WCAG 2.5.3), so speech-control users can say what they see;
+    (2) a name that changes every second with live percentages is noisy for screen readers and churns the accessibility tree;
+    (3) exact values are one click away in the panel's CPU/RAM rings, which keep their percentages.
+  Implementing this changes <code>islandAriaLabel()</code> and its tests in <code>tests/components/top-bar-island-pill.test.ts</code> , <code>tests/islandFormat.test.mjs</code> and the browser spec <code>tests/browser/specs/top-bar-island.spec.mjs</code>.</p>
+  <table id="nameTable"></table>
+
+  <!-- ================= IMPL ================= -->
+  <h2 id="impl">Implementation notes (notes only, nothing changed)</h2>
+  <ul class="rules">
+    <li><b>Feeds the pill needs:</b> the pill (<code>top-bar</code> window) today holds only <code>media</code> and <code>system-status</code>, both of which already admit <code>top-bar</code>. Weather is not a feed. <code>weather_forecast</code>, <code>weather_search_cities</code> and <code>save_weather_state</code> are <code>island-panel</code>-only commands, and the renderer source guard forbids fetches. Stocks and News do not exist yet.</li>
+    <li><b>Recommended backend shape:</b> a new Rust-owned, read-only <code>island-glance</code> state feed that admits <code>top-bar</code> and <code>island-panel</code>. It would publish one small summary per page: weather (temperature, condition code, is-day), stocks (symbol, change %), news (unread count) and calendar (next event and minutes). Rust would own the Open-Meteo refresh cadence, so the top bar never gets network or weather-command grants. That needs a feed ACL entry, the generated capability update for <code>top-bar</code>, and state-feed ACL tests. The <code>weather_*</code> commands should <em>not</em> be granted to <code>top-bar</code>.</li>
+    <li><b>Shared page state:</b> widen the persisted <code>lastTab</code> (today <code>media|weather</code> in the <code>weather</code> UI-state section) to the full tab id set, or move it to an <code>island</code> section. <code>top-bar</code> would need a narrow save path for this one value, or it asks Rust through a dedicated command. Do not give it <code>save_ui_state</code>. While open, the panel already owns writes, so the pill could read only and send pill-side paging as a small IPC command.</li>
+    <li><b>Media wash:</b> reuse <code>duotonePalette()</code> from <code>src/features/island/duotone.ts</code> on the existing <code>MediaSession.artPalette</code>, which is already in the <code>media</code> feed, so no new data is needed. Weather washes key off the panel's condition sky tints (<code>weatherModel.ts</code>), which ideally become a shared map.</li>
+    <li><b>Alerts:</b> keep <code>islandAlert()</code>. Add takeover state (onset timestamp, re-armed below 80%) in a pure helper so it is unit-testable. The icon SVGs become two small components, or inline symbols next to the play glyph.</li>
+    <li><b>Keyboard:</b> the pill sits outside the reorderable controls, so plain arrows do not collide with <code>Alt+Shift+Arrow</code> reordering or the pin rail's roving arrows. Wheel handling must use <code>passive: false</code> and only when the pointer is over the capsule.</li>
+    <li><b>Tests to plan:</b> paging clamp and wheel throttle, lead rule (not while hovered, focused or open), pill/panel sync, takeover timing and hysteresis, the accessible-name builder per page, the forced-colors and reduced-motion branches, the width tiers against the collision helper, and the contrast floor of every wash in a unit test using the same luminance function as <code>duotone.ts</code>.</li>
+    <li><b>Spec:</b> the master_spec "Island pill and panel" section needs updating once this is built (pill contents, feeds and ACL). The live Tauri smoke stays consent-gated.</li>
+  </ul>
+</div>
+
+<script>
+(() => {
+  // ---------------- data ----------------
+  const WASH = {
+    m83:    { label: 'Media · magenta art (duotone)', hi: '#4d1c63', lo: '#160a26', acc: '#ff9fd6' },
+    teal:   { label: 'Media · teal art (duotone)',    hi: '#0e4b4a', lo: '#04161a', acc: '#6fe3d6' },
+    idle:   { label: 'Media · nothing playing',       hi: '#1a1f2c', lo: '#0b0e16', acc: '#8aa7ff' },
+    clear:  { label: 'Weather · clear (day)',         hi: '#1d4f86', lo: '#0b1d38', acc: '#ffd27a' },
+    cloudy: { label: 'Weather · cloudy',              hi: '#3a4a63', lo: '#161e2d', acc: '#8aa7ff' },
+    rain:   { label: 'Weather · rain',                hi: '#243954', lo: '#0c1422', acc: '#7cc4ff' },
+    night:  { label: 'Weather · clear (night)',       hi: '#141c44', lo: '#05071a', acc: '#a9b8ff' },
+    storm:  { label: 'Weather · storm',               hi: '#3a2752', lo: '#120c1e', acc: '#d0a8ff' },
+    up:     { label: 'Stocks · market up',            hi: '#0f4630', lo: '#06150f', acc: '#8aa7ff' },
+    down:   { label: 'Stocks · market down',          hi: '#561a25', lo: '#19080b', acc: '#8aa7ff' },
+    news:   { label: 'News · neutral',                hi: '#222a3b', lo: '#0b0e16', acc: '#8aa7ff' },
+    cal:    { label: 'Calendar · neutral accent',     hi: '#1f2650', lo: '#0a0d1e', acc: '#8aa7ff' },
+    tcpu:   { label: 'Takeover · CPU',                hi: '#4a1119', lo: '#17060a', acc: '#ff9aa6' },
+    tmem:   { label: 'Takeover · memory',             hi: '#3d3208', lo: '#141003', acc: '#ffe08a' },
+    tboth:  { label: 'Takeover · both',               hi: '#4a1119', lo: '#3d3208', acc: '#ffffff' },
+  };
+  const ART = { m83: 'linear-gradient(135deg,#ff5fa2,#6b4bff 70%,#2a2f8a)', teal: 'linear-gradient(135deg,#38e0c8,#0f6f8a 70%,#0b2a3a)' };
+  const WX = { clear: ['Clear', 'sun'], cloudy: ['Cloudy', 'cloud'], rain: ['Rain', 'rain'], night: ['Clear', 'moon'], storm: ['Storm', 'storm'] };
+
+  // ---------------- icons ----------------
+  const S = (vb, body, cls = 'ic') => `<svg class="${cls}" viewBox="${vb}" aria-hidden="true" focusable="false">${body}</svg>`;
+  const IC = {
+    play: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2.2v7.6a.6.6 0 0 0 .9.5l6-3.8a.6.6 0 0 0 0-1L4.4 1.7a.6.6 0 0 0-.9.5Z"/></svg>',
+    pause: '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2" width="2.5" height="8" rx=".75"/><rect x="7" y="2" width="2.5" height="8" rx=".75"/></svg>',
+    note: () => S('0 0 12 12', '<path d="M4.5 9V2.5l5-1.2v6.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="3.2" cy="9" r="1.5" fill="currentColor"/><circle cx="8.2" cy="7.6" r="1.5" fill="currentColor"/>'),
+    sun: () => S('0 0 12 12', '<circle cx="6" cy="6" r="2.3" fill="#ffd27a"/><path d="M6 .8v1.4M6 9.8v1.4M.8 6h1.4M9.8 6h1.4M2.3 2.3l1 1M8.7 8.7l1 1M2.3 9.7l1-1M8.7 3.3l1-1" stroke="#ffd27a" stroke-width="1" stroke-linecap="round"/>'),
+    cloud: () => S('0 0 12 12', '<path d="M3.4 9.6h5.2a2.2 2.2 0 0 0 .2-4.4A3.1 3.1 0 0 0 3 6a1.8 1.8 0 0 0 .4 3.6Z" fill="currentColor"/>'),
+    rain: () => S('0 0 12 12', '<path d="M3.4 7.4h5.2a2.1 2.1 0 0 0 .2-4.2A3 3 0 0 0 3 3.9a1.75 1.75 0 0 0 .4 3.5Z" fill="currentColor"/><path d="M4 9l-.6 1.6M6.3 9l-.6 1.6M8.6 9 8 10.6" stroke="#7cc4ff" stroke-width="1.1" stroke-linecap="round"/>'),
+    moon: () => S('0 0 12 12', '<path d="M8.9 7.9A4 4 0 0 1 4.1 3.1 4 4 0 1 0 8.9 7.9Z" fill="#c9d3ff"/>'),
+    storm: () => S('0 0 12 12', '<path d="M3.4 7h5.2a2.1 2.1 0 0 0 .2-4.2A3 3 0 0 0 3 3.5 1.75 1.75 0 0 0 3.4 7Z" fill="currentColor"/><path d="M6.4 7.2 5 9.2h1.6L5.6 11.2" fill="none" stroke="#ffd54f" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>'),
+    trendUp: () => S('0 0 12 12', '<path d="M1.5 8.5 4.5 5.5l2 1.6 4-4.4M8 2.7h2.5v2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+    trendDown: () => S('0 0 12 12', '<path d="M1.5 3.5 4.5 6.5l2-1.6 4 4.4M8 9.3h2.5V6.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+    news: () => S('0 0 12 12', '<rect x="1.5" y="2.5" width="9" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><path d="M3.5 4.5h5M3.5 6h5M3.5 7.5h3" stroke="currentColor" stroke-width="1"/>'),
+    cal: () => S('0 0 12 12', '<rect x="1.5" y="2.5" width="9" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><path d="M1.5 4.5h9M4 1v2.5M8 1v2.5" stroke="currentColor" stroke-width="1"/><rect x="6.5" y="6.5" width="2" height="2" fill="currentColor"/>'),
+    // ---- alert icons: 12px grid ----
+    cpu12: (cls = '') => S('0 0 12 12', '<g fill="none" stroke="currentColor" stroke-width="1"><rect x="3.5" y="3.5" width="5" height="5" rx="1"/><path d="M4.5 1v2.5M7.5 1v2.5M4.5 8.5V11M7.5 8.5V11M1 4.5h2.5M1 7.5h2.5M8.5 4.5H11M8.5 7.5H11"/></g><rect x="5" y="5" width="2" height="2" fill="currentColor"/>', 'ic ' + cls),
+    ram12: (cls = '') => S('0 0 12 12', '<rect x="0.5" y="2.5" width="11" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><rect x="2" y="4" width="2" height="3" fill="currentColor"/><rect x="5" y="4" width="2" height="3" fill="currentColor"/><rect x="8" y="4" width="2" height="3" fill="currentColor"/><path d="M2.5 8.5v2M4.5 8.5v2M7.5 8.5v2M9.5 8.5v2" stroke="currentColor" stroke-width="1"/>', 'ic ' + cls),
+    // ---- 16px redraws ----
+    cpu16: () => S('0 0 16 16', '<g fill="none" stroke="currentColor" stroke-width="1"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/><path d="M6.5 1.5v3M9.5 1.5v3M6.5 11.5v3M9.5 11.5v3M1.5 6.5h3M1.5 9.5h3M11.5 6.5h3M11.5 9.5h3"/></g><rect x="6.5" y="6.5" width="3" height="3" rx=".5" fill="currentColor"/>', 'ic16'),
+    ram16: () => S('0 0 16 16', '<rect x="0.5" y="3.5" width="15" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1"/><rect x="2" y="5.5" width="2" height="4" fill="currentColor"/><rect x="5.5" y="5.5" width="2" height="4" fill="currentColor"/><rect x="8.5" y="5.5" width="2" height="4" fill="currentColor"/><rect x="12" y="5.5" width="2" height="4" fill="currentColor"/><path d="M2.5 11.5v3M4.5 11.5v3M6.5 11.5v3M9.5 11.5v3M11.5 11.5v3M13.5 11.5v3" stroke="currentColor" stroke-width="1"/>', 'ic16'),
+  };
+
+  // ---------------- pill model ----------------
+  const ALL_PAGES = ['media', 'weather', 'stocks', 'news', 'calendar'];
+  const TITLES = { media: 'Media', weather: 'Weather', stocks: 'Stocks', news: 'News', calendar: 'Calendar' };
+  const washKey = (p, s) => p === 'media' ? (s.media === 'idle' ? 'idle' : s.art) : p === 'weather' ? s.wx : p === 'stocks' ? s.stock : p === 'news' ? 'news' : 'cal';
+  const empty = (p, s) => p === 'media' && s.media === 'idle';
+
+  function glance(p, s) {
+    const t = s.tier;
+    if (p === 'media') {
+      if (s.media === 'idle') return { g: IC.note(), txt: '<span class="sec">Nothing playing</span>', short: '', say: 'Nothing playing' };
+      const art = `<span class="art" style="background:${ART[s.art]}"></span>`;
+      const pre = s.media === 'paused' ? '<span class="sec">Paused · </span>' : '';
+      return { g: art, txt: `${pre}Midnight City <span class="sec">· M83</span>`, short: '', say: `${s.media === 'paused' ? 'Paused' : 'Playing'} Midnight City by M83` };
+    }
+    if (p === 'weather') {
+      const [w, ic] = WX[s.wx];
+      return { g: IC[ic](), txt: `<span class="num">18°</span> <span class="sec">${w}</span>`, short: '<span class="num">18°</span>', say: `18 degrees, ${w.toLowerCase()}` };
+    }
+    if (p === 'stocks') {
+      const up = s.stock === 'up';
+      return { g: up ? IC.trendUp() : IC.trendDown(), txt: `AAPL <span class="${up ? 'up' : 'down'} num">${up ? '▲ +1.2%' : '▼ −0.8%'}</span>`, short: `<span class="${up ? 'up' : 'down'} num">${up ? '▲1.2' : '▼0.8'}</span>`, say: `AAPL ${up ? 'up 1.2' : 'down 0.8'} percent` };
+    }
+    if (p === 'news') return { g: IC.news(), txt: '3 new <span class="sec">headlines</span>', short: '<span class="num">3</span>', say: '3 new headlines' };
+    return { g: IC.cal(), txt: 'Standup <span class="sec">in 12 min</span>', short: '<span class="num">12m</span>', say: 'Standup in 12 minutes' };
+  }
+
+  // No percentages on the pill: word labels only. Exact values live in the panel's CPU/RAM rings.
+  // Both: "CPU + memory high" measured 217px (over the 12rem max), so the two icons name the resources and the word is just "High".
+  const alertText = a => a === 'cpu' ? 'CPU high' : a === 'mem' ? 'Memory high' : 'High';
+  const alertIcons = a => !a ? '' : `<span class="al" aria-hidden="true">${a !== 'mem' ? IC.cpu12('cpu') : ''}${a !== 'cpu' ? IC.ram12('mem') : ''}</span>`;
+
+  function nameFor(p, s, pages) {
+    const i = pages.indexOf(p) + 1;
+    const al = s.alert ? ` Alert: ${s.alert === 'cpu' ? 'CPU high' : s.alert === 'mem' ? 'memory high' : 'CPU and memory high'}.` : '';
+    return `${TITLES[p]}, ${i} of ${pages.length}: ${glance(p, s).say}.${al} Opens the island hub.`;
+  }
+
+  function rowHTML(s, pages, opts = {}) {
+    const p = s.page;
+    const gl = glance(p, s);
+    const take = s.alert && s.takeover;
+    const pp = s.media === 'idle' ? '' : `<button type="button" class="pp" aria-label="${s.media === 'playing' ? 'Pause' : 'Play'}">${s.media === 'playing' ? IC.pause : IC.play}</button>`;
+    let inner;
+    if (take) {
+      // Word label only (no percentages): "[chip] CPU high", "[ram] Memory high", "[chip][ram] High".
+      const t = `${alertIcons(s.alert)}<span class="take">${alertText(s.alert)}</span>`;
+      inner = `<span class="gl ${opts.enter ? 'enter' : ''}">${s.tier === 'minimal' ? alertIcons(s.alert) : t}</span>`;
+    } else {
+      const lead = s.tier === 'full' ? `<span class="gtxt">${gl.txt}</span>` : s.tier === 'compact' ? gl.short : '';
+      inner = `<span class="gl ${opts.enter ? 'enter' : ''}">${gl.g}${lead}</span>`;
+      if (s.alert) inner += alertIcons(s.alert);
+    }
+    const pips = s.tier === 'minimal' ? '' : `<span class="pips" aria-hidden="true">${pages.map(x => `<i class="${x === p ? 'on' : ''} ${empty(x, s) && x !== p ? 'empty' : ''}"></i>`).join('')}</span>`;
+    const main = `<button type="button" class="main ${s.focus ? 'is-focus' : ''}" aria-haspopup="dialog" aria-controls="island-panel" aria-expanded="${!!s.open}" aria-keyshortcuts="ArrowLeft ArrowRight Home End" aria-label="${nameFor(p, s, pages).replace(/"/g, '')}">${inner}${pips}</button>`;
+    return pp + main;
+  }
+
+  function washesHTML(s, pages) {
+    const keys = new Set(pages.map(x => washKey(x, s)));
+    ['tcpu', 'tmem', 'tboth'].forEach(k => keys.add(k));
+    const active = s.alert && s.takeover ? 't' + s.alert : washKey(s.page, s);
+    return [...keys].map(k => `<span class="wash ${k === active ? 'on' : ''}" data-w="${k}" style="--hi:${WASH[k].hi};--lo:${WASH[k].lo}"></span>`).join('');
+  }
+
+  function capClass(s) {
+    return ['cap', s.alert ? 'a-' + s.alert : '', s.hover ? 'is-hover' : '', s.media === 'paused' ? 'paused' : ''].join(' ');
+  }
+  const accFor = s => WASH[s.alert && s.takeover ? 't' + s.alert : washKey(s.page, s)].acc;
+
+  function pillHTML(s, pages) {
+    return `<div class="pw ${s.hover ? 'is-hover' : ''}"><div class="${capClass(s)}" style="--acc:${accFor(s)}"><span class="washes">${washesHTML(s, pages)}</span><span class="row">${rowHTML(s, pages)}</span></div><span class="tip" aria-hidden="true">Scroll or <kbd>←</kbd><kbd>→</kbd> to page · click to open</span></div>`;
+  }
+
+  const DEF = { page: 'media', media: 'playing', alert: '', takeover: false, wx: 'cloudy', stock: 'up', art: 'm83', tier: 'full' };
+  const PAGES5 = ALL_PAGES;
+
+  const bar = pill => `
+      <span class="chip logo">JS</span>
+      <span class="chip pin"><span class="appsq" style="background:#3b82f6"></span>Code</span>
+      <span class="chip pin"><span class="appsq" style="background:#f97316"></span>Firefox</span>
+      <span class="chip"><span class="appsq" style="background:#22c55e"></span></span>
+      <span class="desk-ind">2</span>
+      <span class="sp"></span>
+      <div class="center" id="pillHost">${pill}</div>
+      <span class="chip"><svg class="sico" viewBox="0 0 16 16"><path d="M1.5 6a9.5 9.5 0 0 1 13 0M4 8.7a6 6 0 0 1 8 0M6.5 11.3a2.4 2.4 0 0 1 3 0"/></svg></span>
+      <span class="chip"><svg class="sico" viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3H2.5zM11 5.5a3.5 3.5 0 0 1 0 5"/></svg></span>
+      <span class="clock">Mon 7 Dec&nbsp;&nbsp;14:32</span>`;
+
+  // ---------------- matrix ----------------
+  function cell(label, note, s, pages = PAGES5, extra = '') {
+    const st = { ...DEF, ...s };
+    return `<div class="zc ${extra}"><div class="lab"><b>${label}</b><span>${note}</span></div><div class="sw2"><div class="stage"><div class="strip"></div><div class="center">${extra.includes('hidden') ? '' : pillHTML(st, pages)}</div></div></div></div>`;
+  }
+  const put = (id, html) => { document.getElementById(id).innerHTML = html; };
+
+  put('mxPages', [
+    cell('Media · playing', 'art duotone, play leads', { page: 'media' }),
+    cell('Media · paused', '"Paused" label + dim art', { page: 'media', media: 'paused' }),
+    cell('Media · idle', 'Nothing playing, hollow pip', { page: 'media', media: 'idle' }),
+    cell('Media · playing (teal art)', 'palette follows art', { page: 'media', art: 'teal' }),
+    cell('Weather · cloudy · idle', 'no play button', { page: 'weather', media: 'idle' }),
+    cell('Weather · clear · playing', 'play stays in slot', { page: 'weather', wx: 'clear' }),
+    cell('Weather · rain · paused', '', { page: 'weather', wx: 'rain', media: 'paused' }),
+    cell('Weather · night · idle', '', { page: 'weather', wx: 'night', media: 'idle' }),
+    cell('Weather · storm · idle', '', { page: 'weather', wx: 'storm', media: 'idle' }),
+    cell('Stocks · up · playing', '▲ + sign, green tint', { page: 'stocks' }),
+    cell('Stocks · down · idle', '▼ + sign, red tint', { page: 'stocks', stock: 'down', media: 'idle' }),
+    cell('News · idle', 'neutral wash', { page: 'news', media: 'idle' }),
+    cell('News · playing', '', { page: 'news' }),
+    cell('Calendar · idle (optional page)', '', { page: 'calendar', media: 'idle' }),
+    cell('Without Calendar (4 pages)', 'pip count follows tabs', { page: 'weather', media: 'idle' }, ['media', 'weather', 'stocks', 'news']),
+  ].join(''));
+
+  put('mxInteract', [
+    cell('Hover', 'accent stroke, pips brighten, tip after 600ms', { page: 'weather', hover: true }, PAGES5, 'tall'),
+    cell('Focus-visible', '2px focus ring on the main button', { page: 'weather', focus: true }),
+    cell('Open (aria-expanded)', 'accent stroke while panel open', { page: 'stocks', hover: true, open: true }),
+    cell('Last page (End)', 'clamped; next input nudges 2px', { page: 'calendar', media: 'idle' }),
+  ].join(''));
+
+  put('mxAlerts', [
+    cell('CPU · takeover', 'word label, no %; click opens Media', { page: 'weather', alert: 'cpu', takeover: true }),
+    cell('CPU · settled', 'chip icon + error glow', { page: 'weather', alert: 'cpu' }),
+    cell('Memory · takeover', '0–4s', { page: 'media', alert: 'mem', takeover: true }),
+    cell('Memory · settled', 'RAM icon + warning glow', { page: 'media', alert: 'mem' }),
+    cell('Both · takeover', 'icons name both; word "High"', { page: 'stocks', alert: 'both', takeover: true, media: 'idle' }),
+    cell('Both · settled', 'both icons, error glow wins', { page: 'stocks', alert: 'both', media: 'idle' }),
+    cell('CPU · settled on media wash', 'icon ≥3:1 on duotone', { page: 'media', alert: 'cpu' }),
+    cell('Memory · settled on clear sky', '', { page: 'weather', wx: 'clear', alert: 'mem', media: 'idle' }),
+  ].join(''));
+
+  put('mxTiers', [
+    cell('Full', 'glyph + text + pips', { page: 'weather' }),
+    cell('Compact', 'glyph + value + pips', { page: 'weather', tier: 'compact' }),
+    cell('Compact · media', 'art only + pips', { page: 'media', tier: 'compact' }),
+    cell('Minimal', 'play + glyph', { page: 'weather', tier: 'minimal' }),
+    cell('Minimal + alert', 'alert icon survives', { page: 'weather', tier: 'minimal', alert: 'cpu' }),
+    cell('Hidden', 'collision / ≤600px', { page: 'weather' }, PAGES5, 'hidden'),
+  ].join(''));
+
+  put('mxRm', [
+    cell('Reduced motion · page change', 'wash + glance swap instantly', { page: 'news' }),
+    cell('Reduced motion · auto-cycle', 'setting forced off; no movement', { page: 'weather', media: 'idle' }),
+  ].join(''));
+
+  const fcCell = (l, n, s) => cell(l, n, s, PAGES5, 'fcbox fcsim');
+  put('mxFc', [
+    fcCell('FC · Media playing', 'wash + art hidden', { page: 'media' }),
+    fcCell('FC · Weather idle', '', { page: 'weather', media: 'idle' }),
+    fcCell('FC · Stocks down', 'meaning from ▼ and sign', { page: 'stocks', stock: 'down', media: 'idle' }),
+    fcCell('FC · Focus', 'Highlight outline', { page: 'news', focus: true }),
+    fcCell('FC · CPU alert', 'Mark outline + chip shape', { page: 'weather', alert: 'cpu' }),
+    fcCell('FC · Memory alert', 'Mark outline + RAM shape', { page: 'weather', alert: 'mem', media: 'idle' }),
+    fcCell('FC · Both alerts', 'two shapes', { page: 'weather', alert: 'both', media: 'idle' }),
+    fcCell('FC · takeover', 'text carries it', { page: 'weather', alert: 'cpu', takeover: true }),
+  ].join(''));
+
+  // ---------------- contrast ----------------
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const Lum = h => { const [r, g, b] = rgb(h).map(lin); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const cr = (a, b) => { const x = Lum(a), y = Lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const worst = (fg, w) => Math.min(cr(fg, w.hi), cr(fg, w.lo));
+  const fmt = (v, min) => `<span class="${v >= min ? 'pass' : 'fail'}">${v.toFixed(1)}:1</span>`;
+  const TXT = '#f4f7ff', SEC = '#c8d0e4', UP = '#5cd695', DOWN = '#ff8a98', ERR = '#ff7789', WARN = '#ffd54f';
+  let fails = 0;
+  const crow = (k) => {
+    const w = WASH[k];
+    const vals = [worst(TXT, w), worst(SEC, w), worst(w.acc, w), worst(ERR, w), worst(WARN, w)];
+    const mins = [4.5, 4.5, 3, 3, 3];
+    let extra = '—';
+    if (k === 'up') { const v = worst(UP, w); extra = fmt(v, 4.5); if (v < 4.5) fails++; }
+    if (k === 'down') { const v = worst(DOWN, w); extra = fmt(v, 4.5); if (v < 4.5) fails++; }
+    vals.forEach((v, i) => { if (v < mins[i]) fails++; });
+    return `<tr><td>${w.label}</td><td><span class="sw" style="background:linear-gradient(90deg,${w.hi},${w.lo})"></span></td><td><code>${w.hi} → ${w.lo}</code></td><td>L ${Lum(w.hi).toFixed(3)}</td>${vals.map((v, i) => `<td>${fmt(v, mins[i])}</td>`).join('')}<td>${extra}</td></tr>`;
+  };
+  document.getElementById('contrast').innerHTML = `<thead><tr><th>Wash</th><th>Swatch</th><th>hi → lo</th><th>hi luminance</th><th>Glance text <code>${TXT}</code> ≥4.5</th><th>Secondary <code>${SEC}</code> ≥4.5</th><th>Accent glyph ≥3</th><th>CPU icon <code>${ERR}</code> ≥3</th><th>RAM icon <code>${WARN}</code> ≥3</th><th>▲/▼ value ≥4.5</th></tr></thead><tbody>${Object.keys(WASH).map(crow).join('')}</tbody>`;
+  document.getElementById('contrast').insertAdjacentHTML('afterend', `<p style="margin-top:8px">${fails === 0 ? '<span class="pass">All pairs pass.</span>' : `<span class="fail">${fails} pair(s) fail.</span>`} The media rows are sample duotones. In production, <code>duotonePalette()</code> enforces the same L ≤ 0.115 ceiling on any art, so the text rows hold for every track. Takeover washes put white text on a dark alert wash rather than coloured text, so the number is always readable.</p>`);
+
+  // ---------------- icon sheet ----------------
+  const ibox = (svg, cap, color, fc) => `<div class="ibox"><div class="well ${fc ? 'fc' : ''}" style="color:${color}">${svg}</div>${cap}</div>`;
+  const sized = (svg, px) => svg.replace('<svg ', `<svg style="width:${px}px;height:${px}px;display:block" `);
+  const pixel = (svg, px) => `<div class="pixel" style="color:var(--err);background-size:${96 / px}px ${96 / px}px">${svg.replace('<svg ', '<svg shape-rendering="crispEdges" ')}</div>`;
+  document.getElementById('iconSheet').innerHTML = [
+    ['CPU chip', IC.cpu12(), IC.cpu16(), 'var(--err)', 'Shown at CPU ≥85% (threshold only; no value on the pill) → --js-status-error'],
+    ['RAM stick', IC.ram12(), IC.ram16(), 'var(--warn)', 'Shown at memory ≥85% (threshold only; no value on the pill) → --js-status-warning'],
+  ].map(([n, s12, s16, col, rule]) => `<div class="card"><b style="color:var(--strong)">${n}</b><span style="font-size:11.5px;color:var(--muted)">${rule}</span>
+    <div class="irow">${ibox(sized(s12, 12), '12px', col)}${ibox(sized(s16, 16), '16px', col)}${ibox(sized(s12, 24), '12 @2x', col)}${ibox(sized(s16, 32), '16 @2x', col)}${ibox(sized(s12, 12), 'idle 12', 'var(--muted)')}</div>
+    <div class="irow">${pixel(s12, 12).replace('var(--err)', col)}<div class="ibox">12px grid (8x)</div>${pixel(s16, 16).replace('var(--err)', col)}<div class="ibox">16px grid (6x)</div></div>
+    <div class="irow">${ibox(sized(s12, 12), 'FC 12', '#fff', true)}${ibox(sized(s16, 16), 'FC 16', '#fff', true)}${ibox(sized(s12, 24), 'FC @2x', '#fff', true)}<span style="font-size:11px;color:var(--subtle)">Forced colors: ButtonText; the alert is carried by the Mark outline on the capsule.</span></div></div>`).join('')
+    + `<div class="card"><b style="color:var(--strong)">Combined (both ≥85%)</b><span style="font-size:11.5px;color:var(--muted)">CPU first, then RAM, with a 3px gap. The capsule glow uses error (the higher severity). In the takeover, the alert wash runs red to amber.</span>
+      <div class="irow">${ibox(`<span class="al" style="display:inline-flex;gap:3px"><span style="color:var(--err)">${sized(IC.cpu12(), 12)}</span><span style="color:var(--warn)">${sized(IC.ram12(), 12)}</span></span>`, '12px pair', '')}${ibox(`<span style="display:inline-flex;gap:6px"><span style="color:var(--err)">${sized(IC.cpu12(), 24)}</span><span style="color:var(--warn)">${sized(IC.ram12(), 24)}</span></span>`, '@2x', '')}${ibox(`<span style="display:inline-flex;gap:3px">${sized(IC.cpu12(), 12)}${sized(IC.ram12(), 12)}</span>`, 'FC pair', '#fff', true)}</div>
+      <span style="font-size:11px;color:var(--subtle)">Sizes: 12px in the pill (same box as the glance glyphs), 16px for the panel or a tooltip. Strokes are 1px, the die and chips solid. Optical centre: the chip's pins are symmetric; the RAM stick sits 0.5px high to leave room for its teeth.</span></div>`;
+
+  // ---------------- anatomy ----------------
+  const anatState = { ...DEF, page: 'weather', alert: 'cpu' };
+  document.getElementById('anat').innerHTML = `<div class="stage4">${pillHTML(anatState, PAGES5)}</div>`;
+  const PARTS = [
+    ['1', 'Capsule', 'height min(1.4rem, 100% − --js-space-1), min 1.25rem; padding 0 --js-space-0-5; radius --js-radius-full; border 1px --js-stroke-soft; base fill color-mix(--js-color-surface-sunken 25%, black)', '.cap'],
+    ['2', 'Wash layer', 'linear-gradient(90deg, hi, lo) per page; opacity crossfade --js-duration-slow --js-ease-standard; inset highlight --js-inset-highlight; hidden in forced colors', '.washes'],
+    ['3', 'Play/pause', '1.1rem round hit target; glyph 0.7rem in the wash accent (fallback --js-topbar-island-accent); hover fill 12% white', '.pp'],
+    ['4', 'Glance glyph', '12px (art tile 14px, radius --js-radius-sm − 1px); gap --js-space-1-5 to the text', '.gl .ic, .gl .art'],
+    ['5', 'Glance text', '11px/500 --js-font-sans, tabular-nums for values; primary --js-fg-strong, secondary 78% mix; max-width 6.25rem (5rem with one alert icon, 4rem with both) with ellipsis', '.gtxt'],
+    ['6', 'Alert icon', '12px CPU/RAM; --js-status-error / --js-status-warning; capsule glow 0 0 0 1px + 0 0 --js-space-2', '.al'],
+    ['7', 'Page pips', '4px dots, gap 3px; active 10px wide (--js-ease-spring-settle, --js-duration-normal); empty page = 1px ring', '.pips'],
+    ['8', 'Focus', '--js-focus-ring on the main button (2px); forced colors: 2px Highlight outline', '.main'],
+  ];
+  document.getElementById('anatTable').innerHTML = `<thead><tr><th>#</th><th>Part</th><th>Measure / token</th></tr></thead><tbody>${PARTS.map(p => `<tr><td><b style="color:var(--accent)">${p[0]}</b></td><td>${p[1]}</td><td>${p[2]}</td></tr>`).join('')}</tbody>`;
+  requestAnimationFrame(() => {
+    const host = document.getElementById('anat');
+    const hb = host.getBoundingClientRect();
+    const place = (n, el, dy) => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const m = document.createElement('span');
+      m.className = 'mk'; m.textContent = n;
+      m.style.left = (r.left - hb.left + r.width / 2 + host.scrollLeft) + 'px';
+      m.style.top = (r.top - hb.top - 6 - dy) + 'px';
+      m.style.setProperty('--h', (6 + dy) + 'px');
+      host.appendChild(m);
+    };
+    const cap = host.querySelector('.cap');
+    const cr2 = cap.getBoundingClientRect();
+    const capMk = document.createElement('span');
+    capMk.className = 'mk'; capMk.textContent = '1';
+    capMk.style.left = (cr2.left - hb.left + 6) + 'px'; capMk.style.top = (cr2.top - hb.top - 34) + 'px'; capMk.style.setProperty('--h', '34px');
+    host.appendChild(capMk);
+    place('2', host.querySelector('.washes'), 46);
+    place('3', host.querySelector('.pp'), 10);
+    place('4', host.querySelector('.gl .ic, .gl .art'), 24);
+    place('5', host.querySelector('.gtxt'), 10);
+    place('6', host.querySelector('.al'), 24);
+    place('7', host.querySelector('.pips'), 10);
+    const foot = document.createElement('div');
+    foot.style.cssText = 'margin-top:14px;font-size:11px;color:var(--subtle);text-align:center';
+    foot.textContent = `Rendered capsule: ${Math.round(cr2.width / 4)} × ${Math.round(cr2.height / 4)} px at 1x (Weather, playing, CPU alert). Marker 8 (focus) is shown in the Interaction matrix.`;
+    host.appendChild(foot);
+  });
+
+  // ---------------- width table (measured) ----------------
+  requestAnimationFrame(() => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;left:-9999px;top:0';
+    document.body.appendChild(probe);
+    const meas = s => { probe.innerHTML = pillHTML({ ...DEF, ...s }, PAGES5); return probe.querySelector('.cap').offsetWidth; };
+    const rem = px => (px / 16).toFixed(2) + 'rem';
+    const rows = [];
+    ['media', 'weather', 'stocks', 'news', 'calendar'].forEach(p => {
+      const r = ['full', 'compact', 'minimal'].map(t => meas({ page: p, tier: t }));
+      const ri = ['full', 'compact', 'minimal'].map(t => meas({ page: p, tier: t, media: 'idle' }));
+      rows.push(`<tr><td>${TITLES[p]}</td>${r.map(v => `<td>${rem(v)} <span style="color:var(--subtle)">(${v}px)</span></td>`).join('')}${ri.map(v => `<td>${rem(v)}</td>`).join('')}</tr>`);
+    });
+    const worstPx = Math.max(...['media', 'weather', 'stocks', 'news', 'calendar'].flatMap(p => ['cpu', 'mem', 'both'].flatMap(a => [meas({ page: p, alert: a }), meas({ page: p, alert: a, takeover: true })])), ...['media', 'weather', 'stocks', 'news', 'calendar'].map(p => meas({ page: p })));
+    probe.remove();
+    document.getElementById('widthTable').innerHTML = `<thead><tr><th>Page</th><th>Full · session</th><th>Compact · session</th><th>Minimal · session</th><th>Full · idle</th><th>Compact · idle</th><th>Minimal · idle</th></tr></thead><tbody>${rows.join('')}<tr><td><b>Worst case</b></td><td colspan="6">widest of every page × {no alert, CPU, memory, both} × {settled, takeover}, Full tier with play button: <b>${rem(worstPx)}</b> (${worstPx}px). Hard maximum 12rem (192px): ${worstPx <= 192 ? '<span class="pass">within budget</span>' : '<span class="fail">over budget</span>'}</td></tr></tbody>`;
+  });
+
+  // ---------------- name table ----------------
+  const nm = [
+    ['Media · playing', { page: 'media' }],
+    ['Media · paused', { page: 'media', media: 'paused' }],
+    ['Media · idle', { page: 'media', media: 'idle' }],
+    ['Weather', { page: 'weather', media: 'idle' }],
+    ['Stocks (down)', { page: 'stocks', stock: 'down', media: 'idle' }],
+    ['News', { page: 'news', media: 'idle' }],
+    ['Calendar', { page: 'calendar', media: 'idle' }],
+    ['Weather + CPU alert', { page: 'weather', alert: 'cpu', media: 'idle' }],
+    ['Weather + both alerts', { page: 'weather', alert: 'both', media: 'idle' }],
+  ];
+  document.getElementById('nameTable').innerHTML = `<thead><tr><th>State</th><th>Main button aria-label</th><th>Page-change announcement (polite, user paging only)</th></tr></thead><tbody>${nm.map(([l, s]) => { const st = { ...DEF, ...s }; const g = glance(st.page, st); return `<tr><td>${l}</td><td><code>${nameFor(st.page, st, PAGES5)}</code></td><td><code>${TITLES[st.page]}, ${PAGES5.indexOf(st.page) + 1} of 5: ${g.say}</code></td></tr>`; }).join('')}</tbody>`;
+
+  // ---------------- interactive demo ----------------
+  const D = { ...DEF, open: false };
+  let pages = PAGES5.slice();
+  const barEl = document.getElementById('demoBar');
+  const mirror = document.getElementById('mirror');
+  barEl.innerHTML = bar(pillHTML(D, pages));
+  const log = document.getElementById('log');
+  const panel = document.getElementById('panel');
+  let takeTimer = null, autoTimer = null, lastWheel = 0, hovering = false, focused = false;
+  const rmOn = () => document.documentElement.classList.contains('rm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function paint(enter) {
+    const host = document.getElementById('pillHost');
+    const capEl = host.querySelector('.cap');
+    // keep the cap (and its wash layers) so washes crossfade; rebuild only the row
+    const keys = new Set([...capEl.querySelectorAll('.wash')].map(w => w.dataset.w));
+    const needed = new Set(pages.map(x => washKey(x, D)).concat(['tcpu', 'tmem', 'tboth']));
+    const same = [...needed].every(k => keys.has(k));
+    if (!same) capEl.querySelector('.washes').innerHTML = washesHTML(D, pages);
+    const active = D.alert && D.takeover ? 't' + D.alert : washKey(D.page, D);
+    capEl.querySelectorAll('.wash').forEach(w => w.classList.toggle('on', w.dataset.w === active));
+    capEl.className = capClass({ ...D, hover: false });
+    capEl.style.setProperty('--acc', accFor(D));
+    const hadFocus = document.activeElement && capEl.contains(document.activeElement);
+    const wasPP = hadFocus && document.activeElement.classList.contains('pp');
+    capEl.querySelector('.row').innerHTML = rowHTML(D, pages, { enter });
+    if (hadFocus) ((wasPP && capEl.querySelector('.pp')) || capEl.querySelector('.main')).focus();
+    mirror.innerHTML = pillHTML({ ...D }, pages);
+    document.getElementById('demoDesk').classList.toggle('fcsim', document.getElementById('optFc').checked);
+    mirror.closest('.zoom3').classList.toggle('fcsim', document.getElementById('optFc').checked);
+    paintPanel();
+  }
+
+  function paintPanel() {
+    panel.classList.toggle('open', D.open);
+    const i = pages.indexOf(D.page);
+    document.getElementById('pTitle').textContent = TITLES[D.page];
+    document.getElementById('pPrev').textContent = i > 0 ? '‹ ' + TITLES[pages[i - 1]] : '';
+    document.getElementById('pNext').textContent = i < pages.length - 1 ? TITLES[pages[i + 1]] + ' ›' : '';
+    const dots = document.getElementById('pDots');
+    dots.innerHTML = pages.map((p, j) => `<button role="tab" aria-selected="${j === i}" tabindex="${j === i ? 0 : -1}" title="${TITLES[p]} (${j + 1})" aria-label="${TITLES[p]}" data-p="${p}"><i></i></button>`).join('');
+    const w = WASH[washKey(D.page, D)];
+    const body = document.getElementById('pBody');
+    body.style.background = `linear-gradient(135deg, ${w.hi}, ${w.lo})`;
+    body.innerHTML = `<b style="color:#f4f7ff">${TITLES[D.page]} tab</b><br><span style="color:#c8d0e4">${glance(D.page, D).say}. Paging here moves the pill too.</span>`;
+  }
+
+  function go(to, user, edgeDir) {
+    const i = pages.indexOf(D.page);
+    const j = Math.max(0, Math.min(pages.length - 1, to));
+    if (j === i) {
+      if (edgeDir && !rmOn()) {
+        const c = document.querySelector('#pillHost .cap');
+        c.style.setProperty('--bx', (edgeDir * 2) + 'px');
+        c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
+      }
+      return;
+    }
+    D.page = pages[j];
+    paint(!rmOn());
+    if (user) { const g = glance(D.page, D); log.textContent = `${TITLES[D.page]}, ${j + 1} of ${pages.length}: ${g.say}`; }
+  }
+  const step = (d, user = true) => go(pages.indexOf(D.page) + d, user, d);
+
+  barEl.addEventListener('wheel', e => {
+    if (!e.target.closest('#pillHost .cap')) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - lastWheel < 250) return;
+    lastWheel = now;
+    const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (d) step(d > 0 ? 1 : -1);
+  }, { passive: false });
+  barEl.addEventListener('keydown', e => {
+    if (!e.target.classList.contains('main')) return;
+    const map = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+    if (e.key in map) { e.preventDefault(); step(map[e.key]); }
+    else if (e.key === 'Home') { e.preventDefault(); go(0, true, -1); }
+    else if (e.key === 'End') { e.preventDefault(); go(pages.length - 1, true, 1); }
+  });
+  barEl.addEventListener('click', e => {
+    if (e.target.closest('.pp')) { D.media = D.media === 'playing' ? 'paused' : 'playing'; syncCtl(); paint(false); return; }
+    if (e.target.closest('.main')) {
+      if (D.alert && D.takeover) D.page = 'media';
+      D.open = !D.open; paint(false);
+      if (D.open) panel.querySelector('[aria-selected="true"]').focus();
+    }
+  });
+  barEl.addEventListener('auxclick', e => { if (e.button === 1 && e.target.closest('.main') && D.media !== 'idle') { e.preventDefault(); D.media = D.media === 'playing' ? 'paused' : 'playing'; syncCtl(); paint(false); } });
+  barEl.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+  barEl.addEventListener('mouseover', e => { hovering = !!e.target.closest('#pillHost'); });
+  barEl.addEventListener('mouseleave', () => { hovering = false; });
+  barEl.addEventListener('focusin', () => { focused = true; });
+  barEl.addEventListener('focusout', () => { focused = false; });
+  document.getElementById('pDots').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { go(pages.indexOf(b.dataset.p), true); document.querySelector(`#pDots [data-p="${D.page}"]`).focus(); } });
+  document.getElementById('pDots').addEventListener('keydown', e => {
+    const map = { ArrowRight: 1, ArrowLeft: -1 };
+    if (e.key in map) { e.preventDefault(); step(map[e.key]); }
+    else if (e.key === 'Home') { e.preventDefault(); go(0, true); }
+    else if (e.key === 'End') { e.preventDefault(); go(pages.length - 1, true); }
+    else if (e.key === 'Escape') { D.open = false; paint(false); document.querySelector('#pillHost .main').focus(); return; }
+    else return;
+    document.querySelector(`#pDots [data-p="${D.page}"]`).focus();
+  });
+
+  // controls
+  function syncCtl() {
+    document.querySelectorAll('.segc').forEach(g => g.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(String(D[g.dataset.k] ?? '') === b.dataset.v))));
+  }
+  document.querySelectorAll('.segc').forEach(g => g.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const k = g.dataset.k, v = b.dataset.v;
+    const prev = D[k];
+    D[k] = v;
+    if (k === 'media') {
+      // lead rule: idle -> playing jumps to Media once, unless hovered/focused/open
+      if (prev === 'idle' && v === 'playing' && !hovering && !focused && !D.open) D.page = 'media';
+      if (v === 'idle' && D.page === 'media' && !D.open) D.page = 'weather';
+    }
+    if (k === 'alert') {
+      clearTimeout(takeTimer);
+      D.takeover = !!v;
+      if (v) takeTimer = setTimeout(() => { D.takeover = false; paint(!rmOn()); }, 4000);
+    }
+    syncCtl(); paint(k === 'alert' && !rmOn());
+  }));
+  document.getElementById('optCal').addEventListener('change', e => {
+    pages = e.target.checked ? PAGES5.slice() : PAGES5.slice(0, 4);
+    if (!pages.includes(D.page)) D.page = pages[pages.length - 1];
+    document.getElementById('pillHost').querySelector('.washes').innerHTML = washesHTML(D, pages);
+    paint(false);
+  });
+  const autoBox = document.getElementById('optAuto');
+  function setAuto() {
+    clearInterval(autoTimer);
+    autoBox.disabled = rmOn();
+    autoBox.parentElement.title = rmOn() ? 'Off while reduced motion is on' : '';
+    if (rmOn()) autoBox.checked = false;
+    if (!autoBox.checked) return;
+    autoTimer = setInterval(() => {
+      if (hovering || focused || D.open || (D.alert && D.takeover) || rmOn()) return;
+      let i = pages.indexOf(D.page);
+      for (let n = 0; n < pages.length; n++) { i = (i + 1) % pages.length; if (!empty(pages[i], D)) break; } // auto-cycle loops, skipping empty pages
+      D.page = pages[i]; paint(true);
+    }, 8000);
+  }
+  autoBox.addEventListener('change', setAuto);
+  document.getElementById('optRm').addEventListener('change', e => { document.documentElement.classList.toggle('rm', e.target.checked); setAuto(); });
+  document.getElementById('optFc').addEventListener('change', () => paint(false));
+  syncCtl(); paint(false); setAuto();
+})();
+</script>
+</body>
+</html>

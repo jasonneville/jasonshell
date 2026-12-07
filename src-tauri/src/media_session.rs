@@ -242,7 +242,7 @@ fn request_control_within(action: MediaAction, wait: Duration) -> Result<(), Ipc
     }
 }
 
-/// Plays, pauses or skips the chosen media session. Top bar only; refused once the exit is accepted.
+/// Plays, pauses or skips the chosen media session. Top bar and island panel only; refused once the exit is accepted.
 #[tauri::command]
 #[specta::specta]
 pub async fn media_control(

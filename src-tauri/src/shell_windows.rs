@@ -102,7 +102,7 @@ pub const CALENDAR_PANEL_HEIGHT_LOGICAL: f64 = 430.0;
 pub const NOTIFICATION_CENTER_WIDTH_LOGICAL: f64 = 380.0;
 pub const NOTIFICATION_CENTER_HEIGHT_LOGICAL: f64 = 520.0;
 pub const ISLAND_PANEL_WIDTH_LOGICAL: f64 = 380.0;
-pub const ISLAND_PANEL_HEIGHT_LOGICAL: f64 = 292.0;
+pub const ISLAND_PANEL_HEIGHT_LOGICAL: f64 = 600.0;
 /// 300 px card plus its transparent side margins (shadow inset); the window is hoverable and non-activating.
 pub const NETWORK_CARD_WIDTH_LOGICAL: f64 = 316.0;
 pub const NETWORK_CARD_HEIGHT_LOGICAL: f64 = 360.0;

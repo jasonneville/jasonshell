@@ -9,7 +9,7 @@ import { uiState } from '../../../src/lib/uiState';
 import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
 
 // Island pill journey: the PRODUCTION TopBar behind the real @tauri-apps/api transport. Mocked: the Rust UI-state document
-// (persisted in localStorage so a reload proves persistence), the state feeds (`media`, `system-status`, pushed by the spec
+// (persisted in localStorage so a reload proves persistence), the state feeds (`media`, `system-status`, `island-glance`, pushed by the spec
 // through `window.fixture`), `show_island_panel` / `hide_island_panel` / `media_control` (recorded; Rust's `island-panel:closed`
 // event is emitted by `fixture.nativeClosed()` or by `hide_island_panel`, like the native window would). `?showFails=1` makes
 // `show_island_panel` reject, `?controlFails=1` makes `media_control` reject. Real: layout, clicks, focus and the stylesheets.
@@ -26,6 +26,11 @@ const initialMedia = {
   }
 };
 
+let glance: Record<string, unknown> = {
+  page: params.get('page') ?? 'media', units: 'metric', hasCity: params.get('noCity') !== '1',
+  weather: params.get('noCity') === '1' ? null : { cityName: 'Seattle', tempC: 18, weatherCode: 3, isDay: true, fetchedAtMs: 1_700_000_000_000 }
+};
+
 const { feed, handle } = createBridgeFeed('top-bar', {
   settings: structuredClone(settings),
   'stack-pins': [],
@@ -38,7 +43,8 @@ const { feed, handle } = createBridgeFeed('top-bar', {
     network: { state: 'connected', kind: 'wifi' }, cpuPercent: 12, memoryPercent: 63,
     disk: { root: 'C:\\', freePercent: 41, freeBytes: 128849018880 }
   },
-  media: initialMedia
+  media: initialMedia,
+  'island-glance': glance
 }, {});
 
 const ledger: Array<{ command: string; args: unknown }> = [];
@@ -54,6 +60,11 @@ mockIPC((command, args) => {
     case 'show_island_panel':
       if (params.get('showFails') === '1') throw { code: 'failed', message: 'no window' };
       return undefined;
+    // Rust writes the shared page and the island-glance feed echoes it (`?glanceEcho=0` simulates a slow Rust).
+    case 'set_island_page':
+      glance = { ...glance, page: payload.page };
+      if (params.get('glanceEcho') !== '0') feed.publish('island-glance', glance);
+      return 1;
     case 'hide_island_panel': void emit('island-panel:closed'); return undefined;
     case 'media_control':
       if (params.get('controlFails') === '1') throw { code: 'unavailable', message: 'no session' };
@@ -72,6 +83,7 @@ host.fixture = {
   publishPins: (pins: unknown) => feed.publish('stack-pins', pins),
   publishMedia: (payload: unknown) => feed.publish('media', payload),
   publishStatus: (payload: unknown) => feed.publish('system-status', payload),
+  publishGlance: (payload: unknown) => { glance = payload as Record<string, unknown>; feed.publish('island-glance', payload); },
   failMedia: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('media', code),
   subscribers: (topic: string) => feed.subscribers(topic).length,
   subscribeCalls: (topic: string) => feed.subscribeCalls.filter((call) => call.topic === topic).length,

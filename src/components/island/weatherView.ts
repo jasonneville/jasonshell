@@ -1,0 +1,147 @@
+// View helpers for the island Weather tab: a defensive reader for the `weather_forecast` result and the small pieces of
+// geometry and text the pane draws. Pure functions, no IPC; the domain rules (units, labels, headlines) live in
+// src/features/island/weatherModel.ts.
+
+export interface ForecastCurrent {
+  tempC: number;
+  feelsC: number;
+  humidity: number;
+  weatherCode: number;
+  isDay: boolean;
+  windKmh: number;
+  windDirDeg: number;
+  gustKmh: number;
+  uv: number;
+}
+export interface ForecastHour { time: string; tempC: number; weatherCode: number; precipProb: number }
+export interface ForecastQuarter { time: string; precipMm: number }
+export interface ForecastDay { date: string; weatherCode: number; minC: number; maxC: number; sunrise: string; sunset: string }
+export interface Forecast {
+  fetchedAtMs: number;
+  timezone: string;
+  utcOffsetSeconds: number;
+  current: ForecastCurrent;
+  hourly: ForecastHour[];
+  minutely: ForecastQuarter[];
+  daily: ForecastDay[];
+  aqi: number | null;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const num = (value: unknown) => (typeof value === 'number' ? value : Number.NaN);
+const str = (value: unknown) => (typeof value === 'string' ? value : '');
+
+/** The forecast, or null when the shape is not one (a malformed answer is an error, never a crash). */
+export function readForecast(value: unknown): Forecast | null {
+  if (!isRecord(value) || !isRecord(value.current)) return null;
+  if (!Array.isArray(value.hourly) || !Array.isArray(value.daily)) return null;
+  const current = value.current;
+  const tempC = num(current.tempC);
+  if (!Number.isFinite(tempC)) return null;
+  const daily = value.daily.filter(isRecord).map((day) => ({
+    date: str(day.date), weatherCode: num(day.weatherCode), minC: num(day.minC), maxC: num(day.maxC), sunrise: str(day.sunrise), sunset: str(day.sunset)
+  })).filter((day) => /^\d{4}-\d{2}-\d{2}/.test(day.date) && Number.isFinite(day.minC) && Number.isFinite(day.maxC));
+  if (daily.length === 0) return null;
+  const hourly = value.hourly.filter(isRecord).map((hour) => ({
+    time: str(hour.time), tempC: num(hour.tempC), weatherCode: num(hour.weatherCode), precipProb: num(hour.precipProb)
+  })).filter((hour) => hour.time.length >= 16 && Number.isFinite(hour.tempC));
+  const minutely = (Array.isArray(value.minutely) ? value.minutely : []).filter(isRecord).map((slot) => ({
+    time: str(slot.time), precipMm: num(slot.precipMm)
+  })).filter((slot) => slot.time.length >= 16 && Number.isFinite(slot.precipMm));
+  const aqi = num(value.aqi);
+  const fetchedAtMs = num(value.fetchedAtMs);
+  const offset = num(value.utcOffsetSeconds);
+  return {
+    fetchedAtMs: Number.isFinite(fetchedAtMs) ? fetchedAtMs : Number.NaN,
+    timezone: str(value.timezone),
+    utcOffsetSeconds: Number.isFinite(offset) ? offset : 0,
+    current: {
+      tempC,
+      feelsC: num(current.feelsC),
+      humidity: num(current.humidity),
+      weatherCode: num(current.weatherCode),
+      isDay: current.isDay !== false,
+      windKmh: num(current.windKmh),
+      windDirDeg: num(current.windDirDeg),
+      gustKmh: num(current.gustKmh),
+      uv: num(current.uv)
+    },
+    hourly,
+    minutely,
+    daily,
+    aqi: Number.isFinite(aqi) ? aqi : null
+  };
+}
+
+/** The city's wall clock `nowMs` as a local ISO minute ('YYYY-MM-DDTHH:mm'), from the forecast's UTC offset. */
+export const localIsoAt = (nowMs: number, offsetSeconds: number) => new Date(nowMs + offsetSeconds * 1000).toISOString().slice(0, 16);
+
+/** "2:20 PM" in the user's own clock, for "showing data from ..." (built by hand: no locale-dependent spaces). */
+export function userClock(ms: number): string {
+  if (!Number.isFinite(ms)) return '';
+  const date = new Date(ms);
+  const hours = date.getHours();
+  return `${hours % 12 || 12}:${String(date.getMinutes()).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
+}
+
+/** "4PM" from a local ISO hour. */
+export function hourLabel(iso: string): string {
+  const hour = Number(iso.slice(11, 13));
+  if (!Number.isInteger(hour)) return '';
+  return `${hour % 12 || 12}${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** "Today" for the first row, then the short weekday of the local date. */
+export function dayLabel(date: string, index: number): string {
+  if (index === 0) return 'Today';
+  const [year, month, day] = date.slice(0, 10).split('-').map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return WEEKDAYS[weekday] ?? '';
+}
+
+export interface CurvePoint { x: number; y: number; temp: number; label: string; marked: boolean }
+
+/** Geometry of the 12-hour temperature line inside a `width` x `height` box (labels every two hours). */
+export function curvePoints(temps: number[], times: string[], width: number, top: number, bottom: number, inset = 14): CurvePoint[] {
+  if (temps.length === 0) return [];
+  const low = Math.min(...temps) - 1;
+  const high = Math.max(...temps) + 1;
+  const step = temps.length > 1 ? (width - inset * 2) / (temps.length - 1) : 0;
+  return temps.map((temp, index) => ({
+    x: inset + index * step,
+    y: bottom - ((temp - low) / (high - low)) * (bottom - top),
+    temp,
+    label: index === 0 ? 'Now' : hourLabel(times[index] ?? ''),
+    marked: index % 2 === 0
+  }));
+}
+
+export const linePath = (points: CurvePoint[]) => points.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ');
+
+/** Percent offsets of a day's range inside the week's span (at least a sliver wide). */
+export function rangeBar(min: number, max: number, weekMin: number, weekMax: number) {
+  const span = Math.max(1, weekMax - weekMin);
+  const left = ((min - weekMin) / span) * 100;
+  const width = Math.max(4, ((max - min) / span) * 100);
+  return { left: Math.max(0, Math.min(100 - width, left)), width: Math.min(100, width) };
+}
+
+export const percentIn = (value: number, weekMin: number, weekMax: number) =>
+  Math.max(0, Math.min(100, ((value - weekMin) / Math.max(1, weekMax - weekMin)) * 100));
+
+/** Bar scale (0..1) of a 15-minute precipitation amount: about 2 mm in a quarter fills the bar. */
+export const precipScale = (mm: number) => (Number.isFinite(mm) && mm > 0 ? Math.min(1, Math.max(0.18, mm / 2)) : 0);
+
+/** Glyph of a condition, with the night variants for clear and partly cloudy skies. */
+export function glyphFor(condition: string, isDay: boolean): 'clear' | 'night' | 'partly' | 'partly-night' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm' {
+  if (condition === 'clear') return isDay ? 'clear' : 'night';
+  if (condition === 'partly') return isDay ? 'partly' : 'partly-night';
+  return condition === 'fog' || condition === 'drizzle' || condition === 'rain' || condition === 'snow' || condition === 'storm' ? condition : 'cloudy';
+}
+
+/** The IPC error's WeatherError kind (`details.kind`), defaulting to a bad response. */
+export function errorKind(error: unknown): 'offline' | 'timeout' | 'badResponse' | 'invalidInput' | 'shuttingDown' {
+  const kind = isRecord(error) && isRecord(error.details) ? error.details.kind : undefined;
+  return kind === 'offline' || kind === 'timeout' || kind === 'invalidInput' || kind === 'shuttingDown' ? kind : 'badResponse';
+}

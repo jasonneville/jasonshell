@@ -52,6 +52,7 @@ mod graceful_exit;
 mod icon_store;
 mod installer_exit;
 mod ipc;
+mod island_glance;
 mod island_panel;
 mod launchers;
 mod layout;
@@ -135,6 +136,7 @@ mod updater_machine;
 mod updater_stage;
 mod virtual_desktop;
 mod voice_command;
+mod weather;
 #[cfg(test)]
 #[path = "voice_command_tier3_tests.rs"]
 mod voice_command_tier3_tests;
@@ -820,6 +822,7 @@ fn main() {
 
     app.run(move |_, event| {
         if matches!(event, RunEvent::Exit) {
+            island_glance::shutdown();
             // Normal runtime teardown also flushes buffered log lines (bounded).
             observability::flush_for_exit(observability::EXIT_FLUSH_BUDGET);
         }

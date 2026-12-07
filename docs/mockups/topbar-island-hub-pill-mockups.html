@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell top bar: island hub pill directions</title>
+<style>
+  /* Dark palette mirrors the shipped --js-* dark tokens (see src/ui/tokens.css and earlier island mockups). Dark mode only. */
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --faint: rgba(222, 230, 248, 0.26);
+    --surface: rgba(13, 17, 27, 0.985);
+    --raised: rgba(24, 30, 43, 0.985);
+    --flyout: #181e2b;
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --warn: #ffd54f;
+    --err: #ff7789;
+    --sky: #7cc4ff;
+    --news: #c9a7ff;
+    --island: #04060a;          /* color-mix(in oklch, surface-sunken 25%, black) */
+    --island-edge: rgba(227, 235, 255, 0.08);
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --fast: 120ms; --normal: 160ms; --slow: 200ms;
+    --ease: cubic-bezier(0.33, 0, 0.67, 1);
+    --spring: cubic-bezier(0.2, 0.9, 0.3, 1.02);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+  code { font-family: var(--mono); font-size: 11.5px; }
+  a { color: var(--accent); }
+
+  .page { max-width: 1240px; margin: 0 auto; padding: 32px 24px 96px; }
+  header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  header p { margin: 0 0 8px; color: var(--muted); max-width: 980px; }
+  .notes { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--overlay); color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 14px 0 6px; font-size: 12px; color: var(--muted); }
+  .controls label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+
+  section.mock { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--border-soft); }
+  section.mock h2 { margin: 0 0 4px; font-size: 17px; color: var(--strong); font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
+  section.mock h2 .tag { font: 500 11px var(--mono); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 999px; padding: 1px 8px; }
+  .rationale { color: var(--muted); max-width: 1000px; margin: 0 0 12px; }
+
+  /* ---------- real-scale bar over a desktop ---------- */
+  .realrow { display: flex; gap: 10px; align-items: center; margin: 0 0 6px; font-size: 11.5px; color: var(--subtle); }
+  .seg-ctl { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+  .seg-ctl button { background: none; border: 0; padding: 2px 10px; font-size: 11.5px; color: var(--muted); cursor: pointer; }
+  .seg-ctl button[aria-pressed='true'] { background: var(--accent-soft); color: var(--strong); }
+  .desk { position: relative; height: 128px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border-soft);
+    background: radial-gradient(120% 140% at 20% 120%, #1b2440 0%, #0d1220 55%, #090c13 100%); }
+  .bar { position: absolute; inset: 0 0 auto 0; height: 30px; display: flex; align-items: center; gap: 5px; padding: 0 8px;
+    background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: inset 0 1px 0 rgba(255,255,255,.065); font-size: 12px; z-index: 2; }
+  .bar .sp { flex: 1; }
+  .chip { height: 22px; min-width: 24px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border-radius: 4px; color: var(--muted); font-size: 11.5px; }
+  .chip.pin { background: var(--control); }
+  .chip.logo { color: var(--accent); font: 700 11px var(--mono); }
+  .appsq { width: 14px; height: 14px; border-radius: 3px; }
+  .desk-ind { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; height: 18px; display: inline-flex; align-items: center; }
+  .clock { font-variant-numeric: tabular-nums; padding: 0 6px; color: var(--text); white-space: nowrap; font-size: 12px; }
+  .sico { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; }
+
+  /* ---------- 2x zoom state matrix ---------- */
+  .matrix { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 10px; margin-top: 12px; align-items: start; }
+  .zc { border: 1px solid var(--border-soft); border-radius: 8px; background: #0b0f19; overflow: hidden; }
+  .zc .lab { font-size: 11px; color: var(--subtle); padding: 6px 10px; border-bottom: 1px solid var(--border-soft); display: flex; justify-content: space-between; }
+  .zc .lab b { color: var(--text); font-weight: 600; }
+  .zc .stagewrap { padding: 10px 0 12px; overflow: hidden; }
+  .stage { zoom: 2; position: relative; height: 30px; }
+  .zc.tall .stage { height: 140px; }
+  .stage .strip { position: absolute; inset: 0 0 auto 0; height: 30px; background: var(--raised); border-top: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft); }
+
+  .detail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+  .detail > div { border: 1px solid var(--border-soft); border-radius: 8px; padding: 10px 12px; background: var(--overlay); }
+  .detail h3 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--subtle); font-weight: 600; }
+  .detail ul { margin: 0; padding-left: 16px; }
+  .detail .pro li::marker { color: var(--ok); }
+  .detail .con li::marker { color: var(--err); }
+  .aria { margin-top: 6px; font: 11px var(--mono); color: var(--subtle); }
+
+  table.cmp { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+  table.cmp th, table.cmp td { border-bottom: 1px solid var(--border-soft); padding: 7px 8px; text-align: left; vertical-align: top; }
+  table.cmp th { color: var(--subtle); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  table.cmp td:first-child { color: var(--strong); white-space: nowrap; }
+  table.cmp tr.pick td { background: rgba(138,167,255,.07); }
+  .stars { color: var(--accent); letter-spacing: 1px; }
+  .rec { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--accent-border); border-radius: 10px; background: rgba(138,167,255,.06); }
+  .rec h3 { margin: 0 0 6px; color: var(--strong); font-size: 15px; }
+  .rec p, .rec li { color: var(--muted); }
+
+  /* ======================================================================
+     Shared capsule: the shipped look (near-black, soft 1px stroke, full radius, ~1.4rem tall).
+     ====================================================================== */
+  .cap { --glow: transparent; position: relative; display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 2px;
+    border-radius: 999px; background: var(--island); border: 1px solid var(--island-edge); color: var(--text);
+    box-shadow: 0 0 0 1px var(--glow), 0 0 8px var(--glow); font: 500 11px/1 var(--font); white-space: nowrap;
+    transition: border-color var(--fast) var(--ease), box-shadow var(--normal) var(--ease), gap var(--slow) var(--ease); }
+  .cap:hover, .cap.is-hover { border-color: var(--accent-border); }
+  .cap.a-cpu { --glow: rgba(255,119,137,.6); border-color: var(--glow); }
+  .cap.a-mem { --glow: rgba(255,213,79,.55); border-color: var(--glow); }
+  .pp { width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; flex: none; }
+  .pp svg { width: 11px; height: 11px; fill: currentColor; }
+  .pp:hover { background: var(--accent-soft); }
+  .main { height: 18px; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; border: 0; background: none; border-radius: 999px; cursor: pointer; color: inherit; font: inherit; }
+  .adot { width: 6px; height: 6px; border-radius: 999px; background: var(--err); flex: none; }
+  .adot.mem { background: var(--warn); }
+  .ic { width: 12px; height: 12px; flex: none; fill: currentColor; }
+  .ic.st { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .dim { color: var(--subtle); }
+  .up { color: var(--ok); }
+  .num { font-variant-numeric: tabular-nums; }
+  .ell { overflow: hidden; text-overflow: ellipsis; }
+  .art { width: 14px; height: 14px; border-radius: 3px; flex: none; background: linear-gradient(135deg, #ff5fa2, #6b4bff 70%, #2a2f8a); }
+  .paused .art { filter: grayscale(.8) brightness(.7); }
+
+  /* A: Glance ticker */
+  .tk-win { display: block; height: 18px; width: 9.5rem; overflow: hidden; }
+  .tk-track { display: block; animation: tk4 16s var(--ease) infinite; }
+  .tk-track.n3 { animation-name: tk3; animation-duration: 12s; }
+  .tk-item { height: 18px; display: flex; align-items: center; gap: 6px; }
+  .tk-item .ell { max-width: 8rem; }
+  .cap:hover .tk-track, .cap.is-hover .tk-track { animation-play-state: paused; }
+  .chev { width: 10px; height: 10px; fill: none; stroke: var(--subtle); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity var(--fast); flex: none; }
+  .cap:hover .chev, .cap.is-hover .chev { opacity: 1; }
+  @keyframes tk4 { 0%,21% { transform: translateY(0) } 25%,46% { transform: translateY(-18px) } 50%,71% { transform: translateY(-36px) } 75%,96% { transform: translateY(-54px) } 100% { transform: translateY(-72px) } }
+  @keyframes tk3 { 0%,29% { transform: translateY(0) } 33%,62% { transform: translateY(-18px) } 66%,96% { transform: translateY(-36px) } 100% { transform: translateY(-54px) } }
+
+  /* B: Tab constellation */
+  .cn { gap: 7px; padding: 0 8px; }
+  .cn .g { color: var(--subtle); position: relative; display: inline-flex; }
+  .cn .g.live { color: var(--text); }
+  .cn .g.hot { color: var(--accent); }
+  .cn .g .bdg { position: absolute; top: -2px; right: -3px; width: 4px; height: 4px; border-radius: 999px; background: var(--news); }
+  .cn .g.off { opacity: .45; }
+  .tip { position: absolute; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -2px); opacity: 0; pointer-events: none;
+    background: var(--flyout); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font: 500 10px var(--font); color: var(--muted);
+    box-shadow: var(--shadow-big); transition: opacity var(--normal) var(--ease) .35s, transform var(--normal) var(--ease) .35s; white-space: nowrap; }
+  .cap:hover .tip, .cap.is-hover .tip { opacity: 1; transform: translate(-50%, 0); }
+  .tip b { color: var(--text); font-weight: 600; }
+
+  /* C: Segmented glances */
+  .sg { gap: 0; padding: 0 2px; }
+  .seg { height: 18px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 999px; position: relative; }
+  .seg + .seg::before { content: ''; position: absolute; left: 0; top: 4px; bottom: 4px; width: 1px; background: var(--border); }
+  .seg:hover, .seg.h { background: var(--hover); }
+  .seg:hover::before, .seg.h::before, .seg:hover + .seg::before, .seg.h + .seg::before { opacity: 0; }
+  .seg .ell { max-width: 6.5rem; }
+
+  /* D: Carousel pager */
+  .pg .pager { display: inline-flex; gap: 3px; align-items: center; }
+  .pg .pager i { width: 4px; height: 4px; border-radius: 999px; background: var(--faint); display: block; transition: width var(--normal) var(--spring), background-color var(--fast); }
+  .pg .pager i.on { width: 10px; background: var(--text); }
+  .pg .pager i.live:not(.on) { background: var(--subtle); }
+  .pg .arr { width: 8px; height: 8px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; width: 0; opacity: 0; transition: width var(--normal) var(--ease), opacity var(--fast); }
+  .cap:hover .pg .arr, .cap.is-hover .pg .arr { width: 8px; opacity: 1; }
+  .pg .txt { max-width: 7rem; }
+
+  /* E: Twin islands */
+  .twin { display: inline-flex; align-items: center; gap: 5px; transition: gap var(--slow) var(--spring); }
+  .twin .bub { height: 22px; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--island); border: 1px solid var(--island-edge);
+    display: inline-flex; align-items: center; gap: 4px; font: 500 11px/1 var(--font); color: var(--text); cursor: pointer; transition: border-radius var(--slow) var(--ease), border-color var(--fast); }
+  .twin .bub.alert { color: var(--err); border-color: rgba(255,119,137,.6); box-shadow: 0 0 0 1px rgba(255,119,137,.45), 0 0 8px rgba(255,119,137,.45); }
+  .twin .bub.alert.mem { color: var(--warn); border-color: rgba(255,213,79,.55); box-shadow: 0 0 0 1px rgba(255,213,79,.4), 0 0 8px rgba(255,213,79,.4); }
+  .twin:hover, .twin.is-hover { gap: 0; }
+  .twin:hover > *, .twin.is-hover > * { border-color: var(--accent-border); }
+  .twin:hover > *:not(:last-child), .twin.is-hover > *:not(:last-child) { border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-right-color: transparent; }
+  .twin:hover > *:not(:first-child), .twin.is-hover > *:not(:first-child) { border-top-left-radius: 4px; border-bottom-left-radius: 4px; border-left-color: var(--border-soft); }
+
+  /* F: Priority morph + tail */
+  .mo .ell { max-width: 7.5rem; }
+  .tail { height: 16px; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 999px; background: var(--control); color: var(--muted); font: 600 10px/1 var(--font); }
+  .tail .more { display: inline-flex; gap: 4px; max-width: 0; overflow: hidden; opacity: 0; transition: max-width var(--slow) var(--spring), opacity var(--fast); }
+  .tail .more .ic { width: 10px; height: 10px; }
+  .cap:hover .tail .more, .cap.is-hover .tail .more { max-width: 60px; opacity: 1; }
+  .tail.alert { background: rgba(255,119,137,.16); color: var(--err); }
+  .tail.alert.mem { background: rgba(255,213,79,.14); color: var(--warn); }
+
+  /* G: Hub grid glyph */
+  .grid4 { display: grid; grid-template-columns: 5px 5px; gap: 1.5px; transition: gap var(--slow) var(--spring); }
+  .grid4 i { width: 5px; height: 5px; border-radius: 1.5px; background: rgba(222,230,248,.18); display: block; transition: transform var(--slow) var(--spring); }
+  .grid4 i.m { background: var(--accent); } .grid4 i.w { background: var(--sky); } .grid4 i.s { background: var(--ok); } .grid4 i.n { background: var(--news); }
+  .grid4 i.paused { opacity: .45; }
+  .cap:hover .grid4, .cap.is-hover .grid4 { gap: 2.5px; }
+  .hubtxt { max-width: 0; overflow: hidden; opacity: 0; color: var(--muted); transition: max-width var(--slow) var(--spring), opacity var(--fast); }
+  .cap:hover .hubtxt, .cap.is-hover .hubtxt { max-width: 40px; opacity: 1; }
+
+  /* H: Mini-tile dock */
+  .dock { gap: 3px; padding: 0 4px; }
+  .tile { width: 16px; height: 16px; border-radius: 4px; flex: none; position: relative; display: grid; place-items: center; transition: transform var(--normal) var(--spring); transform-origin: 50% 30%; font: 700 8px/1 var(--font); color: #fff; }
+  .tile.art { background: linear-gradient(135deg, #ff5fa2, #6b4bff 70%, #2a2f8a); }
+  .tile.art.idle { background: #1a1f2c; color: var(--subtle); }
+  .tile.art.paused { filter: grayscale(.8) brightness(.7); }
+  .tile.wx { background: linear-gradient(180deg, #3d5a80, #22324d); }
+  .tile.st { background: #10291e; }
+  .tile.nw { background: #231c33; }
+  .tile .ic { width: 10px; height: 10px; }
+  .tile .badge { position: absolute; top: -3px; right: -3px; min-width: 8px; height: 8px; border-radius: 999px; background: var(--news); color: #1a1030; font: 700 6.5px/8px var(--font); text-align: center; padding: 0 1px; }
+  .dock .tile:hover, .dock .tile.h { transform: scale(1.3); z-index: 1; }
+  .dock .tile.h + .tile, .dock .tile:hover + .tile { transform: scale(1.1); }
+  .tlab { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: var(--flyout); border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; font: 500 10px var(--font); color: var(--text); opacity: 0; pointer-events: none; transition: opacity var(--fast); white-space: nowrap; }
+  .cap.is-hover .tlab { opacity: 1; }
+
+  /* I: Ambient wash */
+  .amb { overflow: hidden; isolation: isolate; }
+  .amb::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background-size: 220% 100%; opacity: .9; }
+  .amb.wash-media::before { background-image: linear-gradient(100deg, #4a1d5e, #2b2a7a 40%, #5a1f4a 70%, #2b2a7a); animation: drift 14s ease-in-out infinite alternate; }
+  .amb.wash-media.paused::before { filter: saturate(.25) brightness(.8); animation-play-state: paused; }
+  .amb.wash-wx::before { background-image: linear-gradient(100deg, #26354f, #3a4b66 50%, #222d42); }
+  .amb::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: rgba(0,0,0,.28); }
+  .amb .main { text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+  .amb .ell { max-width: 8rem; }
+  .amb .pips { display: inline-flex; gap: 2px; }
+  .amb .pips i { width: 3px; height: 3px; border-radius: 999px; background: rgba(255,255,255,.35); display: block; }
+  .amb .pips i.on { background: #fff; }
+  @keyframes drift { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
+
+  /* J: Peek shelf */
+  .dots4 { display: inline-flex; gap: 4px; }
+  .dots4 i { width: 5px; height: 5px; border-radius: 999px; display: block; background: rgba(222,230,248,.2); }
+  .dots4 i.m { background: var(--accent); } .dots4 i.w { background: var(--sky); } .dots4 i.s { background: var(--ok); } .dots4 i.n { background: var(--news); }
+  .dots4 i.paused { opacity: .45; }
+  .shelf { position: absolute; top: calc(100% + 6px); left: 50%; width: 236px; transform: translate(-50%, -4px) scale(.98); opacity: 0; pointer-events: none;
+    background: var(--flyout); border: 1px solid var(--border); border-radius: 10px; padding: 5px; box-shadow: var(--shadow-big);
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px; transition: opacity var(--normal) var(--ease) .4s, transform var(--slow) var(--spring) .4s; white-space: normal; }
+  .cap:hover .shelf, .cap.is-hover .shelf { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  .shelf .card { border-radius: 6px; background: var(--overlay); padding: 5px 6px; display: grid; gap: 2px; font: 10px/1.2 var(--font); color: var(--muted); }
+  .shelf .card b { color: var(--text); font-weight: 600; font-size: 10.5px; display: flex; gap: 4px; align-items: center; }
+  .shelf .card b .ic { width: 10px; height: 10px; }
+  .shelf .foot { grid-column: 1 / -1; text-align: center; font: 9.5px var(--font); color: var(--subtle); padding-top: 1px; }
+
+  /* K: Underline rail */
+  .rl { padding-bottom: 1px; }
+  .rail { position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; transition: height var(--normal) var(--spring), bottom var(--normal) var(--spring); pointer-events: none; }
+  .rail i { display: block; border-radius: 999px; background: rgba(222,230,248,.14); position: relative; overflow: hidden; }
+  .rail i::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--f, 0%); background: var(--c, var(--accent)); border-radius: inherit; }
+  .cap:hover .rail, .cap.is-hover .rail { height: 3px; bottom: 1px; }
+  .rl .ell { max-width: 8rem; }
+  .rl .lbl-hover { display: none; color: var(--muted); }
+  .cap.is-hover .rl .lbl-rest, .cap:hover .rl .lbl-rest { display: none; }
+  .cap.is-hover .rl .lbl-hover, .cap:hover .rl .lbl-hover { display: inline; }
+
+  /* L: Status sentence (typographic) */
+  .sent { gap: 0; font: 500 11px/1 var(--font); }
+  .sent .w { color: var(--text); }
+  .sent .sep { color: var(--faint); padding: 0 5px; }
+  .sent .q { color: var(--muted); }
+  .sent .ell { max-width: 6rem; display: inline-block; vertical-align: bottom; }
+
+  /* Reduced motion: real media query plus the page toggle (html.rm) so it can be previewed. */
+  html.rm *, html.rm *::before, html.rm *::after { animation: none !important; transition: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+  @media (forced-colors: active) {
+    .cap, .twin .bub { background: ButtonFace; border-color: ButtonText; box-shadow: none; forced-color-adjust: none; color: ButtonText; }
+    .cap.a-cpu, .cap.a-mem { outline: 2px solid Mark; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Top-bar island pill: hub directions</h1>
+    <p>The waveform moved into the panel, so the capsule is free to say what the panel holds: a hub of glanceable info (Media and Weather today; News and Stocks planned; Calendar and System proposed). Every direction keeps the shipped constraints: near-black capsule, about 1.4rem tall, absolutely centered, the optional leading play/pause button, middle-click play/pause, the CPU (error) / memory (warning) glow at 85% or more, reduced-motion and forced-colors fallbacks, a full accessible name, and the focus ring.</p>
+    <div class="notes">
+      <b>How to read each direction</b>
+      <ul>
+        <li>The <b>real-scale bar</b> sits over a desktop with left rail chips and right status/clock. Use its state switch, and hover the pill for the live hover state.</li>
+        <li>The <b>2x zoom matrix</b> shows Idle, Playing, Paused, CPU alert, Memory alert and Hover/open side by side. The hover cell is drawn in its hover state on purpose.</li>
+        <li>Sample data: <code>Midnight City · M83</code>, <code>18° Cloudy (H21 L12)</code>, <code>AAPL ▲1.2%</code>, <code>3 new headlines</code>, CPU 91%, memory 88%.</li>
+        <li>Width budget: the bar is shared, and the pill already hides when crowded or at 600px or less. Each direction states its rest width and hard maximum.</li>
+      </ul>
+    </div>
+    <div class="controls">
+      <label><input type="checkbox" id="rm"> Simulate reduced motion (also respects the OS setting)</label>
+    </div>
+    <nav class="toc" id="toc" aria-label="Directions"></nav>
+  </header>
+  <main id="mocks"></main>
+
+  <section class="mock" id="compare">
+    <h2>Comparison</h2>
+    <table class="cmp" id="cmp"></table>
+    <div class="rec">
+      <h3>Recommendation: F "Lead + tail", with K's rail as an optional detail</h3>
+      <p>F works best across the brief. At rest it shows the single most relevant glance with rich context (album art and title while playing, weather when idle, a market mover later). The tail chip (<code>+3</code>) says plainly that there is more inside, and on hover it opens into the glyphs of the other tabs, so the hub is discoverable without a rotating ticker drawing the eye all day. Width stays bounded at about 13rem, because the lead text truncates and the tail is a fixed small chip. The alert has a clear home: the tail turns into <code>CPU 91%</code>, so the number is visible, not just a glow. Play/pause stays exactly where it is today.</p>
+      <ul>
+        <li><b>Runner-up:</b> C "Segmented glances", for wide bars and users who want everything at once. Each segment deep-links to its tab. Cost: about 15rem, so it needs priority-based segment dropping.</li>
+        <li><b>Low-noise alternative:</b> G "Hub grid" if the bar is often crowded. It is the most compact option (about 3.25rem at rest) and still signals "tiles inside".</li>
+        <li><b>Combine:</b> K's 2px progress rail can sit under F's capsule to give playback progress and per-tab freshness without extra width.</li>
+        <li><b>Avoid as the default:</b> A (constant motion in peripheral vision) and I (color-as-information is weak for color-blind users and fights wallpapers). Keep them as opt-in styles at most.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  // ---------- icons ----------
+  const I = {
+    play: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2.2v7.6a.6.6 0 0 0 .9.5l6-3.8a.6.6 0 0 0 0-1L4.4 1.7a.6.6 0 0 0-.9.5Z"/></svg>',
+    pause: '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2" width="2.5" height="8" rx=".75"/><rect x="7" y="2" width="2.5" height="8" rx=".75"/></svg>',
+    note: c => `<svg class="ic ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 12V3.2l7-1.6v8.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="4.3" cy="12" r="1.9"/><circle cx="11.3" cy="10.5" r="1.9"/></svg>`,
+    cloud: c => `<svg class="ic ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.6 12.8h6.9a2.9 2.9 0 0 0 .3-5.8A4.1 4.1 0 0 0 4 7.9a2.5 2.5 0 0 0 .6 4.9Z"/></svg>`,
+    trend: c => `<svg class="ic st ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 11.5 6 7.5l3 2.5 5-5.5M10.5 4.5H14V8"/></svg>`,
+    news: c => `<svg class="ic st ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M5 6h6M5 8.5h6M5 11h3.5"/></svg>`,
+    cal: c => `<svg class="ic st ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"/></svg>`,
+    cpu: c => `<svg class="ic st ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/></svg>`,
+    chev: '<svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="m2.5 4 2.5 2.5L7.5 4"/></svg>',
+    arrL: '<svg class="arr" viewBox="0 0 8 8" aria-hidden="true"><path d="M5 1.5 2.5 4 5 6.5"/></svg>',
+    arrR: '<svg class="arr" viewBox="0 0 8 8" aria-hidden="true"><path d="M3 1.5 5.5 4 3 6.5"/></svg>',
+    spark: '<svg viewBox="0 0 16 16" style="width:12px;height:12px" aria-hidden="true"><path d="M1.5 11 4.5 9l2.5 1.5L10 6l2 1.5 2.5-4" fill="none" stroke="#5cd695" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+
+  // ---------- helpers ----------
+  const playing = s => s.media === 'playing';
+  const idle = s => s.media === 'idle';
+  const capCls = s => [s.alert === 'cpu' ? 'a-cpu' : s.alert === 'mem' ? 'a-mem' : '', s.hover ? 'is-hover' : '', s.media === 'paused' ? 'paused' : ''].join(' ');
+  const PP = s => idle(s) ? '' : `<button type="button" class="pp" aria-label="${playing(s) ? 'Pause' : 'Play'}">${playing(s) ? I.pause : I.play}</button>`;
+  const AD = s => s.alert ? `<span class="adot ${s.alert === 'mem' ? 'mem' : ''}" aria-hidden="true"></span>` : '';
+  const ariaBase = s => {
+    const m = idle(s) ? 'Nothing playing' : `${playing(s) ? 'Playing' : 'Paused'} Midnight City by M83`;
+    const a = s.alert === 'cpu' ? '. CPU 91%' : s.alert === 'mem' ? '. Memory 88%' : '';
+    return `Island hub: ${m}. 18 degrees, cloudy. AAPL up 1.2%. 3 new headlines${a}. Opens Media, Weather, News and Stocks`;
+  };
+  const mainBtn = (s, inner, cls = '') => `<button type="button" class="main ${cls}" aria-haspopup="dialog" aria-expanded="${s.hover ? 'true' : 'false'}" aria-label="${ariaBase(s)}">${inner}</button>`;
+
+  // ---------- directions ----------
+  const M = [];
+
+  M.push({ id: 'A', name: 'Glance ticker', tag: 'rotating line',
+    rationale: 'One fixed-width line rotates through the hub glances every few seconds: now playing, then weather, then a stock, then the headline count, each with its category glyph. The rotation is the hint: you see in a single sweep that the panel holds several kinds of info. Hovering pauses the rotation on the current glance and shows a chevron, so the capsule reads as a menu. The window width is fixed, so the capsule never changes size between glances.',
+    pros: ['Shows every category over time in little space', 'Familiar from iOS Live Activities and news tickers', 'Fixed width, so the bar never reflows'],
+    cons: ['Constant motion in peripheral vision is distracting all day', 'The glance you want may not be showing when you look', 'With reduced motion on, only the first glance is visible'],
+    width: 'Rest = max: about 11rem (9.5rem window + play button + padding). Idle is the same minus the play button.',
+    motion: 'Vertical slide of 18px, held about 3.5s per glance, over 160ms ease. Pauses on hover, focus or open. Reduced motion: rotation stops on the highest-priority glance (media, else weather).',
+    a11y: 'The rotation is aria-hidden. The accessible name holds every glance, so screen readers never chase moving text. Pause on focus covers WCAG 2.2.2 (pause, stop, hide).',
+    render: s => {
+      const items = [];
+      if (!idle(s)) items.push(`<span class="tk-item">${I.note(playing(s) ? '' : 'dim')}<span class="ell ${playing(s) ? '' : 'dim'}">${playing(s) ? '' : 'Paused · '}Midnight City · M83</span></span>`);
+      items.push(`<span class="tk-item">${I.cloud()}<span class="num">18°</span><span class="dim">Cloudy</span></span>`);
+      items.push(`<span class="tk-item">${I.trend('up')}<span>AAPL</span><span class="up num">▲1.2%</span></span>`);
+      items.push(`<span class="tk-item">${I.news()}<span>3 new headlines</span></span>`);
+      const track = items.join('') + items[0];
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `<span class="tk-win" aria-hidden="true"><span class="tk-track ${items.length === 3 ? 'n3' : ''}">${track}</span></span>${AD(s)}${I.chev}`)}</div>`;
+    } });
+
+  M.push({ id: 'B', name: 'Tab constellation', tag: 'glyph cluster',
+    rationale: 'The capsule holds one glyph per panel tab, in carousel order: media, weather, stocks, news and calendar. Glyphs for tabs with live content are bright. The media glyph takes the accent while playing. A small badge dot marks unread news. It works like a table of contents: you learn the panel\'s layout before you open it, and the cluster grows when a tab is added. A delayed hover tip names the tabs.',
+    pros: ['Shows directly what is inside, and in what order', 'Scales as tabs are added (one 12px glyph each)', 'Calm: no text and no motion at rest'],
+    cons: ['No actual data at rest (no temperature, no title)', 'Glyph meanings must be learned; the tip helps', 'Five or more glyphs get dense'],
+    width: 'About 6.5rem for 5 glyphs, plus 1.2rem with the play button. Hard max of 6 glyphs (about 7.5rem). Rarely used tabs fall off first when crowded.',
+    motion: 'None at rest. The hover tip fades in after a 350ms delay. Reduced motion: the tip appears instantly.',
+    a11y: 'The glyphs are aria-hidden. The name lists live states. Live versus empty is shown by brightness and the accent, never by color alone (the badge is a shape).',
+    render: s => `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `<span class="g ${playing(s) ? 'hot' : idle(s) ? 'off' : 'live'}">${I.note()}</span><span class="g live">${I.cloud()}</span><span class="g live">${I.trend()}</span><span class="g live">${I.news()}<span class="bdg"></span></span><span class="g off">${I.cal()}</span>${AD(s)}`, 'cn')}<span class="tip" aria-hidden="true"><b>Media</b> · Weather · Stocks · News · Calendar</span></div>` });
+
+  M.push({ id: 'C', name: 'Segmented glances', tag: 'split capsule',
+    rationale: 'The capsule is split by hairline dividers into segments, one per live glance: playing title, temperature, a ticker mover. Each segment is its own target and deep-links to its tab in the panel, so clicking "18°" opens the panel already on Weather. This is the most information-dense direction and the most literal about the hub: the panel is these segments, expanded.',
+    pros: ['Real data for every category at rest', 'Deep-link per segment means fewer clicks', 'No motion needed'],
+    cons: ['Widest direction; needs priority-based segment dropping', 'More tab stops (one per segment)', 'Can look like a status bar instead of an island'],
+    width: 'Rest: about 13-15rem while playing (title truncates at 6.5rem), about 10rem idle. Hard max 15rem. When crowded, drop segments in this order: news, stocks, weather, then the media title shrinks to its glyph.',
+    motion: 'Only hover tints per segment. Reduced motion: unchanged (no animation is needed).',
+    a11y: 'A role="group" labeled "Island hub" with one button per segment, each named (for example "Weather, 18 degrees cloudy, open in hub"). Arrow keys move between segments (roving tabindex), so it costs a single Tab stop.',
+    render: s => {
+      const segs = [];
+      if (!idle(s)) segs.push(`<button type="button" class="seg" aria-label="Media">${I.note(playing(s) ? '' : 'dim')}<span class="ell ${playing(s) ? '' : 'dim'}">Midnight City</span></button>`);
+      segs.push(`<button type="button" class="seg ${s.hover ? 'h' : ''}" aria-label="Weather">${I.cloud()}<span class="num">18°</span></button>`);
+      segs.push(`<button type="button" class="seg" aria-label="Stocks"><span>AAPL</span><span class="up num">▲1.2%</span></button>`);
+      if (idle(s)) segs.push(`<button type="button" class="seg" aria-label="News">${I.news()}<span class="num">3</span></button>`);
+      return `<div class="cap sg ${capCls(s)}" role="group" aria-label="${ariaBase(s)}">${PP(s)}${segs.join('')}${s.alert ? `<span style="padding:0 6px;display:inline-flex">${AD(s)}</span>` : ''}</div>`;
+    } });
+
+  M.push({ id: 'D', name: 'Carousel pager', tag: 'page dots',
+    rationale: 'The capsule copies the panel\'s carousel: one glance plus a row of page dots, one per tab. The elongated dot shows which tab the glance belongs to, and which tab the panel will open on. Scrolling the mouse wheel over the pill (or pressing the arrow keys while it has focus) pages through the glances without opening anything. Hover reveals small arrows that suggest the scroll. Unlike the ticker, the user drives every change.',
+    pros: ['Mirrors the panel model exactly, so it is easy to learn', 'User-driven, so there is no distracting auto-motion', 'The dot count shows how many tabs exist'],
+    cons: ['Wheel-to-page is hidden until discovered', 'Shows only one glance at a time', 'Dots are small at 1x (4px)'],
+    width: 'Rest: about 10rem while playing, about 8rem idle. Hard max 11rem (text truncates at 7rem). Adds about 1rem of dots per 4 tabs.',
+    motion: 'The active dot stretches with a 160ms spring and the text crossfades for 120ms. Reduced motion: instant swap.',
+    a11y: 'The name announces the current glance plus "page 1 of 4". Arrow keys page while focused. A polite live region announces page changes only after a user action.',
+    render: s => {
+      const on = idle(s) ? 1 : 0;
+      const txt = idle(s) ? `${I.cloud()}<span class="txt ell num">18° Cloudy</span>` : `<span class="art"></span><span class="txt ell ${playing(s) ? '' : 'dim'}">Midnight City</span>`;
+      const dots = [0, 1, 2, 3].map(i => `<i class="${i === on ? 'on' : ''} ${i === 0 && idle(s) ? '' : 'live'}"></i>`).join('');
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `${I.arrL}${txt}<span class="pager" aria-hidden="true">${dots}</span>${I.arrR}${AD(s)}`, 'pg')}</div>`;
+    } });
+
+  M.push({ id: 'E', name: 'Twin islands', tag: 'detached bubbles',
+    rationale: 'The pill splits into a main capsule plus small detached bubbles, like the iPhone dual island. Media lives in the main capsule while playing, and the temperature rides alongside in its own bubble. When idle, weather moves into the main capsule and a stock bubble rides along. Alerts get their own red or amber bubble showing the number, instead of glowing the whole pill. On hover the bubbles fuse into one bar, showing they belong to one hub.',
+    pros: ['Separate kinds of info are visibly separate', 'The alert number is shown in its own bubble', 'The fuse-on-hover moment is memorable'],
+    cons: ['Several capsules in the center read busier', 'Centering a group of changing width shifts the main capsule slightly', 'More shapes to keep aligned'],
+    width: 'Rest: about 9.5rem playing plus a 2.2rem bubble plus a 2.6rem alert bubble. Hard max of 2 bubbles, about 14rem total. The group is centered as one unit.',
+    motion: 'The gap closes from 5px to 0 with a 200ms spring on hover, and inner radii square off. Reduced motion: the bubbles stay apart and only the borders turn accent.',
+    a11y: 'Each bubble is a button inside one labeled group. The alert bubble is named "CPU 91%, open system". The fused state is visual only.',
+    render: s => {
+      const main = idle(s)
+        ? mainBtn(s, `${I.cloud()}<span class="num">18°</span><span class="dim">Cloudy</span>`)
+        : mainBtn(s, `<span class="art"></span><span class="ell ${playing(s) ? '' : 'dim'}" style="max-width:7rem">Midnight City</span>`);
+      const capS = { ...s, alert: null };
+      const bub = idle(s)
+        ? `<button type="button" class="bub" aria-label="AAPL up 1.2%"><span class="up num">▲1.2</span></button>`
+        : `<button type="button" class="bub" aria-label="18 degrees cloudy">${I.cloud()}<span class="num">18°</span></button>`;
+      const al = s.alert ? `<button type="button" class="bub alert ${s.alert === 'mem' ? 'mem' : ''}" aria-label="${s.alert === 'cpu' ? 'CPU 91%' : 'Memory 88%'}">${I.cpu()}<span class="num">${s.alert === 'cpu' ? '91' : '88'}%</span></button>` : '';
+      return `<div class="twin ${s.hover ? 'is-hover' : ''}" role="group" aria-label="Island hub"><div class="cap ${capCls(capS).replace('is-hover', '')}">${PP(s)}${main}</div>${bub}${al}</div>`;
+    } });
+
+  M.push({ id: 'F', name: 'Lead + tail', tag: 'priority glance', pick: true,
+    rationale: 'The capsule shows only the single most relevant glance, with a rich lead visual: album art and title while playing, the weather glyph and temperature when idle, and later a market mover during trading hours. A small tail chip counts the other tabs that have something to show ("+3"). On hover the tail opens into their glyphs, so the hub is discoverable without clutter at rest. When CPU or memory crosses 85%, the tail turns into the alert ("CPU 91%"), so the number is visible.',
+    pros: ['Calm at rest with useful real data', 'The "+N" chip is a universally understood "more inside" cue', 'Alerts gain a visible number with no extra width', 'Extensible: a new tab only changes N'],
+    cons: ['Priority rules must be well tuned (what counts as most relevant?)', 'The lead swapping between categories can surprise', 'A count alone does not say which tabs; hover is needed'],
+    width: 'Rest: about 11rem while playing (lead text truncates at 7.5rem), about 7.5rem idle. Tail chip about 1.6rem, or about 3.6rem expanded on hover. Hard max 13rem. When crowded, the lead text drops first, leaving the art and the tail.',
+    motion: 'The tail expands with a 200ms spring on hover or focus. Lead swaps crossfade over 160ms. Reduced motion: instant.',
+    a11y: 'The name reads the lead first, then "plus 3 more: Weather, Stocks, News", then the alert. The tail is part of the main button (one Tab stop), and the play button stays separate as today.',
+    render: s => {
+      const lead = idle(s)
+        ? `${I.cloud()}<span class="num">18°</span><span class="dim">Cloudy</span>`
+        : `<span class="art"></span><span class="ell ${playing(s) ? '' : 'dim'}">Midnight City · M83</span>`;
+      const n = idle(s) ? 2 : 3;
+      const glyphs = (idle(s) ? [I.trend(), I.news()] : [I.cloud(), I.trend(), I.news()]).join('');
+      const tail = s.alert
+        ? `<span class="tail alert ${s.alert === 'mem' ? 'mem' : ''}">${s.alert === 'cpu' ? 'CPU 91%' : 'MEM 88%'}</span>`
+        : `<span class="tail">+${n}<span class="more">${glyphs}</span></span>`;
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, lead + tail, 'mo')}</div>`;
+    } });
+
+  M.push({ id: 'G', name: 'Hub grid', tag: 'tile glyph',
+    rationale: 'A tiny 2x2 tile glyph stands in for the panel: four quadrants, each tinted by category (accent = media, sky = weather, green = stocks, lavender = news). A quadrant lights up when its tab has fresh content. Next to it sits at most one short number, the temperature. It is the smallest direction, and the "app grid" glyph already means "a collection of things in here". On hover the tiles spread apart and an "Open hub" label slides out.',
+    pros: ['Most compact; keeps the bar free', 'The grid glyph says "hub/launcher" with no learning', 'Lit quadrants give an ambient sense of what is fresh'],
+    cons: ['The 5px quadrants carry little specific information', 'Category meaning relies on color plus position; position must stay fixed', 'Feels abstract next to text-rich neighbors'],
+    width: 'Rest: about 3.25rem idle, about 4.5rem with the play button. Hard max about 6rem (hover label). Never truncates.',
+    motion: 'The grid gap widens from 1.5px to 2.5px and the label slides out over 200ms. Reduced motion: the label shows without the slide.',
+    a11y: 'The quadrants are aria-hidden. The name spells out which tabs are fresh. Forced colors: the quadrants become ButtonText with lit/unlit shown as filled versus outlined.',
+    render: s => {
+      const q = `<span class="grid4" aria-hidden="true"><i class="${idle(s) ? '' : 'm'} ${s.media === 'paused' ? 'paused' : ''}"></i><i class="w"></i><i class="s"></i><i class="n"></i></span>`;
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `${q}<span class="num">18°</span><span class="hubtxt">Open hub</span>${AD(s)}`)}</div>`;
+    } });
+
+  M.push({ id: 'H', name: 'Mini-tile dock', tag: 'thumbnails',
+    rationale: 'Four 16px thumbnails, one per tab, each a miniature of its panel page: album art, a sky tile with the temperature, a green tile with a sparkline, and a news tile with an unread badge. Hovering magnifies the tile under the cursor like the macOS dock and names it, and clicking that tile opens the panel on its tab. It previews the panel more literally than any other direction.',
+    pros: ['Most visual, and attractive, at small size', 'Each tile deep-links to its tab', 'Album art gives instant recognition of what is playing'],
+    cons: ['16px tiles carry little readable text (temperature only)', 'Busy colorful thumbnails can clash with themes', 'Magnify motion needs care so it does not overflow the bar'],
+    width: 'Rest: about 5.5rem for 4 tiles, about 6.7rem with the play button. About 1.2rem per extra tab. Hard max 6 tiles (about 9rem).',
+    motion: 'The hovered tile scales 1.3 and its neighbor 1.1 with a 160ms spring, kept within the 30px bar. Reduced motion: no scale; the hovered tile gets an accent ring instead.',
+    a11y: 'Tiles are buttons in a toolbar with roving tabindex (one Tab stop). Each is named ("Weather, 18 degrees cloudy"). The badge count is part of the name.',
+    render: s => {
+      const tiles = [
+        `<span class="tile art ${idle(s) ? 'idle' : ''} ${s.media === 'paused' ? 'paused' : ''}">${idle(s) ? I.note() : ''}</span>`,
+        `<span class="tile wx ${s.hover ? 'h' : ''}">18</span>`,
+        `<span class="tile st">${I.spark}</span>`,
+        `<span class="tile nw">${I.news()}<span class="badge">3</span></span>`,
+      ].join('');
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `${tiles}${AD(s)}`, 'dock')}<span class="tlab" aria-hidden="true">Weather · 18° Cloudy</span></div>`;
+    } });
+
+  M.push({ id: 'I', name: 'Ambient wash', tag: 'color as context',
+    rationale: 'The capsule\'s fill becomes a muted wash of the current context: the album-art palette, slowly drifting, while playing; a desaturated freeze when paused; a sky gradient for the weather condition when idle (slate for cloudy, navy at night). A scrim keeps text at 4.5:1 or better. Four pips on the right count the hub pages. You read the mood of the hub before reading any words.',
+    pros: ['The most atmospheric and "alive" without moving text', 'Instant recognition of state from color', 'Light on text, so it stays short'],
+    cons: ['Color carries meaning, which is weak for color-blind users and fights wallpapers', 'Breaks the near-black island identity', 'Drift animation costs GPU on an always-visible bar'],
+    width: 'Rest: about 10.5rem playing, about 7rem idle. Hard max 11rem.',
+    motion: 'The gradient drifts over 14s, ease-in-out, alternating; it freezes when paused. Reduced motion: a static gradient. Forced colors: the wash is dropped entirely (ButtonFace).',
+    a11y: 'Meaning never relies on color alone: the text and glyph state everything. The scrim plus text shadow keeps contrast at 4.5:1 or better on the brightest stop.',
+    render: s => {
+      const wash = idle(s) ? 'wash-wx' : 'wash-media';
+      const inner = idle(s) ? `${I.cloud()}<span class="num">18°</span><span>Cloudy</span>` : `${I.note()}<span class="ell">Midnight City</span>`;
+      const pips = `<span class="pips" aria-hidden="true">${[0, 1, 2, 3].map(i => `<i class="${i === (idle(s) ? 1 : 0) ? 'on' : ''}"></i>`).join('')}</span>`;
+      return `<div class="cap amb ${wash} ${capCls(s)}">${PP(s)}${mainBtn(s, `${inner}${pips}${AD(s)}`)}</div>`;
+    } });
+
+  M.push({ id: 'J', name: 'Peek shelf', tag: 'two-stage disclosure',
+    rationale: 'At rest the capsule stays almost as minimal as today. The single dim dot becomes four category dots, lit in their category color when the tab has content. Resting the pointer on it for 400ms drops a small peek shelf: a 2x2 card grid with a one-line glance per tab. Clicking still opens the full panel. The hub explains itself on demand, and the bar stays quiet.',
+    pros: ['Quietest at rest, closest to the shipped design', 'The peek answers "what\'s inside?" without a click', 'The shelf cards can deep-link to tabs'],
+    cons: ['A second floating surface to build (a tooltip-like native window)', 'Pointer-only discovery; keyboard needs a focus-triggered shelf', 'The dots alone do not say much'],
+    width: 'Rest: about 3.25rem idle, about 4.5rem with the play button. The shelf (236px) floats below and costs no bar width.',
+    motion: 'The shelf fades and springs in after a 400ms hover intent delay, and leaves over 140ms. Reduced motion: it appears instantly after the same delay.',
+    a11y: 'The shelf is a non-interactive description (aria-describedby), also shown on keyboard focus. The real interaction stays in the panel dialog. Escape dismisses the shelf.',
+    render: s => {
+      const dots = `<span class="dots4" aria-hidden="true"><i class="${idle(s) ? '' : 'm'} ${s.media === 'paused' ? 'paused' : ''}"></i><i class="w"></i><i class="s"></i><i class="n"></i></span>`;
+      const shelf = `<div class="shelf" aria-hidden="true">
+        <div class="card"><b>${I.note()} Media</b>${idle(s) ? 'Nothing playing' : 'Midnight City · M83'}</div>
+        <div class="card"><b>${I.cloud()} 18° Cloudy</b>H21 · L12 · rain 6pm</div>
+        <div class="card"><b>${I.trend()} Stocks</b><span>AAPL <span class="up">▲1.2%</span></span></div>
+        <div class="card"><b>${I.news()} News</b>3 new headlines</div>
+        <div class="foot">Click to open the hub</div></div>`;
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `${dots}${AD(s)}`)}${shelf}</div>`;
+    } });
+
+  M.push({ id: 'K', name: 'Underline rail', tag: 'segment progress',
+    rationale: 'The capsule shows one glance as text, and along its inner bottom edge runs a 2px rail split into one segment per tab. The media segment fills with playback progress. The weather segment is tinted sky, the stocks segment green or red with the market, and the news segment fills with unread share. The rail is a quiet second channel that says "four things live here" and how fresh each is. On hover it thickens and the text names the tabs.',
+    pros: ['Adds hub awareness with zero extra width', 'Playback progress returns to the pill in a subtle form', 'Pairs well with other directions (F, C, D)'],
+    cons: ['A 2px rail is subtle; some users will not notice it', 'Segment meanings are unlabeled at rest', 'Fill values need throttled updates'],
+    width: 'Rest: about 10rem playing, about 7rem idle. Hard max 11rem. The rail spans the capsule, so it costs nothing extra.',
+    motion: 'The progress fill updates every second with no tween; the rail grows from 2px to 3px over 160ms on hover. Reduced motion: progress updates every 5s and there is no hover growth.',
+    a11y: 'The rail is aria-hidden; progress is in the name ("1:42 of 4:03"). Forced colors: the rail segments become ButtonText outlines with Highlight fill.',
+    render: s => {
+      const rest = idle(s) ? `${I.cloud()}<span class="num">18°</span><span class="dim">Cloudy</span>` : `${I.note(playing(s) ? '' : 'dim')}<span class="ell ${playing(s) ? '' : 'dim'}">Midnight City</span>`;
+      const rail = `<span class="rail" aria-hidden="true">
+        <i style="--f:${idle(s) ? '0%' : '42%'};--c:var(--accent)"></i><i style="--f:100%;--c:rgba(124,196,255,.7)"></i><i style="--f:100%;--c:rgba(92,214,149,.75)"></i><i style="--f:30%;--c:var(--news)"></i></span>`;
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `<span class="lbl-rest" style="display:contents">${rest}</span><span class="lbl-hover">Media · Weather · Stocks · News</span>${AD(s)}`, 'rl')}${rail}</div>`;
+    } });
+
+  M.push({ id: 'L', name: 'Status sentence', tag: 'typographic',
+    rationale: 'Pure typography: the capsule reads as a short sentence of glances separated by faint middots, with no glyphs: "Midnight City · 18° · AAPL +1.2%". The words are the hub contents. It feels editorial and very legible, matching the clock\'s typographic voice on the right. Hovering brightens the separators into an accent hairline to signal "click for more".',
+    pros: ['Maximally legible, with no glyphs to learn', 'Matches the clock\'s typographic style', 'Easy to read aloud and to localize'],
+    cons: ['Wide, like C, but with a single target', 'Text-only can feel plain next to the island identity', 'Truncation of the sentence needs care'],
+    width: 'Rest: about 13rem playing, about 9rem idle. Hard max 14rem. When crowded, drop clauses from the end.',
+    motion: 'None. Reduced motion: unchanged.',
+    a11y: 'The visible sentence equals the start of the accessible name, so speech-control users can click it by saying the words they see.',
+    render: s => {
+      const parts = [];
+      if (!idle(s)) parts.push(`<span class="w ell ${playing(s) ? '' : 'q'}">${playing(s) ? '' : 'Paused: '}Midnight City</span>`);
+      parts.push('<span class="w num">18°</span>');
+      parts.push('<span class="q">AAPL <span class="up num">+1.2%</span></span>');
+      if (idle(s)) parts.push('<span class="q">3 headlines</span>');
+      const html = parts.join(`<span class="sep" ${s.hover ? 'style="color:var(--accent)"' : ''}>·</span>`);
+      return `<div class="cap ${capCls(s)}">${PP(s)}${mainBtn(s, `<span class="sent" style="display:inline-flex;align-items:center">${html}</span>${AD(s)}`)}</div>`;
+    } });
+
+  // ---------- page assembly ----------
+  const STATES = [
+    { k: 'idle', label: 'Idle', note: 'nothing playing', s: { media: 'idle', alert: null } },
+    { k: 'playing', label: 'Playing', note: 'play button shows pause', s: { media: 'playing', alert: null } },
+    { k: 'paused', label: 'Paused', note: 'media glance dims', s: { media: 'paused', alert: null } },
+    { k: 'cpu', label: 'CPU alert', note: 'CPU 91% while playing', s: { media: 'playing', alert: 'cpu' } },
+    { k: 'mem', label: 'Memory alert', note: 'memory 88% idle', s: { media: 'idle', alert: 'mem' } },
+    { k: 'hover', label: 'Hover / open', note: 'aria-expanded=true', s: { media: 'playing', alert: null, hover: true }, tall: true },
+  ];
+
+  const bar = pill => `<div class="bar">
+      <span class="chip logo">JS</span>
+      <span class="chip pin"><span class="appsq" style="background:#3b82f6"></span>Code</span>
+      <span class="chip pin"><span class="appsq" style="background:#f97316"></span>Firefox</span>
+      <span class="chip"><span class="appsq" style="background:#22c55e"></span></span>
+      <span class="chip"><span class="appsq" style="background:#a855f7"></span></span>
+      <span class="desk-ind">2</span>
+      <span class="sp"></span>
+      <div class="center">${pill}</div>
+      <span class="chip"><svg class="sico" viewBox="0 0 16 16"><path d="M1.5 6a9.5 9.5 0 0 1 13 0M4 8.7a6 6 0 0 1 8 0M6.5 11.3a2.4 2.4 0 0 1 3 0"/></svg></span>
+      <span class="chip"><svg class="sico" viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3H2.5zM11 5.5a3.5 3.5 0 0 1 0 5"/></svg></span>
+      <span class="chip"><svg class="sico" viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="11.5" height="7" rx="1.5"/><path d="M14.5 7v2"/><rect x="3" y="6" width="6" height="4" rx=".5" fill="currentColor" stroke="none" style="fill:var(--muted)"/></svg></span>
+      <span class="clock">Mon 7 Dec&nbsp;&nbsp;14:32</span>
+    </div>`;
+
+  const root = document.getElementById('mocks');
+  const toc = document.getElementById('toc');
+  M.forEach(m => {
+    toc.insertAdjacentHTML('beforeend', `<a href="#mock-${m.id}">${m.id}. ${m.name}</a>`);
+    const sec = document.createElement('section');
+    sec.className = 'mock';
+    sec.id = `mock-${m.id}`;
+    const ctl = STATES.filter(x => !x.tall).map((x, i) => `<button type="button" data-k="${x.k}" aria-pressed="${x.k === 'playing'}">${x.label}</button>`).join('');
+    sec.innerHTML = `
+      <h2>${m.id}. ${m.name} <span class="tag">${m.tag}</span>${m.pick ? ' <span class="tag" style="color:var(--ok);border-color:rgba(92,214,149,.5)">recommended</span>' : ''}</h2>
+      <p class="rationale">${m.rationale}</p>
+      <div class="realrow">Real scale (1x), hover the pill: <span class="seg-ctl" role="group" aria-label="${m.name} state">${ctl}</span></div>
+      <div class="desk"><div class="barhost"></div></div>
+      <div class="matrix">${STATES.map(x => `<div class="zc ${x.tall ? 'tall' : ''}"><div class="lab"><b>${x.label}</b><span>${x.note} · 2x</span></div><div class="stagewrap"><div class="stage"><div class="strip"></div><div class="center" style="top:15px">${m.render(x.s)}</div></div></div></div>`).join('')}</div>
+      <div class="detail">
+        <div><h3>Pros</h3><ul class="pro">${m.pros.map(p => `<li>${p}</li>`).join('')}</ul><h3 style="margin-top:8px">Cons</h3><ul class="con">${m.cons.map(p => `<li>${p}</li>`).join('')}</ul></div>
+        <div><h3>Width budget</h3><p style="margin:0 0 8px">${m.width}</p><h3>Motion</h3><p style="margin:0">${m.motion}</p></div>
+        <div><h3>Accessibility</h3><p style="margin:0">${m.a11y}</p><div class="aria">aria-label (playing): "${ariaBase({ media: 'playing' })}"</div></div>
+      </div>`;
+    root.appendChild(sec);
+    const host = sec.querySelector('.barhost');
+    const paint = k => { host.innerHTML = bar(m.render(STATES.find(x => x.k === k).s)); };
+    paint('playing');
+    sec.querySelectorAll('.seg-ctl button').forEach(b => b.addEventListener('click', () => {
+      sec.querySelectorAll('.seg-ctl button').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
+      paint(b.dataset.k);
+    }));
+  });
+
+  // ---------- comparison ----------
+  const rows = [
+    ['A. Glance ticker', '11rem', '11rem', 4, 'All, rotating', 'Constant', 'Low'],
+    ['B. Tab constellation', '6.5rem', '7.5rem', 5, 'Presence only', 'None', 'Low'],
+    ['C. Segmented glances', '10-15rem', '15rem', 5, 'All, at once', 'None', 'Medium (roving focus, dropping)'],
+    ['D. Carousel pager', '8-10rem', '11rem', 4, 'One + page count', 'On input', 'Medium (wheel paging)'],
+    ['E. Twin islands', '9.5-14rem', '14rem', 3, 'Two + alert number', 'Hover fuse', 'Medium-high'],
+    ['F. Lead + tail', '7.5-11rem', '13rem', 4, 'Best one + count', 'Hover tail', 'Medium (priority rules)', true],
+    ['G. Hub grid', '3.25rem', '6rem', 4, 'Freshness only', 'Hover', 'Low'],
+    ['H. Mini-tile dock', '5.5-6.7rem', '9rem', 5, 'Thumbnails', 'Hover magnify', 'Medium'],
+    ['I. Ambient wash', '7-10.5rem', '11rem', 2, 'One + mood', 'Slow drift', 'Medium (art palette)'],
+    ['J. Peek shelf', '3.25rem', '4.5rem (+ shelf)', 3, 'On hover', 'Hover shelf', 'High (second surface)'],
+    ['K. Underline rail', '7-10rem', '11rem', 3, 'One + freshness rail', 'Minimal', 'Low (add-on)'],
+    ['L. Status sentence', '9-13rem', '14rem', 3, 'All, as text', 'None', 'Low'],
+  ];
+  document.getElementById('cmp').innerHTML = `<thead><tr><th>Direction</th><th>Rest width</th><th>Hard max</th><th>Hub discoverability</th><th>Glance at rest</th><th>Motion</th><th>Build cost</th></tr></thead><tbody>${rows.map(r => `<tr class="${r[7] ? 'pick' : ''}"><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td><span class="stars">${'●'.repeat(r[3])}</span><span style="color:var(--faint)">${'●'.repeat(5 - r[3])}</span></td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6]}</td></tr>`).join('')}</tbody>`;
+
+  document.getElementById('rm').addEventListener('change', e => document.documentElement.classList.toggle('rm', e.target.checked));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-island-page"
+description = "Enables the set_island_page command without any pre-configured scope."
+commands.allow = ["set_island_page"]
+
+[[permission]]
+identifier = "deny-set-island-page"
+description = "Denies the set_island_page command without any pre-configured scope."
+commands.deny = ["set_island_page"]

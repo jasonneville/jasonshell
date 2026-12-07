@@ -1,0 +1,1206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island panel: weather directions</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --flyout: rgb(17, 22, 33);
+    --raised: rgba(24, 30, 43, 0.985);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --active: rgba(138, 167, 255, 0.24);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --warn: #ffd54f;
+    --err: #ff7789;
+    --rain: #8aa7ff;
+    --shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.48);
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code, kbd { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--overlay); }
+  .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  .page { max-width: 1320px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 980px; }
+  .notes { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+  .globals { display: flex; gap: 16px; align-items: center; margin-top: 10px; color: var(--muted); font-size: 12px; }
+  .globals label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+  section.dir { margin-top: 56px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
+  .vhead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .vhead .tag { font: 600 12px var(--mono); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 999px; padding: 1px 9px; }
+  .vhead h2 { margin: 0; font-size: 18px; color: var(--strong); font-weight: 600; }
+  .vhead p { margin: 0; color: var(--muted); flex-basis: 100%; max-width: 1000px; }
+  .dgrid { display: grid; grid-template-columns: 404px 404px minmax(280px, 1fr); gap: 20px; margin-top: 16px; align-items: start; }
+  @media (max-width: 1240px) { .dgrid { grid-template-columns: 404px 404px; } .dnotes { grid-column: 1 / -1; } }
+  @media (max-width: 860px) { .dgrid { grid-template-columns: 404px; } }
+  .dnotes { font-size: 12px; color: var(--muted); display: grid; gap: 10px; }
+  .dnotes h3 { margin: 0 0 2px; font-size: 12px; color: var(--strong); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+  .dnotes ul { margin: 0; padding-left: 16px; }
+  .dnotes li { margin: 2px 0; }
+  .dnotes .box { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); padding: 10px 12px; }
+
+  /* ---------- stage chrome ---------- */
+  .stagewrap { display: grid; gap: 8px; }
+  .stagecap { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--subtle); }
+  .stagecap b { color: var(--muted); font-weight: 600; }
+  .demo { display: flex; gap: 4px; flex-wrap: wrap; }
+  .demo button { border: 1px solid var(--border-soft); background: transparent; border-radius: 999px; padding: 1px 8px; font-size: 11px; color: var(--muted); }
+  .demo button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--strong); }
+  .desk { background: radial-gradient(120% 90% at 50% 0%, #1a2238 0%, #0b0f19 60%); border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 0 0 16px; overflow: hidden; }
+  .mbar { height: 30px; background: var(--raised); border-bottom: 1px solid var(--border-soft); box-shadow: var(--inset); display: flex; align-items: center; justify-content: center; position: relative; font-size: 11px; color: var(--subtle); }
+  .mbar .clock { position: absolute; right: 10px; }
+  .mbar .ws { position: absolute; left: 10px; }
+  .pill { height: 22px; min-width: 84px; padding: 0 10px 0 4px; border-radius: 11px; background: #000; border: 1px solid rgba(255,255,255,.1); display: flex; align-items: center; gap: 6px; box-shadow: 0 0 0 3px rgba(138,167,255,.18); }
+  .pill .pp { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.12); }
+  .pill .bars { display: flex; gap: 2px; align-items: center; height: 12px; }
+  .pill .bars i { width: 2px; height: 12px; border-radius: 1px; background: #cfe0ff; transform-origin: center; animation: pb 1s ease-in-out infinite alternate; }
+  .pill .wxh { margin-left: 2px; display: grid; place-items: center; opacity: .9; }
+  @keyframes pb { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+  .stage { display: flex; justify-content: center; padding-top: 8px; position: relative; }
+  .sizecap { text-align: center; font: 11px var(--mono); color: var(--subtle); padding-top: 8px; }
+  .sizecap b { color: var(--accent); font-weight: 600; }
+  .toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: #000; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 11px; color: var(--muted); z-index: 30; pointer-events: none; }
+
+  /* ---------- panel base (mirrors IslandPanelSurface) ---------- */
+  .measure { width: 380px; display: flex; flex-direction: column; }
+  .panel { width: 380px; background: var(--flyout); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big), var(--inset); padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; position: relative; isolation: isolate; overflow: hidden; }
+  .panel > * { position: relative; z-index: 1; }
+  .backdrop { position: absolute; inset: 0; z-index: 0 !important; pointer-events: none; transition: opacity 320ms var(--ease), background 320ms var(--ease); }
+  .backdrop.duo { background: radial-gradient(140% 90% at 18% 0%, #3a2350 0%, #1a1530 45%, rgb(17,22,33) 100%); opacity: .9; }
+
+  .mrow { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center; }
+  .art { width: 52px; height: 52px; border-radius: var(--r-md); background: linear-gradient(135deg, #b48cff, #3a2160); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); position: relative; overflow: hidden; }
+  .art::after { content: ''; position: absolute; inset: 22% 22%; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); }
+  .meta { min-width: 0; }
+  .meta p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mt { color: var(--strong); font-weight: 600; font-size: 14px; }
+  .ms { color: var(--muted); font-size: 12px; }
+  .src { display: flex; gap: 6px; align-items: center; color: var(--subtle); font-size: 11.5px; margin-top: 2px; }
+  .appi { width: 16px; height: 16px; border-radius: 4px; background: #1ed760; display: inline-block; }
+  .wave { display: flex; justify-content: center; align-items: center; gap: 3px; height: 18px; }
+  .wave i { width: 3px; height: 18px; border-radius: 2px; background: #d9c6ff; animation: pb 900ms ease-in-out infinite alternate; transform-origin: center; }
+  .transport { display: flex; justify-content: center; gap: 14px; }
+  .tbtn { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--control); display: grid; place-items: center; }
+  .tbtn:hover { background: var(--hover); }
+  .tbtn.pri { background: var(--strong); color: #0b0f19; }
+  .rings { display: flex; gap: 12px; }
+  .ring-item { flex: 1; display: grid; grid-template-columns: 44px 1fr; grid-template-rows: 1fr 1fr; column-gap: 10px; align-items: center; min-width: 0; text-align: left; background: none; border: 0; padding: 0; border-radius: var(--r-md); }
+  .ring-wrap { grid-row: 1 / 3; position: relative; width: 44px; height: 44px; display: grid; place-items: center; }
+  .ring-wrap svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ring-wrap .trk { fill: none; stroke: var(--control); stroke-width: 3.5; }
+  .ring-wrap .fil { fill: none; stroke-width: 3.5; stroke-linecap: round; }
+  .ring-val { font-size: 11px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; position: relative; }
+  .ring-lab { align-self: end; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+  .ring-det { align-self: start; color: var(--subtle); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* mini media row (used when weather is expanded in some directions) */
+  .mini { display: grid; grid-template-columns: 30px 1fr auto auto; gap: 10px; align-items: center; }
+  .mini .art { width: 30px; height: 30px; border-radius: 6px; }
+  .mini .art::after { inset: 25%; border-width: 1.5px; }
+  .mini .tbtn { width: 30px; height: 30px; }
+  .chipstat { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; gap: 8px; }
+  .chipstat b { color: var(--text); font-weight: 600; }
+
+  /* ---------- shared weather atoms ---------- */
+  .ico { display: inline-grid; place-items: center; flex: none; }
+  .ico svg { display: block; }
+  .btn { border: 1px solid var(--border-soft); background: var(--control); border-radius: var(--r-md); padding: 3px 10px; font-size: 12px; color: var(--text); }
+  .btn:hover { background: var(--hover); }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--text); background: var(--control); }
+  .iconbtn { width: 28px; height: 28px; border-radius: var(--r-md); border: 0; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
+  .iconbtn:hover { background: var(--control); color: var(--text); }
+  .iconbtn:disabled { opacity: .3; cursor: default; background: none; }
+  .seg { display: inline-flex; border: 1px solid var(--border-soft); border-radius: 999px; padding: 2px; background: rgba(0,0,0,.2); }
+  .seg button { border: 0; background: transparent; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; color: var(--muted); min-width: 30px; }
+  .seg button[aria-pressed="true"] { background: var(--active); color: var(--strong); }
+  .mut { color: var(--muted); }
+  .sub { color: var(--subtle); }
+  .rainc { color: var(--rain); }
+  .tabnum { font-variant-numeric: tabular-nums; }
+
+  .sumrow { display: grid; grid-template-columns: 28px 1fr auto 20px; gap: 10px; align-items: center; width: 100%; text-align: left; border: 1px solid var(--border-soft); background: var(--overlay); border-radius: var(--r-md); padding: 6px 10px; min-height: 42px; }
+  .sumrow:hover { background: var(--hover); border-color: var(--accent-border); }
+  .sumrow .l1 { color: var(--strong); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sumrow .l1 .t { font-size: 15px; margin-right: 6px; }
+  .sumrow .l2 { color: var(--subtle); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chev { transition: transform 200ms var(--ease); color: var(--muted); }
+  [aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+  .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
+  .chip { flex: none; display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border-soft); background: transparent; border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--muted); }
+  .chip[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--strong); }
+  .chip .star { color: var(--warn); font-size: 10px; }
+  .chip.add { color: var(--accent); border-style: dashed; }
+
+  .cur { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; }
+  .cur .big { font-size: 40px; line-height: 1; font-weight: 300; color: var(--strong); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .cur .cond { color: var(--strong); font-weight: 600; }
+  .cur .feel { color: var(--muted); font-size: 12px; }
+  .cur .hl { text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cur .hl b { color: var(--text); font-weight: 600; }
+
+  .precip { display: grid; gap: 6px; }
+  .precip .head { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text); }
+  .precip .head .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rain); }
+  .pbars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; align-items: end; height: 22px; }
+  .pbars i { background: var(--rain); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .85; }
+  .pbars i.z { background: var(--control); opacity: 1; }
+  .paxis { display: flex; justify-content: space-between; font-size: 10px; color: var(--subtle); }
+
+  .hourly { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; margin: 0 -4px; padding: 0 4px 2px; list-style: none; }
+  .hourly li { flex: none; width: 42px; display: grid; justify-items: center; gap: 3px; padding: 4px 0; border-radius: var(--r-md); }
+  .hourly li:first-child { background: var(--overlay); }
+  .hourly .h { font-size: 10.5px; color: var(--subtle); }
+  .hourly b { font-size: 12.5px; color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hourly .pp { font-size: 10px; color: var(--rain); min-height: 13px; }
+  .hourly .sunev { font-size: 10px; color: var(--warn); min-height: 13px; }
+
+  .daily { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+  .daily li { display: grid; grid-template-columns: 46px 22px 32px 30px 1fr 30px; gap: 6px; align-items: center; height: 28px; font-size: 12px; border-top: 1px solid var(--border-soft); }
+  .daily li:first-child { border-top: 0; }
+  .daily .d { color: var(--text); }
+  .daily .pp { font-size: 10.5px; color: var(--rain); text-align: right; }
+  .daily .lo { color: var(--subtle); text-align: right; font-variant-numeric: tabular-nums; }
+  .daily .hi { color: var(--strong); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .rbar { display: block; position: relative; height: 4px; border-radius: 2px; background: var(--control); }
+  .rbar i { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+  .rbar em { position: absolute; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: #fff; border: 2px solid var(--flyout); transform: translateX(-50%); }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .tile { border: 1px solid var(--border-soft); background: var(--overlay); border-radius: var(--r-md); padding: 6px 8px; min-width: 0; }
+  .tile .k { display: block; font-size: 10.5px; color: var(--subtle); text-transform: uppercase; letter-spacing: .04em; }
+  .tile b { display: block; color: var(--strong); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .s { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .wfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--subtle); }
+  .wfoot .r { display: flex; gap: 6px; align-items: center; }
+  .sect { font-size: 10.5px; color: var(--subtle); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; font-weight: 600; }
+
+  .banner { display: flex; gap: 8px; align-items: center; border-radius: var(--r-md); padding: 6px 10px; font-size: 12px; }
+  .banner.warn { background: rgba(245,191,92,.12); border: 1px solid rgba(245,191,92,.4); color: #ffe7b0; }
+  .banner.err { background: rgba(255,84,104,.12); border: 1px solid rgba(255,119,137,.42); color: #ffdfe4; }
+  .banner .btn { margin-left: auto; }
+  .stale .wdata { opacity: .72; }
+  .errcard { border: 1px dashed rgba(255,119,137,.42); border-radius: var(--r-md); padding: 14px; display: grid; gap: 6px; justify-items: start; }
+  .errcard b { color: var(--strong); }
+
+  /* empty state */
+  .empty { display: grid; gap: 8px; border: 1px dashed var(--border); border-radius: var(--r-md); padding: 14px; background: rgba(138,167,255,.04); }
+  .empty h4 { margin: 0; color: var(--strong); font-size: 14px; font-weight: 600; }
+  .empty p { margin: 0; color: var(--muted); font-size: 12px; }
+
+  /* combobox + results */
+  .cb { position: relative; display: grid; gap: 4px; }
+  .cb input { width: 100%; height: 32px; border-radius: var(--r-md); border: 1px solid var(--border); background: rgba(0,0,0,.28); padding: 0 10px 0 30px; color: var(--strong); outline: none; }
+  .cb input:focus { border-color: var(--accent-border); box-shadow: 0 0 0 2px rgba(160,190,255,.35); }
+  .cb .mag { position: absolute; left: 9px; top: 8px; color: var(--subtle); pointer-events: none; }
+  .results { font-size: 12px; }
+  .results .hint { color: var(--subtle); padding: 4px 2px; font-size: 11.5px; }
+  .results ul { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-panel); max-height: 176px; overflow: auto; }
+  .results li { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+  .results li[aria-selected="true"], .results li:hover { background: var(--hover); }
+  .results li[aria-disabled="true"] { opacity: .55; cursor: default; }
+  .results li b { color: var(--strong); font-weight: 600; }
+  .results li .rg { color: var(--muted); grid-column: 1; font-size: 11.5px; }
+  .results li .lt { grid-row: 1 / 3; grid-column: 2; align-self: center; color: var(--subtle); font-size: 11px; text-align: right; }
+  .results mark { background: none; color: var(--accent); font-weight: 700; }
+
+  /* manager */
+  .mgr { display: grid; gap: 10px; }
+  .mgr-h { display: flex; align-items: center; gap: 8px; }
+  .mgr-h b { color: var(--strong); font-size: 14px; }
+  .mgr-h .btn { margin-left: auto; }
+  .saved { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .saved li { display: grid; grid-template-columns: 28px 1fr auto auto auto auto; gap: 2px; align-items: center; border-radius: var(--r-md); padding: 2px 2px; }
+  .saved li:hover, .saved li:focus-within { background: var(--overlay); }
+  .saved .nm { text-align: left; background: none; border: 0; padding: 3px 4px; border-radius: 6px; min-width: 0; }
+  .saved .nm b { display: block; color: var(--strong); font-weight: 600; font-size: 12.5px; }
+  .saved .nm span { display: block; color: var(--subtle); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .saved .tmp { color: var(--text); font-variant-numeric: tabular-nums; padding: 0 6px; font-size: 12.5px; }
+  .starbtn { width: 28px; height: 28px; border: 0; background: none; border-radius: var(--r-md); color: var(--subtle); font-size: 14px; }
+  .starbtn[aria-pressed="true"] { color: var(--warn); }
+  .starbtn:hover { background: var(--control); }
+  .undo { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); background: #000; border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px 6px 4px 10px; }
+  .undo .btn { margin-left: auto; }
+  .fine { font-size: 11px; color: var(--subtle); margin: 0; }
+
+  /* ---------- direction-specific ---------- */
+  /* B tabs */
+  .tabs { display: flex; gap: 4px; padding: 3px; background: rgba(0,0,0,.25); border-radius: 999px; border: 1px solid var(--border-soft); }
+  .tabs [role="tab"] { flex: 1; border: 0; background: transparent; border-radius: 999px; padding: 4px 8px; font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; justify-content: center; align-items: center; }
+  .tabs [role="tab"][aria-selected="true"] { background: var(--active); color: var(--strong); font-weight: 600; }
+  .bhead { display: flex; gap: 8px; align-items: center; }
+  .citybtn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 2px 6px; margin-left: -6px; border-radius: var(--r-md); color: var(--strong); font-weight: 600; font-size: 14px; }
+  .citybtn:hover { background: var(--control); }
+  .citybtn .star { color: var(--warn); font-size: 10px; }
+  .pop { position: absolute; left: 12px; right: 12px; top: 92px; z-index: 20 !important; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 10px; box-shadow: var(--shadow-big); animation: popin 160ms var(--ease); }
+  @keyframes popin { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+
+  /* C drawer */
+  .pulltab { align-self: center; margin-top: -1px; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 12px 12px; background: var(--flyout); padding: 3px 14px 5px; display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text); box-shadow: var(--shadow-panel); position: relative; z-index: 2; }
+  .pulltab:hover { background: #18203a; }
+  .drawer { margin-top: 6px; width: 380px; background: var(--flyout); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big), var(--inset); display: grid; grid-template-columns: 118px 1fr; min-height: 320px; overflow: hidden; animation: drawin 240ms var(--ease); }
+  @keyframes drawin { from { opacity: 0; transform: translateY(-10px); } }
+  .rail { border-right: 1px solid var(--border-soft); padding: 8px 6px; display: flex; flex-direction: column; gap: 2px; background: rgba(0,0,0,.18); }
+  .rail [role="tab"] { text-align: left; border: 0; background: transparent; border-radius: var(--r-md); padding: 5px 7px; display: grid; grid-template-columns: 1fr auto; gap: 0 4px; }
+  .rail [role="tab"][aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  .rail .n { color: var(--strong); font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rail .t { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .rail .s2 { grid-column: 1 / 3; color: var(--subtle); font-size: 10.5px; display: flex; gap: 4px; align-items: center; }
+  .rail .tools { margin-top: auto; display: grid; gap: 4px; }
+  .rail .editrow { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 3px 4px; border-radius: var(--r-md); background: var(--overlay); }
+  .rail .editrow .n { font-size: 11.5px; }
+  .rail .editrow .acts { display: flex; }
+  .rail .editrow .iconbtn { width: 20px; height: 22px; font-size: 11px; }
+  .dpane { padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .hgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+  .hgrid div { display: grid; justify-items: center; gap: 1px; font-size: 10.5px; color: var(--subtle); padding: 3px 0; }
+  .hgrid b { color: var(--strong); font-size: 12px; font-weight: 600; }
+  .drawer .daily li { grid-template-columns: 34px 20px 1fr 26px 26px; }
+
+  /* D twin card + ambient */
+  .twin { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; padding: 4px; margin: -4px; border-radius: var(--r-md); }
+  .twin:hover { background: var(--overlay); }
+  .wtile { width: 52px; height: 52px; border-radius: var(--r-md); display: grid; place-items: center; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .twin .big { font-size: 28px; font-weight: 300; color: var(--strong); font-variant-numeric: tabular-nums; }
+  .amb-rain { background: linear-gradient(170deg, #1d3354 0%, #142036 40%, rgb(17,22,33) 100%); }
+  .amb-drizzle { background: linear-gradient(170deg, #1f3047 0%, #152033 40%, rgb(17,22,33) 100%); }
+  .amb-clear { background: linear-gradient(170deg, #1d3d6e 0%, #16294a 40%, rgb(17,22,33) 100%); }
+  .amb-night { background: linear-gradient(170deg, #1a1d4a 0%, #121638 40%, rgb(17,22,33) 100%); }
+  .amb-cloudy, .amb-fog { background: linear-gradient(170deg, #2a313d 0%, #1b212c 40%, rgb(17,22,33) 100%); }
+  .amb-partly { background: linear-gradient(170deg, #22385a 0%, #172540 40%, rgb(17,22,33) 100%); }
+  .amb-pnight { background: linear-gradient(170deg, #1d2346 0%, #151a36 40%, rgb(17,22,33) 100%); }
+  .amb-storm { background: linear-gradient(170deg, #2b2148 0%, #1b1734 40%, rgb(17,22,33) 100%); }
+  .amb-snow { background: linear-gradient(170deg, #2b3a4f 0%, #1c2638 40%, rgb(17,22,33) 100%); }
+  .pager { display: flex; align-items: center; gap: 6px; }
+  .dots { display: flex; gap: 5px; align-items: center; flex: 1; justify-content: center; }
+  .dots button { width: 7px; height: 7px; padding: 0; border-radius: 50%; border: 0; background: rgba(255,255,255,.25); }
+  .dots button[aria-selected="true"] { background: #fff; width: 18px; border-radius: 4px; }
+  .dots button.def::after { content: ''; }
+  .hero { text-align: center; display: grid; gap: 2px; }
+  .hero .city { color: var(--strong); font-weight: 600; font-size: 15px; }
+  .hero .big { font-size: 56px; font-weight: 200; line-height: 1; color: var(--strong); font-variant-numeric: tabular-nums; }
+  .hero .cond { color: var(--muted); font-size: 12.5px; }
+  .curve { width: 100%; height: 86px; display: block; }
+  .chiprow { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .chiprow .tile { flex: none; min-width: 92px; }
+  .sheet { position: absolute; inset: 0; z-index: 25 !important; display: flex; flex-direction: column; justify-content: flex-end; background: rgba(5,7,12,.55); }
+  .sheet > div { background: var(--raised); border-top: 1px solid var(--border); border-radius: 14px 14px 0 0; padding: 12px 16px 14px; max-height: 92%; overflow: auto; animation: sheetin 220ms var(--ease); }
+  @keyframes sheetin { from { transform: translateY(24px); opacity: 0; } }
+
+  /* E gauge */
+  .gauge { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: center; }
+  .gauge svg { width: 130px; height: 74px; }
+  .gauge .facts { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .gauge .facts b { color: var(--strong); font-weight: 600; }
+  .ring-item.wx { cursor: pointer; padding: 2px; margin: -2px; }
+  .ring-item.wx:hover { background: var(--overlay); }
+  .ring-item.wx[aria-expanded="true"] { background: var(--accent-soft); }
+
+  /* F timeline */
+  .sumspark { display: block; }
+  .chart { position: relative; border-radius: var(--r-md); background: rgba(0,0,0,.22); border: 1px solid var(--border-soft); cursor: crosshair; }
+  .chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chart svg { display: block; width: 100%; height: 150px; }
+  .readout { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; font-size: 12px; min-height: 40px; }
+  .readout .rt { font-size: 22px; font-weight: 300; color: var(--strong); grid-row: 1 / 3; font-variant-numeric: tabular-nums; }
+  .readout .r1 { color: var(--strong); font-weight: 600; }
+  .readout .r2 { color: var(--muted); font-size: 11.5px; }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .tbl td { padding: 3px 2px; border-top: 1px solid var(--border-soft); }
+  .tbl tr:first-child td { border-top: 0; }
+  .tbl .w { width: 24px; }
+  .palette { position: absolute; left: 10px; right: 10px; top: 10px; z-index: 30 !important; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big); padding: 8px; display: grid; gap: 6px; animation: popin 140ms var(--ease); }
+  .palette .grp { font-size: 10.5px; color: var(--subtle); text-transform: uppercase; letter-spacing: .06em; padding: 4px 6px 2px; }
+  .palette ul { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
+  .palette li { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+  .palette li[aria-selected="true"] { background: var(--hover); }
+  .palette li .rg { color: var(--subtle); font-size: 11px; }
+  .palette li .k { font-size: 10.5px; color: var(--subtle); }
+  .palette .acts { display: flex; gap: 2px; }
+  .palette .hintbar { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10.5px; color: var(--subtle); padding: 4px 6px 0; border-top: 1px solid var(--border-soft); }
+
+  /* G board */
+  .board { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .brow { display: grid; grid-template-columns: 1fr 22px 92px 44px; gap: 8px; align-items: center; width: 100%; text-align: left; border: 1px solid var(--border-soft); background: var(--overlay); border-radius: var(--r-md); padding: 6px 10px; }
+  .brow:hover { border-color: var(--accent-border); background: var(--hover); }
+  .brow .nm b { color: var(--strong); font-weight: 600; font-size: 13px; }
+  .brow .nm .star { color: var(--warn); font-size: 10px; margin-left: 4px; font-style: normal; }
+  .brow .nm span { display: block; color: var(--subtle); font-size: 11px; }
+  .brow .now { font-size: 20px; font-weight: 300; color: var(--strong); text-align: right; font-variant-numeric: tabular-nums; }
+  .brow .rng { display: grid; gap: 3px; font-size: 10px; color: var(--subtle); }
+  .brow .rng .lh { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .erow { display: grid; grid-template-columns: 28px 1fr auto auto auto; gap: 2px; align-items: center; border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 2px 4px; }
+  .erow .nm b { color: var(--strong); font-size: 12.5px; }
+  .erow .nm span { display: block; color: var(--subtle); font-size: 11px; }
+  .backbtn { display: inline-flex; gap: 4px; align-items: center; border: 0; background: none; color: var(--accent); padding: 2px 4px; margin-left: -4px; border-radius: 6px; font-size: 12px; }
+
+  /* comparison */
+  table.cmp { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+  table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+  table.cmp th { color: var(--strong); font-weight: 600; background: var(--overlay); }
+  table.cmp td { color: var(--muted); }
+  table.cmp td:first-child { color: var(--text); font-weight: 600; white-space: nowrap; }
+  table.cmp tr.rec td { background: rgba(138,167,255,.07); }
+  .score { font-family: var(--mono); color: var(--accent); }
+  .recbox { margin-top: 18px; border: 1px solid var(--accent-border); background: rgba(138,167,255,.06); border-radius: var(--r-lg); padding: 16px 18px; }
+  .recbox h3 { margin: 0 0 6px; color: var(--strong); font-size: 15px; }
+  .recbox p, .recbox li { color: var(--muted); }
+
+  /* reduced motion: real media query + page-level simulation */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+  body.rm *, body.rm *::before, body.rm *::after { animation: none !important; transition: none !important; }
+  body.rm .wave i, body.rm .pill .bars i { transform: scaleY(.5); }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Island panel: weather directions</h1>
+    <p>Seven ways to add weather to the island panel (the flyout under the top-bar pill: media card, transport, CPU/RAM rings). Each direction has a collapsed affordance, an expanded weather view, city management, units, and empty / offline / error states. Every stage is interactive: expand and collapse, switch cities, add a city (try <code>springfield</code>, <code>london</code>, <code>paris</code>, <code>portland</code>, <code>columbus</code>; <code>zzz</code> gives no matches; <code>fail</code> simulates a lookup error), reorder, remove (with undo), star a default, flip °F/°C.</p>
+    <p>Each direction shows two independent copies: the left one starts collapsed, the right one starts expanded. The caption under each stage gives the live measured mockup size. The mockup's media block is about 64 px shorter than the shipped panel: direction E's unchanged collapsed panel measures 228 here and is 292 native. The native sizes in each direction's notes add that offset back.</p>
+    <div class="notes">
+      <b>Rules every direction follows</b>
+      <ul>
+        <li><b>No location services.</b> There is no "Use my location" button and no IP lookup. The only cities shown are ones you typed. The empty state says so in one line.</li>
+        <li><b>Disambiguation is built into search.</b> Every result shows region and country plus that city's local time, so "Springfield, Illinois" vs "Springfield, Missouri" is clear before you pick it. Cities you already saved show as <i>Saved</i> and can't be picked again.</li>
+        <li><b>Honest data states.</b> Stale data always shows its age. Offline shows the cached forecast with an "Offline · showing data from …" banner. Without a cache it shows an error card with Retry. Nothing makes up a reading.</li>
+        <li><b>No ads, no news feed, no video, no upsell.</b> All 380 px go to the forecast. That is the biggest gap against The Weather Channel. Against Apple Weather, the gaps are density (more at a glance without scrolling), keyboard control everywhere, and city management that lives inline instead of on a separate screen.</li>
+        <li><b>Units:</b> °F/°C also switches wind (mph / km/h). It is one shell setting, shown where you look at numbers. All data here is fake. The provider is not decided yet.</li>
+        <li><b>The pill keeps today's no-numbers rule</b> in every direction. Only direction D proposes an optional condition glyph, and only while idle.</li>
+      </ul>
+    </div>
+    <div class="globals">
+      <label><input type="checkbox" id="rmToggle"> Simulate reduced motion (also follows the OS <code>prefers-reduced-motion</code>)</label>
+    </div>
+    <nav class="toc" aria-label="Directions">
+      <a href="#dir-A">A · Accordion strip</a>
+      <a href="#dir-B">B · Media / Weather tabs</a>
+      <a href="#dir-C">C · Drawer with city rail</a>
+      <a href="#dir-D">D · Twin card + ambient sky</a>
+      <a href="#dir-E">E · Third ring</a>
+      <a href="#dir-F">F · Timeline scrubber + palette</a>
+      <a href="#dir-G">G · City board</a>
+      <a href="#compare">Comparison and recommendation</a>
+    </nav>
+  </header>
+
+  <!-- ================= A ================= -->
+  <section class="dir" id="dir-A">
+    <div class="vhead"><span class="tag">A</span><h2>Accordion strip</h2>
+      <p><b>Concept:</b> a single summary row sits under the rings: condition, temperature, the default city, a one-line "what's next", and high/low. Activating it opens weather in place. While weather is open, the media card shrinks to a 30 px mini row (art, title, play/pause, CPU/RAM numbers) so the window stays short. City chips sit across the top of the weather section.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="A" data-start="collapsed"></div>
+      <div class="stagewrap" data-dir="A" data-start="expanded"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>The collapsed row answers "do I need a jacket, is rain coming" in about 1 second without opening anything. Apple needs an app or widget, and TWC needs a page load full of ads.</li><li>Expanded, it shows now, the next-hour rain sentence, 12 hours, 7 days with range bars and 6 details in one view (about 780 px) with no scrolling. Apple spreads the same on one long scroll.</li><li>Cities are one keypress away (<kbd>←</kbd>/<kbd>→</kbd> on the chips), not a separate list screen.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Media controls shrink to the mini row while weather is open. Next/Prev move into the mini row overflow (not drawn).</li><li>The window gets tall: about 780 px expanded. Folding the detail tiles behind a "More" control brings it to about 690 px. On short screens the weather body scrolls inside the panel.</li></ul></div>
+        <div class="box"><h3>Pill</h3>No change. The pill stays number-free.</div>
+        <div class="box"><h3>Native window</h3><code>380×292</code> → collapsed <code>380×~356</code> (+64 for the row) → expanded <code>380×~780</code>. <code>island_panel.rs</code> needs a top-anchored resize. To expand, grow the native window to the target size first and then animate the content. To collapse, run the animation first and then shrink the window. That avoids native resize jank. Clamp to work-area height minus 16.</div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The summary row is a <code>button[aria-expanded]</code> that controls the weather region. Focus order: media → rings → summary → chips → body → footer.</li><li>The chips are a <code>tablist</code> with roving tabindex. <kbd>←</kbd>/<kbd>→</kbd>/<kbd>Home</kbd>/<kbd>End</kbd> switch cities.</li><li><kbd>Esc</kbd> closes the manager first, then collapses weather, then closes the panel.</li><li>The manager supports <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> to reorder. The star button uses <code>aria-pressed</code>. Removing a city shows Undo in a status region.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The height change and chevron rotation become instant. The waveform bars freeze at mid height.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= B ================= -->
+  <section class="dir" id="dir-B">
+    <div class="vhead"><span class="tag">B</span><h2>Media / Weather tabs</h2>
+      <p><b>Concept:</b> a segmented tab control at the top of the panel. The Weather tab label carries the default city's temperature and glyph, so it is the collapsed summary. The window is one fixed size for both tabs, so it never resizes at runtime. The city name in the weather header opens a dropdown that switches cities and also contains the full add / reorder / remove / default tools.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="B" data-start="collapsed"></div>
+      <div class="stagewrap" data-dir="B" data-start="expanded"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>Switching to weather takes one click or keypress (<kbd>→</kbd> on the tabs), with zero layout shift.</li><li>The city dropdown is a combined switcher and search. Apple splits these into a list screen and a separate search sheet.</li><li>No scroll at all: now, rain sentence, 7 hours, 5 days and 3 details fit at 380×520 (the weather tab scrolls only on overflow).</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Weather and media are never visible together. The tab label only shows a temperature hint.</li><li>The media tab now has about 100 px of spare space, which needs a filler (taller art or waveform).</li><li>"Expand/collapse" becomes "switch tab". That is a looser match to the request.</li></ul></div>
+        <div class="box"><h3>Pill</h3>No change.</div>
+        <div class="box"><h3>Native window</h3>One-time size change: <code>380×292</code> → <code>380×520</code> fixed. No runtime resize, so this is the simplest Rust change. The panel remembers the last tab per session.</div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The tabs follow the ARIA tablist pattern. <kbd>←</kbd>/<kbd>→</kbd> switch tabs and the panels use <code>role=tabpanel</code>.</li><li>The city button has <code>aria-haspopup</code> and <code>aria-expanded</code>. The dropdown traps nothing: <kbd>Esc</kbd> closes it and focus returns to the button.</li><li>Inside the dropdown, the search is a combobox: <kbd>↓</kbd>/<kbd>↑</kbd> move through results and <kbd>Enter</kbd> adds.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The tab switch has no slide. The dropdown pop-in becomes instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= C ================= -->
+  <section class="dir" id="dir-C">
+    <div class="vhead"><span class="tag">C</span><h2>Drawer with city rail</h2>
+      <p><b>Concept:</b> the media panel stays exactly as it ships. A small pull tab hangs under its bottom edge ("☁ 46° Seattle ⌄"). Opening it slides out a separate drawer surface underneath. The drawer has a vertical city rail on the left (every saved city with its temperature, always visible) and details for the selected city on the right. Edit mode turns the rail into the manager.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="C" data-start="collapsed"></div>
+      <div class="stagewrap" data-dir="C" data-start="expanded"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>All saved cities and their temperatures are visible at once beside the detail, so comparing cities needs no paging. Apple pages one city per screen.</li><li>The media panel is untouched, which means zero regression risk to the shipped surface.</li><li>The rail shows local time per city, which helps when the cities are where family or teammates live.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>The detail column is narrow (about 250 px), so hourly becomes a 4×2 grid and daily drops the range bars' width.</li><li>Two surfaces mean two shadows and two corner radii. It looks less unified than A or D.</li></ul></div>
+        <div class="box"><h3>Pill</h3>No change.</div>
+        <div class="box"><h3>Native window</h3>Collapsed: <code>380×~317</code> (pull tab +25). Expanded: either one window at <code>380×~810</code> (drawer about 500 px) with a transparent 6 px gap, or a second <code>island-weather</code> flyout placed 6 px under the panel. Two windows need focus and dismiss coordination in Rust (click outside must close both), so one grown, transparent-gap window is recommended.</div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The rail is a vertical <code>tablist</code> (<code>aria-orientation=vertical</code>). <kbd>↑</kbd>/<kbd>↓</kbd> switch cities and the detail is its <code>tabpanel</code>.</li><li>The pull tab is a <code>button[aria-expanded]</code>. When it opens, focus moves to the selected rail tab.</li><li>In edit mode every row has Move up / Move down / Remove / Default buttons with full labels. <kbd>Esc</kbd> leaves edit mode.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The drawer appears without the slide or fade.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= D ================= -->
+  <section class="dir" id="dir-D">
+    <div class="vhead"><span class="tag">D</span><h2>Twin card + ambient sky</h2>
+      <p><b>Concept:</b> weather gets a card that copies the media card's anatomy: a 52 px condition tile in the art tile's spot, the city as the title, condition and feels-like as the subtitle, and a "source row" with high/low and the next change. Expanding turns the panel background into a dark sky gradient tinted by the condition, the same idea as the media duotone. The view is built around a 60-minute rain timeline and a 12-hour temperature curve. Cities page with dots and arrow keys. Management is a bottom sheet.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="D" data-start="collapsed"></div>
+      <div class="stagewrap" data-dir="D" data-start="expanded"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>It looks native to the panel. Media and weather read as siblings because they share the same grid, type ramp and tile.</li><li>It leads with the most decision-relevant line ("Light rain stops in about 40 min") plus a minute-level bar chart. TWC buries that behind its radar page.</li><li>It keeps Apple's mood without Apple's low density. The gradient stays dark-clamped so white text keeps ≥ 7:1 contrast.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>The collapsed panel grows by about 64 px. Paging with dots is less discoverable than chips, so arrows and labels are added.</li><li>Ambient tints need a palette per condition and day/night, which is extra design surface to keep up.</li></ul></div>
+        <div class="box"><h3>Pill (optional)</h3>When <i>idle</i> (nothing playing), the pill's dot could become a 12 px condition glyph for the default city. It shows no number, so it stays in line with the no-numbers rule. This is off by default and set in Settings. The left stage's top bar shows it next to the waveform only for illustration.</div>
+        <div class="box"><h3>Native window</h3>Collapsed <code>380×~360</code> (+68), expanded <code>380×~690</code>. The resize strategy is the same as A.</div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The twin card is a <code>button[aria-expanded]</code>. The pager dots are a <code>tablist</code>: <kbd>←</kbd>/<kbd>→</kbd> page cities, and Prev/Next buttons are added for pointer users.</li><li>The rain timeline has an <code>aria-label</code> that is the headline sentence. The bars are <code>aria-hidden</code>.</li><li>The sheet is a modal region inside the panel. Focus moves into it, <kbd>Esc</kbd> closes it, and focus returns to "Cities".</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The ambient gradient switches with no crossfade, and the sheet appears without sliding.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= E ================= -->
+  <section class="dir" id="dir-E">
+    <div class="vhead"><span class="tag">E</span><h2>Third ring</h2>
+      <p><b>Concept:</b> weather joins the existing ring row as a third ring. Its arc shows where the current temperature sits between today's low and high, it is tinted by temperature, and it reads like the CPU/RAM rings. The collapsed panel stays at 292 px. Activating the ring opens a "today" gauge (a sunrise to sunset arc with the sun's position) plus hourly, daily and details.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="E" data-start="collapsed"></div>
+      <div class="stagewrap" data-dir="E" data-start="expanded"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>Collapsed costs zero extra height. Weather is part of the panel's existing language.</li><li>The day arc shows "how much daylight is left" visually. That matters in December, and neither competitor shows it this compactly.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>The ring's meaning (position in today's range) needs to be learned. The value and condition text carry the real information.</li><li>Three rings in 348 px make each label narrow, so city names truncate. The ring shows "Weather" plus the condition, and the city appears on expand.</li><li>A ring made only for weather could break the rule that rings mean resource load. It uses a temperature colour, never the alert colour.</li></ul></div>
+        <div class="box"><h3>Pill</h3>No change.</div>
+        <div class="box"><h3>Native window</h3>Collapsed stays <code>380×292</code> (unchanged). Expanded is <code>380×~690</code>.</div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The weather ring is a <code>button[aria-expanded]</code> labelled "Weather, Seattle, 46°, light rain. Show forecast".</li><li>The city picker opens the shared manager as a popover. <kbd>Esc</kbd> closes it.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The ring arc doesn't animate in and the expansion is instant.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= F ================= -->
+  <section class="dir" id="dir-F">
+    <div class="vhead"><span class="tag">F</span><h2>Timeline scrubber + command palette</h2>
+      <p><b>Concept:</b> a power-user direction. The collapsed row includes a 12-hour temperature sparkline. Expanded, one 24-hour chart combines the temperature line, rain bars and night bands. You scrub it with the mouse or arrow keys, and a readout shows that hour's temperature, condition, rain, wind, UV and humidity. Below it is a compact 7-day table. Cities live in a command palette (<kbd>/</kbd> or click the city name). Typing filters saved cities and searches new ones in the same list.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="F" data-start="collapsed"></div>
+      <div class="stagewrap" data-dir="F" data-start="expanded"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>One chart answers "when should I walk the dog" better than reading 24 hourly cells. The readout gives exact numbers for any hour.</li><li>Fully keyboard driven: <kbd>/</kbd> opens the palette, you type and <kbd>Enter</kbd> switches or adds. Neither competitor has keyboard-first city switching.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>Hardest to read at a glance for casual users. The chart needs careful contrast and a text alternative.</li><li>Details live in the hover readout instead of permanent tiles, so you can't see sunrise and UV side by side.</li></ul></div>
+        <div class="box"><h3>Pill</h3>No change.</div>
+        <div class="box"><h3>Native window</h3>Collapsed <code>380×~356</code>, expanded <code>380×~620</code>. The palette overlays inside the panel, so it never resizes the window.</div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The chart is a focusable <code>role=slider</code> with <code>aria-valuetext</code> set to the readout sentence. <kbd>←</kbd>/<kbd>→</kbd> step by hour and <kbd>Home</kbd>/<kbd>End</kbd> jump to the ends.</li><li>The palette is a combobox and listbox. <kbd>↑</kbd>/<kbd>↓</kbd> move, <kbd>Enter</kbd> switches or adds, <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> reorder saved cities, <kbd>Ctrl</kbd>+<kbd>D</kbd> sets the default and <kbd>Del</kbd> removes. Every action also has a visible button.</li><li>A hidden table repeats the 24 hours for screen readers.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The scrub cursor jumps with no easing and the palette appears instantly.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= G ================= -->
+  <section class="dir" id="dir-G">
+    <div class="vhead"><span class="tag">G</span><h2>City board</h2>
+      <p><b>Concept:</b> expanded weather opens on a board of every saved city. Each row has the name, local time, condition, today's range bar with a "now" dot, and the current temperature. The default city is pinned first. Activating a row drills into that city's full detail, with a Back control. Edit mode turns the board into the manager in place.</p></div>
+    <div class="dgrid">
+      <div class="stagewrap" data-dir="G" data-start="collapsed"></div>
+      <div class="stagewrap" data-dir="G" data-start="expanded"></div>
+      <div class="dnotes">
+        <div class="box"><h3>Why it beats Apple / TWC</h3><ul><li>Multi-city comparison at a glance with local times. Apple's city list is similar but full-screen and has no range bars. TWC has no real equivalent.</li><li>Management happens on the same rows you read, so nothing jumps to another screen.</li></ul></div>
+        <div class="box"><h3>Trade-offs</h3><ul><li>One extra click to reach hourly and daily for a city.</li><li>The height scales with the number of cities (about 46 px each). Cap the board at 6 rows and scroll after that.</li></ul></div>
+        <div class="box"><h3>Pill</h3>No change.</div>
+        <div class="box"><h3>Native window</h3>Collapsed <code>380×~356</code>. Board <code>380×~(205 + 46·n)</code> (about 390 for 4 cities), detail <code>380×~620</code>. The window height changes between board and detail, so use one fixed expanded height (620) with internal scroll to avoid jumpiness.</div>
+        <div class="box"><h3>Keyboard / a11y</h3><ul><li>The board is a list of buttons. <kbd>↑</kbd>/<kbd>↓</kbd> move between rows and <kbd>Enter</kbd> opens the detail. <kbd>Esc</kbd> or Back returns, and focus goes back to the row you came from.</li><li>Edit mode rows have labelled Move / Remove / Default buttons, plus <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> to reorder.</li></ul></div>
+        <div class="box"><h3>Reduced motion</h3>The drill-in has no slide.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= Comparison ================= -->
+  <section class="dir" id="compare">
+    <div class="vhead"><span class="tag">≡</span><h2>Comparison</h2><p>Scores are 1 to 5 (higher is better). "Native cost" is how much work <code>island_panel.rs</code> needs.</p></div>
+    <table class="cmp">
+      <thead><tr><th>Direction</th><th>Collapsed cost</th><th>Expanded window</th><th>Glance</th><th>Density</th><th>Fits panel look</th><th>Keyboard</th><th>City switching / managing</th><th>Native cost</th><th>Main risk</th></tr></thead>
+      <tbody>
+        <tr class="rec"><td>A · Accordion strip</td><td>+64 px row</td><td>380×~780</td><td class="score">5</td><td class="score">5</td><td class="score">4</td><td class="score">5</td><td>Chips tablist + inline manager</td><td>Resize, anchored top</td><td>Tall window on small screens (body scrolls)</td></tr>
+        <tr><td>B · Tabs</td><td>0 (tab label)</td><td>380×520 fixed</td><td class="score">3</td><td class="score">4</td><td class="score">4</td><td class="score">5</td><td>Header dropdown = switcher + manager</td><td>Lowest: one-time size</td><td>Media and weather never visible together</td></tr>
+        <tr><td>C · Drawer + rail</td><td>+25 px tab</td><td>380×~810</td><td class="score">4</td><td class="score">3</td><td class="score">3</td><td class="score">4</td><td>Vertical rail, edit mode in place</td><td>Highest if two windows</td><td>Narrow detail column, two surfaces</td></tr>
+        <tr><td>D · Twin card + sky</td><td>+68 px card</td><td>380×~690</td><td class="score">5</td><td class="score">4</td><td class="score">5</td><td class="score">4</td><td>Dots pager + bottom sheet</td><td>Resize, anchored top</td><td>Dots are less discoverable; palette upkeep</td></tr>
+        <tr><td>E · Third ring</td><td>0 px</td><td>380×~690</td><td class="score">3</td><td class="score">4</td><td class="score">4</td><td class="score">4</td><td>Header button + popover manager</td><td>Resize, anchored top</td><td>Ring meaning must be learned; narrow labels</td></tr>
+        <tr><td>F · Timeline + palette</td><td>+64 px row w/ sparkline</td><td>380×~620</td><td class="score">4</td><td class="score">5</td><td class="score">3</td><td class="score">5</td><td>Command palette (filter + add in one)</td><td>Resize, anchored top</td><td>Too power-user for casual reads</td></tr>
+        <tr><td>G · City board</td><td>+64 px row</td><td>380×620 fixed (scroll)</td><td class="score">4</td><td class="score">4</td><td class="score">4</td><td class="score">4</td><td>Board rows = switcher, edit in place</td><td>Resize, anchored top</td><td>Extra click to reach a city's forecast</td></tr>
+      </tbody>
+    </table>
+    <div class="recbox">
+      <h3>Recommendation: A (Accordion strip) with D's twin-card summary and G's local time</h3>
+      <p>A best matches the request ("expand/collapse inside that panel"). It keeps the shipped media card and rings untouched while collapsed, and it is the strongest on glance, density and keyboard. Three borrowings close its gaps:</p>
+      <ul>
+        <li><b>From D:</b> draw the collapsed summary row with the media card's anatomy (condition tile + title/subtitle + source row) so it feels native, not bolted on. Keep the dark condition tint for the expanded body only, clamped like the duotone.</li>
+        <li><b>From F:</b> make the rain line headline-first ("Light rain stops in about 40 min") with the 12-bucket bar chart under it. That is the single most useful line weather can show.</li>
+        <li><b>From G:</b> show local time on the city chips' tooltips and in manager rows, so it's clear which Springfield or London you saved.</li>
+      </ul>
+      <p>Native work: a top-anchored resize in <code>island_panel.rs</code> (grow the window first and then animate the content; to collapse, animate and then shrink), clamped to the work area. Persist <code>{cities[], defaultId, units}</code> in settings. Weather data goes through a new state feed like <code>media</code>, held only while the panel is open, with a cached last-good value and its timestamp for the offline banner. B is the fallback if runtime window resizing turns out to be janky on Windows.</p>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  /* ------------------------------------------------------------------ data */
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const NOW_UTC = 22 * 60 + 14; // 22:14 UTC == 2:14 PM in Seattle (Dec 7)
+  const GAZ = [
+    { id: 'sea', name: 'Seattle', region: 'Washington', ab: 'WA', country: 'United States', cc: 'US', tz: -8 },
+    { id: 'spi', name: 'Springfield', region: 'Illinois', ab: 'IL', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'spm', name: 'Springfield', region: 'Missouri', ab: 'MO', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'spa', name: 'Springfield', region: 'Massachusetts', ab: 'MA', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'spo', name: 'Springfield', region: 'Oregon', ab: 'OR', country: 'United States', cc: 'US', tz: -8 },
+    { id: 'tok', name: 'Tokyo', region: 'Tokyo', ab: '', country: 'Japan', cc: 'JP', tz: 9 },
+    { id: 'aus', name: 'Austin', region: 'Texas', ab: 'TX', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'lon', name: 'London', region: 'England', ab: '', country: 'United Kingdom', cc: 'UK', tz: 0 },
+    { id: 'lnc', name: 'London', region: 'Ontario', ab: 'ON', country: 'Canada', cc: 'CA', tz: -5 },
+    { id: 'par', name: 'Paris', region: 'Île-de-France', ab: '', country: 'France', cc: 'FR', tz: 1 },
+    { id: 'ptx', name: 'Paris', region: 'Texas', ab: 'TX', country: 'United States', cc: 'US', tz: -6 },
+    { id: 'rey', name: 'Reykjavík', region: 'Capital Region', ab: '', country: 'Iceland', cc: 'IS', tz: 0 },
+    { id: 'syd', name: 'Sydney', region: 'New South Wales', ab: 'NSW', country: 'Australia', cc: 'AU', tz: 11 },
+    { id: 'por', name: 'Portland', region: 'Oregon', ab: 'OR', country: 'United States', cc: 'US', tz: -8 },
+    { id: 'pme', name: 'Portland', region: 'Maine', ab: 'ME', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'coh', name: 'Columbus', region: 'Ohio', ab: 'OH', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'cga', name: 'Columbus', region: 'Georgia', ab: 'GA', country: 'United States', cc: 'US', tz: -5 },
+    { id: 'cpt', name: 'Cape Town', region: 'Western Cape', ab: '', country: 'South Africa', cc: 'ZA', tz: 2 },
+    { id: 'ber', name: 'Berlin', region: 'Berlin', ab: '', country: 'Germany', cc: 'DE', tz: 1 },
+    { id: 'mex', name: 'Mexico City', region: 'CDMX', ab: '', country: 'Mexico', cc: 'MX', tz: -6 },
+  ];
+  const CITY = Object.fromEntries(GAZ.map((c) => [c.id, c]));
+  const hm = (h, m = 0) => h * 60 + m;
+  const PROF = {
+    sea: { t: 8, hi: 9, lo: 4, feels: 5, dry: 'cloudy', wet: 'rain', now: 'rain', rain: [0, 2, 80], wind: 14, dir: 'SW', gust: 24, uv: 1, hum: 88, aqi: 18, rise: hm(7, 46), set: hm(16, 18), mm: [.7, .6, .6, .5, .4, .3, .2, .1, 0, 0, 0, 0], head: 'Light rain stops in ~40 min', week: ['rain', 'cloudy', 'rain', 'partly', 'rain', 'cloudy'] },
+    spi: { t: 3, hi: 5, lo: -3, feels: -1, dry: 'cloudy', wet: 'snow', now: 'cloudy', rain: [5, 10, 70], wind: 18, dir: 'NW', gust: 30, uv: 1, hum: 71, aqi: 34, rise: hm(7, 2), set: hm(16, 23), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'Dry this hour · snow likely from 9 PM', week: ['snow', 'cloudy', 'partly', 'clear', 'partly', 'rain'] },
+    tok: { t: 9, hi: 14, lo: 6, feels: 8, dry: 'clear', wet: 'rain', now: 'clear', rain: null, wind: 6, dir: 'N', gust: 11, uv: 3, hum: 52, aqi: 41, rise: hm(6, 35), set: hm(16, 28), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'No rain expected today', week: ['clear', 'partly', 'clear', 'cloudy', 'rain', 'clear'] },
+    aus: { t: 21, hi: 23, lo: 9, feels: 21, dry: 'clear', wet: 'storm', now: 'clear', rain: null, wind: 9, dir: 'S', gust: 15, uv: 4, hum: 38, aqi: 47, rise: hm(7, 13), set: hm(17, 31), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'No rain expected today', week: ['partly', 'clear', 'storm', 'partly', 'clear', 'clear'] },
+    lon: { t: 7, hi: 10, lo: 5, feels: 4, dry: 'cloudy', wet: 'drizzle', now: 'cloudy', rain: [0, 4, 60], wind: 20, dir: 'W', gust: 33, uv: 0, hum: 90, aqi: 26, rise: hm(7, 52), set: hm(15, 52), mm: [0, 0, 0, 0, .2, .3, .3, .4, .3, .3, .2, .2], head: 'Drizzle starting in ~20 min', week: ['drizzle', 'cloudy', 'rain', 'cloudy', 'partly', 'rain'] },
+    rey: { t: -2, hi: 1, lo: -4, feels: -9, dry: 'cloudy', wet: 'snow', now: 'snow', rain: [0, 3, 65], wind: 38, dir: 'NE', gust: 55, uv: 0, hum: 80, aqi: 9, rise: hm(11, 4), set: hm(15, 32), mm: [.3, .3, .4, .4, .3, .2, .2, .3, .3, .2, .1, .1], head: 'Snow showers continuing for the next hour', week: ['snow', 'cloudy', 'snow', 'clear', 'cloudy', 'snow'] },
+    syd: { t: 24, hi: 28, lo: 19, feels: 25, dry: 'partly', wet: 'storm', now: 'partly', rain: [6, 9, 40], wind: 16, dir: 'NE', gust: 26, uv: 10, hum: 61, aqi: 21, rise: hm(5, 38), set: hm(19, 58), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'Dry this hour · storms possible this afternoon', week: ['storm', 'partly', 'clear', 'clear', 'partly', 'cloudy'] },
+    par: { t: 4, hi: 7, lo: 2, feels: 2, dry: 'fog', wet: 'rain', now: 'fog', rain: [8, 12, 50], wind: 7, dir: 'S', gust: 12, uv: 0, hum: 95, aqi: 55, rise: hm(8, 30), set: hm(16, 53), mm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], head: 'Dense fog · rain likely tomorrow morning', week: ['cloudy', 'rain', 'rain', 'cloudy', 'partly', 'clear'] },
+  };
+  function hash(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function rng(seed) { let s = seed || 1; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+  function genericProfile(id) {
+    const r = rng(hash(id)); const t = Math.round(-3 + r() * 26); const conds = ['clear', 'partly', 'cloudy', 'rain'];
+    const now = conds[Math.floor(r() * 4)];
+    return { t, hi: t + 3, lo: t - 6, feels: t - 2, dry: now === 'rain' ? 'cloudy' : now, wet: 'rain', now, rain: now === 'rain' ? [0, 3, 70] : null, wind: Math.round(5 + r() * 20), dir: ['N', 'E', 'S', 'W', 'NW'][Math.floor(r() * 5)], gust: 30, uv: Math.round(r() * 5), hum: Math.round(40 + r() * 50), aqi: Math.round(10 + r() * 50), rise: hm(7, 20), set: hm(17, 0), mm: now === 'rain' ? [.4, .4, .3, .3, .3, .2, .2, .2, .1, .1, 0, 0] : new Array(12).fill(0), head: now === 'rain' ? 'Rain easing over the next hour' : 'No rain expected in the next hour', week: ['partly', 'cloudy', 'clear', 'rain', 'partly', 'clear'] };
+  }
+  const localMin = (c) => (((NOW_UTC + c.tz * 60) % 1440) + 1440) % 1440;
+  const fmtTime = (min) => { min = ((min % 1440) + 1440) % 1440; const h = Math.floor(min / 60), m = min % 60; const ap = h < 12 ? 'AM' : 'PM'; return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${ap}`; };
+  const fmtHour = (h) => { h = ((h % 24) + 24) % 24; return `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`; };
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const COND = { clear: 'Clear', night: 'Clear', partly: 'Partly cloudy', pnight: 'Partly cloudy', cloudy: 'Cloudy', rain: 'Light rain', drizzle: 'Drizzle', storm: 'Thunderstorms', snow: 'Snow showers', fog: 'Fog' };
+  const WXCACHE = {};
+  function wx(id) {
+    if (WXCACHE[id]) return WXCACHE[id];
+    const c = CITY[id]; const p = PROF[id] || genericProfile(id); const r = rng(hash(id + 'w'));
+    const lm = localMin(c); const h0 = Math.floor(lm / 60);
+    const isNight = (h) => { const mm = (((h % 24) + 24) % 24) * 60 + 30; return mm < p.rise || mm > p.set; };
+    const nightify = (cond, h) => isNight(h) ? (cond === 'clear' ? 'night' : cond === 'partly' ? 'pnight' : cond) : cond;
+    // local weekday: Dec 7 2026 is a Monday in UTC; adjust by date rollover
+    const dayShift = Math.floor((NOW_UTC + c.tz * 60) / 1440 + (NOW_UTC + c.tz * 60 < 0 ? -1 : 0));
+    const todayIdx = (1 + dayShift + 7) % 7;
+    const days = [];
+    for (let d = 0; d < 7; d++) {
+      if (d === 0) { days.push({ name: 'Today', hi: p.hi, lo: p.lo, cond: p.now === 'fog' ? 'fog' : p.now, pp: p.rain ? p.rain[2] : 5 }); continue; }
+      const cond = p.week[(d - 1) % p.week.length];
+      const hi = p.hi + Math.round(r() * 6 - 3), lo = Math.min(hi - 3, p.lo + Math.round(r() * 5 - 3));
+      const pp = { rain: 70, drizzle: 50, storm: 60, snow: 60, cloudy: 20, fog: 15, partly: 10, clear: 0 }[cond] + Math.round(r() * 15);
+      days.push({ name: DAYS[(todayIdx + d) % 7], hi, lo, cond, pp: Math.min(pp, 95) });
+    }
+    const shape = (h) => 0.5 + 0.5 * Math.cos((2 * Math.PI * (h - 14.5)) / 24);
+    const hours = [];
+    for (let i = 0; i < 24; i++) {
+      const h = h0 + i; const day = days[h >= 24 ? 1 : 0];
+      let t = i === 0 ? p.t : day.lo + (day.hi - day.lo) * shape(h % 24);
+      let pp = Math.round(r() * 12);
+      if (p.rain && i >= p.rain[0] && i <= p.rain[1]) pp = p.rain[2] - Math.round(r() * 15);
+      let cond = pp >= 50 ? p.wet : pp >= 30 ? 'cloudy' : p.dry;
+      if (i === 0) cond = p.now;
+      hours.push({ h: h % 24, t, pp, cond: nightify(cond, h), wind: Math.max(2, p.wind + Math.round(r() * 8 - 4)), uv: isNight(h) ? 0 : Math.max(0, Math.round(p.uv * shape(h % 24))), hum: Math.min(99, p.hum + Math.round(r() * 10 - 5)) });
+    }
+    const out = { c, p, lm, hours, days, cond: nightify(p.now, h0), night: isNight(h0) };
+    WXCACHE[id] = out; return out;
+  }
+
+  /* ------------------------------------------------------------- formatters */
+  const T = (st, c) => Math.round(st.units === 'F' ? c * 9 / 5 + 32 : c) + '°';
+  const Tn = (st, c) => Math.round(st.units === 'F' ? c * 9 / 5 + 32 : c);
+  const WIND = (st, kmh) => st.units === 'F' ? `${Math.round(kmh / 1.609)} mph` : `${kmh} km/h`;
+  const uvLabel = (u) => u <= 2 ? 'Low' : u <= 5 ? 'Moderate' : u <= 7 ? 'High' : 'Very high';
+  const aqiLabel = (a) => a <= 50 ? 'Good' : a <= 100 ? 'Moderate' : 'Unhealthy for some';
+  function tcol(c) { const stops = [[-10, 225], [0, 210], [10, 190], [18, 120], [24, 50], [32, 20]]; let hue = c <= -10 ? 225 : 20; for (let i = 0; i < stops.length - 1; i++) { const [a, ha] = stops[i], [b, hb] = stops[i + 1]; if (c >= a && c <= b) { hue = ha + ((c - a) / (b - a)) * (hb - ha); break; } } return `hsl(${hue.toFixed(0)} 78% 62%)`; }
+  const place = (c) => `${c.region}${c.cc === 'US' || c.cc === 'CA' || c.cc === 'AU' ? '' : ''}, ${c.cc}`;
+
+  /* ------------------------------------------------------------------ icons */
+  const CLOUD = (y = 0, fill = 'rgba(222,230,248,.78)') => `<path transform="translate(0 ${y})" d="M7 18h10.2a3.8 3.8 0 0 0 .4-7.58A5.6 5.6 0 0 0 6.9 10.8 3.6 3.6 0 0 0 7 18z" fill="${fill}"/>`;
+  const SUN = (cx, cy, r) => { let rays = ''; for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4; rays += `<line x1="${cx + Math.cos(a) * (r + 2)}" y1="${cy + Math.sin(a) * (r + 2)}" x2="${cx + Math.cos(a) * (r + 4)}" y2="${cy + Math.sin(a) * (r + 4)}" stroke="#ffd54f" stroke-width="1.6" stroke-linecap="round"/>`; } return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#ffd54f"/>${rays}`; };
+  const MOON = (tx = 0, ty = 0, s = 1) => `<path transform="translate(${tx} ${ty}) scale(${s})" d="M15.5 3.5a8 8 0 1 0 5 13.9A7 7 0 0 1 15.5 3.5z" fill="#c9d4ff"/>`;
+  function icon(cond, size = 20) {
+    let g = '';
+    switch (cond) {
+      case 'clear': g = SUN(12, 12, 4.5); break;
+      case 'night': g = MOON(0, 0, 1); break;
+      case 'partly': g = `<g transform="translate(-2 -3) scale(.8)">${SUN(10, 9, 3.6)}</g>${CLOUD(1)}`; break;
+      case 'pnight': g = `${MOON(-4, -3, .7)}${CLOUD(1)}`; break;
+      case 'cloudy': g = CLOUD(-1); break;
+      case 'rain': g = `${CLOUD(-3)}<g stroke="#8aa7ff" stroke-width="1.7" stroke-linecap="round"><line x1="8" y1="18" x2="7" y2="21"/><line x1="12" y1="18" x2="11" y2="21"/><line x1="16" y1="18" x2="15" y2="21"/></g>`; break;
+      case 'drizzle': g = `${CLOUD(-3)}<g fill="#8aa7ff"><circle cx="8" cy="19.5" r="1"/><circle cx="12" cy="20.5" r="1"/><circle cx="16" cy="19.5" r="1"/></g>`; break;
+      case 'storm': g = `${CLOUD(-3, 'rgba(200,190,240,.8)')}<path d="M12.5 15l-3 4.5h2.5l-1 3.5 3.8-5h-2.6l1.3-3z" fill="#ffd54f"/>`; break;
+      case 'snow': g = `${CLOUD(-3)}<g fill="#e8f1ff"><circle cx="8" cy="19.5" r="1.2"/><circle cx="12" cy="21" r="1.2"/><circle cx="16" cy="19.5" r="1.2"/></g>`; break;
+      case 'fog': g = `<g stroke="rgba(222,230,248,.7)" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="4" y1="16" x2="20" y2="16"/></g>`; break;
+      default: g = CLOUD();
+    }
+    return `<span class="ico" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24">${g}</svg></span>`;
+  }
+  const SVGI = {
+    chev: '<svg class="chev" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    mag: '<svg class="mag" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    up: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    down: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    x: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    plus: '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    prev: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M13 3L6 8l7 5z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+    next: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M12 3v10M3 3l7 5-7 5z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+    pause: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>',
+    left: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    right: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    offline: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2l12 12M5 9.5a4 4 0 0 1 3-1M2.5 6.5A8 8 0 0 1 6 4.6M10 4.8a8 8 0 0 1 3.5 1.7M8 12.5h.01" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  };
+
+  /* --------------------------------------------------------------- state */
+  const STAGES = [];
+  let UID = 0;
+  function newState(dir, start, el) {
+    return { dir, el, uid: 'u' + (++UID), cities: ['sea', 'spi', 'tok', 'aus'], def: 'sea', active: 'sea', units: 'F', expanded: start === 'expanded', view: 'main', tab: start === 'expanded' ? 'weather' : 'media', q: '', results: [], resIdx: -1, searching: false, searchErr: false, demo: 'live', undo: null, scrub: 0, edit: false, refreshing: false, backup: null, toast: '', focusNext: null };
+  }
+  const activeCity = (st) => (st.cities.includes(st.active) ? st.active : st.def);
+
+  /* ---------------------------------------------------- shared fragments */
+  function ring(label, pct, detail, color) {
+    const C = 2 * Math.PI * 18; const f = Math.max(0, Math.min(1, pct / 100));
+    return `<div class="ring-item"><span class="ring-wrap"><svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><circle class="trk" cx="22" cy="22" r="18"/><circle class="fil" cx="22" cy="22" r="18" stroke="${color}" stroke-dasharray="${(f * C).toFixed(1)} ${C.toFixed(1)}"/></svg><span class="ring-val">${pct}%</span></span><span class="ring-lab">${label}</span><span class="ring-det">${detail}</span></div>`;
+  }
+  const RINGS = () => `<section class="rings" aria-label="System">${ring('CPU', 34, '8 cores · 2.9 GHz', 'var(--accent)')}${ring('RAM', 61, '19.4 / 32 GB', 'var(--accent)')}</section>`;
+  const WAVE = () => `<div class="wave" aria-hidden="true">${Array.from({ length: 32 }, (_, i) => `<i style="opacity:${(0.35 + 0.65 * (i / 31)).toFixed(2)};animation-delay:${(-(i * 137) % 900)}ms"></i>`).join('')}</div>`;
+  const MEDIA = () => `<section class="media" aria-label="Media" style="display:grid;gap:12px">
+      <div class="mrow"><div class="art" aria-hidden="true"></div><div class="meta"><p class="mt">Weightless</p><p class="ms">Marconi Union · Ambient Transmissions</p><div class="src"><span class="appi" aria-hidden="true"></span><span>Spotify</span></div></div></div>
+      ${WAVE()}
+      <div class="transport"><button class="tbtn" aria-label="Previous track">${SVGI.prev}</button><button class="tbtn pri" aria-label="Pause">${SVGI.pause}</button><button class="tbtn" aria-label="Next track">${SVGI.next}</button></div>
+    </section>`;
+  const MINI = (withStats = true) => `<section class="mini" aria-label="Media"><div class="art" aria-hidden="true"></div><div class="meta"><p class="mt" style="font-size:12.5px">Weightless</p><p class="ms" style="font-size:11px">Marconi Union · Spotify</p></div>${withStats ? `<span class="chipstat" aria-label="CPU 34 percent, RAM 61 percent"><span>CPU <b>34%</b></span><span>RAM <b>61%</b></span></span>` : '<span></span>'}<button class="tbtn" aria-label="Pause">${SVGI.pause}</button></section>`;
+
+  function unitsSeg(st) {
+    return `<div class="seg" role="group" aria-label="Temperature units"><button data-a="units" data-u="F" aria-pressed="${st.units === 'F'}" aria-label="Fahrenheit">°F</button><button data-a="units" data-u="C" aria-pressed="${st.units === 'C'}" aria-label="Celsius">°C</button></div>`;
+  }
+  function updated(st) {
+    if (st.refreshing) return '<span role="status">Refreshing…</span>';
+    if (st.demo === 'stale') return '<span>Updated 12:02 PM · 2 h ago</span>';
+    return '<span>Updated 2:10 PM</span>';
+  }
+  function staleBanner(st) {
+    return st.demo === 'stale' ? `<div class="banner warn" role="status">${SVGI.offline}<span>Offline · showing data from 12:02 PM</span><button class="btn" data-a="retry">Retry</button></div>` : '';
+  }
+  function errCard() {
+    return `<div class="errcard" role="alert"><b>Weather unavailable</b><span class="mut" style="font-size:12px">Couldn't reach the weather service and there's no saved forecast yet. Your cities are kept.</span><button class="btn" data-a="retry">Retry</button></div>`;
+  }
+  function cur(st, w, opts = {}) {
+    const feelsNote = w.p.feels < w.p.t - 2 ? 'Wind makes it feel colder' : w.p.feels > w.p.t + 2 ? 'Humidity makes it feel warmer' : 'Similar to actual';
+    return `<div class="cur"><span class="big">${T(st, w.p.t)}</span><div><div class="cond">${COND[w.cond]}</div><div class="feel">Feels ${T(st, w.p.feels)} · ${opts.short ? '' : feelsNote}</div></div><div class="hl">H <b>${T(st, w.p.hi)}</b> L <b>${T(st, w.p.lo)}</b><br><span class="sub">${esc(w.c.name)} · ${fmtTime(w.lm)}</span></div></div>`;
+  }
+  function precip(w) {
+    const any = w.p.mm.some((v) => v > 0);
+    const bars = w.p.mm.map((v) => `<i class="${v ? '' : 'z'}" style="height:${Math.max(2, v * 22)}px"></i>`).join('');
+    return `<div class="precip" role="group" aria-label="Next hour: ${esc(w.p.head)}"><div class="head"><span class="dot" style="${any ? '' : 'background:var(--subtle)'}"></span><span>${esc(w.p.head)}</span></div>${any ? `<div class="pbars" aria-hidden="true">${bars}</div><div class="paxis" aria-hidden="true"><span>Now</span><span>+20m</span><span>+40m</span><span>+60m</span></div>` : ''}</div>`;
+  }
+  function hourly(st, w, n = 12) {
+    const items = w.hours.slice(0, n).map((h, i) => {
+      const riseH = Math.floor(w.p.rise / 60), setH = Math.floor(w.p.set / 60);
+      const ev = h.h === setH ? `↓${fmtTime(w.p.set).replace(' PM', '').replace(' AM', '')}` : h.h === riseH ? `↑${fmtTime(w.p.rise).replace(' AM', '').replace(' PM', '')}` : '';
+      return `<li><span class="h">${i === 0 ? 'Now' : fmtHour(h.h)}</span>${icon(h.cond, 18)}<b>${T(st, h.t)}</b>${ev ? `<span class="sunev">${ev}</span>` : `<span class="pp">${h.pp >= 20 ? h.pp + '%' : ''}</span>`}</li>`;
+    }).join('');
+    return `<ul class="hourly" aria-label="Hourly forecast" tabindex="0" data-scroll="h">${items}</ul>`;
+  }
+  function rangeBar(st, d, min, max, curT) {
+    const span = Math.max(1, max - min); const l = ((d.lo - min) / span) * 100, wdt = ((d.hi - d.lo) / span) * 100;
+    const dot = curT != null ? `<em style="left:${((curT - min) / span) * 100}%"></em>` : '';
+    return `<span class="rbar" aria-hidden="true"><i style="left:${l}%;width:${Math.max(4, wdt)}%;background:linear-gradient(90deg, ${tcol(d.lo)}, ${tcol(d.hi)})"></i>${dot}</span>`;
+  }
+  function daily(st, w, n = 7) {
+    const ds = w.days.slice(0, n); const min = Math.min(...ds.map((d) => d.lo)), max = Math.max(...ds.map((d) => d.hi));
+    return `<ul class="daily" aria-label="${n}-day forecast">${ds.map((d, i) => `<li aria-label="${d.name}: ${COND[d.cond]}, high ${T(st, d.hi)}, low ${T(st, d.lo)}, ${d.pp}% chance of precipitation"><span class="d">${d.name}</span>${icon(d.cond, 18)}<span class="pp">${d.pp >= 20 ? d.pp + '%' : ''}</span><span class="lo">${T(st, d.lo)}</span>${rangeBar(st, d, min, max, i === 0 ? w.p.t : null)}<span class="hi">${T(st, d.hi)}</span></li>`).join('')}</ul>`;
+  }
+  function tiles(st, w, keys = ['feels', 'precip', 'wind', 'uv', 'sun', 'aqi']) {
+    const sunsetIn = w.p.set - w.lm;
+    const map = {
+      feels: ['Feels like', T(st, w.p.feels), w.p.feels < w.p.t - 2 ? 'Wind chill' : 'Near actual'],
+      precip: ['Precip', (w.days[0].pp) + '%', w.p.rain ? (st.units === 'F' ? '0.2 in today' : '5 mm today') : 'None expected'],
+      wind: ['Wind', WIND(st, w.p.wind), `${w.p.dir} · gusts ${WIND(st, w.p.gust).split(' ')[0]}`],
+      uv: ['UV index', w.p.uv, uvLabel(w.p.uv)],
+      sun: sunsetIn > 0 && w.lm > w.p.rise ? ['Sunset', fmtTime(w.p.set), `in ${Math.floor(sunsetIn / 60)} h ${sunsetIn % 60} m`] : ['Sunrise', fmtTime(w.p.rise), `Sunset ${fmtTime(w.p.set)}`],
+      hum: ['Humidity', w.p.hum + '%', `Dew point ${T(st, w.p.t - (100 - w.p.hum) / 5)}`],
+      aqi: ['Air quality', w.p.aqi, aqiLabel(w.p.aqi)],
+    };
+    return `<div class="tiles">${keys.map((k) => { const [a, b, c] = map[k]; return `<div class="tile"><span class="k">${a}</span><b>${b}</b><span class="s">${c}</span></div>`; }).join('')}</div>`;
+  }
+  function chips(st) {
+    const a = activeCity(st);
+    return `<div class="chips" role="tablist" aria-label="Saved cities">${st.cities.map((id) => { const c = CITY[id]; const sel = id === a; return `<button class="chip" role="tab" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-a="city" data-id="${id}" title="${esc(c.name)}, ${esc(c.region)} · ${fmtTime(localMin(c))} local">${id === st.def ? '<span class="star" aria-label="Default">★</span>' : ''}${esc(c.name)}${dupName(st, id) ? ` <span class="sub">${esc(c.ab || c.cc)}</span>` : ''}</button>`; }).join('')}<button class="chip add" data-a="manage" aria-label="Add or manage cities">${SVGI.plus} Cities</button></div>`;
+  }
+  const dupName = (st, id) => st.cities.filter((x) => CITY[x].name === CITY[id].name).length > 1;
+  const cityLabel = (st, id) => CITY[id].name + (dupName(st, id) ? ', ' + (CITY[id].ab || CITY[id].cc) : '');
+
+  /* ---------------------------------------------------- search + manager */
+  function norm(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+  function search(q) {
+    const toks = norm(q).split(/[\s,]+/).filter(Boolean); if (!toks.length) return [];
+    return GAZ.filter((c) => { const hay = [c.name, c.region, c.ab, c.country, c.cc].map(norm); const words = hay.join(' ').split(/\s+/); return toks.every((t, i) => (i === 0 ? norm(c.name).startsWith(t) || words.some((w) => w.startsWith(t)) : words.some((w) => w.startsWith(t)))); }).map((c) => c.id);
+  }
+  function hl(name, q) { const t = norm(q).split(/[\s,]+/)[0] || ''; if (t && norm(name).startsWith(t)) return `<mark>${esc(name.slice(0, t.length))}</mark>${esc(name.slice(t.length))}`; return esc(name); }
+  function resultsHTML(st) {
+    const q = st.q.trim();
+    if (q.length < 2) return `<div class="hint">Type at least 2 letters. Each result shows its region, country and local time so you can pick the right one.</div>`;
+    if (st.searching) return `<div class="hint" role="status">Searching…</div>`;
+    if (st.searchErr) return `<div class="banner err" role="alert">Couldn't search right now. Check your connection.<button class="btn" data-a="research">Try again</button></div>`;
+    if (!st.results.length) return `<div class="hint" role="status">No cities match "${esc(q)}". Try another spelling, or add the region, e.g. "Paris, France".</div>`;
+    return `<span class="vh" role="status">${st.results.length} results</span><ul role="listbox" id="${st.uid}-lb" aria-label="Matching cities">${st.results.map((id, i) => { const c = CITY[id]; const saved = st.cities.includes(id); return `<li role="option" id="${st.uid}-opt${i}" aria-selected="${i === st.resIdx}" ${saved ? 'aria-disabled="true"' : `data-a="add" data-id="${id}"`}><b>${hl(c.name, q)}</b><span class="rg">${esc(c.region)}, ${esc(c.country)}</span><span class="lt">${saved ? 'Saved' : fmtTime(localMin(c)) + ' local'}</span></li>`; }).join('')}</ul>`;
+  }
+  function combobox(st, ph = 'Type a city, e.g. Springfield') {
+    const open = st.q.trim().length >= 2 && st.results.length > 0 && !st.searching;
+    return `<div class="cb"><label class="vh" for="${st.uid}-q">Search for a city</label>${SVGI.mag}<input id="${st.uid}-q" data-q data-fk="q" role="combobox" aria-autocomplete="list" aria-expanded="${open}" aria-controls="${st.uid}-lb" ${st.resIdx >= 0 ? `aria-activedescendant="${st.uid}-opt${st.resIdx}"` : ''} autocomplete="off" spellcheck="false" placeholder="${ph}" value="${esc(st.q)}"><div class="results" data-results>${resultsHTML(st)}</div></div>`;
+  }
+  function savedList(st, opts = {}) {
+    return `<ol class="saved" aria-label="Saved cities, in order">${st.cities.map((id, i) => { const c = CITY[id]; const w = wx(id); const n = esc(cityLabel(st, id)); return `<li data-row="${id}"><button class="starbtn" data-a="star" data-id="${id}" aria-pressed="${id === st.def}" aria-label="Default city: ${n}" title="${id === st.def ? 'Default city' : 'Set as default'}">${id === st.def ? '★' : '☆'}</button><button class="nm" data-a="pick" data-id="${id}" aria-label="Show ${n}"><b>${n}</b><span>${esc(c.region)}, ${esc(c.cc)} · ${fmtTime(localMin(c))}</span></button><span class="tmp">${T(st, w.p.t)}</span><button class="iconbtn" data-a="up" data-id="${id}" aria-label="Move ${n} up" ${i === 0 ? 'disabled' : ''}>${SVGI.up}</button><button class="iconbtn" data-a="down" data-id="${id}" aria-label="Move ${n} down" ${i === st.cities.length - 1 ? 'disabled' : ''}>${SVGI.down}</button><button class="iconbtn" data-a="rm" data-id="${id}" aria-label="Remove ${n}">${SVGI.x}</button></li>`; }).join('')}</ol>`;
+  }
+  const undoBar = (st) => st.undo ? `<div class="undo" role="status">Removed ${esc(CITY[st.undo.id].name)}<button class="btn" data-a="undo">Undo</button></div>` : '';
+  function manager(st, title = 'Cities') {
+    return `<div class="mgr" role="region" aria-label="Manage cities"><div class="mgr-h"><b>${title}</b><span class="sub">${st.cities.length} saved</span><button class="btn" data-a="closeMgr">Done</button></div>${combobox(st)}${savedList(st)}${undoBar(st)}<p class="fine">★ marks the default city, which the summary shows. <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> reorders. JasonShell never uses your location; it only shows cities you add.</p></div>`;
+  }
+  function empty(st, compact = false) {
+    return `<div class="empty"><h4>Add a city</h4><p>Type any city to see its weather here. JasonShell never asks for or uses your location.</p>${combobox(st)}${compact ? '' : '<p class="fine">You can save several cities and star one as the default.</p>'}</div>`;
+  }
+  function sumRow(st, extra = '') {
+    if (!st.cities.length) return `<button class="sumrow" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx">${SVGI.plus}<span><span class="l1">Add a city for weather</span><span class="l2" style="display:block">Typed cities only, no location services</span></span><span></span>${SVGI.chev}</button>`;
+    if (st.demo === 'error') return `<button class="sumrow" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx">${SVGI.offline}<span><span class="l1">Weather unavailable</span><span class="l2" style="display:block">Open to retry</span></span><span></span>${SVGI.chev}</button>`;
+    const w = wx(st.def);
+    return `<button class="sumrow" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx" aria-label="Weather in ${esc(w.c.name)}: ${T(st, w.p.t)}, ${COND[w.cond]}. ${esc(w.p.head)}. ${st.expanded ? 'Hide' : 'Show'} forecast">${icon(w.cond, 26)}<span style="min-width:0"><span class="l1" style="display:block"><span class="t">${T(st, w.p.t)}</span>${COND[w.cond]} · ${esc(w.c.name)}</span><span class="l2" style="display:block">${st.demo === 'stale' ? 'Offline · 12:02 PM data' : esc(w.p.head)}</span></span><span class="sub tabnum" style="font-size:11.5px">${extra || `H ${T(st, w.p.hi)} L ${T(st, w.p.lo)}`}</span>${SVGI.chev}</button>`;
+  }
+  function wrapState(st, body) {
+    if (!st.cities.length) return empty(st);
+    if (st.demo === 'error') return errCard();
+    return `${staleBanner(st)}<div class="wdata" style="display:flex;flex-direction:column;gap:12px">${body}</div>`;
+  }
+
+  /* --------------------------------------------------------- directions */
+  const DIRS = {};
+
+  // A — accordion strip
+  DIRS.A = (st) => {
+    if (!st.expanded) return `<div class="measure"><div class="panel">${MEDIA()}${RINGS()}${sumRow(st)}</div></div>`;
+    const a = activeCity(st);
+    let body;
+    if (st.view === 'manage') body = manager(st);
+    else if (!st.cities.length) body = empty(st);
+    else if (st.demo === 'error') body = errCard();
+    else { const w = wx(a); body = `${chips(st)}${staleBanner(st)}<div class="wdata" style="display:flex;flex-direction:column;gap:10px">${cur(st, w)}${precip(w)}${hourly(st, w)}${daily(st, w, 7)}${tiles(st, w)}</div><div class="wfoot">${updated(st)}<span class="r">${unitsSeg(st)}<button class="btn ghost" data-a="manage">Manage</button></span></div>`; }
+    return `<div class="measure"><div class="panel ${st.demo === 'stale' ? 'stale' : ''}">${MINI()}${sumRowHeader(st)}<section id="${st.uid}-wx" aria-label="Weather" style="display:flex;flex-direction:column;gap:10px">${body}</section></div></div>`;
+  };
+  function sumRowHeader(st) {
+    return `<button class="sumrow" data-a="toggle" aria-expanded="true" aria-controls="${st.uid}-wx" style="min-height:32px;padding:4px 10px;grid-template-columns:1fr auto 20px"><span class="l1" style="font-size:12px">Weather</span><span class="sub" style="font-size:11px">Collapse</span>${SVGI.chev}</button>`;
+  }
+
+  // B — tabs
+  DIRS.B = (st) => {
+    const isW = st.tab === 'weather';
+    const w0 = st.cities.length && st.demo !== 'error' ? wx(st.def) : null;
+    const tabs = `<div class="tabs" role="tablist" aria-label="Panel view"><button role="tab" id="${st.uid}-tm" aria-controls="${st.uid}-pm" aria-selected="${!isW}" tabindex="${isW ? -1 : 0}" data-a="tab" data-v="media">Media</button><button role="tab" id="${st.uid}-tw" aria-controls="${st.uid}-pw" aria-selected="${isW}" tabindex="${isW ? 0 : -1}" data-a="tab" data-v="weather">${w0 ? icon(w0.cond, 16) : ''}Weather${w0 ? ` <span class="tabnum">${T(st, w0.p.t)}</span>` : ''}</button></div>`;
+    let content;
+    if (!isW) content = `<div role="tabpanel" id="${st.uid}-pm" aria-labelledby="${st.uid}-tm" style="display:flex;flex-direction:column;gap:12px;flex:1">${MEDIA()}<div style="flex:1"></div>${RINGS()}</div>`;
+    else {
+      const a = activeCity(st);
+      const head = st.cities.length ? `<div class="bhead"><button class="citybtn" data-a="manage" aria-haspopup="dialog" aria-expanded="${st.view === 'manage'}">${a === st.def ? '<span class="star" aria-label="Default">★</span>' : ''}${esc(cityLabel(st, a))} ${SVGI.chev}</button><span class="sub" style="font-size:11.5px">${fmtTime(localMin(CITY[a]))}</span><span style="margin-left:auto">${unitsSeg(st)}</span></div>` : '';
+      let body = '';
+      if (st.cities.length && st.demo !== 'error') { const w = wx(a); body = `${cur(st, w, { short: true })}${precip(w)}${hourly(st, w, 7)}${daily(st, w, 5)}${tiles(st, w, ['wind', 'uv', 'sun'])}`; }
+      content = `<div role="tabpanel" id="${st.uid}-pw" aria-labelledby="${st.uid}-tw" style="display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;overflow:auto">${head}${wrapState(st, body)}${st.cities.length && st.demo !== 'error' ? `<div class="wfoot" style="margin-top:auto">${updated(st)}<span>Tap the city name to switch or add</span></div>` : ''}</div>`;
+    }
+    const pop = isW && st.view === 'manage' ? `<div class="pop" role="dialog" aria-label="Cities">${manager(st, 'Switch or manage')}</div>` : '';
+    return `<div class="measure"><div class="panel ${st.demo === 'stale' ? 'stale' : ''}" style="height:520px">${tabs}${content}${pop}</div></div>`;
+  };
+
+  // C — drawer
+  DIRS.C = (st) => {
+    const w0 = st.cities.length && st.demo !== 'error' ? wx(st.def) : null;
+    const tabLabel = !st.cities.length ? `${SVGI.plus} Add a city for weather` : st.demo === 'error' ? 'Weather unavailable' : `${icon(w0.cond, 16)}<b class="tabnum">${T(st, w0.p.t)}</b> ${esc(w0.c.name)}`;
+    const pull = `<button class="pulltab" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx" aria-label="${st.expanded ? 'Hide' : 'Show'} weather">${tabLabel} ${SVGI.chev}</button>`;
+    let drawer = '';
+    if (st.expanded) {
+      const a = activeCity(st);
+      let rail, pane;
+      if (!st.cities.length) { rail = `<div class="rail"><span class="sub" style="font-size:11px;padding:4px">No cities yet</span></div>`; pane = `<div class="dpane">${empty(st, true)}</div>`; }
+      else if (st.view === 'manage') {
+        rail = `<div class="rail" aria-label="Edit cities"><ol class="saved" style="gap:4px" aria-label="Saved cities, in order">${st.cities.map((id, i) => { const n = esc(cityLabel(st, id)); return `<li class="editrow" data-row="${id}" style="grid-template-columns:1fr auto"><span class="n">${n}</span><span class="acts"><button class="iconbtn" data-a="star" data-id="${id}" aria-pressed="${id === st.def}" aria-label="Default city: ${n}" style="color:${id === st.def ? 'var(--warn)' : ''}">${id === st.def ? '★' : '☆'}</button><button class="iconbtn" data-a="up" data-id="${id}" aria-label="Move ${n} up" ${i === 0 ? 'disabled' : ''}>${SVGI.up}</button><button class="iconbtn" data-a="down" data-id="${id}" aria-label="Move ${n} down" ${i === st.cities.length - 1 ? 'disabled' : ''}>${SVGI.down}</button><button class="iconbtn" data-a="rm" data-id="${id}" aria-label="Remove ${n}">${SVGI.x}</button></span></li>`; }).join('')}</ol><div class="tools"><button class="btn" data-a="closeMgr">Done</button></div></div>`;
+        pane = `<div class="dpane"><b style="color:var(--strong)">Add a city</b>${combobox(st, 'Search cities')}${undoBar(st)}<p class="fine">No location services. Edit the rail on the left: ★ default, arrows reorder, ✕ removes.</p></div>`;
+      } else {
+        rail = `<div class="rail" role="tablist" aria-orientation="vertical" aria-label="Saved cities">${st.cities.map((id) => { const w = wx(id); const sel = id === a; return `<button role="tab" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-a="city" data-id="${id}" aria-controls="${st.uid}-wx"><span class="n">${id === st.def ? '<span style="color:var(--warn);font-size:9px">★ </span>' : ''}${esc(cityLabel(st, id))}</span><span class="t">${st.demo === 'error' ? '—' : T(st, w.p.t)}</span><span class="s2">${icon(w.cond, 12)}${fmtTime(w.lm)}</span></button>`; }).join('')}<div class="tools"><button class="btn ghost" data-a="manage" style="text-align:left">${SVGI.plus} Add / edit</button></div></div>`;
+        let inner = '';
+        if (st.demo === 'error') inner = errCard();
+        else { const w = wx(a); const hrs = w.hours.slice(0, 8).map((h, i) => `<div><span>${i ? fmtHour(h.h) : 'Now'}</span>${icon(h.cond, 16)}<b>${T(st, h.t)}</b><span class="rainc">${h.pp >= 20 ? h.pp + '%' : '&nbsp;'}</span></div>`).join(''); const ds = w.days.slice(0, 5); const mn = Math.min(...ds.map((d) => d.lo)), mx = Math.max(...ds.map((d) => d.hi));
+          inner = `${staleBanner(st)}<div class="wdata" style="display:flex;flex-direction:column;gap:10px"><div class="cur" style="grid-template-columns:auto 1fr"><span class="big" style="font-size:34px">${T(st, w.p.t)}</span><div><div class="cond">${COND[w.cond]}</div><div class="feel">Feels ${T(st, w.p.feels)} · H ${T(st, w.p.hi)} L ${T(st, w.p.lo)}</div></div></div>${precip(w)}<div class="hgrid" aria-label="Next 8 hours">${hrs}</div><ul class="daily" aria-label="5-day forecast">${ds.map((d) => `<li><span class="d">${d.name.slice(0, 3)}</span>${icon(d.cond, 16)}${rangeBar(st, d, mn, mx)}<span class="lo">${T(st, d.lo)}</span><span class="hi">${T(st, d.hi)}</span></li>`).join('')}</ul>${tiles(st, w, ['wind', 'uv', 'sun']).replace('class="tiles"', 'class="tiles" style="grid-template-columns:repeat(3,1fr)"')}</div><div class="wfoot">${updated(st)}${unitsSeg(st)}</div>`; }
+        pane = `<div class="dpane" role="tabpanel" id="${st.uid}-wx" aria-label="Weather for ${esc(CITY[a].name)}">${inner}</div>`;
+      }
+      drawer = `<section class="drawer ${st.demo === 'stale' ? 'stale' : ''}" aria-label="Weather">${rail}${pane}</section>`;
+    }
+    return `<div class="measure"><div class="panel">${MEDIA()}${RINGS()}</div>${pull}${drawer}</div>`;
+  };
+
+  // D — twin card + ambient
+  DIRS.D = (st) => {
+    const has = st.cities.length && st.demo !== 'error';
+    const twin = () => {
+      if (!st.cities.length) return `<button class="twin" data-a="toggle" aria-expanded="${st.expanded}"><span class="wtile" style="background:var(--overlay);border:1px dashed var(--border)">${SVGI.plus}</span><span class="meta"><p class="mt">Add a city</p><p class="ms">Weather for cities you type. No location services.</p></span><span></span></button>`;
+      if (st.demo === 'error') return `<button class="twin" data-a="toggle" aria-expanded="${st.expanded}"><span class="wtile" style="background:rgba(255,84,104,.12)">${SVGI.offline}</span><span class="meta"><p class="mt">Weather unavailable</p><p class="ms">Open to retry</p></span><span></span></button>`;
+      const w = wx(st.def);
+      return `<button class="twin" data-a="toggle" aria-expanded="${st.expanded}" aria-label="Weather in ${esc(w.c.name)}, ${T(st, w.p.t)}, ${COND[w.cond]}. ${esc(w.p.head)}. Show forecast"><span class="wtile amb-${w.cond}">${icon(w.cond, 30)}</span><span class="meta"><p class="mt">${esc(w.c.name)}</p><p class="ms">${COND[w.cond]} · Feels ${T(st, w.p.feels)}</p><div class="src"><span class="tabnum">H ${T(st, w.p.hi)} L ${T(st, w.p.lo)}</span><span>·</span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${st.demo === 'stale' ? 'Offline · 12:02 PM' : esc(w.p.head)}</span></div></span><span class="big">${T(st, w.p.t)}</span></button>`;
+    };
+    if (!st.expanded) return `<div class="measure"><div class="panel"><div class="backdrop duo"></div>${MEDIA()}<section aria-label="Weather">${twin()}</section>${RINGS()}</div></div>`;
+    const a = activeCity(st); const w = has ? wx(a) : null;
+    let body;
+    if (!st.cities.length) body = empty(st);
+    else if (st.demo === 'error') body = errCard();
+    else {
+      const idx = st.cities.indexOf(a);
+      const pager = `<div class="pager"><button class="iconbtn" data-a="page" data-v="-1" aria-label="Previous city" ${idx <= 0 ? 'disabled' : ''}>${SVGI.left}</button><div class="dots" role="tablist" aria-label="Saved cities">${st.cities.map((id) => `<button role="tab" aria-selected="${id === a}" tabindex="${id === a ? 0 : -1}" data-a="city" data-id="${id}" aria-label="${esc(cityLabel(st, id))}${id === st.def ? ' (default)' : ''}"></button>`).join('')}</div><button class="iconbtn" data-a="page" data-v="1" aria-label="Next city" ${idx >= st.cities.length - 1 ? 'disabled' : ''}>${SVGI.right}</button></div>`;
+      const pts = w.hours.slice(0, 12); const ts = pts.map((h) => h.t); const mn = Math.min(...ts) - 1, mx = Math.max(...ts) + 1;
+      const X = (i) => 14 + i * (320 / 11), Y = (t) => 58 - ((t - mn) / (mx - mn)) * 34;
+      const path = pts.map((h, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(h.t).toFixed(1)}`).join(' ');
+      const curve = `<svg class="curve" viewBox="0 0 348 86" role="img" aria-label="Temperature next 12 hours, from ${T(st, ts[0])} to ${T(st, ts[11])}"><defs><linearGradient id="${st.uid}-cg" x1="0" x2="1"><stop offset="0" stop-color="${tcol(ts[0])}"/><stop offset="1" stop-color="${tcol(ts[11])}"/></linearGradient></defs><path d="${path} L${X(11)} 64 L${X(0)} 64Z" fill="url(#${st.uid}-cg)" opacity=".12"/><path d="${path}" fill="none" stroke="url(#${st.uid}-cg)" stroke-width="2" stroke-linecap="round"/>${pts.map((h, i) => i % 2 === 0 ? `<circle cx="${X(i)}" cy="${Y(h.t)}" r="2.5" fill="#fff"/><text x="${X(i)}" y="${Y(h.t) - 7}" fill="#eef3ff" font-size="10" text-anchor="middle">${Tn(st, h.t)}°</text><text x="${X(i)}" y="80" fill="rgba(222,230,248,.5)" font-size="9.5" text-anchor="middle">${i ? fmtHour(h.h).replace(' ', '') : 'Now'}</text>` : '').join('')}</svg>`;
+      body = `${pager}${staleBanner(st)}<div class="wdata" style="display:flex;flex-direction:column;gap:10px"><div class="hero"><span class="city">${a === st.def ? '<span style="color:var(--warn);font-size:11px">★ </span>' : ''}${esc(cityLabel(st, a))} <span class="sub" style="font-weight:400;font-size:12px">· ${fmtTime(w.lm)}</span></span><span class="big">${T(st, w.p.t)}</span><span class="cond">${COND[w.cond]} · Feels ${T(st, w.p.feels)} · H ${T(st, w.p.hi)} L ${T(st, w.p.lo)}</span></div>${precip(w)}${curve}${daily(st, w, 5)}<div class="chiprow" tabindex="0" aria-label="Details">${tiles(st, w, ['wind', 'uv', 'sun', 'hum', 'aqi']).replace('<div class="tiles">', '').replace(/<\/div>$/, '')}</div></div><div class="wfoot">${updated(st)}<span class="r">${unitsSeg(st)}<button class="btn ghost" data-a="manage">Cities</button></span></div>`;
+    }
+    const amb = w ? `amb-${w.cond}` : 'duo';
+    const sheet = st.view === 'manage' ? `<div class="sheet"><div role="dialog" aria-modal="true" aria-label="Manage cities">${manager(st)}</div></div>` : '';
+    return `<div class="measure"><div class="panel ${st.demo === 'stale' ? 'stale' : ''}"><div class="backdrop ${amb}"></div>${MINI()}<button class="btn ghost" data-a="toggle" aria-expanded="true" style="justify-self:start;align-self:flex-start;padding:2px 6px;font-size:11.5px">${SVGI.chev} Hide weather</button><section aria-label="Weather" style="display:flex;flex-direction:column;gap:10px">${body}</section>${sheet}</div></div>`;
+  };
+
+  // E — third ring
+  DIRS.E = (st) => {
+    const has = st.cities.length && st.demo !== 'error';
+    const w0 = has ? wx(st.def) : null;
+    const C = 2 * Math.PI * 18;
+    const f = w0 ? Math.max(.05, Math.min(1, (w0.p.t - w0.p.lo) / Math.max(1, w0.p.hi - w0.p.lo))) : 0;
+    const wring = `<button class="ring-item wx" data-a="toggle" aria-expanded="${st.expanded}" aria-controls="${st.uid}-wx" aria-label="${w0 ? `Weather, ${esc(w0.c.name)}, ${T(st, w0.p.t)}, ${COND[w0.cond]}.` : !st.cities.length ? 'Weather: add a city.' : 'Weather unavailable.'} ${st.expanded ? 'Hide' : 'Show'} forecast"><span class="ring-wrap"><svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><circle class="trk" cx="22" cy="22" r="18"/>${w0 ? `<circle class="fil" cx="22" cy="22" r="18" stroke="${tcol(w0.p.t)}" stroke-dasharray="${(f * C).toFixed(1)} ${C.toFixed(1)}"/>` : ''}</svg><span class="ring-val">${w0 ? T(st, w0.p.t) : !st.cities.length ? '+' : '—'}</span></span><span class="ring-lab">WEATHER</span><span class="ring-det">${w0 ? COND[w0.cond] : !st.cities.length ? 'Add a city' : 'Unavailable'}</span></button>`;
+    const rings = `<section class="rings" aria-label="System and weather">${ring('CPU', 34, '8 cores', 'var(--accent)')}${ring('RAM', 61, '19.4 GB', 'var(--accent)')}${wring}</section>`;
+    if (!st.expanded) return `<div class="measure"><div class="panel">${MEDIA()}${rings}</div></div>`;
+    const a = activeCity(st);
+    let body = '';
+    if (has) {
+      const w = wx(a);
+      const fr = Math.max(0, Math.min(1, (w.lm - w.p.rise) / (w.p.set - w.p.rise)));
+      const ang = Math.PI * (1 - fr); const sx = 65 + Math.cos(ang) * 52, sy = 66 - Math.sin(ang) * 52;
+      const up = w.lm > w.p.rise && w.lm < w.p.set;
+      const gauge = `<div class="gauge"><svg viewBox="0 0 130 74" role="img" aria-label="Daylight: sunrise ${fmtTime(w.p.rise)}, sunset ${fmtTime(w.p.set)}${up ? `, ${Math.round(fr * 100)}% of daylight passed` : ', sun is down'}"><path d="M13 66 A52 52 0 0 1 117 66" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="3" stroke-dasharray="2 4"/>${up ? `<path d="M13 66 A52 52 0 0 1 ${sx.toFixed(1)} ${sy.toFixed(1)}" fill="none" stroke="#ffd54f" stroke-width="3" stroke-linecap="round"/><circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="5" fill="#ffd54f"/>` : ''}<line x1="4" y1="66" x2="126" y2="66" stroke="rgba(255,255,255,.15)"/><text x="65" y="58" text-anchor="middle" fill="#fbfdff" font-size="22" font-weight="300">${T(st, w.p.t)}</text></svg><div class="facts"><b>${COND[w.cond]}</b><span>Feels ${T(st, w.p.feels)} · H ${T(st, w.p.hi)} L ${T(st, w.p.lo)}</span><span>↑ ${fmtTime(w.p.rise)} · ↓ ${fmtTime(w.p.set)}</span><span class="sub">${up ? `${Math.floor((w.p.set - w.lm) / 60)} h ${(w.p.set - w.lm) % 60} m of daylight left` : 'After dark'}</span></div></div>`;
+      body = `${gauge}${precip(w)}${hourly(st, w, 12)}${daily(st, w, 5)}${tiles(st, w, ['wind', 'uv', 'aqi'])}`;
+    }
+    const head = st.cities.length ? `<div class="bhead"><button class="citybtn" data-a="manage" aria-haspopup="dialog" aria-expanded="${st.view === 'manage'}">${a === st.def ? '<span class="star" aria-label="Default">★</span>' : ''}${esc(cityLabel(st, a))} ${SVGI.chev}</button><span class="sub" style="font-size:11.5px">${fmtTime(localMin(CITY[a]))} local</span><span style="margin-left:auto">${unitsSeg(st)}</span></div>` : '';
+    const pop = st.view === 'manage' ? `<div class="pop" role="dialog" aria-label="Cities" style="top:auto;bottom:12px">${manager(st)}</div>` : '';
+    return `<div class="measure"><div class="panel ${st.demo === 'stale' ? 'stale' : ''}">${MINI(false)}${rings}<section id="${st.uid}-wx" aria-label="Weather" style="display:flex;flex-direction:column;gap:10px">${head}${wrapState(st, body)}${has ? `<div class="wfoot">${updated(st)}</div>` : ''}</section>${pop}</div></div>`;
+  };
+
+  // F — timeline + palette
+  function spark(st, w, wdt = 70, h = 22) {
+    const ts = w.hours.slice(0, 12).map((x) => x.t); const mn = Math.min(...ts), mx = Math.max(...ts) + .01;
+    const d = ts.map((t, i) => `${i ? 'L' : 'M'}${(i * (wdt - 4) / 11 + 2).toFixed(1)} ${(h - 3 - ((t - mn) / (mx - mn)) * (h - 6)).toFixed(1)}`).join(' ');
+    return `<svg class="sumspark" width="${wdt}" height="${h}" viewBox="0 0 ${wdt} ${h}" aria-hidden="true"><path d="${d}" fill="none" stroke="${tcol(ts[0])}" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+  }
+  function chartF(st, w) {
+    const W = 346, H = 150, top = 14, bot = 118; const hs = w.hours; const ts = hs.map((h) => h.t); const mn = Math.min(...ts) - 1, mx = Math.max(...ts) + 1;
+    const X = (i) => 8 + i * ((W - 16) / 23), Y = (t) => bot - 18 - ((t - mn) / (mx - mn)) * (bot - top - 30);
+    let night = ''; hs.forEach((h, i) => { const mm = h.h * 60 + 30; if (mm < w.p.rise || mm > w.p.set) night += `<rect x="${X(i) - (W - 16) / 46}" y="0" width="${(W - 16) / 23 + .5}" height="${bot}" fill="rgba(90,110,220,.16)"/>`; });
+    const bars = hs.map((h, i) => h.pp >= 10 ? `<rect x="${X(i) - 4}" y="${bot - (h.pp / 100) * 36}" width="8" height="${(h.pp / 100) * 36}" rx="1.5" fill="#8aa7ff" opacity=".55"/>` : '').join('');
+    const path = hs.map((h, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(h.t).toFixed(1)}`).join(' ');
+    const s = st.scrub; const sh = hs[s];
+    const labels = [0, 6, 12, 18, 23].map((i) => `<text x="${X(i)}" y="${H - 16}" fill="rgba(222,230,248,.5)" font-size="9.5" text-anchor="middle">${i ? fmtHour(hs[i].h).replace(' ', '') : 'Now'}</text>`).join('');
+    const svg = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${night}<line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="rgba(255,255,255,.1)"/>${bars}<path d="${path}" fill="none" stroke="${tcol(sh.t)}" stroke-width="2" stroke-linejoin="round"/><line x1="${X(s)}" y1="4" x2="${X(s)}" y2="${bot}" stroke="rgba(255,255,255,.55)" stroke-dasharray="2 3"/><circle cx="${X(s)}" cy="${Y(sh.t)}" r="4.5" fill="#fff" stroke="${tcol(sh.t)}" stroke-width="2"/>${labels}<text x="${W - 6}" y="12" fill="rgba(222,230,248,.45)" font-size="9" text-anchor="end">bars = rain chance · shade = night</text></svg>`;
+    const vt = `${s ? fmtHour(sh.h) : 'Now'}: ${T(st, sh.t)}, ${COND[sh.cond]}, ${sh.pp}% rain, wind ${WIND(st, sh.wind)}`;
+    const readout = `<div class="readout" aria-hidden="true"><span class="rt">${T(st, sh.t)}</span><span class="r1">${s ? fmtHour(sh.h) : 'Now'} · ${COND[sh.cond]}</span><span class="r2"><span class="rainc">${sh.pp}% rain</span> · Wind ${WIND(st, sh.wind)} · UV ${sh.uv} · Humidity ${sh.hum}%</span></div>`;
+    const table = `<table class="vh"><caption>Next 24 hours</caption>${hs.map((h) => `<tr><td>${fmtHour(h.h)}</td><td>${T(st, h.t)}</td><td>${COND[h.cond]}</td><td>${h.pp}%</td></tr>`).join('')}</table>`;
+    return `${readout}<div class="chart" data-chart tabindex="0" role="slider" aria-label="24-hour forecast" aria-valuemin="0" aria-valuemax="23" aria-valuenow="${s}" aria-valuetext="${esc(vt)}">${svg}</div>${table}`;
+  }
+  function paletteItems(st) {
+    const q = norm(st.q.trim());
+    const saved = st.cities.filter((id) => !q || norm(CITY[id].name + ' ' + CITY[id].region + ' ' + CITY[id].ab).includes(q)).map((id) => ({ k: 'saved', id }));
+    const fresh = q.length >= 2 ? search(st.q).filter((id) => !st.cities.includes(id)).map((id) => ({ k: 'new', id })) : [];
+    return { saved, fresh, all: [...saved, ...fresh] };
+  }
+  function paletteHTML(st) {
+    const { saved, fresh, all } = paletteItems(st);
+    const idx = Math.min(Math.max(st.resIdx, 0), Math.max(all.length - 1, 0));
+    let n = -1;
+    const row = (it) => { n++; const c = CITY[it.id]; const w = wx(it.id); const sel = n === idx; const nm = esc(cityLabel(st, it.id)); return `<li role="option" id="${st.uid}-po${n}" aria-selected="${sel}" data-a="${it.k === 'saved' ? 'pick' : 'add'}" data-id="${it.id}">${icon(w.cond, 18)}<span><b style="color:var(--strong)">${it.k === 'saved' && it.id === st.def ? '★ ' : ''}${esc(c.name)}</b> <span class="rg">${esc(c.region)}, ${esc(c.country)} · ${fmtTime(localMin(c))}</span></span>${it.k === 'saved' ? `<span class="tabnum">${T(st, w.p.t)}</span><span class="acts">${sel ? `<button class="iconbtn" data-a="star" data-id="${it.id}" aria-label="Make ${nm} default" title="Default (Ctrl+D)" style="color:${it.id === st.def ? 'var(--warn)' : ''}">${it.id === st.def ? '★' : '☆'}</button><button class="iconbtn" data-a="rm" data-id="${it.id}" aria-label="Remove ${nm}" title="Remove (Del)">${SVGI.x}</button>` : ''}</span>` : `<span class="k">Add ↵</span><span></span>`}</li>`; };
+    const list = `${saved.length ? `<div class="grp">Saved</div>${saved.map(row).join('')}` : ''}${fresh.length ? `<div class="grp">Add a city</div>${fresh.map(row).join('')}` : ''}`;
+    const emptyMsg = !all.length ? `<div class="hint" style="padding:6px;color:var(--subtle);font-size:11.5px">${st.q.trim().length < 2 ? 'Type to search for a city to add.' : `No cities match "${esc(st.q)}".`}</div>` : '';
+    return { html: `<ul role="listbox" id="${st.uid}-plb" aria-label="Cities">${list}</ul>${emptyMsg}<span class="vh" role="status">${all.length} cities</span>`, idx, all };
+  }
+  DIRS.F = (st) => {
+    const has = st.cities.length && st.demo !== 'error';
+    if (!st.expanded) { const extra = has ? spark(st, wx(st.def)) : ''; return `<div class="measure"><div class="panel">${MEDIA()}${RINGS()}${sumRow(st, extra)}</div></div>`; }
+    const a = activeCity(st);
+    const head = st.cities.length ? `<div class="bhead"><button class="citybtn" data-a="palette" aria-haspopup="dialog" aria-expanded="${st.view === 'palette'}" title="Switch or add city (/)">${a === st.def ? '<span class="star" aria-label="Default">★</span>' : ''}${esc(cityLabel(st, a))} ${SVGI.chev}</button><kbd title="Press / to switch city">/</kbd><span style="margin-left:auto">${unitsSeg(st)}</span></div>` : '';
+    let body = '';
+    if (has) { const w = wx(a); body = `<div class="cur" style="grid-template-columns:1fr auto"><div><span class="cond">${COND[w.cond]}</span> <span class="feel">· Feels ${T(st, w.p.feels)} · ${esc(w.p.head)}</span></div><div class="hl">H <b>${T(st, w.p.hi)}</b> L <b>${T(st, w.p.lo)}</b></div></div>${chartF(st, w)}<table class="tbl" aria-label="7-day forecast"><tbody>${w.days.map((d) => `<tr><td>${d.name}</td><td class="w">${icon(d.cond, 16)}</td><td class="rainc">${d.pp >= 20 ? d.pp + '%' : ''}</td><td style="text-align:right;color:var(--subtle)">${T(st, d.lo)}</td><td style="width:90px;padding:0 6px">${rangeBar(st, d, Math.min(...w.days.map((x) => x.lo)), Math.max(...w.days.map((x) => x.hi)))}</td><td style="color:var(--strong);font-weight:600">${T(st, d.hi)}</td></tr>`).join('')}</tbody></table>`; }
+    let pal = '';
+    if (st.view === 'palette') { const p = paletteHTML(st); pal = `<div class="palette" role="dialog" aria-label="Switch or add city"><div class="cb"><label class="vh" for="${st.uid}-pq">Switch or add a city</label>${SVGI.mag}<input id="${st.uid}-pq" data-pq data-fk="pq" role="combobox" aria-expanded="true" aria-controls="${st.uid}-plb" aria-activedescendant="${p.all.length ? st.uid + '-po' + p.idx : ''}" autocomplete="off" spellcheck="false" placeholder="Switch or add a city…" value="${esc(st.q)}"></div><div data-plist>${p.html}</div>${undoBar(st)}<div class="hintbar"><span><kbd>↑↓</kbd> move</span><span><kbd>↵</kbd> switch / add</span><span><kbd>Alt</kbd>+<kbd>↑↓</kbd> reorder</span><span><kbd>Ctrl</kbd>+<kbd>D</kbd> default</span><span><kbd>Del</kbd> remove</span><span><kbd>Esc</kbd> close</span></div></div>`; }
+    return `<div class="measure"><div class="panel ${st.demo === 'stale' ? 'stale' : ''}">${MINI()}${sumRowHeader(st)}<section id="${st.uid}-wx" aria-label="Weather" style="display:flex;flex-direction:column;gap:10px">${head}${wrapState(st, body)}${has ? `<div class="wfoot">${updated(st)}<span>No location services</span></div>` : ''}</section>${pal}</div></div>`;
+  };
+
+  // G — city board
+  DIRS.G = (st) => {
+    const has = st.cities.length && st.demo !== 'error';
+    if (!st.expanded) { const others = has ? st.cities.filter((x) => x !== st.def).slice(0, 2).map((id) => `${esc(CITY[id].name)} ${T(st, wx(id).p.t)}`).join(' · ') : ''; return `<div class="measure"><div class="panel">${MEDIA()}${RINGS()}${sumRow(st, others ? `<span style="display:block;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${others}">${others}</span>` : '')}</div></div>`; }
+    let body;
+    if (!st.cities.length) body = empty(st);
+    else if (st.demo === 'error') body = errCard();
+    else if (st.view === 'detail') {
+      const a = activeCity(st); const w = wx(a);
+      body = `<div class="bhead"><button class="backbtn" data-a="back">${SVGI.left} All cities</button><span style="margin-left:auto">${unitsSeg(st)}</span></div>${staleBanner(st)}<div class="wdata" style="display:flex;flex-direction:column;gap:10px">${cur(st, w)}${precip(w)}${hourly(st, w, 12)}${daily(st, w, 5)}${tiles(st, w, ['wind', 'uv', 'sun'])}</div>`;
+    } else if (st.edit) {
+      body = `<div class="bhead"><b style="color:var(--strong)">Edit cities</b><button class="btn" data-a="edit" style="margin-left:auto">Done</button></div><ol class="board" aria-label="Saved cities, in order">${st.cities.map((id, i) => { const c = CITY[id]; const n = esc(cityLabel(st, id)); return `<li class="erow" data-row="${id}"><button class="starbtn" data-a="star" data-id="${id}" aria-pressed="${id === st.def}" aria-label="Default city: ${n}">${id === st.def ? '★' : '☆'}</button><span class="nm"><b>${n}</b><span>${esc(c.region)}, ${esc(c.cc)}</span></span><button class="iconbtn" data-a="up" data-id="${id}" aria-label="Move ${n} up" ${i === 0 ? 'disabled' : ''}>${SVGI.up}</button><button class="iconbtn" data-a="down" data-id="${id}" aria-label="Move ${n} down" ${i === st.cities.length - 1 ? 'disabled' : ''}>${SVGI.down}</button><button class="iconbtn" data-a="rm" data-id="${id}" aria-label="Remove ${n}">${SVGI.x}</button></li>`; }).join('')}</ol>${combobox(st, 'Add a city…')}${undoBar(st)}<p class="fine">No location services. Only cities you add appear here.</p>`;
+    } else {
+      const rows = st.cities.map((id) => { const w = wx(id); const d = w.days[0]; return `<li><button class="brow" data-a="drill" data-id="${id}" data-fk="row:${id}" aria-label="${esc(cityLabel(st, id))}${id === st.def ? ', default' : ''}, ${fmtTime(w.lm)}, ${T(st, w.p.t)}, ${COND[w.cond]}, high ${T(st, d.hi)}, low ${T(st, d.lo)}"><span class="nm"><b>${esc(cityLabel(st, id))}</b>${id === st.def ? '<i class="star" aria-hidden="true">★</i>' : ''}<span>${fmtTime(w.lm)} · ${COND[w.cond]}</span></span>${icon(w.cond, 20)}<span class="rng"><span class="lh"><span>${T(st, d.lo)}</span><span>${T(st, d.hi)}</span></span>${rangeBar(st, d, d.lo, d.hi, w.p.t)}</span><span class="now">${T(st, w.p.t)}</span></button></li>`; }).join('');
+      body = `<div class="bhead"><b style="color:var(--strong)">Cities</b><span class="sub" style="font-size:11.5px">${st.cities.length}</span><span style="margin-left:auto;display:flex;gap:6px">${unitsSeg(st)}<button class="btn ghost" data-a="edit">Edit</button></span></div>${staleBanner(st)}<ul class="board wdata" aria-label="Saved cities">${rows}</ul><div class="wfoot">${updated(st)}<span>Select a city for its forecast</span></div>`;
+    }
+    return `<div class="measure"><div class="panel ${st.demo === 'stale' ? 'stale' : ''}">${MINI()}${sumRowHeader(st)}<section id="${st.uid}-wx" aria-label="Weather" style="display:flex;flex-direction:column;gap:10px">${body}</section></div></div>`;
+  };
+
+  /* -------------------------------------------------------------- render */
+  const reduced = () => document.body.classList.contains('rm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const keyOf = (el) => el.dataset.fk || (el.dataset.a ? `${el.dataset.a}:${el.dataset.id || el.dataset.u || el.dataset.v || ''}` : null);
+  function render(st) {
+    const stage = st.el.querySelector('.stage');
+    const prev = stage.querySelector('.measure'); const oldH = prev ? prev.getBoundingClientRect().height : 0;
+    const ae = document.activeElement; const fk = ae && stage.contains(ae) ? keyOf(ae) : null;
+    const scrolls = {}; stage.querySelectorAll('[data-scroll]').forEach((s) => { scrolls[s.dataset.scroll] = s.scrollLeft; });
+    stage.innerHTML = DIRS[st.dir](st) + (st.toast ? `<div class="toast" role="status">${esc(st.toast)}</div>` : '');
+    stage.querySelectorAll('[data-scroll]').forEach((s) => { if (scrolls[s.dataset.scroll] != null) s.scrollLeft = scrolls[s.dataset.scroll]; });
+    const m = stage.querySelector('.measure'); const newH = m.getBoundingClientRect().height;
+    if (oldH && Math.abs(newH - oldH) > 2 && !reduced()) {
+      m.style.height = oldH + 'px'; m.style.overflow = 'hidden'; void m.offsetHeight;
+      m.style.transition = 'height 240ms cubic-bezier(.2,.8,.2,1)'; m.style.height = newH + 'px';
+      const done = () => { m.style.height = ''; m.style.transition = ''; m.style.overflow = ''; };
+      m.addEventListener('transitionend', done, { once: true }); setTimeout(done, 400);
+    }
+    st.el.querySelector('.sizecap').innerHTML = `window <b>380 × ${Math.round(newH + 8)}</b> <span>(mockup measure · today 380 × 292)</span>`;
+    // demo buttons
+    st.el.querySelectorAll('.demo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.demo === st.demo)));
+    // focus
+    let target = null;
+    if (st.focusNext) { target = stage.querySelector(st.focusNext); st.focusNext = null; }
+    else if (fk) { target = [...stage.querySelectorAll('button, input, [tabindex]')].find((el) => keyOf(el) === fk && !el.disabled); }
+    if (!target && fk) target = stage.querySelector('.panel');
+    if (target) { target.focus({ preventScroll: true }); if (target.matches('input')) { const v = target.value; target.setSelectionRange(v.length, v.length); } }
+  }
+  function renderResults(st) {
+    const box = st.el.querySelector('[data-results]'); const inp = st.el.querySelector('[data-q]'); if (!box || !inp) return;
+    box.innerHTML = resultsHTML(st);
+    inp.setAttribute('aria-expanded', String(st.q.trim().length >= 2 && st.results.length > 0 && !st.searching));
+    if (st.resIdx >= 0) inp.setAttribute('aria-activedescendant', `${st.uid}-opt${st.resIdx}`); else inp.removeAttribute('aria-activedescendant');
+    const sel = box.querySelector('[aria-selected="true"]'); if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+  function renderPalette(st) {
+    const box = st.el.querySelector('[data-plist]'); const inp = st.el.querySelector('[data-pq]'); if (!box) return;
+    const p = paletteHTML(st); st.resIdx = p.idx; box.innerHTML = p.html;
+    if (p.all.length) inp.setAttribute('aria-activedescendant', `${st.uid}-po${p.idx}`); else inp.removeAttribute('aria-activedescendant');
+    const sel = box.querySelector('[aria-selected="true"]'); if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+  function toast(st, msg) { st.toast = msg; render(st); clearTimeout(st._tt); st._tt = setTimeout(() => { st.toast = ''; const t = st.el.querySelector('.toast'); if (t) t.remove(); }, 1600); }
+
+  /* ------------------------------------------------------------- actions */
+  let searchTimer = 0;
+  function runSearch(st) {
+    clearTimeout(searchTimer);
+    st.resIdx = -1; st.searchErr = false;
+    if (st.q.trim().length < 2) { st.results = []; st.searching = false; renderResults(st); return; }
+    st.searching = true; renderResults(st);
+    searchTimer = setTimeout(() => { st.searching = false; if (/fail/i.test(st.q)) { st.searchErr = true; st.results = []; } else { st.results = search(st.q); st.resIdx = st.results.findIndex((id) => !st.cities.includes(id)); } renderResults(st); }, 260);
+  }
+  function addCity(st, id) {
+    if (!id || st.cities.includes(id)) return;
+    const wasEmpty = !st.cities.length;
+    st.cities.push(id); if (wasEmpty) { st.def = id; st.demo = 'live'; st.backup = null; }
+    st.active = id; st.q = ''; st.results = []; st.resIdx = -1; st.undo = null;
+    if (wasEmpty) { st.view = 'main'; st.expanded = true; st.tab = 'weather'; st.focusNext = '[aria-selected="true"][role="tab"], .twin, .sumrow, .brow, .ring-item.wx'; toast(st, `${CITY[id].name} added as default`); return; }
+    if (st.dir === 'F') { st.view = 'main'; st.focusNext = '[data-chart]'; toast(st, `Added ${CITY[id].name}`); return; }
+    st.focusNext = '[data-q]'; toast(st, `Added ${cityLabel(st, id)}`);
+  }
+  function removeCity(st, id) {
+    const i = st.cities.indexOf(id); if (i < 0) return;
+    st.undo = { id, i, wasDef: st.def === id };
+    st.cities.splice(i, 1);
+    if (st.def === id) st.def = st.cities[0] || null;
+    if (st.active === id) st.active = st.def;
+    if (!st.cities.length) { st.view = 'main'; st.edit = false; st.focusNext = '[data-q]'; }
+    else st.focusNext = '[data-a="undo"]';
+    render(st);
+  }
+  function move(st, id, d) {
+    const i = st.cities.indexOf(id), j = i + d; if (i < 0 || j < 0 || j >= st.cities.length) return;
+    [st.cities[i], st.cities[j]] = [st.cities[j], st.cities[i]];
+    st.focusNext = `[data-a="${d < 0 ? 'up' : 'down'}"][data-id="${id}"]:not(:disabled), [data-a="${d < 0 ? 'down' : 'up'}"][data-id="${id}"], [data-row="${id}"] button`;
+    render(st);
+  }
+  const ACT = {
+    toggle(st) { st.expanded = !st.expanded; st.view = 'main'; st.edit = false; st.focusNext = '[data-a="toggle"]'; render(st); },
+    tab(st, el) { st.tab = el.dataset.v; st.view = 'main'; st.focusNext = `[data-a="tab"][data-v="${st.tab}"]`; render(st); },
+    city(st, el) { st.active = el.dataset.id; st.scrub = 0; st.focusNext = `[data-a="city"][data-id="${st.active}"]`; render(st); },
+    page(st, el) { const i = st.cities.indexOf(activeCity(st)) + Number(el.dataset.v); if (i >= 0 && i < st.cities.length) { st.active = st.cities[i]; render(st); } },
+    manage(st) { st.view = st.view === 'manage' ? 'main' : 'manage'; st.q = ''; st.results = []; st.undo = null; st.focusNext = st.view === 'manage' ? '[data-q]' : '[data-a="manage"]'; render(st); },
+    closeMgr(st) { st.view = 'main'; st.undo = null; st.focusNext = '[data-a="manage"]'; render(st); },
+    palette(st) { st.view = 'palette'; st.q = ''; st.resIdx = 0; st.undo = null; st.focusNext = '[data-pq]'; render(st); },
+    add(st, el) { addCity(st, el.dataset.id); if (st.dir === 'F' || !st.toast) render(st); },
+    pick(st, el) { st.active = el.dataset.id; st.view = 'main'; st.undo = null; st.focusNext = st.dir === 'F' ? '[data-chart]' : '[data-a="manage"], [data-a="city"][aria-selected="true"]'; render(st); },
+    star(st, el) { st.def = el.dataset.id; st.focusNext = `[data-a="star"][data-id="${st.def}"]`; render(st); },
+    up(st, el) { move(st, el.dataset.id, -1); },
+    down(st, el) { move(st, el.dataset.id, 1); },
+    rm(st, el) { removeCity(st, el.dataset.id); },
+    undo(st) { const u = st.undo; if (!u) return; st.cities.splice(u.i, 0, u.id); if (u.wasDef || !st.def) st.def = u.id; st.undo = null; st.focusNext = `[data-row="${u.id}"] button, [data-id="${u.id}"]`; render(st); },
+    units(st, el) { st.units = el.dataset.u; render(st); },
+    retry(st) { st.refreshing = true; if (st.demo === 'error') { st.demo = 'live'; } render(st); setTimeout(() => { st.refreshing = false; st.demo = 'live'; render(st); }, 700); },
+    research(st) { st.q = st.q.replace(/fail/i, '').trim() || 'spring'; const inp = st.el.querySelector('[data-q]'); if (inp) inp.value = st.q; runSearch(st); },
+    edit(st) { st.edit = !st.edit; st.q = ''; st.results = []; st.undo = null; st.focusNext = st.edit ? '[data-q]' : '[data-a="edit"]'; render(st); },
+    drill(st, el) { st.active = el.dataset.id; st.view = 'detail'; st.from = el.dataset.id; st.focusNext = '[data-a="back"]'; render(st); },
+    back(st) { st.view = 'main'; st.focusNext = `[data-fk="row:${st.from}"]`; render(st); },
+  };
+  function setDemo(st, d) {
+    if (d === 'empty') { if (st.cities.length) st.backup = { cities: [...st.cities], def: st.def, active: st.active }; st.cities = []; st.def = null; st.active = null; st.view = 'main'; st.edit = false; }
+    else if (st.backup && !st.cities.length) { Object.assign(st, st.backup); st.backup = null; }
+    else if (!st.cities.length) { st.cities = ['sea', 'spi', 'tok', 'aus']; st.def = st.active = 'sea'; }
+    st.demo = d === 'empty' ? 'live' : d; st._demoLabel = d; render(st);
+    st.el.querySelectorAll('.demo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.demo === d)));
+  }
+
+  /* -------------------------------------------------------------- events */
+  function bind(st) {
+    const el = st.el;
+    el.addEventListener('click', (e) => {
+      const db = e.target.closest('[data-demo]'); if (db) { setDemo(st, db.dataset.demo); return; }
+      const t = e.target.closest('[data-a]'); if (!t || !el.contains(t) || t.disabled || t.getAttribute('aria-disabled') === 'true') return;
+      e.stopPropagation(); ACT[t.dataset.a]?.(st, t);
+    });
+    el.addEventListener('input', (e) => {
+      if (e.target.matches('[data-q]')) { st.q = e.target.value; runSearch(st); }
+      else if (e.target.matches('[data-pq]')) { st.q = e.target.value; st.resIdx = 0; renderPalette(st); }
+    });
+    el.addEventListener('pointermove', (e) => {
+      const c = e.target.closest('[data-chart]'); if (!c) return;
+      const r = c.getBoundingClientRect(); const i = Math.max(0, Math.min(23, Math.round(((e.clientX - r.left) / r.width * 346 - 8) / ((346 - 16) / 23))));
+      if (i !== st.scrub) { st.scrub = i; st.focusNext = document.activeElement === c ? '[data-chart]' : null; render(st); }
+    });
+    el.addEventListener('keydown', (e) => {
+      const t = e.target;
+      // combobox (shared search)
+      if (t.matches('[data-q]')) {
+        const n = st.results.length;
+        if (e.key === 'ArrowDown' && n) { e.preventDefault(); st.resIdx = (st.resIdx + 1) % n; renderResults(st); return; }
+        if (e.key === 'ArrowUp' && n) { e.preventDefault(); st.resIdx = (st.resIdx - 1 + n) % n; renderResults(st); return; }
+        if (e.key === 'Enter') { e.preventDefault(); const id = st.results[st.resIdx >= 0 ? st.resIdx : 0]; if (id && !st.cities.includes(id)) { addCity(st, id); if (!st.toast) render(st); } return; }
+        if (e.key === 'Escape' && st.q) { e.preventDefault(); e.stopPropagation(); st.q = ''; t.value = ''; runSearch(st); return; }
+      }
+      // palette
+      if (t.matches('[data-pq]')) {
+        const { all } = paletteItems(st); const n = all.length; const cur = all[st.resIdx];
+        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && cur && cur.k === 'saved') { e.preventDefault(); const i = st.cities.indexOf(cur.id), j = i + (e.key === 'ArrowUp' ? -1 : 1); if (j >= 0 && j < st.cities.length) { [st.cities[i], st.cities[j]] = [st.cities[j], st.cities[i]]; st.resIdx = j; } renderPalette(st); return; }
+        if (e.key === 'ArrowDown' && n) { e.preventDefault(); st.resIdx = (st.resIdx + 1) % n; renderPalette(st); return; }
+        if (e.key === 'ArrowUp' && n) { e.preventDefault(); st.resIdx = (st.resIdx - 1 + n) % n; renderPalette(st); return; }
+        if (e.key === 'Enter' && cur) { e.preventDefault(); if (cur.k === 'saved') { ACT.pick(st, { dataset: { id: cur.id } }); } else { addCity(st, cur.id); } return; }
+        if ((e.key === 'd' || e.key === 'D') && e.ctrlKey && cur && cur.k === 'saved') { e.preventDefault(); st.def = cur.id; renderPalette(st); return; }
+        if (e.key === 'Delete' && cur && cur.k === 'saved') { e.preventDefault(); const i = st.cities.indexOf(cur.id); st.undo = { id: cur.id, i, wasDef: st.def === cur.id }; st.cities.splice(i, 1); if (st.def === cur.id) st.def = st.cities[0] || null; if (st.active === cur.id) st.active = st.def; st.focusNext = '[data-pq]'; render(st); return; }
+      }
+      // chart slider
+      if (t.matches('[data-chart]')) {
+        const map = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 6, PageDown: -6 };
+        if (e.key in map) { e.preventDefault(); st.scrub = Math.max(0, Math.min(23, st.scrub + map[e.key])); st.focusNext = '[data-chart]'; render(st); return; }
+        if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); st.scrub = e.key === 'Home' ? 0 : 23; st.focusNext = '[data-chart]'; render(st); return; }
+      }
+      // tablists (chips, rail, dots, B tabs)
+      if (t.getAttribute('role') === 'tab') {
+        const list = [...t.closest('[role="tablist"]').querySelectorAll('[role="tab"]')]; const i = list.indexOf(t);
+        const vert = t.closest('[role="tablist"]').getAttribute('aria-orientation') === 'vertical';
+        const nextK = vert ? 'ArrowDown' : 'ArrowRight', prevK = vert ? 'ArrowUp' : 'ArrowLeft';
+        let j = -1;
+        if (e.key === nextK) j = (i + 1) % list.length; else if (e.key === prevK) j = (i - 1 + list.length) % list.length; else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = list.length - 1;
+        if (j >= 0) { e.preventDefault(); ACT[list[j].dataset.a](st, list[j]); return; }
+      }
+      // reorder with Alt+arrows in any saved row
+      const row = t.closest('[data-row]');
+      if (row && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(st, row.dataset.row, e.key === 'ArrowUp' ? -1 : 1); st.focusNext = null; const b = st.el.querySelector(`[data-row="${row.dataset.row}"] button`); if (b) b.focus(); return; }
+      // G board arrows
+      if (t.matches('.brow') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); const rows = [...st.el.querySelectorAll('.brow')]; const i = rows.indexOf(t); rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus(); return; }
+      // "/" palette in F
+      if (st.dir === 'F' && e.key === '/' && !t.matches('input') && st.expanded && st.cities.length) { e.preventDefault(); ACT.palette(st); return; }
+      // Escape ladder
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (st.view === 'manage') return ACT.closeMgr(st);
+        if (st.view === 'palette') { st.view = 'main'; st.undo = null; st.focusNext = '[data-a="palette"]'; return render(st); }
+        if (st.view === 'detail') return ACT.back(st);
+        if (st.edit) return ACT.edit(st);
+        if (st.dir === 'B' && st.tab === 'weather') { st.tab = 'media'; st.focusNext = '[data-a="tab"][data-v="media"]'; return toast(st, 'Esc: back to Media (next Esc closes panel)'); }
+        if (st.expanded && st.dir !== 'B') { st.expanded = false; st.focusNext = '[data-a="toggle"]'; return render(st); }
+        return toast(st, 'Esc would close the native panel');
+      }
+    });
+  }
+
+  /* ---------------------------------------------------------------- boot */
+  document.querySelectorAll('.stagewrap').forEach((el) => {
+    const dir = el.dataset.dir, start = el.dataset.start;
+    const pillHint = dir === 'D' && start === 'collapsed' ? `<span class="wxh" title="Optional: condition glyph (shown when idle)">${icon('rain', 13)}</span>` : '';
+    el.innerHTML = `<div class="stagecap"><b>${start === 'collapsed' ? 'Starts collapsed' : 'Starts expanded'}</b><div class="demo" role="group" aria-label="Preview state"><button data-demo="live" aria-pressed="true">Live</button><button data-demo="empty">Empty</button><button data-demo="stale">Offline (stale)</button><button data-demo="error">Error</button></div></div>
+      <div class="desk"><div class="mbar"><span class="ws">1 2 3</span><div class="pill" aria-hidden="true"><span class="pp">${SVGI.pause.replace('width="16" height="16"', 'width="9" height="9"')}</span><span class="bars">${Array.from({ length: 9 }, (_, i) => `<i style="animation-delay:${-Math.abs(4 - i) * 120}ms"></i>`).join('')}</span>${pillHint}</div><span class="clock">Mon 2:14 PM</span></div><div class="stage"></div><div class="sizecap"></div></div>`;
+    const st = newState(dir, start, el);
+    STAGES.push(st); bind(st); render(st);
+  });
+  const rmT = document.getElementById('rmToggle');
+  rmT.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.body.classList.toggle('rm', rmT.checked);
+  rmT.addEventListener('change', () => document.body.classList.toggle('rm', rmT.checked));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+* Add font size to theming settings for top bar, and bottom bar. Also allow ctrl+/- to increase/reduce font size in the stack editor browser. Also ctrl+mouse scroll should work too.
+* Fix issue with clicking quick launch or sound settings takes too long. This might be the case with other menus.
+* ~Audit the closing/dismissal behavior of all menus. It should be consistent and intuitive.

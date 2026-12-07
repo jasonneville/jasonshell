@@ -2,7 +2,8 @@
 //! includes it by path.
 //!
 //! The panel is centred on the pill, clamped into the monitor work area, and always sits one margin BELOW the top
-//! bar's outer bottom edge: it never overlaps the bar.
+//! bar's outer bottom edge: it never overlaps the bar. A work area too short for the window shrinks its height so
+//! the bottom stays one margin inside the work area.
 
 /// A physical-pixel rectangle; `right` and `bottom` are exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,7 +15,7 @@ pub struct PxRect {
 }
 
 pub const PANEL_WIDTH_LOGICAL: f64 = 380.0;
-pub const PANEL_HEIGHT_LOGICAL: f64 = 292.0;
+pub const PANEL_HEIGHT_LOGICAL: f64 = 600.0;
 pub const PANEL_MARGIN_LOGICAL: f64 = 8.0;
 
 fn to_i32(value: i64) -> i32 {
@@ -48,6 +49,9 @@ pub fn panel_rect(
 }
 
 /// [`panel_rect`] with the size and margin as parameters (the network card window reuses the same rules).
+/// `height = min(round(height_logical * scale), work.bottom - top - margin)` (at least 1) with
+/// `top = top_bar.bottom + margin`, so the window never extends past the work area unless it is too short to hold
+/// even one pixel.
 #[allow(clippy::too_many_arguments)]
 pub fn anchored_rect(
     top_bar: PxRect,
@@ -72,7 +76,6 @@ pub fn anchored_rect(
     let width = px(width_logical, scale)
         .min(work_width.saturating_sub(margin.saturating_mul(2)))
         .max(1);
-    let height = px(height_logical, scale).max(1);
 
     let anchor_mid = px(anchor_left_logical + anchor_width_logical / 2.0, scale);
     let midpoint = i64::from(top_bar.left).saturating_add(anchor_mid);
@@ -88,6 +91,15 @@ pub fn anchored_rect(
         .min(max_left);
 
     let top = i64::from(top_bar.bottom).saturating_add(margin);
+    // A work area too short for the window shrinks it so the bottom stays one margin inside the work area (the
+    // top sits below the bar, so the room is measured from `top`); a normal screen gets the full fixed size.
+    let height = px(height_logical, scale)
+        .min(
+            i64::from(work_area.bottom)
+                .saturating_sub(top)
+                .saturating_sub(margin),
+        )
+        .max(1);
 
     PxRect {
         left: to_i32(left),

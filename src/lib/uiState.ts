@@ -30,7 +30,7 @@ import type {
 
 export type { UiStateSection, UiStateSectionName, UiStateSnapshot };
 
-export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel'] as const satisfies readonly UiStateSectionName[];
+export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather'] as const satisfies readonly UiStateSectionName[];
 
 /** localStorage keys of the first-paint cache (also the migration source). */
 export const FIRST_PAINT_KEYS = {
@@ -42,7 +42,9 @@ export const FIRST_PAINT_KEYS = {
   /** Mirrored in the legacy shape (`{key: count}`) so an older build still reads it. */
   searchUsage: 'jasonshell.search.usage',
   /** Mirrored in the legacy shape (`{width, height}`). */
-  searchPanel: 'jasonshell.search.centeredPanelSize'
+  searchPanel: 'jasonshell.search.centeredPanelSize',
+  /** Mirrored as the saved weather state object (cities, units, last tab). */
+  weather: 'jasonshell.island.weather.v1'
 } as const;
 
 export interface StorageLike {
@@ -153,6 +155,7 @@ export function mirrorToFirstPaintCache(
   if (changed.has('searchPanel') && panel && typeof panel.width === 'number' && typeof panel.height === 'number') {
     put(FIRST_PAINT_KEYS.searchPanel, { width: panel.width, height: panel.height });
   }
+  if (changed.has('weather') && snapshot.weather?.value != null) put(FIRST_PAINT_KEYS.weather, snapshot.weather.value);
 }
 
 /**
@@ -251,7 +254,8 @@ export class UiStateClient {
     this.#snapshot = next;
     const changed = new Set<UiStateSectionName>();
     for (const name of UI_STATE_SECTIONS) {
-      if (!previous || previous[name].revision !== next[name].revision) changed.add(name);
+      // `?.`: a snapshot from before a section existed has no entry for it.
+      if (!previous || previous[name]?.revision !== next[name]?.revision) changed.add(name);
     }
     mirrorToFirstPaintCache(next, changed, this.#storage());
     for (const listener of [...this.#listeners]) {
@@ -339,7 +343,7 @@ export class UiStateClient {
 
   /** Only the sections Rust does not have yet (all of them when Rust is unreachable). */
   #absentOnly(request: LocalMigration): MigrateUiStateRequest | null {
-    const offered: MigrateUiStateRequest = { preferences: null, themes: null, launcherOrder: null, controlOrder: null, searchUsage: null, searchPanel: null };
+    const offered: MigrateUiStateRequest = { preferences: null, themes: null, launcherOrder: null, controlOrder: null, searchUsage: null, searchPanel: null, weather: null };
     let any = false;
     for (const name of UI_STATE_SECTIONS) {
       const value = request[name];

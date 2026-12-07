@@ -97,6 +97,27 @@ fn is_helper(row: &SearchResult) -> bool {
 }
 
 static FIXTURE_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FIXTURE_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// One fixture root per test process: `target/acc08-fixtures/<pid>`. Statics never drop, so instead of
+/// cleaning up at exit, the first fixture of each run deletes earlier runs' roots (skipping any touched in
+/// the last hour, which may belong to a concurrent run). At most one stale set stays on disk.
+fn fixture_root() -> &'static PathBuf {
+    FIXTURE_ROOT.get_or_init(|| {
+        let parent = std::env::current_dir().unwrap().join("target").join("acc08-fixtures");
+        let own = std::process::id().to_string();
+        let stale_before = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 60);
+        for entry in std::fs::read_dir(&parent).into_iter().flatten().flatten() {
+            let modified = entry.metadata().and_then(|meta| meta.modified());
+            if entry.file_name() != own.as_str() && modified.is_ok_and(|time| time < stale_before) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+        let root = parent.join(own);
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    })
+}
 
 /// Writes a REAL shell link (so `resolve_shortcut_info` can read its target) under a Desktop / Start Menu
 /// style folder, which is what Everything's `is_app_candidate` requires for a `.lnk`.
@@ -104,15 +125,7 @@ static FIXTURE_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// indexed row's path or target) to decide "same program"; a title match alone is not enough.
 fn real_lnk(folder: &str, file: &str, target: &str) -> String {
     let id = FIXTURE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::current_dir()
-        .unwrap()
-        .join("target")
-        .join(format!("acc08-{nanos}-{id}"))
-        .join(folder);
+    let dir = fixture_root().join(id.to_string()).join(folder);
     std::fs::create_dir_all(&dir).unwrap();
     let lnk = dir.join(file);
     write_lnk(&lnk, std::path::Path::new(target));

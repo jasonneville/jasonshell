@@ -7,6 +7,7 @@
 import type {
   AudioPeakSnapshot,
   AudioState,
+  IslandGlance,
   PinnedStackFolder,
   PinnedTaskbarLauncher,
   StateTopic,
@@ -56,4 +57,6 @@ export interface StateTopicPayloads {
   'notification-center': NotificationCenterSnapshot;
   /** Linear output peak level 0..1 (~30 Hz, quantised to 0.01) for the top-bar island pill waveform (top bar only). */
   'audio-peak': AudioPeakSnapshot;
+  /** The island pill's page, units and weather glance (top bar and island panel only). */
+  'island-glance': IslandGlance;
 }

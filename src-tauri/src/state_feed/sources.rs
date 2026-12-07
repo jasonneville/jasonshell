@@ -135,6 +135,12 @@ pub(super) fn snapshot(
         StateTopic::NotificationCenter => json(topic, &crate::notification_center::snapshot(app)),
         // The stored value of the last poll; never a second meter read.
         StateTopic::AudioPeak => json(topic, &crate::audio_peak::snapshot()),
+        // Saved page and units plus the cached weather reading of the chosen city.
+        StateTopic::IslandGlance => {
+            let glance = crate::island_glance::snapshot(app)
+                .map_err(|error| failed(topic, &error.message))?;
+            json(topic, &glance)
+        }
     }
 }
 
@@ -206,6 +212,8 @@ pub(super) fn demand_changed(app: &tauri::AppHandle, topic: StateTopic, active: 
         StateTopic::Media => crate::media_session::stop(),
         StateTopic::VirtualDesktops if active => crate::virtual_desktop::start_watcher(app),
         StateTopic::VirtualDesktops => crate::virtual_desktop::stop_watcher(),
+        StateTopic::IslandGlance if active => crate::island_glance::start(app),
+        StateTopic::IslandGlance => crate::island_glance::stop(),
         StateTopic::Audio if !active => *audio_last() = None,
         StateTopic::SystemStatus if !active => crate::system_status::reset(),
         StateTopic::AudioPeak if !active => crate::audio_peak::reset(),

@@ -7,7 +7,7 @@ export const NOT_HANDLED = Symbol('not-a-ui-state-command');
 
 const DOC_KEY = '__mock_rust_ui_state_v1';
 const CHANNEL = '__mock_rust_ui_state_events';
-const SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel'] as const;
+const SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather'] as const;
 type Section = (typeof SECTIONS)[number];
 type Doc = { revision: number; sections: Record<Section, { revision: number; value: unknown }> };
 type FeedChannel = { onmessage: (message: unknown) => void };
@@ -16,7 +16,15 @@ function emptyDoc(): Doc {
   return { revision: 0, sections: Object.fromEntries(SECTIONS.map((name) => [name, { revision: 0, value: null }])) as Doc['sections'] };
 }
 function readDoc(): Doc {
-  try { return JSON.parse(localStorage.getItem(DOC_KEY) ?? 'null') ?? emptyDoc(); } catch { return emptyDoc(); }
+  try {
+    const stored = JSON.parse(localStorage.getItem(DOC_KEY) ?? 'null') as Partial<Doc> | null;
+    if (!stored) return emptyDoc();
+    // A document stored before a section existed (a seeded onboarding doc, an older fixture) gets it as absent.
+    const doc = emptyDoc();
+    doc.revision = typeof stored.revision === 'number' ? stored.revision : 0;
+    for (const name of SECTIONS) doc.sections[name] = stored.sections?.[name] ?? doc.sections[name];
+    return doc;
+  } catch { return emptyDoc(); }
 }
 function snapshot(doc: Doc, readOnly: string | null) {
   return { revision: doc.revision, readOnly: readOnly !== null, error: readOnly, initial: doc.revision === 0 && readOnly === null, ...doc.sections };
@@ -61,7 +69,7 @@ export function handleUiStateCommand(command: string, args: any): unknown {
     if (command === 'unsubscribe_state' && subscription?.owner === Number(args.owner)) subscription = null;
     return undefined;
   }
-  if (command !== 'save_ui_state' && command !== 'migrate_ui_state_if_absent') return NOT_HANDLED;
+  if (command !== 'save_ui_state' && command !== 'migrate_ui_state_if_absent' && command !== 'save_weather_state') return NOT_HANDLED;
   const commit = () => {
     doc.revision += 1;
     localStorage.setItem(DOC_KEY, JSON.stringify(doc));
@@ -71,6 +79,16 @@ export function handleUiStateCommand(command: string, args: any): unknown {
     return next;
   };
   if (readOnly) throw ipcError('unavailable', readOnly);
+  if (command === 'save_weather_state') {
+    // The island panel's own writer (it has no `save_ui_state` grant): only the `weather` section, optional CAS, returns the new revision.
+    const { value, expectedRevision } = args as { value: unknown; expectedRevision?: number | null };
+    if (flags.failNextSave) { const message = flags.failNextSave; delete flags.failNextSave; throw ipcError('io', message); }
+    const current = doc.sections.weather.revision;
+    if (typeof expectedRevision === 'number' && expectedRevision !== current) throw ipcError('stale', 'Saved weather changed in another window; reload and retry');
+    doc.sections.weather = { revision: current + 1, value };
+    commit();
+    return current + 1;
+  }
   if (command === 'save_ui_state') {
     const { section, expectedRevision, value } = args.request as { section: Section; expectedRevision: number; value: unknown };
     if (flags.failNextSave) { const message = flags.failNextSave; delete flags.failNextSave; throw ipcError('io', message); }
@@ -86,6 +104,17 @@ export function handleUiStateCommand(command: string, args: any): unknown {
     changed = true;
   }
   return { snapshot: changed ? commit() : snapshot(doc, readOnly), skipped: [] };
+}
+
+/** Put a value into a section of the shared document before the page starts (once: an existing section is left alone, so a reload keeps what the page saved). */
+export function seedSectionOnce(name: Section, value: unknown): void {
+  try {
+    const doc = readDoc();
+    if (doc.sections[name].revision !== 0) return;
+    doc.sections[name] = { revision: 1, value };
+    doc.revision += 1;
+    localStorage.setItem(DOC_KEY, JSON.stringify(doc));
+  } catch { /* storage unavailable: the fixture starts without the seed */ }
 }
 
 /**

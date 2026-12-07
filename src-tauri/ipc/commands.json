@@ -1382,6 +1382,15 @@
     "note": "Compare-and-swap per section; Rust notifies the ui-state feed after the commit."
   },
   {
+    "name": "save_weather_state",
+    "path": "weather::save_weather_state",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Writes only the weather UI-state section (saved cities, units, last tab): shape validated and rejected, never clamped; optional compare-and-swap revision; refused once the exit is accepted; the island panel has no generic UI-state writer."
+  },
+  {
     "name": "search_engine",
     "path": "search::search_engine",
     "windows": [
@@ -1440,6 +1449,15 @@
       "notification-center"
     ],
     "thread": "async"
+  },
+  {
+    "name": "set_island_page",
+    "path": "weather::set_island_page",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async",
+    "note": "Writes only lastTab of the weather UI-state section (the pill pager); refused once the exit is accepted; the top bar has no generic UI-state or weather writer."
   },
   {
     "name": "set_master_volume",
@@ -2125,6 +2143,24 @@
     "thread": "main",
     "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
     "note": "State feed: only the matching owner removes a subscription."
+  },
+  {
+    "name": "weather_forecast",
+    "path": "weather::weather_forecast",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Forecast for rounded coordinates from the fixed Open-Meteo HTTPS hosts. Rust authorizes first and refuses once the exit is accepted; 8 s timeout, 512 KiB cap, no redirects off-host; coordinates are never logged or stored; air quality is best effort."
+  },
+  {
+    "name": "weather_search_cities",
+    "path": "weather::weather_search_cities",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "City search by typed name only (no geolocation) against the fixed Open-Meteo geocoding host. Rust authorizes first, validates 2 to 80 characters, refuses once the exit is accepted; the query is never logged or stored."
   },
   {
     "name": "write_stack_terminal",

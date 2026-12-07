@@ -1,0 +1,1273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island panel: Weather tab v2 concepts</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.74);
+    --subtle: rgba(222, 230, 248, 0.56);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --overlay: rgba(255, 255, 255, 0.04);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --good: #5cd695;
+    --moderate: #ffd54f;
+    --serious: #ffa45c;
+    --critical: #ff7789;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code, kbd { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--overlay); }
+  .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* ---------- page ---------- */
+  .page { max-width: 1680px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 8px; color: var(--muted); max-width: 1080px; }
+  .intro { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-top: 14px; }
+  .box { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--overlay); padding: 12px 14px; color: var(--muted); font-size: 12px; }
+  .box h2, .box h3 { margin: 0 0 4px; font-size: 12px; color: var(--strong); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+  .box ul { margin: 4px 0 0; padding-left: 18px; }
+  .box li { margin: 2px 0; }
+  .box b { color: var(--text); font-weight: 600; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 4px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+  .toc a b { color: var(--accent); font-family: var(--mono); font-weight: 600; margin-right: 4px; }
+  .legend-dc { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; font-size: 12px; color: var(--muted); }
+
+  .dc { display: inline-block; border-radius: 999px; padding: 0 7px; font: 600 10.5px/17px var(--mono); border: 1px solid; white-space: nowrap; }
+  .dc.have { color: #a7f0c6; border-color: rgba(92, 214, 149, .5); background: rgba(92, 214, 149, .1); }
+  .dc.om { color: #c8d6ff; border-color: rgba(138, 167, 255, .55); background: rgba(138, 167, 255, .12); }
+  .dc.np { color: #ffd9b3; border-color: rgba(255, 164, 92, .55); background: rgba(255, 164, 92, .12); }
+  .dc.local { color: #e6d6ff; border-color: rgba(205, 184, 255, .5); background: rgba(205, 184, 255, .1); }
+  .dc.schema { color: #ffe7b0; border-color: rgba(255, 213, 79, .5); background: rgba(255, 213, 79, .1); }
+
+  section.concept { margin-top: 56px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+  .chd { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .chd .tag { font: 600 12px var(--mono); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 999px; padding: 1px 9px; }
+  .chd h2 { margin: 0; font-size: 18px; color: var(--strong); font-weight: 600; }
+  .chd p { margin: 0; color: var(--muted); flex-basis: 100%; max-width: 1100px; }
+  .cbody { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 16px; align-items: flex-start; }
+  .fwrap { display: grid; gap: 8px; }
+  .fcap { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; font-size: 11.5px; color: var(--subtle); }
+  .fcap b { color: var(--muted); font-weight: 600; }
+  .fcap code { color: var(--accent); font-size: 11px; }
+  .desk { background: radial-gradient(120% 90% at 50% 0%, #1a2238 0%, #0b0f19 60%); border: 1px solid var(--border-soft); border-radius: 8px; padding: 14px; display: flex; justify-content: center; }
+  .unlock { font-size: 11.5px; color: var(--muted); max-width: 760px; }
+  .unlock b { color: #ffe7b0; font-weight: 600; }
+  .notes { flex: 1 1 320px; max-width: 460px; display: grid; gap: 10px; font-size: 12px; color: var(--muted); }
+  .notes dl { margin: 0; display: grid; gap: 8px; }
+  .notes dt { color: var(--strong); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .notes dd { margin: 2px 0 0; }
+  .notes ul { margin: 2px 0 0; padding-left: 16px; }
+  .notes li { margin: 2px 0; }
+
+  table.cmp { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 12px; }
+  table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+  table.cmp th { color: var(--strong); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; background: rgba(255,255,255,.03); position: sticky; top: 0; }
+  table.cmp td { color: var(--muted); }
+  table.cmp td:first-child { font: 600 12px var(--mono); color: var(--accent); white-space: nowrap; }
+  table.cmp td.rec { color: var(--text); }
+  .pill-rec { display: inline-block; border-radius: 999px; padding: 0 8px; font: 600 11px/18px var(--font); margin-right: 4px; }
+  .pill-rec.now { background: rgba(92, 214, 149, .16); color: #a7f0c6; }
+  .pill-rec.next { background: rgba(138, 167, 255, .16); color: #c8d6ff; }
+  .pill-rec.later { background: rgba(255, 255, 255, .08); color: var(--muted); }
+  .pill-rec.no { background: rgba(255, 119, 137, .14); color: #ffc2cb; }
+
+  /* ---------- panel (mirrors IslandPanelSurface + ambient sky) ---------- */
+  .panel {
+    --fs: #ffffff;
+    --f: rgba(255, 255, 255, .94);
+    --fm: rgba(255, 255, 255, .9);
+    --fsub: rgba(255, 255, 255, .84);
+    --fill-c: rgba(255, 255, 255, .14);
+    --fill-s: rgba(255, 255, 255, .06);
+    --fill-h: rgba(255, 255, 255, .18);
+    --fill-p: rgba(255, 255, 255, .26);
+    --stroke: rgba(255, 255, 255, .12);
+    --danger-fg: #ffd2d8;
+    --sky-base: #10182a; --sky-glow: #22406a; --sky-light: transparent;
+    --rain: #9fb6ff; --curve: #a9c1ff; --warn-text: #ffe7b0; --sheet: #182030;
+    width: 380px; height: 600px;
+    position: relative; isolation: isolate; overflow: hidden;
+    border: 1px solid rgba(227, 235, 255, .14); border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .065);
+    padding: 12px 0; display: flex; flex-direction: column; gap: 8px;
+    color: var(--f); font: 12px/16px var(--font); flex: none;
+  }
+  .panel[data-sky='clear'] { --sky-base: #101a30; --sky-glow: #24467c; --sky-light: #6a5220; --curve: #ffd37a; }
+  .panel[data-sky='night'] { --sky-base: #0e1028; --sky-glow: #23275e; --sky-light: #2a3166; }
+  .panel[data-sky='partly'] { --sky-base: #111a2e; --sky-glow: #2a4166; --sky-light: #574520; --curve: #ffd37a; }
+  .panel[data-sky='partly-night'] { --sky-base: #0f1229; --sky-glow: #262b55; }
+  .panel[data-sky='cloudy'] { --sky-base: #151920; --sky-glow: #343c4a; --curve: #c9d4e6; }
+  .panel[data-sky='fog'] { --sky-base: #16191f; --sky-glow: #383e48; --curve: #c9d4e6; }
+  .panel[data-sky='drizzle'] { --sky-base: #101927; --sky-glow: #263a56; }
+  .panel[data-sky='rain'] { --sky-base: #0f1727; --sky-glow: #21406a; }
+  .panel[data-sky='snow'] { --sky-base: #131b28; --sky-glow: #384860; --curve: #e3ecff; }
+  .panel[data-sky='storm'] { --sky-base: #130e23; --sky-glow: #3a2a62; --sky-light: #4a3a12; --curve: #cdb8ff; }
+  .panel p { margin: 0; }
+  .sky { position: absolute; inset: 0; background: var(--sky-base); z-index: 0; pointer-events: none; overflow: hidden; }
+  .sky i { position: absolute; border-radius: 999px; }
+  .sky .glow { background: var(--sky-glow); filter: blur(64px); height: 70%; left: -25%; top: -35%; width: 150%; }
+  .sky .light { background: var(--sky-light); filter: blur(40px); height: 9rem; right: -3rem; top: -3rem; width: 9rem; }
+  .sky .scrim { border-radius: 0; inset: 0; box-shadow: inset 0 -10rem 8rem -3rem rgb(6 8 14 / .35); }
+  .panel > *:not(.sky) { position: relative; z-index: 1; }
+  .panel > .tip { position: absolute; z-index: 20; }
+
+  /* carousel header */
+  .chead { display: grid; gap: 2px; padding: 0 12px; }
+  .crow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 6px; min-height: 28px; }
+  .nb { justify-self: start; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--fsub); font: 12px/16px var(--font); }
+  .nb:hover, .ib:hover, .ghost:hover, .xbtn:hover { background: var(--fill-h); color: var(--fs); }
+  .ctitle { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--fs); font: 600 16px/22px var(--font); white-space: nowrap; }
+  .peek { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: var(--fm); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
+  .xbtn { justify-self: end; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--fsub); }
+  .xbtn[aria-pressed='true'] { background: var(--fill-p); color: var(--fs); }
+  .xbtn.focus-demo { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .tip { position: absolute; z-index: 20; background: #05070c; border: 1px solid var(--stroke); color: var(--fs); border-radius: 6px; padding: 3px 8px; font: 12px/16px var(--font); white-space: nowrap; pointer-events: none; }
+  .tip kbd { font-size: 10.5px; color: var(--fm); }
+  .cdots { display: flex; gap: 4px; justify-content: center; }
+  .cdot { width: 24px; height: 18px; border: 0; border-radius: 999px; padding: 0; background: transparent; color: var(--fsub); display: inline-flex; align-items: center; justify-content: center; }
+  .cdot[aria-selected='true'] { width: 40px; background: var(--fill-p); color: var(--fs); }
+
+  .pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 16px; overflow: hidden; }
+  .data { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
+  .cols { flex: 1 1 auto; min-height: 0; display: grid; gap: 16px; }
+  .col { min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
+  .col.top { justify-content: flex-start; gap: 10px; }
+  .divider-v { border-left: 1px solid var(--stroke); padding-left: 16px; }
+
+  /* city pager */
+  .pager { display: flex; align-items: center; gap: 4px; }
+  .ib { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--fm); padding: 0; }
+  .ib:disabled { opacity: .38; cursor: default; background: transparent; }
+  .pdots { flex: 1 1 auto; display: flex; justify-content: center; align-items: center; }
+  .pdot { width: 20px; height: 24px; border: 0; padding: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
+  .pdot::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: var(--fsub); opacity: .55; }
+  .pdot[aria-selected='true']::before { width: 16px; background: var(--fs); opacity: 1; }
+
+  /* hero */
+  .hero { display: grid; justify-items: center; text-align: center; }
+  .city { display: flex; align-items: baseline; gap: 4px; color: var(--fs); font: 600 14px/20px var(--font); min-width: 0; }
+  .city .star { color: #ffd54f; font-size: 12px; }
+  .ctime { color: var(--fm); font: 400 12px/16px var(--font); white-space: nowrap; }
+  .temp { color: var(--fs); font-size: 49px; font-weight: 200; letter-spacing: -.02em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .cond { color: var(--fm); }
+  .heroc { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; column-gap: 10px; }
+  .heroc .temp { font-size: 40px; }
+  .heroc .meta { min-width: 0; display: grid; }
+  .heroc .city, .heroc .cond { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .chip-now { display: inline-block; border-radius: 999px; padding: 0 8px; background: var(--fill-c); color: var(--fs); font-weight: 600; min-width: 44px; }
+
+  /* next-hour precip line */
+  .pl { display: flex; align-items: center; gap: 8px; color: var(--f); min-width: 0; }
+  .pdot2 { width: 6px; height: 6px; border-radius: 999px; background: var(--fsub); flex: none; }
+  .pdot2.wet { background: var(--rain); }
+  .pt { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pbars { display: flex; align-items: flex-end; gap: 2px; height: 20px; flex: none; }
+  .pbars i { width: 6px; height: 100%; background: var(--rain); border-radius: 3px 3px 0 0; transform-origin: 50% 100%; }
+  .pbars i.dry { background: var(--fill-c); }
+
+  /* curves */
+  .curve { display: block; width: 100%; height: auto; overflow: visible; flex: none; }
+  .c-area { fill: var(--curve); opacity: .12; }
+  .c-line { fill: none; stroke: var(--curve); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .c-line.alt { stroke: var(--rain); stroke-dasharray: 4 3; }
+  .c-dot { fill: var(--fs); }
+  .c-t { fill: var(--f); font: 12px var(--font); }
+  .c-h { fill: var(--fsub); font: 12px var(--font); }
+  .c-p { fill: var(--fm); font: 11px var(--font); }
+  .c-sm { fill: var(--fsub); font: 11px var(--font); }
+  .c-grid { stroke: var(--stroke); stroke-width: 1; }
+  .c-grid.dash { stroke-dasharray: 2 3; }
+  .bar-rain { fill: var(--rain); }
+  .bar-dry { fill: var(--fill-c); }
+  .nightband { fill: rgba(0, 0, 0, .22); }
+  .xh line { stroke: var(--fs); stroke-width: 1; opacity: .7; }
+  .xh circle { fill: var(--fs); stroke: var(--sky-base); stroke-width: 2; }
+  .xh text { fill: var(--fs); font: 600 12px var(--font); }
+
+  /* days */
+  .days { list-style: none; margin: 0; padding: 0; display: grid; }
+  .day { width: 100%; display: grid; grid-template-columns: 2.6rem 18px 2.4rem 2rem minmax(0, 1fr) 2rem; column-gap: 8px; align-items: center; height: 24px; border: 0; border-top: 1px solid var(--stroke); background: transparent; color: var(--f); font: 12px/16px var(--font); padding: 0; text-align: left; }
+  .days li:first-child .day { border-top: 0; }
+  .days.mm .day { grid-template-columns: 2.6rem 18px 2.5rem 2.9rem 1.7rem minmax(0, 1fr) 1.7rem; column-gap: 6px; }
+  .dmm { white-space: nowrap; }
+  .days.chev .day { grid-template-columns: 2.6rem 18px 2.4rem 2rem minmax(0, 1fr) 2rem 12px; cursor: pointer; border-radius: 4px; }
+  .days.chev .day:hover { background: var(--fill-s); }
+  .day[aria-current='true'] { background: var(--fill-c) !important; }
+  .dp { color: var(--fm); display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+  .dmm { color: var(--fsub); font-variant-numeric: tabular-nums; text-align: end; }
+  .dl { color: var(--fm); text-align: end; font-variant-numeric: tabular-nums; }
+  .dh { color: var(--fs); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dr { position: relative; height: 4px; border-radius: 999px; background: var(--fill-c); display: block; }
+  .dr i { position: absolute; top: 0; bottom: 0; border-radius: 999px; }
+  .dr em { position: absolute; top: 50%; width: 6px; height: 6px; border-radius: 50%; background: var(--fs); border: 2px solid var(--sky-base); box-sizing: content-box; transform: translate(-50%, -50%); }
+  .dchev { color: var(--fsub); }
+  .conf { display: flex; align-items: center; gap: 6px; color: var(--fsub); height: 18px; border-top: 1px dashed var(--stroke); }
+
+  /* tiles */
+  .tiles { display: grid; gap: 4px; }
+  .tile { min-width: 0; display: grid; padding: 4px 6px; background: var(--fill-s); border: 1px solid var(--stroke); border-radius: 8px; color: var(--fs); }
+  .tk, .td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tk { color: var(--fsub); }
+  .td { color: var(--fm); min-height: 16px; display: flex; align-items: center; gap: 4px; }
+  .tile b { font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sdot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+  .sdot.good { background: var(--good); } .sdot.moderate { background: var(--moderate); } .sdot.serious { background: var(--serious); } .sdot.critical { background: var(--critical); }
+
+  /* footer */
+  .foot { display: flex; align-items: center; gap: 8px; flex: none; }
+  .upd { flex: 1 1 auto; min-width: 0; color: var(--fsub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .units { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--fill-s); border: 1px solid var(--stroke); }
+  .units button { border: 0; border-radius: 999px; background: transparent; color: var(--fm); font: 12px/16px var(--font); min-height: 20px; min-width: 36px; padding: 0 8px; }
+  .units button[aria-pressed='true'] { background: var(--fill-p); color: var(--fs); font-weight: 600; }
+  .ghost { border: 0; border-radius: 4px; background: transparent; color: var(--fm); font: 12px/16px var(--font); min-height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; }
+  .btn { border: 1px solid var(--stroke); border-radius: 4px; background: var(--fill-c); color: var(--fs); font: 600 12px/16px var(--font); min-height: 24px; padding: 0 10px; }
+
+  /* resize grip (search panel convention: 24x24 bottom-right) */
+  .grip { position: absolute !important; right: 0; bottom: 0; width: 24px; height: 24px; border: 0; padding: 0; background: transparent; cursor: nwse-resize; z-index: 5 !important; border-radius: 0 0 12px 0; }
+  .grip::after { content: ''; position: absolute; right: 6px; bottom: 6px; width: 7px; height: 7px; border-right: 2px solid var(--fsub); border-bottom: 2px solid var(--fsub); opacity: .6; }
+  .grip.focus-demo { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .grip.focus-demo::after { opacity: 1; }
+
+  /* banner / alerts / cards / chips */
+  .banner { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: 8px; background: rgb(245 191 92 / .12); border: 1px solid rgb(245 191 92 / .4); color: var(--warn-text); }
+  .banner span { flex: 1 1 auto; min-width: 0; }
+  .alert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 6px 6px 8px; border-radius: 8px; background: rgb(255 119 137 / .14); border: 1px solid rgb(255 119 137 / .55); color: var(--danger-fg); }
+  .alert b { color: #fff; font-weight: 600; display: block; }
+  .card { background: var(--fill-s); border: 1px solid var(--stroke); border-radius: 8px; padding: 8px 10px; display: grid; gap: 4px; min-width: 0; }
+  .card-h { display: flex; align-items: center; gap: 6px; color: var(--fs); font: 600 13px/18px var(--font); }
+  .card-h .aside { margin-left: auto; color: var(--fsub); font: 400 12px/16px var(--font); }
+  .card-sub { color: var(--fm); }
+  .sect-h { display: flex; justify-content: space-between; align-items: baseline; color: var(--fs); font-weight: 600; }
+  .sect-h span { color: var(--fsub); font-weight: 400; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 999px; background: var(--fill-s); border: 1px solid var(--stroke); color: var(--f); white-space: nowrap; }
+  .chip.up .wg { color: #ffc29a; } .chip.dn .wg { color: #a9c8ff; }
+  .legend { display: flex; gap: 12px; color: var(--fm); }
+  .legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--curve); vertical-align: middle; margin-right: 4px; }
+  .legend i.alt { border-top: 2px dashed var(--rain); }
+
+  /* hourly strip */
+  .hstrip { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .hstrip li { display: grid; justify-items: center; gap: 1px; padding: 2px 0; border-radius: 6px; }
+  .hstrip .hh { color: var(--fsub); }
+  .hstrip .ht { color: var(--fs); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hstrip .hp { color: var(--fm); font-size: 11px; min-height: 14px; line-height: 14px; }
+
+  /* sub-tabs */
+  .subtabs { display: flex; padding: 2px; border-radius: 999px; background: var(--fill-s); border: 1px solid var(--stroke); }
+  .subtabs button { flex: 1; border: 0; border-radius: 999px; background: transparent; color: var(--fm); min-height: 24px; font: 12px/16px var(--font); }
+  .subtabs button[aria-selected='true'] { background: var(--fill-p); color: var(--fs); font-weight: 600; }
+
+  /* details grid */
+  .dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .dcard { background: var(--fill-s); border: 1px solid var(--stroke); border-radius: 8px; padding: 6px 8px; display: grid; gap: 2px; align-content: start; min-height: 104px; min-width: 0; }
+  .dcard .tk { display: flex; justify-content: space-between; }
+  .dcard b { font: 600 18px/24px var(--font); color: var(--fs); font-variant-numeric: tabular-nums; }
+  .dcard b small { font: 400 12px var(--font); color: var(--fm); margin-left: 2px; }
+  .dcard .dline { color: var(--fm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meter { height: 4px; border-radius: 999px; background: var(--fill-c); position: relative; margin: 6px 0 2px; }
+  .meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--curve); }
+  .dflex { display: flex; align-items: center; gap: 8px; }
+
+  /* sheet (detail drawer) */
+  .sheet { position: absolute !important; left: 0; right: 0; bottom: 0; top: 66px; z-index: 6 !important; background: color-mix(in srgb, var(--sheet) 97%, transparent); border-top: 1px solid var(--stroke); border-radius: 12px 12px 0 0; padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 -12px 32px rgba(0,0,0,.45); }
+  .sheet-h { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 4px; }
+  .sheet-h h3 { margin: 0; text-align: center; color: var(--fs); font: 600 14px/20px var(--font); }
+  .dd-sum { display: flex; align-items: center; gap: 10px; }
+  .dd-t { color: var(--fs); font: 600 14px/20px var(--font); }
+  .dd-s { color: var(--fm); }
+  .dd-n { color: var(--f); }
+  .dim { opacity: .45; filter: saturate(.6); }
+
+  /* compare rows */
+  .crows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .crow-b { width: 100%; display: grid; grid-template-columns: 28px minmax(0, 1fr) 84px 44px; align-items: center; column-gap: 10px; padding: 10px 8px; border-radius: 8px; border: 1px solid var(--stroke); background: var(--fill-s); color: var(--f); text-align: left; font: 12px/16px var(--font); }
+  .crow-b[aria-current='true'] { border-color: rgba(255,255,255,.4); background: var(--fill-c); }
+  .crow-b .n { color: var(--fs); font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .crow-b .s { color: var(--fm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .crow-b .tt { color: var(--fs); font-size: 22px; font-weight: 300; text-align: end; font-variant-numeric: tabular-nums; }
+  .crow-b .rng { display: grid; gap: 3px; color: var(--fm); font-variant-numeric: tabular-nums; }
+  .crow-b .rng span { display: flex; justify-content: space-between; }
+  .ccards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .ccard { border: 1px solid var(--stroke); background: var(--fill-s); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; text-align: left; color: var(--f); font: 12px/16px var(--font); }
+  .ccard[aria-current='true'] { border-color: rgba(255,255,255,.4); background: var(--fill-c); }
+  .ccard .top { display: flex; align-items: center; gap: 8px; }
+  .ccard .tt { margin-left: auto; color: var(--fs); font-size: 28px; font-weight: 200; font-variant-numeric: tabular-nums; }
+
+  /* accordion */
+  .acc { display: grid; gap: 4px; }
+  .acc-h { width: 100%; display: grid; grid-template-columns: 1fr auto 14px; gap: 8px; align-items: center; border: 1px solid var(--stroke); background: var(--fill-s); border-radius: 8px; padding: 6px 8px; color: var(--fs); text-align: left; font: 600 12px/16px var(--font); min-height: 32px; }
+  .acc-h .sum { color: var(--fm); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+  .acc-h[aria-expanded='true'] { border-radius: 8px 8px 0 0; background: var(--fill-c); }
+  .acc-h[aria-expanded='true'] .chev { transform: rotate(90deg); }
+  .acc-h[aria-expanded='true'] .sum { display: none; }
+  .acc-b { border: 1px solid var(--stroke); border-top: 0; border-radius: 0 0 8px 8px; padding: 8px; margin-top: -4px; }
+  .acc-b[hidden] { display: none; }
+  .smart { text-align: center; color: var(--fs); background: var(--fill-s); border: 1px solid var(--stroke); border-radius: 999px; padding: 3px 10px; }
+
+  /* scrub */
+  .scrub { position: relative; border-radius: 6px; }
+  .scrub input[type=range] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+  .scrub:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .readout { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .readout-line { color: var(--fs); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; min-height: 16px; }
+  .hint { color: var(--fsub); text-align: center; }
+
+  /* skeleton */
+  .skel { background: var(--fill-c); border-radius: 6px; opacity: .7; }
+  @media (prefers-reduced-motion: no-preference) {
+    .skel { background: linear-gradient(90deg, rgba(255,255,255,.1) 0%, rgba(255,255,255,.2) 40%, rgba(255,255,255,.1) 80%); background-size: 300% 100%; animation: shimmer 1.6s ease-in-out infinite; }
+    @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    .xh { transition: transform 120ms var(--ease); }
+    .acc-h .chev { transition: transform 160ms var(--ease); }
+  }
+
+  /* glyphs (WeatherGlyph.svelte) */
+  .wg { display: block; flex: none; overflow: visible; }
+  .wg .st { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
+  .wg .sun, .wg .bolt, .wg .star { fill: #ffd54f; }
+  .wg .ray { stroke: #ffd54f; stroke-linecap: round; stroke-width: 1.6; }
+  .wg .moon { fill: #c9d4ff; }
+  .wg .cloud { fill: currentColor; opacity: .82; }
+  .wg .fog line { opacity: .75; stroke: currentColor; stroke-linecap: round; stroke-width: 1.8; }
+  .wg .drops line { stroke: #8aa7ff; stroke-linecap: round; stroke-width: 1.7; }
+  .wg .dots, .wg .dropf { fill: #8aa7ff; }
+  .wg .flakes { fill: currentColor; }
+
+  @media (forced-colors: active) {
+    .sky { display: none; }
+    .panel { border-color: CanvasText; }
+    .c-line, .xh line { stroke: CanvasText; }
+    .c-area, .nightband { display: none; }
+    .c-t, .c-h, .c-p, .c-sm, .c-dot, .bar-rain, .xh text { fill: CanvasText; }
+    .dr i, .pbars i, .pdot2.wet, .meter i, .sdot { background: CanvasText !important; forced-color-adjust: none; }
+    .units button[aria-pressed='true'], .subtabs [aria-selected='true'], .cdot[aria-selected='true'], .xbtn[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+    .wg .sun, .wg .bolt, .wg .star, .wg .moon, .wg .dots, .wg .dropf { fill: CanvasText; }
+    .wg .ray, .wg .drops line { stroke: CanvasText; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Island panel Weather tab, v2 concepts (W1 to W14)</h1>
+    <p>Fourteen directions for the Weather tab of the island panel, drawn in the shipped look: direction G carousel header, ambient sky tint, <code>WeatherGlyph</code> set, white text roles over a backdrop, and the <code>--js-*</code> type and spacing scale. Each concept works at the default <b>380 × 600</b> panel. Where the idea benefits, it also shows an <b>extended</b> frame. W13 and W14 are about the extended mode itself. Dark only: the panel sits on the ambient sky in every theme.</p>
+    <div class="intro">
+      <div class="box">
+        <h2>Size convention (from the repo)</h2>
+        <ul>
+          <li><b>Island panel</b>: <code>placement.rs</code> <code>PANEL_WIDTH/HEIGHT_LOGICAL</code> = 380 × 600. <code>anchored_rect(width_logical, height_logical)</code> centers it under the pill, clamps the width to the work area minus 8 px margins, and shrinks the height to fit. Passing a larger size works with no new placement maths.</li>
+          <li><b>Centered search panel</b> already resizes: a 24 × 24 bottom-right <code>.search-resize-grip</code> button. Pointer drag calls <code>resize_search_panel</code> live and commits once on release. Rust clamps the size (420 to 1200 × 320 to 900) and stores it in the ui-state <code>searchPanel</code> section; localStorage is only a first-paint cache.</li>
+          <li><b>Settings</b> is a fixed 960 × 640 window clamped to the work area that collapses to a rail under 720 px. <b>Network card</b> fits its height to content (<code>fit_network_card</code>, clamped).</li>
+          <li><b>Proposal</b>: weather reuses the search pattern. Add a corner grip plus an Expand toggle in the empty right slot of the header (the Weather tab is last, so there is no "Next" button). Size is stored as <code>weather.panelSize {width,height}</code> in the weather ui-state section and clamped in Rust to 380 to 760 × 600 to 900. <span class="dc schema">Schema change</span></li>
+        </ul>
+      </div>
+      <div class="box">
+        <h2>Data badges</h2>
+        <div class="legend-dc"><span class="dc have">Have</span> already fetched (current temp/feels/humidity/code/is_day/wind/dir/gusts/UV, 24 h hourly temp+code+precip probability, 8 × 15-min precip, 6 daily code/max/min/sunrise/sunset, current US AQI)</div>
+        <div class="legend-dc"><span class="dc om">New · Open-Meteo</span> same no-key provider; only new query params (larger payload, Rust parser + model + tests)</div>
+        <div class="legend-dc"><span class="dc local">Computed locally</span> no network (moon phase, golden hour, narrative text)</div>
+        <div class="legend-dc"><span class="dc np">New provider</span> needs a new host, allowlist, privacy review (e.g. severe alerts)</div>
+        <div class="legend-dc"><span class="dc schema">Schema change</span> new persisted ui-state field</div>
+      </div>
+      <div class="box">
+        <h2>Shared rules in every frame</h2>
+        <ul>
+          <li>Text uses the white text roles (0.94 / 0.9 / 0.84 alpha, the worst-case-glow ≥ 4.5:1 values from <code>IslandPanelSurface</code>). Series colour marks identity only, never text.</li>
+          <li>Temperature range bars use a cool-to-warm gradient that is redundant with the printed lows and highs, so colour is never the only cue. Status colours (AQI, alerts) always carry a word label.</li>
+          <li>Motion only under <code>prefers-reduced-motion: no-preference</code> (skeleton shimmer, crosshair glide, chevrons). Forced colors hide the sky and flatten marks to <code>CanvasText</code> and <code>Highlight</code>.</li>
+          <li>Interactive: W2 and W11 scrubbers (drag, or focus and use <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd>), W12 accordion.</li>
+        </ul>
+      </div>
+    </div>
+    <nav class="toc" aria-label="Concepts">
+      <a href="#W1"><b>W1</b>Ambient+</a><a href="#W2"><b>W2</b>Hour scrubber</a><a href="#W3"><b>W3</b>Rain ribbon</a><a href="#W4"><b>W4</b>10-day + drill-down</a><a href="#W5"><b>W5</b>Details sub-tab</a><a href="#W6"><b>W6</b>Sun &amp; moon</a><a href="#W7"><b>W7</b>Alerts + since yesterday</a><a href="#W8"><b>W8</b>Day planner</a><a href="#W9"><b>W9</b>Snow &amp; feels-like</a><a href="#W10"><b>W10</b>Compare cities</a><a href="#W11"><b>W11</b>Meteogram lanes</a><a href="#W12"><b>W12</b>Calm + disclosure</a><a href="#W13"><b>W13</b>Expand toggle</a><a href="#W14"><b>W14</b>Drag to resize</a><a href="#compare"><b>≡</b>Comparison</a>
+    </nav>
+  </header>
+
+  <!-- W1 -->
+  <section class="concept" id="W1">
+    <div class="chd"><span class="tag">W1</span><h2>Ambient+ (refined baseline)</h2><p>The shipped layout, sharpened. The curve gains condition glyphs and rain-chance labels, the next-precipitation line uses all 8 fetched 15-minute slots, and the day bars pick up a cool-to-warm gradient with rain chance. Shown clear day, offline over cache, and extended.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Clear day</b><code>380 × 600</code></div><div class="desk" data-frame="w1a"></div></div>
+      <div class="fwrap"><div class="fcap"><b>B · Offline over cache</b><code>380 × 600</code></div><div class="desk" data-frame="w1b"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Shows the hourly sky (glyphs) and rain risk beside temperature in the same space. Ranges read faster because colour echoes the numbers. The precip line covers 2 h instead of 1.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> everything: hourly <code>precipitation_probability</code> and code are already parsed, and minutely carries 8 points. The extended frame uses the 6th fetched day and the full 24 h.</dd>
+        <dt>A11y</dt><dd>Curve stays one <code>role=img</code> with a summary label that adds "rain chance peaks 20% at 10PM". Day rows read as "Thu, Rain, 70% chance, low 12, high 17". Glyphs inside the SVG are decorative.</dd>
+        <dt>Trade-offs</dt><dd>The curve grows by about 36 px; tiles keep their row. Lowest risk and an easy first step.</dd>
+      </dl></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>C · Extended, two columns</b><code>720 × 600</code></div><div class="desk" data-frame="w1c"></div>
+        <p class="unlock"><b>Extra space unlocks:</b> 24 h curve instead of 12, all 6 fetched days, six untruncated tiles (Air quality and Feels like get their own), and no ellipsis on long city names.</p></div>
+    </div>
+  </section>
+
+  <!-- W2 -->
+  <section class="concept" id="W2">
+    <div class="chd"><span class="tag">W2</span><h2>Hour scrubber</h2><p>A 24 h chart that the hero follows. Drag across the chart, or focus it and use arrow keys: the big temperature, the condition line and three readout tiles show the selected hour. Night bands shade the hours between sunset and sunrise. Clear night variant. <b>Try it.</b></p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Clear night, scrub live</b><code>380 × 600</code></div><div class="desk" data-frame="w2a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Answers "what will it be like at 7 AM?" without a list. The hero stays the single place to look. Tiles become per-hour readouts, so the tab holds more information without scrolling.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> hourly temp, code and rain chance. <span class="dc om">New · Open-Meteo</span> hourly <code>apparent_temperature</code>, <code>wind_speed_10m</code> and <code>wind_direction_10m</code> for the per-hour readout.</dd>
+        <dt>A11y</dt><dd>A native <code>input type=range</code> over the chart (0 to 23) with <code>aria-valuetext</code> "3AM tomorrow, −2°, Clear, 0% rain". <kbd>Home</kbd> returns to Now. The hero is not a live region (that would be noisy); the slider's value text announces. Focus ring wraps the chart. The crosshair glide runs only without reduced motion.</dd>
+        <dt>Trade-offs</dt><dd>The tiles (UV, sunset, humidity) leave the default view or move to the readout. A hero that changes may confuse at first, so a clear "Now" chip and <kbd>Home</kbd> are required. <kbd>←</kbd> / <kbd>→</kbd> must not clash with the city tablist, which only handles them while it has focus.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- W3 -->
+  <section class="concept" id="W3">
+    <div class="chd"><span class="tag">W3</span><h2>Rain ribbon (precipitation timeline)</h2><p>When it is wet, precipitation leads. A 2-hour, 15-minute intensity chart with Light / Moderate / Heavy bands, a "returns at" line, a 24 h rain-chance ribbon and daily totals. The dry state falls back to W1. Shown in rain, with a loading state.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Rain</b><code>380 × 600</code></div><div class="desk" data-frame="w3a"></div></div>
+      <div class="fwrap"><div class="fcap"><b>B · Loading</b><code>380 × 600</code></div><div class="desk" data-frame="w3b"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>A radar-style "when does it stop / start" answer in plain words plus a chart: the most-asked question on a rainy day. Intensity bands give the bars meaning.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> 8 × 15-min precip and hourly chance. <span class="dc om">New · Open-Meteo</span> daily <code>precipitation_sum</code> and <code>precipitation_probability_max</code> for the mm column; optional hourly <code>precipitation</code> for amounts.</dd>
+        <dt>A11y</dt><dd>Headline is real text. Each chart is a <code>role=img</code> with a sentence ("Moderate now, easing to light, dry from 11 AM, light again 11:45 AM"). Bands carry words, not only shade. Skeleton: <code>role=status</code> "Loading the forecast"; the shimmer is motion-gated.</dd>
+        <dt>Trade-offs</dt><dd>Tiles are dropped while wet (still reachable through W5 Details or extended mode). The layout switches by condition, which needs a stable rule (any wet slot in 2 h, or chance ≥ 50% in the next 3 h).</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- W4 -->
+  <section class="concept" id="W4">
+    <div class="chd"><span class="tag">W4</span><h2>10-day outlook with day drill-down</h2><p>A compact hero frees room for ten day rows. Each row is a button that opens a day sheet (hourly curve, totals, wind, UV, sun, daylight). Lower-confidence days are marked. When extended, it becomes master and detail side by side.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · 10-day list</b><code>380 × 600</code></div><div class="desk" data-frame="w4a"></div></div>
+      <div class="fwrap"><div class="fcap"><b>B · Day sheet open (Wed)</b><code>380 × 600</code></div><div class="desk" data-frame="w4b"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Multi-day planning (trips, weekends) with real detail per day, not just a range bar. "Days 8 to 10 · lower confidence" tells the truth about long-range accuracy.</dd>
+        <dt>Data</dt><dd><span class="dc om">New · Open-Meteo</span> <code>forecast_days=10</code> (up to 16), daily <code>precipitation_probability_max</code>, <code>precipitation_sum</code>, <code>snowfall_sum</code>, <code>wind_speed_10m_max</code>, <code>wind_gusts_10m_max</code>, <code>uv_index_max</code>, <code>daylight_duration</code>, plus hourly for the opened day (240 hourly rows, about 25 KB, well under the 512 KB cap). <code>DAILY_POINTS</code>/<code>HOURLY_POINTS</code> change.</dd>
+        <dt>A11y</dt><dd>Rows are buttons named "Wednesday, Snow, 70% chance, low −3, high 1, open details". The sheet follows the <code>WeatherCityManager</code> pattern: focus moves to its heading, <kbd>Esc</kbd> or "‹ 10-day" closes it and returns focus to the row, the list behind is <code>inert</code>. <kbd>[</kbd> / <kbd>]</kbd> inside the sheet step days, not cities.</dd>
+        <dt>Trade-offs</dt><dd>Compact hero is less ambient. Tiles move into the sheet. Bigger payload and parser work.</dd>
+      </dl></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>C · Extended, master and detail</b><code>760 × 600</code></div><div class="desk" data-frame="w4c"></div>
+        <p class="unlock"><b>Extra space unlocks:</b> no sheet. Selecting a row (<code>aria-current</code>) updates the detail column in place, and arrow keys move through days with the detail following. The hourly curve for the day is full width.</p></div>
+    </div>
+  </section>
+
+  <!-- W5 -->
+  <section class="concept" id="W5">
+    <div class="chd"><span class="tag">W5</span><h2>Details sub-tab (conditions dashboard)</h2><p>Segmented sub-tabs (Now · Hourly · 10-day · Details) inside the Weather tab. The Details sub-tab shows six gauges: wind compass, pressure trend, humidity with dew point, visibility, UV ring, and air quality with pollen. In extended mode the sub-tabs collapse because Now and Details fit side by side.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Cloudy, Details sub-tab</b><code>380 × 600</code></div><div class="desk" data-frame="w5a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Gives the "weather nerd" metrics a proper home without crowding the glanceable view. The pressure trend and dew point explain how the air will feel.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> wind, gusts, dir, UV, humidity, AQI. <span class="dc om">New · Open-Meteo</span> <code>pressure_msl</code> (hourly for the trend), <code>dew_point_2m</code>, <code>visibility</code>, <code>uv_index_max</code>; air-quality <code>pm2_5</code>, <code>ozone</code>, and pollen (<code>grass_pollen</code>, <code>birch_pollen</code>; Europe only, hidden elsewhere).</dd>
+        <dt>A11y</dt><dd>Sub-tabs are a second <code>role=tablist</code>. Use roving tabindex and keep <kbd>←</kbd> / <kbd>→</kbd> scoped to it; do not use number keys (the carousel owns those). Gauges are text-first: the compass is decorative and the text reads "From SW, 18 km/h, gusts 34". The UV ring has the number in the centre.</dd>
+        <dt>Trade-offs</dt><dd>A third navigation level (carousel, cities, sub-tabs). This needs care so it does not feel like an app inside a popover. Bigger air-quality request.</dd>
+      </dl></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>B · Extended, no sub-tabs</b><code>760 × 600</code></div><div class="desk" data-frame="w5b"></div>
+        <p class="unlock"><b>Extra space unlocks:</b> the Now view and the six gauges together; the sub-tab control disappears at ≥ 640 px wide, so the extra navigation level only exists when space forces it.</p></div>
+    </div>
+  </section>
+
+  <!-- W6 -->
+  <section class="concept" id="W6">
+    <div class="chd"><span class="tag">W6</span><h2>Sun &amp; moon</h2><p>A sun path arc with a twilight band, the daylight length and its change since yesterday, tomorrow's blue and golden hours, and the moon phase with rise and set. Shown in the partly cloudy night sky just after sunset.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Partly cloudy night, dusk</b><code>380 × 600</code></div><div class="desk" data-frame="w6a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Replaces the single Sunset tile with a picture of the day's light: useful for photographers and runners, and calm and attractive in the ambient look.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> sunrise and sunset. <span class="dc om">New · Open-Meteo</span> <code>daylight_duration</code> (or compute it). <span class="dc local">Computed locally</span> moon phase, illumination, moonrise/set, solar elevation for golden and blue hour. This needs a small astronomy module (for example the Meeus algorithms) in Rust or TS, with tests.</dd>
+        <dt>A11y</dt><dd>The arc is <code>role=img</code>: "Sun set at 4:29 PM, civil twilight ends 4:56 PM, daylight 9 h 51 m". The moon glyph has a label with the phase name. All times are text.</dd>
+        <dt>Trade-offs</dt><dd>The day list shrinks to 3 rows. Local astronomy code is new maintenance. Polar day and night need special copy ("Sun stays up").</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- W7 -->
+  <section class="concept" id="W7">
+    <div class="chd"><span class="tag">W7</span><h2>Severe alerts + "since yesterday"</h2><p>An official alert banner at the top of the tab, change chips comparing today with yesterday, and a storm-window lane that shows when thunderstorms are most likely. Storm variant.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Storm with warning</b><code>380 × 600</code></div><div class="desk" data-frame="w7a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Safety first: a warning is the one thing that should outrank everything. The change chips answer "do I need a heavier jacket than yesterday?" in one glance.</dd>
+        <dt>Data</dt><dd><span class="dc np">New provider</span> alerts: NWS <code>api.weather.gov</code> (US, no key, needs a User-Agent; use a generic client name), MeteoAlarm (EU), or others per region. This means new hosts, IPC, error states and a privacy note. <span class="dc om">New · Open-Meteo</span> <code>past_days=1</code> for yesterday, and hourly <code>cape</code> / <code>lightning_potential</code> for the storm lane.</dd>
+        <dt>A11y</dt><dd>The banner is <code>role=status</code> on first paint, not <code>alert</code>, so opening the panel does not interrupt. It is <code>alert</code> only if a new warning arrives while the panel is open. Severity is in words ("Warning", "Watch") plus an icon, never colour alone. "Details" opens a sheet with the full official text and its source.</dd>
+        <dt>Trade-offs</dt><dd>Multi-region coverage is real work. A missing provider must say "Alerts not available here", not stay silent. Banners need expiry handling.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- W8 -->
+  <section class="concept" id="W8">
+    <div class="chd"><span class="tag">W8</span><h2>Day planner (plain-language report)</h2><p>The forecast written as two sentences, a "best time outside" timeline with rain hours hatched, and practical "take along" chips. Drizzle variant.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Drizzle</b><code>380 × 600</code></div><div class="desk" data-frame="w8a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Turns numbers into decisions: when to walk, whether to bring an umbrella. Screen-reader users get the best summary of any concept.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> hourly code, chance, temp, UV now. <span class="dc om">New · Open-Meteo</span> hourly <code>apparent_temperature</code>, <code>uv_index</code>. <span class="dc local">Computed locally</span> narrative from deterministic templates (no LLM, no network), unit-tested per condition.</dd>
+        <dt>A11y</dt><dd>The narrative is the accessible summary. The timeline uses hatching (texture) for rain and an outline for the best window, so it works without colour and in forced colors. Chips are text with decorative icons.</dd>
+        <dt>Trade-offs</dt><dd>Template copy must stay honest and conservative ("likely", not promises). Threshold rules (what counts as "best") are opinionated; keep them simple and documented.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- W9 -->
+  <section class="concept" id="W9">
+    <div class="chd"><span class="tag">W9</span><h2>Snow &amp; feels-like comfort</h2><p>For cold days: air temperature against feels-like on one axis (same unit), with direct labels and a legend, daily snowfall totals, the depth on the ground, and a plain hazard line.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Snow</b><code>380 × 600</code></div><div class="desk" data-frame="w9a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Wind chill and accumulation are what matter in snow. The gap between the two lines shows "how much worse it feels" at a glance.</dd>
+        <dt>Data</dt><dd><span class="dc om">New · Open-Meteo</span> hourly <code>apparent_temperature</code>, daily <code>snowfall_sum</code>, hourly <code>snow_depth</code>, optional <code>freezing_level_height</code>. <span class="dc local">Computed locally</span> hazard copy ("below freezing all day").</dd>
+        <dt>A11y</dt><dd>Two series: a legend plus direct end labels, and the dashed line separates them without colour. Snow bars carry their cm values. A forced-colors check is needed for the dashed series.</dd>
+        <dt>Trade-offs</dt><dd>Seasonal layout (swap in when snowfall > 0 or feels-like is far below the air temperature). Road-ice copy must not read as a guarantee.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- W10 -->
+  <section class="concept" id="W10">
+    <div class="chd"><span class="tag">W10</span><h2>Compare cities (all-cities view)</h2><p>A view toggle beside the pager switches from one city to an overview of every saved city: local time, glyph, now temp, hi/lo on a shared scale, and one notable line each. Tap a row to open that city. °F variant. Extended: card grid with mini curves.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · All cities</b><code>380 × 600</code></div><div class="desk" data-frame="w10a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>Travellers and people with family elsewhere see everything at once instead of paging dot by dot. The shared range scale makes "warmer there" obvious.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> the same fields per city. The cost is N forecasts. Open-Meteo accepts comma-separated lat/lon lists, so one request can cover up to 10 cities (new call shape, existing cache per city). The air-quality call can be skipped in this view.</dd>
+        <dt>A11y</dt><dd>A list of buttons, each named in full ("Seattle, 52°, Rain, high 54, low 45, rain stops in about 55 minutes"). The view toggle is an <code>aria-pressed</code> pair like Units. The current city has <code>aria-current</code>.</dd>
+        <dt>Trade-offs</dt><dd>Refresh cost and staleness per city. The ambient sky follows the default city, not each row.</dd>
+      </dl></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>B · Extended, card grid</b><code>760 × 600</code></div><div class="desk" data-frame="w10b"></div>
+        <p class="unlock"><b>Extra space unlocks:</b> a 3-column card grid with a 12 h mini curve per city, so trends are comparable and not only the current number.</p></div>
+    </div>
+  </section>
+
+  <!-- W11 -->
+  <section class="concept" id="W11">
+    <div class="chd"><span class="tag">W11</span><h2>Meteogram lanes</h2><p>Stacked lanes on one shared time axis: temperature, rain chance, wind arrows, cloud cover with fog hours hatched, and UV, with one crosshair that reads out every lane. Fog variant. <b>Try it</b>: drag, or focus it and use the arrow keys.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Fog, 24 h lanes</b><code>380 × 600</code></div><div class="desk" data-frame="w11a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>The densest honest view: shows how variables relate (fog burns off as the wind picks up). Each lane has its own scale and no dual axes.</dd>
+        <dt>Data</dt><dd><span class="dc om">New · Open-Meteo</span> hourly <code>wind_speed_10m</code>, <code>wind_direction_10m</code>, <code>cloud_cover</code>, <code>visibility</code>, <code>uv_index</code>. The extended 48 h frame needs <code>HOURLY_POINTS</code> 24 → 48.</dd>
+        <dt>A11y</dt><dd>One range input drives the crosshair. Its <code>aria-valuetext</code> reads every lane ("6PM, 13°, 10% rain, wind W 16 km/h, cloud 70%, UV 0"). Add a "View as table" toggle for full data access. The hatch shows fog without colour.</dd>
+        <dt>Trade-offs</dt><dd>Expert-leaning and dense; days move elsewhere (sub-tab or extended). Small text in lane labels (11 px) is the floor.</dd>
+      </dl></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>B · Extended, 48 h lanes with day boundaries</b><code>760 × 600</code></div><div class="desk" data-frame="w11b"></div>
+        <p class="unlock"><b>Extra space unlocks:</b> two days on one axis with labelled midnight boundaries, and wind numbers every 2 h instead of 4.</p></div>
+    </div>
+  </section>
+
+  <!-- W12 -->
+  <section class="concept" id="W12">
+    <div class="chd"><span class="tag">W12</span><h2>Calm + disclosure</h2><p>A large, quiet hero and one "smart line", then three disclosure rows (Next 12 hours, 5 days, Conditions). Only one is open at a time and closed rows show a one-line summary. <b>Try it</b>: click the rows.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Partly cloudy, one section open</b><code>380 × 600</code></div><div class="desk" data-frame="w12a"></div></div>
+      <div class="notes"><dl>
+        <dt>Improves</dt><dd>The most ambient option: big temperature, little noise, details on request. The summaries in closed rows still answer the glance question.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> everything. The smart line can use <span class="dc om">New · Open-Meteo</span> <code>past_days=1</code> for the "warmer than yesterday" comparison.</dd>
+        <dt>A11y</dt><dd>Disclosure buttons with <code>aria-expanded</code>/<code>aria-controls</code>. Summaries are part of the button name. Exclusive open (accordion) keeps it at 600 px; focus stays on the toggled button.</dd>
+        <dt>Trade-offs</dt><dd>One extra click for the days or tiles, and the open section should be remembered per session (no persistence needed).</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- W13 -->
+  <section class="concept" id="W13">
+    <div class="chd"><span class="tag">W13</span><h2>Expand toggle (two fixed sizes)</h2><p>An Expand button sits in the empty right slot of the carousel header. One press switches between Compact (380 × 600) and Expanded (760 × 600, a three-column overview). The simplest extended mode: two tested layouts and no free resizing.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Compact, Expand focused</b><code>380 × 600</code></div><div class="desk" data-frame="w13a"></div></div>
+      <div class="notes"><dl>
+        <dt>Control</dt><dd>A 28 × 28 icon <code>button</code> with <code>aria-pressed</code>, named "Expand weather panel" or "Collapse weather panel", with tooltip and shortcut <kbd>E</kbd> (panel-level, like <kbd>[</kbd> <kbd>]</kbd>; ignored while typing in the city search). Focus stays on the button after the resize. The panel heading and content are not re-announced. A polite status says "Weather panel expanded".</dd>
+        <dt>Native</dt><dd>A new command <code>set_island_panel_size {preset: 'compact'|'expanded'}</code>. Rust maps it to logical sizes and re-runs <code>anchored_rect</code> (the window stays centred under the pill and is clamped to the work area; on a narrow monitor "expanded" falls back to the widest that fits, and the layout switches by container width, not by preset).</dd>
+        <dt>Persistence</dt><dd><code>weather.panelSize: 'compact' | 'expanded'</code> in the weather ui-state section, written once per toggle through the existing save lane. <span class="dc schema">Schema change</span> parse with a default of <code>compact</code>; unknown values fall back. The Media tab keeps 380 wide unless it gets its own expanded layout (open question: is the size per tab or per panel?).</dd>
+        <dt>Motion</dt><dd>The window resize is native and instant. Content cross-fades for 160 ms only without reduced motion.</dd>
+        <dt>Trade-offs</dt><dd>Only two layouts to design and test (cheap and predictable), but no in-between size for people who want a little more height.</dd>
+      </dl></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>B · Expanded overview</b><code>760 × 600</code></div><div class="desk" data-frame="w13b"></div>
+        <p class="unlock"><b>Extra space unlocks:</b> now, hourly and days at the same time (no scrolling, sub-tabs or sheets). Hourly gets the 2 h precip chart and a 24 h curve; days get all 6 fetched rows and a sun card.</p></div>
+    </div>
+  </section>
+
+  <!-- W14 -->
+  <section class="concept" id="W14">
+    <div class="chd"><span class="tag">W14</span><h2>Drag to resize (responsive breakpoints)</h2><p>The search panel's 24 × 24 corner grip, applied to the island. Content reflows by container width and height through breakpoints. Shown at the default size with the grip focused, at a medium width, and at a taller size.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Default, grip focused</b><code>380 × 600</code></div><div class="desk" data-frame="w14a"></div></div>
+      <div class="fwrap"><div class="fcap"><b>B · Medium width</b><code>560 × 600</code></div><div class="desk" data-frame="w14b"></div></div>
+      <div class="fwrap"><div class="fcap"><b>C · Taller</b><code>380 × 820</code></div><div class="desk" data-frame="w14c"></div></div>
+      <div class="notes"><dl>
+        <dt>Breakpoints (container queries)</dt><dd><ul>
+          <li>&lt; 520 w: compact (W1 layout).</li>
+          <li>≥ 520 w: 18 h curve, six tiles in one row.</li>
+          <li>≥ 640 w: two columns (W1 C / W13 B).</li>
+          <li>≥ 720 h: adds the 2 h precip chart card, 24 h curve, all 6 days, and tiles in 2 rows.</li>
+        </ul></dd>
+        <dt>Grip, pointer</dt><dd>Same as search: <code>setPointerCapture</code>, a live <code>resize_island_panel</code> call while dragging, and one <code>commit: true</code> on release only if it moved. Because <code>anchored_rect</code> centres under the pill, width grows on both sides (the grip moves by half the drag). Double-click the grip to reset to 380 × 600.</dd>
+        <dt>Grip, keyboard (new; search lacks this)</dt><dd>The grip is a focusable <code>button</code> named "Resize weather panel, 380 by 600". <kbd>←</kbd> <kbd>→</kbd> change the width by 20 px, <kbd>↑</kbd> <kbd>↓</kbd> change the height by 20 px (<kbd>Shift</kbd> 100 px), <kbd>Home</kbd> or <kbd>Enter</kbd> resets. Each change commits after a 400 ms pause, and a polite status announces the new size. In forced colors the grip lines use <code>CanvasText</code>.</dd>
+        <dt>Persistence</dt><dd><code>weather.panelSize: {width, height}</code> in the weather ui-state section, clamped in Rust to 380 to 760 × 600 to 900, mirroring <code>SEARCH_PANEL_MIN/MAX_*</code> and <code>commit_search_panel_size</code>. <span class="dc schema">Schema change</span> missing or invalid values mean 380 × 600. Work-area clamping stays in <code>anchored_rect</code>.</dd>
+        <dt>Trade-offs</dt><dd>Most flexible, but every breakpoint is a layout to test (browser specs per size). Combine with W13: the Expand button jumps to a stored "expanded" size and the grip fine-tunes it.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- comparison -->
+  <section class="concept" id="compare">
+    <div class="chd"><span class="tag">≡</span><h2>Comparison</h2><p>Complexity counts renderer, Rust parser/model, IPC/schema and tests. Recommendations assume the current 380 × 600 stays the default.</p></div>
+    <table class="cmp">
+      <thead><tr><th>ID</th><th>Concept</th><th>User value</th><th>Data cost</th><th>Complexity</th><th>Extended mode benefit</th><th>Recommendation</th></tr></thead>
+      <tbody>
+        <tr><td>W1</td><td>Ambient+</td><td>Glyphs + rain chance on curve, 2 h precip, colour ranges</td><td><span class="dc have">Have</span></td><td>Low</td><td>High: 24 h, 6 days, 6 tiles in two columns</td><td class="rec"><span class="pill-rec now">Do first</span>Safe base that every other concept builds on.</td></tr>
+        <tr><td>W2</td><td>Hour scrubber</td><td>Any hour at a glance in the hero</td><td><span class="dc have">Have</span> + <span class="dc om">OM</span> hourly feels/wind</td><td>Medium</td><td>Medium: wider chart, finer steps</td><td class="rec"><span class="pill-rec next">Next</span>Pairs with W1; needs a careful keyboard model.</td></tr>
+        <tr><td>W3</td><td>Rain ribbon</td><td>"When does rain stop" answered precisely</td><td><span class="dc have">Have</span> + <span class="dc om">OM</span> daily sums</td><td>Medium</td><td>Medium: keeps tiles while wet</td><td class="rec"><span class="pill-rec now">Do first</span>As the wet-state variant of W1.</td></tr>
+        <tr><td>W4</td><td>10-day + drill-down</td><td>Trip and weekend planning</td><td><span class="dc om">OM</span> forecast_days, daily extras</td><td>Medium-high</td><td>High: master and detail, no sheet</td><td class="rec"><span class="pill-rec next">Next</span>Most-requested multi-day value.</td></tr>
+        <tr><td>W5</td><td>Details sub-tab</td><td>Pressure, dew point, visibility, pollen</td><td><span class="dc om">OM</span> several hourly + AQ</td><td>Medium-high</td><td>High: sub-tabs vanish, all visible</td><td class="rec"><span class="pill-rec later">Later</span>Better as extended-only details than as a third nav level.</td></tr>
+        <tr><td>W6</td><td>Sun &amp; moon</td><td>Daylight, golden hour, moon phase</td><td><span class="dc have">Have</span> + <span class="dc local">Local</span> astronomy</td><td>Medium</td><td>Medium: card fits beside days</td><td class="rec"><span class="pill-rec later">Later</span>Delightful; ship as a card in W13 B first.</td></tr>
+        <tr><td>W7</td><td>Alerts + since yesterday</td><td>Safety; quick change cue</td><td><span class="dc np">New provider</span> + <span class="dc om">OM</span> past_days</td><td>High</td><td>Low: banner already fits</td><td class="rec"><span class="pill-rec next">Split</span>Ship "since yesterday" now; alerts after a provider and privacy decision.</td></tr>
+        <tr><td>W8</td><td>Day planner</td><td>Decisions in plain words; best for screen readers</td><td><span class="dc have">Have</span> + <span class="dc local">Local</span> templates</td><td>Medium</td><td>Low-medium</td><td class="rec"><span class="pill-rec next">Next</span>Narrative line can enter W1 and W12 cheaply.</td></tr>
+        <tr><td>W9</td><td>Snow &amp; feels-like</td><td>Wind chill, accumulation, hazards</td><td><span class="dc om">OM</span> feels, snowfall, depth</td><td>Medium</td><td>Medium: chart and totals side by side</td><td class="rec"><span class="pill-rec later">Later</span>Seasonal variant; reuse W3 switching rule.</td></tr>
+        <tr><td>W10</td><td>Compare cities</td><td>All saved places at once</td><td><span class="dc have">Have</span> fields, N cities (multi-location call)</td><td>Medium</td><td>High: card grid with mini curves</td><td class="rec"><span class="pill-rec next">Next</span>Strong for multi-city users; batch the request.</td></tr>
+        <tr><td>W11</td><td>Meteogram lanes</td><td>Deep relationships between variables</td><td><span class="dc om">OM</span> hourly wind/cloud/UV/vis</td><td>High</td><td>High: 48 h with day boundaries</td><td class="rec"><span class="pill-rec later">Later</span>Extended-mode or opt-in only.</td></tr>
+        <tr><td>W12</td><td>Calm + disclosure</td><td>Most ambient; details on demand</td><td><span class="dc have">Have</span></td><td>Low-medium</td><td>Low: sections can all open</td><td class="rec"><span class="pill-rec later">Alt</span>Alternative default if W1 feels busy.</td></tr>
+        <tr><td>W13</td><td>Expand toggle</td><td>One press for the full picture</td><td>None <span class="dc schema">Schema</span></td><td>Medium (IPC + layout)</td><td>It is the extended mode (2 fixed sizes)</td><td class="rec"><span class="pill-rec now">Do first</span>For extended mode: predictable and testable.</td></tr>
+        <tr><td>W14</td><td>Drag to resize</td><td>Any size, remembered</td><td>None <span class="dc schema">Schema</span></td><td>High (breakpoints, keyboard grip)</td><td>It is the extended mode (continuous)</td><td class="rec"><span class="pill-rec next">After W13</span>Add the grip once W13's layouts are proven.</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<script>
+'use strict';
+/* ================= helpers ================= */
+const f = (n) => (+n).toFixed(1);
+const hl = (start, i, noNow) => { if (i === 0 && !noNow) return 'Now'; const h = (start + i) % 24; return `${h % 12 || 12}${h < 12 ? 'AM' : 'PM'}`; };
+const CLOUD = 'M7 18h10.2a3.8 3.8 0 0 0 .4-7.58A5.6 5.6 0 0 0 6.9 10.8 3.6 3.6 0 0 0 7 18z';
+const MOON = 'M15.5 3.5a8 8 0 1 0 5 13.9A7 7 0 0 1 15.5 3.5z';
+const rays = (cx, cy, r) => Array.from({ length: 8 }, (_, k) => { const a = k * Math.PI / 4; return `<line class="ray" x1="${f(cx + Math.cos(a) * (r + 2))}" y1="${f(cy + Math.sin(a) * (r + 2))}" x2="${f(cx + Math.cos(a) * (r + 4))}" y2="${f(cy + Math.sin(a) * (r + 4))}"/>`; }).join('');
+const GL = {
+  clear: () => `<circle class="sun" cx="12" cy="12" r="4.5"/>${rays(12, 12, 4.5)}`,
+  night: () => `<path class="moon" d="${MOON}"/>`,
+  partly: () => `<g transform="translate(-2 -3) scale(.8)"><circle class="sun" cx="10" cy="9" r="3.6"/>${rays(10, 9, 3.6)}</g><path class="cloud" d="${CLOUD}" transform="translate(0 1)"/>`,
+  'partly-night': () => `<path class="moon" d="${MOON}" transform="translate(-4 -3) scale(.7)"/><path class="cloud" d="${CLOUD}" transform="translate(0 1)"/>`,
+  cloudy: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -1)"/>`,
+  fog: () => `<g class="fog"><line x1="4" y1="8" x2="20" y2="8"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="4" y1="16" x2="20" y2="16"/></g>`,
+  rain: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><g class="drops"><line x1="8" y1="18" x2="7" y2="21"/><line x1="12" y1="18" x2="11" y2="21"/><line x1="16" y1="18" x2="15" y2="21"/></g>`,
+  drizzle: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><g class="dots"><circle cx="8" cy="19.5" r="1"/><circle cx="12" cy="20.5" r="1"/><circle cx="16" cy="19.5" r="1"/></g>`,
+  snow: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><g class="flakes"><circle cx="8" cy="19.5" r="1.2"/><circle cx="12" cy="21" r="1.2"/><circle cx="16" cy="19.5" r="1.2"/></g>`,
+  storm: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><path class="bolt" d="M12.5 15l-3 4.5h2.5l-1 3.5 3.8-5h-2.6l1.3-3z"/>`,
+  media: () => `<path class="st" d="M6 12.5V4l7-1.5v8"/><circle cx="4.5" cy="12.5" r="1.8" fill="currentColor"/><circle cx="11.5" cy="11" r="1.8" fill="currentColor"/>`,
+  weather: () => `<path class="st" d="M4.5 13h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.4 7.6 2.7 2.7 0 0 0 4.5 13z"/>`,
+  'chevron-left': () => `<path class="st" d="M10 4L6 8l4 4"/>`,
+  'chevron-right': () => `<path class="st" d="M6 4l4 4-4 4"/>`,
+  up: () => `<path class="st" d="M8 13V3M4.5 6.5L8 3l3.5 3.5"/>`,
+  down: () => `<path class="st" d="M8 3v10M4.5 9.5L8 13l3.5-3.5"/>`,
+  star: () => `<path class="star" d="M8 2.2l1.75 3.6 3.95.55-2.86 2.77.68 3.93L8 11.2l-3.52 1.85.68-3.93L2.3 6.35l3.95-.55z"/>`,
+  offline: () => `<path class="st" d="M2 2l12 12M5 9.5a4 4 0 0 1 3-1M2.5 6.5A8 8 0 0 1 6 4.6M10 4.8a8 8 0 0 1 3.5 1.7M8 12.5h.01"/>`,
+  drop: () => `<path class="dropf" d="M8 2.5C8 2.5 4 7 4 9.8a4 4 0 0 0 8 0C12 7 8 2.5 8 2.5z"/>`,
+  alert: () => `<path class="st" d="M8 2.5L14.2 13.2H1.8z"/><path class="st" d="M8 6.6v3M8 11.4h.01"/>`,
+  expand: () => `<path class="st" d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/>`,
+  collapse: () => `<path class="st" d="M13.5 2.5L9.5 6.5M9.5 3v3.5H13M2.5 13.5l4-4M6.5 13V9.5H3"/>`,
+  umbrella: () => `<path class="st" d="M2 8.2a6 6 0 0 1 12 0zM8 8.2v4.3a1.5 1.5 0 0 1-3 0"/>`,
+  jacket: () => `<path class="st" d="M5.5 2.5L8 4l2.5-1.5L14 5l-1.5 3-1.5-.8v6.3H5V7.2L3.5 8 2 5zM8 4v9.5"/>`,
+  sunny: () => `<circle class="st" cx="8" cy="8" r="3"/><path class="st" d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/>`,
+  bolt16: () => `<path class="st" d="M9 1.8L4 9h3.6l-1 5.2L12 7H8.4z"/>`,
+  wind: () => `<path class="st" d="M2 6h8a2 2 0 1 0-2-2M2 10h10a2 2 0 1 1-2 2"/>`,
+  table: () => `<path class="st" d="M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.5 3.5v9"/>`
+};
+const COND = new Set(['clear', 'night', 'partly', 'partly-night', 'cloudy', 'fog', 'drizzle', 'rain', 'snow', 'storm']);
+const LABEL = { clear: 'Clear', night: 'Clear', partly: 'Partly cloudy', 'partly-night': 'Partly cloudy', cloudy: 'Cloudy', fog: 'Fog', drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storm: 'Thunderstorm' };
+function G(name, size = 16, label = '', x = null, y = null) {
+  const box = COND.has(name) ? 24 : 16;
+  const pos = x === null ? '' : ` x="${f(x)}" y="${f(y)}"`;
+  return `<svg class="wg"${pos} width="${size}" height="${size}" viewBox="0 0 ${box} ${box}" focusable="false" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}>${GL[name]()}</svg>`;
+}
+const CODE = { c: 'clear', p: 'partly', o: 'cloudy', r: 'rain', d: 'drizzle', s: 'snow', t: 'storm', f: 'fog' };
+function hourGlyphs(str, start, rise, set, n = 24) {
+  return Array.from({ length: n }, (_, i) => { const g = CODE[str[i] || str[str.length - 1]]; const h = (start + i) % 24; const day = h >= rise && h < set; return !day && g === 'clear' ? 'night' : !day && g === 'partly' ? 'partly-night' : g; });
+}
+function smooth(p) {
+  let d = `M${f(p[0].x)} ${f(p[0].y)}`;
+  for (let i = 0; i < p.length - 1; i++) {
+    const p0 = p[i - 1] || p[i], p1 = p[i], p2 = p[i + 1], p3 = p[i + 2] || p2;
+    d += ` C${f(p1.x + (p2.x - p0.x) / 6)} ${f(p1.y + (p2.y - p0.y) / 6)} ${f(p2.x - (p3.x - p1.x) / 6)} ${f(p2.y - (p3.y - p1.y) / 6)} ${f(p2.x)} ${f(p2.y)}`;
+  }
+  return d;
+}
+const TS = [[-12, [157, 184, 255]], [0, [143, 208, 240]], [10, [159, 224, 196]], [18, [255, 211, 122]], [26, [255, 161, 92]], [35, [255, 122, 107]]];
+function tcol(t) {
+  if (t <= TS[0][0]) return `rgb(${TS[0][1]})`;
+  for (let i = 1; i < TS.length; i++) if (t <= TS[i][0]) { const [a, ca] = TS[i - 1], [b, cb] = TS[i]; const k = (t - a) / (b - a); return `rgb(${ca.map((v, j) => Math.round(v + (cb[j] - v) * k)).join(',')})`; }
+  return `rgb(${TS[TS.length - 1][1]})`;
+}
+const toC = (t, F) => F ? (t - 32) * 5 / 9 : t;
+const minus = (t) => `${t < 0 ? '−' : ''}${Math.abs(Math.round(t))}°`;
+
+/* ================= building blocks ================= */
+function header(c) {
+  const [pg, pt] = c.peek;
+  const right = c.expand
+    ? `<button type="button" class="xbtn${c.focusExpand ? ' focus-demo' : ''}" aria-pressed="${c.expanded ? 'true' : 'false'}" aria-label="${c.expanded ? 'Collapse' : 'Expand'} weather panel">${G(c.expanded ? 'collapse' : 'expand', 14)}</button>`
+    : '<span></span>';
+  return `<div class="chead"><div class="crow"><button type="button" class="nb" aria-label="Previous: Media">${G('chevron-left', 14)}<span>Media</span></button><h2 class="ctitle">${G('weather', 16)}<span>Weather</span><span class="peek">${G(pg, 16)}${pt}</span></h2>${right}</div>
+  <div class="cdots" role="tablist" aria-label="Panel"><button type="button" class="cdot" role="tab" aria-selected="false" aria-label="Media" tabindex="-1">${G('media', 12)}</button><button type="button" class="cdot" role="tab" aria-selected="true" aria-label="Weather, ${pt}, ${LABEL[pg]}">${G('weather', 12)}</button></div></div>`;
+}
+function panel(c) {
+  const w = c.w || 380, h = c.h || 600;
+  return `<div class="panel" data-sky="${c.sky}" style="width:${w}px;height:${h}px" role="dialog" aria-label="${c.label}">
+  <div class="sky" aria-hidden="true"><i class="glow"></i><i class="light"></i><i class="scrim"></i></div>
+  ${header(c)}
+  <div class="pane">${c.body}</div>
+  ${c.grip === false ? '' : `<button type="button" class="grip${c.focusGrip ? ' focus-demo' : ''}" aria-label="Resize weather panel, ${w} by ${h}"></button>`}
+  ${c.over || ''}</div>`;
+}
+function pager(n, a) {
+  return `<div class="pager"><button type="button" class="ib" aria-label="Previous city" ${a === 0 ? 'disabled' : ''}>${G('chevron-left', 14)}</button><div class="pdots" role="tablist" aria-label="Saved cities">${Array.from({ length: n }, (_, i) => `<button type="button" class="pdot" role="tab" aria-selected="${i === a}" aria-label="City ${i + 1}" tabindex="${i === a ? 0 : -1}"></button>`).join('')}</div><button type="button" class="ib" aria-label="Next city" ${a === n - 1 ? 'disabled' : ''}>${G('chevron-right', 14)}</button></div>`;
+}
+function foot(text, F = false) {
+  return `<div class="foot"><span class="upd">${text}</span><div class="units" role="group" aria-label="Units"><button type="button" aria-pressed="${!F}">°C</button><button type="button" aria-pressed="${F}">°F</button></div><button type="button" class="ghost">Cities</button></div>`;
+}
+function hero(d, opts = {}) {
+  return `<div class="hero"><p class="city">${d.star ? '<span class="star" aria-hidden="true">★</span><span class="vh">Default city: </span>' : ''}<span>${d.city}</span><span class="ctime">· ${d.time}</span></p>${opts.when || ''}<p class="temp" ${opts.tempAttr || ''}>${d.temp}</p><p class="cond" ${opts.condAttr || ''}>${d.cond}</p></div>`;
+}
+function heroC(d) {
+  return `<div class="heroc">${G(d.glyph, 40, LABEL[d.glyph])}<p class="temp">${d.temp}</p><div class="meta"><p class="city">${d.star ? '<span class="star" aria-hidden="true">★</span> ' : ''}${d.city} <span class="ctime">· ${d.time}</span></p><p class="cond">${d.cond}</p></div></div>`;
+}
+function precipLine(text, wet, bars) {
+  return `<div class="pl"><span class="pdot2 ${wet ? 'wet' : ''}" aria-hidden="true"></span><span class="pt">${text}</span><span class="pbars" aria-hidden="true">${bars.map((v) => `<i class="${v ? '' : 'dry'}" style="transform:scaleY(${Math.max(v, .12)})"></i>`).join('')}</span></div>`;
+}
+function tempCurve(o) {
+  const { temps, start = 0, w = 348, every = 3, glyphs = null, probs = null, inset = 14, curveH = 38, noNow = false, F = false } = o;
+  const gy = 0, top = (glyphs ? 20 : 0) + 16, bottom = top + curveH, hourY = bottom + 18, py = hourY + 14;
+  const H = probs ? py + 3 : hourY + 3;
+  const lo = Math.min(...temps) - 1, hi = Math.max(...temps) + 1, step = (w - 2 * inset) / (temps.length - 1);
+  const pts = temps.map((t, i) => ({ x: inset + i * step, y: bottom - (t - lo) / (hi - lo) * (bottom - top), t }));
+  const d = smooth(pts);
+  const label = o.label || `Temperature next ${temps.length} hours, from ${minus(temps[0])} to ${minus(temps[temps.length - 1])}${probs && Math.max(...probs) >= 20 ? `; rain chance peaks ${Math.max(...probs)}%` : ''}`;
+  let s = `<svg class="curve" viewBox="0 0 ${w} ${H}" role="img" aria-label="${label}"><path class="c-area" d="${d} L${f(pts[pts.length - 1].x)} ${bottom + 6} L${f(pts[0].x)} ${bottom + 6} Z"/><path class="c-line" d="${d}"/>`;
+  pts.forEach((p, i) => {
+    if (i % every) return;
+    s += `<circle class="c-dot" cx="${f(p.x)}" cy="${f(p.y)}" r="2.5"/><text class="c-t" x="${f(p.x)}" y="${f(p.y - 7)}" text-anchor="middle">${minus(p.t)}</text><text class="c-h" x="${f(p.x)}" y="${hourY}" text-anchor="middle">${hl(start, i, noNow)}</text>`;
+    if (glyphs) s += G(glyphs[i], 16, '', p.x - 8, gy);
+    if (probs && probs[i] >= 20) s += `<text class="c-p" x="${f(p.x)}" y="${py}" text-anchor="middle">${probs[i]}%</text>`;
+  });
+  return s + '</svg>';
+}
+function daysList(rows, o = {}) {
+  const F = !!o.F;
+  const lo = Math.min(...rows.map((r) => r.lo)), hi = Math.max(...rows.map((r) => r.hi)), span = Math.max(1, hi - lo);
+  const cls = ['days', o.mm ? 'mm' : '', o.chev ? 'chev' : ''].join(' ');
+  return `<ul class="${cls}" aria-label="${o.label || rows.length + '-day forecast'}">` + rows.map((r, i) => {
+    const left = (r.lo - lo) / span * 100, width = Math.max(5, (r.hi - r.lo) / span * 100);
+    const now = i === 0 && o.nowT !== undefined ? `<em style="left:${f((o.nowT - lo) / span * 100)}%"></em>` : '';
+    const tag = o.chev ? 'button type="button"' : 'div';
+    const end = o.chev ? 'button' : 'div';
+    const name = `${r.d}, ${LABEL[r.g]}${r.p >= 20 ? `, ${r.p}% chance` : ''}, low ${minus(r.lo)}, high ${minus(r.hi)}${o.chev ? ', open details' : ''}`;
+    const cur = o.sel === i ? ' aria-current="true"' : '';
+    const confRow = o.confAfter === i ? `<li class="conf" aria-hidden="true">${G('alert', 12)}<span>Days 8 to 10 · lower confidence</span></li>` : '';
+    return `${confRow}<li><${tag} class="day"${cur} ${o.chev ? `aria-label="${name}"` : ''}><span class="dn">${r.d}</span>${G(r.g, 18, o.chev ? '' : LABEL[r.g])}<span class="dp">${r.p >= 20 ? `${G('drop', 10)}${r.p}%` : ''}</span>${o.mm ? `<span class="dmm">${r.mm ? r.mm : ''}</span>` : ''}<span class="dl">${minus(r.lo)}</span><span class="dr" aria-hidden="true"><i style="left:${f(left)}%;width:${f(width)}%;background:linear-gradient(90deg,${tcol(toC(r.lo, F))},${tcol(toC(r.hi, F))})"></i>${now}</span><span class="dh">${minus(r.hi)}</span>${o.chev ? `<span class="dchev">${G('chevron-right', 12)}</span>` : ''}</${end}></li>`;
+  }).join('') + '</ul>';
+}
+function tiles(list, cols) {
+  const tpl = cols === 4 ? 'minmax(0,1.08fr) minmax(0,.8fr) minmax(0,1.04fr) minmax(0,1.08fr)' : `repeat(${cols},minmax(0,1fr))`;
+  return `<div class="tiles" style="grid-template-columns:${tpl}">${list.map((t) => `<div class="tile"><span class="tk">${t.k}</span><b>${t.v}</b><span class="td">${t.s ? `<span class="sdot ${t.s}" aria-hidden="true"></span>` : ''}${t.d || ''}</span></div>`).join('')}</div>`;
+}
+function hourStrip(start, glyphs, temps, step = 3, n = 8, probs = null) {
+  let s = '<ol class="hstrip" aria-label="Hourly forecast">';
+  for (let k = 0; k < n; k++) { const i = k * step; s += `<li><span class="hh">${hl(start, i)}</span>${G(glyphs[i], 20, LABEL[glyphs[i]])}<span class="ht">${minus(temps[i])}</span>${probs ? `<span class="hp">${probs[i] >= 20 ? probs[i] + '%' : ''}</span>` : ''}</li>`; }
+  return s + '</ol>';
+}
+function minutelyChart(mm, w = 324, label = '') {
+  const plotW = w - 58, top = 6, bottom = 70, max = 2.5, bw = plotW / 8;
+  const y = (v) => bottom - Math.min(v, max) / max * (bottom - top);
+  let s = `<svg class="curve" viewBox="0 0 ${w} 90" role="img" aria-label="${label || (mm.some((v) => v > 0) ? 'Rain in the next 2 hours, in 15-minute steps: light' : 'No rain expected in the next 2 hours')}">`;
+  [[.6, 'dash'], [1.9, 'dash']].forEach(([v]) => { s += `<line class="c-grid dash" x1="0" x2="${plotW}" y1="${f(y(v))}" y2="${f(y(v))}"/>`; });
+  s += `<line class="c-grid" x1="0" x2="${plotW}" y1="${bottom}" y2="${bottom}"/>`;
+  s += `<text class="c-sm" x="${plotW + 6}" y="${f((y(.6) + bottom) / 2 + 4)}">Light</text><text class="c-sm" x="${plotW + 6}" y="${f((y(.6) + y(1.9)) / 2 + 4)}">Moderate</text><text class="c-sm" x="${plotW + 6}" y="${f((y(1.9) + top) / 2 + 6)}">Heavy</text>`;
+  mm.forEach((v, i) => {
+    const x = i * bw + 3, h = v > 0 ? Math.max(3, bottom - y(v)) : 3;
+    s += `<rect class="${v > 0 ? 'bar-rain' : 'bar-dry'}" x="${f(x)}" y="${f(bottom - h)}" width="${f(bw - 6)}" height="${f(h)}" rx="3"/>`;
+  });
+  ['Now', '30m', '1h', '1h30', '2h'].forEach((t, k) => { const x = k * 2 * bw; s += `<text class="c-h" x="${f(Math.min(x + (k === 0 ? 0 : 0), plotW))}" y="86" text-anchor="${k === 0 ? 'start' : k === 4 ? 'end' : 'middle'}">${t}</text>`; });
+  return s + '</svg>';
+}
+function chanceRibbon(probs, start, w = 348) {
+  const bw = w / probs.length, base = 40, maxH = 30;
+  let s = `<svg class="curve" viewBox="0 0 ${w} 58" role="img" aria-label="Chance of rain, next 24 hours: ${probs[0]}% now, dipping to ${Math.min(...probs)}% overnight, rising to ${Math.max(...probs.slice(12))}% tomorrow morning">`;
+  probs.forEach((p, i) => {
+    const h = Math.max(2, p / 100 * maxH);
+    s += `<rect class="bar-rain" x="${f(i * bw + 1.5)}" y="${f(base - h)}" width="${f(bw - 3)}" height="${f(h)}" rx="2" opacity="${(.35 + .65 * p / 100).toFixed(2)}"/>`;
+    const peak = p >= 60 && (probs[i - 1] ?? 0) <= p && (probs[i + 1] ?? 0) < p;
+    if (peak) s += `<text class="c-p" x="${f(i * bw + bw / 2)}" y="${f(base - h - 3)}" text-anchor="middle">${p}%</text>`;
+    if (i % 6 === 0) s += `<text class="c-h" x="${f(i * bw + bw / 2)}" y="55" text-anchor="${i === 0 ? 'start' : 'middle'}">${hl(start, i)}</text>`;
+  });
+  return s + '</svg>';
+}
+
+/* ================= data ================= */
+const LIS = {
+  city: 'Lisbon, Portugal', star: true, time: '2:14 PM', temp: '19°', glyph: 'clear', cond: 'Clear · Feels 18° · H 21° L 12°',
+  start: 14, temps: [19, 20, 20, 19, 18, 16, 15, 14, 14, 13, 13, 12, 12, 12, 12, 12, 13, 14, 16, 18, 19, 20, 21, 21],
+  probs: [0, 0, 0, 0, 0, 0, 10, 10, 20, 20, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  days: [{ d: 'Today', g: 'clear', lo: 12, hi: 21, p: 0 }, { d: 'Wed', g: 'partly', lo: 13, hi: 20, p: 10 }, { d: 'Thu', g: 'rain', lo: 12, hi: 17, p: 70 }, { d: 'Fri', g: 'drizzle', lo: 11, hi: 16, p: 40 }, { d: 'Sat', g: 'partly', lo: 11, hi: 18, p: 10 }, { d: 'Sun', g: 'clear', lo: 12, hi: 19, p: 0 }],
+  nowT: 19,
+  tiles: [{ k: 'Wind', v: '14 km/h', d: 'NW · gusts 24' }, { k: 'UV', v: '5', d: 'Moderate' }, { k: 'Sunset', v: '5:18 PM', d: 'in 3 h 4 m' }, { k: 'Humidity', v: '58%', s: 'good', d: 'AQI 32 Good' }],
+  tiles6: [{ k: 'Wind', v: '14 km/h', d: 'NW · gusts 24' }, { k: 'UV', v: '5', d: 'Moderate' }, { k: 'Sunset', v: '5:18 PM', d: 'in 3 h 4 m' }, { k: 'Humidity', v: '58%', d: 'Comfortable' }, { k: 'Air quality', v: 'AQI 32', s: 'good', d: 'Good' }, { k: 'Feels like', v: '18°', d: 'Light breeze' }],
+  precip: 'No rain expected in the next 2 hours', wet: false, bars: [0, 0, 0, 0, 0, 0, 0, 0], updated: 'Updated 4 min ago', pager: [4, 0]
+};
+LIS.glyphs = hourGlyphs('cccppccccppccccccppccccc', 14, 8, 17);
+
+const PAR = {
+  city: 'Paris, France', star: true, time: '1:05 PM', temp: '11°', glyph: 'partly', cond: 'Partly cloudy · Feels 9° · H 12° L 5°',
+  start: 13, temps: [11, 12, 12, 11, 10, 9, 8, 8, 7, 7, 6, 6, 6, 5, 5, 5, 5, 6, 7, 8, 9, 10, 11, 12],
+  probs: [10, 10, 20, 30, 30, 20, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 20, 20, 10, 10, 10],
+  days: [{ d: 'Today', g: 'partly', lo: 5, hi: 12, p: 10 }, { d: 'Wed', g: 'cloudy', lo: 6, hi: 11, p: 30 }, { d: 'Thu', g: 'rain', lo: 7, hi: 10, p: 80 }, { d: 'Fri', g: 'rain', lo: 6, hi: 9, p: 70 }, { d: 'Sat', g: 'partly', lo: 3, hi: 9, p: 10 }, { d: 'Sun', g: 'clear', lo: 2, hi: 8, p: 0 }],
+  nowT: 11,
+  tiles: [{ k: 'Wind', v: '17 km/h', d: 'SW · gusts 31' }, { k: 'UV', v: '1', d: 'Low' }, { k: 'Sunset', v: '4:54 PM', d: 'in 3 h 49 m' }, { k: 'Humidity', v: '76%', s: 'good', d: 'AQI 38 Good' }],
+  tiles6: [{ k: 'Wind', v: '17 km/h', d: 'SW · gusts 31' }, { k: 'UV', v: '1', d: 'Low' }, { k: 'Feels like', v: '9°', d: 'Breezy' }, { k: 'Humidity', v: '76%', d: 'Dew point 7°' }, { k: 'Air quality', v: 'AQI 38', s: 'good', d: 'Good' }, { k: 'Sunset', v: '4:54 PM', d: 'in 3 h 49 m' }],
+  precip: 'No rain expected in the next 2 hours', wet: false, bars: [0, 0, 0, 0, 0, 0, 0, 0], updated: 'Updated just now', pager: [3, 0], minutely: [0, 0, 0, 0, 0, 0, 0, 0]
+};
+PAR.glyphs = hourGlyphs('pppopppooooppppppppppppp', 13, 8, 17);
+
+const BER = {
+  city: 'Berlin, Germany', star: false, time: '11:20 AM', temp: '4°', glyph: 'cloudy', cond: 'Cloudy · Feels 1° · H 5° L 0°',
+  start: 11, temps: [4, 5, 5, 5, 4, 3, 3, 2, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 2, 3, 4, 4],
+  probs: [10, 20, 40, 50, 40, 30, 20, 10, 10, 10, 0, 0, 0, 0, 10, 10, 10, 20, 20, 20, 10, 10, 10, 10],
+  days: [{ d: 'Today', g: 'cloudy', lo: 0, hi: 5, p: 20 }, { d: 'Fri', g: 'drizzle', lo: 1, hi: 6, p: 50 }, { d: 'Sat', g: 'rain', lo: 3, hi: 7, p: 80 }, { d: 'Sun', g: 'cloudy', lo: 2, hi: 6, p: 30 }, { d: 'Mon', g: 'partly', lo: -1, hi: 4, p: 10 }, { d: 'Tue', g: 'snow', lo: -2, hi: 1, p: 60 }],
+  nowT: 4,
+  tiles: [{ k: 'Wind', v: '12 km/h', d: 'W · gusts 22' }, { k: 'UV', v: '0', d: 'Low' }, { k: 'Sunset', v: '3:52 PM', d: 'in 4 h 32 m' }, { k: 'Humidity', v: '88%', s: 'moderate', d: 'AQI 54 Moderate' }],
+  tiles6: [{ k: 'Wind', v: '12 km/h', d: 'W · gusts 22' }, { k: 'UV', v: '0', d: 'Low' }, { k: 'Sunset', v: '3:52 PM', d: 'in 4 h 32 m' }, { k: 'Humidity', v: '88%', d: 'Damp' }, { k: 'Air quality', v: 'AQI 54', s: 'moderate', d: 'Moderate' }, { k: 'Feels like', v: '1°', d: 'Raw' }],
+  precip: 'Drizzle starting in ~40 min', wet: true, bars: [0, 0, .18, .22, .3, .25, .2, .18], updated: 'Updated 2 min ago', pager: [3, 1], minutely: [0, 0, .12, .2, .3, .25, .18, .12]
+};
+BER.glyphs = hourGlyphs('oodddooooofffffffooooooo', 11, 8, 16);
+
+/* ================= standard pane (W1 / W13 / W14) ================= */
+function stdPane(d, mode, extra = {}) {
+  const top = pager(...d.pager) + (extra.banner || '');
+  if (mode === 'compact') {
+    return top + `<div class="data"${extra.banner ? ' style="gap:4px"' : ''}>${hero(d)}${precipLine(d.precip, d.wet, d.bars)}${tempCurve({ temps: d.temps.slice(0, 12), start: d.start, every: 2, curveH: extra.banner ? 28 : 38, glyphs: d.glyphs.slice(0, 12), probs: d.probs.slice(0, 12) })}${daysList(d.days.slice(0, 5), { nowT: d.nowT })}${tiles(d.tiles, 4)}</div>` + foot(extra.updated || d.updated);
+  }
+  if (mode === 'medium') {
+    return top + `<div class="data">${hero(d)}${precipLine(d.precip, d.wet, d.bars)}${tempCurve({ temps: d.temps.slice(0, 18), start: d.start, w: 528, every: 2, glyphs: d.glyphs.slice(0, 18), probs: d.probs.slice(0, 18) })}${daysList(d.days.slice(0, 5), { nowT: d.nowT })}${tiles(d.tiles6, 6)}</div>` + foot(d.updated);
+  }
+  if (mode === 'tall') {
+    return top + `<div class="data">${hero(d)}<div class="card"><div class="card-h"><span class="pdot2 wet" aria-hidden="true"></span>${d.precip}<span class="aside">next 2 h</span></div>${minutelyChart(d.minutely.map((v) => v * 3), 324)}</div>${tempCurve({ temps: d.temps, start: d.start, every: 3, glyphs: d.glyphs, probs: d.probs })}${daysList(d.days, { nowT: d.nowT })}${tiles(d.tiles6, 3)}</div>` + foot(d.updated);
+  }
+  if (mode === 'wide') {
+    return top + `<div class="cols" style="grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)"><div class="col">${hero(d)}<section class="card" aria-label="Next 2 hours"><div class="card-h"><span class="pdot2 ${d.wet ? 'wet' : ''}" aria-hidden="true"></span>${d.precip}<span class="aside">15-min</span></div>${minutelyChart(d.minutely || d.bars, 320)}</section><div class="sect-h">Next 24 hours</div>${tempCurve({ temps: d.temps, start: d.start, w: 340, every: 3, curveH: 54, glyphs: d.glyphs, probs: d.probs })}</div><div class="col divider-v">${daysList(d.days, { nowT: d.nowT, label: '6-day forecast' })}${tiles(d.tiles6, 3)}</div></div>` + foot(d.updated);
+  }
+}
+
+/* ================= frames ================= */
+const FR = {};
+FR.w1a = () => panel({ sky: 'clear', peek: ['clear', '19°'], label: 'Weather, W1 compact', body: stdPane(LIS, 'compact') });
+FR.w1b = () => panel({ sky: 'clear', peek: ['clear', '19°'], label: 'Weather, W1 offline', body: stdPane(LIS, 'compact', { banner: `<div class="banner" role="status"><span>Offline · showing data from 1:52 PM</span><button type="button" class="btn">Retry</button></div>`, updated: 'Updated 22 min ago' }) });
+FR.w1c = () => panel({ sky: 'clear', peek: ['clear', '19°'], w: 720, label: 'Weather, W1 extended', body: stdPane(LIS, 'wide') });
+
+/* W2 scrubber */
+const DEN = {
+  start: 21, temps: [1, 0, 0, -1, -1, -2, -2, -3, -3, -3, -2, 0, 3, 6, 8, 10, 11, 11, 10, 8, 6, 4, 3, 2],
+  probs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 20, 30, 30, 20, 10, 0, 0, 0],
+  wind: [9, 8, 8, 7, 7, 6, 6, 6, 7, 8, 10, 12, 14, 16, 18, 19, 20, 19, 16, 13, 11, 10, 9, 9],
+  dir: ['SW', 'SW', 'SW', 'S', 'S', 'S', 'S', 'S', 'S', 'SW', 'W', 'W', 'W', 'NW', 'NW', 'NW', 'NW', 'NW', 'N', 'N', 'N', 'NW', 'NW', 'W']
+};
+DEN.feels = DEN.temps.map((t, i) => t - (DEN.wind[i] > 12 ? 3 : 4) + (t > 6 ? 3 : 0));
+DEN.glyphs = hourGlyphs('cccccccccccccccppppccccc', 21, 7, 17);
+function scrubSvg(o) {
+  const { temps, w = 348 } = o, inset = 10, top = 22, bottom = 76, H = 122;
+  const lo = Math.min(...temps) - 1, hi = Math.max(...temps) + 1, step = (w - 2 * inset) / (temps.length - 1);
+  const pts = temps.map((t, i) => ({ x: inset + i * step, y: bottom - (t - lo) / (hi - lo) * (bottom - top), t }));
+  o._pts = pts;
+  let s = `<svg class="curve" viewBox="0 0 ${w} ${H}" aria-hidden="true">`;
+  o.nights.forEach(([a, b]) => { const x1 = Math.max(0, inset + a * step), x2 = Math.min(w, inset + b * step); s += `<rect class="nightband" x="${f(x1)}" y="0" width="${f(x2 - x1)}" height="102" rx="4"/>`; });
+  s += `<text class="c-sm" x="${f(inset + 4)}" y="12">${G('night', 12, '', inset, 2)}</text>`;
+  const d = smooth(pts);
+  s += `<path class="c-area" d="${d} L${f(pts[pts.length - 1].x)} ${bottom + 4} L${f(pts[0].x)} ${bottom + 4} Z"/><path class="c-line" d="${d}"/>`;
+  o.probs.forEach((p, i) => { const h = Math.max(1.5, p / 100 * 16); s += `<rect class="bar-rain" x="${f(pts[i].x - 4)}" y="${f(100 - h)}" width="8" height="${f(h)}" rx="2" opacity="${(.4 + .6 * p / 100).toFixed(2)}"/>`; });
+  pts.forEach((p, i) => { if (i % 4 === 0) s += `<text class="c-h" x="${f(p.x)}" y="117" text-anchor="${i === 0 ? 'start' : 'middle'}">${hl(o.start, i)}</text>`; });
+  const iMin = temps.indexOf(Math.min(...temps)), iMax = temps.indexOf(Math.max(...temps));
+  [iMin, iMax].forEach((i) => { s += `<text class="c-sm" x="${f(pts[i].x)}" y="${f(i === iMax ? pts[i].y - 8 : pts[i].y + 16)}" text-anchor="middle">${i === iMax ? 'High' : 'Low'} ${minus(temps[i])}</text>`; });
+  s += `<g class="xh" data-xh><line x1="0" x2="0" y1="4" y2="102"/><circle cx="0" cy="${f(pts[0].y)}" r="4" data-xd/></g>`;
+  return s + '</svg>';
+}
+const SCRUB = {};
+SCRUB.w2 = {
+  o: { temps: DEN.temps, probs: DEN.probs, start: 21, nights: [[-1, 10], [19.6, 24]] },
+  text(i) { const h = (21 + i) % 24; const tomorrow = 21 + i >= 24; return `${hl(21, i)}${i && tomorrow ? ' tomorrow' : ''}, ${minus(DEN.temps[i])}, ${LABEL[DEN.glyphs[i]]}, ${DEN.probs[i]}% rain`; },
+  on(i, root) {
+    const tomorrow = 21 + i >= 24;
+    root.querySelector('[data-s-when]').textContent = i === 0 ? 'Now' : `${tomorrow ? 'Tomorrow ' : 'Tonight '}${hl(21, i)} · in ${i} h`;
+    root.querySelector('[data-s-temp]').textContent = minus(DEN.temps[i]);
+    root.querySelector('[data-s-cond]').textContent = `${LABEL[DEN.glyphs[i]]} · Feels ${minus(DEN.feels[i])}${i === 0 ? ' · H 11° L −3°' : ''}`;
+    root.querySelector('[data-r-rain]').textContent = `${DEN.probs[i]}%`;
+    root.querySelector('[data-r-wind]').textContent = `${DEN.wind[i]} km/h`;
+    root.querySelector('[data-r-wdir]').textContent = DEN.dir[i];
+    root.querySelector('[data-r-feels]').textContent = minus(DEN.feels[i]);
+  }
+};
+FR.w2a = () => panel({
+  sky: 'night', peek: ['night', '1°'], label: 'Weather, W2 hour scrubber',
+  body: pager(4, 2) + `<div class="data">
+    ${hero({ city: 'Denver, Colorado', time: '9:40 PM', temp: '1°', cond: 'Clear · Feels −3° · H 11° L −3°' }, { when: '<p><span class="chip-now" data-s-when>Now</span></p>', tempAttr: 'data-s-temp', condAttr: 'data-s-cond' })}
+    <div class="scrub" data-scrub="w2">${scrubSvg(SCRUB.w2.o)}<input type="range" min="0" max="23" value="0" step="1" aria-label="Forecast hour" aria-valuetext="${SCRUB.w2.text(0)}"></div>
+    <p class="hint">Drag or use ← → · Home for now</p>
+    <div class="readout">
+      <div class="tile"><span class="tk">Rain chance</span><b data-r-rain>0%</b><span class="td">${G('drop', 10)}hourly</span></div>
+      <div class="tile"><span class="tk">Wind</span><b data-r-wind>9 km/h</b><span class="td" data-r-wdir>SW</span></div>
+      <div class="tile"><span class="tk">Feels like</span><b data-r-feels>−3°</b><span class="td">wind chill</span></div>
+    </div>
+    ${daysList([{ d: 'Today', g: 'night', lo: -3, hi: 11, p: 0 }, { d: 'Wed', g: 'partly', lo: -2, hi: 12, p: 30 }, { d: 'Thu', g: 'snow', lo: -6, hi: 2, p: 60 }, { d: 'Fri', g: 'clear', lo: -8, hi: 4, p: 0 }, { d: 'Sat', g: 'clear', lo: -4, hi: 9, p: 0 }], { nowT: 1 })}
+  </div>` + foot('Updated 6 min ago')
+});
+
+/* W3 rain */
+const SEA = { city: 'Seattle, Washington', star: true, time: '10:05 AM', temp: '11°', glyph: 'rain', cond: 'Rain · Feels 9° · H 12° L 7°' };
+const SEA_PROBS = [90, 80, 55, 40, 65, 75, 70, 60, 45, 30, 20, 15, 10, 10, 15, 20, 30, 45, 60, 70, 65, 50, 35, 25];
+FR.w3a = () => panel({
+  sky: 'rain', peek: ['rain', '11°'], label: 'Weather, W3 rain ribbon',
+  body: pager(3, 0) + `<div class="data">${heroC(SEA)}
+    <section class="card" aria-label="Next 2 hours">
+      <div class="card-h"><span class="pdot2 wet" aria-hidden="true"></span>Rain stops in ~55 min<span class="aside">next 2 h</span></div>
+      <p class="card-sub">Light rain returns around 11:45 AM</p>
+      ${minutelyChart([1.2, .9, .5, .15, 0, 0, 0, .3], 324, 'Next 2 hours of rain in 15-minute steps: moderate now, easing to light, dry from about 11 AM, light rain again around 11:45 AM')}
+    </section>
+    <section aria-label="Chance of rain, next 24 hours"><div class="sect-h">Chance of rain <span>next 24 h</span></div>${chanceRibbon(SEA_PROBS, 10)}</section>
+    ${daysList([{ d: 'Today', g: 'rain', lo: 7, hi: 12, p: 90, mm: '9 mm' }, { d: 'Wed', g: 'rain', lo: 6, hi: 10, p: 80, mm: '14 mm' }, { d: 'Thu', g: 'cloudy', lo: 5, hi: 9, p: 30, mm: '1 mm' }, { d: 'Fri', g: 'drizzle', lo: 4, hi: 9, p: 50, mm: '3 mm' }, { d: 'Sat', g: 'partly', lo: 3, hi: 8, p: 10, mm: '' }], { mm: true, nowT: 11 })}
+  </div>` + foot('Updated 1 min ago')
+});
+FR.w3b = () => panel({
+  sky: 'rain', peek: ['rain', '11°'], label: 'Weather, W3 loading',
+  body: pager(3, 0) + `<div class="data" style="justify-content:flex-start;gap:14px"><span class="vh" role="status">Loading the forecast</span>
+    <div style="display:grid;grid-template-columns:40px 70px 1fr;gap:10px;align-items:center"><div class="skel" style="height:40px;border-radius:50%"></div><div class="skel" style="height:40px"></div><div style="display:grid;gap:6px"><div class="skel" style="height:14px"></div><div class="skel" style="height:12px;width:80%"></div></div></div>
+    <div class="skel" style="height:150px;border-radius:8px"></div>
+    <div class="skel" style="height:56px"></div>
+    <div style="display:grid;gap:10px">${'<div class="skel" style="height:14px"></div>'.repeat(5)}</div>
+  </div>` + foot('')
+});
+
+/* W4 10-day */
+const CHI = { city: 'Chicago, Illinois', star: true, time: '8:30 AM', temp: '3°', glyph: 'partly', cond: 'Partly cloudy · Feels −1° · H 4° L −2°' };
+const CHI_DAYS = [{ d: 'Today', g: 'partly', lo: -2, hi: 4, p: 10 }, { d: 'Tue', g: 'cloudy', lo: 0, hi: 5, p: 20 }, { d: 'Wed', g: 'snow', lo: -3, hi: 1, p: 70 }, { d: 'Thu', g: 'snow', lo: -6, hi: -1, p: 60 }, { d: 'Fri', g: 'partly', lo: -8, hi: -3, p: 10 }, { d: 'Sat', g: 'clear', lo: -9, hi: -2, p: 0 }, { d: 'Sun', g: 'cloudy', lo: -5, hi: 1, p: 20 }, { d: 'Mon', g: 'drizzle', lo: 0, hi: 4, p: 50 }, { d: 'Tue', g: 'cloudy', lo: 1, hi: 5, p: 20 }, { d: 'Wed', g: 'partly', lo: -1, hi: 3, p: 10 }];
+const CHI_H = { start: 8, temps: [3, 3, 4, 4, 4, 3, 2, 1, 1, 0, 0, -1, -1, -1, -2, -2, -2, -2, -2, -1, -1, 0, 0, 1], probs: [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 10, 10, 10, 10] };
+CHI_H.glyphs = hourGlyphs('pppppppoooooooooooooooop', 8, 7, 16);
+const WED = { temps: [-1, -1, -2, -2, -2, -3, -3, -3, -2, -2, -1, 0, 0, 1, 1, 1, 0, 0, -1, -1, -2, -2, -2, -3], probs: [20, 20, 30, 40, 60, 70, 80, 80, 75, 70, 60, 50, 40, 30, 20, 20, 10, 10, 10, 10, 10, 10, 10, 10] };
+WED.glyphs = hourGlyphs('oooosssssssssooooooooooo', 0, 7, 16);
+function dayDetail(w = 348) {
+  return `<div class="dd-sum">${G('snow', 40, 'Snow')}<div><p class="dd-t">Snow · 3 cm likely</p><p class="dd-s">70% chance · H 1° L −3°</p></div></div>
+  <p class="dd-n">Snow from about 4 AM, heaviest 7 to 10 AM, tapering by early afternoon. Breezy and raw; feels near −9° at dawn.</p>
+  ${tempCurve({ temps: WED.temps, start: 0, w, every: 3, glyphs: WED.glyphs, probs: WED.probs, noNow: true, label: 'Wednesday temperature by hour: low −3° around 6AM, high 1° around 2PM; snow chance peaks 80% 6 to 8AM' })}
+  ${tiles([{ k: 'Precip', v: '3 cm', d: 'Snow · 70%' }, { k: 'Wind max', v: '32 km/h', d: 'NW · gusts 51' }, { k: 'UV max', v: '1', d: 'Low' }, { k: 'Sunrise', v: '7:11 AM', d: 'Sunset 4:22 PM' }, { k: 'Daylight', v: '9 h 11 m', d: '−1 m vs Tue' }, { k: 'Feels low', v: '−9°', d: 'around 6AM' }], 3)}`;
+}
+const w4list = (sel) => pager(5, 0) + `<div class="data">${heroC(CHI)}${hourStrip(8, CHI_H.glyphs, CHI_H.temps, 3, 8)}<div class="sect-h">10-day forecast <span>Select a day for details</span></div>${daysList(CHI_DAYS, { chev: true, nowT: 3, confAfter: 7, sel, label: '10-day forecast' })}</div>` + foot('Updated 9 min ago');
+FR.w4a = () => panel({ sky: 'partly', peek: ['partly', '3°'], label: 'Weather, W4 10-day', body: w4list() });
+FR.w4b = () => panel({
+  sky: 'partly', peek: ['partly', '3°'], label: 'Weather, W4 day sheet', body: `<div class="dim" inert style="display:contents">${w4list(2)}</div>`,
+  over: `<section class="sheet" role="region" aria-labelledby="w4-sheet-h"><div class="sheet-h"><button type="button" class="ghost">${G('chevron-left', 14)}10-day</button><h3 id="w4-sheet-h" tabindex="-1">Wednesday, Dec 9</h3><button type="button" class="ib" aria-label="Previous day">${G('chevron-left', 14)}</button><button type="button" class="ib" aria-label="Next day">${G('chevron-right', 14)}</button></div>${dayDetail(348)}</section>`
+});
+FR.w4c = () => panel({
+  sky: 'partly', peek: ['partly', '3°'], w: 760, label: 'Weather, W4 extended',
+  body: pager(5, 0) + `<div class="cols" style="grid-template-columns:330px minmax(0,1fr)"><div class="col top">${heroC(CHI)}${hourStrip(8, CHI_H.glyphs, CHI_H.temps, 3, 8)}${daysList(CHI_DAYS, { chev: true, nowT: 3, confAfter: 7, sel: 2, label: '10-day forecast' })}</div><div class="col top divider-v" role="region" aria-label="Wednesday details"><div class="sheet-h" style="grid-template-columns:1fr auto auto"><h3 style="text-align:left">Wednesday, Dec 9</h3><button type="button" class="ib" aria-label="Previous day">${G('chevron-left', 14)}</button><button type="button" class="ib" aria-label="Next day">${G('chevron-right', 14)}</button></div>${dayDetail(360)}</div></div>` + foot('Updated 9 min ago')
+});
+
+/* W5 details */
+function compass(deg, size = 56) {
+  const c = size / 2, r = c - 6;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="1.5"/>${[0, 90, 180, 270].map((a) => { const rad = (a - 90) * Math.PI / 180; return `<line x1="${f(c + Math.cos(rad) * (r - 4))}" y1="${f(c + Math.sin(rad) * (r - 4))}" x2="${f(c + Math.cos(rad) * r)}" y2="${f(c + Math.sin(rad) * r)}" stroke="rgba(255,255,255,.5)" stroke-width="1.5"/>`; }).join('')}<text x="${c}" y="9" text-anchor="middle" class="c-sm" style="font-size:9px">N</text><g transform="rotate(${deg + 180} ${c} ${c})"><path d="M${c} ${c - r + 6} l5 9 h-10 z" fill="var(--curve)"/><line x1="${c}" y1="${c - r + 12}" x2="${c}" y2="${c + r - 8}" stroke="var(--curve)" stroke-width="2" stroke-linecap="round"/></g></svg>`;
+}
+function ring(v, max, size = 52, label) {
+  const r = size / 2 - 5, C = 2 * Math.PI * r, k = Math.min(1, v / max);
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--fill-c)" stroke-width="4"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--curve)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${f(C * k)} ${f(C)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="${size / 2}" y="${size / 2 + 5}" text-anchor="middle" fill="#fff" style="font:600 14px var(--font)">${label}</text></svg>`;
+}
+function spark(vals, w = 140, h = 28) {
+  const lo = Math.min(...vals), hi = Math.max(...vals), step = w / (vals.length - 1);
+  const pts = vals.map((v, i) => ({ x: i * step, y: h - 3 - (v - lo) / (hi - lo || 1) * (h - 6) }));
+  return `<svg class="curve" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path class="c-line" d="${smooth(pts)}" style="stroke-width:1.6"/><circle class="c-dot" cx="${f(pts[0].x)}" cy="${f(pts[0].y)}" r="2.5"/></svg>`;
+}
+const PRESS = [1012, 1012, 1011, 1011, 1010, 1010, 1009, 1009, 1008, 1008, 1007, 1006, 1006, 1005, 1005, 1004, 1004, 1004, 1005, 1005, 1006, 1007, 1008, 1008];
+function detailsGrid() {
+  return `<div class="dgrid">
+    <div class="dcard"><span class="tk">Wind <span>km/h</span></span><div class="dflex">${compass(225, 56)}<div><b>18</b><p class="dline">From SW</p><p class="dline">Gusts 34</p></div></div></div>
+    <div class="dcard"><span class="tk">Pressure <span>hPa</span></span><b>1012 <small>${'falling'}</small></b><p class="dline">−8 hPa by tonight: rain likely</p>${spark(PRESS)}</div>
+    <div class="dcard"><span class="tk">Humidity</span><b>87%</b><p class="dline">Dew point 6°</p><div class="meter"><i style="width:87%"></i></div><p class="dline">Feels damp</p></div>
+    <div class="dcard"><span class="tk">Visibility</span><b>6 <small>km</small></b><p class="dline">Moderate · light haze</p><div class="meter"><i style="width:30%"></i></div><p class="dline">Clearing to 15 km by 6PM</p></div>
+    <div class="dcard"><span class="tk">UV index</span><div class="dflex">${ring(1, 11, 52, '1')}<div><p class="dline" style="color:#fff;font-weight:600">Low</p><p class="dline">Max 1 at 12PM</p><p class="dline">No protection</p></div></div></div>
+    <div class="dcard"><span class="tk">Air &amp; pollen</span><b style="display:flex;align-items:center;gap:6px"><span class="sdot good" aria-hidden="true"></span>AQI 41 <small>Good</small></b><p class="dline">PM2.5 9 µg/m³ · O₃ 48</p><p class="dline">Grass pollen: Low</p><p class="dline">Birch pollen: None</p></div>
+  </div>`;
+}
+const LON = { city: 'London, UK', star: false, time: '3:20 PM', temp: '8°', glyph: 'cloudy', cond: 'Cloudy · Feels 5° · H 9° L 6°' };
+FR.w5a = () => panel({
+  sky: 'cloudy', peek: ['cloudy', '8°'], label: 'Weather, W5 details',
+  body: pager(3, 1) + `<div class="subtabs" role="tablist" aria-label="Weather views"><button type="button" role="tab" aria-selected="false" tabindex="-1">Now</button><button type="button" role="tab" aria-selected="false" tabindex="-1">Hourly</button><button type="button" role="tab" aria-selected="false" tabindex="-1">10-day</button><button type="button" role="tab" aria-selected="true">Details</button></div>
+  <div class="data" style="justify-content:flex-start;gap:8px">${heroC(LON)}${detailsGrid()}</div>` + foot('Updated 3 min ago')
+});
+const LON_T = [8, 8, 7, 7, 6, 6, 6, 6, 6, 6, 6, 6];
+FR.w5b = () => panel({
+  sky: 'cloudy', peek: ['cloudy', '8°'], w: 760, label: 'Weather, W5 extended',
+  body: pager(3, 1) + `<div class="cols" style="grid-template-columns:minmax(0,1fr) 380px"><div class="col">${hero(LON)}${precipLine('Light rain starting in ~1 h 30 min', true, [0, 0, 0, 0, 0, .18, .25, .3])}${tempCurve({ temps: LON_T, start: 15, w: 330, every: 2, glyphs: hourGlyphs('oooooodddooo', 15, 8, 16, 12), probs: [10, 10, 20, 20, 30, 40, 60, 60, 50, 30, 20, 20] })}${daysList([{ d: 'Today', g: 'cloudy', lo: 6, hi: 9, p: 40 }, { d: 'Wed', g: 'rain', lo: 5, hi: 10, p: 80 }, { d: 'Thu', g: 'partly', lo: 3, hi: 8, p: 20 }, { d: 'Fri', g: 'cloudy', lo: 4, hi: 9, p: 30 }, { d: 'Sat', g: 'fog', lo: 2, hi: 7, p: 10 }], { nowT: 8 })}</div><div class="col top divider-v"><div class="sect-h">Details <span>now</span></div>${detailsGrid()}</div></div>` + foot('Updated 3 min ago')
+});
+
+/* W6 sun & moon */
+function sunArc(w = 324) {
+  const x0 = 24, x1 = w - 24, hy = 84, peak = 18, rx = (x1 - x0) / 2, ry = hy - peak;
+  return `<svg class="curve" viewBox="0 0 ${w} 112" role="img" aria-label="Sun set at 4:29 PM. Civil twilight ends 4:56 PM. Daylight 9 hours 51 minutes, 1 minute shorter than yesterday.">
+    <defs><linearGradient id="tw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d6fd6" stop-opacity=".35"/><stop offset="1" stop-color="#5d6fd6" stop-opacity="0"/></linearGradient></defs>
+    <rect x="0" y="${hy}" width="${w}" height="26" fill="url(#tw)"/>
+    <path d="M${x0} ${hy} A${rx} ${ry} 0 0 1 ${x1} ${hy} Z" fill="var(--curve)" opacity=".1"/>
+    <path d="M${x0} ${hy} A${rx} ${ry} 0 0 1 ${x1} ${hy}" fill="none" stroke="var(--curve)" stroke-width="2"/>
+    <line x1="0" x2="${w}" y1="${hy}" y2="${hy}" class="c-grid"/>
+    <circle cx="${x1 + 10}" cy="${hy + 10}" r="5" fill="#ffd54f" opacity=".55"/><text class="c-sm" x="${x1 + 2}" y="${hy + 26}" text-anchor="middle">Now</text>
+    <text class="c-h" x="${x0}" y="${hy + 16}" text-anchor="middle">6:38AM</text><text class="c-h" x="${x1 - 16}" y="${hy + 16}" text-anchor="middle">4:29PM</text>
+    <text class="c-t" x="${w / 2}" y="${peak + 26}" text-anchor="middle" style="font-weight:600">Daylight 9 h 51 m</text>
+    <text class="c-sm" x="${w / 2}" y="${peak + 42}" text-anchor="middle">1 m shorter than yesterday</text>
+  </svg>`;
+}
+const moonGlyph = `<svg width="30" height="30" viewBox="0 0 24 24" role="img" aria-label="Waxing gibbous moon"><circle cx="12" cy="12" r="8" fill="rgba(255,255,255,.12)"/><path d="M12 4 A8 8 0 0 1 12 20 A4.5 8 0 0 1 12 4Z" fill="#c9d4ff"/></svg>`;
+const TOK = { city: 'Tokyo, Japan', star: false, time: '5:05 PM', temp: '9°', glyph: 'partly-night', cond: 'Partly cloudy · Feels 7° · H 13° L 5°' };
+const TOK_T = [9, 8, 8, 7, 7, 6, 6, 6, 5, 5, 5, 5, 5, 6, 7, 9, 11, 12, 13, 13, 12, 11, 10, 9];
+FR.w6a = () => panel({
+  sky: 'partly-night', peek: ['partly-night', '9°'], label: 'Weather, W6 sun and moon',
+  body: pager(3, 1) + `<div class="data">${heroC(TOK)}
+    <section class="card" aria-label="Sun"><div class="card-h">Sun<span class="aside">Twilight ends 4:56 PM</span></div>${sunArc(324)}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px"><p><span style="color:var(--fsub)">Blue hour</span><br><b style="color:#fff">6:05–6:22 AM</b></p><p><span style="color:var(--fsub)">Golden hour</span><br><b style="color:#fff">6:38–7:12 AM</b></p></div></section>
+    <section class="card" aria-label="Moon"><div class="dflex">${moonGlyph}<div style="flex:1"><p style="color:#fff;font-weight:600">Waxing gibbous · 78% lit</p><p class="card-sub">Moonrise 1:12 PM · Moonset 2:05 AM</p></div><span style="color:var(--fsub)">Full in 3 days</span></div></section>
+    ${hourStrip(17, hourGlyphs('pppccccccccccccppppppppp', 17, 7, 16), TOK_T, 3, 8)}
+    ${daysList([{ d: 'Today', g: 'partly', lo: 5, hi: 13, p: 10 }, { d: 'Wed', g: 'clear', lo: 4, hi: 14, p: 0 }, { d: 'Thu', g: 'rain', lo: 7, hi: 12, p: 70 }], { nowT: 9, label: '3-day forecast' })}
+  </div>` + foot('Updated 5 min ago')
+});
+
+/* W7 storm */
+function stormLane() {
+  const risk = [0, 1, 1, 2, 3, 3, 3, 2, 1, 1, 0, 0], start = 13, w = 348, bw = (w - 40) / 12, base = 46;
+  const LV = ['None', 'Low', 'Moderate', 'High'];
+  let s = `<svg class="curve" viewBox="0 0 ${w} 64" role="img" aria-label="Thunderstorm risk by hour: low from 2PM, high 5 to 7PM, easing after 9PM">`;
+  [1, 2, 3].forEach((l) => { const y = base - l * 13; s += `<line class="c-grid dash" x1="40" x2="${w}" y1="${y}" y2="${y}"/><text class="c-sm" x="0" y="${y + 4}">${LV[l]}</text>`; });
+  risk.forEach((r, i) => { const h = Math.max(2, r * 13); s += `<rect fill="var(--curve)" opacity="${(.35 + r * .2).toFixed(2)}" x="${f(40 + i * bw + 2)}" y="${base - h}" width="${f(bw - 4)}" height="${h}" rx="3"/>`; if (i % 3 === 0) s += `<text class="c-h" x="${f(40 + i * bw + bw / 2)}" y="61" text-anchor="middle">${hl(start, i)}</text>`; });
+  return s + '</svg>';
+}
+const DAL = { city: 'Dallas, Texas', star: false, time: '1:15 PM', temp: '23°', cond: 'Thunderstorm · Feels 25° · H 26° L 14°' };
+FR.w7a = () => panel({
+  sky: 'storm', peek: ['storm', '23°'], label: 'Weather, W7 alerts',
+  body: pager(4, 3) + `<div class="alert" role="status">${G('alert', 18)}<div><b>Severe Thunderstorm Warning</b>Until 9:00 PM · National Weather Service</div><button type="button" class="btn">Details</button></div>
+  <div class="data">${hero(DAL)}
+    <div class="chips" aria-label="Since yesterday"><span class="chip up">${G('up', 12)}6° warmer than yesterday</span><span class="chip up">${G('up', 12)}Rain chance 80%, up from 10%</span><span class="chip up">${G('wind', 12)}Gusts to 72 km/h</span></div>
+    <section class="card" aria-label="Storm window"><div class="card-h">${G('bolt16', 14)}Storms most likely 4 to 8 PM<span class="aside">risk</span></div>${stormLane()}</section>
+    ${daysList([{ d: 'Today', g: 'storm', lo: 14, hi: 26, p: 80 }, { d: 'Wed', g: 'rain', lo: 11, hi: 18, p: 60 }, { d: 'Thu', g: 'partly', lo: 8, hi: 17, p: 10 }, { d: 'Fri', g: 'clear', lo: 9, hi: 20, p: 0 }], { nowT: 23, label: '4-day forecast' })}
+  </div>` + foot('Updated just now')
+});
+
+/* W8 planner */
+function bestTimeline() {
+  const w = 348, x0 = 0, hours = 17, step = w / hours, startH = 6;
+  const rain = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1];
+  const best = [8, 11];
+  let s = `<svg class="curve" viewBox="0 0 ${w} 50" role="img" aria-label="6 AM to 11 PM: drizzle until 2 PM, dry 2 to 8 PM, best time outside 2 to 5 PM, dry and 9 degrees, drizzle again from 8 PM">
+  <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="rgba(159,182,255,.18)"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--rain)" stroke-width="2"/></pattern></defs>
+  <rect x="0" y="10" width="${w}" height="16" rx="4" fill="var(--fill-c)"/>`;
+  let i = 0;
+  while (i < hours) { if (rain[i]) { let j = i; while (j < hours && rain[j]) j++; s += `<rect x="${f(i * step)}" y="10" width="${f((j - i) * step)}" height="16" rx="4" fill="url(#hatch)"/>`; i = j; } else i++; }
+  s += `<rect x="${f(best[0] * step)}" y="7" width="${f((best[1] - best[0]) * step)}" height="22" rx="6" fill="rgba(255,255,255,.14)" stroke="#fff" stroke-width="1.5"/><text class="c-t" x="${f((best[0] + best[1]) / 2 * step)}" y="22" text-anchor="middle" style="font-weight:600">Best</text>`;
+  [[0, '6AM'], [6, '12PM'], [12, '6PM'], [17, '11PM']].forEach(([h, t]) => { s += `<text class="c-h" x="${f(h * step)}" y="44" text-anchor="${h === 0 ? 'start' : h === 17 ? 'end' : 'middle'}">${t}</text>`; });
+  return s + '</svg>';
+}
+const AMS = { city: 'Amsterdam, Netherlands', star: true, time: '9:45 AM', temp: '7°', cond: 'Drizzle · Feels 3° · H 9° L 4°' };
+FR.w8a = () => panel({
+  sky: 'drizzle', peek: ['drizzle', '7°'], label: 'Weather, W8 planner',
+  body: pager(2, 0) + `<div class="data">${hero(AMS)}
+    <section class="card" aria-label="Today"><div class="card-h">Today</div><p class="dd-n">Drizzle on and off until about 2 PM, then drying out with a brighter, calmer afternoon. Coolest now, warmest 9° around 3 PM. Tomorrow is colder and windier.</p></section>
+    <section class="card" aria-label="Best time outside"><div class="card-h">Best time outside<span class="aside">2 to 5 PM · dry, 9°</span></div>${bestTimeline()}<div class="legend"><span><i style="border-top:6px solid var(--rain);opacity:.6;width:10px"></i>Drizzle</span><span><i style="border:1.5px solid #fff;height:8px;width:12px;border-radius:3px"></i>Best window</span></div></section>
+    <div class="chips" aria-label="Take along"><span class="chip">${G('umbrella', 14)}Umbrella until 2 PM</span><span class="chip">${G('jacket', 14)}Warm jacket · feels 3°</span><span class="chip">${G('sunny', 14)}No sunscreen · UV 1</span></div>
+    ${daysList([{ d: 'Today', g: 'drizzle', lo: 4, hi: 9, p: 60 }, { d: 'Wed', g: 'cloudy', lo: 2, hi: 6, p: 20 }, { d: 'Thu', g: 'partly', lo: 1, hi: 6, p: 10 }, { d: 'Fri', g: 'rain', lo: 3, hi: 8, p: 80 }], { nowT: 7, label: '4-day forecast' })}
+  </div>` + foot('Updated 7 min ago')
+});
+
+/* W9 snow */
+function feelsChart() {
+  const air = [-4, -3, -3, -2, -2, -3, -4, -5, -6, -7, -7, -8], feels = [-10, -9, -8, -7, -8, -9, -11, -12, -13, -14, -14, -15];
+  const w = 324, inset = 30, right = 44, top = 8, bottom = 82, all = [...air, ...feels], lo = Math.min(...all) - 1, hi = Math.max(...all) + 1, step = (w - inset - right) / (air.length - 1);
+  const P = (arr) => arr.map((t, i) => ({ x: inset + i * step, y: bottom - (t - lo) / (hi - lo) * (bottom - top) }));
+  const a = P(air), fl = P(feels);
+  let s = `<svg class="curve" viewBox="0 0 ${w} 100" role="img" aria-label="Next 12 hours: air temperature from −4° to −8°, feels-like from −10° to −15°, coldest feels −15° around 8PM">`;
+  [0, -5, -10, -15].forEach((t) => { if (t < lo || t > hi) return; const y = bottom - (t - lo) / (hi - lo) * (bottom - top); s += `<line class="c-grid dash" x1="${inset}" x2="${w - right}" y1="${f(y)}" y2="${f(y)}"/><text class="c-sm" x="0" y="${f(y + 4)}" opacity=".8">${minus(t)}</text>`; });
+  s += `<path class="c-line" d="${smooth(a)}"/><path class="c-line alt" d="${smooth(fl)}"/>`;
+  s += `<text class="c-t" x="${f(a[a.length - 1].x + 6)}" y="${f(a[a.length - 1].y + 4)}">Air</text><text class="c-t" x="${f(fl[fl.length - 1].x + 6)}" y="${f(fl[fl.length - 1].y + 4)}">Feels</text>`;
+  [0, 4, 8, 11].forEach((i) => { s += `<text class="c-h" x="${f(a[i].x)}" y="97" text-anchor="middle">${hl(9, i)}</text>`; });
+  return s + '</svg>';
+}
+function snowBars() {
+  const v = [[2, 'Today'], [6, 'Wed'], [9, 'Thu'], [1, 'Fri'], [0, 'Sat']], w = 324, bw = w / 5, base = 52;
+  let s = `<svg class="curve" viewBox="0 0 ${w} 72" role="img" aria-label="Snowfall: today 2 cm, Wednesday 6 cm, Thursday 9 cm, Friday 1 cm, Saturday none">`;
+  v.forEach(([cm, d], i) => { const h = Math.max(2, cm / 9 * 34); s += `<rect fill="var(--curve)" opacity="${cm ? .85 : .25}" x="${f(i * bw + bw / 2 - 12)}" y="${f(base - h)}" width="24" height="${f(h)}" rx="4"/><text class="c-t" x="${f(i * bw + bw / 2)}" y="${f(base - h - 4)}" text-anchor="middle">${cm ? cm + ' cm' : '–'}</text><text class="c-h" x="${f(i * bw + bw / 2)}" y="68" text-anchor="middle">${d}</text>`; });
+  return s + '</svg>';
+}
+const SAP = { city: 'Sapporo, Japan', star: false, time: '9:00 AM', temp: '−4°', cond: 'Snow · Feels −10° · H −2° L −8°' };
+FR.w9a = () => panel({
+  sky: 'snow', peek: ['snow', '−4°'], label: 'Weather, W9 snow',
+  body: pager(2, 1) + `<div class="data">${hero(SAP)}
+    <section class="card" aria-label="Feels like"><div class="card-h">Feels like<span class="aside legend"><span><i></i>Air</span><span><i class="alt"></i>Feels</span></span></div>${feelsChart()}</section>
+    <section class="card" aria-label="Snowfall"><div class="card-h">Snowfall<span class="aside">38 cm on the ground</span></div>${snowBars()}</section>
+    <div class="chip" style="justify-self:start;align-self:flex-start">${G('alert', 14)}Below freezing all day · roads likely icy</div>
+  </div>` + foot('Updated 12 min ago')
+});
+
+/* W10 compare */
+const CITIES = [
+  { n: 'Chicago', t: '3:10 PM', g: 'partly', temp: 37, lo: 28, hi: 39, s: 'Partly cloudy · dry today', star: true },
+  { n: 'Denver', t: '2:10 PM', g: 'clear', temp: 41, lo: 25, hi: 46, s: 'Clear · gusts 30 mph' },
+  { n: 'Seattle', t: '1:10 PM', g: 'rain', temp: 52, lo: 45, hi: 54, s: 'Rain stops in ~55 min' },
+  { n: 'Austin', t: '3:10 PM', g: 'storm', temp: 74, lo: 62, hi: 78, s: 'Storms likely 4 to 8 PM' },
+  { n: 'Boston', t: '4:10 PM', g: 'snow', temp: 30, lo: 24, hi: 33, s: 'Snow until about 9 PM' }
+];
+const CLO = Math.min(...CITIES.map((c) => c.lo)), CHI2 = Math.max(...CITIES.map((c) => c.hi));
+function rangeMini(c) { const sp = CHI2 - CLO, l = (c.lo - CLO) / sp * 100, w = (c.hi - c.lo) / sp * 100, n = (c.temp - CLO) / sp * 100; return `<span class="dr"><i style="left:${f(l)}%;width:${f(w)}%;background:linear-gradient(90deg,${tcol(toC(c.lo, true))},${tcol(toC(c.hi, true))})"></i><em style="left:${f(n)}%"></em></span>`; }
+const viewToggle = (all) => `<div class="pager"><div class="units" role="group" aria-label="View"><button type="button" aria-pressed="${!all}">One city</button><button type="button" aria-pressed="${all}">All cities</button></div><span style="flex:1"></span><span style="color:var(--fsub)">Your order · 5 cities</span></div>`;
+FR.w10a = () => panel({
+  sky: 'partly', peek: ['partly', '37°'], label: 'Weather, W10 compare',
+  body: viewToggle(true) + `<div class="data" style="justify-content:flex-start;gap:8px"><ul class="crows" aria-label="Saved cities">${CITIES.map((c, i) => `<li><button type="button" class="crow-b" ${i === 0 ? 'aria-current="true"' : ''} aria-label="${c.n}, ${c.temp}°, ${LABEL[c.g]}, high ${c.hi}, low ${c.lo}, ${c.s}">${G(c.g, 28)}<span style="min-width:0"><span class="n">${c.star ? '<span style="color:#ffd54f;font-size:11px">★</span> ' : ''}${c.n} <span class="ctime">· ${c.t}</span></span><span class="s">${c.s}</span></span><span class="rng">${rangeMini(c)}<span><span>${c.lo}°</span><span>${c.hi}°</span></span></span><span class="tt">${c.temp}°</span></button></li>`).join('')}<li><button type="button" class="crow-b" style="border-style:dashed;justify-content:center;grid-template-columns:1fr;text-align:center;color:var(--fm)">+ Add a city</button></li></ul><p class="hint">Select a city to open it · ↑ ↓ move</p></div>` + foot('Updated 3 to 8 min ago', true)
+});
+const CTEMPS = { Chicago: [37, 38, 39, 38, 36, 34, 33, 32, 31, 30, 29, 28], Denver: [41, 44, 46, 45, 41, 37, 34, 31, 29, 27, 26, 25], Seattle: [52, 53, 54, 53, 51, 50, 49, 48, 47, 46, 45, 45], Austin: [74, 76, 78, 75, 70, 67, 66, 65, 64, 63, 62, 62], Boston: [30, 31, 32, 33, 32, 30, 29, 28, 27, 26, 25, 24] };
+FR.w10b = () => panel({
+  sky: 'partly', peek: ['partly', '37°'], w: 760, label: 'Weather, W10 extended',
+  body: viewToggle(true) + `<div class="data" style="justify-content:flex-start"><ul class="ccards" style="list-style:none;margin:0;padding:0" aria-label="Saved cities">${CITIES.map((c, i) => `<li><button type="button" class="ccard" style="width:100%" ${i === 0 ? 'aria-current="true"' : ''} aria-label="${c.n}, ${c.temp}°, ${LABEL[c.g]}, high ${c.hi}, low ${c.lo}, ${c.s}"><span class="top">${G(c.g, 28)}<span><span class="n" style="color:#fff;font-weight:600;font-size:13px;display:block">${c.star ? '<span style="color:#ffd54f;font-size:11px">★</span> ' : ''}${c.n}</span><span class="ctime">${c.t} · H ${c.hi}° L ${c.lo}°</span></span><span class="tt">${c.temp}°</span></span>${tempCurve({ temps: CTEMPS[c.n], start: 15, w: 210, every: 4, curveH: 30, label: `${c.n} next 12 hours, ${c.temp}° to ${CTEMPS[c.n][11]}°` })}<span class="s" style="color:var(--fm)">${c.s}</span></button></li>`).join('')}
+    <li><button type="button" class="ccard" style="width:100%;height:100%;place-items:center;color:var(--fm);border-style:dashed">+ Add a city</button></li></ul></div>` + foot('Updated 3 to 8 min ago', true)
+});
+
+/* W11 meteogram */
+const SF = {
+  start: 7,
+  temp: [12, 12, 13, 14, 15, 16, 16, 16, 15, 14, 13, 13, 12, 12, 11, 11, 11, 11, 11, 11, 11, 11, 12, 12],
+  rain: [0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 20, 20, 10, 10, 0, 0, 0, 0, 0, 0, 0, 10, 10],
+  wind: [9, 11, 14, 18, 22, 26, 28, 27, 24, 20, 16, 13, 11, 10, 9, 9, 8, 8, 8, 8, 9, 9, 10, 10],
+  dir: [250, 255, 260, 265, 270, 275, 280, 280, 275, 270, 265, 260, 255, 250, 250, 245, 245, 240, 240, 245, 250, 250, 255, 255],
+  cloud: [100, 95, 80, 50, 30, 20, 20, 30, 50, 70, 90, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 95, 90],
+  fog: [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  uv: [0, 1, 2, 3, 4, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+};
+function ext(a, n) { return Array.from({ length: n }, (_, i) => a[i % a.length]); }
+const SF48 = Object.fromEntries(Object.entries(SF).map(([k, v]) => [k, Array.isArray(v) ? ext(v, 48).map((x, i) => (k === 'temp' && i >= 24 ? x + 1 : x)) : v]));
+const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const dirName = (d) => DIRS[Math.round(d / 45) % 8];
+function lanesSvg(D, w = 348, opts = {}) {
+  const n = D.temp.length, x0 = 44, x1 = w - 4, step = (x1 - x0) / (n - 1), X = (i) => x0 + i * step;
+  const lanes = { temp: [8, 62], rain: [72, 98], wind: [108, 138], cloud: [148, 174], uv: [184, 200] }, H = 224;
+  let s = `<svg class="curve" viewBox="0 0 ${w} ${H}" aria-hidden="true"><defs><pattern id="fogh${w}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(135)"><line x1="0" y1="0" x2="0" y2="5" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/></pattern></defs>`;
+  Object.entries({ temp: 'Temp', rain: 'Rain', wind: 'Wind', cloud: 'Cloud', uv: 'UV' }).forEach(([k, t]) => { const [a, b] = lanes[k]; s += `<text class="c-sm" x="0" y="${(a + b) / 2 + 4}">${t}</text><line class="c-grid" x1="${x0}" x2="${x1}" y1="${b + 4}" y2="${b + 4}"/>`; });
+  if (opts.days) opts.days.forEach(([i, t]) => { s += `<line class="c-grid dash" x1="${f(X(i))}" x2="${f(X(i))}" y1="0" y2="204"/><text class="c-sm" x="${f(X(i) + 4)}" y="10">${t}</text>`; });
+  const [ta, tb] = lanes.temp, lo = Math.min(...D.temp) - 1, hi = Math.max(...D.temp) + 1;
+  const tp = D.temp.map((t, i) => ({ x: X(i), y: tb - (t - lo) / (hi - lo) * (tb - ta - 10) }));
+  s += `<path class="c-line" d="${smooth(tp)}"/>`;
+  const every = opts.every || 6;
+  tp.forEach((p, i) => { if (i % every === 0) s += `<circle class="c-dot" cx="${f(p.x)}" cy="${f(p.y)}" r="2.2"/><text class="c-t" x="${f(p.x)}" y="${f(p.y - 6)}" text-anchor="middle" style="font-size:11px">${D.temp[i]}°</text>`; });
+  const [ra, rb] = lanes.rain;
+  D.rain.forEach((p, i) => { const h = Math.max(1.5, p / 100 * (rb - ra)); s += `<rect class="bar-rain" x="${f(X(i) - step * .35)}" y="${f(rb - h)}" width="${f(step * .7)}" height="${f(h)}" rx="1.5"/>`; });
+  const [wa, wb] = lanes.wind, wm = (wa + wb) / 2 - 2, wEvery = opts.windEvery || 2;
+  D.wind.forEach((v, i) => { if (i % wEvery) return; const sc = .6 + v / 30 * .6; s += `<g transform="translate(${f(X(i))} ${wm}) rotate(${D.dir[i] + 180}) scale(${sc.toFixed(2)})"><path d="M0 -7 L4 1 L0 -1 L-4 1Z" fill="var(--curve)"/><line x1="0" y1="-1" x2="0" y2="7" stroke="var(--curve)" stroke-width="1.6"/></g>`; if (i % (wEvery * 2) === 0) s += `<text class="c-sm" x="${f(X(i))}" y="${wb + 1}" text-anchor="middle">${v}</text>`; });
+  const [ca, cb] = lanes.cloud, cp = D.cloud.map((c, i) => ({ x: X(i), y: cb - c / 100 * (cb - ca) }));
+  s += `<path d="${smooth(cp)} L${f(X(n - 1))} ${cb} L${x0} ${cb} Z" fill="rgba(255,255,255,.22)"/>`;
+  let i = 0; while (i < n) { if (D.fog[i]) { let j = i; while (j < n && D.fog[j]) j++; s += `<rect x="${f(X(i) - step / 2)}" y="${ca}" width="${f((j - i) * step)}" height="${cb - ca}" fill="url(#fogh${w})"/>`; i = j; } else i++; }
+  const [ua, ub] = lanes.uv;
+  D.uv.forEach((u, k) => { if (u > 0) s += `<circle cx="${f(X(k))}" cy="${(ua + ub) / 2}" r="${(1.5 + u * .9).toFixed(1)}" fill="#ffd54f" opacity=".85"/>`; });
+  const hEvery = opts.hourEvery || 6;
+  D.temp.forEach((_, k) => { if (k % hEvery === 0) s += `<text class="c-h" x="${f(X(k))}" y="220" text-anchor="${k === 0 ? 'start' : 'middle'}">${hl(D.start, k)}</text>`; });
+  s += `<g class="xh" data-xh><line x1="0" x2="0" y1="4" y2="204"/></g></svg>`;
+  return { svg: s, X };
+}
+function laneText(D, i) { return `${hl(D.start, i)} · ${D.temp[i]}° · ${D.rain[i]}% rain · ${dirName(D.dir[i])} ${D.wind[i]} km/h · cloud ${D.cloud[i]}%${D.fog[i] ? ' (fog)' : ''} · UV ${D.uv[i]}`; }
+const SFH = { city: 'San Francisco, California', star: false, time: '7:30 AM', temp: '12°', glyph: 'fog', cond: 'Fog · Feels 11° · H 16° L 11°' };
+const L24 = lanesSvg(SF, 348), L48 = lanesSvg(SF48, 708, { days: [[17, 'Wed'], [41, 'Thu']], every: 4, windEvery: 2, hourEvery: 4 });
+SCRUB.w11a = { lanes: true, D: SF, X: L24.X, n: 24, text: (i) => laneText(SF, i), on(i, root) { root.querySelector('[data-lane-out]').textContent = laneText(SF, i); } };
+SCRUB.w11b = { lanes: true, D: SF48, X: L48.X, n: 48, text: (i) => laneText(SF48, i), on(i, root) { root.querySelector('[data-lane-out]').textContent = laneText(SF48, i); } };
+const w11body = (key, L, n) => pager(3, 2) + `<div class="data" style="justify-content:flex-start;gap:8px">${heroC(SFH)}<div class="sect-h">Next ${n} hours <button type="button" class="ghost" style="min-height:24px">${G('table', 14)}View as table</button></div><p class="readout-line" data-lane-out>${laneText(n === 24 ? SF : SF48, 0)}</p><div class="scrub" data-scrub="${key}">${L.svg}<input type="range" min="0" max="${n - 1}" value="0" aria-label="Forecast hour" aria-valuetext="${laneText(n === 24 ? SF : SF48, 0)}"></div><p class="hint">Fog hours hatched · arrows show where the wind blows</p>${n === 48 ? daysList([{ d: 'Today', g: 'fog', lo: 11, hi: 16, p: 10 }, { d: 'Wed', g: 'fog', lo: 11, hi: 17, p: 20 }, { d: 'Thu', g: 'partly', lo: 10, hi: 18, p: 0 }], { nowT: 12, label: '3-day forecast' }) : ''}</div>` + foot('Updated 10 min ago');
+FR.w11a = () => panel({ sky: 'fog', peek: ['fog', '12°'], label: 'Weather, W11 meteogram', body: w11body('w11a', L24, 24) });
+FR.w11b = () => panel({ sky: 'fog', peek: ['fog', '12°'], w: 760, label: 'Weather, W11 extended', body: w11body('w11b', L48, 48) });
+
+/* W12 calm + disclosure */
+const MEL = { city: 'Melbourne, Australia', star: true, time: '10:40 AM', temp: '24°', cond: 'Partly cloudy · Feels 25° · H 31° L 18°', start: 10, temps: [24, 26, 28, 29, 30, 31, 31, 30, 28, 26, 24, 22], probs: [0, 0, 0, 0, 10, 10, 10, 0, 0, 0, 0, 0] };
+MEL.glyphs = hourGlyphs('ppcccccppppp', 10, 6, 21, 12);
+FR.w12a = () => panel({
+  sky: 'partly', peek: ['partly', '24°'], label: 'Weather, W12 calm',
+  body: pager(3, 0) + `<div class="data" style="justify-content:flex-start;gap:10px">
+    <div class="hero"><p class="city"><span class="star" aria-hidden="true">★</span><span>${MEL.city}</span><span class="ctime">· ${MEL.time}</span></p><p class="temp" style="font-size:72px">24°</p><p class="cond">${MEL.cond}</p></div>
+    <p class="smart">5° warmer than yesterday · UV very high 11 AM to 3 PM</p>
+    <div class="acc" data-acc>
+      <button type="button" class="acc-h" aria-expanded="true" aria-controls="w12-b1"><span>Next 12 hours</span><span class="sum">Heating to 31° by 3PM, dry</span><span class="chev">${G('chevron-right', 14)}</span></button>
+      <div class="acc-b" id="w12-b1">${tempCurve({ temps: MEL.temps, start: 10, w: 330, every: 2, glyphs: MEL.glyphs, probs: MEL.probs })}</div>
+      <button type="button" class="acc-h" aria-expanded="false" aria-controls="w12-b2"><span>5 days</span><span class="sum">Hot Wed, storms Thu, 18–34°</span><span class="chev">${G('chevron-right', 14)}</span></button>
+      <div class="acc-b" id="w12-b2" hidden>${daysList([{ d: 'Today', g: 'partly', lo: 18, hi: 31, p: 10 }, { d: 'Wed', g: 'clear', lo: 21, hi: 34, p: 0 }, { d: 'Thu', g: 'storm', lo: 19, hi: 27, p: 70 }, { d: 'Fri', g: 'partly', lo: 15, hi: 22, p: 10 }, { d: 'Sat', g: 'clear', lo: 14, hi: 24, p: 0 }], { nowT: 24 })}</div>
+      <button type="button" class="acc-h" aria-expanded="false" aria-controls="w12-b3"><span>Conditions</span><span class="sum">Wind 22 · UV 9 · Humidity 40%</span><span class="chev">${G('chevron-right', 14)}</span></button>
+      <div class="acc-b" id="w12-b3" hidden>${tiles([{ k: 'Wind', v: '22 km/h', d: 'N · gusts 41' }, { k: 'UV', v: '9', d: 'Very high' }, { k: 'Sunset', v: '8:31 PM', d: 'in 9 h 51 m' }, { k: 'Humidity', v: '40%', s: 'good', d: 'AQI 22 Good' }], 4)}</div>
+    </div>
+  </div>` + foot('Updated 2 min ago')
+});
+
+/* W13 expand toggle */
+FR.w13a = () => panel({ sky: 'partly', peek: ['partly', '11°'], label: 'Weather, W13 compact', expand: true, focusExpand: true, body: stdPane(PAR, 'compact'), over: '<span class="tip" style="right:10px;top:44px">Expand <kbd>E</kbd></span>' });
+FR.w13b = () => panel({
+  sky: 'partly', peek: ['partly', '11°'], w: 760, label: 'Weather, W13 expanded', expand: true, expanded: true,
+  body: pager(...PAR.pager) + `<div class="cols" style="grid-template-columns:220px minmax(0,1fr) 220px">
+    <div class="col">${hero(PAR)}${tiles(PAR.tiles6, 2)}</div>
+    <div class="col top divider-v"><section class="card" aria-label="Next 2 hours"><div class="card-h"><span class="pdot2" aria-hidden="true"></span>Dry for the next 2 hours<span class="aside">15-min</span></div>${minutelyChart(PAR.minutely, 230)}</section><div class="sect-h">Next 24 hours <span>rain chance under hours</span></div>${tempCurve({ temps: PAR.temps, start: 13, w: 230, every: 4, curveH: 70, glyphs: PAR.glyphs, probs: PAR.probs })}</div>
+    <div class="col top divider-v"><div class="sect-h">6 days</div>${daysList(PAR.days, { nowT: 11, label: '6-day forecast' })}<section class="card" aria-label="Sun"><div class="card-h">Sun</div><p class="card-sub">Sunrise 8:32 AM · Sunset 4:54 PM</p><p class="card-sub">Daylight 8 h 22 m</p></section></div>
+  </div>` + foot(PAR.updated)
+});
+
+/* W14 drag resize */
+FR.w14a = () => panel({ sky: 'cloudy', peek: ['cloudy', '4°'], label: 'Weather, W14 default', focusGrip: true, body: stdPane(BER, 'compact'), over: '<span class="tip" style="right:6px;bottom:48px">Resize · ← → ↑ ↓ · Enter resets</span>' });
+FR.w14b = () => panel({ sky: 'cloudy', peek: ['cloudy', '4°'], w: 560, label: 'Weather, W14 medium', body: stdPane(BER, 'medium') });
+FR.w14c = () => panel({ sky: 'cloudy', peek: ['cloudy', '4°'], h: 820, label: 'Weather, W14 tall', body: stdPane(BER, 'tall') });
+
+/* ================= render + wire ================= */
+document.querySelectorAll('[data-frame]').forEach((el) => { el.innerHTML = FR[el.dataset.frame](); });
+
+document.querySelectorAll('[data-scrub]').forEach((wrap) => {
+  const cfg = SCRUB[wrap.dataset.scrub];
+  const root = wrap.closest('.panel');
+  const input = wrap.querySelector('input');
+  const xh = wrap.querySelector('[data-xh]');
+  const svg = wrap.querySelector('svg');
+  const vbW = svg.viewBox.baseVal.width;
+  let pts = null;
+  if (!cfg.lanes) pts = cfg.o._pts;
+  const update = () => {
+    const i = +input.value;
+    const x = cfg.lanes ? cfg.X(i) : pts[i].x;
+    xh.setAttribute('transform', `translate(${x.toFixed(1)} 0)`);
+    if (!cfg.lanes) xh.querySelector('[data-xd]').setAttribute('cy', pts[i].y.toFixed(1));
+    input.setAttribute('aria-valuetext', cfg.text(i));
+    cfg.on(i, root);
+  };
+  input.addEventListener('input', update);
+  update();
+  void vbW;
+});
+
+document.querySelectorAll('[data-acc]').forEach((acc) => {
+  acc.addEventListener('click', (event) => {
+    const btn = event.target.closest('.acc-h');
+    if (!btn) return;
+    const open = btn.getAttribute('aria-expanded') === 'true';
+    acc.querySelectorAll('.acc-h').forEach((b) => { b.setAttribute('aria-expanded', 'false'); document.getElementById(b.getAttribute('aria-controls')).hidden = true; });
+    if (!open) { btn.setAttribute('aria-expanded', 'true'); document.getElementById(btn.getAttribute('aria-controls')).hidden = false; }
+  });
+});
+
+/* Dev check: report any pane whose content overflows its frame. */
+window.__overflow = [...document.querySelectorAll('.panel')].map((p) => {
+  const pane = p.querySelector('.pane');
+  const data = pane.querySelector('.data, .cols');
+  return { label: p.getAttribute('aria-label'), w: p.offsetWidth, h: p.offsetHeight, pane: pane.scrollHeight > pane.clientHeight + 1, data: data ? data.scrollHeight > data.clientHeight + 1 : false, over: pane.scrollHeight - pane.clientHeight };
+}).filter((r) => r.pane || r.data);
+</script>
+</body>
+</html>

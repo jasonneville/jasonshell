@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { createSubscriber } from 'svelte/reactivity';
   import type { MediaAction } from '../ipc/bindings';
   import { IPC_COMMANDS } from '../ipc/commands';
@@ -8,31 +8,55 @@
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import { stateFeed, type StateFeedKey } from '../lib/stateFeed.svelte';
+  import { ISLAND_TABS, createWheelStepper, isEditableTarget, openingTab, requestedTab, slideDirection, stepTab, tabForDigit, type IslandTab } from '../features/island/carousel';
   import { duotonePalette } from '../features/island/duotone';
-  import { ISLAND_ALERT_THRESHOLD, parseIslandMetrics, ringFraction, ringPercentText } from '../features/island/island';
-  import { MIN_BAR_SCALE, PANEL_WAVEFORM_BARS, createLevelShaper, parseAudioPeak, pushLevel } from '../features/island/waveform';
-  import { parseMediaSnapshot, playPauseLabel } from '../features/top-bar/media';
-  import { IconButton, InlineStatus, Skeleton, panelEnter, panelExit } from '../ui';
-  import StatusGlyph from './icons/StatusGlyph.svelte';
+  import { parseIslandMetrics } from '../features/island/island';
+  import { PANEL_WAVEFORM_BARS, createLevelShaper, parseAudioPeak, pushLevel } from '../features/island/waveform';
+  import { conditionFromCode, conditionLabel, formatTemp, resolveUnits } from '../features/island/weatherModel';
+  import { parseMediaSnapshot, playPauseLabel, type MediaSession } from '../features/top-bar/media';
+  import { panelEnter, panelExit } from '../ui';
+  import IslandCarousel from './island/IslandCarousel.svelte';
+  import IslandMediaTab from './island/IslandMediaTab.svelte';
+  import IslandWeatherTab from './island/IslandWeatherTab.svelte';
+  import { REFRESH_MS, WeatherController } from './island/weatherController.svelte';
+  import { glyphFor } from './island/weatherView';
 
-  // Island panel (window `island-panel`): the flyout that hangs under the top-bar island pill. Rust places the window
-  // below the bar and owns every piece of state; the surface follows the `media` and `system-status` feeds only while it
-  // is open (the open event subscribes afresh, the closed event and unmount release). Transport buttons are commands
-  // whose effect shows up in the next frame (no optimistic labels). Track text is untrusted and only rendered as text.
-  // D1 duotone: while a session exists the panel sits on a two-stop gradient map of the cover art (or, without art, of a
-  // large faint app icon / initial). The stops are clamped dark (src/features/island/duotone.ts), so white text keeps
-  // >= 6.3:1 on any cover. Art and icon URLs come only from the sanitised feed fields and are bound as `src` only.
-  // A centred 32-bar strip under the meta row draws the `audio-peak` history (newest on the right, older bars fading);
-  // the feed is held only while the panel is open, the session is playing and motion is allowed.
+  // Island panel (window `island-panel`): the fixed 380x600 flyout under the top-bar island pill, a two-tab carousel
+  // (direction G): Media and Weather. Rust places the window and owns every piece of state. The surface follows the
+  // `media` and `system-status` feeds only while open (the open event subscribes afresh, the closed event and unmount
+  // release); `audio-peak` is held only while open, on the Media tab, playing and with motion allowed. Weather settings
+  // come from the `weather` UI-state section and are written only with `save_weather_state`; forecasts come from the
+  // `weather_forecast` command (see ./island/weatherController.svelte.ts). Track and city text is untrusted and only
+  // rendered as text. D1 duotone: on the Media tab, while a session exists, the panel sits on a two-stop gradient map of
+  // the cover art (or of a large faint app icon / initial); the stops are clamped dark (src/features/island/duotone.ts),
+  // so white text keeps >= 6.3:1 on any cover. On the Weather tab an ambient sky tinted by the condition replaces it.
   const media = stateFeed('media');
   const system = stateFeed('system-status');
   const audioPeak = stateFeed('audio-peak');
   const uid = $props.id();
   const filterId = `island-duotone-${uid}`;
+  const titleId = `${uid}-title`;
+  const panelId = `${uid}-panel`;
   let releaseFeeds: (() => void) | null = null;
   let dialog: HTMLElement | undefined = $state();
   let panelOpen = $state(false);
 
+  // ---------------------------------------------------------------------------------------------- carousel state
+  let tab = $state<IslandTab>('media');
+  /** The tab last used in this window's lifetime (null until the first open decided one). */
+  let memoryTab: IslandTab | null = null;
+  /** Direction the incoming pane slides from; null = an instant swap (open, reduced motion). */
+  let slide = $state<'left' | 'right' | null>(null);
+  let managerOpen = $state(false);
+  /** Media as it was when the panel last closed: a session that started playing since then opens on Media. */
+  let closedMedia: { playing: boolean; key: string } | null = null;
+  let mediaCheckUntil = 0;
+  let persistedPending = false;
+  const wheelStep = createWheelStepper(250);
+  const weather = new WeatherController();
+  let weatherTab: { stepCity: (delta: -1 | 1) => void } | undefined = $state();
+
+  // ------------------------------------------------------------------------------------------------- media state
   const mediaFailed = $derived(media.error !== null || media.status === 'error');
   const snapshot = $derived(mediaFailed ? null : parseMediaSnapshot(media.value));
   const session = $derived(snapshot?.session ?? null);
@@ -54,6 +78,7 @@
   const artSrc = $derived(iconSrc(session?.artUrl));
   const appIconSrc = $derived(iconSrc(session?.appIconUrl));
   const tone = $derived(session ? duotonePalette(session.artPalette, session.appName) : null);
+  const showDuotone = $derived(tab === 'media' && session !== null && tone !== null);
   const table = (channel: 0 | 1 | 2) => {
     if (!tone) return '0 0';
     const value = (hex: string) => (parseInt(hex.slice(1 + channel * 2, 3 + channel * 2), 16) / 255).toFixed(4);
@@ -81,7 +106,7 @@
     subscribeMotion();
     return motionQuery?.matches ?? false;
   };
-  const waveActive = $derived(panelOpen && playing && !reducedMotion());
+  const waveActive = $derived(panelOpen && tab === 'media' && playing && !reducedMotion());
   const waveform = $derived.by(() => {
     if (!playing || reducedMotion()) return 'static';
     return peakLive && audioPeak.error === null && audioPeak.status !== 'error' ? 'live' : 'idle';
@@ -115,24 +140,100 @@
         releasePeak();
         audioPeak.discard();
         shaper.reset();
-        // Pause and reduced motion keep the drawn history frozen; closing and a vanished session clear it elsewhere.
+        // Pause, reduced motion and the Weather tab keep the drawn history frozen; closing and a vanished session clear it.
         peakLive = false;
       };
     });
   });
-
-  const fade = (index: number) => (0.3 + (0.7 * index) / (PANEL_WAVEFORM_BARS - 1)).toFixed(3);
-  const barScale = (level: number) => {
-    const clamped = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
-    return `scaleY(${Math.max(clamped, MIN_BAR_SCALE).toFixed(3)})`;
-  };
 
   const rings = $derived([
     { id: 'cpu', label: 'CPU', detail: 'Processor', value: status?.cpuPercent ?? null },
     { id: 'ram', label: 'RAM', detail: 'Memory', value: status?.memoryPercent ?? null }
   ] as const);
 
-  function follow() {
+  // ----------------------------------------------------------------------------------------------- weather state
+  const units = $derived(resolveUnits(weather.state.units, typeof navigator === 'undefined' ? 'en-US' : navigator.language));
+  const activeForecast = $derived(weather.activeEntry?.forecast ?? null);
+  const peek = $derived.by(() => {
+    if (!activeForecast) return null;
+    const condition = conditionFromCode(activeForecast.current.weatherCode);
+    return {
+      temp: formatTemp(activeForecast.current.tempC, units),
+      condition: conditionLabel(condition, activeForecast.current.isDay),
+      glyph: glyphFor(condition, activeForecast.current.isDay)
+    };
+  });
+  /** Ambient sky of the Weather tab: the condition glyph doubles as the palette key (clear / night / rain ...). */
+  const sky = $derived(tab === 'weather' && activeForecast ? glyphFor(conditionFromCode(activeForecast.current.weatherCode), activeForecast.current.isDay) : null);
+  const activeCityId = $derived(weather.activeCity?.id ?? null);
+
+  // Fetch the shown city while open (fresh data within ten minutes is reused); never while closed.
+  $effect(() => {
+    if (!panelOpen || activeCityId === null) return;
+    untrack(() => {
+      const city = weather.activeCity;
+      if (city) weather.ensure(city);
+    });
+  });
+
+  // While open on the Weather tab: keep the clock current and refresh the shown city every 15 minutes.
+  $effect(() => {
+    if (!panelOpen || tab !== 'weather') return;
+    const clock = setInterval(() => weather.tick(), 30_000);
+    const refresh = setInterval(() => {
+      const city = weather.activeCity;
+      if (city) weather.ensure(city);
+    }, REFRESH_MS);
+    return () => {
+      clearInterval(clock);
+      clearInterval(refresh);
+    };
+  });
+
+  // The first open can come before the `weather` section arrived: apply its remembered tab once it does.
+  $effect(() => {
+    if (!weather.loaded || !panelOpen) return;
+    untrack(() => {
+      if (!persistedPending) return;
+      persistedPending = false;
+      if (memoryTab === null && weather.state.lastTab === 'weather') selectTab('weather', { persist: false, animate: false });
+    });
+  });
+
+  // ---------------------------------------------------------------------------------------------- tab switching
+  const trackKey = (value: MediaSession) => `${value.appName}\u0000${value.title}\u0000${value.artist}`;
+
+  function selectTab(next: IslandTab, options: { focus?: boolean; persist?: boolean; animate?: boolean } = {}) {
+    const { focus = false, persist = true, animate = true } = options;
+    if (next !== tab) {
+      slide = animate && !reducedMotion() ? slideDirection(ISLAND_TABS, tab, next) : null;
+      tab = next;
+      mediaCheckUntil = 0;
+      persistedPending = false;
+      if (persist) void weather.save((state) => ({ ...state, lastTab: next }));
+    }
+    if (persist) memoryTab = next;
+    if (focus) void tick().then(() => document.getElementById(`${uid}-tab-${next}`)?.focus());
+  }
+
+  const step = (delta: -1 | 1) => selectTab(stepTab(ISLAND_TABS, tab, delta));
+
+  function handleWheel(deltaY: number) {
+    const delta = wheelStep(deltaY, performance.now());
+    if (delta !== 0) step(delta);
+  }
+
+  /** On open: a session that started playing (or a new track) since the panel closed brings Media forward. */
+  function checkStartedPlaying(value: unknown) {
+    if (!panelOpen || performance.now() > mediaCheckUntil || closedMedia === null) return;
+    mediaCheckUntil = 0;
+    const current = parseMediaSnapshot(value)?.session;
+    if (!current || current.status !== 'playing') return;
+    if (closedMedia.playing && closedMedia.key === trackKey(current)) return;
+    selectTab(openingTab(tab, true), { persist: false, animate: false });
+  }
+
+  function follow(event?: unknown) {
     releaseFeeds?.();
     const releaseMedia = media.start();
     const releaseSystem = system.start();
@@ -141,12 +242,29 @@
       releaseSystem();
     };
     panelOpen = true;
-    // Focus lands on the dialog itself so it announces "Now playing and system, dialog"; Tab then reaches the buttons.
+    weather.tick();
+    const persisted: IslandTab | null = weather.loaded ? (weather.state.lastTab === 'weather' ? 'weather' : 'media') : null;
+    persistedPending = memoryTab === null && persisted === null;
+    // The pill asks for its current page: that explicit tab beats the remembered one and the new-track rule.
+    const requested = requestedTab(event);
+    if (requested !== null) {
+      persistedPending = false;
+      selectTab(requested, { persist: false, animate: false });
+      mediaCheckUntil = 0;
+    } else {
+      selectTab(openingTab(memoryTab ?? persisted ?? 'media', false), { persist: false, animate: false });
+      // The resubscribe answers with the current media snapshot; it decides whether a new track brings Media forward.
+      mediaCheckUntil = performance.now() + 1500;
+    }
+    // Focus lands on the dialog itself so it announces "Media and weather, dialog"; Tab then reaches the controls.
     dialog?.focus({ preventScroll: true });
   }
 
   function stopFollowing() {
+    if (panelOpen) closedMedia = session ? { playing: session.status === 'playing', key: trackKey(session) } : { playing: false, key: '' };
     panelOpen = false;
+    managerOpen = false;
+    mediaCheckUntil = 0;
     releaseFeeds?.();
     releaseFeeds = null;
     // The next open starts from silence.
@@ -162,8 +280,29 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return;
-    void invoke(IPC_COMMANDS.hideIslandPanel).catch((error) => console.error('Island panel: hide failed', error));
+    // The city manager handles its own Escape (clear the search, then close) and prevents the default.
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape') {
+      if (managerOpen) {
+        managerOpen = false;
+        return;
+      }
+      void invoke(IPC_COMMANDS.hideIslandPanel).catch((error) => console.error('Island panel: hide failed', error));
+      return;
+    }
+    if (managerOpen || isEditableTarget(event.target)) return;
+    if (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === 'PageDown' || event.key === 'PageUp')) {
+      event.preventDefault();
+      step(event.key === 'PageDown' ? 1 : -1);
+      return;
+    }
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const digit = tabForDigit(ISLAND_TABS, event.key);
+    if (digit) {
+      selectTab(digit);
+      return;
+    }
+    if (tab === 'weather' && (event.key === ']' || event.key === '[')) weatherTab?.stepCity(event.key === ']' ? 1 : -1);
   }
 
   onMount(() => {
@@ -171,9 +310,10 @@
       () => listenHere(EVENTS.islandPanelOpen, follow),
       () => listenHere(EVENTS.islandPanelClosed, stopFollowing)
     ]);
-    // A vanished session clears the strip, so the next track never shows the last one's bars.
     const stopMediaFrames = media.onSnapshot((value) => {
+      // A vanished session clears the strip, so the next track never shows the last one's bars.
       if (!parseMediaSnapshot(value)?.session) history = silence();
+      checkStartedPlaying(value);
     });
     return () => {
       stopMediaFrames();
@@ -186,16 +326,18 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div
-  class={['island-panel', tone && 'has-backdrop']}
+  class={['island-panel', (showDuotone || sky) && 'has-backdrop']}
   id="island-panel"
   role="dialog"
-  aria-label="Now playing and system"
+  aria-label="Media and weather"
   tabindex="-1"
+  data-tab={tab}
+  data-sky={sky ?? undefined}
   bind:this={dialog}
   {@attach panelEnter('top', { fromScale: { x: 0.24, y: 0.3 } })}
   {@attach panelExit()}
 >
-  {#if session && tone}
+  {#if showDuotone && session && tone}
     <div class="island-backdrop" data-testid="island-backdrop" data-art={artSrc ? 'image' : 'app'} aria-hidden="true" style:--island-duo-lo={tone.lo}>
       <svg class="island-backdrop-defs" width="0" height="0" focusable="false">
         <filter id={filterId} color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
@@ -220,82 +362,52 @@
     </div>
   {/if}
 
-  <section class="island-media" aria-label="Media">
-    {#if loading}
-      <div class="island-media-row">
-        <div class="island-art island-art-placeholder" aria-hidden="true"></div>
-        <Skeleton class="island-media-skeleton" lines={3} height="12px" />
-      </div>
-    {:else if session}
-      <div class="island-media-row">
-        <div class={['island-art', artSrc ? 'island-art-image' : appIconSrc && 'island-art-icon']} data-testid="island-art" aria-hidden="true">
-          {#if artSrc}
-            <img src={artSrc} alt="" decoding="async" onerror={() => markIconFailed(artSrc ?? '')} />
-          {:else if appIconSrc}
-            <img src={appIconSrc} alt="" decoding="async" onerror={() => markIconFailed(appIconSrc ?? '')} />
-          {:else}
-            {initial}
-          {/if}
-        </div>
-        <div class="island-media-meta">
-          <p class="island-media-title" title={title}>{title}</p>
-          {#if subtitle}<p class="island-media-subtitle" title={subtitle}>{subtitle}</p>{/if}
-          <div class="island-media-source">
-            {#if appIconSrc}
-              <img class="island-media-app-icon" src={appIconSrc} alt="" width="16" height="16" decoding="async" onerror={() => markIconFailed(appIconSrc ?? '')} />
-            {/if}
-            <p class="island-media-app">
-              <span class="island-media-app-name">{session.appName}</span>
-              {#if session.status === 'paused'}<span class="island-media-state">Paused</span>{/if}
-            </p>
-          </div>
-        </div>
-      </div>
-      <div class="island-waveform" data-testid="island-waveform" aria-hidden="true" data-state={playing ? 'playing' : 'paused'} data-waveform={waveform} style:--island-wave={tone?.accent}>
-        {#each history as level, index}<i style:opacity={fade(index)} style:transform={barScale(level)}></i>{/each}
-      </div>
-      <div class="island-transport">
-        <IconButton class="island-transport-button" size="lg" label="Previous track" tooltip="" disabled={!session.canPrevious} onclick={() => send('previous')}>
-          <StatusGlyph name="skip_previous" />
-        </IconButton>
-        <IconButton class="island-transport-button island-transport-toggle" variant="primary" size="lg" label={toggleLabel} tooltip="" disabled={!session.canPlayPause} onclick={() => send('playPause')}>
-          <StatusGlyph name={toggleLabel === 'Pause' ? 'pause' : 'play'} />
-        </IconButton>
-        <IconButton class="island-transport-button" size="lg" label="Next track" tooltip="" disabled={!session.canNext} onclick={() => send('next')}>
-          <StatusGlyph name="skip_next" />
-        </IconButton>
-      </div>
-    {:else}
-      <div class="island-media-row">
-        <div class="island-art island-art-placeholder" aria-hidden="true"><StatusGlyph name="play" /></div>
-        <div class="island-media-meta">
-          <p class="island-media-title">Nothing playing</p>
-          {#if mediaFailed}
-            <InlineStatus tone="error">Media status unavailable</InlineStatus>
-          {:else}
-            <p class="island-media-hint">Play something in Spotify, a browser or another media app.</p>
-          {/if}
-        </div>
-      </div>
-    {/if}
-  </section>
+  {#if sky}
+    <div class="island-sky" data-testid="weather-sky" aria-hidden="true">
+      <i class="island-sky-glow"></i>
+      <i class="island-sky-light"></i>
+      <i class="island-sky-scrim"></i>
+    </div>
+  {/if}
 
-  <section class="island-system" aria-label="System">
-    {#each rings as ring (ring.id)}
-      {@const alert = ring.value !== null && ring.value >= ISLAND_ALERT_THRESHOLD}
-      <div class={['island-ring', `island-ring-${ring.id}`]} data-testid={`island-ring-${ring.id}`} data-alert={alert ? 'true' : undefined}>
-        <svg class="island-ring-arc" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
-          <circle class="island-ring-track" cx="18" cy="18" r="15.9155" pathLength="100" />
-          {#if ring.value !== null}
-            <circle class="island-ring-fill" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray={`${ringFraction(ring.value) * 100} 100`} />
-          {/if}
-        </svg>
-        <span class="island-ring-label">{ring.label}</span>
-        <span class="island-ring-value">{ringPercentText(ring.value)}</span>
-        <span class="island-ring-detail">{ring.value === null ? 'unavailable' : alert ? `${ring.detail}, high` : ring.detail}</span>
-      </div>
-    {/each}
-  </section>
+  <IslandCarousel
+    tabs={ISLAND_TABS}
+    current={tab}
+    {titleId}
+    {panelId}
+    idPrefix={uid}
+    {peek}
+    inert={managerOpen}
+    onselect={(next, focus) => selectTab(next, { focus })}
+    onstep={step}
+    onwheel={handleWheel}
+  />
+
+  {#key tab}
+    <div class="island-tabpanel" role="tabpanel" id={panelId} aria-labelledby={titleId} data-slide={slide ?? undefined}>
+      {#if tab === 'media'}
+        <IslandMediaTab
+          {session}
+          {loading}
+          failed={mediaFailed}
+          {title}
+          {subtitle}
+          {initial}
+          {artSrc}
+          {appIconSrc}
+          {toggleLabel}
+          {playing}
+          {history}
+          {waveform}
+          accent={tone?.accent}
+          {rings}
+          onsend={send}
+        />
+      {:else}
+        <IslandWeatherTab bind:this={weatherTab} controller={weather} {units} bind:managerOpen />
+      {/if}
+    </div>
+  {/key}
 </div>
 
 <style>
@@ -304,6 +416,10 @@
   }
 
   .island-panel {
+    /* Weather accents on the plain panel (no sky: loading, empty, error, light themes). */
+    --island-rain: var(--js-color-accent);
+    --island-curve: var(--js-color-accent);
+    --island-warn-text: var(--js-fg);
     background: var(--js-surface-flyout);
     border: 1px solid var(--js-color-border);
     box-shadow: var(--js-elevation-3), var(--js-inset-highlight);
@@ -311,12 +427,13 @@
     color: var(--js-fg);
     display: flex;
     flex-direction: column;
-    gap: var(--js-space-3);
+    gap: var(--js-space-2);
     height: 100vh;
     min-width: 0;
     isolation: isolate;
     overflow: hidden;
-    padding: var(--js-space-3) var(--js-space-4);
+    /* Full-bleed panes: the header and each pane carry their own side padding, so a sliding pane spans the window. */
+    padding: var(--js-space-3) 0;
     position: relative;
     /* The flyout grows out of the pill above it. */
     transform-origin: top center;
@@ -326,6 +443,55 @@
   /* The dialog takes focus only programmatically, on open; its own ring would outline the whole window. */
   .island-panel:focus {
     outline: none;
+  }
+
+  /* One pane at a time; a switch slides the incoming pane in from the side it travels from (none under reduced motion). */
+  .island-tabpanel {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    padding-inline: var(--js-space-4);
+    position: relative;
+    z-index: 1;
+  }
+
+  .island-tabpanel[data-slide='left'] {
+    animation: island-pane-from-right var(--js-duration-slow) var(--js-ease-decelerate);
+  }
+
+  .island-tabpanel[data-slide='right'] {
+    animation: island-pane-from-left var(--js-duration-slow) var(--js-ease-decelerate);
+  }
+
+  @keyframes island-pane-from-right {
+    from {
+      opacity: 0;
+      transform: translateX(var(--js-space-4));
+    }
+  }
+
+  @keyframes island-pane-from-left {
+    from {
+      opacity: 0;
+      transform: translateX(calc(var(--js-space-4) * -1));
+    }
+  }
+
+  /* Reduced motion: an instant swap. The app-wide rule shortens every transition to 1ms, but a tab switch recolours the
+     whole panel (sky on, duotone off), so inside the panel nothing transitions at all. */
+  @media (prefers-reduced-motion: reduce) {
+    .island-tabpanel[data-slide] {
+      animation: none;
+    }
+
+    .island-panel,
+    .island-panel :global(*),
+    .island-panel :global(*::before),
+    .island-panel :global(*::after) {
+      transition: none !important;
+    }
   }
 
   /* D1 duotone backdrop: the art (or the app stand-in) through a two-stop gradient map, under a light bottom scrim that
@@ -397,21 +563,79 @@
     transform-origin: center;
   }
 
-  /* Light bottom scrim (about 5% at the top to 32% at the bottom) as a soft inset shadow, which settles the rings. */
+  /* Bottom scrim as a soft inset shadow: settles the rings at the foot of the tall panel. */
   .island-backdrop-scrim {
     background: rgb(9 11 18 / 0.05);
-    box-shadow: inset 0 -9rem 7rem -2rem rgb(9 11 18 / 0.3);
+    box-shadow: inset 0 -12rem 9rem -2rem rgb(9 11 18 / 0.34);
     inset: 0;
     position: absolute;
   }
 
-  .island-media,
-  .island-system {
-    position: relative;
-    z-index: 1;
+  /* Ambient sky (Weather tab): a dark base in the condition's hue, a broad blurred glow from the top and a smaller light
+     (sun, moon or storm) in the corner. Solid fills shaped by blur only; every pixel stays dark enough that the white
+     text roles keep >= 4.5:1 (the brightest glow core is about L 0.07). */
+  .island-panel[data-sky] {
+    --island-sky-base: #10182a;
+    --island-sky-glow: #22406a;
+    --island-sky-light: transparent;
+    --island-rain: #9fb6ff;
+    --island-curve: #a9c1ff;
+    --island-warn-text: #ffe7b0;
+    /* The city sheet and its field stay dark over the sky in every theme (the text roles above are white). */
+    --island-sheet-bg: #182030;
+    --js-surface-sunken: rgb(0 0 0 / 0.28);
   }
 
-  /* Over the backdrop the panel's roles turn white-family (the backdrop is always dark); hover fills follow. */
+  .island-panel[data-sky='clear'] { --island-sky-base: #101a30; --island-sky-glow: #24467c; --island-sky-light: #6a5220; --island-curve: #ffd37a; }
+  .island-panel[data-sky='night'] { --island-sky-base: #0e1028; --island-sky-glow: #23275e; --island-sky-light: #2a3166; }
+  .island-panel[data-sky='partly'] { --island-sky-base: #111a2e; --island-sky-glow: #2a4166; --island-sky-light: #574520; --island-curve: #ffd37a; }
+  .island-panel[data-sky='partly-night'] { --island-sky-base: #0f1229; --island-sky-glow: #262b55; }
+  .island-panel[data-sky='cloudy'] { --island-sky-base: #151920; --island-sky-glow: #343c4a; --island-curve: #c9d4e6; }
+  .island-panel[data-sky='fog'] { --island-sky-base: #16191f; --island-sky-glow: #383e48; --island-curve: #c9d4e6; }
+  .island-panel[data-sky='drizzle'] { --island-sky-base: #101927; --island-sky-glow: #263a56; }
+  .island-panel[data-sky='rain'] { --island-sky-base: #0f1727; --island-sky-glow: #21406a; }
+  .island-panel[data-sky='snow'] { --island-sky-base: #131b28; --island-sky-glow: #384860; --island-curve: #e3ecff; }
+  .island-panel[data-sky='storm'] { --island-sky-base: #130e23; --island-sky-glow: #3a2a62; --island-sky-light: #4a3a12; --island-curve: #cdb8ff; }
+
+  .island-sky {
+    background: var(--island-sky-base);
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    position: absolute;
+    z-index: 0;
+  }
+
+  .island-sky i {
+    border-radius: var(--js-radius-full);
+    position: absolute;
+  }
+
+  .island-sky-glow {
+    background: var(--island-sky-glow);
+    filter: blur(64px);
+    height: 70%;
+    left: -25%;
+    top: -35%;
+    width: 150%;
+  }
+
+  .island-sky-light {
+    background: var(--island-sky-light);
+    filter: blur(40px);
+    height: 9rem;
+    right: -3rem;
+    top: -3rem;
+    width: 9rem;
+  }
+
+  .island-sky .island-sky-scrim {
+    border-radius: 0;
+    box-shadow: inset 0 -10rem 8rem -3rem rgb(6 8 14 / 0.35);
+    inset: 0;
+  }
+
+  /* Over a backdrop (duotone or sky, both always dark) the panel's roles turn white-family; hover fills follow. */
   @media (forced-colors: none) {
     .island-panel.has-backdrop {
       --js-fg-strong: #ffffff;
@@ -423,319 +647,18 @@
       --js-fg-on-hover: #ffffff;
       --js-fg-danger: #ffd2d8;
       --js-fill-control: rgb(255 255 255 / 0.14);
+      --js-fill-subtle: rgb(255 255 255 / 0.06);
       --js-fill-hover: rgb(255 255 255 / 0.18);
       --js-fill-pressed: rgb(255 255 255 / 0.26);
-      --js-stroke-soft: rgb(255 255 255 / 0.14);
+      --js-stroke-soft: rgb(255 255 255 / 0.12);
       color: var(--js-fg);
     }
-
-    .island-panel.has-backdrop :is(.island-media-title, .island-media-subtitle, .island-media-app, .island-ring-label, .island-ring-value, .island-ring-detail) {
-      text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
-    }
-  }
-
-  /* The media block takes the room the rings leave and sits centred in it, so short and two-line titles both balance. */
-  .island-media {
-    align-content: center;
-    display: grid;
-    flex: 1 1 auto;
-    gap: var(--js-space-2);
-    min-height: 0;
-    min-width: 0;
-  }
-
-  .island-media-row {
-    align-items: center;
-    display: grid;
-    gap: var(--js-space-3);
-    grid-template-columns: auto minmax(0, 1fr);
-    min-width: 0;
-  }
-
-  /* The cover itself (unfiltered), else the app icon on a control tile, else the app's initial on the accent tile. */
-  .island-art {
-    flex: 0 0 auto;
-    overflow: hidden;
-    align-items: center;
-    background: var(--js-fill-accent);
-    border-radius: var(--js-radius-lg);
-    color: var(--js-fg-on-accent);
-    display: flex;
-    font: var(--js-type-title);
-    height: 3.25rem;
-    justify-content: center;
-    width: 3.25rem;
-  }
-
-  .island-art img {
-    display: block;
-    height: 100%;
-    object-fit: cover;
-    width: 100%;
-  }
-
-  .island-art-image {
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
-  }
-
-  .island-art-icon {
-    background: var(--js-fill-control);
-  }
-
-  .island-art-icon img {
-    height: 1.75rem;
-    object-fit: contain;
-    width: 1.75rem;
-  }
-
-  .island-art-placeholder {
-    background: var(--js-fill-control);
-    color: var(--js-fg-subtle);
-  }
-
-  .island-art-placeholder :global(.status-glyph) {
-    height: 1.5rem;
-    width: 1.5rem;
-  }
-
-  .island-media-row :global(.island-media-skeleton) {
-    min-width: 0;
-  }
-
-  .island-media-meta {
-    display: grid;
-    gap: var(--js-space-0-5);
-    min-width: 0;
-  }
-
-  .island-media-title,
-  .island-media-subtitle,
-  .island-media-hint,
-  .island-media-app {
-    margin: 0;
-    min-width: 0;
-  }
-
-  .island-media-title {
-    color: var(--js-fg-strong);
-    font: var(--js-type-body-strong);
-    overflow-wrap: anywhere;
-    /* Long titles clamp to two lines; the title attribute keeps the whole text. */
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
-  }
-
-  .island-media-subtitle {
-    color: var(--js-fg-muted);
-    font: var(--js-type-caption);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .island-media-app {
-    align-items: center;
-    color: var(--js-fg-subtle);
-    display: flex;
-    font: var(--js-type-caption);
-    gap: var(--js-space-1);
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
-  .island-media-source {
-    align-items: center;
-    display: flex;
-    gap: var(--js-space-1-5);
-    min-width: 0;
-  }
-
-  .island-media-app-icon {
-    flex: 0 0 auto;
-    height: 1rem;
-    object-fit: contain;
-    width: 1rem;
-  }
-
-  .island-media-app-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .island-media-state {
-    flex: 0 0 auto;
-  }
-
-  .island-media-state::before {
-    content: '·';
-    margin-inline-end: var(--js-space-1);
-  }
-
-  /* The live strip: its own row, centred on the transport axis. Bars grow from the bottom; older (left) bars fade. */
-  .island-waveform {
-    align-items: flex-end;
-    color: var(--island-wave, var(--js-color-accent));
-    display: flex;
-    gap: 2px;
-    height: 18px;
-    margin-inline: auto;
-    transition: opacity var(--js-duration-fast) linear;
-    width: min(100%, 16rem);
-  }
-
-  .island-waveform i {
-    background: currentColor;
-    border-radius: var(--js-radius-full);
-    flex: 1 1 0;
-    height: 100%;
-    min-width: 1px;
-    transform: scaleY(0.16);
-    transform-origin: 50% 100%;
-  }
-
-  /* About one and a half feed steps, linear: consecutive frames blend instead of snapping. */
-  .island-waveform[data-waveform='live'] i {
-    transition: transform var(--js-duration-press) /* 50ms */ linear;
-  }
-
-  .island-waveform[data-state='paused'] {
-    opacity: 0.42;
-  }
-
-  .island-transport {
-    align-items: center;
-    display: flex;
-    gap: var(--js-space-3);
-    justify-content: center;
-  }
-
-  .island-transport :global(.island-transport-button) {
-    border-radius: var(--js-radius-full);
-  }
-
-  .island-transport :global(.island-transport-toggle) {
-    height: calc(var(--js-control-lg) + var(--js-space-1));
-    width: calc(var(--js-control-lg) + var(--js-space-1));
-  }
-
-  .island-transport :global(.island-transport-button:disabled) {
-    opacity: 0.4;
-  }
-
-  .island-media-hint {
-    color: var(--js-fg-muted);
-    font: var(--js-type-caption);
-  }
-
-  .island-system {
-    border-top: 1px solid var(--js-stroke-soft);
-    display: grid;
-    gap: var(--js-space-4);
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding-top: var(--js-space-3);
-  }
-
-  .island-ring {
-    --ring-color: var(--js-color-accent);
-    align-items: center;
-    column-gap: var(--js-space-3);
-    display: grid;
-    grid-template-areas: 'ring label' 'ring detail';
-    grid-template-columns: 2.75rem minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    min-width: 0;
-  }
-
-  .island-ring-ram {
-    --ring-color: var(--js-fg-success);
-  }
-
-  .island-ring[data-alert='true'] {
-    --ring-color: var(--js-status-error);
-  }
-
-  .island-ring-arc {
-    grid-area: ring;
-    height: 2.75rem;
-    transform: rotate(-90deg);
-    width: 2.75rem;
-  }
-
-  .island-ring-track,
-  .island-ring-fill {
-    fill: none;
-    stroke-width: 3.5;
-  }
-
-  .island-ring-track {
-    stroke: var(--js-fill-control);
-  }
-
-  .island-ring-fill {
-    stroke: var(--ring-color);
-    stroke-linecap: round;
-  }
-
-  .island-ring-value {
-    color: var(--js-fg-strong);
-    font: var(--js-type-caption);
-    font-variant-numeric: tabular-nums;
-    font-weight: var(--js-weight-semibold);
-    grid-area: ring;
-    justify-self: center;
-  }
-
-  .island-ring-label {
-    align-self: end;
-    color: var(--js-fg-muted);
-    font: var(--js-type-caption);
-    font-weight: var(--js-weight-semibold);
-    grid-area: label;
-    letter-spacing: 0.04em;
-  }
-
-  .island-ring-detail {
-    align-self: start;
-    color: var(--js-fg-subtle);
-    font: var(--js-type-caption);
-    grid-area: detail;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .island-ring[data-alert='true'] :is(.island-ring-label, .island-ring-detail) {
-    color: var(--js-fg-danger);
   }
 
   @media (forced-colors: active) {
-    .island-ring-fill {
-      stroke: Highlight;
-    }
-
-    .island-ring[data-alert='true'] .island-ring-fill {
-      stroke: Mark;
-    }
-
-    .island-art {
-      border: 1px solid CanvasText;
-    }
-
-    .island-backdrop {
+    .island-backdrop,
+    .island-sky {
       display: none;
-    }
-
-    .island-media-title {
-      color: CanvasText;
-    }
-
-    .island-waveform i {
-      background: CanvasText;
-      forced-color-adjust: none;
     }
   }
 </style>

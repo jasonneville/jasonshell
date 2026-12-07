@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island panel: Weather tab v3 (24 h graph, metric carousel, radar, all cities)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090c13; --text: #eef3ff; --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, .74); --subtle: rgba(222, 230, 248, .56);
+    --border: rgba(227, 235, 255, .14); --border-soft: rgba(227, 235, 255, .08); --overlay: rgba(255, 255, 255, .04);
+    --accent: #8aa7ff; --accent-border: rgba(138, 167, 255, .54);
+    --good: #5cd695; --moderate: #ffd54f; --serious: #ffa45c; --critical: #ff7789;
+    --r-light: #4f72d8; --r-mod: #93b4ff; --r-heavy: #ffcf6b; --r-snow: #c9d4ff;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code, kbd { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--overlay); }
+  .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .page { max-width: 1700px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 8px; color: var(--muted); max-width: 1120px; }
+  .intro { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; margin-top: 14px; }
+  .box { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--overlay); padding: 12px 14px; color: var(--muted); font-size: 12px; }
+  .box h2 { margin: 0 0 4px; font-size: 12px; color: var(--strong); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+  .box ul { margin: 4px 0 0; padding-left: 18px; } .box li { margin: 2px 0; } .box b { color: var(--text); font-weight: 600; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 4px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent-border); }
+  .toc a b { color: var(--accent); font-family: var(--mono); margin-right: 4px; }
+  .dc { display: inline-block; border-radius: 999px; padding: 0 7px; font: 600 10.5px/17px var(--mono); border: 1px solid; white-space: nowrap; }
+  .dc.have { color: #a7f0c6; border-color: rgba(92,214,149,.5); background: rgba(92,214,149,.1); }
+  .dc.om { color: #c8d6ff; border-color: rgba(138,167,255,.55); background: rgba(138,167,255,.12); }
+  .dc.np { color: #ffd9b3; border-color: rgba(255,164,92,.55); background: rgba(255,164,92,.12); }
+  .dc.local { color: #e6d6ff; border-color: rgba(205,184,255,.5); background: rgba(205,184,255,.1); }
+  .dc.schema { color: #ffe7b0; border-color: rgba(255,213,79,.5); background: rgba(255,213,79,.1); }
+
+  section.concept { margin-top: 56px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+  .chd { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .chd .tag { font: 600 12px var(--mono); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 999px; padding: 1px 9px; }
+  .chd h2 { margin: 0; font-size: 18px; color: var(--strong); font-weight: 600; }
+  .chd p { margin: 0; color: var(--muted); flex-basis: 100%; max-width: 1150px; }
+  .cbody { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 16px; align-items: flex-start; }
+  .fwrap { display: grid; gap: 8px; }
+  .fcap { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; font-size: 11.5px; color: var(--subtle); }
+  .fcap b { color: var(--muted); font-weight: 600; } .fcap code { color: var(--accent); font-size: 11px; }
+  .desk { background: radial-gradient(120% 90% at 50% 0%, #1a2238 0%, #0b0f19 60%); border: 1px solid var(--border-soft); border-radius: 8px; padding: 14px; display: flex; justify-content: flex-start; }
+  .try { font-size: 11.5px; color: #ffe7b0; max-width: 780px; }
+  .notes { flex: 1 1 320px; max-width: 480px; display: grid; gap: 8px; font-size: 12px; color: var(--muted); }
+  .notes dl { margin: 0; display: grid; gap: 8px; }
+  .notes dt { color: var(--strong); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .notes dd { margin: 2px 0 0; } .notes ul { margin: 2px 0 0; padding-left: 16px; }
+  table.cmp { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 12px; }
+  table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+  table.cmp th { color: var(--strong); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; background: rgba(255,255,255,.03); }
+  table.cmp td { color: var(--muted); } table.cmp td:first-child { font: 600 12px var(--mono); color: var(--accent); white-space: nowrap; }
+  table.cmp tr.pick td { background: rgba(92,214,149,.06); }
+  .pill-rec { display: inline-block; border-radius: 999px; padding: 0 8px; font: 600 11px/18px var(--font); }
+  .pill-rec.now { background: rgba(92,214,149,.16); color: #a7f0c6; } .pill-rec.next { background: rgba(138,167,255,.16); color: #c8d6ff; } .pill-rec.later { background: rgba(255,255,255,.08); color: var(--muted); }
+  .pickbox { margin-top: 18px; border: 1px solid rgba(92,214,149,.4); background: rgba(92,214,149,.06); border-radius: 8px; padding: 12px 14px; color: var(--muted); font-size: 12.5px; max-width: 1150px; }
+  .pickbox b { color: #a7f0c6; }
+
+  /* ---------- panel ---------- */
+  .panel {
+    --fs: #fff; --f: rgba(255,255,255,.94); --fm: rgba(255,255,255,.9); --fsub: rgba(255,255,255,.84);
+    --fill-c: rgba(255,255,255,.14); --fill-s: rgba(255,255,255,.06); --fill-h: rgba(255,255,255,.18); --fill-p: rgba(255,255,255,.26); --stroke: rgba(255,255,255,.12);
+    --sky-base: #10182a; --sky-glow: #22406a; --sky-light: transparent; --rain: #9fb6ff; --curve: #a9c1ff; --sheet: #182030;
+    position: relative; isolation: isolate; overflow: hidden; flex: none;
+    border: 1px solid rgba(227,235,255,.14); border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.065);
+    padding: 12px 0; display: flex; flex-direction: column; gap: 8px; color: var(--f); font: 12px/16px var(--font);
+  }
+  .panel[data-sky='clear'] { --sky-base: #101a30; --sky-glow: #24467c; --sky-light: #6a5220; --curve: #ffd37a; }
+  .panel[data-sky='partly'] { --sky-base: #111a2e; --sky-glow: #2a4166; --sky-light: #574520; --curve: #ffd37a; }
+  .panel[data-sky='rain'] { --sky-base: #0f1727; --sky-glow: #21406a; }
+  .panel[data-sky='snow'] { --sky-base: #131b28; --sky-glow: #384860; --curve: #e3ecff; }
+  .panel[data-sky='storm'] { --sky-base: #130e23; --sky-glow: #3a2a62; --sky-light: #4a3a12; --curve: #cdb8ff; }
+  .panel p { margin: 0; }
+  .sky { position: absolute; inset: 0; background: var(--sky-base); z-index: 0; pointer-events: none; overflow: hidden; transition: background .3s; }
+  .sky i { position: absolute; border-radius: 999px; }
+  .sky .glow { background: var(--sky-glow); filter: blur(64px); height: 70%; left: -25%; top: -35%; width: 150%; }
+  .sky .light { background: var(--sky-light); filter: blur(40px); height: 9rem; right: -3rem; top: -3rem; width: 9rem; }
+  .sky .scrim { border-radius: 0; inset: 0; box-shadow: inset 0 -10rem 8rem -3rem rgb(6 8 14 / .35); }
+  .panel > *:not(.sky):not(.sheet):not(.grip) { position: relative; z-index: 1; }
+
+  .chead { display: grid; gap: 2px; padding: 0 12px; }
+  .crow { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; column-gap: 6px; min-height: 28px; }
+  .nb { justify-self: start; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--fsub); font: 12px/16px var(--font); max-width: 100%; overflow: hidden; white-space: nowrap; }
+  .nb.next { justify-self: end; }
+  .nb:hover, .ib:hover, .ghost:hover, .xbtn:hover, .rplay:hover { background: var(--fill-h); color: var(--fs); }
+  .ctitle { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--fs); font: 600 16px/22px var(--font); white-space: nowrap; }
+  .peek { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: var(--fm); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
+  .xbtn { justify-self: end; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--fsub); }
+  .xbtn[aria-pressed='true'] { background: var(--fill-p); color: var(--fs); }
+  .cdots, .mdots { display: flex; gap: 4px; justify-content: center; }
+  .cdot, .mdot { width: 24px; height: 18px; border: 0; border-radius: 999px; padding: 0; background: transparent; color: var(--fsub); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .cdot:hover, .mdot:hover { color: var(--fs); }
+  .cdot[aria-selected='true'], .mdot[aria-selected='true'] { width: 40px; background: var(--fill-p); color: var(--fs); }
+  @media (prefers-reduced-motion: no-preference) {
+    .mdot, .cdot, .chip-c { transition: width 250ms var(--ease), background 150ms; }
+    .xh { transition: none; }
+  }
+  .mdots:focus { outline: none; }
+
+  .pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 16px; overflow: hidden; }
+  .data { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
+  .cols { flex: 1 1 auto; min-height: 0; display: grid; gap: 14px; }
+  .col { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; justify-content: space-between; }
+  .col.top { justify-content: flex-start; }
+  .dv { border-left: 1px solid var(--stroke); padding-left: 14px; }
+
+  .pager { display: flex; align-items: center; gap: 4px; min-height: 24px; }
+  .ib { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--fm); padding: 0; flex: none; }
+  .ib:disabled { opacity: .38; cursor: default; background: transparent; }
+  .pdots { flex: 1 1 auto; display: flex; justify-content: center; align-items: center; }
+  .pdot { width: 20px; height: 24px; border: 0; padding: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
+  .pdot::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: var(--fsub); opacity: .55; }
+  .pdot[aria-selected='true']::before { width: 16px; background: var(--fs); opacity: 1; }
+
+  /* all-cities chip strip */
+  .cstrip { display: flex; gap: 4px; }
+  .chip-c { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 6px; border: 1px solid var(--stroke); border-radius: 999px; background: var(--fill-s); color: var(--fm); font: 12px/16px var(--font); white-space: nowrap; }
+  .chip-c .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .chip-c b { color: var(--fs); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .chip-c[aria-selected='true'] { background: var(--fill-p); border-color: rgba(255,255,255,.4); color: var(--fs); }
+  .chip-c:hover { background: var(--fill-h); }
+
+  .hero { display: grid; justify-items: center; text-align: center; position: relative; }
+  .city { display: flex; align-items: baseline; gap: 4px; color: var(--fs); font: 600 14px/20px var(--font); min-width: 0; }
+  .city .star { color: #ffd54f; font-size: 12px; }
+  .ctime { color: var(--fm); font: 400 12px/16px var(--font); white-space: nowrap; }
+  .temp { color: var(--fs); font-size: 49px; font-weight: 200; letter-spacing: -.02em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .cond { color: var(--fm); }
+
+  /* metric carousel */
+  .mrow { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+  .mtitle { margin: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--fs); font: 600 13px/18px var(--font); white-space: nowrap; }
+  .mtitle span { color: var(--fsub); font-weight: 400; font-size: 12px; }
+  .mrow .mdots { margin-left: auto; }
+  .mrow .mdot { width: 22px; } .mrow .mdot[aria-selected='true'] { width: 34px; }
+  .mhead { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; column-gap: 6px; min-height: 26px; }
+  .mhead .nb { min-height: 24px; }
+  .mhead h3 { margin: 0; }
+
+  /* graph */
+  .gblock { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+  .gstack { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .gread { display: flex; align-items: baseline; gap: 8px; min-height: 18px; color: var(--fm); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+  .gread .gt { color: var(--fs); font-weight: 600; min-width: 0; }
+  .gread .gv { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+  .gread .pan { display: inline-flex; gap: 2px; flex: none; }
+  .gwrap { position: relative; border-radius: 6px; cursor: crosshair; touch-action: pan-y; }
+  .gwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .gscroll { overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; }
+  .gscroll::-webkit-scrollbar { display: none; }
+  .gchart { display: block; height: auto; overflow: visible; }
+  .c-area { fill: var(--curve); opacity: .12; } .c-area.strong { opacity: .24; }
+  .c-line { fill: none; stroke: var(--curve); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .c-line.dash { stroke-dasharray: 4 3; stroke-width: 1.6; opacity: .85; }
+  .c-band { fill: var(--curve); opacity: .16; }
+  .c-dot { fill: var(--fs); }
+  .c-t { fill: var(--f); font: 12px var(--font); } .c-h { fill: var(--fsub); font: 12px var(--font); } .c-s { fill: var(--fsub); font: 11px var(--font); }
+  .c-grid { stroke: var(--stroke); stroke-width: 1; } .c-grid.dash { stroke-dasharray: 2 3; }
+  .c-tick { stroke: rgba(255,255,255,.35); stroke-width: 1; }
+  .c-bar { fill: var(--rain); } .c-bar.cv { fill: var(--curve); }
+  .nightband { fill: rgba(0,0,0,.2); }
+  .xh line { stroke: var(--fs); stroke-width: 1; opacity: .75; }
+  .xh circle { fill: var(--fs); stroke: var(--sky-base); stroke-width: 2; }
+  .xbar { fill: none; stroke: var(--fs); stroke-width: 1.5; }
+  .arrow { fill: var(--curve); }
+
+  .days { list-style: none; margin: 0; padding: 0; display: grid; }
+  .day { width: 100%; display: grid; grid-template-columns: 2.6rem 18px 2.4rem 2rem minmax(0,1fr) 2rem; column-gap: 8px; align-items: center; height: 24px; border-top: 1px solid var(--stroke); }
+  .days li:first-child .day { border-top: 0; }
+  .days.narrow .day { grid-template-columns: 2.4rem 18px 1.9rem minmax(0,1fr) 1.9rem; column-gap: 6px; }
+  .dp { color: var(--fm); display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+  .dl { color: var(--fm); text-align: end; font-variant-numeric: tabular-nums; } .dh { color: var(--fs); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dr { position: relative; height: 4px; border-radius: 999px; background: var(--fill-c); display: block; }
+  .dr i { position: absolute; top: 0; bottom: 0; border-radius: 999px; }
+  .dr em { position: absolute; top: 50%; width: 6px; height: 6px; border-radius: 50%; background: var(--fs); border: 2px solid var(--sky-base); box-sizing: content-box; transform: translate(-50%,-50%); }
+
+  .tiles { display: grid; gap: 4px; }
+  .tile { min-width: 0; display: grid; padding: 4px 6px; background: var(--fill-s); border: 1px solid var(--stroke); border-radius: 8px; color: var(--fs); text-align: left; font: 12px/16px var(--font); }
+  .tk, .td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tk { color: var(--fsub); } .td { color: var(--fm); min-height: 16px; display: flex; align-items: center; gap: 4px; }
+  .tile b { font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sdot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+  .sdot.good { background: var(--good); } .sdot.moderate { background: var(--moderate); }
+  .rtile { padding: 0; overflow: hidden; position: relative; cursor: pointer; }
+  .rtile .rt-map { position: absolute; inset: 0; opacity: .9; }
+  .rtile .rt-tx { position: relative; display: grid; padding: 4px 6px; background: linear-gradient(90deg, rgba(8,12,22,.85), rgba(8,12,22,.2)); height: 100%; }
+  .rtile:hover { border-color: rgba(255,255,255,.4); }
+
+  .foot { display: flex; align-items: center; gap: 8px; flex: none; }
+  .upd { flex: 1 1 auto; min-width: 0; color: var(--fsub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .units { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--fill-s); border: 1px solid var(--stroke); flex: none; }
+  .units button { border: 0; border-radius: 999px; background: transparent; color: var(--fm); font: 12px/16px var(--font); min-height: 20px; min-width: 36px; padding: 0 8px; }
+  .units button[aria-pressed='true'] { background: var(--fill-p); color: var(--fs); font-weight: 600; }
+  .ghost { border: 0; border-radius: 4px; background: transparent; color: var(--fm); font: 12px/16px var(--font); min-height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; }
+  .pillbtn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(255,255,255,.3); background: rgba(8,12,22,.55); color: var(--fs); border-radius: 999px; padding: 2px 10px 2px 6px; font: 600 12px/16px var(--font); }
+  .pillbtn:hover { background: rgba(8,12,22,.8); }
+
+  .grip { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; border: 0; padding: 0; background: transparent; cursor: ew-resize; z-index: 5; border-radius: 0 0 12px 0; touch-action: none; }
+  .grip::after { content: ''; position: absolute; right: 6px; bottom: 6px; width: 7px; height: 7px; border-right: 2px solid var(--fsub); border-bottom: 2px solid var(--fsub); opacity: .7; }
+  .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .sizetag { position: absolute; right: 28px; bottom: 6px; z-index: 5; font: 11px var(--mono); color: var(--fsub); background: rgba(0,0,0,.5); padding: 0 6px; border-radius: 4px; pointer-events: none; }
+
+  /* city rows */
+  .clist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .crw { width: 100%; display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center; column-gap: 8px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--stroke); background: var(--fill-s); color: var(--f); text-align: left; font: 12px/16px var(--font); }
+  .crw:hover { background: var(--fill-h); }
+  .crw[aria-current='true'] { border-color: rgba(255,255,255,.4); background: var(--fill-c); }
+  .crw .n { display: block; color: var(--fs); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crw .s { display: block; color: var(--fm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crw .tt { color: var(--fs); font-size: 20px; font-weight: 300; font-variant-numeric: tabular-nums; }
+  .crw.big { grid-template-columns: 28px minmax(0,1fr) 84px 44px; padding: 9px 8px; }
+  .crw .rng { display: grid; gap: 3px; color: var(--fm); font-variant-numeric: tabular-nums; }
+  .crw .rng span { display: flex; justify-content: space-between; }
+  .sect-h { display: flex; justify-content: space-between; align-items: baseline; color: var(--fs); font-weight: 600; gap: 8px; }
+  .sect-h span { color: var(--fsub); font-weight: 400; }
+
+  /* radar */
+  .radar { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid var(--stroke); background: #0a1220; }
+  .rmap { display: block; width: 100%; }
+  .rbadge { position: absolute; left: 6px; top: 6px; font: 600 11px/16px var(--font); color: var(--fs); background: rgba(5,8,15,.7); border-radius: 4px; padding: 0 6px; pointer-events: none; }
+  .rbadge.fc { color: #ffe7b0; outline: 1px dashed rgba(255,231,176,.6); }
+  .rctl { display: flex; align-items: center; gap: 6px; padding: 4px 6px; background: rgba(5,8,15,.72); }
+  .radar.ov .rctl { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(0deg, rgba(5,8,15,.85), rgba(5,8,15,.0)); padding-top: 10px; }
+  .rplay { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border: 0; border-radius: 999px; background: var(--fill-c); color: var(--fs); padding: 0; }
+  .rplay[aria-pressed='true'] { background: var(--fill-p); }
+  .rctl input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: #9fb6ff; height: 16px; margin: 0; }
+  .rtime { flex: none; color: var(--fs); font-variant-numeric: tabular-nums; min-width: 6.4em; text-align: right; font-size: 11.5px; }
+  .rtl { display: flex; justify-content: space-between; color: var(--fsub); font-size: 11px; padding: 0 6px 4px; background: rgba(5,8,15,.72); }
+  .rtl b { color: #ffe7b0; font-weight: 400; }
+  .rleg { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--fm); font-size: 11.5px; }
+  .rleg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 3px; vertical-align: -1px; }
+  .pin { cursor: pointer; }
+  .pin:focus { outline: none; } .pin:focus-visible .pin-ring { stroke: var(--accent); stroke-width: 3; }
+  .note { color: var(--fsub); font-size: 11.5px; }
+  .card-sub { color: var(--fm); }
+
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; top: 66px; z-index: 6; background: color-mix(in srgb, var(--sheet) 97%, transparent); border-top: 1px solid var(--stroke); border-radius: 12px 12px 0 0; padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 -12px 32px rgba(0,0,0,.45); }
+  .sheet-h { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px; }
+  .sheet-h h3 { margin: 0; text-align: center; color: var(--fs); font: 600 14px/20px var(--font); }
+  .sheet-h h3:focus { outline: none; }
+
+  .backdrop-map { position: absolute; inset: -4px -16px; z-index: 0; opacity: .42; pointer-events: none; -webkit-mask-image: radial-gradient(70% 90% at 50% 50%, #000 40%, transparent 100%); mask-image: radial-gradient(70% 90% at 50% 50%, #000 40%, transparent 100%); }
+  .hero > *:not(.backdrop-map) { position: relative; z-index: 1; }
+  .hero .pillbtn { position: absolute; right: 0; top: 0; z-index: 2; }
+
+  .wg { display: block; flex: none; overflow: visible; }
+  .wg .st { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
+  .wg .sun, .wg .bolt, .wg .star { fill: #ffd54f; } .wg .ray { stroke: #ffd54f; stroke-linecap: round; stroke-width: 1.6; }
+  .wg .moon { fill: #c9d4ff; } .wg .cloud { fill: currentColor; opacity: .82; }
+  .wg .drops line { stroke: #8aa7ff; stroke-linecap: round; stroke-width: 1.7; } .wg .dots, .wg .dropf { fill: #8aa7ff; } .wg .flakes { fill: currentColor; }
+  .wg .fill { fill: currentColor; }
+
+  @media (forced-colors: active) {
+    .sky, .backdrop-map { display: none; }
+    .c-line, .xh line { stroke: CanvasText; } .c-area, .c-band, .nightband { display: none; }
+    .c-t, .c-h, .c-s, .c-dot, .c-bar, .arrow { fill: CanvasText; } .xbar { stroke: Highlight; }
+    .dr i, .sdot { background: CanvasText !important; forced-color-adjust: none; }
+    .mdot[aria-selected='true'], .cdot[aria-selected='true'], .chip-c[aria-selected='true'], .units button[aria-pressed='true'], .rplay[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+    .wg .sun, .wg .bolt, .wg .star, .wg .moon, .wg .dots, .wg .dropf { fill: CanvasText; } .wg .ray, .wg .drops line { stroke: CanvasText; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Island panel Weather tab v3: 24 h graph, metric carousel, radar, all cities</h1>
+    <p>Six variants (V1 to V6) on the W1 "Ambient+" base: the same hero, sky tint, tiles and range bars. Every variant combines a 24 h graph with a hover and keyboard crosshair, an icon carousel for switching metrics (same pattern as the header's Media/Weather dots), an on-demand radar loop, and all-cities switching. Each works at 380 × 600; where space helps, an expanded or resizable frame is shown. <b>All frames are live</b>: hover the graphs, switch metrics, play and scrub radar, click cities, toggle Expand, drag the V5 grip.</p>
+    <div class="intro">
+      <div class="box"><h2>Shared interaction model</h2><ul>
+        <li><b>Hover</b>: the pointer anywhere over the graph shows a crosshair and a readout. <b>Snap</b> variants (V1, V3, V5) lock to whole hours. <b>Interpolate</b> variants (V2, V4, V6) give a clock time at 10-minute steps and values interpolated between hours (bars use the nearest hour's bar).</li>
+        <li><b>Keyboard</b>: the graph is a focusable <code>role="group"</code> (<code>aria-roledescription="interactive chart"</code>). <kbd>←</kbd> <kbd>→</kbd> step one hour (snap) or 10 minutes (interpolate), <kbd>Shift</kbd> steps 3 hours, <kbd>Home</kbd> / <kbd>End</kbd> jump, <kbd>Esc</kbd> clears. A polite live region announces the readout only for keyboard moves; pointer hover stays silent.</li>
+        <li><b>Metric carousel</b>: <code>role="tablist"</code> of icon tabs. Roving tabindex; <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd> move selection and focus, as in <code>IslandCarousel.svelte</code>. The selected dot stretches to a soft fill. The title names the metric.</li>
+        <li><b>Cities</b>: chips, rows and map pins all set the active city (the same <code>activeCityId</code> save as the pager). The sky, header peek and every series follow.</li>
+      </ul></div>
+      <div class="box"><h2>Radar: data and platform flags</h2><ul>
+        <li><b>Open-Meteo has no radar imagery.</b> Radar needs a <span class="dc np">New provider</span>, for example the RainViewer public API (past frames at 10-minute intervals; confirm current nowcast availability and terms) or NOAA/NWS MRMS (US only).</li>
+        <li><b>Base map</b>: either a second tile host <span class="dc np">New provider</span> (with its own usage policy) or, preferred, a bundled low-resolution coastline/admin outline drawn locally, which needs no host.</li>
+        <li>Each new host is a <b>fixed constant in <code>weather.rs</code></b> with the same HTTPS-only, redirect, timeout and 512 KB response-cap rules (tiles may need a per-tile cap and a frame budget).</li>
+        <li><b>CSP / privacy</b>: loading tiles directly in the island-panel webview needs an <code>img-src</code> CSP change and leaks approximate location (tile coordinates) to the host. Fetching in Rust and passing <code>blob:</code> or data URLs keeps the CSP tight. Show a provider attribution line.</li>
+        <li>The radar in this file is a hand-drawn SVG map with moving precipitation blobs. Frames run from 2 h ago to now (10-minute steps) plus 1 h of hatched "forecast" (nowcast) frames.</li>
+      </ul></div>
+      <div class="box"><h2>Data for the metric carousel</h2><ul>
+        <li><span class="dc have">Have</span> hourly temperature, weather code and precipitation probability (24 points).</li>
+        <li><span class="dc om">New · Open-Meteo</span> hourly <code>apparent_temperature</code>, <code>precipitation</code> (amount), <code>wind_speed_10m</code>, <code>wind_gusts_10m</code>, <code>wind_direction_10m</code>, <code>uv_index</code>, <code>relative_humidity_2m</code> and <code>cloud_cover</code>; air-quality hourly <code>us_aqi</code>. These are the same hosts with new query params; the payload grows to roughly 6 KB per city.</li>
+        <li>Expanded size: <code>weather.panelSize</code> in the weather ui-state section <span class="dc schema">Schema change</span>, clamped in Rust (380 to 760 × 600 to 900), following the search panel's grip and <code>commit_search_panel_size</code> convention.</li>
+        <li><b>Motion</b>: radar never autoplays. With <code>prefers-reduced-motion: reduce</code>, Play steps once through the frames at 1 frame per second and stops at the end; otherwise it loops at about 2 fps. Width and fill transitions are motion-gated.</li>
+      </ul></div>
+    </div>
+    <nav class="toc" aria-label="Variants"><a href="#V1"><b>V1</b>Chip strip</a><a href="#V2"><b>V2</b>Pan + precise</a><a href="#V3"><b>V3</b>Expand dashboard</a><a href="#V4"><b>V4</b>Radar backdrop</a><a href="#V5"><b>V5</b>Resizable</a><a href="#V6"><b>V6</b>City map</a><a href="#compare"><b>≡</b>Comparison and pick</a></nav>
+  </header>
+
+  <section class="concept" id="V1">
+    <div class="chd"><span class="tag">V1</span><h2>Chip strip + inline radar tab</h2><p>The saved-city dots become an all-cities chip strip showing each city's temperature. The metric carousel sits in a compact row beside the graph title, and Radar is the last tab, swapping the graph area for a small regional loop. Snap hover. Axis: ticks every 3 h, labels every 6 h, values at those labels only.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Rain, Temperature</b><code>380 × 600</code></div><div class="desk" data-panel="v1a"></div></div>
+      <div class="fwrap"><div class="fcap"><b>B · Same, Radar tab selected</b><code>380 × 600</code></div><div class="desk" data-panel="v1b"></div></div>
+      <div class="notes"><dl>
+        <dt>What's different</dt><dd>The chips are both the city pager and the all-cities view: tap Denver and the sky, peek and series change. The graph title doubles as the carousel label. The 24 h axis stays legible at 348 px by thinning labels to 4 and keeping 3 h ticks.</dd>
+        <dt>Data</dt><dd><span class="dc have">Have</span> temperature, chance, codes. <span class="dc om">New · Open-Meteo</span> the other metrics (see header). <span class="dc np">New provider</span> radar frames (and base map unless bundled). The chips need one forecast per city, so batch with Open-Meteo's multi-location call.</dd>
+        <dt>A11y</dt><dd>Chips are a <code>role="tablist"</code> named "Saved cities" with arrow-key roving (they replace the pager tablist one to one). Each tab name includes temperature and condition. The radar tab gives the map a text alternative ("Rain moving east, reaching downtown in about 20 min" from the provider's frame diff). Play is an <code>aria-pressed</code> toggle and the frame scrubber is a labelled range.</dd>
+        <dt>Trade-offs</dt><dd>More than 4 or 5 chips need horizontal scroll or a "+3" overflow chip. The radar at 348 × 124 is a glance, not a tool; an Expand button would help. The day list drops to 3 rows to make room.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <section class="concept" id="V2">
+    <div class="chd"><span class="tag">V2</span><h2>Pan + precise readout, radar tile, One/All toggle</h2><p>The 24 h graph is drawn at 2× width (29 px per hour) inside the 348 px pane, so every 2 h label and value is readable; pan with the ‹ › buttons, a trackpad or the cursor keys. Interpolated hover reads "3:40 PM, 13.4°". The fourth tile is a live radar thumbnail that opens a radar sheet. A One/All toggle in the pager row swaps hero and graph for a city list.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Clear, Wind metric</b><code>380 × 600</code></div><div class="desk" data-panel="v2a"></div></div>
+      <div class="fwrap"><div class="fcap"><b>B · All-cities view</b><code>380 × 600</code></div><div class="desk" data-panel="v2b"></div></div>
+      <div class="notes"><dl>
+        <dt>What's different</dt><dd>Legibility comes from panning instead of thinning. The readout is exact to 10 minutes. Radar is one tap away but never takes space from the forecast. "All" is a full list with shared-scale range bars (the W10 design); choosing a row returns to One for that city.</dd>
+        <dt>Data</dt><dd>Same as V1. The radar thumbnail costs a frame fetch whenever the panel opens, so fetch it lazily, only when the tile is visible, and cache it per city for 10 minutes.</dd>
+        <dt>A11y</dt><dd>The sheet is <code>role="dialog"</code> inside the panel: focus moves to its heading, <kbd>Esc</kbd> or "‹ Forecast" closes it and returns focus to the tile, and the pane behind is <code>inert</code>. Keyboard cursor moves auto-scroll the pan so the cursor stays visible. The pan buttons have labels ("Earlier hours", "Later hours").</dd>
+        <dt>Trade-offs</dt><dd>Half the day is hidden at any moment. A position hint (the visible hours appear in the readout) partly compensates. Panning and hovering compete on touch.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <section class="concept" id="V3">
+    <div class="chd"><span class="tag">V3</span><h2>Expand dashboard (380 ↔ 760)</h2><p>Compact uses the full header-style carousel ("‹ Temp · Precipitation · Wind ›" plus dots). An Expand button in the header's empty right slot switches to 760 × 600: an all-cities column, the forecast column with the bigger graph, and a radar column with a loop above the day list. Snap hover; values labelled at the high and low only. <b>Both frames toggle live.</b></p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Compact, Precipitation</b><code>380 × 600</code></div><div class="desk" data-panel="v3a"></div></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>B · Expanded, UV</b><code>760 × 600</code></div><div class="desk" data-panel="v3b"></div>
+        <p class="try">Expanded unlocks: all cities and radar visible together with the forecast; the 24 h graph gets 4 h labels without panning; 5 days.</p></div>
+      <div class="notes"><dl>
+        <dt>What's different</dt><dd>The compact view stays focused (no strip, no radar). Expanded is where the extras live, which keeps compact calm. The carousel prev/next buttons name the neighbouring metrics, like "‹ Media" in the header.</dd>
+        <dt>Data</dt><dd>As V1, plus <span class="dc schema">Schema change</span> <code>weather.panelSize: 'compact' | 'expanded'</code>. Radar is only fetched in expanded mode or on demand.</dd>
+        <dt>A11y</dt><dd>Expand is an <code>aria-pressed</code> icon button, named "Expand weather panel" or "Collapse weather panel"; focus stays on it after the resize, and a polite status announces the change. The cities column is a list of buttons with <code>aria-current</code>. Column order follows reading order: cities, forecast, radar.</dd>
+        <dt>Trade-offs</dt><dd>A native resize per toggle (<code>anchored_rect</code> with the new size; it may clamp on small monitors, so the layout should switch by container width). Two layouts to test, not N.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <section class="concept" id="V4">
+    <div class="chd"><span class="tag">V4</span><h2>Radar backdrop</h2><p>The current radar frame is painted faintly behind the hero, masked and dimmed, so precipitation nearby is visible at a glance with no extra space. "Radar ▸" turns the pane into a full radar view with the loop. Interpolated hover; the axis marks midnight with the next day's name.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Storm, Humidity</b><code>380 × 600</code></div><div class="desk" data-panel="v4a"></div></div>
+      <div class="fwrap"><div class="fcap"><b>B · Radar mode</b><code>380 × 600</code></div><div class="desk" data-panel="v4b"></div></div>
+      <div class="notes"><dl>
+        <dt>What's different</dt><dd>Radar becomes part of the ambient look instead of a feature you hunt for. The backdrop is a static frame, so it has no motion cost; the loop runs only in radar mode. City chips stay at the top for switching.</dd>
+        <dt>Data</dt><dd>Radar <span class="dc np">New provider</span>; the backdrop needs one frame per city on open. Other metrics as V1.</dd>
+        <dt>A11y</dt><dd>The backdrop is <code>aria-hidden</code> (decorative). The meaningful radar summary lives in radar mode and in the button name ("Radar, rain nearby"). Contrast is held by a 0.42 opacity cap and a radial mask: the hero text sits over the dimmest part. Forced colors remove the backdrop.</dd>
+        <dt>Trade-offs</dt><dd>It can look busy in heavy weather. It needs a contrast check per radar colour, and the map must stay below the 4.5:1 text budget (tested worst case). The tile fetch happens on every open, so cache it.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <section class="concept" id="V5">
+    <div class="chd"><span class="tag">V5</span><h2>Resizable (search-panel grip convention)</h2><p>One layout that reflows by width. Under 560 px: compact with pager dots. 560 px and up: a city chip strip and a wider graph with 4 h labels. 680 px and up: two columns, with radar and an all-cities list on the right. Snap hover. <b>Drag the bottom-right grip, or focus it and press ← →.</b></p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Starts at 380, Air quality</b><code>380–760 × 600</code></div><div class="desk" data-panel="v5a" style="width:792px"></div></div>
+      <div class="notes"><dl>
+        <dt>What's different</dt><dd>No modes: the user sets the size they like and it is remembered. The breakpoints reuse the V1 and V3 building blocks.</dd>
+        <dt>Grip</dt><dd>As in search: pointer capture, a live resize call, and one commit on release. Keyboard (new): <kbd>←</kbd> <kbd>→</kbd> ±20 px, <kbd>Shift</kbd> ±100 px, <kbd>Home</kbd> 380, <kbd>End</kbd> 760; the name updates ("Resize weather panel, 560 by 600"). Width-only here; height could follow the same rule up to 900.</dd>
+        <dt>Data</dt><dd>As V1 + V3; <span class="dc schema">Schema change</span> <code>weather.panelSize: {width,height}</code>.</dd>
+        <dt>Trade-offs</dt><dd>Every breakpoint needs browser specs at its sizes. Because <code>anchored_rect</code> centres the panel under the pill, widening grows both edges, so the grip moves by half the drag in the live shell.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <section class="concept" id="V6">
+    <div class="chd"><span class="tag">V6</span><h2>City map: radar with all-city pins</h2><p>The first carousel tab is a map: the radar loop over a wide area with a pin for every saved city showing its temperature. Click a pin to switch city. All cities and radar become one view. Interpolated hover on the other metrics. When expanded, the map is a permanent right column.</p></div>
+    <div class="cbody">
+      <div class="fwrap"><div class="fcap"><b>A · Compact, Map tab</b><code>380 × 600</code></div><div class="desk" data-panel="v6a"></div></div>
+      <div class="fwrap" style="flex-basis:100%"><div class="fcap"><b>B · Expanded, Cloud cover + map column</b><code>760 × 600</code></div><div class="desk" data-panel="v6b"></div>
+        <p class="try">Expanded unlocks: the radar map with every pin, a legend and the timeline next to the full forecast; clicking a pin updates the left column.</p></div>
+      <div class="notes"><dl>
+        <dt>What's different</dt><dd>Geography explains the forecast ("the rain over Seattle is heading to the Rockies"). One control for "which city" and "is weather coming".</dd>
+        <dt>Data</dt><dd>Radar <span class="dc np">New provider</span> at a lower zoom covering all saved cities. Cities far apart (Tokyo plus Chicago) do not fit one map; fall back to the nearest cluster plus a list. The pin temperatures reuse the per-city forecasts (multi-location call).</dd>
+        <dt>A11y</dt><dd>Pins are SVG <code>role="button"</code> elements with <code>tabindex="0"</code>, named "Seattle, 11°, Rain" and activated with <kbd>Enter</kbd> or <kbd>Space</kbd>. A city list is always offered as the non-spatial alternative (the expanded column, or the Cities button). The map has a text summary.</dd>
+        <dt>Trade-offs</dt><dd>Map projection and clustering add work; a hand-drawn outline (bundled) is needed to avoid a base-map host. Small at 380 wide.</dd>
+      </dl></div>
+    </div>
+  </section>
+
+  <section class="concept" id="compare">
+    <div class="chd"><span class="tag">≡</span><h2>Comparison and recommendation</h2><p>All variants share the same data cost for the metric carousel (<span class="dc om">New · Open-Meteo</span> hourly fields) and the radar provider decision (<span class="dc np">New provider</span>). The differences are placement and interaction.</p></div>
+    <table class="cmp">
+      <thead><tr><th>Variant</th><th>24 h legibility</th><th>Hover</th><th>Carousel style</th><th>Radar placement</th><th>All cities</th><th>Sizes</th><th>Complexity</th><th>Recommendation</th></tr></thead>
+      <tbody>
+        <tr><td>V1</td><td>3 h ticks, 6 h labels, 4 value labels</td><td>Snap (hour)</td><td>Compact row beside title</td><td>Carousel tab, inline 348 × 124 loop</td><td>Chip strip replaces pager</td><td>380 only</td><td>Medium</td><td><span class="pill-rec next">Strong compact</span></td></tr>
+        <tr><td>V2</td><td>2× width pan, 2 h labels</td><td>Interpolate (10 min)</td><td>Dots under readout</td><td>Thumbnail tile, opens sheet</td><td>One/All toggle, list</td><td>380 only</td><td>Medium-high (pan + sheet)</td><td><span class="pill-rec later">Alt</span> Precise, but hides half the day</td></tr>
+        <tr class="pick"><td>V3</td><td>Compact: 6 h labels, high/low values; expanded: 4 h</td><td>Snap (hour)</td><td>Header replica (‹ prev · title · next › + dots)</td><td>Expanded column with loop</td><td>Expanded column</td><td>380 ↔ 760 toggle</td><td>Medium-high (IPC + 2 layouts)</td><td><span class="pill-rec now">Recommended base</span></td></tr>
+        <tr><td>V4</td><td>6 h labels + midnight day marker</td><td>Interpolate</td><td>Compact row</td><td>Static backdrop + radar mode</td><td>Chip strip</td><td>380 only</td><td>Medium (contrast risk)</td><td><span class="pill-rec later">Later</span> Delightful; needs a contrast study</td></tr>
+        <tr><td>V5</td><td>Adaptive: 6/4/3 h by width</td><td>Snap</td><td>Compact row</td><td>Column at ≥ 680 px</td><td>Dots → chips → list by width</td><td>Free 380–760</td><td>High (breakpoints, grip keyboard)</td><td><span class="pill-rec next">After V3</span> Add the grip later</td></tr>
+        <tr><td>V6</td><td>6 h labels + midnight marker</td><td>Interpolate</td><td>Compact row, Map first</td><td>Map tab / expanded column, all-city pins</td><td>Pins + list fallback</td><td>380 + 760</td><td>High (projection, clustering)</td><td><span class="pill-rec later">Later</span> Use pins inside V3's radar column</td></tr>
+      </tbody>
+    </table>
+    <div class="pickbox"><b>Recommended pick: V3 with two borrowings.</b> Ship V3's compact layout with V1's <b>chip strip</b> in place of the pager dots (it is the cheapest all-cities form and keeps one-tap switching) and V3's <b>header-style metric carousel</b>. Use <b>snap hover</b> by default (hourly data is what we have) and show the clock time only in V2-style interpolation if we later fetch 15-minute series. Put radar in the <b>expanded column</b> first and add V6's <b>city pins</b> there once the provider is chosen. That keeps compact free of tile traffic, CSP changes and motion, and radar fetches only happen when the user expands. Add the V5 grip after the two fixed layouts are proven.</div>
+  </section>
+</div>
+
+<script>
+'use strict';
+const RM = matchMedia('(prefers-reduced-motion: reduce)');
+const f1 = (n) => (+n).toFixed(1);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const minus = (t) => `${t < 0 ? '−' : ''}${Math.abs(Math.round(t))}°`;
+const minus1 = (t) => `${t < 0 ? '−' : ''}${Math.abs(t).toFixed(1)}°`;
+const hl = (start, i) => { const h = ((start + i) % 24 + 24) % 24; return `${h % 12 || 12}${h < 12 ? 'AM' : 'PM'}`; };
+const clock = (min) => { const m = ((Math.round(min) % 1440) + 1440) % 1440, h = Math.floor(m / 60), mm = m % 60; return `${h % 12 || 12}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const lerp = (a, t) => { const i = Math.floor(t), k = t - i; return i >= a.length - 1 ? a[a.length - 1] : a[i] + (a[i + 1] - a[i]) * k; };
+const esc = (s) => String(s).replace(/"/g, '&quot;');
+
+/* ---------- glyphs ---------- */
+const CLOUD = 'M7 18h10.2a3.8 3.8 0 0 0 .4-7.58A5.6 5.6 0 0 0 6.9 10.8 3.6 3.6 0 0 0 7 18z';
+const MOON = 'M15.5 3.5a8 8 0 1 0 5 13.9A7 7 0 0 1 15.5 3.5z';
+const rays = (cx, cy, r) => Array.from({ length: 8 }, (_, k) => { const a = k * Math.PI / 4; return `<line class="ray" x1="${f1(cx + Math.cos(a) * (r + 2))}" y1="${f1(cy + Math.sin(a) * (r + 2))}" x2="${f1(cx + Math.cos(a) * (r + 4))}" y2="${f1(cy + Math.sin(a) * (r + 4))}"/>`; }).join('');
+const GL = {
+  clear: () => `<circle class="sun" cx="12" cy="12" r="4.5"/>${rays(12, 12, 4.5)}`,
+  night: () => `<path class="moon" d="${MOON}"/>`,
+  partly: () => `<g transform="translate(-2 -3) scale(.8)"><circle class="sun" cx="10" cy="9" r="3.6"/>${rays(10, 9, 3.6)}</g><path class="cloud" d="${CLOUD}" transform="translate(0 1)"/>`,
+  'partly-night': () => `<path class="moon" d="${MOON}" transform="translate(-4 -3) scale(.7)"/><path class="cloud" d="${CLOUD}" transform="translate(0 1)"/>`,
+  cloudy: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -1)"/>`,
+  rain: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><g class="drops"><line x1="8" y1="18" x2="7" y2="21"/><line x1="12" y1="18" x2="11" y2="21"/><line x1="16" y1="18" x2="15" y2="21"/></g>`,
+  drizzle: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><g class="dots"><circle cx="8" cy="19.5" r="1"/><circle cx="12" cy="20.5" r="1"/><circle cx="16" cy="19.5" r="1"/></g>`,
+  snow: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><g class="flakes"><circle cx="8" cy="19.5" r="1.2"/><circle cx="12" cy="21" r="1.2"/><circle cx="16" cy="19.5" r="1.2"/></g>`,
+  storm: () => `<path class="cloud" d="${CLOUD}" transform="translate(0 -3)"/><path class="bolt" d="M12.5 15l-3 4.5h2.5l-1 3.5 3.8-5h-2.6l1.3-3z"/>`,
+  media: () => `<path class="st" d="M6 12.5V4l7-1.5v8"/><circle cx="4.5" cy="12.5" r="1.8" fill="currentColor"/><circle cx="11.5" cy="11" r="1.8" fill="currentColor"/>`,
+  weather: () => `<path class="st" d="M4.5 13h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.4 7.6 2.7 2.7 0 0 0 4.5 13z"/>`,
+  'chevron-left': () => `<path class="st" d="M10 4L6 8l4 4"/>`,
+  'chevron-right': () => `<path class="st" d="M6 4l4 4-4 4"/>`,
+  drop: () => `<path class="dropf" d="M8 2.5C8 2.5 4 7 4 9.8a4 4 0 0 0 8 0C12 7 8 2.5 8 2.5z"/>`,
+  expand: () => `<path class="st" d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/>`,
+  collapse: () => `<path class="st" d="M13.5 2.5L9.5 6.5M9.5 3v3.5H13M2.5 13.5l4-4M6.5 13V9.5H3"/>`,
+  play: () => `<path class="fill" d="M5 3.2v9.6l7.6-4.8z"/>`,
+  pause: () => `<path class="fill" d="M4.5 3.5h2.4v9H4.5zM9.1 3.5h2.4v9H9.1z"/>`,
+  'm-temp': () => `<path class="st" d="M6.5 9.4V3.5a1.5 1.5 0 0 1 3 0v5.9a3 3 0 1 1-3 0z"/>`,
+  'm-precip': () => `<path class="st" d="M8 2.5S4 7 4 9.8a4 4 0 0 0 8 0C12 7 8 2.5 8 2.5z"/>`,
+  'm-wind': () => `<path class="st" d="M2 6h8a2 2 0 1 0-2-2M2 10h10a2 2 0 1 1-2 2"/>`,
+  'm-uv': () => `<circle class="st" cx="8" cy="8" r="3"/><path class="st" d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/>`,
+  'm-hum': () => `<path class="st" d="M8 2.5S4 7 4 9.8a4 4 0 0 0 8 0C12 7 8 2.5 8 2.5z"/><path class="st" d="M6.6 11.2l2.8-2.8"/>`,
+  'm-aqi': () => `<path class="st" d="M3 13c0-6 4-9.5 10-10-.5 6-4 10-10 10zM3 13l5-5"/>`,
+  'm-cloud': () => `<path class="st" d="M4.5 13h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.4 7.6 2.7 2.7 0 0 0 4.5 13z"/>`,
+  'm-radar': () => `<circle class="st" cx="8" cy="8" r="5.6"/><circle class="st" cx="8" cy="8" r="2.4"/><path class="st" d="M8 8l4-4"/>`,
+  'm-map': () => `<path class="st" d="M2 4l4-1.5 4 1.5 4-1.5v9.5L10 13.5 6 12 2 13.5zM6 2.5V12M10 4v9.5"/>`
+};
+const COND = new Set(['clear', 'night', 'partly', 'partly-night', 'cloudy', 'rain', 'drizzle', 'snow', 'storm']);
+const LABEL = { clear: 'Clear', night: 'Clear', partly: 'Partly cloudy', 'partly-night': 'Partly cloudy', cloudy: 'Cloudy', drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storm: 'Thunderstorm' };
+function G(name, size = 16, label = '', x = null, y = null) {
+  const box = COND.has(name) ? 24 : 16, pos = x === null ? '' : ` x="${f1(x)}" y="${f1(y)}"`;
+  return `<svg class="wg"${pos} width="${size}" height="${size}" viewBox="0 0 ${box} ${box}" focusable="false" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}>${GL[name]()}</svg>`;
+}
+const CODE = { c: 'clear', p: 'partly', o: 'cloudy', r: 'rain', d: 'drizzle', s: 'snow', t: 'storm' };
+const CLOUDPCT = { c: 8, p: 45, o: 88, r: 100, d: 96, s: 100, t: 100 };
+function smooth(p) {
+  let d = `M${f1(p[0].x)} ${f1(p[0].y)}`;
+  for (let i = 0; i < p.length - 1; i++) { const p0 = p[i - 1] || p[i], a = p[i], b = p[i + 1], p3 = p[i + 2] || b; d += ` C${f1(a.x + (b.x - p0.x) / 6)} ${f1(a.y + (b.y - p0.y) / 6)} ${f1(b.x - (p3.x - a.x) / 6)} ${f1(b.y - (p3.y - a.y) / 6)} ${f1(b.x)} ${f1(b.y)}`; }
+  return d;
+}
+const TS = [[-12, [157, 184, 255]], [0, [143, 208, 240]], [10, [159, 224, 196]], [18, [255, 211, 122]], [26, [255, 161, 92]], [35, [255, 122, 107]]];
+function tcol(t) { if (t <= TS[0][0]) return `rgb(${TS[0][1]})`; for (let i = 1; i < TS.length; i++) if (t <= TS[i][0]) { const [a, ca] = TS[i - 1], [b, cb] = TS[i], k = (t - a) / (b - a); return `rgb(${ca.map((v, j) => Math.round(v + (cb[j] - v) * k)).join(',')})`; } return `rgb(${TS[5][1]})`; }
+const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const dirName = (d) => DIRS[Math.round(d / 45) % 8];
+const uvCat = (v) => v < 3 ? 'Low' : v < 6 ? 'Moderate' : v < 8 ? 'High' : v < 11 ? 'Very high' : 'Extreme';
+const aqiCat = (v) => v <= 50 ? 'Good' : v <= 100 ? 'Moderate' : v <= 150 ? 'Unhealthy for sensitive groups' : 'Unhealthy';
+
+/* ---------- cities ---------- */
+const CITIES = [
+  { name: 'Seattle', full: 'Seattle, Washington', star: true, time: '10:05 AM', nowMin: 605, start: 10, sky: 'rain', glyph: 'rain', cond: 'Rain', hi: 12, lo: 7, rise: 8, set: 16, map: { x: 95, y: 98 },
+    temp: [11, 12, 12, 12, 11, 10, 9, 9, 8, 8, 8, 7, 7, 7, 7, 7, 7, 8, 8, 9, 10, 11, 11, 12], pop: [90, 80, 55, 40, 65, 75, 70, 60, 45, 30, 20, 15, 10, 10, 15, 20, 30, 45, 60, 70, 65, 50, 35, 25], codes: 'rrrdrrrrdoooooooodrrrrdo',
+    wb: 14, wa: 6, dir: 200, uvMax: 1.2, aqiB: 26, sunset: '4:19 PM', sunIn: 'in 6 h 14 m', radar: 'Rain moving east, easing over the city in about 50 min',
+    days: [{ d: 'Today', g: 'rain', lo: 7, hi: 12, p: 90 }, { d: 'Wed', g: 'rain', lo: 6, hi: 10, p: 80 }, { d: 'Thu', g: 'cloudy', lo: 5, hi: 9, p: 30 }, { d: 'Fri', g: 'drizzle', lo: 4, hi: 9, p: 50 }, { d: 'Sat', g: 'partly', lo: 3, hi: 8, p: 10 }] },
+  { name: 'Denver', full: 'Denver, Colorado', time: '9:05 AM', nowMin: 545, start: 9, sky: 'clear', glyph: 'clear', cond: 'Clear', hi: 13, lo: -1, rise: 7, set: 17, map: { x: 252, y: 175 },
+    temp: [4, 7, 9, 11, 12, 13, 13, 12, 10, 7, 5, 4, 3, 2, 1, 0, 0, -1, -1, -1, 0, 1, 3, 5], pop: Array(24).fill(0), codes: 'cccccccccccccccccccccccc',
+    wb: 16, wa: 11, dir: 290, wp: 2, uvMax: 3.4, aqiB: 44, sunset: '4:40 PM', sunIn: 'in 7 h 35 m', radar: 'No precipitation nearby',
+    days: [{ d: 'Today', g: 'clear', lo: -1, hi: 13, p: 0 }, { d: 'Wed', g: 'partly', lo: 0, hi: 12, p: 10 }, { d: 'Thu', g: 'snow', lo: -6, hi: 2, p: 60 }, { d: 'Fri', g: 'clear', lo: -8, hi: 4, p: 0 }, { d: 'Sat', g: 'clear', lo: -4, hi: 9, p: 0 }] },
+  { name: 'Chicago', full: 'Chicago, Illinois', time: '10:05 AM', nowMin: 605, start: 10, sky: 'snow', glyph: 'snow', cond: 'Snow', hi: 0, lo: -6, rise: 7, set: 16, map: { x: 432, y: 140 },
+    temp: [-1, -1, 0, 0, 0, -1, -1, -2, -3, -3, -4, -4, -5, -5, -5, -6, -6, -6, -6, -5, -4, -3, -3, -2], pop: [80, 80, 70, 60, 50, 40, 30, 30, 20, 20, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10], codes: 'ssssssoooooopppppppppppp',
+    wb: 22, wa: 6, dir: 320, uvMax: .8, aqiB: 34, sunset: '4:21 PM', sunIn: 'in 6 h 16 m', radar: 'Snow over the city, ending from the west by early afternoon',
+    days: [{ d: 'Today', g: 'snow', lo: -6, hi: 0, p: 80 }, { d: 'Wed', g: 'cloudy', lo: -7, hi: -2, p: 20 }, { d: 'Thu', g: 'partly', lo: -9, hi: -3, p: 10 }, { d: 'Fri', g: 'clear', lo: -10, hi: -4, p: 0 }, { d: 'Sat', g: 'snow', lo: -5, hi: 1, p: 60 }] },
+  { name: 'Austin', full: 'Austin, Texas', time: '9:05 AM', nowMin: 545, start: 9, sky: 'storm', glyph: 'storm', cond: 'Thunderstorm', hi: 27, lo: 16, rise: 7, set: 18, map: { x: 332, y: 252 },
+    temp: [21, 22, 23, 25, 26, 27, 27, 26, 24, 22, 21, 20, 19, 18, 18, 17, 17, 16, 16, 17, 18, 20, 21, 22], pop: [80, 85, 70, 50, 30, 20, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 10, 10], codes: 'ttrrroocccccccccccccpppp',
+    wb: 18, wa: 8, dir: 160, uvMax: 5.5, aqiB: 58, sunset: '5:36 PM', sunIn: 'in 8 h 31 m', radar: 'Storm cells over the city moving northeast; heaviest cores just north',
+    days: [{ d: 'Today', g: 'storm', lo: 16, hi: 27, p: 85 }, { d: 'Wed', g: 'partly', lo: 12, hi: 22, p: 10 }, { d: 'Thu', g: 'clear', lo: 10, hi: 21, p: 0 }, { d: 'Fri', g: 'clear', lo: 11, hi: 23, p: 0 }, { d: 'Sat', g: 'rain', lo: 14, hi: 20, p: 60 }] }
+];
+CITIES.forEach((c) => {
+  const s = c.s = {}; s.temp = c.temp; s.pop = c.pop;
+  s.glyph = Array.from({ length: 24 }, (_, i) => { const g = CODE[c.codes[i]], h = (c.start + i) % 24, day = h >= c.rise && h < c.set; return !day && g === 'clear' ? 'night' : !day && g === 'partly' ? 'partly-night' : g; });
+  s.wind = s.temp.map((_, i) => Math.max(2, Math.round(c.wb + c.wa * Math.sin(((i + (c.wp || 0)) / 24) * 2 * Math.PI))));
+  s.gust = s.wind.map((v) => Math.round(v * 1.45 + 3));
+  s.dir = s.wind.map((_, i) => (c.dir + Math.round(25 * Math.sin(i / 5)) + 360) % 360);
+  s.cloud = s.temp.map((_, i) => clamp(CLOUDPCT[c.codes[i]] + (i % 3) * 3 - 3, 0, 100));
+  s.uv = s.temp.map((_, i) => { const h = (c.start + i) % 24, k = (h - c.rise) / (c.set - c.rise); return k > 0 && k < 1 ? Math.round(c.uvMax * Math.sin(Math.PI * k) * (1 - s.cloud[i] / 220) * 10) / 10 : 0; });
+  const mn = Math.min(...s.temp);
+  s.hum = s.temp.map((t, i) => clamp(Math.round(90 - (t - mn) * 3.2 + c.pop[i] * .08), 22, 100));
+  s.aqi = s.temp.map((_, i) => Math.round(c.aqiB + 8 * Math.sin(i / 4) + (i > 7 && i < 13 ? 6 : 0)));
+  s.mm = c.pop.map((p, i) => p >= 40 ? Math.round((p - 35) / 45 * (c.codes[i] === 't' ? 2.4 : 1.1) * 10) / 10 : 0);
+  s.feels = s.temp.map((t, i) => Math.round(t - (s.wind[i] > 15 ? (t < 10 ? 4 : 1) : (t < 10 ? 2 : 0)) + (t > 24 ? 2 : 0)));
+  c.temp0 = s.temp[0];
+  c.tiles = [{ k: 'Wind', v: `${s.wind[0]} km/h`, d: `${dirName(s.dir[0])} · gusts ${s.gust[0]}` }, { k: 'UV', v: String(Math.round(s.uv[0])), d: uvCat(s.uv[0]) }, { k: 'Sunset', v: c.sunset, d: c.sunIn }, { k: 'Humidity', v: `${s.hum[0]}%`, s: s.aqi[0] <= 50 ? 'good' : 'moderate', d: `AQI ${s.aqi[0]} ${aqiCat(s.aqi[0]).split(' ')[0]}` }];
+});
+
+/* ---------- metrics ---------- */
+const METRICS = {
+  temp: { label: 'Temperature', short: 'Temp', icon: 'm-temp', kind: 'line', series: (c) => c.s.temp,
+    read: (c, t, I) => `${I ? minus1(lerp(c.s.temp, t)) : minus(c.s.temp[t])} · Feels ${minus(lerp(c.s.feels, t))} · ${LABEL[c.s.glyph[Math.round(t)]]}`,
+    sum: (c) => `from ${minus(c.s.temp[0])} now, high ${minus(Math.max(...c.s.temp))}, low ${minus(Math.min(...c.s.temp))}` },
+  precip: { label: 'Precipitation', short: 'Precip', icon: 'm-precip', kind: 'bars', series: (c) => c.s.pop, dom: () => [0, 100],
+    read: (c, t, I) => `${Math.round(I ? lerp(c.s.pop, t) : c.s.pop[t])}% chance · ${(I ? lerp(c.s.mm, t) : c.s.mm[t]).toFixed(1)} mm`,
+    sum: (c) => `chance peaks ${Math.max(...c.s.pop)}%, about ${c.s.mm.reduce((a, b) => a + b, 0).toFixed(0)} mm in total` },
+  wind: { label: 'Wind', short: 'Wind', icon: 'm-wind', kind: 'wind', series: (c) => c.s.wind, dom: (c) => [0, Math.max(...c.s.gust) + 4],
+    read: (c, t, I) => `${Math.round(I ? lerp(c.s.wind, t) : c.s.wind[t])} km/h · gusts ${Math.round(I ? lerp(c.s.gust, t) : c.s.gust[t])} · from ${dirName(c.s.dir[Math.round(t)])}`,
+    sum: (c) => `wind up to ${Math.max(...c.s.wind)} km/h, gusts to ${Math.max(...c.s.gust)}` },
+  uv: { label: 'UV index', short: 'UV', icon: 'm-uv', kind: 'bars', cv: true, series: (c) => c.s.uv, dom: () => [0, 11], th: [[3, 'Moderate'], [6, 'High'], [8, 'Very high']],
+    read: (c, t, I) => { const v = I ? lerp(c.s.uv, t) : c.s.uv[t]; return `UV ${I ? v.toFixed(1) : Math.round(v)} · ${uvCat(v)}`; },
+    sum: (c) => `UV peaks ${Math.round(Math.max(...c.s.uv))}, ${uvCat(Math.max(...c.s.uv))}` },
+  hum: { label: 'Humidity', short: 'Humidity', icon: 'm-hum', kind: 'line', series: (c) => c.s.hum, dom: () => [0, 100], unit: '%',
+    read: (c, t, I) => `${Math.round(I ? lerp(c.s.hum, t) : c.s.hum[t])}% relative humidity`, sum: (c) => `humidity ${Math.min(...c.s.hum)} to ${Math.max(...c.s.hum)}%` },
+  aqi: { label: 'Air quality', short: 'AQI', icon: 'm-aqi', kind: 'bars', cv: true, series: (c) => c.s.aqi, dom: (c) => [0, Math.max(100, Math.max(...c.s.aqi) + 10)], th: [[50, 'Moderate'], [100, 'Unhealthy (sens.)']],
+    read: (c, t, I) => { const v = Math.round(I ? lerp(c.s.aqi, t) : c.s.aqi[t]); return `US AQI ${v} · ${aqiCat(v)}`; }, sum: (c) => `US AQI up to ${Math.max(...c.s.aqi)}` },
+  cloud: { label: 'Cloud cover', short: 'Cloud', icon: 'm-cloud', kind: 'area', series: (c) => c.s.cloud, dom: () => [0, 100], unit: '%',
+    read: (c, t, I) => `${Math.round(I ? lerp(c.s.cloud, t) : c.s.cloud[t])}% cloud cover`, sum: (c) => `cloud ${Math.min(...c.s.cloud)} to ${Math.max(...c.s.cloud)}%` },
+  radar: { label: 'Radar', short: 'Radar', icon: 'm-radar', kind: 'radar' },
+  map: { label: 'City map', short: 'Map', icon: 'm-map', kind: 'map' }
+};
+
+/* ---------- chart ---------- */
+function chart(P, o) {
+  const c = P.c, mk = P.s.metric, m = METRICS[mk], w = o.w, H = o.h || 104, n = 24, inset = 12;
+  const top = mk === 'wind' ? 30 : 20, bottom = H - 24, axisY = H - 6, step = (w - 2 * inset) / (n - 1), X = (t) => inset + t * step;
+  const vals = m.series(c);
+  const [d0, d1] = m.dom ? m.dom(c) : [Math.min(...vals) - 1, Math.max(...vals) + 1];
+  const Y = (v) => bottom - (v - d0) / (d1 - d0) * (bottom - top);
+  let s = `<svg class="gchart" viewBox="0 0 ${w} ${H}" style="width:${o.pan ? w + 'px' : '100%'}" aria-hidden="true">`;
+  // night bands
+  let i = 0;
+  while (i < n) { const h = (c.start + i) % 24; if (!(h >= c.rise && h < c.set)) { let j = i; while (j < n && !(((c.start + j) % 24) >= c.rise && ((c.start + j) % 24) < c.set)) j++; s += `<rect class="nightband" x="${f1(Math.max(0, X(i) - step / 2))}" y="${top - 12}" width="${f1(Math.min(w, X(j - 1) + step / 2) - Math.max(0, X(i) - step / 2))}" height="${bottom - top + 12}" rx="3"/>`; i = j; } else i++; }
+  // midnight divider
+  if (o.midnight) for (let k = 1; k < n; k++) if ((c.start + k) % 24 === 0) s += `<line class="c-grid dash" x1="${f1(X(k) - step / 2)}" x2="${f1(X(k) - step / 2)}" y1="${top - 14}" y2="${bottom}"/><text class="c-s" x="${f1(X(k) - step / 2 + 3)}" y="${top - 4}">${c.days[1].d}</text>`;
+  // thresholds
+  let lastLab = -99; [...(m.th || [])].reverse().forEach(([v, t]) => { if (v > d1) return; const y = Y(v); s += `<line class="c-grid dash" x1="${inset}" x2="${w - inset}" y1="${f1(y)}" y2="${f1(y)}"/>`; if (y - lastLab >= 13) { s += `<text class="c-s" x="${w - inset}" y="${f1(y - 3)}" text-anchor="end">${t}</text>`; lastLab = y; } });
+  s += `<line class="c-grid" x1="${inset - 6}" x2="${w - inset + 6}" y1="${bottom}" y2="${bottom}"/>`;
+  const pts = vals.map((v, k) => ({ x: X(k), y: Y(v) }));
+  if (m.kind === 'line' || m.kind === 'area') {
+    const d = smooth(pts);
+    s += `<path class="c-area${m.kind === 'area' ? ' strong' : ''}" d="${d} L${f1(X(n - 1))} ${bottom} L${f1(X(0))} ${bottom} Z"/><path class="c-line" d="${d}"/>`;
+  } else if (m.kind === 'bars') {
+    const bw = Math.min(step * .7, 14);
+    vals.forEach((v, k) => { const h = Math.max(1.5, bottom - Y(v)); s += `<rect class="c-bar${m.cv ? ' cv' : ''}" x="${f1(X(k) - bw / 2)}" y="${f1(bottom - h)}" width="${f1(bw)}" height="${f1(h)}" rx="2" opacity="${mk === 'precip' ? (.4 + .6 * v / 100).toFixed(2) : .85}"/>`; });
+  } else if (m.kind === 'wind') {
+    const gp = c.s.gust.map((v, k) => ({ x: X(k), y: Y(v) }));
+    s += `<path class="c-band" d="${smooth(gp)} L${[...pts].reverse().map((p) => `${f1(p.x)} ${f1(p.y)}`).join(' L')} Z"/><path class="c-line dash" d="${smooth(gp)}"/><path class="c-line" d="${smooth(pts)}"/>`;
+    for (let k = 0; k < n; k += (o.arrowEvery || 3)) s += `<g transform="translate(${f1(X(k))} 11) rotate(${c.s.dir[k] + 180})"><path class="arrow" d="M0 -6 L4 2 L0 0 L-4 2Z"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--curve)" stroke-width="1.6"/></g>`;
+  }
+  // value labels
+  if (m.kind !== 'bars') {
+    const lab = new Set();
+    if (o.values === 'minmax') { lab.add(vals.indexOf(Math.max(...vals))); lab.add(vals.indexOf(Math.min(...vals))); }
+    else for (let k = 0; k < n; k += o.labelEvery) lab.add(k);
+    const iMax = vals.indexOf(Math.max(...vals));
+    lab.forEach((k) => { const v = vals[k], txt = mk === 'temp' ? minus(v) : `${Math.round(v)}${m.unit || ''}`; const above = o.values === 'minmax' ? k === iMax : true; s += `<circle class="c-dot" cx="${f1(X(k))}" cy="${f1(Y(v))}" r="2.4"/><text class="c-t" x="${f1(clamp(X(k), 14, w - 14))}" y="${f1(above ? Y(v) - 6 : Y(v) + 14)}" text-anchor="middle">${o.values === 'minmax' ? (k === iMax ? 'High ' : 'Low ') : ''}${txt}</text>`; });
+  } else if (mk === 'precip') {
+    vals.forEach((v, k) => { if (v >= 50 && (vals[k - 1] ?? 0) <= v && (vals[k + 1] ?? 0) < v) s += `<text class="c-t" x="${f1(X(k))}" y="${f1(Y(v) - 4)}" text-anchor="middle">${v}%</text>`; });
+  }
+  // axis
+  for (let k = 0; k < n; k++) {
+    if (k % (o.tickEvery || 3) === 0) s += `<line class="c-tick" x1="${f1(X(k))}" x2="${f1(X(k))}" y1="${bottom + 1}" y2="${bottom + 4}"/>`;
+    if (k % o.labelEvery === 0) s += `<text class="c-h" x="${f1(X(k))}" y="${axisY}" text-anchor="${k === 0 ? 'start' : 'middle'}">${k === 0 ? 'Now' : hl(c.start, k)}</text>`;
+  }
+  s += `<rect class="xbar" data-xbar style="display:none" y="${top - 6}" height="${bottom - top + 6}" rx="3"/><g class="xh" data-xh style="display:none"><line y1="${top - 14}" y2="${bottom}"/><circle r="4"/></g></svg>`;
+  P.geo = { w, H, inset, step, X, Y, top, bottom, kind: m.kind, vals, n };
+  return s;
+}
+
+/* ---------- radar ---------- */
+const BLOBS = [
+  { x: 82, y: 96, rx: 34, ry: 16, i: 2, vx: 2.4, vy: .3 }, { x: 118, y: 112, rx: 24, ry: 12, i: 1, vx: 2.4, vy: .2, gr: .01 }, { x: 64, y: 126, rx: 26, ry: 11, i: 1, vx: 2, vy: -.2 }, { x: 40, y: 80, rx: 22, ry: 12, i: 2, vx: 2.6, vy: .4 },
+  { x: 420, y: 138, rx: 40, ry: 20, i: 1, k: 'snow', vx: 1.8, vy: .5 }, { x: 452, y: 128, rx: 22, ry: 11, i: 2, k: 'snow', vx: 1.8, vy: .5 }, { x: 392, y: 150, rx: 18, ry: 10, i: 1, k: 'snow', vx: 1.6, vy: .4, gr: -.02 },
+  { x: 322, y: 246, rx: 14, ry: 11, i: 3, vx: 1.6, vy: -1.1, gr: .015 }, { x: 352, y: 232, rx: 12, ry: 9, i: 3, vx: 1.6, vy: -1.1 }, { x: 332, y: 270, rx: 22, ry: 13, i: 2, vx: 1.4, vy: -.9 }, { x: 300, y: 262, rx: 12, ry: 8, i: 1, vx: 1.4, vy: -.9 }
+];
+const LAND = 'M40 70 L170 62 L320 70 L430 78 L470 95 L510 80 L560 88 L575 120 L545 160 L548 205 L505 245 L475 290 L445 268 L395 285 L360 320 L322 285 L262 276 L212 286 L152 250 L95 225 L62 170 L45 115 Z';
+const NOW_F = 12, LAST_F = 18;
+function blobs(P, f, id) {
+  const d = f - NOW_F;
+  let s = `<g filter="url(#bl${id})" opacity="${f > NOW_F ? .78 : 1}">`;
+  BLOBS.forEach((b) => {
+    const x = b.x + b.vx * d, y = b.y + b.vy * d, g = 1 + (b.gr || 0) * d, sn = b.k === 'snow';
+    s += `<ellipse cx="${f1(x)}" cy="${f1(y)}" rx="${f1(b.rx * g)}" ry="${f1(b.ry * g)}" fill="${sn ? 'var(--r-snow)' : 'var(--r-light)'}" opacity="${sn ? .45 : .65}"/>`;
+    if (b.i >= 2) s += `<ellipse cx="${f1(x + 2)}" cy="${f1(y)}" rx="${f1(b.rx * g * .58)}" ry="${f1(b.ry * g * .58)}" fill="${sn ? '#eef2ff' : 'var(--r-mod)'}" opacity=".8"/>`;
+    if (b.i >= 3) s += `<ellipse cx="${f1(x + 2)}" cy="${f1(y)}" rx="${f1(b.rx * g * .26)}" ry="${f1(b.ry * g * .26)}" fill="var(--r-heavy)"/>`;
+  });
+  s += '</g>';
+  if (f > NOW_F) s += `<rect x="-200" y="-200" width="1000" height="800" fill="url(#hx${id})" opacity=".35"/>`;
+  return s;
+}
+function radarSVG(P, o) {
+  const c = P.c, f = o.frame ?? P.s.f, id = P.uid + o.suf;
+  let vb;
+  if (o.view === 'regional') { const vw = o.zoom || 260, vh = vw * o.h / o.w; vb = [c.map.x - vw / 2, c.map.y - vh / 2, vw, vh]; }
+  else { const vw = o.zoom || 600, vh = vw * o.h / o.w; vb = [300 - vw / 2, 170 - vh / 2, vw, vh]; }
+  const k = vb[2] / o.w, fs = 12 * k;
+  let s = `<svg class="rmap" viewBox="${vb.map(f1).join(' ')}" preserveAspectRatio="xMidYMid slice" height="${o.h}" ${o.decor ? 'aria-hidden="true"' : `role="img" aria-label="${esc(o.label || `Radar, ${c.radar}`)}"`}>
+  <defs><filter id="bl${id}" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="${f1(2.2)}"/></filter><pattern id="hx${id}" width="${f1(6 * k)}" height="${f1(6 * k)}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${f1(6 * k)}" stroke="#ffe7b0" stroke-width="${f1(1 * k)}"/></pattern></defs>
+  <rect x="-300" y="-300" width="1200" height="900" fill="#0a1220"/>`;
+  for (let gx = 0; gx <= 600; gx += 50) s += `<line x1="${gx}" y1="0" x2="${gx}" y2="360" stroke="rgba(255,255,255,.035)" stroke-width="${f1(k)}"/>`;
+  for (let gy = 0; gy <= 360; gy += 50) s += `<line x1="0" y1="${gy}" x2="600" y2="${gy}" stroke="rgba(255,255,255,.035)" stroke-width="${f1(k)}"/>`;
+  s += `<path d="${LAND}" fill="#172131" stroke="#33415c" stroke-width="${f1(1.2 * k)}"/><ellipse cx="452" cy="118" rx="10" ry="18" fill="#0a1220"/><ellipse cx="478" cy="112" rx="14" ry="7" fill="#0a1220"/>`;
+  s += `<path d="M170 62 L190 250 M320 70 L322 285 M430 78 L445 268 M62 170 L548 175" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="${f1(k)}" stroke-dasharray="${f1(3 * k)} ${f1(3 * k)}"/>`;
+  s += `<g data-blobs data-suf="${o.suf}">${blobs(P, f, id)}</g>`;
+  if (o.view === 'regional') s += `<circle cx="${c.map.x}" cy="${c.map.y}" r="${f1(40)}" fill="none" stroke="rgba(255,255,255,.25)" stroke-width="${f1(k)}" stroke-dasharray="${f1(3 * k)} ${f1(3 * k)}"/>`;
+  CITIES.forEach((cc, idx) => {
+    const act = idx === P.s.city;
+    if (o.view === 'regional' && (!act || o.decor)) { s += `<circle cx="${cc.map.x}" cy="${cc.map.y}" r="${f1(2.5 * k)}" fill="rgba(255,255,255,.6)"/>`; return; }
+    const label = o.pins ? `${cc.name} ${minus(cc.temp0)}` : cc.name, lw = (label.length * 6.6 + 14) * k;
+    const inner = `<circle class="pin-ring" cx="${cc.map.x}" cy="${cc.map.y}" r="${f1((act ? 6 : 4.5) * k)}" fill="${act ? '#fff' : 'rgba(255,255,255,.75)'}" stroke="#0a1220" stroke-width="${f1(2 * k)}"/><rect x="${f1(cc.map.x + 7 * k)}" y="${f1(cc.map.y - 9 * k)}" width="${f1(lw)}" height="${f1(18 * k)}" rx="${f1(4 * k)}" fill="${act ? 'rgba(255,255,255,.92)' : 'rgba(5,8,15,.8)'}"/><text x="${f1(cc.map.x + 13 * k)}" y="${f1(cc.map.y + 4 * k)}" style="font:600 ${f1(fs)}px var(--font)" fill="${act ? '#0b0f19' : '#fff'}">${label}</text>`;
+    s += o.pins ? `<g class="pin" role="button" tabindex="0" data-act="city" data-i="${idx}" data-fk="pin-${idx}" aria-label="${cc.name}, ${minus(cc.temp0)}, ${cc.cond}${act ? ', shown' : ''}">${inner}</g>` : `<g aria-hidden="true">${inner}</g>`;
+  });
+  return s + '</svg>';
+}
+function frameText(P, f) { const off = (f - NOW_F) * 10; if (off === 0) return 'Now'; const t = clock(P.c.nowMin + off); return off < 0 ? `${t} · ${-off} min ago` : `${t} · forecast +${off}`; }
+function radarBlock(P, o) {
+  const f = P.s.f;
+  return `<div class="radar${o.overlay ? ' ov' : ''}" data-radar>${radarSVG(P, { ...o, suf: o.suf || 'r' })}
+    <span class="rbadge${f > NOW_F ? ' fc' : ''}" data-rbadge ${o.badgeRight || o.pins ? 'style="left:auto;right:6px"' : ''}>${f > NOW_F ? 'Forecast (nowcast)' : 'Radar'}</span>
+    <div class="rctl"><button type="button" class="rplay" data-act="play" data-fk="play" aria-pressed="${P.s.playing}" aria-label="Play radar loop">${G(P.s.playing ? 'pause' : 'play', 14)}</button><input type="range" min="0" max="${LAST_F}" step="1" value="${f}" data-act="rframe" data-fk="rframe" aria-label="Radar time" aria-valuetext="${esc(frameText(P, f))}"><span class="rtime" data-rtime>${frameText(P, f)}</span></div>
+    ${o.timeline ? `<div class="rtl"><span>−2 h</span><span>Now</span><b>+1 h forecast</b></div>` : ''}
+  </div>${o.legend ? `<div class="rleg"><span><i style="background:var(--r-light)"></i>Light</span><span><i style="background:var(--r-mod)"></i>Moderate</span><span><i style="background:var(--r-heavy)"></i>Heavy</span><span><i style="background:var(--r-snow)"></i>Snow</span><span><i style="background:repeating-linear-gradient(45deg,#ffe7b0 0 1.5px,transparent 1.5px 4px)"></i>Forecast frames</span></div>` : ''}`;
+}
+
+/* ---------- pieces ---------- */
+function header(P, opt = {}) {
+  const c = P.c;
+  const right = opt.expand ? `<button type="button" class="xbtn" data-act="expand" data-fk="expand" aria-pressed="${P.s.w > 380}" aria-label="${P.s.w > 380 ? 'Collapse' : 'Expand'} weather panel" title="${P.s.w > 380 ? 'Collapse' : 'Expand'} (E)">${G(P.s.w > 380 ? 'collapse' : 'expand', 14)}</button>` : '<span></span>';
+  return `<div class="chead"><div class="crow"><button type="button" class="nb" aria-label="Previous: Media">${G('chevron-left', 14)}<span>Media</span></button><h2 class="ctitle">${G('weather', 16)}<span>Weather</span><span class="peek">${G(c.glyph, 16)}${minus(c.temp0)}</span></h2>${right}</div>
+  <div class="cdots" role="tablist" aria-label="Panel"><button type="button" class="cdot" role="tab" aria-selected="false" tabindex="-1" aria-label="Media">${G('media', 12)}</button><button type="button" class="cdot" role="tab" aria-selected="true" aria-label="Weather, ${minus(c.temp0)}, ${c.cond}">${G('weather', 12)}</button></div></div>`;
+}
+function shell(P, body, opt = {}) {
+  return `<div class="panel" data-sky="${P.c.sky}" style="width:${P.s.w}px;height:${P.s.h}px" role="dialog" aria-label="Weather panel (${P.cfg.name})">
+  <div class="sky" aria-hidden="true"><i class="glow"></i><i class="light"></i><i class="scrim"></i></div>${header(P, opt)}
+  <div class="pane" ${P.s.sheet ? 'inert' : ''}>${body}</div>${opt.over || ''}
+  ${opt.grip ? `<button type="button" class="grip" data-fk="grip" aria-label="Resize weather panel, ${P.s.w} by ${P.s.h}"></button><span class="sizetag" aria-hidden="true">${P.s.w} × ${P.s.h}</span>` : ''}</div>`;
+}
+function pager(P, withAll) {
+  const n = CITIES.length, a = P.s.city;
+  return `<div class="pager"><button type="button" class="ib" data-act="city" data-i="${Math.max(0, a - 1)}" data-fk="cprev" aria-label="Previous city" ${a === 0 ? 'disabled' : ''}>${G('chevron-left', 14)}</button><div class="pdots" role="tablist" aria-label="Saved cities">${CITIES.map((c, i) => `<button type="button" class="pdot" role="tab" data-act="city" data-i="${i}" data-fk="city-${i}" aria-selected="${i === a}" aria-label="${c.full}" tabindex="${i === a ? 0 : -1}"></button>`).join('')}</div><button type="button" class="ib" data-act="city" data-i="${Math.min(n - 1, a + 1)}" data-fk="cnext" aria-label="Next city" ${a === n - 1 ? 'disabled' : ''}>${G('chevron-right', 14)}</button>${withAll ? `<div class="units" role="group" aria-label="View"><button type="button" data-act="view" data-v="one" data-fk="v-one" aria-pressed="${!P.s.all}">One</button><button type="button" data-act="view" data-v="all" data-fk="v-all" aria-pressed="${P.s.all}">All</button></div>` : ''}</div>`;
+}
+function chips(P) {
+  return `<div class="cstrip" role="tablist" aria-label="Saved cities">${CITIES.map((c, i) => `<button type="button" class="chip-c" role="tab" data-act="city" data-i="${i}" data-fk="city-${i}" aria-selected="${i === P.s.city}" tabindex="${i === P.s.city ? 0 : -1}" aria-label="${c.full}, ${minus(c.temp0)}, ${c.cond}">${P.s.w > 380 ? G(c.glyph, 16) : ''}<span class="nm">${c.name}</span><b>${minus(c.temp0)}</b></button>`).join('')}</div>`;
+}
+function hero(P, extra = '') {
+  const c = P.c;
+  return `<div class="hero">${extra}<p class="city">${c.star ? '<span class="star" aria-hidden="true">★</span><span class="vh">Default city: </span>' : ''}<span>${c.full}</span><span class="ctime">· ${c.time}</span></p><p class="temp">${minus(c.temp0)}</p><p class="cond">${c.cond} · Feels ${minus(c.s.feels[0])} · H ${minus(c.hi)} L ${minus(c.lo)}</p></div>`;
+}
+function daysList(P, n, narrow) {
+  const rows = P.c.days.slice(0, n), lo = Math.min(...rows.map((r) => r.lo)), hi = Math.max(...rows.map((r) => r.hi)), sp = Math.max(1, hi - lo);
+  return `<ul class="days${narrow ? ' narrow' : ''}" aria-label="${n}-day forecast">` + rows.map((r, i) => {
+    const l = (r.lo - lo) / sp * 100, w = Math.max(5, (r.hi - r.lo) / sp * 100);
+    const now = i === 0 ? `<em style="left:${f1((P.c.temp0 - lo) / sp * 100)}%"></em>` : '';
+    return `<li><div class="day"><span>${r.d}</span>${G(r.g, 18, LABEL[r.g])}${narrow ? '' : `<span class="dp">${r.p >= 20 ? `${G('drop', 10)}${r.p}%` : ''}</span>`}<span class="dl">${minus(r.lo)}</span><span class="dr" aria-hidden="true"><i style="left:${f1(l)}%;width:${f1(w)}%;background:linear-gradient(90deg,${tcol(r.lo)},${tcol(r.hi)})"></i>${now}</span><span class="dh">${minus(r.hi)}</span></div></li>`;
+  }).join('') + '</ul>';
+}
+function tiles(P, cols, list) {
+  const t = list || P.c.tiles;
+  const tpl = cols === 4 ? 'minmax(0,1.08fr) minmax(0,.8fr) minmax(0,1.04fr) minmax(0,1.08fr)' : `repeat(${cols},minmax(0,1fr))`;
+  return `<div class="tiles" style="grid-template-columns:${tpl}">${t.map((x) => x.html || `<div class="tile"><span class="tk">${x.k}</span><b>${x.v}</b><span class="td">${x.s ? `<span class="sdot ${x.s}" aria-hidden="true"></span>` : ''}${x.d}</span></div>`).join('')}</div>`;
+}
+function foot() { return `<div class="foot"><span class="upd">Updated 3 min ago</span><div class="units" role="group" aria-label="Units"><button type="button" aria-pressed="true">°C</button><button type="button" aria-pressed="false">°F</button></div><button type="button" class="ghost">Cities</button></div>`; }
+function cityRows(P, big) {
+  const lo = Math.min(...CITIES.map((c) => c.lo)), hi = Math.max(...CITIES.map((c) => c.hi)), sp = hi - lo;
+  return `<ul class="clist" aria-label="All saved cities">${CITIES.map((c, i) => {
+    const rng = big ? `<span class="rng"><span class="dr"><i style="left:${f1((c.lo - lo) / sp * 100)}%;width:${f1((c.hi - c.lo) / sp * 100)}%;background:linear-gradient(90deg,${tcol(c.lo)},${tcol(c.hi)})"></i><em style="left:${f1((c.temp0 - lo) / sp * 100)}%"></em></span><span><span>${minus(c.lo)}</span><span>${minus(c.hi)}</span></span></span>` : '';
+    return `<li><button type="button" class="crw${big ? ' big' : ''}" data-act="city" data-i="${i}" data-fk="crow-${i}" ${i === P.s.city ? 'aria-current="true"' : ''} aria-label="${c.full}, ${minus(c.temp0)}, ${c.cond}, high ${minus(c.hi)}, low ${minus(c.lo)}. ${c.radar}">${G(c.glyph, big ? 28 : 24)}<span style="min-width:0"><span class="n">${c.star ? '<span style="color:#ffd54f;font-size:11px">★</span> ' : ''}${c.name} <span class="ctime">· ${c.time}</span></span><span class="s">${big ? c.radar : `${c.cond} · H ${minus(c.hi)} L ${minus(c.lo)}`}</span></span>${rng}<span class="tt">${minus(c.temp0)}</span></button></li>`;
+  }).join('')}</ul>`;
+}
+function mdots(P) {
+  return `<div class="mdots" role="tablist" aria-label="Graph metric">${P.cfg.metrics.map((k) => `<button type="button" class="mdot" role="tab" data-act="metric" data-m="${k}" data-fk="m-${k}" aria-selected="${k === P.s.metric}" tabindex="${k === P.s.metric ? 0 : -1}" aria-controls="${P.uid}-g" aria-label="${METRICS[k].label}" title="${METRICS[k].label}">${G(METRICS[k].icon, 12)}</button>`).join('')}</div>`;
+}
+function carousel(P, style) {
+  const m = METRICS[P.s.metric], ks = P.cfg.metrics, i = ks.indexOf(P.s.metric), prev = ks[i - 1], next = ks[i + 1];
+  if (style === 'header') return `<div class="mhead">${prev ? `<button type="button" class="nb" data-act="metric" data-m="${prev}" data-fk="mprev" aria-label="Previous metric: ${METRICS[prev].label}">${G('chevron-left', 14)}<span>${METRICS[prev].short}</span></button>` : '<span></span>'}<h3 class="mtitle">${G(m.icon, 14)}${m.label}</h3>${next ? `<button type="button" class="nb next" data-act="metric" data-m="${next}" data-fk="mnext" aria-label="Next metric: ${METRICS[next].label}"><span>${METRICS[next].short}</span>${G('chevron-right', 14)}</button>` : '<span></span>'}</div>${mdots(P)}`;
+  if (style === 'dots') return mdots(P);
+  return `<div class="mrow"><h3 class="mtitle">${G(m.icon, 14)}${m.label} <span>${m.kind === 'radar' || m.kind === 'map' ? 'loop' : '24 h'}</span></h3>${mdots(P)}</div>`;
+}
+function graphBlock(P, o) {
+  const m = METRICS[P.s.metric], c = P.c;
+  if (m.kind === 'radar') return `<div class="gblock" id="${P.uid}-g">${radarBlock(P, { view: 'regional', w: o.w, h: o.radarH || 124, overlay: true, label: `Radar loop for ${c.name}: ${c.radar}` })}</div>`;
+  if (m.kind === 'map') return `<div class="gblock" id="${P.uid}-g">${radarBlock(P, { view: 'national', w: o.w, h: o.radarH || 112, overlay: false, pins: true, zoom: o.zoom || 600, badgeRight: true, label: `Radar map of all saved cities: ${CITIES.map((x) => `${x.name} ${minus(x.temp0)}`).join(', ')}` })}</div>`;
+  const svg = chart(P, o);
+  const I = !!P.cfg.interp;
+  return `<div class="gblock" id="${P.uid}-g"><div class="gread" aria-hidden="true">${o.titleInRead ? `<span style="color:var(--fsub)">${m.short}</span>` : ''}<span class="gt" data-rt>Now</span><span class="gv" data-rv>${m.read(c, 0, I)}</span>${o.pan ? `<span class="pan"><button type="button" class="ib" data-act="pan" data-d="-1" data-fk="pan-l" aria-label="Earlier hours">${G('chevron-left', 14)}</button><button type="button" class="ib" data-act="pan" data-d="1" data-fk="pan-r" aria-label="Later hours">${G('chevron-right', 14)}</button></span>` : ''}</div>
+  <div class="gwrap" tabindex="0" role="group" data-fk="graph" aria-roledescription="interactive chart" aria-label="${m.label}, next 24 hours: ${m.sum(c)}. Left and right arrow keys read each ${I ? '10 minutes' : 'hour'}; Shift moves 3 hours.">${o.pan ? `<div class="gscroll">${svg}</div>` : svg}</div><span class="vh" aria-live="polite" aria-atomic="true" data-live></span></div>`;
+}
+function radarTile(P) {
+  return { html: `<button type="button" class="tile rtile" data-act="sheet" data-fk="rtile" aria-label="Radar, ${P.c.radar}. Open radar loop"><span class="rt-map">${radarSVG(P, { view: 'regional', w: 90, h: 62, frame: NOW_F, suf: 't', decor: true, zoom: 200 })}</span><span class="rt-tx"><span class="tk">Radar</span><b>${P.c.radar.startsWith('No') ? 'Clear' : 'Live'}</b><span class="td">Open loop</span></span></button>` };
+}
+
+/* compact body shared by most variants */
+function compactBody(P, o) {
+  const top = o.top === 'chips' ? chips(P) : pager(P, o.top === 'pagerAll');
+  const tl = o.radarTile ? [...P.c.tiles.slice(0, 3), radarTile(P)] : P.c.tiles;
+  const car = o.car === 'dots' ? '' : carousel(P, o.car);
+  return top + `<div class="data">${hero(P, o.heroExtra ? o.heroExtra(P) : '')}<div class="gstack">${car}${graphBlock(P, { w: o.pan ? 696 : 348, labelEvery: o.labelEvery, tickEvery: 3, values: o.values, pan: o.pan, midnight: o.midnight, titleInRead: o.car === 'dots' })}${o.car === 'dots' ? carousel(P, 'dots') : ''}</div>${daysList(P, o.days || 3)}${tiles(P, 4, tl)}</div>` + foot();
+}
+
+/* ---------- Panel engine ---------- */
+let UID = 0;
+class Panel {
+  constructor(host, cfg) {
+    this.host = host; this.cfg = cfg; this.uid = 'p' + (++UID); this.timer = null; this.cursor = null; this.liveT = null;
+    this.s = Object.assign({ city: 0, metric: 'temp', f: NOW_F, playing: false, sheet: false, all: false, radarMode: false, w: 380, h: 600 }, cfg.state || {});
+    this.bind(); this.render();
+  }
+  get c() { return CITIES[this.s.city]; }
+  render() {
+    const ae = document.activeElement, fk = ae && this.host.contains(ae) ? ae.closest('[data-fk]')?.dataset.fk : null;
+    const sc = this.host.querySelector('.gscroll')?.scrollLeft;
+    this.host.innerHTML = this.cfg.build(this);
+    if (sc && this.host.querySelector('.gscroll')) this.host.querySelector('.gscroll').scrollLeft = sc;
+    if (fk) this.host.querySelector(`[data-fk="${fk}"]`)?.focus({ preventScroll: true });
+  }
+  set(p) { Object.assign(this.s, p); this.cursor = null; this.render(); }
+  metrics() { return this.cfg.metrics; }
+  bind() {
+    const h = this.host;
+    h.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-act]'); if (!a || !h.contains(a) || a.disabled) return;
+      const act = a.dataset.act;
+      if (act === 'city') this.set({ city: +a.dataset.i, all: false });
+      else if (act === 'metric') { this.set({ metric: a.dataset.m }); }
+      else if (act === 'play') this.togglePlay();
+      else if (act === 'expand') this.set({ w: this.s.w > 380 ? 380 : 760 });
+      else if (act === 'view') this.set({ all: a.dataset.v === 'all' });
+      else if (act === 'sheet') { this.set({ sheet: true }); h.querySelector('[data-sheet-h]')?.focus(); }
+      else if (act === 'sheet-close') { this.stop(); this.set({ sheet: false }); h.querySelector('[data-fk="rtile"]')?.focus(); }
+      else if (act === 'radarmode') { const on = !this.s.radarMode; if (!on) this.stop(); this.set({ radarMode: on }); h.querySelector(on ? '[data-fk="radar-back"]' : '[data-fk="radar-open"]')?.focus(); }
+      else if (act === 'pan') { const sc = h.querySelector('.gscroll'); sc?.scrollBy({ left: +a.dataset.d * 300, behavior: RM.matches ? 'auto' : 'smooth' }); }
+    });
+    h.addEventListener('keydown', (e) => {
+      const k = e.key;
+      const tab = e.target.closest('[role=tab][data-m]');
+      if (tab) { const ks = this.metrics(), i = ks.indexOf(this.s.metric); const t = k === 'ArrowRight' ? Math.min(ks.length - 1, i + 1) : k === 'ArrowLeft' ? Math.max(0, i - 1) : k === 'Home' ? 0 : k === 'End' ? ks.length - 1 : null; if (t === null) return; e.preventDefault(); this.set({ metric: ks[t] }); h.querySelector(`[data-fk="m-${ks[t]}"]`)?.focus(); return; }
+      const ct = e.target.closest('[role=tab][data-act=city]');
+      if (ct) { const n = CITIES.length - 1, i = this.s.city; const t = k === 'ArrowRight' ? Math.min(n, i + 1) : k === 'ArrowLeft' ? Math.max(0, i - 1) : k === 'Home' ? 0 : k === 'End' ? n : null; if (t === null) return; e.preventDefault(); this.set({ city: t }); h.querySelector(`[data-fk="city-${t}"]`)?.focus(); return; }
+      const pin = e.target.closest('.pin');
+      if (pin && (k === 'Enter' || k === ' ')) { e.preventDefault(); pin.dispatchEvent(new MouseEvent('click', { bubbles: true })); h.querySelector(`[data-fk="pin-${pin.dataset.i}"]`)?.focus(); return; }
+      const gw = e.target.closest('.gwrap');
+      if (gw) {
+        const I = !!this.cfg.interp, st = e.shiftKey ? 3 : I ? 1 / 6 : 1; let t = this.cursor ?? 0;
+        if (k === 'ArrowRight') t = Math.min(23, t + st); else if (k === 'ArrowLeft') t = Math.max(0, t - st); else if (k === 'Home') t = 0; else if (k === 'End') t = 23; else if (k === 'Escape') { this.hideCursor(gw); this.cursor = null; return; } else return;
+        e.preventDefault(); t = I ? Math.round(t * 6) / 6 : Math.round(t); this.cursor = t; this.showCursor(gw, t, true); return;
+      }
+      const grip = e.target.closest('.grip');
+      if (grip) { let w = this.s.w; const st = e.shiftKey ? 100 : 20; if (k === 'ArrowRight') w += st; else if (k === 'ArrowLeft') w -= st; else if (k === 'Home') w = 380; else if (k === 'End') w = 760; else return; e.preventDefault(); this.set({ w: clamp(w, 380, 760) }); return; }
+      if (k === 'Escape' && this.s.sheet) { this.stop(); this.set({ sheet: false }); h.querySelector('[data-fk="rtile"]')?.focus(); }
+      if ((k === 'e' || k === 'E') && this.cfg.expand && !e.target.matches('input')) { this.set({ w: this.s.w > 380 ? 380 : 760 }); }
+    });
+    h.addEventListener('input', (e) => { if (e.target.matches('[data-act=rframe]')) { this.stop(); this.s.f = +e.target.value; this.updateRadar(); } });
+    h.addEventListener('pointermove', (e) => {
+      if (this.drag) return;
+      const gw = e.target.closest('.gwrap'); if (!gw) return;
+      const svg = gw.querySelector('svg'), r = svg.getBoundingClientRect(), g = this.geo;
+      let t = clamp(((e.clientX - r.left) / r.width * g.w - g.inset) / g.step, 0, 23);
+      t = this.cfg.interp ? Math.round(t * 6) / 6 : Math.round(t);
+      this.showCursor(gw, t, false);
+    });
+    h.addEventListener('pointerout', (e) => { const gw = e.target.closest('.gwrap'); if (gw && !gw.contains(e.relatedTarget)) { if (this.cursor !== null && document.activeElement === gw) this.showCursor(gw, this.cursor, false); else this.hideCursor(gw); } });
+    h.addEventListener('pointerdown', (e) => {
+      const grip = e.target.closest('.grip'); if (!grip) return;
+      e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.focus();
+      this.drag = { x: e.clientX, w: this.s.w, id: e.pointerId };
+      const move = (ev) => { if (!this.drag) return; const w = clamp(Math.round((this.drag.w + ev.clientX - this.drag.x) / 4) * 4, 380, 760); if (w !== this.s.w) { this.s.w = w; cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => { this.render(); this.host.querySelector('.grip')?.focus({ preventScroll: true }); }); } };
+      const up = () => { this.drag = null; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    });
+    h.addEventListener('dblclick', (e) => { if (e.target.closest('.grip')) this.set({ w: 380 }); });
+  }
+  showCursor(gw, t, kbd) {
+    const g = this.geo, c = this.c, m = METRICS[this.s.metric], I = !!this.cfg.interp;
+    const xh = gw.querySelector('[data-xh]'), xb = gw.querySelector('[data-xbar]'), x = g.X(t);
+    if (g.kind === 'bars') { const ri = Math.round(t), bw = Math.min(g.step * .7, 14) + 4; xb.style.display = ''; xb.setAttribute('x', f1(g.X(ri) - bw / 2)); xb.setAttribute('width', f1(bw)); xh.style.display = ''; xh.querySelector('circle').style.display = 'none'; }
+    else { xb.style.display = 'none'; xh.style.display = ''; const cc = xh.querySelector('circle'); cc.style.display = ''; cc.setAttribute('cy', f1(g.Y(I ? lerp(g.vals, t) : g.vals[Math.round(t)]))); }
+    xh.setAttribute('transform', `translate(${f1(x)} 0)`);
+    xh.querySelector('circle').setAttribute('cx', 0); xh.querySelector('line').setAttribute('x1', 0); xh.querySelector('line').setAttribute('x2', 0);
+    const ti = I ? t : Math.round(t);
+    const when = ti === 0 ? 'Now' : I ? `${clock(c.nowMin + ti * 60)}${c.nowMin + ti * 60 >= 1440 ? ' tmrw' : ''}` : `${hl(c.start, ti)}${c.start + ti >= 24 ? ' tmrw' : ''}`;
+    const val = m.read(c, ti, I);
+    gw.parentElement.querySelector('[data-rt]').textContent = when;
+    gw.parentElement.querySelector('[data-rv]').textContent = val;
+    if (kbd) {
+      const sc = gw.querySelector('.gscroll'); if (sc) { const px = x / g.w * sc.scrollWidth; if (px < sc.scrollLeft + 20 || px > sc.scrollLeft + sc.clientWidth - 20) sc.scrollLeft = px - sc.clientWidth / 2; }
+      clearTimeout(this.liveT); this.liveT = setTimeout(() => { const lv = gw.parentElement.querySelector('[data-live]'); if (lv) lv.textContent = `${when === 'Now' ? 'Now' : when.replace(' tmrw', ' tomorrow')}, ${val}`; }, 250);
+    }
+  }
+  hideCursor(gw) {
+    gw.querySelector('[data-xh]').style.display = 'none'; gw.querySelector('[data-xbar]').style.display = 'none';
+    gw.parentElement.querySelector('[data-rt]').textContent = 'Now';
+    gw.parentElement.querySelector('[data-rv]').textContent = METRICS[this.s.metric].read(this.c, 0, !!this.cfg.interp);
+  }
+  togglePlay() {
+    if (this.s.playing) { this.stop(); return; }
+    if (this.s.f >= LAST_F) this.s.f = 0;
+    this.s.playing = true;
+    this.timer = setInterval(() => {
+      this.s.f++;
+      if (this.s.f > LAST_F) { if (RM.matches) { this.s.f = LAST_F; this.stop(); return; } this.s.f = 0; }
+      this.updateRadar();
+    }, RM.matches ? 1000 : 450);
+    this.updateRadar();
+  }
+  stop() { clearInterval(this.timer); this.timer = null; if (this.s.playing) { this.s.playing = false; this.updateRadar(); } }
+  updateRadar() {
+    const f = this.s.f;
+    this.host.querySelectorAll('[data-blobs]').forEach((g) => { if (g.closest('.rt-map') || g.closest('.backdrop-map')) return; g.innerHTML = blobs(this, f, this.uid + g.dataset.suf); });
+    this.host.querySelectorAll('[data-radar]').forEach((r) => {
+      const b = r.querySelector('[data-rbadge]'); b.textContent = f > NOW_F ? 'Forecast (nowcast)' : 'Radar'; b.classList.toggle('fc', f > NOW_F);
+      r.querySelector('[data-rtime]').textContent = frameText(this, f);
+      const inp = r.querySelector('[data-act=rframe]'); inp.value = f; inp.setAttribute('aria-valuetext', frameText(this, f));
+      const p = r.querySelector('[data-act=play]'); p.setAttribute('aria-pressed', this.s.playing); p.setAttribute('aria-label', this.s.playing ? 'Pause radar loop' : 'Play radar loop'); p.innerHTML = G(this.s.playing ? 'pause' : 'play', 14);
+    });
+  }
+}
+
+/* ---------- variants ---------- */
+const ALL = ['temp', 'precip', 'wind', 'uv', 'hum', 'aqi', 'cloud'];
+const V = {};
+V.v1 = (P) => shell(P, compactBody(P, { top: 'chips', car: 'row', labelEvery: 6, values: 'thin' }));
+V.v2 = (P) => {
+  if (P.s.all) return shell(P, pager(P, true) + `<div class="data" style="justify-content:flex-start;gap:8px"><div class="sect-h">All cities <span>shared temperature scale</span></div>${cityRows(P, true)}<p class="note">Select a city to open it in One view.</p></div>` + foot());
+  const over = P.s.sheet ? `<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="${P.uid}-sh"><div class="sheet-h"><button type="button" class="ghost" data-act="sheet-close" data-fk="sheet-close">${G('chevron-left', 14)}Forecast</button><h3 id="${P.uid}-sh" tabindex="-1" data-sheet-h>Radar · ${P.c.name}</h3><span style="width:60px"></span></div>${radarBlock(P, { view: 'regional', w: 348, h: 270, timeline: true, legend: true, zoom: 300, label: `Radar loop for ${P.c.name}: ${P.c.radar}` })}<p class="card-sub" style="color:var(--fm)">${P.c.radar}.</p><p class="note">Radar frames from a new provider (not Open-Meteo). Mockup map is hand-drawn.</p></section>` : '';
+  return shell(P, compactBody(P, { top: 'pagerAll', car: 'dots', pan: true, labelEvery: 2, values: 'thin', radarTile: true }), { over });
+};
+V.v3 = (P) => {
+  if (P.s.w <= 380) return shell(P, compactBody(P, { top: 'pager', car: 'header', labelEvery: 6, values: 'minmax' }), { expand: true });
+  const body = pager(P) + `<div class="cols" style="grid-template-columns:200px minmax(0,1fr) 196px">
+    <div class="col top"><div class="sect-h">All cities <span>${CITIES.length}</span></div>${cityRows(P, false)}</div>
+    <div class="col dv">${hero(P)}<div class="gstack">${carousel(P, 'header')}${graphBlock(P, { w: 300, labelEvery: 4, tickEvery: 2, values: 'minmax', h: 112 })}</div>${tiles(P, 2)}</div>
+    <div class="col top dv"><div class="sect-h">Radar <span>${G('m-radar', 12)}</span></div>${radarBlock(P, { view: 'regional', w: 182, h: 132, timeline: true, zoom: 220, label: `Radar loop for ${P.c.name}: ${P.c.radar}` })}<p class="note" style="color:var(--fm)">${P.c.radar}.</p>${daysList(P, 5, true)}</div>
+  </div>` + foot();
+  return shell(P, body, { expand: true });
+};
+V.v4 = (P) => {
+  if (P.s.radarMode) return shell(P, chips(P) + `<div class="data" style="justify-content:flex-start;gap:8px"><div class="sect-h"><button type="button" class="ghost" data-act="radarmode" data-fk="radar-back">${G('chevron-left', 14)}Forecast</button><span>${P.c.full}</span></div>${radarBlock(P, { view: 'regional', w: 348, h: 300, timeline: true, legend: true, zoom: 320, label: `Radar loop for ${P.c.name}: ${P.c.radar}` })}<p style="color:var(--fm)">${P.c.radar}.</p><p class="note">Provider attribution line goes here (new radar provider; not Open-Meteo).</p></div>` + foot());
+  const back = (PP) => `<span class="backdrop-map" aria-hidden="true">${radarSVG(PP, { view: 'regional', w: 380, h: 110, frame: NOW_F, suf: 'b', decor: true, zoom: 300 })}</span><button type="button" class="pillbtn" data-act="radarmode" data-fk="radar-open" aria-label="Radar, ${esc(PP.c.radar)}. Open radar loop">${G('m-radar', 12)}Radar ▸</button>`;
+  return shell(P, compactBody(P, { top: 'chips', car: 'row', labelEvery: 6, values: 'thin', midnight: true, heroExtra: back }));
+};
+V.v5 = (P) => {
+  const w = P.s.w;
+  if (w < 560) return shell(P, compactBody(P, { top: 'pager', car: 'row', labelEvery: 6, values: 'thin' }), { grip: true });
+  if (w < 680) return shell(P, chips(P) + `<div class="data">${hero(P)}<div class="gstack">${carousel(P, 'row')}${graphBlock(P, { w: w - 32, labelEvery: 4, tickEvery: 2, values: 'thin' })}</div>${daysList(P, 3)}${tiles(P, 4)}</div>` + foot(), { grip: true });
+  const right = 236, left = w - 32 - right - 14;
+  return shell(P, pager(P) + `<div class="cols" style="grid-template-columns:minmax(0,1fr) ${right}px"><div class="col">${hero(P)}<div class="gstack">${carousel(P, 'row')}${graphBlock(P, { w: left, labelEvery: left > 420 ? 3 : 4, tickEvery: 1, values: 'thin' })}</div>${daysList(P, 3)}${tiles(P, 4)}</div><div class="col top dv">${radarBlock(P, { view: 'regional', w: right - 14, h: 150, zoom: 240, label: `Radar loop for ${P.c.name}: ${P.c.radar}` })}<div class="sect-h">All cities</div>${cityRows(P, false)}</div></div>` + foot(), { grip: true });
+};
+V.v6 = (P) => {
+  if (P.s.w <= 380) return shell(P, compactBody(P, { top: 'pager', car: 'row', labelEvery: 6, values: 'thin', midnight: true }));
+  const P2 = P; const ms = P.cfg.metrics.filter((k) => k !== 'map');
+  const savedMetrics = P.cfg.metrics; P.cfg.metrics = ms; if (P.s.metric === 'map') P.s.metric = 'temp';
+  const leftCol = `<div class="col">${hero(P)}<div class="gstack">${carousel(P, 'row')}${graphBlock(P, { w: 338, labelEvery: 6, tickEvery: 3, values: 'thin', midnight: true })}</div>${daysList(P, 3)}${tiles(P, 4)}</div>`;
+  P.cfg.metrics = savedMetrics;
+  return shell(P2, pager(P) + `<div class="cols" style="grid-template-columns:350px minmax(0,1fr)">${leftCol}<div class="col top dv"><div class="sect-h">City map <span>select a pin</span></div>${radarBlock(P, { view: 'national', w: 348, h: 330, pins: true, timeline: true, legend: true, zoom: 560, label: `Radar map of all saved cities: ${CITIES.map((x) => `${x.name} ${minus(x.temp0)}`).join(', ')}` })}</div></div>` + foot());
+};
+
+/* ---------- mount ---------- */
+const MOUNT = {
+  v1a: { name: 'V1', build: V.v1, metrics: [...ALL, 'radar'], state: { city: 0, metric: 'temp' } },
+  v1b: { name: 'V1 radar', build: V.v1, metrics: [...ALL, 'radar'], state: { city: 0, metric: 'radar', f: 9 } },
+  v2a: { name: 'V2', build: V.v2, metrics: ALL, interp: true, state: { city: 1, metric: 'wind' } },
+  v2b: { name: 'V2 all cities', build: V.v2, metrics: ALL, interp: true, state: { city: 1, metric: 'temp', all: true } },
+  v3a: { name: 'V3 compact', build: V.v3, metrics: ALL, expand: true, state: { city: 0, metric: 'precip' } },
+  v3b: { name: 'V3 expanded', build: V.v3, metrics: ALL, expand: true, state: { city: 3, metric: 'uv', w: 760 } },
+  v4a: { name: 'V4', build: V.v4, metrics: ALL, interp: true, state: { city: 3, metric: 'hum' } },
+  v4b: { name: 'V4 radar mode', build: V.v4, metrics: ALL, interp: true, state: { city: 3, metric: 'temp', radarMode: true, f: 15 } },
+  v5a: { name: 'V5', build: V.v5, metrics: [...ALL, 'radar'], state: { city: 2, metric: 'aqi' } },
+  v6a: { name: 'V6 compact', build: V.v6, metrics: ['map', ...ALL], interp: true, state: { city: 0, metric: 'map' } },
+  v6b: { name: 'V6 expanded', build: V.v6, metrics: ['map', ...ALL], interp: true, state: { city: 2, metric: 'cloud', w: 760 } }
+};
+window.PANELS = {};
+document.querySelectorAll('[data-panel]').forEach((el) => { window.PANELS[el.dataset.panel] = new Panel(el, MOUNT[el.dataset.panel]); });
+window.checkOverflow = () => [...document.querySelectorAll('.panel')].map((p) => { const pane = p.querySelector('.pane'), d = pane.querySelector('.data, .cols'); return { l: p.getAttribute('aria-label'), w: p.offsetWidth, h: p.offsetHeight, pane: pane.scrollHeight - pane.clientHeight, data: d ? d.scrollHeight - d.clientHeight : 0 }; }).filter((r) => r.pane > 1 || r.data > 1);
+</script>
+</body>
+</html>

@@ -10,9 +10,12 @@
     "allow-ack-state",
     "allow-hide-island-panel",
     "allow-media-control",
+    "allow-save-weather-state",
     "allow-subscribe-state",
     "allow-surface-closed-ack",
     "allow-surface-ready",
-    "allow-unsubscribe-state"
+    "allow-unsubscribe-state",
+    "allow-weather-forecast",
+    "allow-weather-search-cities"
   ]
 }

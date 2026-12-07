@@ -1,63 +1,71 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import { createSubscriber } from 'svelte/reactivity';
   import { IPC_COMMANDS } from '../ipc/commands';
   import { EVENTS } from '../ipc/events';
   import { invoke } from '../ipc/invoke';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { getInitialShellPreferences } from '../lib/shellPreferences';
   import { stateFeed } from '../lib/stateFeed.svelte';
-  import { islandAlert, islandAriaLabel, islandPillState, parseIslandMetrics } from '../features/island/island';
-  import { followCenterCollision } from '../features/island/islandCollision';
-  import { WAVEFORM_BARS, createLevelShaper, parseAudioPeak, pushLevel } from '../features/island/waveform';
+  import { createWheelStepper, ISLAND_TABS, stepTab, type IslandTab } from '../features/island/carousel';
+  import {
+    INITIAL_ALERT_TRACK,
+    islandAlertText,
+    islandAriaLabel,
+    islandGlanceSay,
+    islandGlanceText,
+    islandPageAnnouncement,
+    islandPillState,
+    nextAlertTrack,
+    parseIslandGlance,
+    parseIslandMetrics,
+    restingPage,
+    takeoverActive,
+    trackAlert,
+    weatherReading,
+    type IslandAlertTrack,
+    type IslandGlanceContext
+  } from '../features/island/island';
+  import { followCenterTiers, type IslandTier } from '../features/island/islandCollision';
+  import { pillSkyKey, pillWash } from '../features/island/pillWash';
   import { parseMediaSnapshot } from '../features/top-bar/media';
   import { followConfirmedPreferences } from '../features/top-bar/topBarWidgetPreferences';
+  import WeatherGlyph from './island/WeatherGlyph.svelte';
 
-  // The island pill: one black capsule centered in the bar (outside the reorderable controls and the flex-end row). The
-  // capsule is a plain wrapper around two buttons: a play/pause button (only while a session is playing or paused) and
-  // the main pill button, which shows the media state as glyphs only (waveform, or a dot when idle) and glows when CPU or
-  // memory is high; the numbers live in its accessible name and in the panel. The main button opens the `island-panel`
-  // native window, which Rust places below the bar; `island-panel:closed` collapses the pill. The play/pause button and
-  // a middle click on the main button toggle play/pause without touching the panel. The `media` and `system-status` feeds
-  // are held only while the `mediaWidget` preference is on, decided from the confirmed preference.
-  // While media plays, the bars are a live scrolling waveform of the default output's peak level: the `audio-peak` feed
-  // (~30 Hz, linear 0..1) is held only while playing and not under reduced motion; each new frame is auto-ranged by a
-  // level shaper (heights relative to the recent range, so loud mastered music still moves) and shifts the history one
-  // slot left (newest on the right). Paused shows static dimmed bars; a feed error or a missing/malformed frame
-  // falls back to the CSS equalizer loop.
+  // The island pill, "Pager + Wash": one capsule centered in the bar (outside the reorderable controls and the flex-end
+  // row) that shows one hub page at a time (Media, Weather, the panel's tabs) with page pips, over a tinted wash for the
+  // page: the art duotone for media, the condition sky for weather, a dark red/amber wash during an alert takeover.
+  // The capsule is a plain wrapper around the play/pause button (while a session exists, on every page) and the main
+  // button, which pages with the arrow keys and the wheel (each user step writes the shared page through
+  // `set_island_page`) and opens the `island-panel` window on the page shown. CPU/memory alerts are icons and words,
+  // never numbers (the numbers live in the panel rings). The `media`, `system-status` and `island-glance` feeds are held
+  // only while the `mediaWidget` preference is on, decided from the confirmed preference.
   const media = stateFeed('media');
   const system = stateFeed('system-status');
+  const glanceFeed = stateFeed('island-glance');
+  const PAGES = ISLAND_TABS;
+  const locale = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
+
   let enabled = $state(getInitialShellPreferences().mediaWidget);
   let ready = $state(false);
   let open = $state(false);
-  /** A crowded bar reaches the middle: the pill gives way as a whole, like the other chips on a narrow bar. */
+  let hovered = $state(false);
+  /** Width tier from the collision helper; `crowded` hides the pill whole like the other chips on a narrow bar. */
+  let tier = $state<IslandTier>('full');
   let crowded = $state(false);
+  /** The page the pill shows when it differs from the shared one: a user step (optimistic) or the media lead. */
+  let localPage = $state<IslandTab | null>(null);
+  let announcement = $state('');
+  let nudge = $state<'start' | 'end' | null>(null);
+  let clock = $state(Date.now());
   let capsuleElement = $state<HTMLElement>();
   let playButton = $state<HTMLButtonElement>();
   let mainButton = $state<HTMLButtonElement>();
-  const watchCrowding = (element: HTMLElement) => followCenterCollision(element, (collides) => { crowded = collides; });
 
-  const audioPeak = stateFeed('audio-peak');
-  /** Smallest drawn bar, so silence still reads as a row of dots rather than an empty gap. */
-  const MIN_BAR_SCALE = 0.16;
-  const silence = () => Array.from({ length: WAVEFORM_BARS }, () => 0);
-  let history = $state.raw<number[]>(silence());
-  /** A valid peak frame has arrived since the feed was last taken. */
-  let peakLive = $state(false);
-  const shaper = createLevelShaper();
-
-  const motionQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-reduced-motion: reduce)')
-    : null;
-  const subscribeMotion = createSubscriber((update) => {
-    if (!motionQuery) return;
-    motionQuery.addEventListener?.('change', update);
-    return () => motionQuery.removeEventListener?.('change', update);
-  });
-  const reducedMotion = () => {
-    subscribeMotion();
-    return motionQuery?.matches ?? false;
-  };
+  // The content key is read later, inside the helper's measure (not while attaching), so it never re-runs the attach.
+  const watchLayout = (element: HTMLElement) => followCenterTiers(element, (layout) => {
+    tier = layout.tier;
+    crowded = layout.crowded;
+  }, { contentKey: () => [page, text.prefix, text.main, text.secondary, text.short, alert ?? '', takeover, pillState].join('|') });
 
   onMount(() => {
     const stopPreferences = followConfirmedPreferences((preferences) => {
@@ -70,6 +78,7 @@
     return () => {
       stopPreferences();
       stopListening();
+      if (nudgeTimer) clearTimeout(nudgeTimer);
     };
   });
 
@@ -78,13 +87,17 @@
     return untrack(() => {
       const releaseMedia = media.start();
       const releaseSystem = system.start();
+      const releaseGlance = glanceFeed.start();
       return () => {
         releaseMedia();
         releaseSystem();
+        releaseGlance();
       };
     });
   });
 
+  // ---------------------------------------------------------------------------------------------- feeds
+  const mediaKnown = $derived(media.value !== undefined && media.error === null && media.status !== 'error');
   const session = $derived.by(() => {
     if (media.error !== null || media.status === 'error') return null;
     return parseMediaSnapshot(media.value)?.session ?? null;
@@ -93,63 +106,196 @@
     if (system.error !== null || system.status === 'error') return null;
     return parseIslandMetrics(system.value);
   });
+  const glance = $derived.by(() => {
+    if (glanceFeed.error !== null || glanceFeed.status === 'error') return null;
+    return parseIslandGlance(glanceFeed.value, locale);
+  });
   const cpu = $derived(status?.cpuPercent ?? null);
   const memory = $derived(status?.memoryPercent ?? null);
   const pillState = $derived(islandPillState(session));
-  const alert = $derived(islandAlert(cpu, memory));
-  const label = $derived(islandAriaLabel(session, cpu, memory));
-  const waveActive = $derived(ready && enabled && pillState === 'playing' && !reducedMotion());
+  const idle = $derived(pillState === 'idle');
 
-  // Held only while the waveform is drawn. Each applied snapshot steps the history once (the feed calls back per frame,
-  // even for a repeated level, and never for error frames), so there is no local timer.
-  function stepWaveform(value: unknown) {
-    const peak = parseAudioPeak(value);
-    if (peak === null) {
-      peakLive = false;
+  // ---------------------------------------------------------------------------------------------- alert + takeover
+  // Hysteresis needs the previous track: the derived folds each new reading into it (pure reducer, plain memo).
+  let lastTrack: IslandAlertTrack = INITIAL_ALERT_TRACK;
+  const track = $derived.by(() => (lastTrack = nextAlertTrack(lastTrack, cpu, memory, Date.now())));
+  const alert = $derived(trackAlert(track));
+  const takeover = $derived(takeoverActive(track, clock));
+
+  // Re-read the clock when the takeover ends so it settles to the glance (the alert icon stays).
+  $effect(() => {
+    const until = track.takeoverUntilMs;
+    if (until === null) return;
+    const wait = until - Date.now();
+    if (wait <= 0) {
+      if (clock < until) clock = Date.now();
       return;
     }
-    history = pushLevel(history, shaper.shape(peak));
-    peakLive = true;
-  }
+    const timer = setTimeout(() => { clock = Date.now(); }, wait + 16);
+    return () => clearTimeout(timer);
+  });
 
-  $effect(() => {
-    if (!waveActive) return;
-    return untrack(() => {
-      const stopFrames = audioPeak.onSnapshot(stepWaveform);
-      const releasePeak = audioPeak.start();
-      return () => {
-        stopFrames();
-        releasePeak();
-        // No stale level survives a pause: the next play starts from silence and waits for a fresh frame.
-        audioPeak.discard();
-        shaper.reset();
-        history = silence();
-        peakLive = false;
-      };
+  // ---------------------------------------------------------------------------------------------- pages
+  // The last valid shared page (a malformed frame keeps it), default Media until Rust says otherwise.
+  let lastShared: IslandTab = 'media';
+  const shared = $derived.by(() => {
+    const page = glance?.page;
+    if (page) lastShared = page;
+    return lastShared;
+  });
+  const page = $derived(localPage ?? restingPage(shared, idle));
+  const pageIndex = $derived(PAGES.indexOf(page));
+
+  // User writes not yet confirmed by an `island-glance` frame, oldest first. The hub may coalesce frames (latest snapshot
+  // only) and Rust skips a write that changes nothing, so an entry can wait forever: entries expire after
+  // PENDING_WRITE_MS and are settled on every frame, not only when the shared page changes.
+  const PENDING_WRITE_MS = 1500;
+  let pendingPages: Array<{ page: IslandTab; at: number }> = [];
+
+  // Per frame: a frame on a pending write confirms it and every older one (quick media -> weather -> media keeps the
+  // local page through the intermediate echo, no flicker back). A frame that moves the shared page to anything else is a
+  // foreign change (panel paging, another surface) and wins over the local page. Frames that leave the page alone
+  // (a new temperature) never touch the local page (the lead rule's pin stays).
+  let lastFrameShared: IslandTab | null = null;
+  $effect.pre(() => {
+    if (!glance) return;
+    untrack(() => {
+      const next = shared;
+      const changed = next !== lastFrameShared;
+      lastFrameShared = next;
+      const now = Date.now();
+      pendingPages = pendingPages.filter((entry) => now - entry.at < PENDING_WRITE_MS);
+      let echoed = -1;
+      for (let index = pendingPages.length - 1; index >= 0; index -= 1) {
+        if (pendingPages[index].page === next) { echoed = index; break; }
+      }
+      if (echoed >= 0) {
+        pendingPages = pendingPages.slice(echoed + 1);
+        return;
+      }
+      if (!changed) return;
+      pendingPages = [];
+      if (localPage !== null && localPage !== next) localPage = null;
     });
   });
 
-  const waveform = $derived.by(() => {
-    if (!waveActive) return undefined;
-    const healthy = peakLive && audioPeak.error === null && audioPeak.status !== 'error';
-    return healthy ? 'live' : 'fallback';
+  // Lead rule: when media starts from idle the pill moves to Media once, unless the user is on it (hover, focus) or the
+  // panel is open; then it stays where it is. Going idle drops a local Media so the idle fall-through applies.
+  let lastIdle: boolean | null = null;
+  $effect.pre(() => {
+    const nowIdle = idle;
+    const known = mediaKnown;
+    untrack(() => {
+      if (!known) {
+        lastIdle = null;
+        return;
+      }
+      const was = lastIdle;
+      lastIdle = nowIdle;
+      if (was === null || was === nowIdle) return;
+      if (was && !nowIdle) {
+        const engaged = hovered || open || hasFocus();
+        localPage = engaged ? (localPage ?? restingPage(shared, true)) : 'media';
+      } else if (localPage === 'media') {
+        localPage = null;
+      }
+    });
   });
-  const barScale = (level: number) => {
-    const clamped = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
-    return `scaleY(${Math.max(clamped, MIN_BAR_SCALE).toFixed(3)})`;
+
+  const hasFocus = () => !!capsuleElement && typeof document !== 'undefined' && capsuleElement.contains(document.activeElement);
+
+  // ---------------------------------------------------------------------------------------------- glance + wash
+  const glanceCtx = $derived<IslandGlanceContext>({
+    session,
+    hasCity: glance?.hasCity ?? false,
+    weather: glance?.weather ?? null,
+    units: glance?.units ?? 'metric'
+  });
+  const reading = $derived(weatherReading(glanceCtx.weather));
+  const say = $derived(islandGlanceSay(page, glanceCtx));
+  const text = $derived(islandGlanceText(page, glanceCtx));
+  const label = $derived(islandAriaLabel({ page, pages: PAGES, say, alert }));
+  const skyGlyph = $derived(reading ? pillSkyKey(reading.weatherCode, reading.isDay) : 'weather');
+
+  const washCtx = $derived({ session, weather: reading, takeover: null });
+  const washes = $derived({
+    media: pillWash('media', washCtx),
+    weather: pillWash('weather', washCtx),
+    takeover: pillWash(page, { ...washCtx, takeover: alert ?? 'cpu' })
+  });
+  const WASH_KEYS = ['media', 'weather', 'takeover'] as const;
+  const activeWash = $derived<(typeof WASH_KEYS)[number]>(takeover && alert ? 'takeover' : page);
+  const accent = $derived(washes[activeWash].accent);
+
+  // ---------------------------------------------------------------------------------------------- user paging
+  let nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+  function bump(edge: 'start' | 'end') {
+    if (nudgeTimer) clearTimeout(nudgeTimer);
+    nudge = edge;
+    nudgeTimer = setTimeout(() => { nudge = null; nudgeTimer = null; }, 220);
+  }
+
+  /** One user page step. A clamp at either end only nudges; no write, no announcement. */
+  function goTo(target: IslandTab) {
+    if (target === page) {
+      bump(pageIndex === 0 ? 'start' : 'end');
+      return;
+    }
+    localPage = target;
+    pendingPages = [...pendingPages, { page: target, at: Date.now() }];
+    announcement = islandPageAnnouncement(target, PAGES, islandGlanceSay(target, glanceCtx));
+    void invoke(IPC_COMMANDS.setIslandPage, { page: target }).catch((error) => {
+      console.error('Failed to set the island page', error);
+      // The write never reached Rust: forget it, and fall back to the shared page unless the user has moved on since,
+      // so the pill and the panel do not disagree.
+      const index = pendingPages.findIndex((entry) => entry.page === target);
+      if (index >= 0) pendingPages = [...pendingPages.slice(0, index), ...pendingPages.slice(index + 1)];
+      if (localPage === target && pendingPages.length === 0) localPage = null;
+    });
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let target: IslandTab | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') target = stepTab(PAGES, page, 1);
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') target = stepTab(PAGES, page, -1);
+    else if (event.key === 'Home') target = PAGES[0];
+    else if (event.key === 'End') target = PAGES[PAGES.length - 1];
+    if (target === null) return;
+    event.preventDefault();
+    if (target === page && (event.key === 'Home' || event.key === 'End')) return;
+    goTo(target);
+  }
+
+  const wheelStep = createWheelStepper(250);
+  // Non-passive so the page step can keep the wheel from scrolling anything behind the bar.
+  const watchWheel = (element: HTMLElement) => {
+    const onWheel = (event: WheelEvent) => {
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+      if (!Number.isFinite(delta) || delta === 0) return;
+      event.preventDefault();
+      const direction = wheelStep(delta, performance.now());
+      if (direction === 0) return;
+      goTo(stepTab(PAGES, page, direction));
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
   };
 
+  // ---------------------------------------------------------------------------------------------- panel + media
   async function toggle(event: MouseEvent) {
     if (open) {
       open = false;
       await invoke(IPC_COMMANDS.hideIslandPanel).catch((error) => console.error('Failed to hide the island panel', error));
       return;
     }
-    // The panel centres under the whole capsule (play button included), not only the main button.
+    // The panel centres under the whole capsule (play button included), not only the main button. During a takeover
+    // it opens on Media, where the CPU/memory rings live.
     const rect = (capsuleElement ?? (event.currentTarget as HTMLElement)).getBoundingClientRect();
+    const tab: IslandTab = takeover ? 'media' : page;
     open = true;
     try {
-      await invoke(IPC_COMMANDS.showIslandPanel, { request: { anchorLeft: rect.left, anchorWidth: rect.width, toggle: true } });
+      await invoke(IPC_COMMANDS.showIslandPanel, { request: { anchorLeft: rect.left, anchorWidth: rect.width, toggle: true, tab } });
     } catch (error) {
       open = false;
       console.error('Failed to show the island panel', error);
@@ -178,8 +324,51 @@
   }
 </script>
 
+{#snippet alertIcons()}
+  {#if alert === 'cpu' || alert === 'both'}
+    <svg class="top-bar-island-alert-icon" data-kind="cpu" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false">
+      <g fill="none" stroke="currentColor" stroke-width="1"><rect x="3.5" y="3.5" width="5" height="5" rx="1" /><path d="M4.5 1v2.5M7.5 1v2.5M4.5 8.5V11M7.5 8.5V11M1 4.5h2.5M1 7.5h2.5M8.5 4.5H11M8.5 7.5H11" /></g>
+      <rect x="5" y="5" width="2" height="2" fill="currentColor" />
+    </svg>
+  {/if}
+  {#if alert === 'memory' || alert === 'both'}
+    <svg class="top-bar-island-alert-icon" data-kind="memory" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false">
+      <rect x="0.5" y="2.5" width="11" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1" />
+      <rect x="2" y="4" width="2" height="3" fill="currentColor" /><rect x="5" y="4" width="2" height="3" fill="currentColor" /><rect x="8" y="4" width="2" height="3" fill="currentColor" />
+      <path d="M2.5 8.5v2M4.5 8.5v2M7.5 8.5v2M9.5 8.5v2" stroke="currentColor" stroke-width="1" />
+    </svg>
+  {/if}
+{/snippet}
+
 {#if ready && enabled}
-  <div class="top-bar-island-capsule" bind:this={capsuleElement} data-crowded={crowded || undefined} {@attach watchCrowding}>
+  <!-- Hover only pauses the media lead (a passive signal); the controls are the two buttons inside. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="top-bar-island-capsule"
+    bind:this={capsuleElement}
+    data-page={page}
+    data-tier={tier}
+    data-takeover={(takeover && alert) ? '' : undefined}
+    data-alert={alert ?? undefined}
+    data-crowded={crowded || undefined}
+    style:--island-wash-accent={accent}
+    onpointerenter={() => { hovered = true; }}
+    onpointerleave={() => { hovered = false; }}
+    onmouseenter={() => { hovered = true; }}
+    onmouseleave={() => { hovered = false; }}
+    {@attach watchLayout}
+    {@attach watchWheel}
+  >
+    <span class="top-bar-island-washes" aria-hidden="true">
+      {#each WASH_KEYS as key (key)}
+        <i
+          class="top-bar-island-wash"
+          data-on={key === activeWash || undefined}
+          style:--island-wash-hi={washes[key].hi}
+          style:--island-wash-lo={washes[key].lo}
+        ></i>
+      {/each}
+    </span>
     {#if pillState !== 'idle'}
       <button
         type="button"
@@ -206,68 +395,141 @@
       data-state={pillState}
       data-alert={alert ?? undefined}
       data-crowded={crowded || undefined}
+      data-nudge={nudge ?? undefined}
       aria-haspopup="dialog"
       aria-controls="island-panel"
       aria-expanded={open}
+      aria-keyshortcuts="ArrowLeft ArrowRight Home End"
       aria-label={label}
       onclick={(event) => void toggle(event)}
       onauxclick={middleClick}
       onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}
+      onkeydown={keydown}
     >
-      {#if pillState === 'idle'}
-        <span class="top-bar-island-dot" aria-hidden="true"></span>
+      {#if takeover && alert}
+        <span class="top-bar-island-glance-row">
+          {@render alertIcons()}
+          {#if tier !== 'minimal'}<span class="top-bar-island-takeover">{islandAlertText(alert)}</span>{/if}
+        </span>
       {:else}
-        <span class="top-bar-island-eq" data-waveform={waveform} aria-hidden="true">
-          {#each history as level, index (index)}<i style:transform={waveform === 'live' ? barScale(level) : undefined}></i>{/each}
+        {#key page}
+          <span class="top-bar-island-glance-row" data-page={page}>
+            <span class="top-bar-island-glyph" aria-hidden="true">
+              <WeatherGlyph name={page === 'media' ? 'media' : skyGlyph} size={12} />
+            </span>
+            {#if tier === 'full'}
+              <span class="top-bar-island-glance">
+                {#if text.prefix}<span class="top-bar-island-glance-quiet">{`${text.prefix} · `}</span>{/if}{#if text.main}<span class="top-bar-island-glance-main">{text.main}</span>{/if}{#if text.secondary}<span class="top-bar-island-glance-quiet">{(text.main ? (page === 'media' ? ' · ' : ' ') : '') + text.secondary}</span>{/if}
+              </span>
+            {:else if tier === 'compact' && text.short}
+              <span class="top-bar-island-glance top-bar-island-glance--short">{text.short}</span>
+            {/if}
+          </span>
+        {/key}
+        {@render alertIcons()}
+      {/if}
+      {#if tier !== 'minimal'}
+        <span class="top-bar-island-pips" aria-hidden="true">
+          {#each PAGES as entry (entry)}
+            <i data-active={entry === page || undefined} data-empty={(entry === 'media' && idle && entry !== page) || undefined}></i>
+          {/each}
         </span>
       {/if}
-      {#if alert}<span class="top-bar-island-alert" aria-hidden="true"></span>{/if}
     </button>
+    <span class="top-bar-island-live" aria-live="polite">{announcement}</span>
   </div>
 {/if}
 
 <style>
-  /* Island pill: one near-black capsule absolutely centered in the bar. It sits outside the flex-end row, so the
-     controls and the clock never move for it. The capsule is a plain wrapper that owns the position, the look, the glow
-     and the crowding; inside it a round play/pause button (accent glyph) sits before the main pill button. Glyphs only:
-     a live waveform while media plays (static and dimmed when paused), a dim dot when idle, and an error (CPU) or warning
-     (memory) glow at 85% or more. Motion is transform-only and stops when paused, idle or under reduced motion. */
+  /* Island pill, "Pager + Wash": one near-black capsule absolutely centered in the bar, outside the flex-end row, so the
+     controls and the clock never move for it. The capsule owns the position, the wash, the glow and the crowding; the
+     wash layers (a hi -> lo tint per page and one for the alert takeover) crossfade by opacity underneath the play
+     button and the main button. The wash colours are fixed and dark in every theme (see pillWash.ts), so the glance text
+     is a fixed near-white. Hard maximum width 12rem in every state; the glance text truncates. */
   .top-bar-island-capsule {
     --island-glow: transparent;
+    --island-glance-text: #f4f7ff;
+    --island-glance-quiet: #c8d0e4;
     align-items: center;
     background: color-mix(in oklch, var(--js-color-surface-sunken) 25%, black);
     border: 1px solid var(--js-stroke-soft);
     border-radius: var(--js-radius-full);
     box-shadow: 0 0 0 1px var(--island-glow), 0 0 var(--js-space-2) var(--island-glow);
+    box-sizing: border-box;
+    color: var(--island-glance-text);
     display: inline-flex;
+    font-size: var(--js-text-caption);
+    font-weight: 500;
     gap: var(--js-space-0-5);
     height: min(1.4rem, calc(100% - var(--js-space-1)));
     justify-content: center;
     left: 50%;
+    line-height: 1;
+    max-width: 12rem;
     min-height: 1.25rem;
-    min-width: 4.5rem;
+    min-width: 2.75rem;
     padding: 0 var(--js-space-0-5);
     position: absolute;
     top: 50%;
     transform: translate(-50%, -50%);
     transition: border-color var(--js-duration-fast) var(--js-ease-standard), box-shadow var(--js-duration-normal) var(--js-ease-standard);
+    white-space: nowrap;
     z-index: 1;
   }
 
-  .top-bar-island-capsule:has(.top-bar-island[data-state='idle']) {
-    min-width: 2.75rem;
+  .top-bar-island-washes {
+    border-radius: inherit;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    position: absolute;
   }
 
-  .top-bar-island-capsule:has(.top-bar-island:hover, .top-bar-island[aria-expanded='true']) {
+  .top-bar-island-washes::after {
+    border-radius: inherit;
+    box-shadow: var(--js-inset-highlight);
+    content: '';
+    inset: 0;
+    position: absolute;
+  }
+
+  /* No CSS gradients in the UI (frontendUiPolicy): like the panel's sky, the wash is solid fills shaped by blur only, a
+     `lo` base with a blurred `hi` glow on the leading side, so every pixel is a blend of the two stops. */
+  .top-bar-island-wash {
+    background: var(--island-wash-lo);
+    inset: 0;
+    opacity: 0;
+    overflow: hidden;
+    position: absolute;
+    transition: opacity var(--js-duration-slow) var(--js-ease-standard);
+  }
+
+  .top-bar-island-wash::before {
+    background: var(--island-wash-hi);
+    border-radius: var(--js-radius-full);
+    content: '';
+    filter: blur(var(--js-space-3));
+    inset: calc(var(--js-space-2) * -1) 30% calc(var(--js-space-2) * -1) calc(var(--js-space-4) * -1);
+    position: absolute;
+    /* The layer's opacity crossfades; its stops swap instantly (a global pseudo-element transition must not apply). */
+    transition: none;
+  }
+
+  .top-bar-island-wash[data-on] {
+    opacity: 1;
+  }
+
+  .top-bar-island-capsule:hover,
+  .top-bar-island-capsule:has(.top-bar-island[aria-expanded='true']) {
     border-color: var(--js-stroke-accent);
   }
 
-  .top-bar-island-capsule:has(.top-bar-island:is([data-alert='cpu'], [data-alert='both'])) {
+  .top-bar-island-capsule:is([data-alert='cpu'], [data-alert='both']) {
     --island-glow: color-mix(in srgb, var(--js-status-error) 60%, transparent);
     border-color: var(--island-glow);
   }
 
-  .top-bar-island-capsule:has(.top-bar-island[data-alert='memory']) {
+  .top-bar-island-capsule[data-alert='memory'] {
     --island-glow: color-mix(in srgb, var(--js-status-warning) 55%, transparent);
     border-color: var(--island-glow);
   }
@@ -278,13 +540,15 @@
     background: transparent;
     border: 0;
     border-radius: var(--js-radius-full);
-    color: var(--js-fg);
+    color: inherit;
     cursor: pointer;
     display: inline-flex;
     flex: 0 0 auto;
+    font: inherit;
     justify-content: center;
     margin: 0;
     padding: 0;
+    position: relative;
     transition: background-color var(--js-duration-fast) var(--js-ease-standard), box-shadow var(--js-duration-fast) var(--js-ease-standard);
   }
 
@@ -294,9 +558,9 @@
     outline: none;
   }
 
-  /* Round hit target at the leading end of the capsule; the glyph carries the accent. */
+  /* Round hit target at the leading end of the capsule on every page; the glyph takes the active wash's accent. */
   .top-bar-island-play {
-    color: var(--js-topbar-island-accent);
+    color: var(--island-wash-accent, var(--js-topbar-island-accent));
     height: 1.1rem;
     width: 1.1rem;
   }
@@ -308,7 +572,7 @@
   }
 
   .top-bar-island-play:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--js-topbar-island-accent) 20%, transparent);
+    background: rgb(255 255 255 / 0.12);
   }
 
   .top-bar-island-play:active:not(:disabled) svg {
@@ -324,85 +588,134 @@
     flex: 1 1 auto;
     gap: var(--js-space-1-5);
     height: 1.1rem;
+    min-width: 0;
+    overflow: hidden;
     padding: 0 var(--js-space-1-5);
   }
 
-  .top-bar-island-dot {
-    background: var(--js-fg-subtle);
-    border-radius: var(--js-radius-full);
-    height: var(--js-space-1-5);
-    width: var(--js-space-3);
+  .top-bar-island-glance-row {
+    align-items: center;
+    display: inline-flex;
+    flex: 0 1 auto;
+    gap: var(--js-space-1);
+    min-width: 0;
+    animation: island-glance-in var(--js-duration-normal) var(--js-ease-standard);
   }
 
-  /* Waveform: thin bars centred in the box and scaled about their middle, so each level grows up and down at once and
-     the row reads as a scrolling peak waveform (newest on the right). `data-waveform='live'` bars take an inline
-     scaleY from the audio-peak history and glide between ~30 Hz steps; `fallback` (feed error, no valid frame yet)
-     runs the staggered equalizer loop; no attribute (paused, reduced motion) leaves the static heights below. */
-  .top-bar-island-eq {
+  @keyframes island-glance-in {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .top-bar-island-glyph {
+    color: var(--island-glance-text);
+    display: inline-flex;
+    flex: 0 0 auto;
+  }
+
+  .top-bar-island[data-state='paused'] .top-bar-island-glyph {
+    opacity: 0.7;
+  }
+
+  .top-bar-island-glance {
+    max-width: 6.25rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Alert icons borrow width from the glance text so the capsule never passes its hard maximum. */
+  .top-bar-island-capsule:is([data-alert='cpu'], [data-alert='memory']) .top-bar-island-glance {
+    max-width: 5rem;
+  }
+
+  .top-bar-island-capsule[data-alert='both'] .top-bar-island-glance {
+    max-width: 4rem;
+  }
+
+  .top-bar-island-glance--short {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .top-bar-island-glance-quiet {
+    color: var(--island-glance-quiet);
+  }
+
+  .top-bar-island-takeover {
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .top-bar-island-alert-icon {
+    display: block;
+    flex: 0 0 auto;
+    height: 12px;
+    width: 12px;
+  }
+
+  .top-bar-island-alert-icon[data-kind='cpu'] {
+    color: var(--js-status-error);
+  }
+
+  .top-bar-island-alert-icon[data-kind='memory'] {
+    color: var(--js-status-warning);
+  }
+
+  .top-bar-island-alert-icon + .top-bar-island-alert-icon {
+    margin-left: calc(var(--js-space-0-5) - var(--js-space-1-5));
+  }
+
+  .top-bar-island-glance-row .top-bar-island-alert-icon + .top-bar-island-alert-icon {
+    margin-left: calc(var(--js-space-0-5) - var(--js-space-1));
+  }
+
+  /* Display-only page pips: the active page is wider, an empty page is a hollow ring. */
+  .top-bar-island-pips {
     align-items: center;
     display: inline-flex;
     flex: 0 0 auto;
-    gap: var(--js-space-0-5);
-    height: 0.9rem;
+    gap: 3px;
   }
 
-  .top-bar-island-eq i {
-    background: var(--js-topbar-island-accent);
+  .top-bar-island-pips i {
+    background: rgb(244 247 255 / 0.38);
     border-radius: var(--js-radius-full);
-    flex: 0 0 auto;
-    height: 100%;
-    transform: scaleY(0.4);
-    transform-origin: center;
-    width: 2px;
+    display: block;
+    height: 4px;
+    transition: width var(--js-duration-normal) var(--js-ease-spring-settle), background-color var(--js-duration-fast) var(--js-ease-standard);
+    width: 4px;
   }
 
-  .top-bar-island-eq i:nth-child(1) { transform: scaleY(0.3); }
-  .top-bar-island-eq i:nth-child(2) { transform: scaleY(0.55); }
-  .top-bar-island-eq i:nth-child(3) { transform: scaleY(0.8); }
-  .top-bar-island-eq i:nth-child(4) { transform: scaleY(0.45); }
-  .top-bar-island-eq i:nth-child(5) { transform: scaleY(0.95); }
-  .top-bar-island-eq i:nth-child(6) { transform: scaleY(0.6); }
-  .top-bar-island-eq i:nth-child(7) { transform: scaleY(0.75); }
-  .top-bar-island-eq i:nth-child(8) { transform: scaleY(0.4); }
-  .top-bar-island-eq i:nth-child(9) { transform: scaleY(0.25); }
-
-  /* About one and a half feed steps, linear: consecutive frames blend instead of snapping, yet beats keep their height. */
-  .top-bar-island-eq[data-waveform='live'] i {
-    transition: transform var(--js-duration-waveform-frame) linear;
+  .top-bar-island-pips i[data-active] {
+    background: var(--island-glance-text);
+    width: 10px;
   }
 
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i {
-    animation: top-bar-island-eq var(--js-duration-spin) var(--js-ease-standard) infinite alternate;
+  .top-bar-island-pips i[data-empty] {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px rgb(244 247 255 / 0.45);
   }
 
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(2) { animation-delay: calc(var(--js-duration-spin) / -3); }
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(3) { animation-delay: calc(var(--js-duration-spin) / -1.5); }
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(4) { animation-delay: calc(var(--js-duration-spin) / -6); }
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(5) { animation-delay: calc(var(--js-duration-spin) / -1.2); }
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(6) { animation-delay: calc(var(--js-duration-spin) / -2); }
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(7) { animation-delay: calc(var(--js-duration-spin) / -4); }
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(8) { animation-delay: calc(var(--js-duration-spin) / -1.3); }
-  .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i:nth-child(9) { animation-delay: calc(var(--js-duration-spin) / -2.4); }
-
-  .top-bar-island[data-state='paused'] .top-bar-island-eq {
-    opacity: 0.5;
+  .top-bar-island-capsule:hover .top-bar-island-pips i:not([data-active], [data-empty]) {
+    background: rgb(244 247 255 / 0.6);
   }
 
-  .top-bar-island-alert {
-    background: var(--js-status-error);
-    border-radius: var(--js-radius-full);
-    flex: 0 0 auto;
-    height: var(--js-space-1-5);
-    width: var(--js-space-1-5);
+  /* A step past either end nudges the main button 2px toward that end. */
+  .top-bar-island[data-nudge='start'] { --island-nudge: -2px; animation: island-nudge var(--js-duration-slow) var(--js-ease-standard); }
+  .top-bar-island[data-nudge='end'] { --island-nudge: 2px; animation: island-nudge var(--js-duration-slow) var(--js-ease-standard); }
+
+  @keyframes island-nudge {
+    0%, 100% { transform: none; }
+    40% { transform: translateX(var(--island-nudge)); }
   }
 
-  .top-bar-island[data-alert='memory'] .top-bar-island-alert {
-    background: var(--js-status-warning);
-  }
-
-  @keyframes top-bar-island-eq {
-    from { transform: scaleY(0.25); }
-    to { transform: scaleY(1); }
+  .top-bar-island-live {
+    block-size: 1px;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
   }
 
   /* Hidden, not removed: the box keeps its place so the collision check can tell when the bar has room again. */
@@ -419,10 +732,10 @@
 
   @media (prefers-reduced-motion: reduce) {
     .top-bar-island-capsule,
-    .top-bar-island-play,
-    .top-bar-island,
-    .top-bar-island-eq i,
-    .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform] i {
+    .top-bar-island-capsule :global(*),
+    .top-bar-island-pips i,
+    .top-bar-island-wash,
+    .top-bar-island[data-nudge] {
       animation: none;
       transition: none;
     }
@@ -437,21 +750,32 @@
       background: ButtonFace;
       border-color: ButtonText;
       box-shadow: none;
+      color: ButtonText;
     }
 
-    .top-bar-island-capsule:has(.top-bar-island[data-alert]) {
+    .top-bar-island-washes,
+    .top-bar-island-wash {
+      display: none;
+    }
+
+    .top-bar-island-capsule[data-alert] {
       border-color: Mark;
       outline: 2px solid Mark;
     }
 
     .top-bar-island-play,
-    .top-bar-island {
+    .top-bar-island,
+    .top-bar-island-glyph,
+    .top-bar-island-glance-quiet,
+    .top-bar-island-takeover,
+    .top-bar-island-alert-icon[data-kind] {
       background: transparent;
       color: ButtonText;
     }
 
     .top-bar-island-play:focus-visible,
     .top-bar-island:focus-visible {
+      box-shadow: none;
       outline: 2px solid Highlight;
       outline-offset: 1px;
     }
@@ -460,8 +784,17 @@
       color: GrayText;
     }
 
-    .top-bar-island :is(.top-bar-island-dot, .top-bar-island-eq i, .top-bar-island-alert) {
+    .top-bar-island-pips i {
+      background: GrayText;
+    }
+
+    .top-bar-island-pips i[data-active] {
       background: ButtonText;
+    }
+
+    .top-bar-island-pips i[data-empty] {
+      background: transparent;
+      box-shadow: inset 0 0 0 1px GrayText;
     }
   }
 </style>

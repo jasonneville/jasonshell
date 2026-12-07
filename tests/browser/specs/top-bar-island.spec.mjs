@@ -6,8 +6,9 @@ import { useBrowser, withFixture } from '../support/harness.mjs';
 import { contrastWithWhite, decodePng, solidPng } from '../support/png.mjs';
 
 // Island pill journeys in real Chromium. Two production surfaces, each behind the real @tauri-apps/api transport:
-//  * `top-bar-island`: the production TopBar. The centered pill follows the `media` + `system-status` feeds (data-state,
-//    data-alert at >= 85), has no digits, click issues `show_island_panel` with the pill's real rect, click while open hides,
+//  * `top-bar-island`: the production TopBar. The centered pill follows the `media` + `system-status` + `island-glance` feeds
+//    (data-state, data-page, hysteresis-tracked data-alert: arm >= 85, clear < 80), pages with the keyboard / wheel and tells Rust
+//    through `set_island_page`, shows no CPU/memory percentage, has a 4 s alert takeover, click issues `show_island_panel` with the pill's real rect, click while open hides,
 //    the native closed event collapses it, middle click sends playPause, the `mediaWidget` preference toggles it (live and
 //    across a reload), the media group and CPU/memory chips are gone while disk/network/battery stay.
 //  * `island-panel`: the production IslandPanelSurface (window `island-panel`): media card, transport IPC, CPU/RAM rings,
@@ -41,11 +42,11 @@ const shot = async (page, name) => {
   mkdirSync(resultsPath('top-bar-island'), { recursive: true });
   await page.screenshot({ path: resultsPath('top-bar-island', `${name}.png`) });
 };
-const pill = (page) => page.getByRole('button', { name: /^(Now playing|Nothing playing)/ });
+const pill = (page) => page.getByRole('button', { name: /^(Media|Weather), \d of \d: / });
 const pillAttr = (page, name) => pill(page).getAttribute(name);
-const BAR_VIEWPORT = { contextOptions: { viewport: { width: 1280, height: 120 } } };
-// 380x292 logical px: the D1 panel (src-tauri island_panel/placement.rs PANEL_HEIGHT_LOGICAL) grew by the waveform strip row.
-const PANEL_VIEWPORT = { contextOptions: { viewport: { width: 380, height: 292 } } };
+const BAR_VIEWPORT = { contextOptions: { viewport: { width: 1400, height: 120 } } };
+// 380x600 logical px: the fixed carousel + weather flyout (src-tauri island_panel/placement.rs PANEL_HEIGHT_LOGICAL).
+const PANEL_VIEWPORT = { contextOptions: { viewport: { width: 380, height: 600 } } };
 
 // ------------------------------------------------------------------------------------------------ the pill in the bar
 
@@ -57,10 +58,11 @@ test('the pill is a centered popup button that sits outside the controls and nev
     assert.equal(await pillAttr(page, 'aria-controls'), 'island-panel');
     assert.equal(await pillAttr(page, 'aria-expanded'), 'false');
     assert.equal(await pillAttr(page, 'data-state'), 'playing');
-    assert.equal(await pillAttr(page, 'aria-label'), 'Now playing: Song by Artist. CPU 12%, memory 63%');
+    assert.equal(await pillAttr(page, 'aria-label'), 'Media, 1 of 2: Playing Song by Artist. Opens the island hub.');
+    assert.equal(await pillAttr(page, 'aria-keyshortcuts'), 'ArrowLeft ArrowRight Home End');
     assert.equal(await page.locator('[aria-controls="island-panel"]').count(), 1);
     assert.equal(await page.locator('[data-top-bar-control] [aria-controls="island-panel"]').count(), 0, 'not a reorderable control');
-    assert.doesNotMatch((await pill(page).innerText()).replace(/\s+/g, ''), /\d/, 'no numbers in the pill');
+    assert.doesNotMatch(await pill(page).innerText(), /\d+\s*%/, 'no percentage in the pill');
 
     const geometry = await page.evaluate(() => {
       const box = (element) => { const r = element.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
@@ -94,7 +96,7 @@ test('the pill is hidden on a narrow bar like the other widget groups', async ()
   });
 });
 
-test('data-state follows the media feed and data-alert flips exactly at 85 percent', async () => {
+test('data-state follows the media feed and data-alert arms at 85 and clears only below 80 (hysteresis)', async () => {
   await withFixture(BAR, 'states', BAR_VIEWPORT, async ({ page, base }) => {
     await open(page, base);
     await pill(page).waitFor();
@@ -104,7 +106,8 @@ test('data-state follows the media feed and data-alert flips exactly at 85 perce
     await shot(page, 'pill-paused');
     await publishMedia(page, { session: null });
     await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.state === 'idle'");
-    assert.match(await pillAttr(page, 'aria-label'), /^Nothing playing\. CPU 12%, memory 63%/);
+    // A shared Media page while idle rests on Weather.
+    assert.match(await pillAttr(page, 'aria-label'), /^Weather, 2 of 2: 18 degrees, cloudy\./);
     await shot(page, 'pill-idle');
 
     await publishStatus(page, status({ cpuPercent: 84, memoryPercent: 84 }));
@@ -113,28 +116,42 @@ test('data-state follows the media feed and data-alert flips exactly at 85 perce
     await publishStatus(page, status({ cpuPercent: 85, memoryPercent: 84 }));
     await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'cpu'");
     await publishStatus(page, status({ cpuPercent: 84, memoryPercent: 85 }));
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'both'"); // cpu stays armed until < 80
+    await publishStatus(page, status({ cpuPercent: 79, memoryPercent: 85 }));
     await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'memory'");
     await publishStatus(page, status({ cpuPercent: 99, memoryPercent: 91 }));
     await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'both'");
     await shot(page, 'pill-alert-both');
+    // Hysteresis: armed at 99/91, so 84..80 keeps it and only < 80 clears; then 84 does not re-arm.
+    await publishStatus(page, status({ cpuPercent: 80, memoryPercent: 84 }));
+    await settle(page);
+    assert.equal(await pill(page).getAttribute('data-alert'), 'both', '80 and 84 keep an armed alert');
+    await publishStatus(page, status({ cpuPercent: 79, memoryPercent: 80 }));
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'memory'");
     await publishStatus(page, status());
     await until(page, "!document.querySelector('[aria-controls=\"island-panel\"]')?.hasAttribute('data-alert')");
+    await publishStatus(page, status({ cpuPercent: 84, memoryPercent: 84 }));
+    await settle(page);
+    assert.equal(await pill(page).getAttribute('data-alert'), null, 'a cleared alert needs 85 again');
   });
 });
 
-test('the equalizer animates only while playing and stops under reduced motion', async () => {
+test('the pill shows no waveform and no looping animation while playing and paused', async () => {
   await withFixture(BAR, 'motion', BAR_VIEWPORT, async ({ page, base }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await open(page, base);
     await pill(page).waitFor();
-    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]').getAnimations({ subtree: true }).some((a) => a.playState === 'running')");
-    await publishMedia(page, session({ status: 'paused' }));
-    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.state === 'paused'");
-    await until(page, "!document.querySelector('[aria-controls=\"island-panel\"]').getAnimations({ subtree: true }).some((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity)");
-    await publishMedia(page, session());
-    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.state === 'playing'");
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await until(page, "!document.querySelector('[aria-controls=\"island-panel\"]').getAnimations({ subtree: true }).some((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity)");
+    const PILL = "document.querySelector('[aria-controls=\"island-panel\"]')";
+    for (const state of ['playing', 'paused']) {
+      if (state === 'paused') await publishMedia(page, session({ status: 'paused' }));
+      await until(page, `${PILL}?.dataset.state === '${state}'`);
+      const glyphs = await pill(page).evaluate((element) => ({
+        bars: element.querySelectorAll('.top-bar-island-eq, [data-waveform]').length,
+        looping: element.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations === Infinity).length
+      }));
+      assert.deepEqual(glyphs, { bars: 0, looping: 0 }, state);
+    }
+    assert.equal(await subscribers(page, 'audio-peak'), 0, 'the pill never holds the peak feed');
   });
 });
 
@@ -147,6 +164,7 @@ test('click shows the panel with the capsule rect, a second click hides it and t
     await until(page, "window.fixture.calls('show_island_panel').length === 1");
     const [{ request }] = await calls(page, 'show_island_panel');
     assert.equal(request.toggle, true);
+    assert.equal(request.tab, 'media', 'the current page rides along');
     assert.ok(Math.abs(request.anchorLeft - rect.left) <= 0.75, `anchorLeft ${request.anchorLeft} vs ${rect.left}`);
     assert.ok(Math.abs(request.anchorWidth - rect.width) <= 0.75, `anchorWidth ${request.anchorWidth} vs ${rect.width}`);
     assert.ok(request.anchorLeft > 0 && request.anchorWidth > 0);
@@ -301,6 +319,291 @@ test('a feed error leaves an idle pill and a good frame brings it back; malforme
   });
 });
 
+// ------------------------------------------------------------------------------------------------ Pager + Wash journeys
+
+const CAPSULE = '.top-bar-island-capsule';
+const capAttr = (page, name) => page.locator(CAPSULE).getAttribute(name);
+const pageCalls = (page) => calls(page, 'set_island_page');
+const activePip = (page) => page.evaluate(() => Array.from(document.querySelectorAll('.top-bar-island-pips i')).findIndex((pip) => pip.hasAttribute('data-active') && pip.getAttribute('data-active') !== 'false'));
+const glance = (over = {}) => ({
+  page: 'media', units: 'metric', hasCity: true,
+  weather: { cityName: 'Seattle', tempC: 18, weatherCode: 3, isDay: true, fetchedAtMs: 1_700_000_000_000 }, ...over
+});
+const publishGlance = (page, payload) => page.evaluate((value) => window.fixture.publishGlance(value), payload);
+const waitPage = (page, expected) => until(page, "document.querySelector('.top-bar-island-capsule')?.dataset.page === '" + expected + "'");
+const takeoverGone = (page) => page.waitForFunction("!document.querySelector('.top-bar-island-capsule')?.hasAttribute('data-takeover')", undefined, { timeout: 8000 });
+const capsuleWidthLimit = (page) => page.evaluate(() => 12 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+const capsuleWidth = (page) => page.locator(CAPSULE).evaluate((element) => element.getBoundingClientRect().width);
+
+test('paging: arrows, Home/End clamp, wheel steps and set_island_page, in a real browser', async () => {
+  await withFixture(BAR, 'paging', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    assert.equal(await capAttr(page, 'data-page'), 'media');
+    assert.equal(await page.locator('.top-bar-island-pips i').count(), 2);
+    assert.equal(await activePip(page), 0);
+    assert.equal(await page.locator('.top-bar-island-live').getAttribute('aria-live'), 'polite');
+    assert.equal((await page.locator('.top-bar-island-live').textContent()).trim(), '', 'silent before the user pages');
+
+    await pill(page).focus();
+    await page.keyboard.press('ArrowRight');
+    await waitPage(page, 'weather');
+    assert.match(await pillAttr(page, 'aria-label'), /^Weather, 2 of 2: 18 degrees, cloudy\./);
+    assert.equal(await activePip(page), 1);
+    assert.match(await page.locator('.top-bar-island-glance').innerText(), /18°/);
+    assert.deepEqual(await pageCalls(page), [{ page: 'weather' }]);
+    await until(page, "document.querySelector('.top-bar-island-live')?.textContent.trim() === 'Weather, 2 of 2: 18 degrees, cloudy'");
+    await shot(page, 'pill-weather-page');
+
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowRight');
+    await settle(page);
+    assert.equal(await capAttr(page, 'data-page'), 'weather', 'clamped at the last page, no wrap');
+    assert.equal((await pageCalls(page)).length, 1, 'a clamp is not a user step');
+
+    await page.keyboard.press('Home');
+    await waitPage(page, 'media');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowLeft');
+    await settle(page);
+    assert.equal(await capAttr(page, 'data-page'), 'media');
+    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'media']);
+    assert.equal((await calls(page, 'show_island_panel')).length, 0, 'arrows never open the panel');
+
+    // Wheel over the capsule: one step per gesture (250 ms throttle), vertical or horizontal.
+    const box = await page.locator(CAPSULE).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 120);
+    await waitPage(page, 'weather');
+    await page.mouse.wheel(0, -120); // same gesture: throttled
+    await settle(page, 60);
+    assert.equal(await capAttr(page, 'data-page'), 'weather');
+    await settle(page, 320);
+    await page.mouse.wheel(0, -120);
+    await waitPage(page, 'media');
+    await settle(page, 320);
+    await page.mouse.wheel(120, 0);
+    await waitPage(page, 'weather');
+    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'media', 'weather', 'media', 'weather']);
+  });
+});
+
+test('the pill follows island-glance.page live, silently, and a click opens the panel on the page shown', async () => {
+  await withFixture(BAR, 'follow-and-click', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await publishGlance(page, glance({ page: 'weather' }));
+    await waitPage(page, 'weather');
+    assert.equal(await activePip(page), 1);
+    assert.equal((await page.locator('.top-bar-island-live').textContent()).trim(), '', 'feed-driven moves are silent');
+    assert.equal((await pageCalls(page)).length, 0, 'the pill does not write back what it follows');
+    await pill(page).click();
+    await until(page, "window.fixture.calls('show_island_panel').length === 1");
+    assert.equal((await calls(page, 'show_island_panel'))[0].request.tab, 'weather');
+    await page.evaluate(() => window.fixture.nativeClosed());
+    await publishGlance(page, glance({ page: 'media' }));
+    await waitPage(page, 'media');
+  });
+});
+
+test('weather glance states: temperature, no city, unavailable, imperial', async () => {
+  await withFixture(BAR, 'weather-states', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base, '?page=weather');
+    await pill(page).waitFor();
+    assert.match(await page.locator('.top-bar-island-glance').innerText(), /18°/);
+    await publishGlance(page, glance({ page: 'weather', units: 'imperial' }));
+    await until(page, "/64°/.test(document.querySelector('.top-bar-island-glance')?.textContent ?? '')");
+    await publishGlance(page, glance({ page: 'weather', hasCity: false, weather: null }));
+    await until(page, "/Add a city\\. Opens/.test(document.querySelector('[aria-controls=\"island-panel\"]')?.getAttribute('aria-label') ?? '')");
+    await publishGlance(page, glance({ page: 'weather', hasCity: true, weather: null }));
+    await until(page, "/Unavailable\\. Opens/.test(document.querySelector('[aria-controls=\"island-panel\"]')?.getAttribute('aria-label') ?? '')");
+    assert.doesNotMatch(await page.locator('body').innerText(), /NaN|undefined/);
+  });
+});
+
+test('takeover: words only for 4 s, then the glance returns and the alert icon stays; no percentage ever', async () => {
+  await withFixture(BAR, 'takeover', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await publishStatus(page, status({ cpuPercent: 91 }));
+    await until(page, "document.querySelector('.top-bar-island-capsule')?.hasAttribute('data-takeover')");
+    const take = page.locator('.top-bar-island-takeover');
+    await take.waitFor({ state: 'visible' });
+    assert.equal((await take.innerText()).trim(), 'CPU high');
+    assert.doesNotMatch(await page.locator(CAPSULE).innerText(), /\d+\s*%/);
+    assert.equal(await pill(page).getAttribute('data-alert'), 'cpu');
+    assert.match(await pillAttr(page, 'aria-label'), /Alert: CPU high\. Opens the island hub\.$/);
+    await shot(page, 'pill-takeover-cpu');
+    await takeoverGone(page);
+    assert.equal(await take.count(), 0);
+    assert.equal(await pill(page).getAttribute('data-alert'), 'cpu', 'the alert settles, it does not clear');
+    const icon = page.locator('svg.top-bar-island-alert-icon[data-kind="cpu"]');
+    assert.equal(await icon.count(), 1);
+    assert.equal(await icon.getAttribute('aria-hidden'), 'true');
+    const iconBox = await icon.boundingBox();
+    assert.ok(Math.abs(iconBox.width - 12) <= 1 && Math.abs(iconBox.height - 12) <= 1, 'a 12px glyph ' + iconBox.width + 'x' + iconBox.height);
+    assert.doesNotMatch(await page.locator(CAPSULE).innerText(), /\d+\s*%/);
+    await shot(page, 'pill-alert-settled-cpu');
+
+    await publishStatus(page, status({ cpuPercent: 40, memoryPercent: 91 }));
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'memory'");
+    assert.equal((await take.innerText()).trim(), 'Memory high', 'memory arming takes over again');
+    await publishStatus(page, status({ cpuPercent: 95, memoryPercent: 95 }));
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'both'");
+    assert.equal(await page.locator('svg.top-bar-island-alert-icon').count(), 2);
+    assert.equal((await take.innerText()).trim(), 'High');
+  });
+});
+
+test('click during the takeover opens Media even on the Weather page', async () => {
+  await withFixture(BAR, 'takeover-click', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base, '?page=weather');
+    await pill(page).waitFor();
+    await publishStatus(page, status({ cpuPercent: 91 }));
+    await until(page, "document.querySelector('.top-bar-island-capsule')?.hasAttribute('data-takeover')");
+    await pill(page).click();
+    await until(page, "window.fixture.calls('show_island_panel').length === 1");
+    assert.equal((await calls(page, 'show_island_panel'))[0].request.tab, 'media');
+  });
+});
+
+test('the capsule never exceeds 12rem in any page x alert x takeover state, even with hostile long text', async () => {
+  await withFixture(BAR, 'max-width', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    const limit = await capsuleWidthLimit(page);
+    const long = session({ title: 'T'.repeat(240), artist: 'A'.repeat(120) });
+    await publishMedia(page, long);
+    const measure = async (label) => {
+      const width = await capsuleWidth(page);
+      assert.ok(width <= limit + 0.5, label + ': ' + width + 'px > 12rem (' + limit + 'px)');
+      assert.doesNotMatch(await page.locator(CAPSULE).innerText(), /\d+\s*%/, label);
+    };
+    const alerts = [['cpu', { cpuPercent: 99, memoryPercent: 10 }], ['memory', { cpuPercent: 10, memoryPercent: 99 }], ['both', { cpuPercent: 99, memoryPercent: 99 }]];
+    await measure('quiet media');
+    await publishGlance(page, glance({ page: 'weather', weather: { cityName: 'C'.repeat(200), tempC: -12.6, weatherCode: 95, isDay: false, fetchedAtMs: 1 } }));
+    await waitPage(page, 'weather');
+    await measure('quiet weather (longest condition)');
+    for (const [kind, over] of alerts) {
+      await publishStatus(page, status());
+      await until(page, "!document.querySelector('[aria-controls=\"island-panel\"]')?.hasAttribute('data-alert')");
+      await publishStatus(page, status(over));
+      await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === '" + kind + "'");
+      await settle(page, 220); // width transition
+      await measure(kind + ' takeover on weather');
+      await publishGlance(page, glance({ page: 'media' }));
+      await waitPage(page, 'media');
+      await settle(page, 220);
+      await measure(kind + ' takeover on media');
+      await takeoverGone(page);
+      await settle(page, 220);
+      await measure(kind + ' settled on media');
+      await publishGlance(page, glance({ page: 'weather', weather: { cityName: 'C'.repeat(200), tempC: -12.6, weatherCode: 95, isDay: false, fetchedAtMs: 1 } }));
+      await waitPage(page, 'weather');
+      await settle(page, 220);
+      await measure(kind + ' settled on weather');
+    }
+    await shot(page, 'pill-max-width');
+  });
+});
+
+test('width tiers step full -> compact -> minimal before the crowded hide, and alert icons survive', async () => {
+  await withFixture(BAR, 'tiers', { contextOptions: { viewport: { width: 1400, height: 120 } } }, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await publishStatus(page, status({ cpuPercent: 99 }));
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'cpu'");
+    await takeoverGone(page);
+    const seen = [];
+    for (let width = 1400; width >= 760; width -= 20) {
+      await page.setViewportSize({ width, height: 120 });
+      await settle(page, 140);
+      seen.push(await page.evaluate(() => {
+        const capsule = document.querySelector('.top-bar-island-capsule');
+        const main = document.querySelector('[aria-controls="island-panel"]');
+        return {
+          tier: capsule?.dataset.tier ?? null, crowded: capsule?.hasAttribute('data-crowded') ?? false,
+          hidden: !capsule || getComputedStyle(capsule).display === 'none' || getComputedStyle(capsule).visibility === 'hidden',
+          icons: main?.querySelectorAll('svg.top-bar-island-alert-icon').length ?? 0,
+          pips: main?.querySelectorAll('.top-bar-island-pips i').length ?? 0,
+          glance: main?.querySelector('.top-bar-island-glance')?.textContent.trim().length ?? 0
+        };
+      }));
+      seen[seen.length - 1].width = width;
+    }
+    const order = { full: 0, compact: 1, minimal: 2 };
+    assert.equal(seen[0].tier, 'full', 'a wide bar is Full');
+    let last = -1;
+    for (const row of seen) {
+      assert.ok(row.tier in order, 'data-tier is full|compact|minimal at ' + row.width + ': ' + row.tier);
+      assert.ok(order[row.tier] >= last, 'tiers never get fuller as the bar narrows (' + row.width + ': ' + row.tier + ')');
+      last = order[row.tier];
+      if (row.crowded) assert.equal(row.tier, 'minimal', 'the crowded hide comes only after Minimal (' + row.width + ')');
+      if (!row.hidden) assert.equal(row.icons, 1, 'the alert icon is dropped last (' + row.width + ')');
+      if (row.tier === 'full' && !row.hidden) { assert.equal(row.pips, 2); assert.ok(row.glance > 0); }
+      if (row.tier === 'compact' && !row.hidden) assert.equal(row.pips, 2, 'compact keeps the pips');
+      if (row.tier === 'minimal' && !row.hidden) { assert.equal(row.pips, 0, 'minimal has no pips'); assert.equal(row.glance, 0, 'minimal has no glance text'); }
+    }
+    const tiers = new Set(seen.filter((row) => !row.hidden).map((row) => row.tier));
+    assert.ok(tiers.has('compact') && tiers.has('minimal'), 'both reduced tiers occur before the hide: ' + JSON.stringify([...tiers]));
+  });
+});
+
+test('reduced motion: paging, takeover and the end nudge start no animation or transition', async () => {
+  await withFixture(BAR, 'reduced-motion', BAR_VIEWPORT, async ({ page, base }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, base);
+    await pill(page).waitFor();
+    const running = () => page.locator(CAPSULE).evaluate((element) => element.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && (a.effect?.getComputedTiming().activeDuration ?? 0) > 0).length);
+    await pill(page).focus();
+    await page.keyboard.press('ArrowRight');
+    await waitPage(page, 'weather');
+    assert.equal(await running(), 0, 'page change swaps instantly');
+    await page.keyboard.press('ArrowRight'); // end nudge is off
+    assert.equal(await running(), 0, 'no 2px nudge');
+    await publishStatus(page, status({ cpuPercent: 95 }));
+    await until(page, "document.querySelector('.top-bar-island-capsule')?.hasAttribute('data-takeover')");
+    assert.equal((await page.locator('.top-bar-island-takeover').innerText()).trim(), 'CPU high', 'the takeover text is content, not motion');
+    assert.equal(await running(), 0);
+    const durations = await page.locator(CAPSULE).evaluate((element) => [element, ...element.querySelectorAll('*')].map((node) => getComputedStyle(node).transitionDuration.split(',').map((value) => parseFloat(value))).flat());
+    assert.ok(durations.every((value) => !(value > 0.001)), 'no transition duration under reduced motion: ' + durations.join(','));
+    await takeoverGone(page);
+  });
+});
+
+test('forced colors: washes hidden, ButtonFace/ButtonText capsule, Mark alert outline, pips in system colours', async () => {
+  await withFixture(BAR, 'forced-colors', { contextOptions: { viewport: { width: 1400, height: 120 }, forcedColors: 'active' } }, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await publishStatus(page, status({ cpuPercent: 95 }));
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === 'cpu'");
+    await takeoverGone(page);
+    const probe = (color, property) => page.evaluate(([name, prop]) => { const el = document.createElement('i'); el.style[prop] = name; document.body.append(el); const value = getComputedStyle(el)[prop === 'color' ? 'color' : 'backgroundColor']; el.remove(); return value; }, [color, property]);
+    const buttonText = await probe('ButtonText', 'color');
+    const grayText = await probe('GrayText', 'color');
+    const mark = await probe('Mark', 'color');
+    const buttonFace = await probe('ButtonFace', 'backgroundColor');
+    const result = await page.evaluate(() => {
+      const capsule = document.querySelector('.top-bar-island-capsule');
+      const main = document.querySelector('[aria-controls="island-panel"]');
+      const style = (element) => getComputedStyle(element);
+      const painted = Array.from(capsule.querySelectorAll('*')).filter((node) => !(node instanceof SVGElement) && !node.closest('.top-bar-island-pips') && style(node).backgroundImage.includes('gradient'))
+        .filter((node) => style(node).display !== 'none' && style(node).visibility !== 'hidden' && Number(style(node).opacity) > 0);
+      const pips = Array.from(document.querySelectorAll('.top-bar-island-pips i')).map((pip) => ({ active: pip.hasAttribute('data-active') && pip.getAttribute('data-active') !== 'false', background: style(pip).backgroundColor }));
+      const outlined = [capsule, main].some((node) => (style(node).outlineStyle !== 'none' && parseFloat(style(node).outlineWidth) === 2 ? style(node).outlineColor : style(node).borderTopWidth === '2px' ? style(node).borderTopColor : null) !== null);
+      const outlineColors = [capsule, main].map((node) => (style(node).outlineStyle !== 'none' && parseFloat(style(node).outlineWidth) === 2 ? style(node).outlineColor : style(node).borderTopWidth === '2px' ? style(node).borderTopColor : null));
+      return { painted: painted.length, pips, outlined, outlineColors, face: style(capsule).backgroundColor, text: style(main).color };
+    });
+    assert.equal(result.painted, 0, 'no wash gradient is painted');
+    assert.equal(result.face, buttonFace, 'capsule is ButtonFace');
+    assert.equal(result.text, buttonText, 'text is ButtonText');
+    assert.ok(result.outlined && result.outlineColors.includes(mark), 'alert has a 2px Mark outline: ' + JSON.stringify(result.outlineColors));
+    assert.equal(result.pips.find((pip) => pip.active).background, buttonText, 'active pip is ButtonText');
+    assert.equal(result.pips.find((pip) => !pip.active).background, grayText, 'other pips are GrayText');
+    await shot(page, 'pill-forced-colors');
+  });
+});
+
 // ------------------------------------------------------------------------------------------------ collision handling
 
 const manyPins = (count) => Array.from({ length: count }, (_, index) => ({
@@ -397,7 +700,7 @@ test('with the island off the pin rail is not capped', async () => {
 
 // ---------------------------------------------------------------------------------------------------- the panel window
 
-const dialog = (page) => page.getByRole('dialog', { name: 'Now playing and system' });
+const dialog = (page) => page.getByRole('dialog', { name: 'Media and weather' });
 const ring = (page, kind) => page.getByTestId(`island-ring-${kind}`);
 const transport = (page, name) => dialog(page).getByRole('button', { name, exact: true });
 const panelShot = async (page, name) => {
@@ -509,14 +812,14 @@ test('panel: hostile and very long track text stays text and never overflows the
       y: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1
     }));
     assert.equal(overflow.x, false, 'no horizontal overflow');
-    assert.equal(overflow.y, false, 'the 380x292 window still fits (title is clamped)');
+    assert.equal(overflow.y, false, 'the 380x600 window still fits (title is clamped)');
     for (const name of ['Previous track', 'Pause', 'Next track']) assert.equal(await transport(page, name).isVisible(), true, name);
     await panelShot(page, 'panel-long-title');
   });
 });
 
 test('panel: forced 2x scale (the other half of the DPI matrix) still fits without scrolling', async () => {
-  await withFixture(PANEL, 'dpr-2', { contextOptions: { viewport: { width: 380, height: 292 }, deviceScaleFactor: 2 } }, async ({ page, base }) => {
+  await withFixture(PANEL, 'dpr-2', { contextOptions: { viewport: { width: 380, height: 600 }, deviceScaleFactor: 2 } }, async ({ page, base }) => {
     await open(page, base);
     await dialog(page).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight + 1), false);
@@ -585,7 +888,7 @@ const assertCentredStrip = (geometry, label) => {
   assert.ok(geometry.art.bottom <= stripBox.bottom, `${label}: strip is below the art tile top`);
 };
 
-test('panel D1: art session renders backdrop, art tile, source icon, a centred 32-bar strip and no green dot in 380x292', async () => {
+test('panel D1: art session renders backdrop, art tile, source icon, a centred 32-bar strip and no green dot in 380x600', async () => {
   await withFixture(PANEL, 'd1-art', PANEL_VIEWPORT, async ({ page, base }) => {
     await openPanel(page, base);
     await page.waitForFunction(() => Array.from(document.images).every((image) => image.complete));
@@ -601,7 +904,7 @@ test('panel D1: art session renders backdrop, art tile, source icon, a centred 3
     assert.equal(await tile.getAttribute('src'), ART_URL);
     assert.equal(await tile.evaluate((image) => image.naturalWidth > 0), true, 'art loaded');
     const tileBox = await page.getByTestId('island-art').boundingBox();
-    assert.ok(Math.abs(tileBox.width - 52) <= 1 && Math.abs(tileBox.height - 52) <= 1, `52px art tile (${tileBox.width}x${tileBox.height})`);
+    assert.ok(Math.abs(tileBox.width - tileBox.height) <= 1 && tileBox.width >= 96 && tileBox.width <= 128, `tall-layout square art tile, 96-128px (${tileBox.width}x${tileBox.height})`);
 
     const icon = dialog(page).locator('img.island-media-app-icon');
     assert.equal(await icon.getAttribute('src'), ICON_URL);
@@ -623,7 +926,7 @@ test('panel D1: art session renders backdrop, art tile, source icon, a centred 3
     assert.equal(await dialog(page).getByText('Paused', { exact: true }).count(), 0, 'playing shows no Paused word');
 
     assertCentredStrip(geometry, 'art');
-    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight + 1), false, 'fits 292px without scrolling');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight + 1), false, 'fits 600px without scrolling');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
     for (const name of ['Previous track', 'Pause', 'Next track']) assert.equal(await transport(page, name).isVisible(), true, name);
     const title = await page.evaluate(() => getComputedStyle(document.querySelector('.island-media-title')).color.match(/\d+/g).slice(0, 3).map(Number));
@@ -756,7 +1059,7 @@ test('panel D1: audio-peak is held only while open and playing, and a feed error
 });
 
 test('panel D1: reduced motion never starts the peak feed and the strip stays static', async () => {
-  await withFixture(PANEL, 'd1-reduced', { contextOptions: { viewport: { width: 380, height: 292 }, reducedMotion: 'reduce' } }, async ({ page, base }) => {
+  await withFixture(PANEL, 'd1-reduced', { contextOptions: { viewport: { width: 380, height: 600 }, reducedMotion: 'reduce' } }, async ({ page, base }) => {
     await openPanel(page, base);
     await settle(page, 300);
     assert.equal(await subscribers(page, 'audio-peak'), 0);
@@ -770,7 +1073,7 @@ test('panel D1: reduced motion never starts the peak feed and the strip stays st
 });
 
 test('panel D1: forced colors hides the backdrop and keeps text and bars in system colours', async () => {
-  await withFixture(PANEL, 'd1-forced-colors', { contextOptions: { viewport: { width: 380, height: 292 }, forcedColors: 'active' } }, async ({ page, base }) => {
+  await withFixture(PANEL, 'd1-forced-colors', { contextOptions: { viewport: { width: 380, height: 600 }, forcedColors: 'active' } }, async ({ page, base }) => {
     await openPanel(page, base);
     await page.getByTestId('island-backdrop').waitFor({ state: 'attached' });
     const backdropVisible = await page.getByTestId('island-backdrop').evaluate((element) => {

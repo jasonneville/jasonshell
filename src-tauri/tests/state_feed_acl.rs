@@ -69,6 +69,7 @@ fn decided() -> BTreeMap<&'static str, (u8, Vec<&'static str>)> {
             (8, vec!["notification-center", "top-bar"]),
         ),
         ("audio-peak", (10, vec!["island-panel", "top-bar"])),
+        ("island-glance", (11, vec!["island-panel", "top-bar"])),
     ])
 }
 
@@ -419,6 +420,49 @@ fn slice10_topic_audio_peak_exists_for_the_top_bar_and_the_island_panel_only() {
         Some(BTreeSet::from(["island-panel", "top-bar"])),
         "the live waveform lives in the island pill and the D1 island panel strip; no other window may subscribe"
     );
+}
+
+// ---------------------------------------------------------------- slice 11: island glance (pill pager)
+
+#[test]
+fn slice11_topic_island_glance_exists_for_the_top_bar_and_the_island_panel_only() {
+    assert_slice_present(11);
+    assert_eq!(
+        live().get("island-glance").cloned(),
+        Some(BTreeSet::from(["island-panel", "top-bar"])),
+        "the pill pager (top bar) and the panel read the shared page + weather glance; no other window may subscribe"
+    );
+}
+
+#[test]
+fn slice11_generated_capabilities_grant_the_feed_commands_to_both_island_windows() {
+    for label in ["island-panel", "top-bar"] {
+        let held = capability(label).permissions;
+        for permission in ["allow-subscribe-state", "allow-ack-state", "allow-unsubscribe-state"] {
+            assert!(
+                held.iter().any(|p| p.contains(permission)),
+                "{label} must hold {permission} to follow island-glance"
+            );
+        }
+    }
+}
+
+#[test]
+fn slice11_island_glance_never_leaks_to_other_surfaces() {
+    let admitted = live().get("island-glance").cloned().unwrap_or_default();
+    for label in [
+        "bottom-bar",
+        "settings-panel",
+        "notification-center",
+        "search-panel",
+        "tray-panel",
+        "snip-overlay",
+    ] {
+        assert!(
+            !admitted.contains(label),
+            "{label} must not subscribe to island-glance"
+        );
+    }
 }
 
 // ---------------------------------------------------------------- slice 7: virtual desktop awareness (PRD-24)

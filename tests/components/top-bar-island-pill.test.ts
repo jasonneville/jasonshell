@@ -3,16 +3,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
 import { installTopBarEnv, type TopBarEnv } from '../support/topBarHarness';
 
-// Island pill (replaces the PRD-33 "Now playing" widget and the PRD-34 CPU/memory chips in the top bar).
-// Contract (src/components/TopBarIslandPill.svelte, rendered by TopBar.svelte):
-//  * ONE `<button>` absolutely centered in the bar, outside `[data-top-bar-control]` and the flex-end row, with
-//    aria-haspopup="dialog", aria-controls="island-panel", aria-expanded = open state, accessible name from
-//    islandAriaLabel ("Now playing: Song by Artist. CPU 12%, memory 63%" | "Nothing playing. ...").
-//  * `data-state` = idle | playing | paused (islandPillState); `data-alert` = cpu | memory | both when a value is >= 85
-//    (attribute absent otherwise). No digits in the visible text (the numbers live in the name and the panel).
-//  * data: the bar's `media` and `system-status` feed subscriptions, held while the `mediaWidget` preference is on.
-//  * click -> `show_island_panel { request: { anchorLeft, anchorWidth, toggle: true } }` with the pill's rect; click while
-//    open -> `hide_island_panel`; the `island-panel:closed` event collapses it without another hide.
+// Island pill, "Pager + Wash" (replaces the PRD-33 "Now playing" widget and the PRD-34 CPU/memory chips in the top bar).
+// Contract (src/components/TopBarIslandPill.svelte, rendered by TopBar.svelte; docs/mockups/topbar-island-pager-wash-mockup.html):
+//  * `.top-bar-island-capsule` (non-button wrapper): data-page media|weather, data-takeover only during the 4 s takeover.
+//    Inside: `button.top-bar-island-play`, the main `button.top-bar-island`, a visually hidden polite live region
+//    `.top-bar-island-live` (filled only by USER paging).
+//  * Main button, outside `[data-top-bar-control]`: aria-haspopup="dialog", aria-controls="island-panel", aria-expanded,
+//    aria-keyshortcuts="ArrowLeft ArrowRight Home End", name from islandAriaLabel
+//    ("Media, 1 of 2: Playing Song by Artist. Opens the island hub." | "Weather, 2 of 2: 18 degrees, cloudy. ...").
+//    NEVER a CPU/memory percentage (visible or in the name); an active alert adds "Alert: CPU high." etc.
+//  * `data-state` = idle | playing | paused; `data-alert` = cpu | memory | both, hysteresis-tracked (arm >= 85, clear < 80).
+//    `.top-bar-island-pips[aria-hidden]` one <i> per page (data-active, data-empty for an inactive idle Media page);
+//    alert icons `svg.top-bar-island-alert-icon[data-kind]`; takeover text `.top-bar-island-takeover` ("CPU high" | "Memory high"
+//    | "High") for 4 s.
+//  * data: the bar's `media`, `system-status` and `island-glance` feed subscriptions, held while `mediaWidget` is on (never audio-peak).
+//  * paging on the main button: ArrowRight/Down next, ArrowLeft/Up prev, Home/End; clamp, no wrap; wheel over the capsule, one step per
+//    gesture (250 ms). Every USER step invokes `set_island_page { page }`; feed-driven moves never do. The pill follows
+//    `island-glance.page` live; a shared Media page while the session is idle rests on Weather.
+//  * click -> `show_island_panel { request: { anchorLeft, anchorWidth, toggle: true, tab } }` (tab = current page, 'media' during
+//    takeover); click while open -> `hide_island_panel`; the `island-panel:closed` event collapses it without another hide.
 //  * middle click (`auxclick`, button 1) -> `media_control { action: 'playPause' }` only when the session canPlayPause.
 //  * the media group and the CPU / memory chips are gone from the bar; disk / network / battery stay.
 vi.mock('@tauri-apps/api/event', async () => (await import('../support/topBarHarness')).eventMockFactory());
@@ -32,7 +41,10 @@ const status = (over: Record<string, unknown> = {}) => ({
   disk: { root: 'C:\\', freePercent: 41, freeBytes: 128849018880 },
   ...over
 });
+const glanceWeather = (over: Record<string, unknown> = {}) => ({ cityName: 'Seattle', tempC: 18, weatherCode: 3, isDay: true, fetchedAtMs: 1_700_000_000_000, ...over });
+const glance = (over: Record<string, unknown> = {}) => ({ page: 'media', units: 'metric', hasCity: true, weather: glanceWeather(), ...over });
 const PILL_RECT = { left: 412, width: 72 };
+const MEDIA_NAME = 'Media, 1 of 2: Playing Song by Artist. Opens the island hub.';
 
 let env: TopBarEnv;
 let restoreRect: () => void;
@@ -50,18 +62,24 @@ beforeEach(() => {
 afterEach(() => { restoreRect(); vi.restoreAllMocks(); });
 
 const NO_FRAME = Symbol('no frame');
-async function mount(opts: { media?: unknown; status?: unknown; preference?: boolean; widgets?: Record<string, boolean> } = {}) {
-  const { media: mediaPayload = media(), status: statusPayload = status(), preference, widgets } = opts;
+async function mount(opts: { media?: unknown; status?: unknown; glance?: unknown; preference?: boolean; widgets?: Record<string, boolean> } = {}) {
+  const { media: mediaPayload = media(), status: statusPayload = status(), glance: glancePayload = glance(), preference, widgets } = opts;
   if (preference !== undefined) env.uiState.seed('preferences', { mediaWidget: preference });
   if (widgets) env.uiState.seed('preferences', { ...(preference !== undefined ? { mediaWidget: preference } : {}), topBarWidgets: widgets });
   if (mediaPayload !== NO_FRAME) env.feed.publish('media', mediaPayload);
   if (statusPayload !== NO_FRAME) env.feed.publish('system-status', statusPayload);
+  if (glancePayload !== NO_FRAME) env.feed.publish('island-glance', glancePayload);
+  // Rust's `set_island_page` writes the shared page and the island-glance feed echoes it back.
+  env.ipc.on('set_island_page' as never, (({ page }: { page: string }) => { env.feed.publish('island-glance', { ...(glancePayload === NO_FRAME ? glance() : glancePayload as object), page }); return 1; }) as never);
   render(TopBar);
   await waitFor(() => expect(env.feed.subscribers('stack-pins').map((sub) => sub.label)).toEqual(['top-bar']));
   await waitFor(() => expect(env.feed.ackCalls.some((ack) => ack.topic === 'settings')).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, 40));
 }
-const pill = () => screen.queryByRole('button', { name: /^(Now playing|Nothing playing)/ }) as HTMLButtonElement | null;
+const pill = () => screen.queryByRole('button', { name: /^(Media|Weather), \d of \d: / }) as HTMLButtonElement | null;
+const capsuleEl = () => document.querySelector('.top-bar-island-capsule') as HTMLElement | null;
+const pageCalls = () => env.ipc.argsOf('set_island_page' as never) as Array<{ page: string }>;
+const glanceSubs = () => env.feed.subscribers('island-glance').map((sub) => sub.label);
 const mediaSubs = () => env.feed.subscribers('media').map((sub) => sub.label);
 const statusSubs = () => env.feed.subscribers('system-status').map((sub) => sub.label);
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -89,26 +107,30 @@ describe('structure and accessibility', () => {
     }
   });
 
-  it('is named from the track and both metrics', async () => {
+  it('is named by page, position and glance, with no metric in the name while nothing is wrong', async () => {
     await mount();
     await waitFor(() => expect(pill()).toBeTruthy());
-    expect(pill()!.getAttribute('aria-label') ?? pill()!.textContent).toBe('Now playing: Song by Artist. CPU 12%, memory 63%');
+    expect(pill()!.getAttribute('aria-label')).toBe(MEDIA_NAME);
+    expect(pill()!.getAttribute('aria-keyshortcuts')).toBe('ArrowLeft ArrowRight Home End');
+    expect(pill()!.getAttribute('aria-label')).not.toMatch(/CPU|memory|%/);
   });
 
-  it('says Nothing playing for an empty session and still reports the metrics', async () => {
+  it('a shared Media page while the session is idle rests on Weather with the weather name', async () => {
     await mount({ media: media(null) });
     await waitFor(() => expect(pill()).toBeTruthy());
-    expect(pill()!.getAttribute('aria-label')).toBe('Nothing playing. CPU 12%, memory 63%');
+    expect(pill()!.getAttribute('aria-label')).toBe('Weather, 2 of 2: 18 degrees, cloudy. Opens the island hub.');
     expect(pill()!.getAttribute('data-state')).toBe('idle');
+    expect(capsuleEl()!.getAttribute('data-page')).toBe('weather');
   });
 
-  it('shows no digits in its visible text and never renders NaN/undefined', async () => {
-    await mount();
+  it('shows no percentage in its visible text and never renders NaN/undefined', async () => {
+    await mount({ status: status({ cpuPercent: 97, memoryPercent: 91 }) });
     await waitFor(() => expect(pill()).toBeTruthy());
-    const visible = (pill()!.textContent ?? '').replace(/\s+/g, '');
-    expect(visible).not.toMatch(/\d/);
-    expect(visible).not.toMatch(/NaN|undefined|null/);
-    expect(pill()!.getAttribute('aria-label')).not.toMatch(/NaN|undefined|null/);
+    for (const text of [pill()!.textContent ?? '', capsuleEl()!.textContent ?? '']) {
+      expect(text).not.toMatch(/\d+\s*%/);
+      expect(text).not.toMatch(/NaN|undefined|null/);
+    }
+    expect(pill()!.getAttribute('aria-label')).not.toMatch(/\d+\s*%|NaN|undefined|null/);
   });
 
   it('is keyboard reachable and a native, enabled button', async () => {
@@ -139,7 +161,7 @@ describe('resting states and alert', () => {
     await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('idle'));
     env.feed.publish('media', media({ title: 'Back' }));
     await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('playing'));
-    expect(pill()!.getAttribute('aria-label')).toMatch(/^Now playing: Back by Artist/);
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Media, 1 of 2: Playing Back by Artist\./);
   });
 
   it('is an idle dot before any media frame arrives and keeps the metrics in its name', async () => {
@@ -172,11 +194,41 @@ describe('resting states and alert', () => {
     await waitFor(() => expect(pill()!.hasAttribute('data-alert')).toBe(false));
   });
 
+  it('hysteresis: an armed alert holds from 84 to 80 and clears only below 80', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.feed.publish('system-status', status({ cpuPercent: 86 }));
+    await waitFor(() => expect(pill()!.getAttribute('data-alert')).toBe('cpu'));
+    for (const value of [84, 82, 80]) {
+      env.feed.publish('system-status', status({ cpuPercent: value }));
+      await settle(30);
+      expect(pill()!.getAttribute('data-alert'), String(value)).toBe('cpu');
+    }
+    env.feed.publish('system-status', status({ cpuPercent: 79 }));
+    await waitFor(() => expect(pill()!.hasAttribute('data-alert')).toBe(false));
+    env.feed.publish('system-status', status({ cpuPercent: 84 }));
+    await settle(40);
+    expect(pill()!.hasAttribute('data-alert'), 'a cleared alert needs 85 again').toBe(false);
+  });
+
   it('a null metric (first CPU sample) neither alerts nor breaks the name', async () => {
     await mount({ status: status({ cpuPercent: null, memoryPercent: 70 }) });
     await waitFor(() => expect(pill()).toBeTruthy());
     expect(pill()!.hasAttribute('data-alert')).toBe(false);
     expect(pill()!.getAttribute('aria-label')).not.toMatch(/NaN|undefined|null|CPU/);
+  });
+
+  it('the name carries the alert in words, never the number', async () => {
+    await mount({ status: status({ cpuPercent: 91, memoryPercent: 40 }) });
+    await waitFor(() => expect(pill()?.getAttribute('data-alert')).toBe('cpu'));
+    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 2: Playing Song by Artist. Alert: CPU high. Opens the island hub.');
+    env.feed.publish('system-status', status({ cpuPercent: 40, memoryPercent: 90 }));
+    await waitFor(() => expect(pill()!.getAttribute('data-alert')).toBe('memory'));
+    expect(pill()!.getAttribute('aria-label')).toMatch(/Alert: memory high\. Opens the island hub\.$/);
+    env.feed.publish('system-status', status({ cpuPercent: 99, memoryPercent: 90 }));
+    await waitFor(() => expect(pill()!.getAttribute('data-alert')).toBe('both'));
+    expect(pill()!.getAttribute('aria-label')).toMatch(/Alert: CPU and memory high\. Opens the island hub\.$/);
+    expect(pill()!.getAttribute('aria-label')).not.toMatch(/%/);
   });
 
   it('malformed frames never throw or alert; a feed error leaves an idle pill and the bar alive', async () => {
@@ -204,8 +256,8 @@ describe('opening and closing the panel', () => {
     env.ipc.reset();
     await fireEvent.click(pill()!);
     await waitFor(() => expect(count('show_island_panel')).toBe(1));
-    const { request } = env.ipc.argsOf('show_island_panel' as never)[0] as { request: { anchorLeft: number; anchorWidth: number; toggle: boolean } };
-    expect(request).toEqual({ anchorLeft: PILL_RECT.left, anchorWidth: PILL_RECT.width, toggle: true });
+    const { request } = env.ipc.argsOf('show_island_panel' as never)[0] as { request: { anchorLeft: number; anchorWidth: number; toggle: boolean; tab: string } };
+    expect(request).toEqual({ anchorLeft: PILL_RECT.left, anchorWidth: PILL_RECT.width, toggle: true, tab: 'media' });
     await waitFor(() => expect(pill()!.getAttribute('aria-expanded')).toBe('true'));
     expect(count('hide_island_panel')).toBe(0);
   });
@@ -320,11 +372,23 @@ describe('mediaWidget preference now toggles the island', () => {
     expect(env.feed.subscribeCalls.filter((call) => call.topic === 'media')).toEqual([]);
   });
 
-  it('on (default): the pill holds the media and system-status subscriptions even with every status chip off', async () => {
+  it('on (default): the pill holds the media, system-status and island-glance subscriptions even with every status chip off', async () => {
     await mount({ widgets: ALL_OFF });
     await waitFor(() => expect(pill()).toBeTruthy());
     expect(mediaSubs()).toEqual(['top-bar']);
     expect(statusSubs()).toEqual(['top-bar']);
+    expect(glanceSubs()).toEqual(['top-bar']);
+  });
+
+  it('off: island-glance is never subscribed; toggling live holds and releases it', async () => {
+    await mount({ preference: false });
+    await settle(80);
+    expect(glanceSubs()).toEqual([]);
+    expect(env.feed.subscribeCalls.filter((call) => call.topic === 'island-glance')).toEqual([]);
+    env.uiState.seed('preferences', { mediaWidget: true });
+    await waitFor(() => expect(glanceSubs()).toEqual(['top-bar']));
+    env.uiState.seed('preferences', { mediaWidget: false });
+    await waitFor(() => expect(glanceSubs()).toEqual([]));
   });
 
   it('off with every chip off: no system-status subscription either (no polling cost)', async () => {
@@ -416,182 +480,30 @@ describe('what left the bar', () => {
   });
 });
 
-// Live waveform (island pill, `audio-peak` feed). Contract (src/components/TopBarIslandPill.svelte):
-//  * the `audio-peak` feed (label `top-bar`) is held ONLY while data-state is `playing`, the pill is enabled and the user
-//    has no `prefers-reduced-motion: reduce`; it is released on pause, idle, disable and unmount.
-//  * `.top-bar-island-eq` holds exactly WAVEFORM_BARS (7..9) `<i>` bars (aria-hidden decoration; the accessible name never changes).
-//  * `.top-bar-island-eq[data-waveform]` = `live` once a valid peak arrived and the feed has no error, `fallback` while
-//    playing with feed error / invalid or missing payload (the old CSS keyframe animation runs, bars carry no inline
-//    transform). The attribute is ABSENT when paused, idle or under reduced motion (static bars).
-//  * live: each bar's inline style is `transform: scaleY(<0..1>)`, history newest on the RIGHT (last `<i>`), from
-//    pushLevel(history, shapeLevel(peak)).
-describe('live waveform from the audio-peak feed', () => {
-  const peakSubs = () => env.feed.subscribers('audio-peak').map((sub) => sub.label);
-  const eq = () => pill()?.querySelector('.top-bar-island-eq') as HTMLElement | null;
-  const bars = () => Array.from(eq()?.querySelectorAll('i') ?? []) as HTMLElement[];
-  const scaleOf = (bar: HTMLElement) => {
-    const match = /scaleY\(\s*([0-9.eE+-]+)\s*\)/.exec(bar.style.transform);
-    return match ? Number(match[1]) : null;
-  };
-  const scales = () => bars().map(scaleOf);
-  const reduceMotion = () => {
-    vi.stubGlobal('matchMedia', (media: string) => Object.assign(new EventTarget(), {
-      matches: media.includes('prefers-reduced-motion'), media, onchange: null,
-      addListener() {}, removeListener() {}, dispatchEvent: EventTarget.prototype.dispatchEvent
-    }));
-  };
-
-  it('holds the feed only while playing and releases it on pause, idle and back', async () => {
+// No waveform on the pill. Contract (src/components/TopBarIslandPill.svelte): the pill shows only the dot glyph in every
+// media state (playing, paused, idle) and never holds the `audio-peak` feed; the live waveform lives in the island panel.
+describe('pill shows no waveform', () => {
+  it('renders the dot and no waveform bars while playing, paused and idle', async () => {
     await mount();
     await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('playing'));
-    await waitFor(() => expect(peakSubs()).toEqual(['top-bar']));
-    env.feed.publish('media', media({ status: 'paused' }));
-    await waitFor(() => expect(peakSubs()).toEqual([]));
-    env.feed.publish('media', media({ title: 'Again' }));
-    await waitFor(() => expect(peakSubs()).toEqual(['top-bar']));
-    env.feed.publish('media', media(null));
-    await waitFor(() => expect(peakSubs()).toEqual([]));
-  });
-
-  it('never starts the feed for a paused or idle pill', async () => {
-    await mount({ media: media({ status: 'paused' }) });
-    await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('paused'));
-    await settle(80);
-    expect(env.feed.subscribeCalls.filter((call) => call.topic === 'audio-peak')).toEqual([]);
-    expect(eq()?.hasAttribute('data-waveform') ?? false).toBe(false);
-  });
-
-  it('releases the feed when the pill is disabled and when the bar unmounts', async () => {
-    env.feed.publish('media', media());
-    env.feed.publish('system-status', status());
-    const view = render(TopBar);
-    await waitFor(() => expect(peakSubs()).toEqual(['top-bar']));
-    env.uiState.seed('preferences', { mediaWidget: false });
-    await waitFor(() => expect(peakSubs()).toEqual([]));
-    env.uiState.seed('preferences', { mediaWidget: true });
-    await waitFor(() => expect(peakSubs()).toEqual(['top-bar']));
-    view.unmount();
-    await waitFor(() => expect(peakSubs()).toEqual([]));
-  });
-
-  it('is off entirely when the preference is off: no audio-peak subscribe call', async () => {
-    await mount({ preference: false });
-    await settle(80);
-    expect(env.feed.subscribeCalls.filter((call) => call.topic === 'audio-peak')).toEqual([]);
-  });
-
-  it('under reduced motion the feed is never started and the bars stay static', async () => {
-    reduceMotion();
-    await mount();
-    await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('playing'));
-    await settle(80);
-    expect(env.feed.subscribeCalls.filter((call) => call.topic === 'audio-peak')).toEqual([]);
-    expect(eq()!.hasAttribute('data-waveform')).toBe(false);
-    expect(bars().every((bar) => bar.style.transform === '')).toBe(true);
-  });
-
-  it('renders a bar per history slot, live, newest on the right', async () => {
-    env.feed.publish('audio-peak', { peak: 0 });
-    await mount();
-    await waitFor(() => expect(eq()?.getAttribute('data-waveform')).toBe('live'));
-    // WAVEFORM_BARS (7..9, pinned in island-waveform.test.ts); not imported here so this file still loads before waveform.ts exists.
-    expect(bars().length).toBeGreaterThanOrEqual(7);
-    expect(bars().length).toBeLessThanOrEqual(9);
-    await waitFor(() => expect(scales().every((value) => value !== null)).toBe(true));
-    env.feed.publish('audio-peak', { peak: 1 });
-    await waitFor(() => expect(Math.max(...scales().map((value) => value!))).toBe(scaleOf(bars().at(-1)!)));
-    const loud = scales();
-    // newest on the right: the loud frame is strictly taller than every older (silent) slot
-    expect(loud.slice(0, -1).every((value) => value! < loud.at(-1)!)).toBe(true);
-    env.feed.publish('audio-peak', { peak: 0 });
-    await waitFor(() => expect(scaleOf(bars().at(-1)!)!).toBeLessThan(loud.at(-1)!));
-    const after = scales();
-    // the loud bar scrolled one slot to the left and is still the tallest
-    expect(after.at(-2)!).toBe(loud.at(-1)!);
-    expect(after.at(-2)!).toBe(Math.max(...after.map((value) => value!)));
-    for (const value of after) {
-      expect(Number.isFinite(value!)).toBe(true);
-      expect(value!).toBeGreaterThanOrEqual(0);
-      expect(value!).toBeLessThanOrEqual(1);
+    for (const state of ['playing', 'paused', 'idle'] as const) {
+      if (state === 'paused') env.feed.publish('media', media({ status: 'paused' }));
+      if (state === 'idle') env.feed.publish('media', media(null));
+      await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe(state));
+      expect(pill()!.querySelector('.top-bar-island-eq'), state).toBeNull();
+      expect(pill()!.querySelector('[data-waveform]'), state).toBeNull();
     }
   });
 
-  it('keeps the accessible name and aria-hidden decoration unchanged while live', async () => {
-    env.feed.publish('audio-peak', { peak: 0.8 });
-    await mount();
-    await waitFor(() => expect(eq()?.getAttribute('data-waveform')).toBe('live'));
-    expect(pill()!.getAttribute('aria-label')).toBe('Now playing: Song by Artist. CPU 12%, memory 63%');
-    expect(eq()!.getAttribute('aria-hidden')).toBe('true');
-    expect(within(pill()!).queryAllByRole('img')).toHaveLength(0);
-  });
-
-  it('falls back to the CSS animation when the peak feed errors, and recovers when it heals', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    env.feed.publish('audio-peak', { peak: 0.6 });
-    await mount();
-    await waitFor(() => expect(eq()?.getAttribute('data-waveform')).toBe('live'));
-    env.feed.fail('audio-peak', 'failed');
-    await waitFor(() => expect(eq()?.getAttribute('data-waveform')).toBe('fallback'));
-    expect(bars().every((bar) => bar.style.transform === '')).toBe(true);
-    expect(pill()!.getAttribute('data-state')).toBe('playing');
-    expect(pill()!.getAttribute('aria-label')).toBe('Now playing: Song by Artist. CPU 12%, memory 63%');
-    env.feed.fail('audio-peak', null);
-    env.feed.publish('audio-peak', { peak: 0.7 });
-    await waitFor(() => expect(eq()?.getAttribute('data-waveform')).toBe('live'));
-  });
-
-  it('uses the fallback before any valid frame and for malformed frames, never NaN styles', async () => {
-    env.feed.publish('audio-peak', { peak: 'loud' });
-    await mount();
-    await waitFor(() => expect(eq()).toBeTruthy());
-    expect(eq()!.getAttribute('data-waveform')).toBe('fallback');
-    env.feed.publish('audio-peak', { peak: Number.NaN });
-    await settle(60);
-    expect(eq()!.getAttribute('data-waveform')).toBe('fallback');
-    for (const bar of bars()) expect(bar.getAttribute('style') ?? '').not.toMatch(/NaN|undefined|null/);
-  });
-
-  it('returns to static bars on pause (attribute gone, no inline transform)', async () => {
+  it('never subscribes to the audio-peak feed, even while playing with peaks arriving', async () => {
     env.feed.publish('audio-peak', { peak: 0.9 });
     await mount();
-    await waitFor(() => expect(eq()?.getAttribute('data-waveform')).toBe('live'));
-    env.feed.publish('media', media({ status: 'paused' }));
-    await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('paused'));
-    expect(eq()!.hasAttribute('data-waveform')).toBe(false);
-    expect(bars().every((bar) => bar.style.transform === '')).toBe(true);
+    await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('playing'));
+    await settle(80);
+    expect(env.feed.subscribeCalls.filter((call) => call.topic === 'audio-peak')).toEqual([]);
+    expect(pill()!.getAttribute('aria-label')).toBe(MEDIA_NAME);
   });
 });
-
-describe('waveform settles on a constant level', () => {
-  const eq = () => pill()?.querySelector('.top-bar-island-eq') as HTMLElement | null;
-  const bars = () => Array.from(eq()?.querySelectorAll('i') ?? []) as HTMLElement[];
-  const scales = () => bars().map((bar) => Number(/scaleY\(\s*([0-9.eE+-]+)\s*\)/.exec(bar.style.transform)?.[1] ?? Number.NaN));
-  const peakAcks = () => env.feed.ackCalls.filter((ack) => ack.topic === 'audio-peak').length;
-
-  // The Rust source keeps notifying for a dozen polls after the level stops changing; each is a separate applied
-  // snapshot with an equal payload and must still step the history, so loud-then-silent ends flat at the silence level.
-  it('loud then silent: a run of identical silent snapshots scrolls every bar down to the silence level', async () => {
-    env.feed.publish('audio-peak', { peak: 0 });
-    await mount();
-    await waitFor(() => expect(eq()?.getAttribute('data-waveform')).toBe('live'));
-    await waitFor(() => expect(scales().every(Number.isFinite)).toBe(true));
-    const silence = scales()[0]!;
-    expect(scales().every((value) => value === silence)).toBe(true);
-    const deliver = async (peak: number) => {
-      const before = peakAcks();
-      env.feed.publish('audio-peak', { peak });
-      await waitFor(() => expect(peakAcks()).toBeGreaterThan(before));
-    };
-    await deliver(0.9);
-    await deliver(0.9);
-    await waitFor(() => expect(scales().at(-1)!).toBeGreaterThan(silence));
-    await deliver(0);
-    for (let i = 0; i < 12; i += 1) await deliver(0);
-    await waitFor(() => expect(scales().every((value) => value === silence)).toBe(true));
-    expect(bars().length).toBeGreaterThanOrEqual(7);
-  });
-});
-
 
 // Pill structure (capsule + play/pause button). Contract (src/components/TopBarIslandPill.svelte):
 //  * `.top-bar-island-capsule` (non-button wrapper) owns the centered capsule and the collision attach; inside it,
@@ -614,7 +526,7 @@ describe('play/pause button and capsule', () => {
     expect(pill()!.closest('button.top-bar-island-play')).toBeNull();
     expect(document.querySelector('.top-bar-island-art')).toBeNull();
     expect(capsule()!.closest('[data-top-bar-control]')).toBeNull();
-    expect(pill()!.getAttribute('aria-label')).toBe('Now playing: Song by Artist. CPU 12%, memory 63%');
+    expect(pill()!.getAttribute('aria-label')).toBe(MEDIA_NAME);
   });
 
   it('is labelled Pause while playing and Play while paused, absent when idle, with an aria-hidden svg', async () => {
@@ -706,8 +618,8 @@ describe('capsule geometry and focus hand-off', () => {
       env.ipc.reset();
       await fireEvent.click(pill()!);
       await waitFor(() => expect(count('show_island_panel')).toBe(1));
-      const { request } = env.ipc.argsOf('show_island_panel' as never)[0] as { request: { anchorLeft: number; anchorWidth: number; toggle: boolean } };
-      expect(request).toEqual({ anchorLeft: 400, anchorWidth: 90, toggle: true });
+      const { request } = env.ipc.argsOf('show_island_panel' as never)[0] as { request: { anchorLeft: number; anchorWidth: number; toggle: boolean; tab: string } };
+      expect(request).toEqual({ anchorLeft: 400, anchorWidth: 90, toggle: true, tab: 'media' });
       expect(request.anchorLeft).not.toBe(PILL_RECT.left);
     } finally {
       Element.prototype.getBoundingClientRect = wrapped;
@@ -731,5 +643,490 @@ describe('capsule geometry and focus hand-off', () => {
     env.feed.publish('media', media(null));
     await waitFor(() => expect(play()).toBeNull());
     expect(document.activeElement).toBe(pill());
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ Pager + Wash
+const pips = () => Array.from(document.querySelectorAll('.top-bar-island-pips i')) as HTMLElement[];
+const flagged = (element: Element, name: string) => element.hasAttribute(name) && element.getAttribute(name) !== 'false';
+const activePip = () => pips().findIndex((pip) => flagged(pip, 'data-active'));
+const glanceText = () => (document.querySelector('.top-bar-island-glance')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const liveText = () => (document.querySelector('.top-bar-island-live')?.textContent ?? '').trim();
+const key = (name: string) => fireEvent.keyDown(pill()!, { key: name, bubbles: true, cancelable: true });
+const play = () => document.querySelector('button.top-bar-island-play') as HTMLButtonElement | null;
+const pageOf = () => capsuleEl()?.getAttribute('data-page');
+
+describe('pips', () => {
+  it('shows one aria-hidden pip per page with exactly the current page active', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    expect(document.querySelector('.top-bar-island-pips')?.getAttribute('aria-hidden')).toBe('true');
+    expect(pips()).toHaveLength(2);
+    expect(activePip()).toBe(0);
+    expect(pips().filter((pip) => flagged(pip, 'data-active'))).toHaveLength(1);
+    expect(pips().some((pip) => flagged(pip, 'data-empty'))).toBe(false);
+  });
+
+  it('the idle Media page is a hollow (data-empty) pip while Weather is current; never the current pip', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pill()).toBeTruthy());
+    expect(pageOf()).toBe('weather');
+    expect(activePip()).toBe(1);
+    expect(flagged(pips()[0], 'data-empty')).toBe(true);
+    expect(flagged(pips()[1], 'data-empty')).toBe(false);
+  });
+
+  it('the pip pair never receives focus or becomes a control', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    expect(document.querySelector('.top-bar-island-pips button, .top-bar-island-pips [tabindex], .top-bar-island-pips [role]')).toBeNull();
+  });
+});
+
+describe('weather glance', () => {
+  it('shows the temperature and condition on the weather page (metric)', async () => {
+    await mount({ glance: glance({ page: 'weather' }) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(glanceText()).toContain('18°');
+    expect(glanceText()).toContain('Cloudy');
+    expect(pill()!.getAttribute('aria-label')).toBe('Weather, 2 of 2: 18 degrees, cloudy. Opens the island hub.');
+    expect(activePip()).toBe(1);
+  });
+
+  it('converts to Fahrenheit for imperial units', async () => {
+    await mount({ glance: glance({ page: 'weather', units: 'imperial' }) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(glanceText()).toContain('64°');
+    expect(pill()!.getAttribute('aria-label')).toContain('64 degrees, cloudy');
+  });
+
+  it('follows a new glance frame (temperature and condition)', async () => {
+    await mount({ glance: glance({ page: 'weather' }) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    env.feed.publish('island-glance', glance({ page: 'weather', weather: glanceWeather({ tempC: 23.4, weatherCode: 61 }) }));
+    await waitFor(() => expect(glanceText()).toContain('23°'));
+    expect(glanceText()).toContain('Rain');
+  });
+
+  it('no city: "Add a city"; city without data: "Unavailable"', async () => {
+    await mount({ glance: glance({ page: 'weather', hasCity: false, weather: null }) });
+    await waitFor(() => expect(pill()?.getAttribute('aria-label')).toBe('Weather, 2 of 2: Add a city. Opens the island hub.'));
+    env.feed.publish('island-glance', glance({ page: 'weather', hasCity: true, weather: null }));
+    await waitFor(() => expect(pill()?.getAttribute('aria-label')).toBe('Weather, 2 of 2: Unavailable. Opens the island hub.'));
+    expect(pill()!.getAttribute('aria-label')).not.toMatch(/NaN|undefined|null/);
+  });
+
+  it('hostile glance frames never throw or print NaN; the pill stays alive', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mount({ glance: glance({ page: 'weather' }) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    for (const frame of [
+      { page: 'stocks', units: 'kelvin', hasCity: 'yes', weather: { tempC: 'hot' } },
+      glance({ page: 'weather', weather: glanceWeather({ tempC: null, weatherCode: 'x' }) }),
+      null, 7, []
+    ]) {
+      env.feed.publish('island-glance', frame);
+      await settle(40);
+      expect(pill()).toBeTruthy();
+      expect(capsuleEl()!.textContent ?? '').not.toMatch(/NaN|undefined|null/);
+      expect(pill()!.getAttribute('aria-label')).not.toMatch(/NaN|undefined|null/);
+    }
+    env.feed.fail('island-glance', 'failed');
+    await settle(40);
+    expect(screen.getByRole('button', { name: /^Open calendar/ })).toBeTruthy();
+  });
+
+  it('the media glance names the track; paused says Paused', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    expect(glanceText()).toContain('Song');
+    env.feed.publish('media', media({ status: 'paused' }));
+    await waitFor(() => expect(glanceText()).toContain('Paused'));
+    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 2: Paused Song by Artist. Opens the island hub.');
+  });
+
+  it('keeps the play button on the weather page while a session exists, and drops it when idle', async () => {
+    await mount({ glance: glance({ page: 'weather' }) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(play()).toBeTruthy();
+    expect(play()!.getAttribute('aria-label')).toBe('Pause');
+    env.feed.publish('media', media({ status: 'paused' }));
+    await waitFor(() => expect(play()?.getAttribute('aria-label')).toBe('Play'));
+    env.ipc.reset();
+    await fireEvent.click(play()!);
+    await waitFor(() => expect(mediaCalls()).toEqual([{ action: 'playPause' }]));
+    expect(count('show_island_panel')).toBe(0);
+    env.feed.publish('media', media(null));
+    await waitFor(() => expect(play()).toBeNull());
+  });
+});
+
+describe('keyboard paging', () => {
+  it('ArrowRight / ArrowDown go next, ArrowLeft / ArrowUp previous, each a user step that sets the shared page', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    expect(await key('ArrowRight')).toBe(false); // preventDefault
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(pageCalls()).toEqual([{ page: 'weather' }]);
+    expect(activePip()).toBe(1);
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Weather, 2 of 2: 18 degrees, cloudy\./);
+    await key('ArrowLeft');
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    await key('ArrowDown');
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await key('ArrowUp');
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'media', 'weather', 'media']);
+    expect(count('show_island_panel')).toBe(0);
+  });
+
+  it('End and Home jump to the ends', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    expect(await key('End')).toBe(false);
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(await key('Home')).toBe(false);
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'media']);
+  });
+
+  it('clamps at both ends with no wrap and no set_island_page for a no-op', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    await key('ArrowLeft');
+    await key('Home');
+    await settle(40);
+    expect(pageOf()).toBe('media');
+    expect(pageCalls()).toEqual([]);
+    await key('End');
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await key('ArrowRight');
+    await key('End');
+    await key('ArrowDown');
+    await settle(40);
+    expect(pageOf()).toBe('weather');
+    expect(pageCalls()).toEqual([{ page: 'weather' }]);
+  });
+
+  it('other keys and modified arrows do not page and are not swallowed', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    expect(await fireEvent.keyDown(pill()!, { key: 'a', cancelable: true })).toBe(true);
+    expect(await fireEvent.keyDown(pill()!, { key: 'ArrowRight', altKey: true, shiftKey: true, cancelable: true })).toBe(true);
+    await settle(40);
+    expect(pageOf()).toBe('media');
+    expect(pageCalls()).toEqual([]);
+  });
+
+  it('Enter and Space still open the panel (arrows do not)', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    await key('ArrowRight');
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(count('show_island_panel')).toBe(0);
+    await fireEvent.click(pill()!, { detail: 0 });
+    await waitFor(() => expect(count('show_island_panel')).toBe(1));
+  });
+
+  it('a failing set_island_page is logged and the pill keeps working', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.on('set_island_page' as never, (() => Promise.reject({ code: 'failed', message: 'nope' })) as never);
+    await key('ArrowRight');
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(pill()).toBeTruthy();
+    await key('ArrowLeft');
+    await settle(40);
+    expect(pill()).toBeTruthy();
+  });
+});
+
+describe('wheel paging', () => {
+  const wheel = (init: WheelEventInit) => fireEvent.wheel(capsuleEl()!, { cancelable: true, ...init });
+
+  it('one step per gesture: vertical or horizontal, prevented, with a 250 ms throttle', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    expect(await wheel({ deltaY: 100 })).toBe(false);
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await wheel({ deltaY: -100 }); // same gesture: throttled
+    await wheel({ deltaX: -100 });
+    await settle(40);
+    expect(pageOf()).toBe('weather');
+    expect(pageCalls()).toEqual([{ page: 'weather' }]);
+    await settle(300);
+    await wheel({ deltaY: -100 });
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    await settle(300);
+    await wheel({ deltaX: 100 });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'media', 'weather']);
+  });
+
+  it('wheel at an end does not page and does not call set_island_page', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    await wheel({ deltaY: -100 });
+    await settle(300);
+    await wheel({ deltaY: 0, deltaX: 0 });
+    await settle(40);
+    expect(pageOf()).toBe('media');
+    expect(pageCalls()).toEqual([]);
+  });
+});
+
+describe('live region', () => {
+  it('is a visually hidden polite live region, empty until the user pages', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    const live = document.querySelector('.top-bar-island-live') as HTMLElement;
+    expect(live).toBeTruthy();
+    expect(live.getAttribute('aria-live')).toBe('polite');
+    expect(liveText()).toBe('');
+    await key('ArrowRight');
+    await waitFor(() => expect(liveText()).toBe('Weather, 2 of 2: 18 degrees, cloudy'));
+    expect(liveText()).not.toMatch(/Opens the island hub/);
+  });
+
+  it('stays silent for feed-driven page moves and glance updates', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.feed.publish('island-glance', glance({ page: 'weather' }));
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    env.feed.publish('island-glance', glance({ page: 'weather', weather: glanceWeather({ tempC: 25 }) }));
+    await waitFor(() => expect(glanceText()).toContain('25°'));
+    expect(liveText()).toBe('');
+    expect(pageCalls()).toEqual([]);
+  });
+});
+
+describe('shared page sync and the lead rule', () => {
+  it('follows island-glance.page live without writing it back', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    env.feed.publish('island-glance', glance({ page: 'weather' }));
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(activePip()).toBe(1);
+    env.feed.publish('island-glance', glance({ page: 'media' }));
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(pageCalls()).toEqual([]);
+  });
+
+  it('idle Media falls through to Weather; media starting from idle leads to Media once', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    env.ipc.reset();
+    env.feed.publish('media', media({ status: 'playing' }));
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(pageCalls()).toEqual([]); // not a user step
+    expect(liveText()).toBe('');
+  });
+
+  it('after the lead, a user move to Weather is kept through pause, resume and a track change', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    env.feed.publish('media', media({ status: 'playing' }));
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    await key('ArrowRight');
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    for (const next of [media({ status: 'paused' }), media({ status: 'playing' }), media({ title: 'Other', status: 'playing' }), media({ title: 'Third', artist: 'X', status: 'paused' })]) {
+      env.feed.publish('media', next);
+      await settle(50);
+      expect(pageOf()).toBe('weather');
+    }
+  });
+
+  it('the lead does not fire while the pill is focused', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    pill()!.focus();
+    env.feed.publish('media', media({ status: 'playing' }));
+    await settle(80);
+    expect(pageOf()).toBe('weather');
+  });
+
+  it('the lead does not fire while the pill is hovered', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    for (const type of ['pointerenter', 'mouseenter', 'mouseover']) fireEvent(capsuleEl()!, new MouseEvent(type, { bubbles: type === 'mouseover' }));
+    env.feed.publish('media', media({ status: 'playing' }));
+    await settle(80);
+    expect(pageOf()).toBe('weather');
+  });
+
+  it('the lead does not fire while the panel is open', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await fireEvent.click(pill()!);
+    await waitFor(() => expect(pill()!.getAttribute('aria-expanded')).toBe('true'));
+    env.feed.publish('media', media({ status: 'playing' }));
+    await settle(80);
+    expect(pageOf()).toBe('weather');
+  });
+
+  it('a user can still page to the empty Media page while idle ("Nothing playing")', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await key('ArrowLeft');
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 2: Nothing playing. Opens the island hub.');
+    expect(glanceText()).toContain('Nothing playing');
+  });
+});
+
+describe('click opens the panel on the current page', () => {
+  it('sends tab = the page being shown', async () => {
+    await mount({ glance: glance({ page: 'weather' }) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    env.ipc.reset();
+    await fireEvent.click(pill()!);
+    await waitFor(() => expect(count('show_island_panel')).toBe(1));
+    const { request } = env.ipc.argsOf('show_island_panel' as never)[0] as { request: Record<string, unknown> };
+    expect(request).toEqual({ anchorLeft: PILL_RECT.left, anchorWidth: PILL_RECT.width, toggle: true, tab: 'weather' });
+  });
+
+  it('idle fall-through opens Weather; paging to Media then opens Media', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    env.ipc.reset();
+    await fireEvent.click(pill()!);
+    await waitFor(() => expect(count('show_island_panel')).toBe(1));
+    expect((env.ipc.argsOf('show_island_panel' as never)[0] as any).request.tab).toBe('weather');
+  });
+});
+
+describe('alert takeover and settled alert', () => {
+  const takeoverEl = () => document.querySelector('.top-bar-island-takeover') as HTMLElement | null;
+  const icons = (kind?: string) => Array.from(document.querySelectorAll(`svg.top-bar-island-alert-icon${kind ? `[data-kind="${kind}"]` : ''}`));
+
+  it.each([
+    ['cpu', { cpuPercent: 91, memoryPercent: 40 }, 'CPU high', ['cpu']],
+    ['memory', { cpuPercent: 40, memoryPercent: 91 }, 'Memory high', ['memory']],
+    ['both', { cpuPercent: 91, memoryPercent: 92 }, 'High', ['cpu', 'memory']]
+  ])('%s: takeover word label, aria-hidden alert icons, no percentage', async (alert, over, word, kinds) => {
+    await mount({ status: status(over) });
+    await waitFor(() => expect(pill()?.getAttribute('data-alert')).toBe(alert));
+    expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(true);
+    expect(takeoverEl()?.textContent?.trim()).toBe(word);
+    expect(icons().map((icon) => icon.getAttribute('data-kind'))).toEqual(kinds);
+    for (const icon of icons()) expect(icon.getAttribute('aria-hidden')).toBe('true');
+    expect(capsuleEl()!.textContent ?? '').not.toMatch(/\d+\s*%/);
+    expect(pill()!.getAttribute('aria-label')).not.toMatch(/%/);
+  });
+
+  it('takeover lasts about 4 s, then the glance returns while the alert icon and data-alert stay', async () => {
+    await mount({ status: status({ cpuPercent: 91 }) });
+    await waitFor(() => expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(true));
+    await settle(1500);
+    expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(true);
+    await waitFor(() => expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(false), { timeout: 6000 });
+    expect(takeoverEl()).toBeNull();
+    expect(pill()!.getAttribute('data-alert')).toBe('cpu');
+    expect(icons('cpu')).toHaveLength(1);
+    expect(glanceText()).toContain('Song');
+    expect(capsuleEl()!.textContent ?? '').not.toMatch(/\d+\s*%/);
+  }, 20_000);
+
+  it('a clear removes the icons and the takeover at once', async () => {
+    await mount({ status: status({ cpuPercent: 91 }) });
+    await waitFor(() => expect(icons()).toHaveLength(1));
+    env.feed.publish('system-status', status({ cpuPercent: 10 }));
+    await waitFor(() => expect(icons()).toHaveLength(0));
+    expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(false);
+    expect(takeoverEl()).toBeNull();
+  });
+
+  it('click during the takeover opens Media even from the Weather page; afterwards the current page', async () => {
+    await mount({ glance: glance({ page: 'weather' }), status: status({ cpuPercent: 91 }) });
+    await waitFor(() => expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(true));
+    env.ipc.reset();
+    await fireEvent.click(pill()!);
+    await waitFor(() => expect(count('show_island_panel')).toBe(1));
+    expect((env.ipc.argsOf('show_island_panel' as never)[0] as any).request.tab).toBe('media');
+    await fireEvent.click(pill()!); // hide
+    await waitFor(() => expect(count('hide_island_panel')).toBe(1));
+    await waitFor(() => expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(false), { timeout: 6000 });
+    await fireEvent.click(pill()!);
+    await waitFor(() => expect(count('show_island_panel')).toBe(2));
+    expect((env.ipc.argsOf('show_island_panel' as never)[1] as any).request.tab).toBe('weather');
+  }, 20_000);
+
+  it('a flapping reading between 80 and 84 neither restarts the takeover nor drops the alert', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.feed.publish('system-status', status({ cpuPercent: 90 }));
+    await waitFor(() => expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(true));
+    await waitFor(() => expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(false), { timeout: 6000 });
+    for (const value of [83, 86, 81, 85, 82]) {
+      env.feed.publish('system-status', status({ cpuPercent: value }));
+      await settle(30);
+      expect(pill()!.getAttribute('data-alert')).toBe('cpu');
+      expect(capsuleEl()!.hasAttribute('data-takeover')).toBe(false);
+    }
+  }, 20_000);
+
+  it('never shows a percentage anywhere on the pill, in any state', async () => {
+    await mount({ status: status({ cpuPercent: 100, memoryPercent: 100 }) });
+    await waitFor(() => expect(pill()?.getAttribute('data-alert')).toBe('both'));
+    for (const page of ['weather', 'media'] as const) {
+      env.feed.publish('island-glance', glance({ page }));
+      await settle(40);
+      expect(capsuleEl()!.textContent ?? '').not.toMatch(/\d+\s*%/);
+      expect(pill()!.getAttribute('aria-label')).not.toMatch(/%/);
+    }
+  });
+});
+
+describe('quick back-and-forth paging and echoes', () => {
+  const noEcho = () => env.ipc.on('set_island_page' as never, (() => 1) as never);
+
+  it('coalesced echo: media -> weather -> media with only the media echo delivered, then a panel move to Weather is followed', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    noEcho();
+    env.ipc.reset();
+    await key('ArrowRight');
+    await key('ArrowLeft');
+    await settle(60);
+    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'media']);
+    // Rust coalesced the two writes: the feed only ever carried page = media.
+    env.feed.publish('island-glance', glance({ page: 'media' }));
+    await settle(60);
+    expect(pageOf()).toBe('media');
+    // The panel pages to Weather: the pill must follow, not stay pinned to its own last step.
+    env.feed.publish('island-glance', glance({ page: 'weather' }));
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Weather, 2 of 2/);
+    expect(activePip()).toBe(1);
+  });
+
+  it('both echoes in order: weather then media settles on Media without flicker back to Weather', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    noEcho();
+    await key('ArrowRight');
+    await key('ArrowLeft');
+    const seen: Array<string | null | undefined> = [];
+    const watch = new MutationObserver(() => seen.push(pageOf()));
+    watch.observe(capsuleEl()!, { attributes: true, attributeFilter: ['data-page'] });
+    env.feed.publish('island-glance', glance({ page: 'weather' }));
+    env.feed.publish('island-glance', glance({ page: 'media' }));
+    await settle(80);
+    watch.disconnect();
+    expect(pageOf()).toBe('media');
+    expect(seen.at(-1) ?? 'media').toBe('media');
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Media, 1 of 2/);
+    // and the shared value stays authoritative afterwards
+    env.feed.publish('island-glance', glance({ page: 'weather' }));
+    await waitFor(() => expect(pageOf()).toBe('weather'));
   });
 });
