@@ -65,6 +65,7 @@
   /* Motion. Surfaces enter on a spring (generated below); exits are short and accelerate;
      press and hover stay on the standard curve. Only opacity and transform move. */
   --js-duration-press: 50ms;
+  --js-duration-waveform-frame: 50ms; /* Live waveform frame blend, tied to the feed cadence, not press feedback. */
   --js-duration-fast: 120ms;
   --js-duration-normal: 160ms;
   --js-duration-slow: 200ms;
@@ -179,6 +180,7 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --js-duration-press: 1ms;
+    --js-duration-waveform-frame: 1ms;
     --js-duration-fast: 1ms;
     --js-duration-normal: 1ms;
     --js-duration-slow: 1ms;

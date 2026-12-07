@@ -538,10 +538,10 @@ it('TopBar snipping launcher renders the supplied crop SVG with theme-inherited 
   expect(icon!.getAttribute('fill')).toBe('currentColor');
   expect(icon!.getAttribute('aria-hidden')).toBe('true');
   expect(icon!.getAttribute('focusable')).toBe('false');
-  // Independent fixture: the user-supplied crop_24dp ... wght300 SVG path,
+  // Independent fixture: the Material Symbols crop wght400 SVG path chosen by the user,
   // not the shared registry under test (which would allow a wrong asset to pass).
   expect(icon!.querySelector('path')?.getAttribute('d')).toBe(
-    'M690-50v-160H282.31Q252-210 231-231q-21-21-21-51.31V-690H50v-60h160v-160h60v627.69q0 4.62 3.85 8.46 3.84 3.85 8.46 3.85H910v60H750v160h-60Zm0-280v-347.69q0-4.62-3.85-8.46-3.84-3.85-8.46-3.85H330v-60h347.69Q708-750 729-729q21 21 21 51.31V-330h-60Z'
+    'M680-40v-160H280q-33 0-56.5-23.5T200-280v-400H40v-80h160v-160h80v640h640v80H760v160h-80Zm0-320v-320H360v-80h320q33 0 56.5 23.5T760-680v320h-80Z'
   );
 });
 

@@ -9,7 +9,9 @@ import { resolveSurfaceFromLabel, shellSurfaceMetadata } from '../dist-tests/lib
 // PRD-32 / BB-09 / WIN-25 wiring contracts for the notification center + Do Not Disturb, built from structured data
 // (JSON, compiled modules). The Rust-side registration guards (feed topic, handlers, privacy, banner gate, lazy
 // window) live in src-tauri/tests/notification_center_wiring.rs; the surface's rendering, polling and hostile-text
-// behaviour is asserted by tests/components/notification-center-surface.test.ts.
+// behaviour is asserted by tests/components/notification-center-surface.test.ts (icon/fallback tile, close + Escape,
+// aria-expanded, data-unread, data-dismiss-id), notification-center-logic.test.ts (strict iconUrl parser) and
+// top-bar-notification-bell.test.ts (dot badge, aria-hidden); the generated-bindings iconUrl guard is in the Rust wiring test.
 const exists = (relative) => existsSync(new URL(`../${relative}`, import.meta.url));
 const commandList = () => {
   const parsed = JSON.parse(readRepoFile('src-tauri/ipc/commands.json'));
@@ -60,34 +62,6 @@ test('the renderer resolves and titles the surface', () => {
   const meta = shellSurfaceMetadata['notification-center'];
   assert.ok(meta, 'surface metadata exists');
   assert.ok(meta.title.length > 0 && meta.subtitle.length > 0);
-});
-
-test('the renderer entry contract carries a required iconUrl and the surface wires icon, close and dense rows', () => {
-  const parser = readRepoFile('src/features/notifications/notificationCenter.ts');
-  assert.match(parser, /iconUrl: string/, 'NotificationEntry.iconUrl is a required string');
-  assert.match(parser, /typeof iconUrl !== 'string'/, 'the strict parser rejects a missing or non-string iconUrl');
-  const surface = readRepoFile('src/components/NotificationCenterSurface.svelte');
-  assert.match(surface, /iconSrc\(/, 'icons go through iconSrc (valid icon-protocol urls only, failure fallback)');
-  assert.match(surface, /markIconFailed\(/, 'a failed icon load falls back to the tile');
-  assert.match(surface, /label="Close notifications"/, 'the header has the shared close IconButton');
-  assert.match(surface, /IPC_COMMANDS\.hideNotificationCenter/, 'close and Escape both ask the shell to hide');
-  assert.match(surface, /aria-expanded/, 'dense rows expose their expanded state');
-  assert.match(surface, /data-unread/, 'unread rows are flagged');
-  assert.match(surface, /data-dismiss-id/, 'the dismiss hook stays');
-  assert.match(surface, /data-notification-icon-fallback/, 'the initial tile has its hook');
-});
-
-test('the top bar bell badge is a dot that opens into the number (A1) and stays a single aria-hidden element', () => {
-  const bell = readRepoFile('src/components/TopBarNotificationBell.svelte');
-  assert.match(bell, /data-notification-badge/);
-  assert.match(bell, /data-badge-state/, 'the resting state is exposed for tests');
-  assert.match(bell, /aria-hidden="true"/, 'the accessible name stays the single source of the count');
-});
-
-test('the generated bindings give NotificationEntry the iconUrl field', () => {
-  const bindings = readRepoFile('src/ipc/bindings.ts');
-  const entry = bindings.slice(bindings.indexOf('export type NotificationEntry'), bindings.indexOf('};', bindings.indexOf('export type NotificationEntry')));
-  assert.match(entry, /iconUrl: string/, 'run npm run bindings:generate after the Rust model change');
 });
 
 test('activate_notification is allowed for the flyout window only and is bound for the renderer', () => {

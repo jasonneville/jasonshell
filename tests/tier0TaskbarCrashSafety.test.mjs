@@ -60,12 +60,14 @@ test('appbar cleanup finishes restore through finish_taskbar_restore after all s
 });
 
 test('initial hide persists the marker before hiding', () => {
-  markerBeforeHide('hide_primary_taskbar_if_needed');
+  // Startup hide: legacy primary suppression, the shared closure-based hide, and the locked marker+hide writer.
+  for (const name of ['hide_primary_taskbars_if_needed', 'hide_taskbars_if_needed', 'hide_taskbar_with_marker']) markerBeforeHide(name);
 });
 
 test('re-hide paths (enforce / reconcile) persist the marker before hiding', () => {
   markerBeforeHide('enforce_taskbar_hidden');
   markerBeforeHide('reconcile_owned_taskbars');
+  markerBeforeHide('reconcile_primary_taskbar_ownership');
 });
 
 test('startup classification consults the marker via effective_originally_visible', () => {

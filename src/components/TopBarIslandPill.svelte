@@ -368,7 +368,7 @@
 
   /* About one and a half feed steps, linear: consecutive frames blend instead of snapping, yet beats keep their height. */
   .top-bar-island-eq[data-waveform='live'] i {
-    transition: transform 50ms linear;
+    transition: transform var(--js-duration-waveform-frame) linear;
   }
 
   .top-bar-island[data-state='playing'] .top-bar-island-eq[data-waveform='fallback'] i {

@@ -23,6 +23,7 @@ Tokens plus Svelte 5 runes primitives shared by every JasonShell surface.
 | `--js-space-{0-5,1,1-5,2,3,4,5,6,8}` | 4px grid with 2px and 6px half steps. |
 | `--js-control-{sm,md,lg}`, `--js-target-min` | 24/28/32. Compact density lowers md/lg; nothing goes below 24. |
 | `--js-duration-{press,fast,normal,slow}`, `--js-ease-{standard,decelerate,accelerate}` | Press, hover and state changes. Reduced motion collapses every duration. |
+| `--js-duration-waveform-frame` | 50 ms live waveform frame blend (island equalizer), tied to the feed cadence. Collapses under reduced motion. |
 | `--js-duration-spring-{enter,settle}`, `--js-ease-spring-{enter,settle}` | Generated springs. `enter` overshoots slightly (panels, menus), `settle` does not (dialogs). Nothing else springs. |
 | `--js-duration-exit`, `--js-ease-exit` | Closing: 140 ms, accelerating, never a spring. |
 | `--js-elevation-{1,2,3}` | Controls, menus and tooltips, panels and dialogs. |
