@@ -127,6 +127,9 @@ pub(crate) enum IconSource {
     Search,
     /// Notification center entries (app user model id, or the shell's own marker).
     Notification,
+    /// Media session app icons (source app user model id) and album art (track key). Art keys are hashed by the
+    /// caller so track text is never stored as a key.
+    Media,
 }
 
 struct SourcePolicy {
@@ -136,12 +139,13 @@ struct SourcePolicy {
 }
 
 impl IconSource {
-    const ALL: [IconSource; 5] = [
+    const ALL: [IconSource; 6] = [
         Self::Window,
         Self::Stack,
         Self::Process,
         Self::Search,
         Self::Notification,
+        Self::Media,
     ];
 
     fn index(self) -> usize {
@@ -151,6 +155,7 @@ impl IconSource {
             Self::Process => 2,
             Self::Search => 3,
             Self::Notification => 4,
+            Self::Media => 5,
         }
     }
 
@@ -182,6 +187,12 @@ impl IconSource {
             // One entry per toast app; a failed extraction is retried only after a minute.
             Self::Notification => SourcePolicy {
                 capacity: 256,
+                positive_ttl: half_hour,
+                negative_ttl: Duration::from_secs(60),
+            },
+            // App icons plus a few recent tracks' art; a failed read is retried after a minute.
+            Self::Media => SourcePolicy {
+                capacity: 128,
                 positive_ttl: half_hour,
                 negative_ttl: Duration::from_secs(60),
             },
@@ -223,7 +234,7 @@ pub(crate) struct IconStoreStats {
 
 pub(crate) struct IconStore {
     blobs: Mutex<Lru<IconHash, Arc<[u8]>>>,
-    sources: [Mutex<Lru<String, SourceEntry>>; 5],
+    sources: [Mutex<Lru<String, SourceEntry>>; 6],
     inflight: Mutex<HashMap<(usize, String), Arc<Flight>>>,
     pub(crate) stats: IconStoreStats,
 }
@@ -257,6 +268,11 @@ impl IconStore {
         }
         drop(blobs);
         Some(IconRef::new(hash))
+    }
+
+    /// True while the blob behind `icon` is retained (marks it recently used).
+    pub(crate) fn is_retained(&self, icon: &IconRef) -> bool {
+        lock(&self.blobs).get(&icon.hash).is_some()
     }
 
     /// Bytes for `hash`, if still retained. Marks the blob recently used.

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import test from 'node:test';
 import { resultsPath } from '../support/browser.mjs';
 import { useBrowser, withFixture } from '../support/harness.mjs';
+import { contrastWithWhite, decodePng, solidPng } from '../support/png.mjs';
 
 // Island pill journeys in real Chromium. Two production surfaces, each behind the real @tauri-apps/api transport:
 //  * `top-bar-island`: the production TopBar. The centered pill follows the `media` + `system-status` feeds (data-state,
@@ -43,7 +44,8 @@ const shot = async (page, name) => {
 const pill = (page) => page.getByRole('button', { name: /^(Now playing|Nothing playing)/ });
 const pillAttr = (page, name) => pill(page).getAttribute(name);
 const BAR_VIEWPORT = { contextOptions: { viewport: { width: 1280, height: 120 } } };
-const PANEL_VIEWPORT = { contextOptions: { viewport: { width: 380, height: 260 } } };
+// 380x292 logical px: the D1 panel (src-tauri island_panel/placement.rs PANEL_HEIGHT_LOGICAL) grew by the waveform strip row.
+const PANEL_VIEWPORT = { contextOptions: { viewport: { width: 380, height: 292 } } };
 
 // ------------------------------------------------------------------------------------------------ the pill in the bar
 
@@ -507,17 +509,319 @@ test('panel: hostile and very long track text stays text and never overflows the
       y: document.documentElement.scrollHeight > document.documentElement.clientHeight + 1
     }));
     assert.equal(overflow.x, false, 'no horizontal overflow');
-    assert.equal(overflow.y, false, 'the 380x260 window still fits (title is clamped)');
+    assert.equal(overflow.y, false, 'the 380x292 window still fits (title is clamped)');
     for (const name of ['Previous track', 'Pause', 'Next track']) assert.equal(await transport(page, name).isVisible(), true, name);
     await panelShot(page, 'panel-long-title');
   });
 });
 
 test('panel: forced 2x scale (the other half of the DPI matrix) still fits without scrolling', async () => {
-  await withFixture(PANEL, 'dpr-2', { contextOptions: { viewport: { width: 380, height: 260 }, deviceScaleFactor: 2 } }, async ({ page, base }) => {
+  await withFixture(PANEL, 'dpr-2', { contextOptions: { viewport: { width: 380, height: 292 }, deviceScaleFactor: 2 } }, async ({ page, base }) => {
     await open(page, base);
     await dialog(page).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight + 1), false);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+  });
+});
+
+// ------------------------------------------------------------------------------------- D1 duotone panel (art, icon, strip)
+// Contract: tests/components/island-panel-duotone.test.ts (DOM + feed lifecycle). Here: what only a real engine can prove.
+const ICON_URL = `http://icon.localhost/${'a'.repeat(32)}`;
+const ART_URL = `http://icon.localhost/${'0123456789abcdef'.repeat(2)}`;
+const ART_QUERY = '?art=1';
+const strip = (page) => page.getByTestId('island-waveform');
+const BAR_SELECTOR = '[data-testid="island-waveform"] i';
+const peak = (page, value) => page.evaluate((v) => window.fixture.publishPeak(v), value);
+const subscribers = (page, topic) => page.evaluate((name) => window.fixture.subscribers(name), topic);
+const openPanel = async (page, base, query = ART_QUERY) => {
+  await open(page, base, query);
+  await dialog(page).waitFor();
+  await strip(page).waitFor();
+};
+const layout = (page) => page.evaluate((barSelector) => {
+  const box = (element) => {
+    const r = element.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, cx: (r.left + r.right) / 2 };
+  };
+  const one = (selector) => { const element = document.querySelector(selector); return element ? box(element) : null; };
+  const toggle = Array.from(document.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Pause' || button.getAttribute('aria-label') === 'Play');
+  return {
+    panel: one('[role="dialog"]'),
+    strip: one('[data-testid="island-waveform"]'),
+    bars: Array.from(document.querySelectorAll(barSelector)).map(box),
+    transport: one('.island-transport'),
+    toggle: toggle ? box(toggle) : null,
+    meta: one('.island-media-meta'),
+    art: one('[data-testid="island-art"]'),
+    viewport: { width: window.innerWidth, height: window.innerHeight }
+  };
+}, BAR_SELECTOR);
+// Opacity of an element up to (excluding) the dialog: what the strip itself contributes, not the panel enter motion.
+const effectiveOpacity = (page, selector) => page.evaluate((query) => {
+  let element = document.querySelector(query);
+  const dialogElement = document.querySelector('[role="dialog"]');
+  let value = 1;
+  while (element && element !== dialogElement) { value *= Number(getComputedStyle(element).opacity); element = element.parentElement; }
+  return value;
+}, selector);
+const barHeights = (page) => layout(page).then((geometry) => geometry.bars.map((bar) => bar.height));
+const assertCentredStrip = (geometry, label) => {
+  const { panel, strip: stripBox, bars, transport, toggle } = geometry;
+  assert.ok(stripBox && stripBox.width > 0 && stripBox.height > 0, `${label}: strip is rendered`);
+  assert.ok(Math.abs(stripBox.cx - panel.cx) <= 2, `${label}: strip centre ${stripBox.cx} vs panel centre ${panel.cx}`);
+  assert.ok(stripBox.right > panel.left + panel.width * 0.6, `${label}: strip right edge ${stripBox.right} must pass 60% of the panel (not left-aligned)`);
+  assert.ok(stripBox.left < panel.cx && stripBox.right > panel.cx, `${label}: strip straddles the panel axis`);
+  assert.ok(stripBox.left >= panel.left - 0.5 && stripBox.right <= panel.right + 0.5, `${label}: strip stays inside the panel`);
+  assert.ok(stripBox.width >= panel.width * 0.5, `${label}: strip is wide enough to read as a timeline (${stripBox.width})`);
+  assert.ok(stripBox.height >= 14 && stripBox.height <= 26, `${label}: strip is ~18-22px tall (${stripBox.height})`);
+  assert.equal(bars.length, 32, `${label}: exactly 32 bars`);
+  assert.ok(bars.every((bar) => bar.width > 0), `${label}: every bar has width`);
+  for (let i = 1; i < bars.length; i += 1) assert.ok(bars[i].left >= bars[i - 1].left, `${label}: bars run left to right`);
+  assert.ok(bars[0].left >= stripBox.left - 0.5 && bars[31].right <= stripBox.right + 0.5, `${label}: bars fill the strip`);
+  assert.ok(Math.abs((bars[0].left + bars[31].right) / 2 - panel.cx) <= 3, `${label}: the bars themselves are centred`);
+  assert.ok(Math.abs(toggle.cx - stripBox.cx) <= 2.5, `${label}: strip shares the centred transport axis (${toggle.cx} vs ${stripBox.cx})`);
+  assert.ok(stripBox.top >= geometry.meta.bottom - 0.5, `${label}: strip is its own row below the meta row`);
+  assert.ok(stripBox.bottom <= transport.top + 0.5, `${label}: strip sits above the transport`);
+  assert.ok(geometry.art.bottom <= stripBox.bottom, `${label}: strip is below the art tile top`);
+};
+
+test('panel D1: art session renders backdrop, art tile, source icon, a centred 32-bar strip and no green dot in 380x292', async () => {
+  await withFixture(PANEL, 'd1-art', PANEL_VIEWPORT, async ({ page, base }) => {
+    await openPanel(page, base);
+    await page.waitForFunction(() => Array.from(document.images).every((image) => image.complete));
+    const backdrop = page.getByTestId('island-backdrop');
+    await backdrop.waitFor();
+    assert.equal(await backdrop.getAttribute('data-art'), 'image');
+    const geometry = await layout(page);
+    const back = await backdrop.boundingBox();
+    assert.ok(back.width >= geometry.panel.width - 2 && back.height >= geometry.panel.height - 2, `backdrop covers the panel (${back.width}x${back.height})`);
+    assert.equal(await page.locator('feColorMatrix').count() > 0 && await page.locator('feComponentTransfer').count() > 0, true, 'gradient-map SVG filter present');
+
+    const tile = page.getByTestId('island-art').locator('img');
+    assert.equal(await tile.getAttribute('src'), ART_URL);
+    assert.equal(await tile.evaluate((image) => image.naturalWidth > 0), true, 'art loaded');
+    const tileBox = await page.getByTestId('island-art').boundingBox();
+    assert.ok(Math.abs(tileBox.width - 52) <= 1 && Math.abs(tileBox.height - 52) <= 1, `52px art tile (${tileBox.width}x${tileBox.height})`);
+
+    const icon = dialog(page).locator('img.island-media-app-icon');
+    assert.equal(await icon.getAttribute('src'), ICON_URL);
+    assert.equal(await icon.getAttribute('alt'), '');
+    assert.equal(await icon.evaluate((image) => image.naturalWidth > 0), true, 'icon loaded');
+    const iconBox = await icon.boundingBox();
+    assert.ok(Math.abs(iconBox.width - 16) <= 0.5 && Math.abs(iconBox.height - 16) <= 0.5, `16px icon (${iconBox.width}x${iconBox.height})`);
+    const nameBox = await dialog(page).getByText('Spotify', { exact: true }).boundingBox();
+    assert.ok(iconBox.x + iconBox.width <= nameBox.x + 0.5, 'icon sits before the app name');
+
+    const dot = await page.evaluate(() => {
+      const app = document.querySelector('.island-media-app');
+      if (!app) return { missing: true };
+      const before = getComputedStyle(app, '::before');
+      return { missing: false, content: before.content, display: before.display, playing: app.classList.contains('is-playing') };
+    });
+    assert.ok(dot.missing || ['none', 'normal'].includes(dot.content) || dot.display === 'none', `no ::before dot (${JSON.stringify(dot)})`);
+    assert.equal(dot.playing ?? false, false, 'no is-playing marker');
+    assert.equal(await dialog(page).getByText('Paused', { exact: true }).count(), 0, 'playing shows no Paused word');
+
+    assertCentredStrip(geometry, 'art');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight + 1), false, 'fits 292px without scrolling');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+    for (const name of ['Previous track', 'Pause', 'Next track']) assert.equal(await transport(page, name).isVisible(), true, name);
+    const title = await page.evaluate(() => getComputedStyle(document.querySelector('.island-media-title')).color.match(/\d+/g).slice(0, 3).map(Number));
+    assert.ok(title.every((channel) => channel >= 235), `title text is white-ish over the backdrop (${title})`);
+    await panelShot(page, 'd1-art-live');
+  });
+});
+
+test('panel D1: the strip is centred and 32 bars wide in every state (no art, icon only, paused, empty-to-playing)', async () => {
+  for (const [name, query] of [['app-fallback', ''], ['icon-only', '?icon=1'], ['paused', '?art=1&paused=1']]) {
+    await withFixture(PANEL, `d1-centred-${name}`, PANEL_VIEWPORT, async ({ page, base }) => {
+      await openPanel(page, base, query);
+      assertCentredStrip(await layout(page), name);
+    });
+  }
+  await withFixture(PANEL, 'd1-centred-from-empty', PANEL_VIEWPORT, async ({ page, base }) => {
+    await open(page, base, '?empty=1');
+    await dialog(page).waitFor();
+    await page.getByText('Nothing playing').waitFor();
+    assert.equal(await strip(page).count(), 0, 'no strip for Nothing playing');
+    assert.equal(await page.getByTestId('island-backdrop').count(), 0, 'no backdrop for Nothing playing');
+    await publishMedia(page, session({ appIconUrl: ICON_URL, artUrl: ART_URL, artPalette: { dominant: '#e8553a', secondary: '#1a3c8f' } }));
+    await strip(page).waitFor();
+    assertCentredStrip(await layout(page), 'from-empty');
+  });
+});
+
+test('panel D1: no-art fallback shows the duotone app backdrop with the initial tile; icon-only shows the icon tile', async () => {
+  await withFixture(PANEL, 'd1-no-art', PANEL_VIEWPORT, async ({ page, base }) => {
+    await openPanel(page, base, '');
+    const backdrop = page.getByTestId('island-backdrop');
+    await backdrop.waitFor();
+    assert.equal(await backdrop.getAttribute('data-art'), 'app');
+    assert.equal((await page.getByTestId('island-art').innerText()).trim(), 'S');
+    assert.equal(await dialog(page).locator('img.island-media-app-icon').count(), 0);
+    const box = await backdrop.boundingBox();
+    assert.ok(box.width > 300 && box.height > 200, 'the app backdrop still fills the panel');
+    await panelShot(page, 'd1-app-fallback');
+  });
+  await withFixture(PANEL, 'd1-icon-only', PANEL_VIEWPORT, async ({ page, base }) => {
+    await openPanel(page, base, '?icon=1');
+    assert.equal(await page.getByTestId('island-backdrop').getAttribute('data-art'), 'app');
+    assert.equal(await page.getByTestId('island-art').locator('img').getAttribute('src'), ICON_URL);
+    assert.equal(await dialog(page).locator('img.island-media-app-icon').getAttribute('src'), ICON_URL);
+  });
+});
+
+test('panel D1: live bars grow from the right, stay bottom-anchored and older bars fade', async () => {
+  await withFixture(PANEL, 'd1-live', PANEL_VIEWPORT, async ({ page, base }) => {
+    await openPanel(page, base);
+    await until(page, "window.fixture.subscribers('audio-peak') === 1");
+    await peak(page, 0);
+    await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-waveform') === 'live'");
+    await peak(page, 1);
+    await until(page, `(() => { const bars = document.querySelectorAll('${BAR_SELECTOR}'); return bars[31].getBoundingClientRect().height > bars[0].getBoundingClientRect().height + 2; })()`);
+    const { bars } = await layout(page);
+    assert.ok(bars[31].height > bars[0].height, 'newest bar is the tallest slot');
+    const min = Math.min(...bars.map((bar) => bar.height));
+    assert.ok(min > 0, 'idle bars keep a visible floor (min scale 0.16)');
+    for (const bar of bars) assert.ok(Math.abs(bar.bottom - bars[0].bottom) <= 0.75, `bottom-anchored (${bar.bottom} vs ${bars[0].bottom})`);
+    const opacities = await page.evaluate((selector) => Array.from(document.querySelectorAll(selector)).map((bar) => Number(getComputedStyle(bar).opacity)), BAR_SELECTOR);
+    assert.ok(opacities[0] < opacities[31], `older bars fade (${opacities[0]} < ${opacities[31]})`);
+    for (let i = 1; i < opacities.length; i += 1) assert.ok(opacities[i] >= opacities[i - 1] - 1e-6, `opacity ramps left to right at ${i}`);
+    const fill = await page.evaluate((selector) => getComputedStyle(document.querySelectorAll(selector)[31]).backgroundColor, BAR_SELECTOR);
+    assert.doesNotMatch(fill, /rgba\(0, 0, 0, 0\)|transparent/, 'bars are painted (accent colour)');
+    const motion = await page.evaluate((selector) => { const style = getComputedStyle(document.querySelectorAll(selector)[31]); return { property: style.transitionProperty, duration: style.transitionDuration, timing: style.transitionTimingFunction }; }, BAR_SELECTOR);
+    assert.match(motion.property, /transform/, 'bars animate transform');
+    assert.doesNotMatch(motion.property, /(width|height|left|top)|^all$/, 'never layout properties');
+    assert.equal(motion.duration.split(',')[0].trim(), '0.05s', '50ms press token');
+    assert.match(motion.timing, /linear/);
+    await panelShot(page, 'd1-live-bars');
+  });
+});
+
+test('panel D1: pausing freezes and dims the strip, shows Paused, releases the peak feed; resuming restarts it', async () => {
+  await withFixture(PANEL, 'd1-pause', PANEL_VIEWPORT, async ({ page, base }) => {
+    await openPanel(page, base);
+    await until(page, "window.fixture.subscribers('audio-peak') === 1");
+    for (const value of [0.1, 1, 0.4, 0.8]) await peak(page, value);
+    await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-waveform') === 'live'");
+    await settle(page, 200);
+    const playingOpacity = await effectiveOpacity(page, `${BAR_SELECTOR}:last-child`);
+    await publishMedia(page, session({ status: 'paused', appIconUrl: ICON_URL, artUrl: ART_URL, artPalette: { dominant: '#e8553a', secondary: '#1a3c8f' } }));
+    await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-state') === 'paused'");
+    assert.equal(await strip(page).getAttribute('data-waveform'), 'static');
+    await until(page, "window.fixture.subscribers('audio-peak') === 0");
+    assert.equal(await dialog(page).getByText('Paused', { exact: true }).isVisible(), true, 'the word Paused');
+    assert.equal(await dialog(page).locator('.island-media-state').count(), 1);
+    await settle(page, 400);
+    const pausedOpacity = await effectiveOpacity(page, `${BAR_SELECTOR}:last-child`);
+    assert.ok(pausedOpacity < playingOpacity - 0.05, `paused strip is dimmed (${pausedOpacity} < ${playingOpacity})`);
+    const frozen = await barHeights(page);
+    await peak(page, 0.02);
+    await peak(page, 0.02);
+    await settle(page, 200);
+    const later = await barHeights(page);
+    frozen.forEach((height, index) => assert.ok(Math.abs(height - later[index]) <= 0.5, `bar ${index} frozen while paused`));
+    assert.equal(frozen.length, 32);
+    assert.ok(Math.max(...frozen) > Math.min(...frozen) + 2, 'the frozen strip keeps its shape');
+    await panelShot(page, 'd1-paused');
+    await publishMedia(page, session({ status: 'playing', appIconUrl: ICON_URL, artUrl: ART_URL, artPalette: { dominant: '#e8553a', secondary: '#1a3c8f' } }));
+    await until(page, "window.fixture.subscribers('audio-peak') === 1");
+    assert.equal(await dialog(page).locator('.island-media-state').count(), 0, 'Paused word gone');
+    await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-state') === 'playing'");
+  });
+});
+
+test('panel D1: audio-peak is held only while open and playing, and a feed error leaves the strip idle', async () => {
+  await withFixture(PANEL, 'd1-subscriptions', PANEL_VIEWPORT, async ({ page, base }) => {
+    await openPanel(page, base);
+    await until(page, "window.fixture.subscribers('audio-peak') === 1");
+    await page.evaluate(() => window.fixture.closed());
+    await until(page, "window.fixture.subscribers('audio-peak') === 0 && window.fixture.subscribers('media') === 0");
+    await page.evaluate(() => window.fixture.open());
+    await until(page, "window.fixture.subscribers('audio-peak') === 1");
+    await publishMedia(page, { session: null });
+    await until(page, "window.fixture.subscribers('audio-peak') === 0");
+    assert.equal(await strip(page).count(), 0);
+    await publishMedia(page, session());
+    await until(page, "window.fixture.subscribers('audio-peak') === 1");
+    await page.evaluate(() => window.fixture.failPeak('failed'));
+    await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-waveform') === 'idle'");
+    assert.equal(await dialog(page).getByRole('button', { name: 'Pause' }).isEnabled(), true, 'the panel keeps working');
+  });
+  await withFixture(PANEL, 'd1-paused-start', PANEL_VIEWPORT, async ({ page, base }) => {
+    await openPanel(page, base, '?art=1&paused=1');
+    await settle(page, 250);
+    assert.equal(await subscribers(page, 'audio-peak'), 0, 'a paused session never starts the peak feed');
+  });
+});
+
+test('panel D1: reduced motion never starts the peak feed and the strip stays static', async () => {
+  await withFixture(PANEL, 'd1-reduced', { contextOptions: { viewport: { width: 380, height: 292 }, reducedMotion: 'reduce' } }, async ({ page, base }) => {
+    await openPanel(page, base);
+    await settle(page, 300);
+    assert.equal(await subscribers(page, 'audio-peak'), 0);
+    assert.equal(await strip(page).getAttribute('data-waveform'), 'static');
+    assert.equal(await page.locator(BAR_SELECTOR).count(), 32);
+    await peak(page, 1);
+    await settle(page, 150);
+    const heights = await barHeights(page);
+    assert.ok(Math.max(...heights) - Math.min(...heights) <= 0.5, 'bars do not react to peaks under reduced motion');
+  });
+});
+
+test('panel D1: forced colors hides the backdrop and keeps text and bars in system colours', async () => {
+  await withFixture(PANEL, 'd1-forced-colors', { contextOptions: { viewport: { width: 380, height: 292 }, forcedColors: 'active' } }, async ({ page, base }) => {
+    await openPanel(page, base);
+    await page.getByTestId('island-backdrop').waitFor({ state: 'attached' });
+    const backdropVisible = await page.getByTestId('island-backdrop').evaluate((element) => {
+      const style = getComputedStyle(element);
+      return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) > 0;
+    });
+    assert.equal(backdropVisible, false, 'backdrop is hidden under forced colors');
+    const colours = await page.evaluate((selector) => ({
+      title: getComputedStyle(document.querySelector('.island-media-title')).color,
+      bar: getComputedStyle(document.querySelectorAll(selector)[31]).backgroundColor
+    }), BAR_SELECTOR);
+    const canvasText = await page.evaluate(() => { const probe = document.createElement('i'); probe.style.color = 'CanvasText'; document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; });
+    assert.equal(colours.title, canvasText, 'text is CanvasText');
+    assert.equal(colours.bar, canvasText, 'bars are CanvasText');
+  });
+});
+
+test('panel D1: a pure-white cover keeps every text region at >= 6:1 against white in the rendered pixels', async () => {
+  await withFixture(PANEL, 'd1-white-cover', PANEL_VIEWPORT, async ({ page, context, base }) => {
+    await context.route(new RegExp(`^${ART_URL.replaceAll('.', '\\.')}$`), (route) => route.fulfill({
+      status: 200, contentType: 'image/png', headers: { 'Cache-Control': 'no-store' }, body: solidPng([255, 255, 255], 16)
+    }));
+    await openPanel(page, base, '?art=1&pal=white');
+    await page.waitForFunction(() => Array.from(document.images).every((image) => image.complete));
+    await settle(page, 700);
+    const rects = await page.evaluate(() => {
+      const take = (selector) => Array.from(document.querySelectorAll(selector)).map((element) => {
+        const r = element.getBoundingClientRect();
+        return { selector, x: Math.floor(r.left), y: Math.floor(r.top), w: Math.ceil(r.width), h: Math.ceil(r.height) };
+      });
+      return [
+        ...take('.island-media-title'), ...take('.island-media-subtitle'), ...take('.island-media-app'),
+        ...take('.island-ring-label'), ...take('.island-ring-value')
+      ].filter((rect) => rect.w > 0 && rect.h > 0);
+    });
+    assert.ok(rects.length >= 5, `found the text regions (${rects.length})`);
+    await panelShot(page, 'd1-white-cover');
+    // Hide glyphs so only the backdrop behind them is measured.
+    await page.addStyleTag({ content: '*, *::before, *::after { color: transparent !important; text-shadow: none !important; -webkit-text-fill-color: transparent !important; }' });
+    await settle(page, 100);
+    const shot = decodePng(await page.screenshot());
+    let worst = Infinity;
+    let where = '';
+    for (const rect of rects) {
+      for (let y = rect.y; y < Math.min(rect.y + rect.h, shot.height); y += 2) {
+        for (let x = rect.x; x < Math.min(rect.x + rect.w, shot.width); x += 2) {
+          const ratio = contrastWithWhite(shot.pixel(x, y));
+          if (ratio < worst) { worst = ratio; where = `${rect.selector}@${x},${y}`; }
+        }
+      }
+    }
+    assert.ok(worst >= 6, `white text over the white-cover backdrop: worst contrast ${worst.toFixed(2)}:1 at ${where}`);
   });
 });

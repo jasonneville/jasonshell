@@ -61,6 +61,7 @@ windows = { version = "0.61.3", features = [
   "ApplicationModel",
   "Foundation",
   "Foundation_Collections",
+  "Graphics_Imaging",
   "Media_Control",
   "Storage_Streams",
   "UI",

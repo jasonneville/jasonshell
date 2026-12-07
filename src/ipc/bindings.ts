@@ -420,6 +420,12 @@ export type ArchiveDestinationMode = "here" | "folder";
 
 export type ArchiveExtractor = "builtin" | "sevenZip";
 
+/**  Two colours of the album art as lowercase `#rrggbb`, for the island panel's duotone backdrop. */
+export type ArtPalette = {
+	dominant: string,
+	secondary: string,
+};
+
 export type AttentionDiagnosticsSnapshot = {
 	trackedCount: number,
 };
@@ -833,9 +839,15 @@ export type LoggingReport = {
 /**  A transport control the top bar can request. */
 export type MediaAction = "playPause" | "next" | "previous";
 
-/**  The chosen session as the top bar renders it. `album` is always serialised (`null` when absent). */
+/**
+ *  The chosen session as the top bar renders it. `album` is always serialised (`null` when absent). `app_icon_url`
+ *  and `art_url` are icon-store URLs, `""` when there is none; `art_palette` is `null` without readable art.
+ */
 export type MediaSession = {
 	appName: string,
+	appIconUrl: string,
+	artUrl: string,
+	artPalette: ArtPalette | null,
 	title: string,
 	artist: string,
 	album: string | null,

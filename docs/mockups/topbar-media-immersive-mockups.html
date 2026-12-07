@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JasonShell top bar: immersive media + stats popover (artwork backdrops)</title>
+<title>JasonShell top bar: duotone media popover (app icons + live waveform)</title>
 <style>
   :root {
     color-scheme: dark;
@@ -13,13 +13,10 @@
     --muted: rgba(222, 230, 248, 0.7);
     --subtle: rgba(222, 230, 248, 0.5);
     --surface: rgb(13, 17, 27);
-    --raised: rgba(24, 30, 43, 0.985);
     --overlay: rgba(255, 255, 255, 0.055);
-    --control: rgba(255, 255, 255, 0.07);
     --hover: rgba(255, 255, 255, 0.12);
     --border: rgba(227, 235, 255, 0.14);
     --border-soft: rgba(227, 235, 255, 0.08);
-    /* The current theme's accent in the user's screenshot is tan; production reads --js-fill-accent. */
     --accent: #d9b88f;
     --on-accent: #1d1608;
     --ok: #5cd695;
@@ -35,18 +32,19 @@
   html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
   button { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
 
   .page { max-width: 1560px; margin: 0 auto; padding: 32px 24px 96px; }
   .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
-  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 980px; }
-  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; max-width: 1100px; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 1000px; }
+  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; max-width: 1120px; }
   .notes b { color: var(--text); font-weight: 600; }
-  .notes code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
   .notes ul { margin: 4px 0 0; padding-left: 18px; }
-  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; align-items: center; }
   .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
   .toc a:hover { color: var(--text); border-color: var(--accent); }
   .toc a.rec { color: var(--accent); border-color: rgba(217, 184, 143, .5); }
+  .toggle { margin-left: 8px; font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
 
   section.concept { margin-top: 52px; scroll-margin-top: 16px; }
   .concept-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -54,429 +52,512 @@
   .concept-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
   .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
   .tag.rec { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; }
-  .why { margin: 0 0 4px; color: var(--muted); max-width: 1000px; }
-  .readability { margin: 0 0 14px; color: var(--muted); font-size: 12px; max-width: 1100px; }
-  .readability b { color: var(--text); font-weight: 600; }
+  .spec { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 6px 0 14px; max-width: 1240px; }
+  @media (max-width: 1000px) { .spec { grid-template-columns: 1fr 1fr; } }
+  .spec div { border-left: 2px solid var(--border); padding-left: 10px; font-size: 12px; color: var(--muted); }
+  .spec h4 { margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; }
+  .spec .r { border-color: rgba(92, 214, 149, .5); }
+  .why { margin: 0 0 4px; color: var(--muted); max-width: 1040px; }
 
   .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(470px, 1fr)); gap: 22px 18px; align-items: start; }
   .cell { min-width: 0; }
   .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin: 0 0 6px 2px; }
+  .cell-note { margin: 6px 0 0 2px; font: 11px var(--mono); color: var(--subtle); }
 
-  /* ===================== shared popover pieces ===================== */
-  .pop {
-    position: relative; width: 470px; max-width: 100%; border-radius: var(--r-lg); overflow: hidden; isolation: isolate;
-    background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-big), var(--inset); color: var(--text);
-  }
+  /* ===================== popover shell ===================== */
+  .pop { position: relative; width: 470px; max-width: 100%; border-radius: var(--r-lg); overflow: hidden; isolation: isolate;
+         background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-big), var(--inset); color: var(--text); }
   .layer { position: absolute; inset: 0; pointer-events: none; }
   .art { background-image: var(--art); background-size: cover; background-position: center; }
-  .wm {
-    position: absolute; right: 18px; bottom: -34px; font-size: 168px; line-height: 1; font-weight: 700;
-    color: rgba(255, 255, 255, .09); pointer-events: none; letter-spacing: -.04em;
-  }
-  .content { position: relative; z-index: 2; padding: 14px 16px; display: grid; gap: 12px; }
+  .media { position: relative; overflow: hidden; }
+  .content { position: relative; z-index: 3; padding: 14px 16px; display: grid; gap: 12px; }
 
   .meta { display: grid; gap: 2px; min-width: 0; }
   .meta p { margin: 0; min-width: 0; }
   .t { color: var(--strong); font-weight: 600; font-size: 14.5px; line-height: 1.32; overflow-wrap: anywhere;
        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .a { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .src { color: var(--subtle); font-size: 12px; display: flex; align-items: center; gap: 5px; white-space: nowrap; }
-  .src::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-  .src.playing::before { background: var(--ok); }
+  .a { color: rgba(255, 255, 255, .84); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .src { color: rgba(255, 255, 255, .74); font-size: 12px; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; margin-top: 2px !important; }
+  .state { color: rgba(255, 255, 255, .6); }
+  .state::before { content: '·'; margin-right: 6px; }
+  .over-art .t { text-shadow: 0 1px 2px rgba(0, 0, 0, .55), 0 0 14px rgba(0, 0, 0, .3); }
+  .over-art .a, .over-art .src { text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }
 
-  /* Text that sits on artwork: brighter secondary colours plus a tight + soft shadow pair. */
-  .over-art .t { text-shadow: 0 1px 2px rgba(0, 0, 0, .6), 0 0 14px rgba(0, 0, 0, .35); }
-  .over-art .a { color: rgba(255, 255, 255, .84); text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
-  .over-art .src { color: rgba(255, 255, 255, .7); text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+  /* app icon treatments */
+  .appic { width: 16px; height: 16px; flex: none; display: inline-block; }
+  .appic svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .45)); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 3px; border-radius: 999px; background: rgba(0, 0, 0, .34);
+          box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); color: rgba(255, 255, 255, .88); }
+  .chip .appic { width: 18px; height: 18px; background: rgba(255, 255, 255, .92); border-radius: 50%; padding: 2px; }
+  .chip .appic svg { filter: none; }
+  .corner { position: absolute; z-index: 4; top: 12px; right: 12px; width: 30px; height: 30px; border-radius: 9px; padding: 5px;
+            background: rgba(245, 247, 252, .94); box-shadow: 0 4px 14px rgba(0, 0, 0, .45); }
+  .corner svg { width: 100%; height: 100%; display: block; }
+  .corner .st { position: absolute; right: -5px; bottom: -5px; width: 16px; height: 16px; border-radius: 50%; background: #0d111b; display: grid; place-items: center; box-shadow: 0 0 0 2px rgba(13, 17, 27, .9); }
+  .mini-eq { display: inline-flex; align-items: flex-end; gap: 1px; height: 8px; }
+  .mini-eq i { width: 2px; height: 100%; background: var(--ok); border-radius: 1px; transform-origin: bottom; animation: meq .8s ease-in-out infinite alternate; }
+  .mini-eq i:nth-child(2) { animation-delay: -.35s; } .mini-eq i:nth-child(3) { animation-delay: -.6s; }
+  @keyframes meq { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+  .paused .mini-eq i { animation: none; transform: scaleY(.3); background: rgba(255, 255, 255, .6); }
+  .st-pause { width: 7px; height: 8px; border-left: 2.5px solid rgba(255, 255, 255, .85); border-right: 2.5px solid rgba(255, 255, 255, .85); }
+  .iconstate { position: relative; width: 18px; height: 18px; }
+  .iconstate .appic { width: 18px; height: 18px; }
+  .iconstate .st { position: absolute; right: -4px; bottom: -3px; width: 12px; height: 12px; border-radius: 50%; background: #0d111b; display: grid; place-items: center; }
+  .iconstate .mini-eq { height: 6px; } .iconstate .mini-eq i { width: 1.5px; }
+  .iconstate .st-pause { width: 5px; height: 6px; border-width: 0 1.8px; }
+  .mono-ic svg { filter: grayscale(1) brightness(1.7) contrast(.9) drop-shadow(0 1px 1px rgba(0, 0, 0, .5)); opacity: .9; }
+  .seam-badge { position: absolute; z-index: 5; left: 16px; width: 38px; height: 38px; border-radius: 11px; padding: 6px; background: #f4f6fb;
+                box-shadow: 0 0 0 3px var(--surface), 0 6px 16px rgba(0, 0, 0, .5); }
+  .seam-badge svg { width: 100%; height: 100%; display: block; }
 
+  /* transport */
   .tp { display: flex; align-items: center; justify-content: center; gap: 12px; }
-  .tp.start { justify-content: flex-start; }
-  .tp.end { justify-content: flex-end; }
-  .tb { width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--strong);
-        display: grid; place-items: center; cursor: pointer; padding: 0; transition: background .12s; }
-  .tb:hover { background: var(--hover); }
-  .tb svg { width: 20px; height: 20px; fill: currentColor; }
+  .tp.start { justify-content: flex-start; } .tp.end { justify-content: flex-end; }
+  .tb { width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08);
+        color: var(--strong); display: grid; place-items: center; cursor: pointer; padding: 0; position: relative; z-index: 2; }
+  .tb:hover { background: rgba(255, 255, 255, .18); }
+  .tb svg { width: 20px; height: 20px; fill: currentColor; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .45)); }
   .tb.play { width: 42px; height: 42px; background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
-  .tb.play:hover { filter: brightness(1.08); }
+  .tb.play svg { filter: none; }
   .tp.sm { gap: 6px; } .tp.sm .tb { width: 32px; height: 32px; } .tp.sm .tb.play { width: 38px; height: 38px; }
-  /* On artwork the round skip buttons get a faint chip so their hit area reads as a control. */
-  .over-art .tb:not(.play) { background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
-  .over-art .tb:not(.play):hover { background: rgba(255, 255, 255, .18); }
-  .over-art .tb svg { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .5)); }
+  .solid .tb:not(.play) { background: transparent; box-shadow: none; }
+  .solid .tb:not(.play):hover { background: var(--hover); }
 
-  .rings { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+  /* rings (same geometry as IslandPanelSurface) */
+  .rings { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .12); }
   .rings.flat { border-top: 0; padding-top: 0; }
-  .ring { --rc: var(--accent); display: grid; grid-template-areas: 'r l' 'r d'; grid-template-columns: 44px minmax(0, 1fr);
-          column-gap: 12px; align-items: center; min-width: 0; }
-  .ring.ram { --rc: var(--ok); }
-  .ring.alert { --rc: var(--err); }
+  .ring { --rc: var(--accent); display: grid; grid-template-areas: 'r l' 'r d'; grid-template-columns: 44px minmax(0, 1fr); column-gap: 12px; align-items: center; min-width: 0; }
+  .ring.ram { --rc: var(--ok); } .ring.alert { --rc: var(--err); }
   .ring svg { grid-area: r; width: 44px; height: 44px; transform: rotate(-90deg); }
   .ring circle { fill: none; stroke-width: 3.5; }
-  .ring .trk { stroke: rgba(255, 255, 255, .1); }
-  .ring .fl { stroke: var(--rc); stroke-linecap: round; }
+  .ring .trk { stroke: rgba(255, 255, 255, .16); } .ring .fl { stroke: var(--rc); stroke-linecap: round; }
   .rv { grid-area: r; justify-self: center; font-size: 11.5px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; }
-  .rl { grid-area: l; align-self: end; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
-  .rd { grid-area: d; align-self: start; font-size: 12px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ring.alert .rl, .ring.alert .rd { color: var(--err); }
-  .over-art .ring .trk { stroke: rgba(255, 255, 255, .17); }
-  .over-art .rl { color: rgba(255, 255, 255, .8); }
-  .over-art .rd { color: rgba(255, 255, 255, .62); }
-  .over-art .ring.alert .rl, .over-art .ring.alert .rd { color: #ff9aa8; }
-  .over-art .rings { border-top-color: rgba(255, 255, 255, .12); }
+  .rl { grid-area: l; align-self: end; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: rgba(255, 255, 255, .8); }
+  .rd { grid-area: d; align-self: start; font-size: 12px; color: rgba(255, 255, 255, .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ring.alert .rl, .ring.alert .rd { color: #ff9aa8; }
+  .solid .ring .trk { stroke: rgba(255, 255, 255, .1); } .solid .rl { color: var(--muted); } .solid .rd { color: var(--subtle); }
+  .solid .ring.alert .rl, .solid .ring.alert .rd { color: var(--err); }
 
-  /* ===================== A. Blurred full-bleed ===================== */
-  .vA .bd { inset: -56px; filter: blur(34px) saturate(1.35) brightness(.62); }
-  .vA .scrim { background: linear-gradient(180deg, rgba(9, 11, 18, .38), rgba(9, 11, 18, .50) 50%, rgba(9, 11, 18, .72)); }
-  .vA .noise { opacity: .06; background-image: var(--grain); mix-blend-mode: overlay; }
+  /* ===================== waveform (one scalar peak history) ===================== */
+  .wf { display: flex; align-items: flex-end; gap: 2px; color: rgba(255, 255, 255, .78); }
+  .wf i { flex: 1 1 0; min-width: 1px; height: 100%; background: currentColor; border-radius: 99px; transform-origin: 50% 100%; transform: scaleY(.16); transition: transform 50ms linear; }
+  .wf.mirror { align-items: center; } .wf.mirror i { transform-origin: 50% 50%; }
+  .paused .wf { opacity: .42; } .paused .wf i { transition: none; }
+  .wf.dots { gap: 3px; align-items: stretch; }
+  .wf.dots span { flex: 1 1 0; display: flex; flex-direction: column-reverse; justify-content: flex-start; gap: 3px; align-items: center; }
+  .wf.dots b { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .14; transition: opacity 60ms linear; }
+  .wf.dots b.on { opacity: 1; }
+  .ringwf { position: absolute; inset: -16px; pointer-events: none; color: rgba(255, 255, 255, .8); }
+  .ringwf i { position: absolute; left: 50%; top: calc(50% - 7px); width: 2.5px; height: 7px; margin-left: -1.25px; border-radius: 2px; background: currentColor;
+              transform-origin: 50% 100%; transition: transform 50ms linear; }
+  .paused .ringwf { opacity: .4; }
+  .playwrap { position: relative; display: grid; place-items: center; width: 42px; height: 42px; margin: 0 14px; }
 
-  /* ===================== B. Sharp hero over blurred bed ===================== */
-  .vB .bed { inset: -56px -56px auto -56px; height: 320px; filter: blur(40px) saturate(1.3) brightness(.45);
-             -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent); mask-image: linear-gradient(180deg, #000 55%, transparent); }
-  .vB .hero { position: relative; height: 196px; overflow: hidden; }
-  .vB .sharp { -webkit-mask-image: linear-gradient(180deg, #000 35%, transparent 100%); mask-image: linear-gradient(180deg, #000 35%, transparent 100%); }
-  .vB .hscrim { background: linear-gradient(180deg, rgba(9, 11, 18, .05) 0%, rgba(9, 11, 18, .25) 35%, rgba(10, 13, 21, .78) 72%, rgba(13, 17, 27, .96) 100%); }
-  .vB .hero-body { position: absolute; inset: auto 16px 12px 16px; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px; }
-  .vB .content { padding-top: 4px; }
+  /* ===================== D1 Dominant-pair duotone ===================== */
+  .d1 .scr { background: linear-gradient(180deg, rgba(9, 11, 18, .05), rgba(9, 11, 18, .32)); }
+  .d1 .strip { height: 18px; margin-top: 8px; width: 62%; }
 
-  /* ===================== C. Ambient glow (solid card) ===================== */
-  .vC .glow { inset: -80px -40px auto -40px; height: 300px; filter: blur(60px) saturate(1.7); opacity: .55;
-              -webkit-mask-image: radial-gradient(70% 70% at 50% 30%, #000 30%, transparent 75%); mask-image: radial-gradient(70% 70% at 50% 30%, #000 30%, transparent 75%); }
-  .vC .tintglow { background: radial-gradient(60% 50% at 50% 0%, color-mix(in srgb, var(--dom) 32%, transparent), transparent 70%); }
-  .vC .meta { text-align: center; justify-items: center; }
-  .vC .src { justify-content: center; }
-  .vC .content { padding-top: 22px; }
+  /* ===================== D2 Shell-accent duotone ===================== */
+  .d2 .field { position: absolute; z-index: 1; left: 10px; right: 10px; bottom: 0; height: 78%; gap: 4px; color: var(--hiLight); opacity: .2; }
+  .d2 .scr { z-index: 2; background: linear-gradient(180deg, rgba(9, 11, 18, .1), rgba(9, 11, 18, .4)); }
+  .d2 .srcrow { display: flex; align-items: center; gap: 8px; margin-top: 4px !important; font-size: 12px; }
 
-  /* ===================== D. Edge bleed ===================== */
-  .vD .media { position: relative; min-height: 176px; }
-  .vD .edge { left: auto; width: 70%; filter: brightness(.82) saturate(1.1);
-              -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 55%); mask-image: linear-gradient(90deg, transparent 0%, #000 55%); }
-  .vD .dscrim { background: linear-gradient(90deg, rgba(13, 17, 27, .97) 34%, rgba(13, 17, 27, .62) 62%, rgba(13, 17, 27, .18)),
-                            linear-gradient(0deg, rgba(13, 17, 27, 1) 0%, transparent 30%); }
-  .vD .media .content { max-width: 66%; padding-top: 18px; padding-bottom: 16px; align-content: center; min-height: 176px; }
-  .vD .stats { position: relative; padding: 0 16px 14px; }
+  /* ===================== D3 Tritone ===================== */
+  .d3 .scr { z-index: 2; background: radial-gradient(90% 80% at 25% 30%, rgba(9, 11, 18, .32), transparent 70%), linear-gradient(180deg, transparent 40%, rgba(9, 11, 18, .4)); }
+  .d3 .tpzone { position: relative; display: grid; place-items: center; height: 54px; }
+  .d3 .tpzone .wf { position: absolute; inset: 4px 0; gap: 3px; color: var(--hiLight); opacity: .5; }
+  .d3 .content { padding-right: 56px; }
+  .d3 .content > .tpzone, .d3 .content > .rings { margin-right: -40px; }
 
-  /* ===================== E. Frosted glass plates ===================== */
-  .vE { padding: 12px; display: grid; gap: 10px; }
-  .vE .full { filter: saturate(1.15) brightness(.85); }
-  .vE .plate { position: relative; z-index: 2; border-radius: 10px; padding: 12px 14px; display: grid; gap: 10px;
-               background: rgba(11, 14, 22, .58); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4);
-               border: 1px solid rgba(255, 255, 255, .12); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); }
-  .vE .plate.media { margin-top: 64px; }
+  /* ===================== D4 Gradient map + adaptive scrim ===================== */
+  .d4 .scr { z-index: 2; background: linear-gradient(180deg, rgba(9, 11, 18, calc(var(--a) * .8)), rgba(9, 11, 18, var(--a)) 60%, rgba(9, 11, 18, calc(var(--a) + .12))); }
+  .d4 .edge { position: relative; z-index: 3; height: 26px; margin: -2px 0 0; padding: 0 16px; gap: 2px; color: var(--hiLight); }
+  .d4 .content.top { padding-bottom: 10px; }
 
-  /* ===================== F. Vinyl bleed ===================== */
-  .vF .bd { inset: -56px; filter: blur(36px) saturate(1.3) brightness(.4); }
-  .vF .media { position: relative; min-height: 186px; overflow: hidden; }
-  .vF .disc { position: absolute; right: -78px; top: 50%; width: 236px; height: 236px; margin-top: -118px; border-radius: 50%;
-              background: radial-gradient(circle, transparent 0 46px, rgba(255, 255, 255, .05) 46px 47px, transparent 47px),
-                          repeating-radial-gradient(circle, #121318 0 2px, #1b1c22 2px 3px);
-              box-shadow: 0 10px 30px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(255, 255, 255, .06);
-              animation: spin 7s linear infinite; }
-  .vF .disc::before { content: ''; position: absolute; inset: 70px; border-radius: 50%; background-image: var(--art); background-size: cover; background-position: center; box-shadow: 0 0 0 2px rgba(0, 0, 0, .5); }
-  .vF .disc::after { content: ''; position: absolute; inset: 112px; border-radius: 50%; background: #0b0c10; }
-  .vF .disc .sheen { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 30deg, transparent 0 15%, rgba(255, 255, 255, .07) 20%, transparent 28% 65%, rgba(255, 255, 255, .05) 70%, transparent 78%); }
-  .vF .fscrim { background: linear-gradient(90deg, rgba(9, 11, 18, .72) 40%, rgba(9, 11, 18, .25) 75%, transparent); }
-  .vF .media .content { max-width: 64%; min-height: 186px; align-content: center; }
-  .vF .stats { position: relative; z-index: 2; padding: 12px 16px 14px; background: rgba(9, 11, 18, .55); border-top: 1px solid rgba(255, 255, 255, .08); }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  /* ===================== D5 Duotone + sharp reveal ===================== */
+  .d5 .reveal { -webkit-mask-image: radial-gradient(44% 62% at 100% 0%, #000 25%, transparent 100%); mask-image: radial-gradient(44% 62% at 100% 0%, #000 25%, transparent 100%); }
+  .d5 .meta { padding-right: 32%; }
+  .d5 .scr { z-index: 2; background: linear-gradient(200deg, transparent 30%, rgba(9, 11, 18, .45) 70%); }
+  .d5 .content.top { padding-top: 66px; }
+  .d5 .metarow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 
-  /* ===================== G. Ken Burns + glass stats band ===================== */
-  .vG .kb { inset: -6%; filter: brightness(.74) saturate(1.1); animation: kb 26s ease-in-out infinite alternate; }
-  @keyframes kb { from { transform: scale(1.04) translate(-2%, -1.5%); } to { transform: scale(1.16) translate(2.5%, 2%); } }
-  .vG .gscrim { background: linear-gradient(180deg, rgba(9, 11, 18, .10) 0%, rgba(9, 11, 18, .35) 30%, rgba(9, 11, 18, .78) 62%, rgba(9, 11, 18, .88)); }
-  .vG .content { padding-top: 92px; }
-  .vG .wm { bottom: auto; top: -24px; }
-  .vG .band { position: relative; z-index: 2; padding: 12px 16px 14px; background: rgba(9, 11, 18, .5);
-              -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top: 1px solid rgba(255, 255, 255, .1); }
+  /* ===================== D6 Halftone duotone ===================== */
+  .d6 .screen { z-index: 1; background-image: radial-gradient(circle at center, var(--lo) 0 1.1px, transparent 1.6px); background-size: 5px 5px; opacity: .85; mix-blend-mode: multiply; }
+  .d6 .grain { z-index: 1; background-image: var(--grain); opacity: .12; mix-blend-mode: overlay; }
+  .d6 .scr { z-index: 2; background: linear-gradient(180deg, rgba(9, 11, 18, .08), rgba(9, 11, 18, .38)); }
+  .d6 .dotwf { height: 30px; color: var(--hiLight); margin-top: 6px; }
 
-  /* ===================== H. Duotone ===================== */
-  .vH .mono { filter: grayscale(1) contrast(1.12) brightness(.42) blur(1.5px); transform: scale(1.03); }
-  .vH .tone { background: linear-gradient(135deg, var(--dom), var(--dom2)); mix-blend-mode: color; opacity: .95; }
-  .vH .hscr { background: linear-gradient(180deg, rgba(9, 11, 18, .08), rgba(9, 11, 18, .38)); }
+  /* ===================== D7 Split band ===================== */
+  .d7 .band { position: relative; height: 112px; overflow: hidden; }
+  .d7 .band .wf { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 46px; gap: 2px; padding: 0 2px; color: var(--hiLight); opacity: .9; }
+  .d7 .band .bscr { background: linear-gradient(180deg, rgba(9, 11, 18, 0) 30%, rgba(9, 11, 18, .35)); }
+  .d7 .lower { padding-top: 26px; }
+  .d7 .seam-badge { top: 92px; }
+  .d7 .head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 
-  /* ===================== I. Banner + scrubber ===================== */
-  .vI .banner { position: relative; overflow: hidden; }
-  .vI .bd { inset: -40px; filter: blur(20px) saturate(1.4) brightness(.55); }
-  .vI .iscr { background: linear-gradient(90deg, rgba(9, 11, 18, .55), rgba(9, 11, 18, .25)); }
-  .vI .banner .content { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 16px 16px 18px; }
-  .vI .scrub { position: relative; z-index: 3; height: 4px; margin-top: -2px; background: rgba(255, 255, 255, .14); }
-  .vI .scrub i { position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--accent); border-radius: 0 2px 2px 0; }
-  .vI .scrub b { position: absolute; left: var(--p); top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--strong); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); opacity: 0; transition: opacity .12s; }
-  .vI .pop:hover .scrub b { opacity: 1; }
-  .vI .times { display: flex; justify-content: space-between; font-size: 11px; color: var(--subtle); font-variant-numeric: tabular-nums; padding: 6px 16px 0; }
-  .vI .lower { padding: 6px 16px 14px; }
+  /* ===================== D8 Hue drift + flanking bars ===================== */
+  .d8 .art.cur { animation: drift 18s ease-in-out infinite alternate; }
+  @keyframes drift { from { filter: var(--f) hue-rotate(-10deg); } to { filter: var(--f) hue-rotate(12deg); } }
+  .d8 .art.fade { transition: opacity .7s ease; }
+  .d8 .scr { z-index: 2; background: linear-gradient(180deg, rgba(9, 11, 18, .06), rgba(9, 11, 18, .36)); }
+  .d8 .flank { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; }
+  .d8 .flank .wf { height: 26px; gap: 3px; }
+  .d8 .meta.fadeable { transition: opacity .3s ease; }
+  .paused.d8 .art.cur { animation-play-state: paused; }
 
-  /* ===================== J. Spotlight vignette ===================== */
-  .vJ .soft { inset: -12px; filter: blur(5px) saturate(1.2) brightness(.86); }
-  .vJ .spot { background:
-      radial-gradient(85% 75% at 30% 34%, rgba(8, 10, 16, .86) 0%, rgba(8, 10, 16, .66) 45%, rgba(8, 10, 16, .22) 100%),
-      linear-gradient(0deg, rgba(8, 10, 16, .82) 0%, transparent 38%); }
+  /* ===================== D9 Duotone glass dock ===================== */
+  .d9 .media { height: 214px; }
+  .d9 .scr { z-index: 1; background: linear-gradient(180deg, transparent 50%, rgba(9, 11, 18, .3)); }
+  .d9 .dock { position: absolute; z-index: 3; left: 10px; right: 10px; bottom: 10px; border-radius: 10px; padding: 10px 12px 0; overflow: hidden;
+              background: rgba(10, 12, 20, .5); -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2); border: 1px solid rgba(255, 255, 255, .1); }
+  .d9 .dock .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+  .d9 .dock .t { -webkit-line-clamp: 1; line-clamp: 1; }
+  .d9 .bigic { width: 34px; height: 34px; border-radius: 9px; padding: 5px; background: #f4f6fb; }
+  .d9 .bigic svg { width: 100%; height: 100%; display: block; }
+  .d9 .dock .wf { height: 14px; margin: 8px -12px 0; gap: 1px; color: var(--hiLight); }
 
-  /* ===================== K. Palette-matched ===================== */
-  .vK { --accent: var(--tint); --on-accent: #120d08; }
-  .vK .bd { inset: -56px; filter: blur(38px) saturate(1.5) brightness(.5); }
-  .vK .kscr { background: linear-gradient(180deg, rgba(9, 11, 18, .28), rgba(9, 11, 18, .62)); }
-  .vK .ring.cpu { --rc: var(--tint); }
-  .vK .ring.alert { --rc: var(--err); }
-  .vK .tb.play { box-shadow: 0 0 0 4px color-mix(in srgb, var(--tint) 22%, transparent), 0 4px 18px color-mix(in srgb, var(--tint) 45%, transparent); }
-
-  /* ===================== L. Poster (art fills, text card docks bottom) ===================== */
-  .vL .media { position: relative; height: 210px; }
-  .vL .poster { filter: brightness(.9); }
-  .vL .dock { position: absolute; z-index: 2; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center;
-              padding: 10px 12px; border-radius: 10px; background: rgba(11, 14, 22, .82); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
-              border: 1px solid rgba(255, 255, 255, .1); }
-  .vL .dock .t { -webkit-line-clamp: 1; line-clamp: 1; }
-
-  /* ===================== motion + forced colours ===================== */
-  .pop.paused .disc, .pop.paused .kb { animation-play-state: paused; }
   @media (prefers-reduced-motion: reduce) {
-    .vF .disc, .vG .kb { animation: none !important; }
-    .tb { transition: none; }
+    .wf i, .ringwf i, .wf.dots b { transition: none !important; }
+    .mini-eq i, .d8 .art.cur { animation: none !important; }
+    .d8 .art.fade, .d8 .meta.fadeable { transition: none !important; }
   }
+  body.rm .wf i, body.rm .ringwf i, body.rm .wf.dots b { transition: none !important; }
+  body.rm .mini-eq i, body.rm .d8 .art.cur { animation: none !important; }
   @media (forced-colors: active) {
-    .layer, .wm, .disc { display: none; }
+    .layer, .art { display: none; }
     .ring .fl { stroke: Highlight; }
     .over-art .t, .over-art .a, .over-art .src { text-shadow: none; }
   }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs id="filters"></defs></svg>
 <div class="page">
   <header>
-    <h1>Immersive media + stats popover: artwork as the backdrop</h1>
-    <p>Twelve directions for the waveform popover in the top bar (<code style="font-family:var(--mono)">IslandPanelSurface.svelte</code>). The 80px initial tile goes away. The playing media's artwork (Spotify album art, a YouTube video thumbnail, anything Windows SMTC supplies) sits behind the title, artist, source and transport instead, and the CPU/RAM rings stay. Every card is the real 470px popover width.</p>
-    <p>Each row shows the same direction with three inputs: a <b style="color:var(--text)">bright, busy 16:9 YouTube-style thumbnail</b> (the hardest case, since it has its own big text), a <b style="color:var(--text)">square album cover</b> with a bright sun in the middle (shown with CPU in the alert state), and the <b style="color:var(--text)">fallback</b> for an app that gives SMTC no thumbnail. All artwork here is inline SVG or CSS gradients. Dark mode only.</p>
+    <h1>Duotone media popover: app icons and live waveform</h1>
+    <p>Second round. Only the duotone direction (H) remains, explored in nine variants. Each variant also tries one way to <b style="color:var(--text)">replace the green playing dot with the real app icon</b> and one place to <b style="color:var(--text)">bring the top-bar waveform into the popover</b>. Cards are the real 470px width. Each variant is rendered six times: a bright, busy YouTube thumbnail in Brave; square album art in Spotify with CPU in alert; the same YouTube art <b style="color:var(--text)">paused</b> in Chrome; a no-artwork fallback (VLC); and near-white and near-black covers as stress tests.</p>
     <div class="notes">
-      <b>Backend gap.</b> The media feed has no artwork today. <code>src-tauri/src/media_session.rs</code> reads <code>GlobalSystemMediaTransportControlsSessionMediaProperties</code> (title, artist, app) but never calls <code>Properties.Thumbnail()</code> → <code>IRandomAccessStreamReference.OpenReadAsync()</code>. To ship any of these directions, the backend needs to read that stream, downscale it (about 96 to 160px is plenty for a blurred bed; about 480px wide for the sharp-hero options), and hand it to the webview as a data URL or asset URL keyed by a track hash, with change detection so the image is not re-sent every tick. It could also compute the <b>dominant colour</b> and <b>mean luminance</b> there, which feed C, H and K and the adaptive scrim below. Option I's scrubber also needs <code>GetTimelineProperties()</code> (position and duration), which the backend does not read either.
-      <br><br>
-      <b>How readability is guaranteed.</b> Titles stay <code>--strong</code> white. Every direction caps how bright the art behind the text can get, using some mix of <code>brightness()</code>, a dark scrim and blur. Worst case is a pure-white pixel straight behind the title. Blending in sRGB, the surviving value is <code>v = brightness × (1 − scrimα)</code>. With v ≤ 0.47 (linear luminance ≈ 0.18), white text holds at least <b>4.5:1</b>. Example: A's top edge gives 0.62 × 0.62 = 0.38, about 6:1, and it gets darker further down. Blur averages out bright spots, so real art comes out well above the bound. The title also gets a 1–2px text shadow as insurance against fine detail. <b>Recommended production extra:</b> when the backend reports mean luminance above about 0.6, raise the scrim alpha by 0.1–0.15 (an adaptive scrim).
+      <b>How the duotone is built.</b> An SVG filter turns the art into luminance (Rec. 709 weights), then maps it through <code>feComponentTransfer</code> tables from a <i>shadow</i> colour to a <i>highlight</i> colour (three stops for tritone). In this mockup the filter is generated per track from the artwork's colours. In production the backend would supply the dominant and secondary colours, or a canvas pass would compute them.
+      <br><b>Readability rule.</b> The highlight is scaled down until its relative luminance is <b>L ≤ 0.12</b>. Since no output pixel can be brighter than the highlight, the white title is guaranteed at least <b>6.3:1</b> and the 84%-white secondary text at least about <b>4.8:1</b>, for any artwork, including a pure-white cover. Text shadow is extra insurance. Variants that relax the clamp (D4, D7, D9) say so and use another technique instead.
+      <br><b>Waveform truth.</b> The pill's waveform is a scrolling history of <i>one</i> live output peak level (the <code>audio-peak</code> feed at about 30 Hz, newest on the right, bars at least <code>MIN_BAR_SCALE</code> 0.16, 50ms linear easing). It is <b>not a frequency spectrum</b>. Here peaks are simulated in JS with a beat envelope and noise. Every variant reads the same history at a longer length (14–48 bars instead of 9). Paused means static, dimmed bars. Reduced motion, or the toggle below, freezes them. Mirrored and radial layouts are still level history and are labelled as such.
+      <br><b>Backend status.</b> <i>Artwork:</i> still missing. <code>media_session.rs</code> never reads <code>MediaProperties.Thumbnail()</code>, so the art needs a new backend read plus colour extraction. <i>App icons:</i> already possible. <code>src-tauri/src/icon_store/</code> (<code>hicon.rs</code>: <code>hicon_to_png</code>, <code>shell_item_icon_png</code>) can render the media session's source app (its <code>SourceAppUserModelId</code>, resolved to an exe or AUMID) to a PNG. Icons here are rough inline SVG stand-ins. <i>Waveform:</i> the <code>audio-peak</code> feed already exists. The panel window would hold its own subscription, sharing <code>createLevelShaper</code>/<code>pushLevel</code> from <code>features/island/waveform.ts</code> with a larger <code>size</code>.
     </div>
-    <nav class="toc" id="toc" aria-label="Directions"></nav>
+    <nav class="toc" id="toc" aria-label="Variants"></nav>
   </header>
   <main id="root"></main>
 </div>
 
 <script>
-/* ---------------------------------------------------------------- artwork samples (inline SVG) */
-const svgUrl = (s) => `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(s).replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29')}")`;
+/* ---------------------------------------------------------------- reduced motion */
+const mq = matchMedia('(prefers-reduced-motion: reduce)');
+let reduced = mq.matches;
 
+/* ---------------------------------------------------------------- artwork (inline SVG) */
+const svgUrl = (s) => `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(s).replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29')}")`;
 const ART_YT = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90' preserveAspectRatio='xMidYMid slice'>
-<defs>
- <linearGradient id='sky' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#fff27a'/><stop offset='.55' stop-color='#ffc23d'/><stop offset='1' stop-color='#ff7a1a'/></linearGradient>
- <radialGradient id='broth' cx='.5' cy='.4' r='.7'><stop offset='0' stop-color='#fff6dc'/><stop offset='1' stop-color='#eaa54c'/></radialGradient>
- <radialGradient id='rays' cx='.62' cy='.55' r='.7'><stop offset='0' stop-color='#ffffff' stop-opacity='.9'/><stop offset='.5' stop-color='#ffffff' stop-opacity='0'/></radialGradient>
-</defs>
-<rect width='160' height='90' fill='url(#sky)'/>
-<rect width='160' height='90' fill='url(#rays)'/>
+<defs><linearGradient id='sky' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#fff27a'/><stop offset='.55' stop-color='#ffc23d'/><stop offset='1' stop-color='#ff7a1a'/></linearGradient>
+<radialGradient id='broth' cx='.5' cy='.4' r='.7'><stop offset='0' stop-color='#fff6dc'/><stop offset='1' stop-color='#eaa54c'/></radialGradient>
+<radialGradient id='rays' cx='.62' cy='.55' r='.7'><stop offset='0' stop-color='#ffffff' stop-opacity='.9'/><stop offset='.5' stop-color='#ffffff' stop-opacity='0'/></radialGradient></defs>
+<rect width='160' height='90' fill='url(#sky)'/><rect width='160' height='90' fill='url(#rays)'/>
 <g fill='#ffffff' opacity='.35'><path d='M100 50 L160 0 L160 14Z'/><path d='M100 50 L130 0 L118 0Z'/><path d='M100 50 L160 40 L160 54Z'/><path d='M100 50 L70 0 L82 0Z'/></g>
-<rect x='0' y='64' width='160' height='26' fill='#8a4214'/>
-<rect x='0' y='64' width='160' height='3' fill='#c46a2a'/>
+<rect x='0' y='64' width='160' height='26' fill='#8a4214'/><rect x='0' y='64' width='160' height='3' fill='#c46a2a'/>
 <g transform='translate(34 30)'><circle r='9' fill='#f3c9a0'/><rect x='-10' y='-17' width='20' height='9' rx='3' fill='#ffffff'/><path d='M-16 40 Q-16 10 0 10 Q16 10 16 40Z' fill='#ffffff'/><rect x='-16' y='22' width='32' height='4' fill='#1f1f1f'/></g>
-<ellipse cx='100' cy='70' rx='34' ry='7' fill='#5c2a0b' opacity='.6'/>
-<path d='M68 52 Q100 96 132 52Z' fill='#e0301e'/>
-<path d='M70 54 Q100 90 130 54' fill='none' stroke='#ffffff' stroke-width='2' stroke-dasharray='3 3'/>
+<path d='M68 52 Q100 96 132 52Z' fill='#e0301e'/><path d='M70 54 Q100 90 130 54' fill='none' stroke='#ffffff' stroke-width='2' stroke-dasharray='3 3'/>
 <ellipse cx='100' cy='52' rx='32' ry='9' fill='url(#broth)'/>
 <g fill='none' stroke='#fff3a6' stroke-width='1.6' stroke-linecap='round'><path d='M78 52 q6 -5 12 0 t12 0 t12 0'/><path d='M82 55 q6 -4 12 0 t12 0 t10 0'/><path d='M86 49 q6 -4 12 0 t12 0'/></g>
-<ellipse cx='112' cy='50' rx='6' ry='4' fill='#ffffff'/><ellipse cx='112' cy='50' rx='3' ry='2.2' fill='#ff9a1a'/>
-<rect x='86' y='45' width='9' height='6' rx='1' fill='#3c7a2a'/>
+<ellipse cx='112' cy='50' rx='6' ry='4' fill='#ffffff'/><ellipse cx='112' cy='50' rx='3' ry='2.2' fill='#ff9a1a'/><rect x='86' y='45' width='9' height='6' rx='1' fill='#3c7a2a'/>
 <g fill='none' stroke='#ffffff' stroke-width='2.4' stroke-linecap='round' opacity='.9'><path d='M92 40 q-4 -6 0 -12 t0 -12'/><path d='M102 40 q4 -6 0 -12 t0 -12'/><path d='M112 40 q-4 -6 0 -12 t0 -10'/></g>
 <g transform='rotate(-6 40 14)'><rect x='4' y='4' width='72' height='22' rx='3' fill='#e3141b' stroke='#111' stroke-width='1.5'/><text x='40' y='21' font-family='Arial Black,Arial,sans-serif' font-weight='900' font-size='15' text-anchor='middle' fill='#ffffff' stroke='#111' stroke-width='.8'>2 SEC!</text></g>
 <g transform='translate(136 76)'><rect x='-20' y='-7' width='40' height='14' rx='3' fill='#111111' opacity='.85'/><text x='0' y='4' font-family='Arial,sans-serif' font-size='9' font-weight='700' text-anchor='middle' fill='#ffffff'>12:04</text></g>
 </svg>`);
-
 const ART_ALBUM = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='xMidYMid slice'>
-<defs>
- <linearGradient id='sk' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#1a0b3d'/><stop offset='.45' stop-color='#7b1f74'/><stop offset='.62' stop-color='#ff3d8b'/><stop offset='.66' stop-color='#ffb347'/></linearGradient>
- <linearGradient id='sun' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#fff7a8'/><stop offset='1' stop-color='#ff4f8b'/></linearGradient>
-</defs>
-<rect width='100' height='100' fill='url(#sk)'/>
-<g fill='#ffffff'><circle cx='14' cy='12' r='.6'/><circle cx='30' cy='20' r='.5'/><circle cx='78' cy='9' r='.7'/><circle cx='88' cy='26' r='.5'/><circle cx='60' cy='15' r='.4'/></g>
-<circle cx='50' cy='52' r='22' fill='url(#sun)'/>
-<g fill='#7b1f74'><rect x='26' y='54' width='48' height='1.6'/><rect x='26' y='58' width='48' height='2'/><rect x='26' y='62.5' width='48' height='2.4'/><rect x='26' y='67' width='48' height='3'/></g>
-<path d='M0 66 L14 52 L24 60 L36 46 L50 62 L64 48 L78 58 L88 50 L100 60 L100 70 L0 70Z' fill='#2a0f4a'/>
-<rect x='0' y='68' width='100' height='32' fill='#12062a'/>
-<g stroke='#ff3db8' stroke-width='.6' opacity='.9'>
- <line x1='0' y1='72' x2='100' y2='72'/><line x1='0' y1='76' x2='100' y2='76'/><line x1='0' y1='82' x2='100' y2='82'/><line x1='0' y1='90' x2='100' y2='90'/>
- <line x1='50' y1='68' x2='50' y2='100'/><line x1='50' y1='68' x2='30' y2='100'/><line x1='50' y1='68' x2='70' y2='100'/><line x1='50' y1='68' x2='8' y2='100'/><line x1='50' y1='68' x2='92' y2='100'/><line x1='50' y1='68' x2='-14' y2='100'/><line x1='50' y1='68' x2='114' y2='100'/>
-</g>
-<text x='50' y='17' font-family='Georgia,serif' font-style='italic' font-size='8' text-anchor='middle' fill='#ffd6f0' letter-spacing='1.5'>HARBOR LIGHTS</text>
-</svg>`);
-
-const ART_WHITE = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>
-<rect width='100' height='100' fill='#f6f3ec'/>
-<circle cx='64' cy='40' r='18' fill='#ffd84d'/>
-<rect x='14' y='62' width='72' height='3' fill='#1a1a1a'/>
-<text x='14' y='80' font-family='Helvetica,Arial,sans-serif' font-size='7' font-weight='700' fill='#1a1a1a' letter-spacing='.6'>PAPER SUN</text>
-<text x='14' y='88' font-family='Helvetica,Arial,sans-serif' font-size='5' fill='#666'>quiet hours</text>
-</svg>`);
-
-const ART_BLACK = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>
-<rect width='100' height='100' fill='#050506'/>
-<circle cx='50' cy='50' r='26' fill='none' stroke='#2a2a33' stroke-width='1'/>
-<circle cx='50' cy='50' r='1.4' fill='#c9c9d6'/>
-</svg>`);
-
-const GRAIN = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='120' height='120' filter='url(#n)'/></svg>`);
+<defs><linearGradient id='sk' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#1a0b3d'/><stop offset='.45' stop-color='#7b1f74'/><stop offset='.62' stop-color='#ff3d8b'/><stop offset='.66' stop-color='#ffb347'/></linearGradient>
+<linearGradient id='sun' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#fff7a8'/><stop offset='1' stop-color='#ff4f8b'/></linearGradient></defs>
+<rect width='100' height='100' fill='url(#sk)'/><g fill='#ffffff'><circle cx='14' cy='12' r='.6'/><circle cx='30' cy='20' r='.5'/><circle cx='78' cy='9' r='.7'/><circle cx='88' cy='26' r='.5'/></g>
+<circle cx='50' cy='52' r='22' fill='url(#sun)'/><g fill='#7b1f74'><rect x='26' y='54' width='48' height='1.6'/><rect x='26' y='58' width='48' height='2'/><rect x='26' y='62.5' width='48' height='2.4'/><rect x='26' y='67' width='48' height='3'/></g>
+<path d='M0 66 L14 52 L24 60 L36 46 L50 62 L64 48 L78 58 L88 50 L100 60 L100 70 L0 70Z' fill='#2a0f4a'/><rect x='0' y='68' width='100' height='32' fill='#12062a'/>
+<g stroke='#ff3db8' stroke-width='.6' opacity='.9'><line x1='0' y1='72' x2='100' y2='72'/><line x1='0' y1='76' x2='100' y2='76'/><line x1='0' y1='82' x2='100' y2='82'/><line x1='0' y1='90' x2='100' y2='90'/><line x1='50' y1='68' x2='50' y2='100'/><line x1='50' y1='68' x2='30' y2='100'/><line x1='50' y1='68' x2='70' y2='100'/><line x1='50' y1='68' x2='8' y2='100'/><line x1='50' y1='68' x2='92' y2='100'/></g>
+<text x='50' y='17' font-family='Georgia,serif' font-style='italic' font-size='8' text-anchor='middle' fill='#ffd6f0' letter-spacing='1.5'>HARBOR LIGHTS</text></svg>`);
+const ART_WHITE = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='#f6f3ec'/><circle cx='64' cy='40' r='18' fill='#ffd84d'/><rect x='14' y='62' width='72' height='3' fill='#1a1a1a'/><text x='14' y='80' font-family='Helvetica,Arial,sans-serif' font-size='7' font-weight='700' fill='#1a1a1a'>PAPER SUN</text></svg>`);
+const ART_BLACK = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='#050506'/><circle cx='50' cy='50' r='26' fill='none' stroke='#2a2a33' stroke-width='1'/><circle cx='50' cy='50' r='1.4' fill='#c9c9d6'/></svg>`);
+/* Fallback art when SMTC has no thumbnail: noise texture + an oversized silhouette of the app icon; then duotoned like any art. */
+const ART_FALLBACK = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90' preserveAspectRatio='xMidYMid slice'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.018' numOctaves='3' seed='4'/><feColorMatrix values='0 0 0 0 .6  0 0 0 0 .6  0 0 0 0 .6  0 0 0 1.4 -.2'/></filter><rect width='160' height='90' fill='#222'/><rect width='160' height='90' filter='url(#n)'/><g transform='translate(112 6) scale(3.4)' opacity='.75'><path d='M12 3 L18 19 H6Z' fill='#eee'/><rect x='4' y='19' width='16' height='2.5' rx='1' fill='#eee'/></g></svg>`);
+const GRAIN = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='120' height='120' filter='url(#g)'/></svg>`);
 document.documentElement.style.setProperty('--grain', GRAIN);
 
-/* Fallback when SMTC supplies no thumbnail: a mesh gradient seeded from the app name's hue plus a faint initial. */
-function hueOf(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
-function fallbackArt(name) {
-  const h = hueOf(name);
-  return `radial-gradient(90% 120% at 12% 0%, hsl(${h} 70% 52%) 0%, transparent 60%), radial-gradient(80% 110% at 100% 100%, hsl(${(h + 48) % 360} 62% 42%) 0%, transparent 62%), linear-gradient(135deg, hsl(${h} 42% 24%), hsl(${(h + 30) % 360} 48% 13%))`;
+/* ---------------------------------------------------------------- app icons (rough inline stand-ins; production uses icon_store PNGs) */
+const ICONS = {
+  brave: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L18.6 4.3 L21 7.8 L19.4 16.6 L12 22 L4.6 16.6 L3 7.8 L5.4 4.3Z" fill="#fb542b"/><path d="M7.6 9.2 L10.4 10.4 L12 9.6 L13.6 10.4 L16.4 9.2 L15.4 13.8 L12 17 L8.6 13.8Z" fill="#fff"/><path d="M10.6 14 h2.8 L12 15.4Z" fill="#fb542b"/></svg>`,
+  spotify: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1ed760"/><path d="M6.8 9.3c3.5-1 7.4-.7 10.3 1M7.4 12.4c2.9-.8 6-.5 8.5.9M8 15.4c2.3-.6 4.6-.4 6.6.7" stroke="#121212" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>`,
+  chrome: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12 L3.34 7 A10 10 0 0 1 20.66 7Z" fill="#db4437"/><path d="M12 12 L20.66 7 A10 10 0 0 1 12 22Z" fill="#f4b400"/><path d="M12 12 L12 22 A10 10 0 0 1 3.34 7Z" fill="#0f9d58"/><circle cx="12" cy="12" r="4.7" fill="#fff"/><circle cx="12" cy="12" r="3.7" fill="#4285f4"/></svg>`,
+  vlc: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 L18.2 19 H5.8Z" fill="#ff8800"/><path d="M9.7 9.2h4.6l1 2.8H8.7zM7.9 14.4h8.2l1 2.8H6.9z" fill="#fff"/><rect x="3.6" y="18.6" width="16.8" height="3" rx="1.2" fill="#ff8800"/></svg>`,
+};
+
+/* ---------------------------------------------------------------- colour maths */
+const hex2rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const rgb2hex = (c) => '#' + c.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
+const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+/** Scale a colour (in sRGB) until its relative luminance is <= target; brighter-than-target colours only ever darken. */
+function clampL(hex, target) {
+  const c = hex2rgb(hex);
+  if (lum(c) <= target) return hex;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (lum(c.map((v) => v * m)) > target) hi = m; else lo = m; }
+  return rgb2hex(c.map((v) => v * lo));
+}
+/** Lift a colour towards a target luminance for decorative accents (waveform bars), keeping hue. */
+function liftL(hex, target) {
+  let c = hex2rgb(hex);
+  for (let i = 0; i < 40 && lum(c) < target; i++) c = c.map((v) => v + (1 - v) * 0.06);
+  return rgb2hex(c);
+}
+const filterDefs = document.getElementById('filters');
+const made = new Set();
+function gradientMap(id, stops) {
+  if (made.has(id)) return `url(#${id})`;
+  made.add(id);
+  const cs = stops.map(hex2rgb);
+  const t = (k) => cs.map((c) => c[k].toFixed(3)).join(' ');
+  filterDefs.insertAdjacentHTML('beforeend', `<filter id="${id}" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix type="matrix" values=".2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 1 0"/>
+    <feComponentTransfer><feFuncR type="table" tableValues="${t(0)}"/><feFuncG type="table" tableValues="${t(1)}"/><feFuncB type="table" tableValues="${t(2)}"/></feComponentTransfer></filter>`);
+  return `url(#${id})`;
 }
 
+/* ---------------------------------------------------------------- samples */
 const SAMPLES = {
-  yt: { label: 'YouTube thumbnail · 16:9 · bright + busy', art: ART_YT, dom: '#f08a24', dom2: '#c43b2a', tint: '#ffbd6e',
-        title: "Served in Just 2 Seconds! Inside Tokyo's Insanely Fast Ramen Shop", artist: 'Japanese Food Noodles', app: 'brave', initial: 'B', cpu: 9, ram: 58, pos: 0.34, time: ['4:07', '12:04'] },
-  album: { label: 'Album art · square · CPU alert', art: ART_ALBUM, dom: '#c2357f', dom2: '#3b1a7a', tint: '#ff86c0',
-        title: 'Neon Tides', artist: 'Harbor Lights · Afterglow Coast', app: 'spotify', initial: 'S', cpu: 92, ram: 61, pos: 0.62, time: ['2:21', '3:48'] },
-  none: { label: 'Fallback · app gives no thumbnail', art: null, title: 'Episode 142: The Long Build', artist: 'Night Shift Radio', app: 'foobar2000', initial: 'F', cpu: 14, ram: 47, pos: 0.18, time: ['9:52', '54:30'] },
-  white: { label: 'Stress · near-white cover', art: ART_WHITE, dom: '#e9c84a', dom2: '#8a8170', tint: '#f2d36b',
-        title: 'Quiet Hours (Extended Mix)', artist: 'Paper Sun', app: 'spotify', initial: 'S', cpu: 22, ram: 64, pos: 0.5, time: ['3:10', '6:20'] },
-  black: { label: 'Stress · near-black cover', art: ART_BLACK, dom: '#4b4b63', dom2: '#15151c', tint: '#b7b7d6',
-        title: 'Low Orbit', artist: 'Vanta Choir', app: 'spotify', initial: 'S', cpu: 31, ram: 52, pos: 0.8, time: ['4:00', '5:00'] },
+  yt:    { key: 'yt', label: 'YouTube · 16:9 · bright + busy · Brave', art: ART_YT, seed: '#f08a24', seed2: '#7a1d10', meanL: .71, app: 'brave',
+           title: "Served in Just 2 Seconds! Inside Tokyo's Insanely Fast Ramen Shop", artist: 'Japanese Food Noodles', cpu: 9, ram: 58, paused: false },
+  album: { key: 'album', label: 'Album · square · Spotify · CPU alert', art: ART_ALBUM, seed: '#ff3d8b', seed2: '#2a0f5a', meanL: .28, app: 'spotify',
+           title: 'Neon Tides', artist: 'Harbor Lights · Afterglow Coast', cpu: 92, ram: 61, paused: false },
+  paused:{ key: 'paused', label: 'Paused · YouTube in Chrome', art: ART_YT, seed: '#f08a24', seed2: '#7a1d10', meanL: .71, app: 'chrome',
+           title: "Served in Just 2 Seconds! Inside Tokyo's Insanely Fast Ramen Shop", artist: 'Japanese Food Noodles', cpu: 6, ram: 57, paused: true },
+  none:  { key: 'none', label: 'Fallback · no SMTC thumbnail · VLC', art: ART_FALLBACK, seed: '#ff8800', seed2: '#3a1800', meanL: .35, app: 'vlc', fallback: true,
+           title: 'Episode 142: The Long Build', artist: 'Night Shift Radio', cpu: 14, ram: 47, paused: false },
+  white: { key: 'white', label: 'Stress · near-white cover', art: ART_WHITE, seed: '#e9c84a', seed2: '#4a4436', meanL: .92, app: 'spotify',
+           title: 'Quiet Hours (Extended Mix)', artist: 'Paper Sun', cpu: 22, ram: 64, paused: false },
+  black: { key: 'black', label: 'Stress · near-black cover', art: ART_BLACK, seed: '#6b6b8f', seed2: '#15151c', meanL: .02, app: 'spotify',
+           title: 'Low Orbit', artist: 'Vanta Choir', cpu: 31, ram: 52, paused: false },
 };
-for (const s of Object.values(SAMPLES)) {
-  if (!s.art) { const h = hueOf(s.app); s.art = fallbackArt(s.app); s.fallback = true; s.dom = `hsl(${h} 60% 45%)`; s.dom2 = `hsl(${(h + 48) % 360} 55% 30%)`; s.tint = `hsl(${h} 80% 74%)`; }
-}
+const ORDER = ['yt', 'album', 'paused', 'none', 'white', 'black'];
 
 /* ---------------------------------------------------------------- shared markup */
 const IC = {
   prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zM9.5 12 18 6v12z"/></svg>',
   next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
 };
 const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-const meta = (s) => `<div class="meta"><p class="t" title="${esc(s.title)}">${esc(s.title)}</p><p class="a">${esc(s.artist)}</p><p class="src playing">${s.app}</p></div>`;
-const transport = (cls = '') => `<div class="tp ${cls}" role="group" aria-label="Playback">
-  <button class="tb" aria-label="Previous track">${IC.prev}</button>
-  <button class="tb play" aria-label="Pause">${IC.pause}</button>
-  <button class="tb" aria-label="Next track">${IC.next}</button></div>`;
+const stateWord = (s) => (s.paused ? '<span class="state">Paused</span>' : '');
+const icon = (s) => `<span class="appic">${ICONS[s.app]}</span>`;
+function srcLine(s, mode) {
+  if (mode === 'inline') return `<p class="src">${icon(s)}<span>${s.app}</span>${stateWord(s)}</p>`;
+  if (mode === 'mono') return `<p class="src"><span class="appic mono-ic">${ICONS[s.app]}</span><span>${s.app}</span>${stateWord(s)}</p>`;
+  if (mode === 'chip') return `<p class="srcrow"><span class="chip">${icon(s)}${s.app}</span>${s.paused ? '<span class="state" style="font-size:12px">Paused</span>' : ''}</p>`;
+  if (mode === 'iconstate') return `<p class="src"><span class="iconstate">${icon(s)}<span class="st">${s.paused ? '<span class="st-pause"></span>' : '<span class="mini-eq"><i></i><i></i><i></i></span>'}</span></span><span>${s.app}</span>${stateWord(s)}</p>`;
+  return `<p class="src"><span>${s.app}</span>${stateWord(s)}</p>`;
+}
+const meta = (s, mode, extra = '') => `<div class="meta"><p class="t" title="${esc(s.title)}">${esc(s.title)}</p><p class="a">${esc(s.artist)}</p>${srcLine(s, mode)}${extra}</div>`;
+function transport(s, cls = '', ring = false) {
+  const play = `<button class="tb play" aria-label="${s.paused ? 'Play' : 'Pause'}">${s.paused ? IC.play : IC.pause}</button>`;
+  const mid = ring ? `<span class="playwrap">${wave('ring', 28)}${play}</span>` : play;
+  return `<div class="tp ${cls}" role="group" aria-label="Playback"><button class="tb" aria-label="Previous track">${IC.prev}</button>${mid}<button class="tb" aria-label="Next track">${IC.next}</button></div>`;
+}
 function ring(id, label, detail, v) {
   const alert = v >= 90;
   return `<div class="ring ${id}${alert ? ' alert' : ''}"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fl" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="${v} 100"/></svg><span class="rv">${v}%</span><span class="rl">${label}</span><span class="rd">${alert ? detail + ', high' : detail}</span></div>`;
 }
 const rings = (s, cls = '') => `<div class="rings ${cls}" aria-label="System">${ring('cpu', 'CPU', 'Processor', s.cpu)}${ring('ram', 'RAM', 'Memory', s.ram)}</div>`;
-const wm = (s) => s.fallback ? `<span class="wm" aria-hidden="true">${s.initial}</span>` : '';
-const vars = (s) => `--art:${s.art.replace(/"/g, "'")};--dom:${s.dom};--dom2:${s.dom2};--tint:${s.tint}`;
-const pop = (cls, s, inner) => `<div class="pop ${cls}" style="${vars(s)}" role="dialog" aria-label="Now playing and system">${inner}</div>`;
+/** Waveform element: kind = bars | mirror | dots | ring | flank-l | flank-r. All read the same one-scalar history. */
+function wave(kind, n, cls = '') {
+  if (kind === 'ring') return `<span class="ringwf" data-wf="ring" data-n="${n}" aria-hidden="true">${Array.from({ length: n }, (_, i) => `<i data-a="${(i / n) * 360}"></i>`).join('')}</span>`;
+  if (kind === 'dots') return `<div class="wf dots ${cls}" data-wf="dots" data-n="${n}" aria-hidden="true">${Array.from({ length: n }, () => `<span>${'<b></b>'.repeat(5)}</span>`).join('')}</div>`;
+  const mirror = kind === 'mirror' ? ' mirror' : '';
+  return `<div class="wf${mirror} ${cls}" data-wf="${kind}" data-n="${n}" aria-hidden="true">${'<i></i>'.repeat(n)}</div>`;
+}
+function popWrap(v, s, pal, inner) {
+  const style = `--art:${s.art.replace(/"/g, "'")};--lo:${pal.lo};--hi:${pal.hi};--hiLight:${pal.hiLight};--f:${pal.f}`;
+  return `<div class="pop ${v.cls} ${s.paused ? 'paused' : 'playing'}" style="${style}" role="dialog" aria-label="Now playing and system">${inner}</div>`;
+}
+const artLayer = (pal, extra = '') => `<div class="layer art ${extra}" style="filter:${pal.f}"></div>`;
 
-/* ---------------------------------------------------------------- directions */
+/* ---------------------------------------------------------------- palette strategies */
+const pairPal = (id, s, hiL = 0.12) => {
+  const lo = clampL(s.seed2, 0.008), hi = clampL(s.seed, hiL);
+  return { lo, hi, hiLight: liftL(s.seed, 0.45), f: gradientMap(`${id}-${s.key}`, [lo, hi]) };
+};
+
+/* ---------------------------------------------------------------- variants */
 const V = [
-  { id: 'A', name: 'Blurred full-bleed', rec: 'Recommended',
-    why: 'The artwork, blurred heavily, fills the whole card, so the popover turns the colour of whatever is playing. Blur removes thumbnail text and faces, so a 16:9 thumbnail and a square cover give the same result and nothing needs cropping. Layout matches the current panel, so the change is mostly paint.',
-    read: '<b>Readability:</b> blur(34px) + brightness(.62) + a 38→72% vertical scrim, with text shadow on the title. Worst-case white pixel at the top edge gives v≈0.38 (about 6:1), and lower down is darker. Rings and controls sit on the same bed. A faint grain overlay stops banding in the blur.',
-    render: (s) => pop('vA over-art', s, `<div class="layer art bd"></div><div class="layer scrim"></div><div class="layer noise"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
+  { id: 'D1', cls: 'd1', name: 'Dominant-pair duotone', rec: 'Recommended',
+    why: "The art's secondary colour becomes the shadows and its dominant colour, clamped dark, becomes the highlights. Every track looks distinct, but busy thumbnails turn into a calm two-colour texture. Layout matches today's panel.",
+    tone: 'Two stops: secondary at L 0.008 → dominant clamped to L ≤ 0.12.', icon: 'Inline 16px app icon replaces the dot, before the app name. Paused adds the word "Paused".',
+    wave: 'A 32-bar strip under the source line, 62% wide and 18px tall. Older bars fade, so the timeline reads left to right.', read: 'Hard clamp on highlight luminance: title ≥ 6.3:1 and secondary ≥ 4.8:1 on any art. Light bottom scrim for the rings.',
+    pal: (s) => pairPal('d1', s),
+    render: (s, p) => `${artLayer(p)}<div class="layer scr"></div>
+      <div class="content over-art">${meta(s, 'inline', wave('bars', 32, 'strip fade'))}${transport(s)}${rings(s)}</div>` },
 
-  { id: 'B', name: 'Sharp hero over blurred bed', rec: 'Recommended alt',
-    why: 'Puts the actual picture on show. The sharp artwork fills the top 196px and fades through a mask into a blurred copy of itself, which then fades into the solid card where the rings sit. Title and transport sit along the bottom of the hero, like a streaming app\'s now-playing header.',
-    read: '<b>Readability:</b> text sits only in the bottom ~40% of the hero, where the sharp art is mask-faded below 35% opacity and a scrim climbs from 25% to 96%. Busy thumbnail text such as "2 SEC!" stays above the text zone. Stats are on solid surface, so they read exactly as they do today.',
-    render: (s) => pop('vB', s, `<div class="layer art bed"></div>
-      <div class="hero"><div class="layer art sharp"></div><div class="layer hscrim"></div>${wm(s)}
-        <div class="hero-body over-art">${meta(s)}${transport('sm end')}</div></div>
-      <div class="content">${rings(s)}</div>`) },
+  { id: 'D2', cls: 'd2', name: 'Shell-accent duotone', rec: '',
+    why: 'Every track is mapped to the shell\'s own tan accent (#d9b88f clamped) over warm ink, so the popover always matches the theme, and the art only adds texture and shape. Calmer and more on-brand, at the cost of losing per-track colour.',
+    tone: 'Two stops: #0e0b07 → tan clamped to L ≤ 0.12. The same palette for every track.', icon: 'Pill chip: the icon on a white disc plus the app name, on a 34% dark capsule. Brand colours read even against tan.',
+    wave: 'A large faint 40-bar field rising from the bottom behind everything, 20% opacity, beneath the scrim.', read: 'Clamp, plus the field drawn under the scrim at low alpha, so it never lifts the background behind text by more than about 0.03 L.',
+    pal: (s) => { const lo = '#0e0b07', hi = clampL('#d9b88f', 0.12); return { lo, hi, hiLight: '#f0d6b0', f: gradientMap('d2-acc', [lo, hi]) }; },
+    render: (s, p) => `${artLayer(p)}${wave('bars', 40, 'field')}<div class="layer scr"></div>
+      <div class="content over-art">${meta(s, 'chip')}${transport(s)}${rings(s)}</div>` },
 
-  { id: 'C', name: 'Ambient glow', rec: 'Safest',
-    why: 'The quietest option. The card stays solid and the artwork only shows as a soft halo of its colours spreading from the top, like Ambilight. Text is centred and sits on near-solid surface. Suits users who find full art backgrounds too loud for a utility popover.',
-    read: '<b>Readability:</b> art is blurred 60px at 55% opacity and masked to a radial patch, so the text effectively sits on the flyout surface. Contrast matches the current design and no text shadow is needed. A dominant-colour radial reinforces the tint when the backend supplies it.',
-    render: (s) => pop('vC', s, `<div class="layer art glow"></div><div class="layer tintglow"></div>
-      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
+  { id: 'D3', cls: 'd3', name: 'Tritone', rec: '',
+    why: 'Three stops (shadow, midtone, highlight) keep more of the image\'s depth than a duotone. The sun, the bowl and the steam stay recognisable while staying dark. The icon moves onto the art as a corner badge, like an album sticker.',
+    tone: 'Three stops: secondary (L 0.006) → secondary lifted (L 0.03) → dominant clamped (L ≤ 0.12).', icon: 'A 30px badge on the art\'s top-right corner. A small dot shows state: green mini-eq while playing, a pause glyph when paused. The source line shows the name only.',
+    wave: 'Mirrored 36-bar band centred behind the transport, 50% opacity. Still a level history mirrored about the centre line, not stereo and not a spectrum.', read: 'Clamp, plus a radial scrim behind the text block. The mirrored band sits only behind the controls, never behind text.',
+    pal: (s) => { const lo = clampL(s.seed2, 0.006), mid = clampL(liftL(s.seed2, 0.06), 0.03), hi = clampL(s.seed, 0.12); return { lo, hi, hiLight: liftL(s.seed, 0.5), f: gradientMap(`d3-${s.key}`, [lo, mid, hi]) }; },
+    render: (s, p) => `${artLayer(p)}<div class="layer scr"></div><span class="corner">${ICONS[s.app]}<span class="st">${s.paused ? '<span class="st-pause"></span>' : '<span class="mini-eq"><i></i><i></i><i></i></span>'}</span></span>
+      <div class="content over-art">${meta(s, 'name')}<div class="tpzone">${wave('mirror', 36)}${transport(s)}</div>${rings(s)}</div>` },
 
-  { id: 'D', name: 'Edge bleed', rec: '',
-    why: 'The artwork bleeds in from the right edge and fades left into the card, so the text column stays on clean surface while the picture fills the space the old tile and the right-hand gutter used to take. Shows the most recognisable art for 16:9 thumbnails.',
-    read: '<b>Readability:</b> text is limited to the left 66%, where a horizontal scrim is 97% surface fading to 62%, and the art itself is masked transparent on its left 0–55%. The title never touches the bright part of the image. The bottom fades to solid for the rings.',
-    render: (s) => pop('vD', s, `<div class="media"><div class="layer art edge"></div><div class="layer dscrim"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport('start')}</div></div><div class="stats">${rings(s)}</div>`) },
+  { id: 'D4', cls: 'd4', name: 'Gradient map + luminance-adaptive scrim', rec: 'Vivid alt',
+    why: 'Allows a much brighter highlight (L ≤ 0.42) for more vivid colour, then sets the scrim from the art\'s measured mean luminance, which the backend would compute alongside the thumbnail. Dark art stays bright and rich, and bright art gets more scrim.',
+    tone: 'Two stops: secondary (L 0.01) → dominant clamped to L ≤ 0.42. Scrim α = clamp(0.18 + 0.55 × meanL, 0.18, 0.7).', icon: 'Inline 16px icon.',
+    wave: 'A 48-bar strip along the bottom edge of the media area, in the art\'s highlight colour. It looks like a progress bar but shows level history only (labelled).', read: 'Adaptive scrim instead of a hard clamp. Worst case is a white peak on dark-mean art. The text shadow and the scrim\'s 0.8–1.0 ramp cover it. The measured values are printed under each card.',
+    pal: (s) => { const lo = clampL(s.seed2, 0.01), hi = clampL(s.seed, 0.42); return { lo, hi, hiLight: liftL(s.seed, 0.5), f: gradientMap(`d4-${s.key}`, [lo, hi]) }; },
+    note: (s) => `meanL ${s.meanL.toFixed(2)} → scrim α ${Math.min(0.7, Math.max(0.18, 0.18 + 0.55 * s.meanL)).toFixed(2)}`,
+    render: (s, p) => `<div class="media" style="--a:${Math.min(0.7, Math.max(0.18, 0.18 + 0.55 * s.meanL)).toFixed(2)}">${artLayer(p)}<div class="layer scr"></div>
+      <div class="content top over-art">${meta(s, 'inline')}${transport(s)}</div>${wave('bars', 48, 'edge')}</div>
+      <div class="content solid" style="padding-top:12px">${rings(s, 'flat')}</div>` },
 
-  { id: 'E', name: 'Frosted glass plates', rec: '',
-    why: 'The artwork fills the card at almost full brightness. Two frosted plates (media and system) float on it, and the top 64px leaves a strip of picture showing. Fluent/Mica-like, so it matches the Windows feel of the shell.',
-    read: '<b>Readability:</b> each plate is backdrop-blur(22px) plus a 58% dark fill, so a white region behind it gives v≈0.45 (about 4.9:1). Blur plus fill means no shadow is needed, though one is kept. Needs backdrop-filter, which WebView2 supports.',
-    render: (s) => pop('vE over-art', s, `<div class="layer art full"></div>${wm(s)}
-      <div class="plate media">${meta(s)}${transport()}</div><div class="plate">${rings(s, 'flat')}</div>`) },
+  { id: 'D5', cls: 'd5', name: 'Duotone with sharp reveal', rec: 'Playful',
+    why: 'The whole card is duotone, but the top-right corner fades back to the original full-colour art in a soft radial window, so you recognise the thumbnail while text stays on the duotone part. A live ring of level ticks around the play button makes it the centre of the card.',
+    tone: 'D1 pair under a radial-masked original-colour layer in the top-right corner, away from all text.', icon: '18px icon with a state dot: animated mini-eq while playing, pause glyph when paused. This is how state shows once the green dot is gone.',
+    wave: 'A radial ring of 28 ticks around the play button, running clockwise with the newest just before 12 o\'clock. Still level history, drawn around a circle.', read: 'Text sits only bottom-left, at least 55% away from the reveal. A diagonal scrim deepens toward the text. The reveal can be pure white, as on the white stress cover, without touching text.',
+    pal: (s) => pairPal('d1', s),
+    render: (s, p) => `${artLayer(p)}<div class="layer art reveal"></div><div class="layer scr"></div>
+      <div class="content top over-art">${meta(s, 'iconstate')}${transport(s, '', true)}${rings(s)}</div>` },
 
-  { id: 'F', name: 'Vinyl bleed', rec: 'Playful',
-    why: 'A record half out of frame on the right, with the artwork as its centre label. It spins while playing and stops when paused. The blurred art lights the background. The art is back as an object, but it is decorative and cropped, not a tile beside the text.',
-    read: '<b>Readability:</b> blur(36px) + brightness(.40) bed, with a left-to-right scrim (72% under the text). The text column stops at 64% so it never overlaps the disc. Stats sit on a 55% dark band. Spin stops under prefers-reduced-motion and when paused.',
-    render: (s) => pop('vF over-art', s, `<div class="layer art bd"></div>
-      <div class="media"><div class="disc" aria-hidden="true"><span class="sheen"></span></div><div class="layer fscrim"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport('start')}</div></div><div class="stats">${rings(s, 'flat')}</div>`) },
+  { id: 'D6', cls: 'd6', name: 'Halftone duotone', rec: '',
+    why: 'A print-style dot screen in the shadow colour plus fine grain over the duotone. It turns any thumbnail into a poster texture and hides compression noise. The waveform matches: columns of halftone dots that light up with the level.',
+    tone: 'D1 pair + a 5px multiply dot screen in the shadow colour + 12% overlay grain.', icon: 'Monochrome icon (greyscale, lightened) so it sits with the print look. Brand colour is lost, but the shape stays recognisable.',
+    wave: 'A dot-matrix waveform: 28 columns × 5 dots under the source line. Lit dots = level. Level history, not a spectrum.', read: 'The clamp still holds, and the multiply screen only darkens. Dots behind text are the shadow colour, so contrast goes up.',
+    pal: (s) => pairPal('d1', s),
+    render: (s, p) => `${artLayer(p)}<div class="layer screen"></div><div class="layer grain"></div><div class="layer scr"></div>
+      <div class="content over-art">${meta(s, 'mono', wave('dots', 28, 'dotwf'))}${transport(s)}${rings(s)}</div>` },
 
-  { id: 'G', name: 'Ken Burns + glass stats band', rec: '',
-    why: 'Sharp artwork across the whole card, slowly panning and zooming (26s cycle) so the popover feels alive. Text sits at the bottom of the art, and the rings sit in a frosted band over its lower edge, so the stats are part of the picture rather than below it.',
-    read: '<b>Readability:</b> brightness(.74) plus a scrim that is 78–88% dark from 62% down, where all the text is. The stats band adds blur(18px) + 50% fill. Motion is slow and off under prefers-reduced-motion. It also pauses with playback.',
-    render: (s) => pop('vG over-art', s, `<div class="layer art kb"></div><div class="layer gscrim"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport()}</div><div class="band">${rings(s, 'flat')}</div>`) },
+  { id: 'D7', cls: 'd7', name: 'Split band + seam waveform', rec: 'Recommended alt',
+    why: 'Duotone art fills a 112px band at the top, and the text sits on solid surface below. The highlight can be brighter (L ≤ 0.3) because no text touches the art. A 48-bar waveform rises along the seam out of the art, and the app icon straddles the seam like a profile avatar.',
+    tone: 'D1 pair with a relaxed highlight (L ≤ 0.30), since only the waveform and badge overlap the art.', icon: 'A 38px badge across the band/solid seam with a surface-coloured ring. State is the word "Paused" plus a play glyph on the button.',
+    wave: 'A 48-bar seam waveform, bottom-anchored at the band\'s lower edge, in the highlight colour.', read: 'All text is on solid surface, so contrast matches today\'s panel. The art band holds no text at all.',
+    pal: (s) => pairPal('d7', s, 0.3),
+    render: (s, p) => `<div class="band">${artLayer(p)}<div class="layer bscr"></div>${wave('bars', 48)}</div><span class="seam-badge">${ICONS[s.app]}</span>
+      <div class="content solid lower"><div class="head">${meta(s, 'name')}${transport(s, 'sm end')}</div>${rings(s)}</div>` },
 
-  { id: 'H', name: 'Duotone', rec: 'Strongest guarantee',
-    why: 'The artwork is reduced to its light and dark pattern (grayscale, darkened) and recoloured with its own dominant colours. Busy thumbnails become a calm, branded texture, and every track still looks different. Readability is fixed by maths, not by luck.',
-    read: '<b>Readability:</b> grayscale + brightness(.42) means no pixel can exceed v=0.42 before the scrim. The colour blend keeps luminance and changes only hue. The worst case is better than 5:1 for any input, including a pure-white cover (see the stress row). Uses the backend dominant colour, or a CSS fallback pair.',
-    render: (s) => pop('vH over-art', s, `<div class="layer art mono"></div><div class="layer tone"></div><div class="layer hscr"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
+  { id: 'D8', cls: 'd8', name: 'Hue drift + flanking bars', rec: '',
+    why: 'Same pair as D1, but the hue drifts ±11° on an 18s cycle while playing, and track changes cross-fade between duotones (0.7s), so colour follows the music. Try the "Next track" demo card. Bars flank the transport on both sides, so the controls sit inside the waveform.',
+    tone: 'D1 pair, then a hue-rotate drift. The drift is small enough to keep the clamp within about 0.01 L. Cross-fade on track change.', icon: 'Inline 16px icon.',
+    wave: 'Two 14-bar groups on either side of the transport, mirrored so the newest bar is next to the play button. Mirrored order only. Still one level history.', read: 'Clamp as in D1. Drift stops when paused and under reduced motion. The cross-fade is instant under reduced motion.',
+    pal: (s) => pairPal('d1', s),
+    render: (s, p) => `<div class="layer art cur" style="filter:${p.f}"></div><div class="layer scr"></div>
+      <div class="content over-art">${meta(s, 'inline')}<div class="flank">${wave('flank-l', 14)}${transport(s)}${wave('flank-r', 14)}</div>${rings(s)}</div>` },
 
-  { id: 'I', name: 'Compact banner + scrubber', rec: 'Needs timeline',
-    why: 'A shorter popover: a blurred art banner holds the text and a compact transport side by side. A progress line runs exactly along the banner\'s bottom edge, which also divides media from system. Hovering shows the scrubber knob. Timestamps sit on solid surface.',
-    read: '<b>Readability:</b> blur(20px) + brightness(.55) + a horizontal scrim (55% behind text, 25% behind controls). Timestamps and rings are on solid surface. Depends on SMTC <code style="font-family:var(--mono)">GetTimelineProperties()</code>, which the backend does not expose yet. Without it, drop the line and keep the banner.',
-    render: (s) => pop('vI over-art', s, `<div class="banner"><div class="layer art bd"></div><div class="layer iscr"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport('sm end')}</div></div>
-      <div class="scrub" style="--p:${Math.round(s.pos * 100)}%" role="slider" aria-label="Playback position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(s.pos * 100)}" aria-valuetext="${s.time[0]} of ${s.time[1]}" tabindex="0"><i></i><b></b></div>
-      <div class="times"><span>${s.time[0]}</span><span>${s.time[1]}</span></div>
-      <div class="lower">${rings(s, 'flat')}</div>`) },
-
-  { id: 'J', name: 'Spotlight vignette', rec: '',
-    why: 'Reverses the usual vignette. The artwork stays almost sharp and vivid at the edges and corners, and an elliptical shadow pools directly behind the text block. Feels like a lit stage. More of the actual image shows than in A while text still gets a dark seat.',
-    read: '<b>Readability:</b> radial scrim of 86% at the text centre and 66% at mid-radius, plus a bottom linear scrim (82%) behind the rings. Light blur(5px) takes the edge off thumbnail text without losing the picture. The title also gets a text shadow.',
-    render: (s) => pop('vJ over-art', s, `<div class="layer art soft"></div><div class="layer spot"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport('start')}${rings(s)}</div>`) },
-
-  { id: 'K', name: 'Palette-matched controls', rec: '',
-    why: 'Same blurred bed as A, but the play button, its halo and the CPU ring take a lightened tint of the artwork\'s colour, so the whole popover is themed by the track. RAM stays green and alert stays red, so system meaning never changes with the music.',
-    read: '<b>Readability:</b> blur(38px) + brightness(.50) + a 28→62% scrim. The derived tint must be clamped to a light tone (L ≥ 70%) so the dark glyph on the play button and the ring against the bed both keep contrast. Text colours are unchanged.',
-    render: (s) => pop('vK over-art', s, `<div class="layer art bd"></div><div class="layer kscr"></div>${wm(s)}
-      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
-
-  { id: 'L', name: 'Poster with docked bar', rec: '',
-    why: 'Artwork at full strength and undimmed, poster-style, with a compact frosted bar docked along its bottom holding a one-line title, artist, source and transport. Shows the most of the image of any option, at the cost of a single-line title.',
-    read: '<b>Readability:</b> all text lives inside an 82% dark frosted dock (blur 16px), so it does not depend on the art. The title clamps to one line, with the full text in the title attribute and tooltip. Rings sit on solid surface below.',
-    render: (s) => pop('vL', s, `<div class="media"><div class="layer art poster"></div>${wm(s)}
-      <div class="dock over-art">${meta(s)}${transport('sm end')}</div></div><div class="content">${rings(s, 'flat')}</div>`) },
+  { id: 'D9', cls: 'd9', name: 'Duotone poster + glass dock', rec: '',
+    why: 'Duotone art as a 214px poster with a vivid highlight (L ≤ 0.3). A frosted dock at the bottom holds a large app icon, a one-line title and the transport, and a hairline 64-bar waveform runs along the dock\'s bottom edge.',
+    tone: 'D1 pair, highlight L ≤ 0.30. The dock\'s blur and 50% fill take over readability.', icon: 'A 34px app icon as the dock\'s lead element, the clearest "which app" of all the variants.',
+    wave: 'A 64-bar, 14px hairline along the dock\'s bottom edge.', read: 'Text only inside the dock (blur 16px + 50% fill over art already at L ≤ 0.3), so the worst case is about 6:1. The title clamps to one line.',
+    pal: (s) => pairPal('d7', s, 0.3),
+    render: (s, p) => `<div class="media">${artLayer(p)}<div class="layer scr"></div>
+      <div class="dock over-art"><div class="head"><span class="bigic">${ICONS[s.app]}</span>${meta(s, 'name')}${transport(s, 'sm end')}</div>${wave('bars', 64)}</div></div>
+      <div class="content solid">${rings(s, 'flat')}</div>` },
 ];
 
 /* ---------------------------------------------------------------- page assembly */
 const root = document.getElementById('root');
 const toc = document.getElementById('toc');
-const cell = (label, html) => `<div class="cell"><p class="state-label">${label}</p>${html}</div>`;
-
 for (const v of V) {
-  const recTag = v.rec ? `<span class="tag${v.rec.startsWith('Recommended') ? ' rec' : ''}">${v.rec}</span>` : '';
+  const isRec = v.rec.startsWith('Recommended');
+  const cells = ORDER.map((k) => {
+    const s = SAMPLES[k], p = v.pal(s);
+    return `<div class="cell"><p class="state-label">${s.label}</p>${popWrap(v, s, p, v.render(s, p))}${v.note ? `<p class="cell-note">${v.note(s)}</p>` : ''}</div>`;
+  }).join('');
+  let demo = '';
+  if (v.id === 'D8') {
+    const s = SAMPLES.yt, p = v.pal(s);
+    demo = `<div class="cell" id="d8demo"><p class="state-label">Interactive · track change cross-fade</p>${popWrap(v, s, p, `
+      ${['yt', 'album', 'white', 'none'].map((k, i) => { const ss = SAMPLES[k], pp = v.pal(ss); return `<div class="layer art cur fade" data-k="${k}" style="--art:${ss.art.replace(/"/g, "'")};--f:${pp.f};filter:${pp.f};opacity:${i ? 0 : 1}"></div>`; }).join('')}
+      <div class="layer scr"></div><div class="content over-art"><div class="meta fadeable" id="d8meta">${meta(s, 'inline').replace(/^<div class="meta">|<\/div>$/g, '')}</div>
+      <div class="flank">${wave('flank-l', 14)}<div class="tp" role="group" aria-label="Playback"><button class="tb" aria-label="Previous track">${IC.prev}</button><button class="tb play" aria-label="Pause">${IC.pause}</button><button class="tb" id="d8next" aria-label="Next track">${IC.next}</button></div>${wave('flank-r', 14)}</div>${rings(s)}</div>`)}
+      <p class="cell-note">Click the next-track button to cross-fade.</p></div>`;
+  }
   root.insertAdjacentHTML('beforeend', `<section class="concept" id="opt-${v.id}" aria-labelledby="h-${v.id}">
-    <div class="concept-head"><span class="num">${v.id}</span><h2 id="h-${v.id}">${v.name}</h2>${recTag}</div>
-    <p class="why">${v.why}</p><p class="readability">${v.read}</p>
-    <div class="row">${['yt', 'album', 'none'].map((k) => cell(SAMPLES[k].label, v.render(SAMPLES[k]))).join('')}</div></section>`);
-  toc.insertAdjacentHTML('beforeend', `<a href="#opt-${v.id}"${v.rec.startsWith('Recommended') ? ' class="rec"' : ''}>${v.id} · ${v.name}</a>`);
+    <div class="concept-head"><span class="num">${v.id}</span><h2 id="h-${v.id}">${v.name}</h2>${v.rec ? `<span class="tag${isRec ? ' rec' : ''}">${v.rec}</span>` : ''}</div>
+    <p class="why">${v.why}</p>
+    <div class="spec"><div><h4>Tone</h4>${v.tone}</div><div><h4>App icon</h4>${v.icon}</div><div><h4>Waveform</h4>${v.wave}</div><div class="r"><h4>Readability</h4>${v.read}</div></div>
+    <div class="row">${demo}${cells}</div></section>`);
+  toc.insertAdjacentHTML('beforeend', `<a href="#opt-${v.id}"${isRec ? ' class="rec"' : ''}>${v.id} · ${v.name}</a>`);
 }
-
-/* Stress row: the strongest options against a near-white and a near-black cover. */
-root.insertAdjacentHTML('beforeend', `<section class="concept" id="stress" aria-labelledby="h-stress">
-  <div class="concept-head"><span class="num">≡</span><h2 id="h-stress">Contrast stress test: A, B, H against extreme covers</h2></div>
-  <p class="why">A near-white cover is the worst case for white text, and a near-black cover is the case where "immersive" stops showing. White stays readable everywhere because of the brightness cap. On black art the designs fall back to looking like the current flat panel, which is acceptable.</p>
-  <div class="row">${['A', 'B', 'H'].flatMap((id) => ['white', 'black'].map((k) => cell(`${id} · ${SAMPLES[k].label}`, V.find((v) => v.id === id).render(SAMPLES[k])))).join('')}</div></section>`);
-toc.insertAdjacentHTML('beforeend', '<a href="#stress">Stress test</a>');
-
-/* Recommendation summary. */
 root.insertAdjacentHTML('beforeend', `<section class="concept" id="rec" aria-labelledby="h-rec">
   <div class="concept-head"><span class="num">→</span><h2 id="h-rec">Recommendation</h2></div>
   <div class="notes" style="margin-top:0">
-    <b>Ship A (blurred full-bleed) first.</b> It handles every aspect ratio without cropping, removes busy thumbnail text, keeps today's layout and component structure (one backdrop layer plus scrim behind the existing markup), and gives at least 4.5:1 for white text with the stated filter and scrim values. Its fallback (app-hued mesh + faint initial) also replaces the current flat accent tile.
+    <b>Ship D1: dominant-pair duotone + inline app icon + a waveform strip under the source line.</b> It keeps today's panel structure (one filtered backdrop layer and a light scrim behind the existing markup). The L ≤ 0.12 highlight clamp is the only option that gives a hard contrast guarantee for <i>any</i> artwork, and it holds on the white stress cover. The inline 16px icon answers "which app" without a new layout slot. The strip is the pill's waveform at a longer length (about 32 bars), so it reads as the same feature growing into the panel.
     <ul>
-      <li><b>B (sharp hero)</b> is the best follow-up if the user wants to <i>see</i> the thumbnail. It needs a larger (~480px) image from the backend and accepts some crop on square art.</li>
-      <li><b>H (duotone)</b> is the fallback if real-world YouTube thumbnails turn out too loud under A: same structure, with an absolute luminance ceiling.</li>
-      <li><b>C (ambient glow)</b> is the conservative choice if full art backdrops feel too loud for a utility flyout.</li>
-      <li>Keep transitions between tracks to a 240–320ms cross-fade of the backdrop layer (none under reduced motion), so skipping tracks does not flash.</li>
+      <li><b>Playing vs paused without the dot:</b> moving waveform vs static dimmed bars, the play/pause glyph, and the word "Paused" after the app name (also announced by screen readers). Optionally add D5's icon state dot if a glanceable marker is still wanted.</li>
+      <li><b>D7 (split band + seam waveform)</b> is the alternative if the user wants more vivid art: text is on solid surface, so the highlight can rise to L 0.3, and the seam waveform is the most "immersive" placement that never sits behind text.</li>
+      <li><b>D4's adaptive scrim</b> is worth keeping as an extra once the backend reports mean luminance. It lets D1 relax its clamp on dark art.</li>
+      <li>Avoid D2 (per-track colour lost) and D6's mono icon (brand colour lost) unless theme consistency matters more than identity.</li>
+      <li><b>Backend work:</b> (1) read the SMTC thumbnail plus dominant, secondary and mean-luminance colours; (2) icon PNG for the session's source app through <code>icon_store</code>; (3) let the panel subscribe to <code>audio-peak</code> (already exists) with <code>pushLevel(…, 32)</code>.</li>
     </ul>
   </div></section>`);
-toc.insertAdjacentHTML('beforeend', '<a href="#rec" class="rec">Recommendation</a>');
+toc.insertAdjacentHTML('beforeend', '<a href="#rec" class="rec">Recommendation</a><label class="toggle"><input type="checkbox" id="rmtoggle"> Simulate reduced motion</label>');
+
+/* ---------------------------------------------------------------- simulated audio-peak feed (one scalar, ~30 Hz) */
+const MIN_BAR_SCALE = 0.16;
+const HIST = 64;
+let history = new Array(HIST).fill(0);
+let frame = 0;
+function nextLevel() {
+  frame++;
+  const beat = frame % 15;                         // ~120 bpm at 30 Hz
+  const kick = Math.exp(-beat * 0.38);
+  const bar = (Math.floor(frame / 60) % 4 === 3) ? 0.15 : 0;  // fill every 4th bar
+  const swell = 0.5 + 0.25 * Math.sin(frame / 47);
+  return Math.min(1, Math.max(0, 0.2 + 0.55 * kick * swell + bar + (Math.random() - 0.5) * 0.28));
+}
+for (let i = 0; i < HIST; i++) history = [...history.slice(1), nextLevel()];
+const frozen = history.slice();                    // paused cards show this static snapshot
+
+const scale = (v) => Math.max(Math.min(1, Math.max(0, v)), MIN_BAR_SCALE);
+function paint(el, h) {
+  const n = +el.dataset.n, tail = h.slice(h.length - n), kind = el.dataset.wf;
+  const kids = el.children;
+  if (kind === 'ring') { for (let i = 0; i < n; i++) kids[i].style.transform = `rotate(${kids[i].dataset.a}deg) translateY(-25px) scaleY(${(0.35 + scale(tail[i]) * 1.1).toFixed(3)})`; return; }
+  if (kind === 'dots') { for (let i = 0; i < n; i++) { const on = Math.max(1, Math.round(scale(tail[i]) * 5)); [...kids[i].children].forEach((b, j) => b.classList.toggle('on', j < on)); } return; }
+  for (let i = 0; i < n; i++) { const v = kind === 'flank-l' ? tail[n - 1 - i] : tail[i]; kids[i].style.transform = `scaleY(${scale(v).toFixed(3)})`; }
+}
+const allWaves = [...document.querySelectorAll('[data-wf]')];
+for (const el of allWaves) {
+  if (el.classList.contains('fade')) { const n = +el.dataset.n; [...el.children].forEach((c, i) => (c.style.opacity = (0.3 + 0.7 * (i / (n - 1))).toFixed(2))); }
+  paint(el, frozen);
+}
+const liveWaves = allWaves.filter((el) => !el.closest('.paused'));
+let timer = null;
+function setMotion() {
+  document.body.classList.toggle('rm', reduced);
+  clearInterval(timer);
+  if (!reduced) timer = setInterval(() => { history = [...history.slice(1), nextLevel()]; for (const el of liveWaves) paint(el, history); }, 33);
+}
+mq.addEventListener('change', () => { reduced = mq.matches; document.getElementById('rmtoggle').checked = reduced; setMotion(); });
+document.getElementById('rmtoggle').checked = reduced;
+document.getElementById('rmtoggle').addEventListener('change', (e) => { reduced = e.target.checked; setMotion(); });
+setMotion();
+
+/* ---------------------------------------------------------------- D8 track-change demo */
+const demoKeys = ['yt', 'album', 'white', 'none'];
+let demoIdx = 0;
+document.getElementById('d8next')?.addEventListener('click', () => {
+  demoIdx = (demoIdx + 1) % demoKeys.length;
+  const s = SAMPLES[demoKeys[demoIdx]];
+  document.querySelectorAll('#d8demo .art.fade').forEach((l) => (l.style.opacity = l.dataset.k === s.key ? 1 : 0));
+  const m = document.getElementById('d8meta');
+  const swap = () => { m.innerHTML = meta(s, 'inline').replace(/^<div class="meta">|<\/div>$/g, ''); m.style.opacity = 1; };
+  if (reduced) swap(); else { m.style.opacity = 0; setTimeout(swap, 300); }
+});
 </script>
 </body>
 </html>

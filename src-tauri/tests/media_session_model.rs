@@ -39,6 +39,9 @@ fn cand(id: &str, status: MediaStatus) -> Candidate {
 fn session() -> MediaSession {
     MediaSession {
         app_name: "Spotify".into(),
+        app_icon_url: String::new(),
+        art_url: String::new(),
+        art_palette: None,
         title: "Song".into(),
         artist: "Artist".into(),
         album: Some("Album".into()),
@@ -91,7 +94,7 @@ fn snapshot_wire_shape_is_camel_case_with_a_null_album_key() {
     assert_eq!(
         value,
         json!({"session": {
-            "appName": "Spotify", "title": "Song", "artist": "Artist", "album": "Album",
+            "appName": "Spotify", "appIconUrl": "", "artUrl": "", "artPalette": null, "title": "Song", "artist": "Artist", "album": "Album",
             "status": "playing", "canPlayPause": true, "canNext": true, "canPrevious": false
         }})
     );
@@ -103,6 +106,48 @@ fn snapshot_wire_shape_is_camel_case_with_a_null_album_key() {
     .unwrap();
     assert!(value["session"]["album"].is_null());
     assert!(value["session"].as_object().unwrap().contains_key("album"));
+}
+
+#[test]
+fn art_fields_serialise_camel_case_and_the_palette_keeps_both_lowercase_hex_colours() {
+    let icon = "http://icon.localhost/0123456789abcdef0123456789abcdef";
+    let art = "http://icon.localhost/fedcba9876543210fedcba9876543210";
+    let mut with_art = session();
+    with_art.app_icon_url = icon.into();
+    with_art.art_url = art.into();
+    with_art.art_palette = Some(ArtPalette {
+        dominant: "#aa3322".into(),
+        secondary: "#11080a".into(),
+    });
+    let value = serde_json::to_value(MediaSnapshot {
+        session: Some(with_art),
+    })
+    .unwrap();
+    let s = &value["session"];
+    assert_eq!(s["appIconUrl"], json!(icon));
+    assert_eq!(s["artUrl"], json!(art));
+    assert_eq!(
+        s["artPalette"],
+        json!({"dominant": "#aa3322", "secondary": "#11080a"})
+    );
+    let obj = s.as_object().unwrap();
+    for key in ["appIconUrl", "artUrl", "artPalette"] {
+        assert!(obj.contains_key(key), "`{key}` must always be on the wire");
+    }
+    assert!(
+        !obj.contains_key("app_icon_url") && !obj.contains_key("art_palette"),
+        "snake_case keys must not leak"
+    );
+}
+
+#[test]
+fn a_missing_palette_serialises_as_null_not_an_absent_key() {
+    let value = serde_json::to_value(MediaSnapshot {
+        session: Some(session()),
+    })
+    .unwrap();
+    assert!(value["session"]["artPalette"].is_null());
+    assert!(value["session"].as_object().unwrap().contains_key("artPalette"));
 }
 
 #[test]

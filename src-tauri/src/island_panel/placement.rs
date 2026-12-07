@@ -14,7 +14,7 @@ pub struct PxRect {
 }
 
 pub const PANEL_WIDTH_LOGICAL: f64 = 380.0;
-pub const PANEL_HEIGHT_LOGICAL: f64 = 260.0;
+pub const PANEL_HEIGHT_LOGICAL: f64 = 292.0;
 pub const PANEL_MARGIN_LOGICAL: f64 = 8.0;
 
 fn to_i32(value: i64) -> i32 {

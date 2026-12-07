@@ -78,11 +78,11 @@ fn the_state_topic_enum_has_audio_peak_with_a_small_frame_cap() {
 }
 
 #[test]
-fn the_inventory_row_authorises_exactly_the_top_bar() {
+fn the_inventory_row_authorises_exactly_the_island_panel_and_the_top_bar() {
     let topics = read("src/state_feed/topics.rs");
     assert!(
-        topics.contains("(\"audio-peak\", &[\"top-bar\"])"),
-        "inventory entry must authorise exactly the top bar"
+        topics.contains("(\"audio-peak\", &[\"island-panel\", \"top-bar\"])"),
+        "inventory entry must authorise exactly the island panel (D1 live waveform) and the top bar"
     );
 }
 

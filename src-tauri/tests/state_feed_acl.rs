@@ -68,7 +68,7 @@ fn decided() -> BTreeMap<&'static str, (u8, Vec<&'static str>)> {
             "notification-center",
             (8, vec!["notification-center", "top-bar"]),
         ),
-        ("audio-peak", (10, vec!["top-bar"])),
+        ("audio-peak", (10, vec!["island-panel", "top-bar"])),
     ])
 }
 
@@ -413,11 +413,11 @@ fn slice5_top_bar_can_open_the_process_manager_for_the_cpu_memory_disk_widgets()
 // ---------------------------------------------------------------- slice 10: audio peak (island pill waveform)
 
 #[test]
-fn slice10_topic_audio_peak_exists_for_the_top_bar_only() {
+fn slice10_topic_audio_peak_exists_for_the_top_bar_and_the_island_panel_only() {
     assert_eq!(
         live().get("audio-peak").cloned(),
-        Some(BTreeSet::from(["top-bar"])),
-        "the live waveform lives in the island pill; no other window (island panel included) may subscribe"
+        Some(BTreeSet::from(["island-panel", "top-bar"])),
+        "the live waveform lives in the island pill and the D1 island panel strip; no other window may subscribe"
     );
 }
 

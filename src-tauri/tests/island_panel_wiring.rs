@@ -188,6 +188,8 @@ fn topic_row(topic: &str) -> BTreeSet<String> {
 fn media_and_system_status_admit_the_panel_in_the_topic_table_and_nothing_else_changed() {
     assert_eq!(topic_row("media"), set(&["island-panel", "top-bar"]));
     assert_eq!(topic_row("system-status"), set(&["island-panel", "top-bar"]));
+    // D1: the panel's 32-bar waveform strip follows the live peak feed.
+    assert_eq!(topic_row("audio-peak"), set(&["island-panel", "top-bar"]));
     // Notification text and the private topics stay out of the panel.
     assert_eq!(
         topic_row("notification-center"),
@@ -390,4 +392,20 @@ fn the_panel_never_logs_or_persists_media_text() {
     for banned in ["std::fs", "File::create", "OpenOptions", "fs::write"] {
         assert!(!source.contains(banned), "must not contain {banned}");
     }
+}
+
+/// D1: the 32-bar strip row grows the window from 260 to 292 logical px; the shell registry and the pure placement
+/// geometry must agree, or the window is clipped / leaves a gap.
+#[test]
+fn the_shell_window_height_and_the_placement_height_agree_at_292() {
+    let shell = read("src/shell_windows.rs");
+    assert!(
+        shell.contains("pub const ISLAND_PANEL_HEIGHT_LOGICAL: f64 = 292.0;"),
+        "shell_windows.rs ISLAND_PANEL_HEIGHT_LOGICAL must be 292.0"
+    );
+    let placement = read("src/island_panel/placement.rs");
+    assert!(
+        placement.contains("pub const PANEL_HEIGHT_LOGICAL: f64 = 292.0;"),
+        "placement.rs PANEL_HEIGHT_LOGICAL must be 292.0"
+    );
 }

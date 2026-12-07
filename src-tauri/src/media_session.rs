@@ -5,13 +5,22 @@
 //! demand hook starts and stops it) and is purely event driven: it blocks on a channel that the WinRT handlers
 //! (`SessionsChanged`, `CurrentSessionChanged`, and per chosen session `MediaPropertiesChanged` and
 //! `PlaybackInfoChanged`) feed, rebuilds the snapshot on each event and notifies the feed. Nothing is persisted
-//! and track text is never logged. Pure selection and sanitising rules are in [`model`].
+//! and track text and art are never logged. Pure selection and sanitising rules are in [`model`]. The session also
+//! carries the source app's icon and the track's art (icon-store URLs) plus a two-colour art palette
+//! ([`palette`]). The thumbnail is decoded inside the refresh within a 1.5 s budget (failure means no art, never a
+//! failed feed) and cached per track, so playback-state events do not decode again.
 //!
 //! Every worker carries a generation. `start` and `stop` mint a new one under the `LATEST` lock, and a worker may
 //! publish or clear the snapshot only while its generation is still the current one, so a worker that is slow to
 //! exit can never overwrite or erase the session of its successor.
 
+#[cfg(target_os = "windows")]
+mod art;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod art_policy;
 mod model;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod palette;
 
 pub use model::MediaSnapshot;
 
@@ -248,13 +257,17 @@ pub async fn media_control(
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use super::art_policy::ArtCache;
     use super::model::{
-        choose_session, display_app_name, sanitize_text, status_from_raw, Candidate, MediaSession,
-        MAX_TEXT_CHARS,
+        choose_session, display_app_name, sanitize_text, status_from_raw, ArtPalette, Candidate,
+        MediaSession, MAX_TEXT_CHARS,
     };
-    use super::{gather, ControlError, MediaAction, Msg, Worker};
-    use std::sync::mpsc::{self, Sender};
-    use std::time::Duration;
+    use super::{art, gather, ControlError, MediaAction, Msg, Worker};
+    use crate::icon_store::IconRef;
+    use std::hash::{Hash, Hasher};
+    use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
     use windows::{
         core::{IUnknown, Interface},
         Foundation::TypedEventHandler,
@@ -269,6 +282,75 @@ mod platform {
 
     /// How long a media-properties read may take before the last known text is kept.
     const PROPERTIES_WAIT: Duration = Duration::from_secs(2);
+    /// Most one thumbnail open + decode may take.
+    const ART_WAIT: Duration = Duration::from_millis(1500);
+    /// One refresh (properties read plus art decode) stays within this; the art decode gets what the properties
+    /// read left, and is skipped (and retried later) when less than [`MIN_ART_BUDGET`] remains.
+    const REFRESH_BUDGET: Duration = Duration::from_secs(2);
+    const MIN_ART_BUDGET: Duration = Duration::from_millis(300);
+
+    /// What the worker keeps of the current track's art. The icon reference is re-interned only when the store
+    /// has dropped the blob, so a build does not copy the PNG.
+    struct ArtEntry {
+        png: Arc<[u8]>,
+        palette: Option<ArtPalette>,
+        icon: Option<IconRef>,
+    }
+
+    type ArtState = ArtCache<ArtEntry>;
+
+    /// `(art_url, palette)` for track `key`; reads the thumbnail only when the policy says so, within `budget`.
+    fn art_fields(
+        art: &mut ArtState,
+        key: u64,
+        properties: &Properties,
+        budget: Duration,
+    ) -> (String, Option<ArtPalette>) {
+        let entry = art.resolve(key, Instant::now(), || {
+            if budget < MIN_ART_BUDGET {
+                return None;
+            }
+            art::read_art(properties, budget.min(ART_WAIT)).map(|read| ArtEntry {
+                png: Arc::from(read.png),
+                palette: read.palette,
+                icon: None,
+            })
+        });
+        let Some(entry) = entry else {
+            return (String::new(), None);
+        };
+        let store = crate::icon_store::global();
+        if !entry
+            .icon
+            .as_ref()
+            .is_some_and(|icon| store.is_retained(icon))
+        {
+            entry.icon = store.intern_png(entry.png.to_vec());
+        }
+        match entry.icon.as_ref() {
+            Some(icon) => (
+                crate::icon_store::url_or_empty(Some(icon)),
+                entry.palette.clone(),
+            ),
+            None => (String::new(), None),
+        }
+    }
+
+    fn track_key(app_id: &str, title: &str, artist: &str, album: Option<&str>) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (app_id, title, artist, album).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Icon-store URL of the source app's icon, `""` when it has none (cached per app id, failures too).
+    fn app_icon_url(app_id: &str) -> String {
+        let key = format!("aumid:{app_id}");
+        let resolved =
+            crate::icon_store::global().resolve(crate::icon_store::IconSource::Media, &key, || {
+                art::app_icon_png(app_id)
+            });
+        crate::icon_store::url_or_empty(resolved.icon.as_ref())
+    }
 
     /// A chosen session with its two event registrations.
     struct Tracked {
@@ -354,8 +436,25 @@ mod platform {
         }));
         let mut tracked: Option<Tracked> = None;
         let mut shown: Option<MediaSession> = None;
-        refresh(&worker, &manager, &mut tracked, &mut shown);
-        while let Ok(first) = worker.rx.recv() {
+        let mut art = ArtState::new();
+        refresh(&worker, &manager, &mut tracked, &mut shown, &mut art);
+        loop {
+            // Blocks on the mailbox; only while a failed art read is outstanding does it wake itself once, when
+            // the retry is due (never polls otherwise).
+            let first = match art.retry_in(Instant::now()) {
+                Some(wait) => match worker.rx.recv_timeout(wait) {
+                    Ok(message) => message,
+                    Err(RecvTimeoutError::Timeout) => {
+                        art.disarm();
+                        Msg::Refresh
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                None => match worker.rx.recv() {
+                    Ok(message) => message,
+                    Err(_) => break,
+                },
+            };
             // Controls and Stop queued behind a slow refresh run first; the refreshes collapse into one.
             let pending = gather(&worker.rx, first);
             for (action, reply) in pending.controls {
@@ -365,7 +464,7 @@ mod platform {
                 break;
             }
             if pending.refresh {
-                refresh(&worker, &manager, &mut tracked, &mut shown);
+                refresh(&worker, &manager, &mut tracked, &mut shown, &mut art);
             }
         }
         if let Some(old) = tracked.take() {
@@ -384,6 +483,7 @@ mod platform {
         manager: &Manager,
         tracked: &mut Option<Tracked>,
         shown: &mut Option<MediaSession>,
+        art: &mut ArtState,
     ) {
         let chosen = pick(manager);
         let same = matches!((&*tracked, &chosen), (Some(t), Some(c)) if same_object(&t.session, c));
@@ -397,7 +497,10 @@ mod platform {
         }
         let next = tracked
             .as_ref()
-            .and_then(|t| build(&t.session, shown.as_ref()));
+            .and_then(|t| build(&t.session, shown.as_ref(), art));
+        if next.is_none() {
+            art.reset();
+        }
         shown.clone_from(&next);
         worker.publish(next);
     }
@@ -458,8 +561,12 @@ mod platform {
     }
 
     /// The session as the top bar shows it. When the properties read times out the previous text for the same
-    /// app is kept.
-    fn build(session: &Session, last: Option<&MediaSession>) -> Option<MediaSession> {
+    /// app is kept (art included).
+    fn build(
+        session: &Session,
+        last: Option<&MediaSession>,
+        art: &mut ArtState,
+    ) -> Option<MediaSession> {
         let app_id = session.SourceAppUserModelId().ok()?.to_string();
         let app_name = sanitize_text(&display_app_name(&app_id), MAX_TEXT_CHARS);
         let info = session.GetPlaybackInfo().ok()?;
@@ -469,22 +576,42 @@ mod platform {
                 .map(|text| sanitize_text(&text.to_string(), MAX_TEXT_CHARS))
                 .unwrap_or_default()
         };
-        let (title, artist, album) = match fetch_properties(session) {
+        let app_icon_url = app_icon_url(&app_id);
+        let kept = last.filter(|last| last.app_name == app_name);
+        // One budget covers the properties read and the art decode (the icon wait above is separate and cached).
+        let started = Instant::now();
+        let (title, artist, album, art_url, art_palette) = match fetch_properties(session) {
             Some(properties) => {
                 let album = text(properties.AlbumTitle());
+                let (title, artist) = (text(properties.Title()), text(properties.Artist()));
+                let key = track_key(&app_id, &title, &artist, Some(&album));
+                let left = REFRESH_BUDGET.saturating_sub(started.elapsed());
+                let (art_url, art_palette) = art_fields(art, key, &properties, left);
                 (
-                    text(properties.Title()),
-                    text(properties.Artist()),
+                    title,
+                    artist,
                     (!album.is_empty()).then_some(album),
+                    art_url,
+                    art_palette,
                 )
             }
-            None => last
-                .filter(|last| last.app_name == app_name)
-                .map(|last| (last.title.clone(), last.artist.clone(), last.album.clone()))
+            None => kept
+                .map(|last| {
+                    (
+                        last.title.clone(),
+                        last.artist.clone(),
+                        last.album.clone(),
+                        last.art_url.clone(),
+                        last.art_palette.clone(),
+                    )
+                })
                 .unwrap_or_default(),
         };
         Some(MediaSession {
             app_name,
+            app_icon_url,
+            art_url,
+            art_palette,
             title,
             artist,
             album,
@@ -541,6 +668,9 @@ mod tests {
     fn sample() -> MediaSession {
         MediaSession {
             app_name: "Spotify".into(),
+            app_icon_url: String::new(),
+            art_url: String::new(),
+            art_palette: None,
             title: "Song".into(),
             artist: "Artist".into(),
             album: None,
