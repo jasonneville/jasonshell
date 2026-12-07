@@ -2,7 +2,8 @@ use crate::search::contracts::{
     SearchProviderId, SearchResult, SearchResultAction, SearchResultKind,
 };
 use crate::search::matcher::{
-    best_match, full_highlight, query_tokens as match_query_tokens, MatchField, MatchTier,
+    best_match, best_match_with_aliases, full_highlight, query_tokens as match_query_tokens,
+    MatchField, MatchTier,
 };
 use crate::search::providers::bookmarks::BookmarkMatch;
 use crate::search::providers::clipboard::CLIPBOARD_MATCH_REASON;
@@ -24,6 +25,10 @@ const BARE_DOMAIN_SCORE: i32 = 1_900;
 const CLIPBOARD_SCORE: i32 = 12_000;
 const WINDOW_ACTION_SCORE: i32 = 11_000;
 const PLUGIN_TEMPLATE_SCORE: i32 = 10_000;
+/// An Everything row the SDK returned but the text matcher can't explain (a wildcard or a path hit) keeps
+/// this tier-less score, between Subsequence and EditDistance.
+const EVERYTHING_FLOOR_SCORE: i32 = 800;
+const EVERYTHING_FLOOR_REASON: &str = "everythingName";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MatchQuality {
@@ -31,6 +36,8 @@ enum MatchQuality {
     Prefix,
     Acronym,
     TokenPrefix,
+    AnyOrder,
+    Substring,
     Subsequence,
     EditDistance,
 }
@@ -49,6 +56,9 @@ struct QueryIntent {
     app: bool,
     setting: bool,
     folder: bool,
+    /// The raw query contains a path character (`:`, `\`, `/`): only then do paths and record keys count
+    /// as searchable text.
+    path_like: bool,
 }
 
 pub(crate) fn rank_visible_results(
@@ -213,7 +223,7 @@ fn score_row(
     if let Some(score) = provider_owned_score(row, query, tokens, intent) {
         return Some(score);
     }
-    let fields = SearchFields::from_result(row);
+    let fields = SearchFields::from_result(row, intent.path_like);
     let mut score = match_quality_score(row, &fields, row.provider_id, query, tokens)
         .or_else(|| bookmark_fallback_match(row))?;
     if let Some(tier) = BookmarkMatch::of_row(row) {
@@ -242,93 +252,53 @@ fn match_quality_score(
     query: &str,
     tokens: &[String],
 ) -> Option<MatchScore> {
-    let matched = best_match(
+    // Everything's SDK already matched this row (name, path or wildcard rules the text matcher doesn't
+    // know). A row carrying SDK highlight spans is never dropped: at worst it gets the floor score, and
+    // its spans survive.
+    let provider_spans = (provider_id == SearchProviderId::Everything
+        && !row.title_highlight_data.is_empty())
+    .then(|| row.title_highlight_data.clone());
+    let subtitle = fields.subtitle.as_deref();
+    let Some(matched) = best_match_with_aliases(
         &row.title,
-        row.subtitle.as_deref(),
-        &fields.hidden_values,
+        subtitle,
+        &row.aliases,
+        &fields.terms,
         query,
         tokens,
         supports_fuzzy(provider_id),
-    )?;
+    ) else {
+        // Only a row that carries the SDK's own highlight spans is proof of an SDK match.
+        return provider_spans.map(|spans| MatchScore {
+            quality: MatchQuality::Substring,
+            score: EVERYTHING_FLOOR_SCORE,
+            reason: EVERYTHING_FLOOR_REASON,
+            title_highlight_data: spans,
+            subtitle_highlight_data: Vec::new(),
+        });
+    };
 
-    let (quality, title_highlight_data, subtitle_highlight_data) = match matched.tier {
-        MatchTier::Exact => match matched.field {
-            MatchField::Title => (MatchQuality::Exact, matched.highlight_data, Vec::new()),
-            MatchField::Subtitle => (MatchQuality::Exact, Vec::new(), matched.highlight_data),
-            MatchField::Hidden => (MatchQuality::Exact, full_highlight(&row.title), Vec::new()),
-        },
-        MatchTier::Prefix => match matched.field {
-            MatchField::Title => (MatchQuality::Prefix, matched.highlight_data, Vec::new()),
-            MatchField::Subtitle => (MatchQuality::Prefix, Vec::new(), matched.highlight_data),
-            MatchField::Hidden => (MatchQuality::Prefix, full_highlight(&row.title), Vec::new()),
-        },
-        MatchTier::Acronym => match matched.field {
-            MatchField::Title => (MatchQuality::Acronym, matched.highlight_data, Vec::new()),
-            MatchField::Subtitle => (MatchQuality::Acronym, Vec::new(), matched.highlight_data),
-            MatchField::Hidden => (
-                MatchQuality::Acronym,
-                full_highlight(&row.title),
-                Vec::new(),
-            ),
-        },
-        MatchTier::TokenPrefix => match matched.field {
-            MatchField::Title => (
-                MatchQuality::TokenPrefix,
-                matched.highlight_data,
-                Vec::new(),
-            ),
-            MatchField::Subtitle => (
-                MatchQuality::TokenPrefix,
-                Vec::new(),
-                matched.highlight_data,
-            ),
-            MatchField::Hidden => (
-                MatchQuality::TokenPrefix,
-                full_highlight(&row.title),
-                Vec::new(),
-            ),
-        },
-        MatchTier::Subsequence => match matched.field {
-            MatchField::Title => (
-                MatchQuality::Subsequence,
-                matched.highlight_data,
-                Vec::new(),
-            ),
-            MatchField::Subtitle => (
-                MatchQuality::Subsequence,
-                Vec::new(),
-                matched.highlight_data,
-            ),
-            MatchField::Hidden => (
-                MatchQuality::Subsequence,
-                full_highlight(&row.title),
-                Vec::new(),
-            ),
-        },
-        MatchTier::EditDistance => match matched.field {
-            MatchField::Title => (
-                MatchQuality::EditDistance,
-                matched.highlight_data,
-                Vec::new(),
-            ),
-            MatchField::Subtitle => (
-                MatchQuality::EditDistance,
-                Vec::new(),
-                matched.highlight_data,
-            ),
-            MatchField::Hidden => (
-                MatchQuality::EditDistance,
-                full_highlight(&row.title),
-                Vec::new(),
-            ),
-        },
+    let quality = match matched.tier {
+        MatchTier::Exact => MatchQuality::Exact,
+        MatchTier::Prefix => MatchQuality::Prefix,
+        MatchTier::Acronym => MatchQuality::Acronym,
+        MatchTier::TokenPrefix => MatchQuality::TokenPrefix,
+        MatchTier::AnyOrder => MatchQuality::AnyOrder,
+        MatchTier::Substring => MatchQuality::Substring,
+        MatchTier::Subsequence => MatchQuality::Subsequence,
+        MatchTier::EditDistance => MatchQuality::EditDistance,
+    };
+    let (title_highlight_data, subtitle_highlight_data) = match matched.field {
+        MatchField::Title => (matched.highlight_data, Vec::new()),
+        MatchField::Subtitle => (Vec::new(), matched.highlight_data),
+        MatchField::Hidden => (full_highlight(&row.title), Vec::new()),
     };
 
     Some(MatchScore {
         quality,
         score: matched.score,
         reason: matched.reason,
-        title_highlight_data,
+        title_highlight_data: provider_spans.unwrap_or(title_highlight_data),
         subtitle_highlight_data,
     })
 }
@@ -344,15 +314,18 @@ fn supports_fuzzy(provider_id: SearchProviderId) -> bool {
 }
 
 fn intent_boost(kind: SearchResultKind, intent: QueryIntent) -> i32 {
+    // Every value stays at or below 300, smaller than a match-tier gap (150 and up between adjacent
+    // tiers, 350 from Exact to Prefix). Kind and provider bases still add a spread of up to ~900, so a
+    // much better match wins but close tiers can still be ordered by kind.
     match kind {
-        SearchResultKind::Setting if intent.setting => 2_200,
-        SearchResultKind::App if intent.app => 2_000,
-        SearchResultKind::Folder if intent.folder => 1_900,
-        SearchResultKind::Command if intent.setting => 1_100,
-        SearchResultKind::Folder => 300,
-        SearchResultKind::App => 450,
-        SearchResultKind::Setting => 500,
-        SearchResultKind::Command => 350,
+        SearchResultKind::Setting if intent.setting => 300,
+        SearchResultKind::App if intent.app => 200,
+        SearchResultKind::Folder if intent.folder => 300,
+        SearchResultKind::Command if intent.setting => 150,
+        SearchResultKind::Folder => 100,
+        SearchResultKind::App => 150,
+        SearchResultKind::Setting => 150,
+        SearchResultKind::Command => 100,
         _ => 0,
     }
 }
@@ -365,7 +338,10 @@ fn open_window_match_boost(kind: SearchResultKind, quality: MatchQuality) -> i32
         MatchQuality::Exact => 900,
         MatchQuality::Prefix => 650,
         MatchQuality::Acronym => 500,
-        MatchQuality::TokenPrefix | MatchQuality::Subsequence => 300,
+        MatchQuality::TokenPrefix
+        | MatchQuality::AnyOrder
+        | MatchQuality::Substring
+        | MatchQuality::Subsequence => 300,
         MatchQuality::EditDistance => 0,
     }
 }
@@ -464,6 +440,7 @@ fn classify_intent(raw_query: &str, tokens: &[String]) -> QueryIntent {
         app: !setting && !folder,
         setting,
         folder,
+        path_like: raw.contains([':', '\\', '/']),
     }
 }
 
@@ -472,6 +449,7 @@ fn compare_results(left: &SearchResult, right: &SearchResult) -> std::cmp::Order
         .score
         .cmp(&left.score)
         .then(provider_order(left.provider_id).cmp(&provider_order(right.provider_id)))
+        .then(left.title.to_lowercase().cmp(&right.title.to_lowercase()))
         .then(left.title.cmp(&right.title))
         .then(left.record_key.cmp(&right.record_key))
 }
@@ -512,23 +490,31 @@ fn duplicate_key(row: &SearchResult) -> String {
     }
 }
 
+/// The searchable text of a row beyond its title and aliases. Everything's and Apps' subtitles are
+/// synthetic ("File - C:\Users\...", "Application - ...") so they only count for a path-like query.
 struct SearchFields {
-    hidden_values: Vec<String>,
+    subtitle: Option<String>,
+    terms: Vec<String>,
 }
 
 impl SearchFields {
-    fn from_result(row: &SearchResult) -> Self {
+    fn from_result(row: &SearchResult, path_like: bool) -> Self {
+        let subtitle_is_text = path_like
+            || !matches!(
+                row.provider_id,
+                SearchProviderId::Everything | SearchProviderId::Apps
+            );
+        let mut terms = Vec::with_capacity(2 + row.terms.len());
+        terms.extend(row.terms.iter().cloned());
+        if path_like {
+            terms.push(row.record_key.clone());
+            if let Some(path) = row.path.clone() {
+                terms.push(path);
+            }
+        }
         Self {
-            hidden_values: {
-                let mut hidden = Vec::with_capacity(2 + row.aliases.len() + row.terms.len());
-                hidden.push(row.record_key.clone());
-                if let Some(path) = row.path.clone() {
-                    hidden.push(path);
-                }
-                hidden.extend(row.aliases.iter().cloned());
-                hidden.extend(row.terms.iter().cloned());
-                hidden
-            },
+            subtitle: row.subtitle.clone().filter(|_| subtitle_is_text),
+            terms,
         }
     }
 }

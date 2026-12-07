@@ -156,11 +156,12 @@ export function buildVisibleSearchRows(
 
   void options;
 
+  const seenKeys = new Set<string>();
   return orderedResults.map((entry, visibleIndex) => ({
     result: entry.result,
     resultIndex: entry.index,
     id: entry.result.id,
-    rowKey: visibleRowKey(entry.result.id, entry.index),
+    rowKey: visibleRowKey(entry.result, seenKeys),
     domId: visibleRowDomId(entry.index),
     visibleIndex,
     groupId: 'bestMatch',
@@ -530,8 +531,13 @@ function visibleGroupLabel(id: SearchVisibleGroupId): string {
   }
 }
 
-function visibleRowKey(resultId: string, resultIndex: number): string {
-  return `${resultIndex}:${resultId}`;
+/** Stable across payloads (no index); a repeated identity gets an occurrence suffix so keys stay unique. */
+function visibleRowKey(result: Pick<SearchPanelResult, 'id' | 'recordKey'>, used: Set<string>): string {
+  const base = result.recordKey || result.id;
+  let key = base;
+  for (let occurrence = 2; used.has(key); occurrence += 1) key = `${base}#${occurrence}`;
+  used.add(key);
+  return key;
 }
 
 function visibleRowDomId(resultIndex: number): string {

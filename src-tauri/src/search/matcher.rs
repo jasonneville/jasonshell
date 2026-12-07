@@ -4,9 +4,22 @@ pub(crate) enum MatchTier {
     Prefix,
     Acronym,
     TokenPrefix,
+    /// Every query token starts a distinct title word, in any order.
+    AnyOrder,
+    /// The compacted query is a contiguous run inside the title.
+    Substring,
     Subsequence,
     EditDistance,
 }
+
+/// An alias (alternate name, executable stem) scores this far below the same tier on the title.
+const ALIAS_PENALTY: i32 = 200;
+/// A subtitle, term, or path hit scores this far below the same tier on the title...
+const SECONDARY_PENALTY: i32 = 600;
+/// ...and never above this, so it can't reach a title Exact, Prefix, Acronym or TokenPrefix score.
+const SECONDARY_CAP: i32 = 1_100;
+/// Substring needs at least this many query characters, or one letter would match everything.
+const SUBSTRING_MIN_CHARS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MatchField {
@@ -31,6 +44,8 @@ impl MatchTier {
             Self::Prefix => 1_650,
             Self::Acronym => 1_500,
             Self::TokenPrefix => 1_200,
+            Self::AnyOrder => 1_100,
+            Self::Substring => 1_000,
             Self::Subsequence => 920,
             Self::EditDistance => 760,
         }
@@ -42,6 +57,8 @@ impl MatchTier {
             Self::Prefix => "prefix",
             Self::Acronym => "acronym",
             Self::TokenPrefix => "tokenPrefix",
+            Self::AnyOrder => "anyOrder",
+            Self::Substring => "substring",
             Self::Subsequence => "subsequence",
             Self::EditDistance => "editDistance",
         }
@@ -89,9 +106,37 @@ pub(crate) fn acronym(value: &str) -> String {
         .collect()
 }
 
+/// [`best_match_with_aliases`] without aliases: `hidden_values` are secondary terms (keywords, path words).
 pub(crate) fn best_match(
     title: &str,
     subtitle: Option<&str>,
+    hidden_values: &[String],
+    query: &str,
+    tokens: &[String],
+    allow_fuzzy: bool,
+) -> Option<MatchData> {
+    best_match_with_aliases(
+        title,
+        subtitle,
+        &[],
+        hidden_values,
+        query,
+        tokens,
+        allow_fuzzy,
+    )
+}
+
+/// Scores each field on its own and returns the best:
+/// - `title`: every tier at full score (plus Substring and any-order token tiers, title only).
+/// - `aliases`: the same tiers minus Substring/AnyOrder, `ALIAS_PENALTY` lower.
+/// - `subtitle` and `hidden_values` (terms, paths): Exact through TokenPrefix only, never above
+///   `SECONDARY_CAP`, never fuzzy.
+///
+/// A small in-tier refinement (under 50 points) orders rows that share a tier.
+pub(crate) fn best_match_with_aliases(
+    title: &str,
+    subtitle: Option<&str>,
+    aliases: &[String],
     hidden_values: &[String],
     query: &str,
     tokens: &[String],
@@ -102,79 +147,195 @@ pub(crate) fn best_match(
         return None;
     }
 
-    let title_matchers = [
-        (MatchField::Title, title),
-        (MatchField::Subtitle, subtitle.unwrap_or_default()),
-    ];
+    let mut best: Option<MatchData> = None;
 
-    for tier in [
-        MatchTier::Exact,
-        MatchTier::Prefix,
-        MatchTier::Acronym,
-        MatchTier::TokenPrefix,
-    ] {
-        for (field, value) in title_matchers {
-            if value.is_empty() {
-                continue;
+    if !title.is_empty() {
+        let tiers: &[MatchTier] = if allow_fuzzy {
+            &TITLE_TIERS_FUZZY
+        } else {
+            &TITLE_TIERS
+        };
+        for &tier in tiers {
+            if let Some(highlight_data) = match_display_tier(title, &query, tokens, tier) {
+                let score = tier.score() + refinement(title, &highlight_data);
+                consider(
+                    &mut best,
+                    MatchData {
+                        tier,
+                        score,
+                        reason: tier.reason(),
+                        field: MatchField::Title,
+                        highlight_data,
+                    },
+                );
+                break;
             }
-            if let Some(highlight_data) = match_display_tier(value, &query, tokens, tier) {
-                return Some(MatchData {
-                    tier,
-                    score: tier.score(),
-                    reason: tier.reason(),
-                    field,
-                    highlight_data,
-                });
-            }
-        }
-        if hidden_values
-            .iter()
-            .any(|value| hidden_matches_tier(value, &query, tokens, tier))
-        {
-            return Some(MatchData {
-                tier,
-                score: tier.score(),
-                reason: tier.reason(),
-                field: MatchField::Hidden,
-                highlight_data: Vec::new(),
-            });
         }
     }
 
-    if !allow_fuzzy {
-        return None;
-    }
-
-    for tier in [MatchTier::Subsequence, MatchTier::EditDistance] {
-        for (field, value) in title_matchers {
-            if value.is_empty() {
-                continue;
+    if let Some(subtitle) = subtitle.filter(|value| !value.is_empty()) {
+        for tier in CLASSIC_TIERS {
+            if let Some(highlight_data) = match_display_tier(subtitle, &query, tokens, tier) {
+                let score = secondary_score(tier) + refinement(subtitle, &highlight_data);
+                consider(
+                    &mut best,
+                    MatchData {
+                        tier,
+                        score,
+                        reason: tier.reason(),
+                        field: MatchField::Subtitle,
+                        highlight_data,
+                    },
+                );
+                break;
             }
-            if let Some(highlight_data) = match_display_tier(value, &query, tokens, tier) {
-                return Some(MatchData {
-                    tier,
-                    score: tier.score(),
-                    reason: tier.reason(),
-                    field,
-                    highlight_data,
-                });
-            }
-        }
-        if hidden_values
-            .iter()
-            .any(|value| hidden_matches_tier(value, &query, tokens, tier))
-        {
-            return Some(MatchData {
-                tier,
-                score: tier.score(),
-                reason: tier.reason(),
-                field: MatchField::Hidden,
-                highlight_data: Vec::new(),
-            });
         }
     }
 
-    None
+    for alias in aliases.iter().filter(|alias| !alias.is_empty()) {
+        let tiers: &[MatchTier] = if allow_fuzzy {
+            &ALIAS_TIERS_FUZZY
+        } else {
+            &CLASSIC_TIERS
+        };
+        for &tier in tiers {
+            if let Some(highlight_data) = match_display_tier(alias, &query, tokens, tier) {
+                let score = tier.score() - ALIAS_PENALTY + refinement(alias, &highlight_data);
+                consider(
+                    &mut best,
+                    MatchData {
+                        tier,
+                        score,
+                        reason: tier.reason(),
+                        field: MatchField::Hidden,
+                        highlight_data: Vec::new(),
+                    },
+                );
+                break;
+            }
+        }
+    }
+
+    for value in hidden_values {
+        for tier in CLASSIC_TIERS {
+            if hidden_matches_tier(value, &query, tokens, tier) {
+                consider(
+                    &mut best,
+                    MatchData {
+                        tier,
+                        score: secondary_score(tier),
+                        reason: tier.reason(),
+                        field: MatchField::Hidden,
+                        highlight_data: Vec::new(),
+                    },
+                );
+                break;
+            }
+        }
+    }
+
+    best
+}
+
+const CLASSIC_TIERS: [MatchTier; 4] = [
+    MatchTier::Exact,
+    MatchTier::Prefix,
+    MatchTier::Acronym,
+    MatchTier::TokenPrefix,
+];
+const TITLE_TIERS: [MatchTier; 6] = [
+    MatchTier::Exact,
+    MatchTier::Prefix,
+    MatchTier::Acronym,
+    MatchTier::TokenPrefix,
+    MatchTier::AnyOrder,
+    MatchTier::Substring,
+];
+const TITLE_TIERS_FUZZY: [MatchTier; 8] = [
+    MatchTier::Exact,
+    MatchTier::Prefix,
+    MatchTier::Acronym,
+    MatchTier::TokenPrefix,
+    MatchTier::AnyOrder,
+    MatchTier::Substring,
+    MatchTier::Subsequence,
+    MatchTier::EditDistance,
+];
+const ALIAS_TIERS_FUZZY: [MatchTier; 6] = [
+    MatchTier::Exact,
+    MatchTier::Prefix,
+    MatchTier::Acronym,
+    MatchTier::TokenPrefix,
+    MatchTier::Subsequence,
+    MatchTier::EditDistance,
+];
+
+fn consider(best: &mut Option<MatchData>, candidate: MatchData) {
+    if best
+        .as_ref()
+        .is_none_or(|current| candidate.score > current.score)
+    {
+        *best = Some(candidate);
+    }
+}
+
+fn secondary_score(tier: MatchTier) -> i32 {
+    (tier.score() - SECONDARY_PENALTY).min(SECONDARY_CAP)
+}
+
+/// In-tier ordering, at most 40 points: how much of the matched title chunk the query covers (24), how
+/// early that chunk is (8), whether the match is one contiguous run (4) and whether it starts a word (4).
+fn refinement(value: &str, highlight: &[usize]) -> i32 {
+    if highlight.len() < 2 {
+        return 0;
+    }
+    let chars = value.chars().collect::<Vec<_>>();
+    let first = highlight[0];
+    let matched = highlight.chunks_exact(2).map(|pair| pair[1]).sum::<usize>();
+
+    let mut chunk_index = 0usize;
+    let mut chunk = None;
+    let mut index = 0usize;
+    while index < chars.len() {
+        if !chars[index].is_alphanumeric() {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < chars.len() && chars[index].is_alphanumeric() {
+            index += 1;
+        }
+        if first < index {
+            chunk = Some((start, index - start));
+            break;
+        }
+        chunk_index += 1;
+    }
+    let Some((chunk_start, chunk_len)) = chunk else {
+        return 0;
+    };
+
+    let coverage = (matched as f64 / chunk_len as f64).min(1.0);
+    let coverage_points = (coverage * 8.0).round() as i32 * 3;
+    let position_points = match chunk_index {
+        0 => 8,
+        1 => 6,
+        2 => 4,
+        3 => 2,
+        _ => 0,
+    };
+    let contiguity_points = match highlight.len() / 2 {
+        1 => 4,
+        2 => 2,
+        _ => 0,
+    };
+    let word_start_points =
+        if first == chunk_start || word_parts(value).iter().any(|word| word.start == first) {
+            4
+        } else {
+            0
+        };
+    coverage_points + position_points + contiguity_points + word_start_points
 }
 
 fn hidden_matches_tier(value: &str, query: &str, tokens: &[String], tier: MatchTier) -> bool {
@@ -187,8 +348,11 @@ fn hidden_matches_tier(value: &str, query: &str, tokens: &[String], tier: MatchT
         MatchTier::Prefix => normalized.starts_with(query),
         MatchTier::Acronym => !acronym(value).is_empty() && acronym(value) == query,
         MatchTier::TokenPrefix => token_prefix_positions(value, tokens).is_some(),
-        MatchTier::Subsequence => subsequence_positions(value, query).is_some(),
-        MatchTier::EditDistance => bounded_edit_distance_match(value, query),
+        // Secondary fields (terms, paths) are never matched loosely.
+        MatchTier::AnyOrder
+        | MatchTier::Substring
+        | MatchTier::Subsequence
+        | MatchTier::EditDistance => false,
     }
 }
 
@@ -200,15 +364,20 @@ fn match_display_tier(
 ) -> Option<Vec<usize>> {
     match tier {
         MatchTier::Exact => {
-            if normalize(value) == query {
+            // Separator-free comparison too, so `wifi` is exact for `Wi-Fi`.
+            if normalize(value) == query || compact(value) == compact(query) {
                 Some(vec![0, value.chars().count()])
             } else {
                 None
             }
         }
-        MatchTier::Prefix => prefix_positions(value, query),
+        MatchTier::Prefix => {
+            prefix_positions(value, query).or_else(|| compact_prefix_positions(value, query))
+        }
         MatchTier::Acronym => acronym_positions(value, query),
         MatchTier::TokenPrefix => token_prefix_positions(value, tokens),
+        MatchTier::AnyOrder => any_order_positions(value, tokens),
+        MatchTier::Substring => substring_positions(value, query),
         MatchTier::Subsequence => subsequence_positions(value, query),
         MatchTier::EditDistance => {
             if bounded_edit_distance_match(value, query) {
@@ -236,7 +405,7 @@ fn prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
             }
             break;
         }
-        let normalized = ch.to_ascii_lowercase();
+        let normalized = lower_char(*ch);
         if matched >= query_chars.len() || normalized != query_chars[matched] {
             if matched == 0 {
                 return None;
@@ -254,6 +423,37 @@ fn prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
         (Some(start), true) => Some(vec![start, matched]),
         _ => None,
     }
+}
+
+/// Prefix ignoring separators on both sides (`wifi` against `Wi-Fi Settings`).
+fn compact_prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
+    let query_chars = query
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect::<Vec<_>>();
+    if query_chars.is_empty() {
+        return None;
+    }
+    let indexed = value
+        .chars()
+        .enumerate()
+        .filter(|(_, ch)| ch.is_alphanumeric())
+        .take(query_chars.len())
+        .collect::<Vec<_>>();
+    if indexed.len() != query_chars.len()
+        || indexed
+            .iter()
+            .zip(&query_chars)
+            .any(|((_, left), right)| lower_char(*left) != *right)
+    {
+        return None;
+    }
+    Some(merge_highlight_pairs(
+        indexed
+            .iter()
+            .flat_map(|(index, _)| [*index, 1usize])
+            .collect(),
+    ))
 }
 
 fn acronym_positions(value: &str, query: &str) -> Option<Vec<usize>> {
@@ -318,6 +518,66 @@ fn token_prefix_positions(value: &str, tokens: &[String]) -> Option<Vec<usize>> 
     Some(merge_highlight_pairs(positions))
 }
 
+/// Every token starts a distinct word, in any order (`plan quarterly` finds `Quarterly Plan`).
+fn any_order_positions(value: &str, tokens: &[String]) -> Option<Vec<usize>> {
+    if tokens.len() < 2 {
+        return None;
+    }
+    let words = word_parts(value);
+    if words.len() < tokens.len() {
+        return None;
+    }
+    let mut used = vec![false; words.len()];
+    let mut positions = Vec::new();
+    for token in tokens {
+        let pick = words
+            .iter()
+            .enumerate()
+            .find(|(index, word)| !used[*index] && word.normalized == *token)
+            .or_else(|| {
+                words
+                    .iter()
+                    .enumerate()
+                    .find(|(index, word)| !used[*index] && word.normalized.starts_with(token))
+            })?;
+        used[pick.0] = true;
+        positions.extend([pick.1.start, token.chars().count()]);
+    }
+    Some(merge_highlight_pairs(positions))
+}
+
+/// The query, ignoring separators, appears contiguously inside the title (`code` in `barcode`).
+fn substring_positions(value: &str, query: &str) -> Option<Vec<usize>> {
+    let query_chars = query
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect::<Vec<_>>();
+    if query_chars.len() < SUBSTRING_MIN_CHARS {
+        return None;
+    }
+    let indexed = value
+        .chars()
+        .enumerate()
+        .filter(|(_, ch)| ch.is_alphanumeric())
+        .map(|(index, ch)| (index, ch.to_lowercase().next().unwrap_or(ch)))
+        .collect::<Vec<_>>();
+    if indexed.len() < query_chars.len() {
+        return None;
+    }
+    let start = (0..=indexed.len() - query_chars.len()).find(|start| {
+        indexed[*start..*start + query_chars.len()]
+            .iter()
+            .zip(&query_chars)
+            .all(|((_, left), right)| left == right)
+    })?;
+    Some(merge_highlight_pairs(
+        indexed[start..start + query_chars.len()]
+            .iter()
+            .flat_map(|(index, _)| [*index, 1usize])
+            .collect(),
+    ))
+}
+
 fn initials_group_positions(
     words: &[WordPart],
     start_index: usize,
@@ -361,7 +621,7 @@ fn subsequence_positions(value: &str, query: &str) -> Option<Vec<usize>> {
         if !ch.is_alphanumeric() {
             continue;
         }
-        if query_index < query_chars.len() && ch.to_ascii_lowercase() == query_chars[query_index] {
+        if query_index < query_chars.len() && lower_char(ch) == query_chars[query_index] {
             matched_positions.push(index);
             query_index += 1;
             if query_index == query_chars.len() {
@@ -440,6 +700,12 @@ fn compact(value: &str) -> String {
         .collect()
 }
 
+/// Unicode lowercase that stays one char per char, so highlight offsets keep pointing into the original
+/// title (`İ` lowercases to several chars; only the first is kept).
+fn lower_char(ch: char) -> char {
+    ch.to_lowercase().next().unwrap_or(ch)
+}
+
 fn merge_highlight_pairs(pairs: Vec<usize>) -> Vec<usize> {
     let mut ranges = pairs
         .chunks_exact(2)
@@ -476,18 +742,40 @@ fn word_parts(value: &str) -> Vec<WordPart> {
             break;
         }
         let start = index;
-        let mut normalized = String::new();
-        while index < chars.len() && chars[index].is_alphanumeric() {
-            normalized.push(chars[index].to_ascii_lowercase());
+        index += 1;
+        while index < chars.len()
+            && chars[index].is_alphanumeric()
+            && !is_word_boundary(&chars, index)
+        {
             index += 1;
         }
         parts.push(WordPart {
             start,
             end: index,
-            normalized,
+            normalized: chars[start..index]
+                .iter()
+                .map(|ch| lower_char(*ch))
+                .collect(),
         });
     }
     parts
+}
+
+/// Inside an alphanumeric run, a new word starts at a lower-to-upper step (`PowerShell`), at the last
+/// capital before a lowercase one (`HTMLParser`), and where letters meet digits (`Python312`).
+fn is_word_boundary(chars: &[char], index: usize) -> bool {
+    let previous = chars[index - 1];
+    let current = chars[index];
+    if previous.is_lowercase() && current.is_uppercase() {
+        return true;
+    }
+    if previous.is_uppercase()
+        && current.is_uppercase()
+        && chars.get(index + 1).is_some_and(|next| next.is_lowercase())
+    {
+        return true;
+    }
+    previous.is_numeric() != current.is_numeric()
 }
 
 #[cfg(test)]

@@ -116,6 +116,8 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
     () => listenHere<SearchPanelQueryPayload>(SEARCH_PANEL_QUERY_EVENT, (event) => search.receivePanelQuery(event.payload)),
     () => listenHere<string>(SEARCH_PANEL_KEY_EVENT, (event) => { search.applyKeyboardAction(event.payload); }),
     () => listenHere<string>(SEARCH_PANEL_PIN_FOLDER_EVENT, (event) => {
+      // The selected folder belongs to the previous query while the new rows are pending.
+      if (search.resultsStale) return;
       void pins.pinSearchFolder(event.payload).catch((error) => {
         console.error('Failed to pin stack folder', error);
       });

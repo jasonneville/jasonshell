@@ -45,7 +45,9 @@ export interface SearchEngineHost {
 
 /** Runs queries against the Rust search engine: latest-wins sequencing, progressive results and retries. */
 export class SearchEngineRunner {
-  readonly queries = createLatestSearchQueryController();
+  // Seeded from the clock: a reloaded webview must not restart below the backend's latest sequence
+  // (the backend treats lower sequences as superseded). ~1.7e12 is well inside the u64 / JS-safe range.
+  readonly queries = createLatestSearchQueryController(Date.now());
   #engineTimer: number | null = null;
   #freshnessTimer: number | null = null;
   #freshnessRetriedQuery = '';
@@ -202,6 +204,15 @@ export class SearchEngineRunner {
     }, PROVIDER_CACHE_RETRY_DELAY_MS);
   }
 
+  /** A failed search must not leave the previous query's rows on screen, inert. */
+  #dropStaleRows(query: string) {
+    const host = this.#host;
+    if (host.resultsQuery === query.trim()) return;
+    host.setResults([], '');
+    host.selectedIndex = 0;
+    host.chosenRow = null;
+  }
+
   applyStreamedSelection(interim: boolean) {
     const host = this.#host;
     const selection = streamedSearchSelection(host.results, host.chosenRow, interim);
@@ -213,6 +224,7 @@ export class SearchEngineRunner {
     const host = this.#host;
     if (!this.queries.shouldApply({ query: payload.query, sequence: payload.sequence }, host.query)) return;
     const nextPayload = searchEngineProgressToPanelPayload(payload, host.selectedIndex, host.presentation);
+    if (payload.phase === 'error' && nextPayload.results.length === 0) this.#dropStaleRows(payload.query);
     const nextResultSet = nextProgressiveSearchResultSet(
       { query: host.resultsQuery, results: host.results },
       { query: payload.query, phase: payload.phase, results: nextPayload.results }
@@ -243,6 +255,8 @@ export class SearchEngineRunner {
           ...(host.scope ? { scope: host.scope } : {})
         }
       });
+      // A request the worker abandoned has no rows; the newer request's own payloads own the list.
+      if (response.superseded) return;
       if (!shouldApplySearchEngineResponse(
         { query: response.query, sequence: response.sequence },
         host.query,
@@ -260,6 +274,7 @@ export class SearchEngineRunner {
     } catch (error) {
       if (!this.queries.shouldApply(request, host.query)) return;
       console.error('Failed to search apps, settings, and files', error);
+      this.#dropStaleRows(request.query);
       host.status = 'Search unavailable';
       host.queuePublish({ ...host.currentPayload(), phase: 'error', sequence: request.sequence });
     }

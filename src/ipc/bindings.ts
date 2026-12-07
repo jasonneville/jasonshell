@@ -1398,6 +1398,11 @@ export type SearchEngineResponse = {
 	health: SearchProviderHealth[],
 	generatedAt: string,
 	diagnostics?: SearchDiagnostics | null,
+	/**
+	 *  The worker abandoned this request because a newer one arrived. It carries no rows and must never
+	 *  be applied as a result, whatever the sequence comparison says.
+	 */
+	superseded?: boolean,
 };
 
 /**

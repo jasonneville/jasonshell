@@ -3,7 +3,8 @@ use crate::search::contracts::{
     SearchResultAction, SearchResultKind,
 };
 use crate::search::matcher::{
-    best_match, full_highlight, query_tokens as match_query_tokens, MatchData, MatchField,
+    best_match_with_aliases, full_highlight, query_tokens as match_query_tokens, MatchData,
+    MatchField,
 };
 #[cfg(test)]
 use crate::search::test_observer::{record, SearchOperation};
@@ -136,6 +137,34 @@ const SETTINGS_ROWS: &[SettingsProviderRow] = &[
         icon_glyph: Some("network"),
     },
     SettingsProviderRow {
+        id: "setting:wifi",
+        title: "Wi-Fi",
+        subtitle: "Open Wi-Fi settings",
+        path: "ms-settings:network-wifi",
+        category: "network",
+        priority: 905,
+        keywords: &["wifi", "wi-fi", "wireless", "wlan"],
+        aliases: &["wifi settings", "wireless settings"],
+        control_panel_args: &[],
+        windows_min_build: Some(10_240),
+        windows_max_build: None,
+        icon_glyph: Some("network"),
+    },
+    SettingsProviderRow {
+        id: "setting:vpn",
+        title: "VPN",
+        subtitle: "Open VPN settings",
+        path: "ms-settings:network-vpn",
+        category: "network",
+        priority: 900,
+        keywords: &["vpn", "virtual private network"],
+        aliases: &["vpn settings"],
+        control_panel_args: &[],
+        windows_min_build: Some(10_240),
+        windows_max_build: None,
+        icon_glyph: Some("network"),
+    },
+    SettingsProviderRow {
         id: "setting:bluetooth",
         title: "Bluetooth Settings",
         subtitle: "Open Bluetooth and devices settings",
@@ -162,6 +191,7 @@ const SETTINGS_ROWS: &[SettingsProviderRow] = &[
             "add or remove programs",
             "programs",
             "features",
+            "appsfeatures",
         ],
         aliases: &[
             "apps settings",
@@ -469,6 +499,11 @@ fn row_to_result(row: &SettingsProviderRow, score: i32, matched: MatchData) -> S
         terms: row
             .keywords
             .iter()
+            .chain(
+                row.control_panel_args
+                    .iter()
+                    .filter(|arg| arg.ends_with(".cpl")),
+            )
             .map(|term| (*term).to_string())
             .collect(),
         aliases: row
@@ -514,27 +549,32 @@ fn action_for_row(row: &SettingsProviderRow) -> SearchResultAction {
 
 fn score_row(row: &SettingsProviderRow, tokens: &[String]) -> Option<(i32, MatchData)> {
     let query = tokens.join(" ");
-    let mut hidden = Vec::with_capacity(8 + row.keywords.len() + row.aliases.len());
-    hidden.push(row.id.to_string());
-    hidden.push(row.path.to_string());
+    // Searchable text is the title, subtitle, aliases, category and keywords. Ids, URIs, icon glyphs,
+    // Windows build numbers and control-panel arguments are plumbing, not words a user types.
+    let mut hidden = Vec::with_capacity(1 + row.keywords.len());
     hidden.push(row.category.to_string());
-    if let Some(glyph) = row.icon_glyph {
-        hidden.push(glyph.to_string());
-    }
-    if let Some(min_build) = row.windows_min_build {
-        hidden.push(min_build.to_string());
-    }
-    if let Some(max_build) = row.windows_max_build {
-        hidden.push(max_build.to_string());
-    }
+    // Control Panel applet names (`appwiz.cpl`) are what people type for the classic pages.
     hidden.extend(
         row.control_panel_args
             .iter()
+            .filter(|value| value.ends_with(".cpl"))
             .map(|value| (*value).to_string()),
     );
     hidden.extend(row.keywords.iter().map(|value| (*value).to_string()));
-    hidden.extend(row.aliases.iter().map(|value| (*value).to_string()));
-    let matched = best_match(row.title, Some(row.subtitle), &hidden, &query, tokens, true)?;
+    let aliases = row
+        .aliases
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect::<Vec<_>>();
+    let matched = best_match_with_aliases(
+        row.title,
+        Some(row.subtitle),
+        &aliases,
+        &hidden,
+        &query,
+        tokens,
+        true,
+    )?;
     Some((row.priority + matched.score, matched))
 }
 

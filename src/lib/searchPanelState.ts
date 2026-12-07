@@ -37,7 +37,8 @@ export function applySearchPanelPayload(
   const payloadQueryIdentity = payload.query.trim();
   const shouldKeepResults =
     (payload.phase === 'typing' && payloadQueryIdentity === currentQueryIdentity)
-    || (payload.phase === 'error' && payload.results.length === 0 && nextSequence === current.sequence);
+    || (payload.phase === 'error' && payload.results.length === 0 && nextSequence === current.sequence
+      && current.phase !== 'typing');
 
   return {
     query: payload.sequence === undefined ? payload.query : payloadQueryIdentity,

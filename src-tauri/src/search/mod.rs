@@ -12,8 +12,12 @@ mod actions_inputs_tests;
 #[cfg(test)]
 mod actions_tier3_tests;
 pub(crate) mod contracts;
+#[cfg(test)]
+mod golden_query_tests;
 pub(crate) mod icons;
 pub(crate) mod matcher;
+#[cfg(test)]
+mod matcher_acc_tests;
 #[cfg(test)]
 pub(crate) mod phase0_harness;
 #[cfg(test)]
@@ -385,6 +389,11 @@ fn run_search_engine_core(
     let mut health = Vec::new();
     let search_started = Instant::now();
 
+    // Latest-wins: a superseded request does no work and emits nothing; its caller discards the response.
+    if !is_latest() {
+        return superseded_response(&request, query);
+    }
+
     let clipboard_run = {
         let history = crate::clipboard_history::shared();
         // The raw query: `clip ` with nothing after it still lists the history.
@@ -428,6 +437,9 @@ fn run_search_engine_core(
     provider_timings.push(apps_run.timing.clone());
     health.push(apps_run.health.clone());
     local_rows.extend(apps_run.results);
+    if !is_latest() {
+        return superseded_response(&request, query);
+    }
 
     let local_run = search_local(&query, limit, &request.context);
     provider_timings.push(local_run.timing.clone());
@@ -465,6 +477,9 @@ fn run_search_engine_core(
     provider_timings.push(plugins_run.timing);
     health.push(plugins_run.health);
     local_rows.extend(plugins_run.results);
+    if !is_latest() {
+        return superseded_response(&request, query);
+    }
 
     // Only the last completed index here: bookmark disk I/O must never delay the Local payload.
     let bookmark_cache = BOOKMARK_CACHE.get_or_init(|| Arc::new(BookmarkCache::new()));
@@ -491,9 +506,13 @@ fn run_search_engine_core(
         rows = local_rows.len(),
         "search phase done"
     );
+    if !is_latest() {
+        return superseded_response(&request, query);
+    }
     let mut merged_rows = merge_result_batches(Vec::new(), local_rows);
     let usage = &*inputs.usage;
-    let local_ranked = rank_interim_results(&query, &merged_rows, limit, usage);
+    let mut local_ranked = rank_interim_results(&query, &merged_rows, limit, usage);
+    latency_window::record_local(search_started.elapsed());
     on_progress(progress_payload(
         &request,
         SearchProgressPhase::Local,
@@ -513,6 +532,9 @@ fn run_search_engine_core(
         elapsed_us = search_started.elapsed().as_micros() as u64,
         "search phase done"
     );
+    if !is_latest() {
+        return superseded_response(&request, query);
+    }
     let everything_run = search_everything_impl(&query, limit);
     tracing::debug!(
         phase = "everything",
@@ -524,10 +546,14 @@ fn run_search_engine_core(
     let everything_health = everything_run.health.clone();
     let everything_results = everything_run.results;
     health.push(everything_health.clone());
+    if !is_latest() {
+        return superseded_response(&request, query);
+    }
 
     if !everything_results.is_empty() {
         merged_rows = merge_result_batches(merged_rows, everything_results);
-        let provider_ranked = rank_interim_results(&query, &merged_rows, limit, usage);
+        let mut provider_ranked = rank_interim_results(&query, &merged_rows, limit, usage);
+        icons::backfill_cached_icons(&mut provider_ranked, limit);
         on_progress(progress_payload(
             &request,
             SearchProgressPhase::Provider,
@@ -537,6 +563,7 @@ fn run_search_engine_core(
             false,
         ));
     } else if everything_health.state != contracts::SearchProviderHealthState::Ready {
+        icons::backfill_cached_icons(&mut local_ranked, limit);
         on_progress(progress_payload(
             &request,
             SearchProgressPhase::Error,
@@ -546,6 +573,7 @@ fn run_search_engine_core(
             false,
         ));
     } else {
+        icons::backfill_cached_icons(&mut local_ranked, limit);
         on_progress(progress_payload(
             &request,
             SearchProgressPhase::Provider,
@@ -570,7 +598,11 @@ fn run_search_engine_core(
         merged_rows.retain(|row| row.provider_id != SearchProviderId::Bookmarks);
         merged_rows = merge_result_batches(merged_rows, bookmarks_run.results);
     }
-    let results = rank_visible_results_with_usage(&query, merged_rows, limit, usage);
+    if !is_latest() {
+        return superseded_response(&request, query);
+    }
+    let mut results = rank_visible_results_with_usage(&query, merged_rows, limit, usage);
+    icons::backfill_cached_icons(&mut results, limit);
     tracing::debug!(
         phase = "final_rank",
         elapsed_us = search_started.elapsed().as_micros() as u64,
@@ -594,8 +626,16 @@ fn run_search_engine_core(
                 "Legacy index, Windows Search, and cache display paths are not used by this command".to_string(),
             ],
         }),
+        superseded: false,
     };
 
+    if !is_latest() {
+        return SearchEngineResponse {
+            superseded: true,
+            ..response
+        };
+    }
+    latency_window::record_complete(search_started.elapsed());
     on_progress(progress_payload(
         &request,
         SearchProgressPhase::Complete,
@@ -610,6 +650,127 @@ fn run_search_engine_core(
     ));
 
     response
+}
+
+/// What a superseded request returns: no rows. The frontend's latest-wins check drops it by sequence.
+fn superseded_response(request: &SearchQueryRequest, query: String) -> SearchEngineResponse {
+    SearchEngineResponse {
+        query,
+        sequence: request.sequence,
+        results: Vec::new(),
+        provider_timings: Vec::new(),
+        health: Vec::new(),
+        generated_at: iso_now(),
+        diagnostics: None,
+        superseded: true,
+    }
+}
+
+/// Rolling Local/Complete phase latency (Phase 0): p50/p95 over the last samples, logged every few searches.
+mod latency_window {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    const WINDOW: usize = 128;
+    const LOG_EVERY: u64 = 32;
+
+    #[derive(Default)]
+    pub(super) struct Window {
+        local_ms: Vec<f64>,
+        complete_ms: Vec<f64>,
+        completed: u64,
+    }
+
+    fn push(samples: &mut Vec<f64>, value: f64) {
+        if samples.len() == WINDOW {
+            samples.remove(0);
+        }
+        samples.push(value);
+    }
+
+    /// Nearest-rank percentile (`pct` in 0..=100) of `samples`; 0.0 when empty.
+    pub(super) fn percentile(samples: &[f64], pct: f64) -> f64 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        let mut sorted = samples.to_vec();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let rank = ((pct / 100.0) * sorted.len() as f64).ceil() as usize;
+        sorted[rank.clamp(1, sorted.len()) - 1]
+    }
+
+    impl Window {
+        pub(super) fn record_local(&mut self, ms: f64) {
+            push(&mut self.local_ms, ms);
+        }
+
+        /// Returns the log line when this completion lands on the logging cadence.
+        pub(super) fn record_complete(&mut self, ms: f64) -> Option<String> {
+            push(&mut self.complete_ms, ms);
+            self.completed += 1;
+            (self.completed % LOG_EVERY == 0).then(|| {
+                format!(
+                    "search.latency local_p50_ms={:.1} local_p95_ms={:.1} complete_p50_ms={:.1} complete_p95_ms={:.1}",
+                    percentile(&self.local_ms, 50.0),
+                    percentile(&self.local_ms, 95.0),
+                    percentile(&self.complete_ms, 50.0),
+                    percentile(&self.complete_ms, 95.0),
+                )
+            })
+        }
+    }
+
+    static WINDOW_STATE: Mutex<Window> = Mutex::new(Window {
+        local_ms: Vec::new(),
+        complete_ms: Vec::new(),
+        completed: 0,
+    });
+
+    pub(super) fn record_local(elapsed: Duration) {
+        let mut window = WINDOW_STATE.lock().unwrap_or_else(|p| p.into_inner());
+        window.record_local(elapsed.as_secs_f64() * 1000.0);
+    }
+
+    pub(super) fn record_complete(elapsed: Duration) {
+        let line = {
+            let mut window = WINDOW_STATE.lock().unwrap_or_else(|p| p.into_inner());
+            window.record_complete(elapsed.as_secs_f64() * 1000.0)
+        };
+        if let Some(line) = line {
+            tracing::info!("{line}");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn percentile_uses_nearest_rank_and_handles_empty_and_single() {
+            assert_eq!(percentile(&[], 50.0), 0.0);
+            assert_eq!(percentile(&[7.0], 95.0), 7.0);
+            let samples: Vec<f64> = (1..=100).map(f64::from).rev().collect();
+            assert_eq!(percentile(&samples, 50.0), 50.0);
+            assert_eq!(percentile(&samples, 95.0), 95.0);
+            assert_eq!(percentile(&samples, 100.0), 100.0);
+        }
+
+        #[test]
+        fn window_is_bounded_and_logs_every_32_completions() {
+            let mut window = Window::default();
+            let mut lines = 0;
+            for i in 0..200 {
+                window.record_local(1.0);
+                if let Some(line) = window.record_complete(f64::from(i)) {
+                    lines += 1;
+                    assert!(line.starts_with("search.latency local_p50_ms=1.0"));
+                }
+            }
+            assert_eq!(lines, 6);
+            assert_eq!(window.complete_ms.len(), WINDOW);
+            assert_eq!(window.local_ms.len(), WINDOW);
+        }
+    }
 }
 
 fn progress_payload(
@@ -686,6 +847,7 @@ fn scoped_clipboard_response(
             legacy_hot_path_used: false,
             notes: vec!["the Clipboard scope searches the in-memory history only".to_string()],
         }),
+        superseded: false,
     }
 }
 

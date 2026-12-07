@@ -4,7 +4,8 @@ use crate::search::contracts::{
 };
 use crate::search::icons::icon_url_for_path;
 use crate::search::matcher::{
-    best_match, full_highlight, query_tokens as match_query_tokens, MatchData, MatchField,
+    acronym as matcher_acronym, best_match_with_aliases, full_highlight,
+    query_tokens as match_query_tokens, MatchData, MatchField,
 };
 #[cfg(test)]
 use crate::search::test_observer::{record, SearchOperation};
@@ -544,10 +545,11 @@ fn rank_apps(entries: &[AppIndexEntry], query: &str, limit: usize) -> Vec<Search
         return Vec::new();
     }
 
+    let path_like = query.contains([':', '\\', '/']);
     let mut results = entries
         .iter()
         .filter_map(|entry| {
-            score_app(entry, &tokens).map(|(score, matched)| {
+            score_app(entry, &tokens, path_like).map(|(score, matched)| {
                 let record_key = format!(
                     "app:{}",
                     normalize_record_key(&entry.path.display().to_string())
@@ -560,6 +562,12 @@ fn rank_apps(entries: &[AppIndexEntry], query: &str, limit: usize) -> Vec<Search
         right
             .1
             .cmp(&left.1)
+            .then(
+                left.0
+                    .title
+                    .to_lowercase()
+                    .cmp(&right.0.title.to_lowercase()),
+            )
             .then(left.0.title.cmp(&right.0.title))
             .then(left.3.cmp(&right.3))
     });
@@ -581,7 +589,8 @@ fn app_result(entry: &AppIndexEntry, score: i32, matched: MatchData) -> SearchRe
         subtitle: Some(format!("Application - {}", entry.source)),
         path: Some(path.clone()),
         action: SearchResultAction::OpenApp { path },
-        terms: token_terms(&format!("{} {}", entry.title, entry.path.display())),
+        // Title words only: install-path words made every app under `Program Files` an exact hit.
+        terms: token_terms(&entry.title),
         aliases: entry.aliases.clone(),
         score,
         provider_signal: app_source_priority_signal(&entry.source),
@@ -597,15 +606,27 @@ fn app_result(entry: &AppIndexEntry, score: i32, matched: MatchData) -> SearchRe
     }
 }
 
-fn score_app(entry: &AppIndexEntry, tokens: &[String]) -> Option<(i32, MatchData)> {
+fn score_app(
+    entry: &AppIndexEntry,
+    tokens: &[String],
+    path_like: bool,
+) -> Option<(i32, MatchData)> {
     let query = tokens.join(" ");
-    let hidden = entry
-        .aliases
-        .iter()
-        .cloned()
-        .chain(std::iter::once(entry.path.display().to_string()))
-        .collect::<Vec<_>>();
-    let matched = best_match(&entry.title, None, &hidden, &query, tokens, true)?;
+    // Title and aliases only, unless the query itself looks like a path.
+    let paths = if path_like {
+        vec![entry.path.display().to_string()]
+    } else {
+        Vec::new()
+    };
+    let matched = best_match_with_aliases(
+        &entry.title,
+        None,
+        &entry.aliases,
+        &paths,
+        &query,
+        tokens,
+        true,
+    )?;
     Some((entry.priority + matched.score, matched))
 }
 
@@ -624,7 +645,9 @@ pub(crate) fn test_app_result_from_source(
         priority: source_rank(source) * 100,
     };
     let tokens = query_tokens(query);
-    let (score, matched) = score_app(&entry, &tokens).expect("test app fixture must match query");
+    let path_like = query.contains([':', '\\', '/']);
+    let (score, matched) =
+        score_app(&entry, &tokens, path_like).expect("test app fixture must match query");
     app_result(&entry, score, matched)
 }
 
@@ -639,7 +662,8 @@ fn app_source_priority_signal(source: &str) -> i32 {
 
 fn app_aliases(title: &str, path: &Path) -> Vec<String> {
     let mut aliases = vec![title.to_string()];
-    let title_acronym = acronym(&normalize(title));
+    // Raw title, not the lowercased one: CamelCase words (`PowerShell` -> `ps`) split on capitals.
+    let title_acronym = matcher_acronym(title);
     if title_acronym.len() >= 2 {
         aliases.push(title_acronym.clone());
         aliases.push(
@@ -776,13 +800,6 @@ fn token_terms(value: &str) -> Vec<String> {
         .filter(|token| !token.is_empty())
         .take(16)
         .map(str::to_string)
-        .collect()
-}
-
-fn acronym(value: &str) -> String {
-    value
-        .split_whitespace()
-        .filter_map(|token| token.chars().next())
         .collect()
 }
 

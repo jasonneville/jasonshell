@@ -78,6 +78,10 @@ pub(crate) struct SearchEngineResponse {
     pub generated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<SearchDiagnostics>,
+    /// The worker abandoned this request because a newer one arrived. It carries no rows and must never
+    /// be applied as a result, whatever the sequence comparison says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
 }
 
 impl SearchEngineResponse {
@@ -91,6 +95,7 @@ impl SearchEngineResponse {
             health: Vec::new(),
             generated_at: iso_now(),
             diagnostics: None,
+            superseded: false,
         }
     }
 }

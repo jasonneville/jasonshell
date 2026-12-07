@@ -795,6 +795,10 @@ pub(crate) fn register_results_since(
     query: &str,
     rows: &[SearchResult],
 ) {
+    // A superseded search is never shown or acted on: skip the clone and the Win32 window verification.
+    if !super::search_sequence_is_latest(sequence) {
+        return;
+    }
     let previous = previous_window_identity();
     // One verification per live window and row text within this search.
     let mut verified: std::collections::HashMap<
@@ -827,7 +831,7 @@ pub(crate) fn register_results_since(
                 _ => None,
             };
             let mut result = row.clone();
-            // Icons are large data URLs the registry never needs.
+            // The registry only resolves actions; the icon URL is display-only.
             result.icon_url = None;
             RegisteredResult {
                 result,

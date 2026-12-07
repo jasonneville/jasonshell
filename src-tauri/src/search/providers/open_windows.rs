@@ -74,6 +74,7 @@ fn rank_open_windows(
         right
             .score
             .cmp(&left.score)
+            .then(left.title.to_lowercase().cmp(&right.title.to_lowercase()))
             .then(left.title.cmp(&right.title))
             .then(left.record_key.cmp(&right.record_key))
     });
@@ -113,7 +114,7 @@ fn window_result(
         action: SearchResultAction::FocusWindow {
             window_id: window.id.clone(),
         },
-        terms: token_terms(&format!("{} {app_name} {executable_path}", window.title)),
+        terms: token_terms(&format!("{} {app_name}", window.title)),
         aliases: if app_name.is_empty() {
             Vec::new()
         } else {
@@ -140,11 +141,6 @@ fn score_window(
         .as_deref()
         .map(normalize)
         .unwrap_or_default();
-    let executable_path = window
-        .executable_path
-        .as_deref()
-        .map(normalize)
-        .unwrap_or_default();
 
     if title == query || app_name == query {
         return Some((1_600, "exactWindow"));
@@ -152,7 +148,8 @@ fn score_window(
     if title.starts_with(&query) || app_name.starts_with(&query) {
         return Some((1_350, "prefixWindow"));
     }
-    let searchable = format!("{title} {app_name} {executable_path}");
+    // The executable path is not searchable: `users` or `exe` would match every window.
+    let searchable = format!("{title} {app_name}");
     if tokens.iter().all(|token| searchable.contains(token)) {
         return Some((920, "tokenWindow"));
     }

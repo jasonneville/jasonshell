@@ -138,6 +138,8 @@ export type SearchEngineResponse = {
   health: SearchProviderHealth[];
   generatedAt: string;
   diagnostics?: SearchDiagnostics;
+  /** The worker abandoned this request for a newer one: no rows, never applied as a result. */
+  superseded?: boolean;
 };
 
 export type SearchDiagnostics = {

@@ -357,6 +357,7 @@
 }
 
 .result-highlight {
+  background: transparent;
   color: var(--js-color-accent);
   font-weight: var(--js-weight-semibold);
 }

@@ -4,6 +4,7 @@
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { createLatest } from '../lib/latest';
+  import { highlightRuns } from '../lib/searchHighlight';
   import { EVENTS } from '../ipc/events.js';
   import type { RunSearchResultActionResponse, SearchActionRequest } from '../ipc/bindings.js';
   import { Button, IconButton, panelEnter, panelExit, Select } from '../ui';
@@ -213,7 +214,13 @@
     }
   }
 
+  // The input is ahead of the controller (optimistic draft): the rows on screen belong to an earlier query.
+  function rowsLagDraft() {
+    return displayedQuery.trim() !== query.trim();
+  }
+
   function activateRow(row: SearchVisibleRow) {
+    if (rowsLagDraft()) return;
     markPanelInteraction();
     emitToTopBar.activate(searchVisibleRowIdentity(row));
   }
@@ -223,6 +230,7 @@
     if (quickCommandIdForResult(row.result) === null) {
       return false;
     }
+    if (rowsLagDraft()) return true;
     markPanelInteraction();
     emitToTopBar.activate({ ...searchVisibleRowIdentity(row), intent: 'reveal' });
     return true;
@@ -401,7 +409,7 @@
   }
 
   function pinSelectedFolder() {
-    if (!selectedRow?.result.path || selectedRow.result.kind !== 'folder') {
+    if (!selectedRow?.result.path || selectedRow.result.kind !== 'folder' || rowsLagDraft()) {
       return;
     }
     markPanelInteraction();
@@ -533,21 +541,6 @@
     if (size) void resizeSearchPanel({ ...size, commit: true }).catch(() => undefined);
   }
 
-  function highlightParts(text: string, indexes?: number[]) {
-    const selected = new Set<number>();
-    for (let index = 0; index < (indexes?.length ?? 0); index += 2) {
-      const start = indexes?.[index] ?? 0;
-      const length = indexes?.[index + 1] ?? 0;
-      for (let offset = 0; offset < length; offset += 1) {
-        selected.add(start + offset);
-      }
-    }
-    return Array.from(text).map((character, index) => ({
-      character,
-      highlighted: selected.has(index)
-    }));
-  }
-
   function searchPanelStatusMessage(message: string, resultCount: number) {
     const trimmed = message.trim();
     if (!trimmed) {
@@ -641,6 +634,9 @@
         {#each visibleRows as row, index (row.rowKey)}
           {@const result = row.result}
           {@const hints = searchResultActionHints(result)}
+          {@const icon = iconSrc(result.iconUrl)}
+          {@const titleRuns = highlightRuns(result.title, result.titleHighlightData)}
+          {@const subtitleRuns = highlightRuns(result.subtitle, result.subtitleHighlightData)}
           <div
             id={row.domId}
             class:result-selected={index === selectedRowIndex}
@@ -656,22 +652,18 @@
             ondragstart={(event) => startFolderDrag(event, result)}
           >
             <span class="result-icon" aria-hidden="true">
-              {#if iconSrc(result.iconUrl)}
-                <img src={iconSrc(result.iconUrl)} alt="" draggable="false" onerror={() => markIconFailed(result.iconUrl ?? '')} />
+              {#if icon}
+                <img src={icon} alt="" draggable="false" onerror={() => markIconFailed(result.iconUrl ?? '')} />
               {:else}
                 <SearchResultGlyph {result} />
               {/if}
             </span>
             <span class="result-copy">
               <strong>
-                {#each highlightParts(result.title, result.titleHighlightData) as part, partIndex (partIndex)}
-                  <span class:result-highlight={part.highlighted}>{part.character}</span>
-                {/each}
+                {#each titleRuns as run, runIndex (runIndex)}{#if run.highlighted}<mark class="result-highlight" role="presentation">{run.text}</mark>{:else}{run.text}{/if}{/each}
               </strong>
               <small>
-                {#each highlightParts(result.subtitle, result.subtitleHighlightData) as part, partIndex (partIndex)}
-                  <span class:result-highlight={part.highlighted}>{part.character}</span>
-                {/each}
+                {#each subtitleRuns as run, runIndex (runIndex)}{#if run.highlighted}<mark class="result-highlight" role="presentation">{run.text}</mark>{:else}{run.text}{/if}{/each}
               </small>
             </span>
             <span class="result-actions">

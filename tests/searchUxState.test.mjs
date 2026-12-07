@@ -108,15 +108,15 @@ test('caps only leading consecutive apps at four and preserves tail order with i
   );
   assert.deepEqual(visibleRows.map((row) => row.resultIndex), [0, 1, 2, 3, 5, 6, 7, 8, 4]);
   assert.deepEqual(visibleRows.map((row) => row.rowKey), [
-    '0:app:1',
-    '1:app:2',
-    '2:app:3',
-    '3:app:4',
-    '5:folder:docs',
-    '6:app:tail',
-    '7:file:notes',
-    '8:window:editor',
-    '4:app:5'
+    'app:1',
+    'app:2',
+    'app:3',
+    'app:4',
+    'folder:docs',
+    'app:tail',
+    'file:notes',
+    'window:editor',
+    'app:5'
   ]);
   assert.deepEqual(visibleRows.map((row) => row.domId), [
     'search-result-0',
@@ -308,9 +308,9 @@ test('visible rows keep duplicate backend ids uniquely keyable while preserving 
 
   assert.deepEqual(visibleRows.map((row) => row.id), ['duplicate:id', 'duplicate:id', 'duplicate:id']);
   assert.deepEqual(visibleRows.map((row) => row.rowKey), [
-    '0:duplicate:id',
-    '1:duplicate:id',
-    '2:duplicate:id'
+    'duplicate:id',
+    'duplicate:id#2',
+    'duplicate:id#3'
   ]);
   assert.deepEqual(visibleRows.map((row) => row.domId), [
     'search-result-0',
@@ -331,7 +331,7 @@ test('visible row identity resolves second duplicate backend id to the clicked v
 
   assert.deepEqual(secondIdentity, {
     id: 'duplicate:id',
-    rowKey: '1:duplicate:id',
+    rowKey: 'folder:second',
     recordKey: 'folder:second',
     resultIndex: 1
   });

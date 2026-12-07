@@ -479,15 +479,6 @@ fn map_sdk_result_for_mode(
         .parent()
         .map(|parent| format!("{kind_label} - {}", parent.display()))
         .unwrap_or_else(|| kind_label.to_string());
-    let highlight_terms = result
-        .highlighted_file_name
-        .as_deref()
-        .map(parse_everything_highlight_indexes)
-        .unwrap_or_default()
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(" ");
     let legacy_kind = legacy_kind(kind);
     SearchResult {
         id: format!("everything:{legacy_kind}:{}", normalize_record_key(&path)),
@@ -497,9 +488,8 @@ fn map_sdk_result_for_mode(
         subtitle: Some(subtitle),
         path: Some(path.clone()),
         action,
-        terms: token_terms(&format!(
-            "{title} {path} everything voidtools local filesystem {highlight_terms}"
-        )),
+        // Title words only. The path, provider names, and highlight indexes are not searchable text.
+        terms: token_terms(&title),
         aliases: Vec::new(),
         score: score_everything_result(result, kind, mode, query),
         provider_signal: everything_run_count_signal(result.run_count),

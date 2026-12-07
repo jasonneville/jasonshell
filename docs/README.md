@@ -15,6 +15,7 @@ Status: current index. Use it to choose what to read. Do not treat every file in
 - Settings graceful-exit contract: [`README.md#settings-only-graceful-exit`](../README.md#settings-only-graceful-exit) and [`master_spec.md#settings-only-graceful-exit`](../master_spec.md#settings-only-graceful-exit); acceptance remains consent-gated and pending in [`smoke-test-windows.md#settings-graceful-exit-acceptance-pending--not-run`](smoke-test-windows.md#settings-graceful-exit-acceptance-pending--not-run).
 - `release.md`: release process: `npm run release:build`, environment names, GitHub `release` environment requirements, unsigned default, installer/updater behavior, and live checks still pending.
 - `search-plugins.md`: search plugin manifest schema v1, caps, matching rules, and examples.
+- `search-ranking.md`: search worker latest-only contract, ranking tiers, icon worker, stale-while-revalidate frontend, and search test map.
 - `performance/2026-11-24-tier3-windows.md`: lazy-window memory and first-open latency measurements (isolated harness; evidence, not a certification).
 - `adding-svg-icons.md`: icon addition workflow.
 - `terminal-panel-prewarm-idle-policy.md`: terminal prewarm/idle policy.

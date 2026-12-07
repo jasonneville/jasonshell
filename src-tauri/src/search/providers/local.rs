@@ -3,7 +3,7 @@ use crate::search::contracts::{
     SearchProviderTiming, SearchQueryContext, SearchResult, SearchResultAction, SearchResultKind,
 };
 use crate::search::icons::icon_url_for_path;
-use crate::search::matcher::{best_match, query_tokens as match_query_tokens};
+use crate::search::matcher::{best_match_with_aliases, query_tokens as match_query_tokens};
 #[cfg(test)]
 use crate::search::test_observer::{record, SearchOperation};
 use std::env;
@@ -203,10 +203,12 @@ fn rank_local_rows(rows: &[LocalRow], query: &str, limit: usize) -> Vec<SearchRe
         return Vec::new();
     }
 
+    let path_like = query.contains([':', '\\', '/']);
     let mut results = rows
         .iter()
         .filter_map(|row| {
-            score_local_row(row, &tokens).map(|(score, reason)| local_result(row, score, reason))
+            score_local_row(row, &tokens, path_like)
+                .map(|(score, reason)| local_result(row, score, reason))
         })
         .collect::<Vec<_>>();
     results.sort_by(|left, right| {
@@ -231,12 +233,7 @@ fn local_result(row: &LocalRow, score: i32, reason: &'static str) -> SearchResul
         subtitle: Some(row.subtitle.clone()),
         path: path_text.clone(),
         action: row.action.clone(),
-        terms: token_terms(&format!(
-            "{} {} {}",
-            row.title,
-            row.aliases.join(" "),
-            path_text.clone().unwrap_or_default()
-        )),
+        terms: token_terms(&row.title),
         aliases: row.aliases.clone(),
         score,
         provider_signal: 0,
@@ -257,18 +254,26 @@ fn local_result(row: &LocalRow, score: i32, reason: &'static str) -> SearchResul
     }
 }
 
-fn score_local_row(row: &LocalRow, tokens: &[String]) -> Option<(i32, &'static str)> {
+fn score_local_row(
+    row: &LocalRow,
+    tokens: &[String],
+    path_like: bool,
+) -> Option<(i32, &'static str)> {
     let query = tokens.join(" ");
-    let hidden = row
-        .aliases
-        .iter()
-        .cloned()
-        .chain(row.path.iter().map(|path| path.display().to_string()))
-        .collect::<Vec<_>>();
-    let matched = best_match(
+    // The folder path (and the subtitle that repeats it) only counts for a path-like query.
+    let paths = if path_like {
+        row.path
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let matched = best_match_with_aliases(
         &row.title,
-        Some(&row.subtitle),
-        &hidden,
+        path_like.then_some(row.subtitle.as_str()),
+        &row.aliases,
+        &paths,
         &query,
         tokens,
         true,

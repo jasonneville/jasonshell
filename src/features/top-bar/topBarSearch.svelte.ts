@@ -86,6 +86,8 @@ export class SearchController implements SearchEngineHost {
   readonly runner = new SearchEngineRunner(this);
   readonly activator: SearchActivator;
   #draft = '';
+  /** `resultsQuery` the current `chosenRow` was chosen against. */
+  #chosenQuery = '';
   #anchor: SearchPanelAnchorState | null = null;
   #lastSignature: string | null = null;
   #payloadSequence = 0;
@@ -112,6 +114,8 @@ export class SearchController implements SearchEngineHost {
 
   /** Replace the result list; the selection can never point past the end. */
   setResults(results: SearchPanelResult[], resultsQuery: string) {
+    // A choice made against other rows (e.g. while stale) is not an explicit choice among these.
+    if (resultsQuery !== this.resultsQuery && this.#chosenQuery !== resultsQuery) this.chosenRow = null;
     this.results = results;
     this.resultsQuery = resultsQuery;
     this.selectedIndex = Math.min(this.selectedIndex, Math.max(results.length - 1, 0));
@@ -306,15 +310,19 @@ export class SearchController implements SearchEngineHost {
     }
     const searches = Boolean(request.query || this.scope);
     this.status = searches ? 'Searching...' : 'Search is ready';
-    if (!request.query || normalizedChanged) {
+    if (!request.query) {
       this.setResults([], '');
+      this.chosenRow = null;
+    } else if (normalizedChanged) {
+      // Stale-while-revalidate: keep the previous rows until the first non-typing payload of this search.
       this.chosenRow = null;
     }
     this.runner.applyStreamedSelection(true);
+    this.selectedIndex = Math.min(this.selectedIndex, Math.max(this.results.length - 1, 0));
     this.openConfigured({ publishCurrentPayload: false });
     this.queuePublish({
       query: request.query,
-      results: request.query && !normalizedChanged ? this.results : [],
+      results: request.query ? this.results : [],
       selectedIndex: this.selectedIndex,
       statusMessage: this.status,
       presentation: this.presentation,
@@ -361,13 +369,20 @@ export class SearchController implements SearchEngineHost {
     const index = resolveVisibleSearchRowResultIndex(this.results, identity);
     if (index < 0) return;
     this.chosenRow = this.results[index];
+    this.#chosenQuery = this.resultsQuery;
     if (this.selectedIndex !== index) {
       this.#setSelected(index);
       this.queuePublish();
     }
   };
 
+  /** Rows still belong to an earlier query (stale-while-revalidate): nothing may act on them. */
+  get resultsStale(): boolean {
+    return this.resultsQuery !== this.query.trim();
+  }
+
   activateFromPanel = (identity: SearchVisibleRowIdentity | string) => {
+    if (this.resultsStale) return;
     const index = resolveVisibleSearchRowResultIndex(this.results, identity);
     const intent = typeof identity === 'object' ? identity?.intent : undefined;
     void this.activator.activate(index >= 0 ? this.results[index] : undefined, intent);
@@ -375,6 +390,14 @@ export class SearchController implements SearchEngineHost {
 
   /** Ctrl+K in the panel chose an action: Rust runs it, the panel gets the answer. */
   runPanelAction = async (request: SearchActionRequest) => {
+    if (this.resultsStale) {
+      await replyToSearchAction(request.requestId, {
+        outcome: 'refused',
+        code: 'failed',
+        message: 'Results are still updating'
+      });
+      return;
+    }
     const response = await runSearchAction(request);
     await replyToSearchAction(request.requestId, response);
     if (response.outcome !== 'done') return;
@@ -388,6 +411,7 @@ export class SearchController implements SearchEngineHost {
     if (nextIndex >= 0) {
       this.#setSelected(this.visibleRows[nextIndex]?.resultIndex ?? this.selectedIndex);
       this.chosenRow = this.results[this.selectedIndex] ?? null;
+      this.#chosenQuery = this.resultsQuery;
     }
     this.queuePublish();
   }
@@ -396,7 +420,9 @@ export class SearchController implements SearchEngineHost {
     const action = searchPanelKeyboardAction(key);
     if (action === 'selectNext') this.#moveSelection(1);
     else if (action === 'selectPrevious') this.#moveSelection(-1);
-    else if (action === 'activate') void this.activator.activate(this.selectedVisibleResult);
+    else if (action === 'activate') {
+      if (!this.resultsStale) void this.activator.activate(this.selectedVisibleResult);
+    }
     else if (action === 'close') void this.close();
     else return false;
     return true;
