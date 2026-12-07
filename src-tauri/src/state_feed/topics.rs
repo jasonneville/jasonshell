@@ -53,7 +53,7 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     ("media", &["island-panel", "top-bar"]),
     ("virtual-desktops", &["top-bar"]),
     ("notification-center", &["notification-center", "top-bar"]),
-    ("audio-peak", &["top-bar"]),
+    ("audio-peak", &["island-panel", "top-bar"]),
 ];
 
 /// Topics a `secondary-bar-<n>` window may subscribe to. Nothing privileged (pins, launchers, media, ...).

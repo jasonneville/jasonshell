@@ -1,13 +1,25 @@
 // Pure helpers for the top-bar now-playing widget (PRD-33): strict parsing of the `media` feed payload and the
 // text / accessible-label formatters. No DOM, no feed access: the widget owns those.
-import type { MediaSession, MediaSnapshot, MediaStatus } from '../../ipc/bindings.js';
+import type { ArtPalette, MediaSession, MediaSnapshot, MediaStatus } from '../../ipc/bindings.js';
+import { sanitizeIconUrl } from '../../ipc/iconUrl.js';
 
-export type { MediaSession, MediaSnapshot, MediaStatus };
+export type { ArtPalette, MediaSession, MediaSnapshot, MediaStatus };
 
 const STATUSES: readonly string[] = ['playing', 'paused', 'stopped', 'changing', 'closed', 'opened', 'unknown'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const HEX_COLOUR = /^#[0-9a-f]{6}$/iu;
+
+/** The art palette, lowercased, only when both colours are `#rrggbb`; anything else is `null` (the panel derives one). */
+function parsePalette(value: unknown): ArtPalette | null {
+  if (!isRecord(value)) return null;
+  const { dominant, secondary } = value;
+  if (typeof dominant !== 'string' || typeof secondary !== 'string') return null;
+  if (!HEX_COLOUR.test(dominant) || !HEX_COLOUR.test(secondary)) return null;
+  return { dominant: dominant.toLowerCase(), secondary: secondary.toLowerCase() };
+}
 
 function parseSession(value: unknown): MediaSession | undefined {
   if (!isRecord(value)) return undefined;
@@ -16,7 +28,21 @@ function parseSession(value: unknown): MediaSession | undefined {
   if (album !== null && typeof album !== 'string') return undefined;
   if (typeof status !== 'string' || !STATUSES.includes(status)) return undefined;
   if (typeof canPlayPause !== 'boolean' || typeof canNext !== 'boolean' || typeof canPrevious !== 'boolean') return undefined;
-  return { appName, title, artist, album, status: status as MediaStatus, canPlayPause, canNext, canPrevious };
+  // Icon, art and palette are decoration: a missing (pre-D1 payload) or invalid value degrades to the empty form and never
+  // rejects the session. URLs survive only in the exact icon-protocol shape, so nothing else ever reaches an `src`.
+  return {
+    appName,
+    appIconUrl: sanitizeIconUrl(value.appIconUrl),
+    artUrl: sanitizeIconUrl(value.artUrl),
+    artPalette: parsePalette(value.artPalette),
+    title,
+    artist,
+    album,
+    status: status as MediaStatus,
+    canPlayPause,
+    canNext,
+    canPrevious
+  };
 }
 
 /** The `media` payload, copied; `null` on any malformed value (a null `session` is valid: nothing is playing). */

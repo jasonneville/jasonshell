@@ -10,14 +10,14 @@
 //!
 //! * `struct PxRect { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }`
 //!   (`Debug + Clone + Copy + PartialEq + Eq`), physical pixels, right/bottom exclusive.
-//! * consts `PANEL_WIDTH_LOGICAL: f64 = 380.0`, `PANEL_HEIGHT_LOGICAL: f64 = 260.0`, `PANEL_MARGIN_LOGICAL: f64 = 8.0`.
+//! * consts `PANEL_WIDTH_LOGICAL: f64 = 380.0`, `PANEL_HEIGHT_LOGICAL: f64 = 292.0`, `PANEL_MARGIN_LOGICAL: f64 = 8.0`.
 //! * `fn panel_rect(top_bar: PxRect, work_area: PxRect, anchor_left_logical: f64, anchor_width_logical: f64,
 //!   scale: f64) -> PxRect`
 //!   - `top_bar`: outer physical rect of the top-bar window. `work_area`: physical work area of its monitor.
 //!   - `anchor_left_logical`/`anchor_width_logical`: the pill rect in CSS px relative to the top-bar window's left
 //!     edge (what the renderer sends as `anchorLeft`/`anchorWidth`).
 //!   - `margin = round(8 * scale)`; `width = min(round(380 * scale), work_width - 2 * margin)` (at least 1);
-//!     `height = round(260 * scale)`.
+//!     `height = round(292 * scale)`.
 //!   - pill midpoint (physical) = `top_bar.left + round((anchor_left + anchor_width / 2) * scale)`;
 //!     `left = clamp(midpoint - width / 2, work.left + margin, max(work.right - width - margin, work.left + margin))`.
 //!   - `top = top_bar.bottom + margin`: ALWAYS at or below the bar's outer bottom (the hard product rule), never
@@ -59,7 +59,7 @@ fn monitor(origin_x: i32, scale: f64) -> (PxRect, PxRect) {
 #[test]
 fn constants_match_the_product_decision() {
     assert_eq!(PANEL_WIDTH_LOGICAL, 380.0);
-    assert_eq!(PANEL_HEIGHT_LOGICAL, 260.0);
+    assert_eq!(PANEL_HEIGHT_LOGICAL, 292.0);
     assert_eq!(PANEL_MARGIN_LOGICAL, 8.0);
 }
 

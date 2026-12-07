@@ -32,11 +32,23 @@ pub fn status_from_raw(raw: i32) -> MediaStatus {
     }
 }
 
-/// The chosen session as the top bar renders it. `album` is always serialised (`null` when absent).
+/// Two colours of the album art as lowercase `#rrggbb`, for the island panel's duotone backdrop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtPalette {
+    pub dominant: String,
+    pub secondary: String,
+}
+
+/// The chosen session as the top bar renders it. `album` is always serialised (`null` when absent). `app_icon_url`
+/// and `art_url` are icon-store URLs, `""` when there is none; `art_palette` is `null` without readable art.
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaSession {
     pub app_name: String,
+    pub app_icon_url: String,
+    pub art_url: String,
+    pub art_palette: Option<ArtPalette>,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,

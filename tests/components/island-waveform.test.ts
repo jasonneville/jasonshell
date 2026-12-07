@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLevelShaper, parseAudioPeak, pushLevel, WAVEFORM_BARS } from '../../src/features/island/waveform';
+import { createLevelShaper, PANEL_WAVEFORM_BARS, parseAudioPeak, pushLevel, WAVEFORM_BARS } from '../../src/features/island/waveform';
 
 // Pure waveform helpers for the island pill (src/features/island/waveform.ts; no DOM, no feed access).
 // Contract:
@@ -15,6 +15,25 @@ describe('WAVEFORM_BARS', () => {
     expect(Number.isInteger(WAVEFORM_BARS)).toBe(true);
     expect(WAVEFORM_BARS).toBeGreaterThanOrEqual(7);
     expect(WAVEFORM_BARS).toBeLessThanOrEqual(9);
+  });
+});
+
+describe('PANEL_WAVEFORM_BARS (D1 island panel strip)', () => {
+  it('is exactly 32 and independent of the pill WAVEFORM_BARS', () => {
+    expect(PANEL_WAVEFORM_BARS).toBe(32);
+    expect(WAVEFORM_BARS).toBeLessThanOrEqual(9);
+  });
+
+  it('pushLevel with the panel size keeps a 32 slot history, newest on the right, zero padded', () => {
+    const first = pushLevel([], 0.5, PANEL_WAVEFORM_BARS);
+    expect(first).toHaveLength(32);
+    expect(first.at(-1)).toBe(0.5);
+    expect(first.slice(0, -1).every((value) => value === 0)).toBe(true);
+    let history: number[] = [];
+    for (let i = 1; i <= 100; i += 1) history = pushLevel(history, (i % 10) / 10, PANEL_WAVEFORM_BARS);
+    expect(history).toHaveLength(32);
+    expect(history.at(-1)).toBe(0);
+    expect(history.at(-2)).toBe(0.9);
   });
 });
 
