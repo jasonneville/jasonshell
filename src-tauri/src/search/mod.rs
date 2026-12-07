@@ -28,6 +28,8 @@ pub(crate) mod providers;
 pub(crate) mod scoring;
 pub(crate) mod usage;
 #[cfg(test)]
+mod thin_response_tests;
+#[cfg(test)]
 mod usage_tier3_tests;
 
 #[cfg(test)]
@@ -140,9 +142,11 @@ pub(crate) async fn search_engine(
     (tauri::async_runtime::spawn_blocking(move || {
         let purge_epoch = crate::clipboard_history::purge_epoch();
         let inputs = live_search_inputs(&app_handle);
+        let mut complete_emitted = false;
         let response = run_search_engine_latest_only(
             request,
             |payload| {
+                let is_complete = payload.phase == SearchProgressPhase::Complete;
                 // Rows are registered before they are shown, so a Ctrl+K action can always resolve them.
                 actions::register_results_since(
                     purge_epoch,
@@ -154,12 +158,15 @@ pub(crate) async fn search_engine(
                     crate::observability::stats::PayloadKind::SearchProgress,
                     &payload,
                 );
-                let _ = crate::ipc::emit::to_label(
+                let emitted = crate::ipc::emit::to_label(
                     &app_handle,
                     crate::shell_windows::TOP_BAR_LABEL,
                     SEARCH_ENGINE_PROGRESS_EVENT,
                     payload,
-                );
+                )
+                .is_ok();
+                // The thin response may drop the rows only when the Complete event really went out.
+                complete_emitted |= is_complete && emitted;
             },
             &inputs,
         );
@@ -169,11 +176,24 @@ pub(crate) async fn search_engine(
             &response.query,
             &response.results,
         );
-        response
+        thin_final_response(response, complete_emitted)
     })
     .await
     .map_err(|error| format!("search engine worker failed: {error}")))
     .map_err(IpcError::from)
+}
+
+/// The final rows already travelled in the Complete progress event, so the command response drops them
+/// (SB-11) and says so. A superseded answer or one without a Complete event keeps its rows unchanged.
+pub fn thin_final_response(
+    mut response: SearchEngineResponse,
+    complete_progress_emitted: bool,
+) -> SearchEngineResponse {
+    if complete_progress_emitted && !response.superseded {
+        response.results = Vec::new();
+        response.results_delivered = true;
+    }
+    response
 }
 
 /// The cached settings-derived inputs plus what changes between keystrokes: the plugin manifests (a
@@ -544,6 +564,7 @@ fn run_search_engine_core(
     );
     provider_timings.push(everything_run.timing.clone());
     let everything_health = everything_run.health.clone();
+    let everything_query_succeeded = everything_run.query_succeeded;
     let everything_results = everything_run.results;
     health.push(everything_health.clone());
     if !is_latest() {
@@ -562,7 +583,16 @@ fn run_search_engine_core(
             "Merged Everything results".to_string(),
             false,
         ));
-    } else if everything_health.state != contracts::SearchProviderHealthState::Ready {
+    } else if everything_health.state != contracts::SearchProviderHealthState::Ready
+        && !everything_query_succeeded
+        && !matches!(
+            everything_health.reason_code,
+            Some(
+                contracts::SearchProviderReasonCode::NotInitialized
+                    | contracts::SearchProviderReasonCode::Timeout
+            )
+        )
+    {
         icons::backfill_cached_icons(&mut local_ranked, limit);
         on_progress(progress_payload(
             &request,
@@ -579,7 +609,13 @@ fn run_search_engine_core(
             SearchProgressPhase::Provider,
             local_ranked.clone(),
             provider_timings.clone(),
-            "Everything finished with no new matches".to_string(),
+            if everything_health.state != contracts::SearchProviderHealthState::Ready
+                && !everything_query_succeeded
+            {
+                provider_error_message(&everything_health)
+            } else {
+                "Everything finished with no new matches".to_string()
+            },
             false,
         ));
     }
@@ -627,6 +663,7 @@ fn run_search_engine_core(
             ],
         }),
         superseded: false,
+        results_delivered: false,
     };
 
     if !is_latest() {
@@ -663,6 +700,7 @@ fn superseded_response(request: &SearchQueryRequest, query: String) -> SearchEng
         generated_at: iso_now(),
         diagnostics: None,
         superseded: true,
+        results_delivered: false,
     }
 }
 
@@ -848,6 +886,7 @@ fn scoped_clipboard_response(
             notes: vec!["the Clipboard scope searches the in-memory history only".to_string()],
         }),
         superseded: false,
+        results_delivered: false,
     }
 }
 
@@ -1128,6 +1167,7 @@ mod tests {
             title_highlight_data: Vec::new(),
             subtitle_highlight_data: Vec::new(),
             icon_url: None,
+            reserve: false,
         };
 
         assert_eq!(stable_result_key(&result), "file:c:\\dev\\test.txt");

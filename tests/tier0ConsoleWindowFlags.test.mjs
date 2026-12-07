@@ -20,18 +20,15 @@ test('shared helper applies CREATE_NO_WINDOW via creation_flags and is declared 
   assert.match(main, /^mod process_flags;/m);
 });
 
-const SITES = [
-  ['src-tauri/src/search_sources/everything_install.rs', 'everything_service_running'],
-];
-
-for (const [file, fn] of SITES) {
-  test(`${file} ${fn} spawns with no_console_window`, () => {
-    const text = productionPart(readRust(file));
-    const body = functionBody(text, fn);
-    assert.ok(body, `${fn} body not found`);
-    assert.match(body, /no_console_window\(/);
-  });
-}
+// Everything service health queries the Service Control Manager through the Win32 Services API,
+// so there is no child process (and no console window) to suppress.
+test('everything_service_running queries the SCM via Win32 and never spawns sc.exe', () => {
+  const text = productionPart(readRust('src-tauri/src/search_sources/everything_install.rs'));
+  const body = functionBody(text, 'everything_service_running');
+  assert.ok(body, 'everything_service_running body not found');
+  // One assertion: all four SCM calls present, and no process spawn of any kind.
+  assert.match(body, /^(?=[\s\S]*OpenSCManagerW\()(?=[\s\S]*QueryServiceStatusEx\()(?=[\s\S]*SERVICE_RUNNING)(?=[\s\S]*CloseServiceHandle\()(?![\s\S]*(?:Command::new|sc\.exe|"sc"|no_console_window|\.spawn\(|\.output\())/);
+});
 
 test('system_power.rs shutdown/restart child spawns with no_console_window', () => {
   const text = productionPart(readRust('src-tauri/src/system_power.rs'));

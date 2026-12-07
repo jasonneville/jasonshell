@@ -11,7 +11,6 @@ import {
   isSearchEngineResponse,
   isSearchProgressPayload,
   isSearchQueryRequest,
-  mergeSearchPanelResultsByStableKey,
   isSearchResult,
   searchEngineResponseToPanelPayload,
   searchEngineProgressToPanelPayload,
@@ -242,7 +241,7 @@ test('progress payload supports immediate local rows and stale provider batches'
   );
 });
 
-test('progress payload converts to panel payload and merges by stable record key', () => {
+test('progress payload converts to panel payload keeping record keys', () => {
   const localPayload = searchEngineProgressToPanelPayload({
     query: 'sound settings',
     sequence: 22,
@@ -296,11 +295,8 @@ test('progress payload converts to panel payload and merges by stable record key
     generatedAt
   });
 
-  const merged = mergeSearchPanelResultsByStableKey(localPayload.results, providerPayload.results);
-  assert.equal(merged.length, 2);
-  assert.equal(merged[0].recordKey, 'setting:sound');
-  assert.deepEqual(merged[0].titleHighlightData, [0, 5]);
-  assert.equal(merged[1].recordKey, 'file:c:\\docs\\sound.txt');
+  assert.equal(localPayload.results[0].recordKey, 'setting:sound');
+  assert.equal(providerPayload.results.some((row) => row.recordKey === 'file:c:\\docs\\sound.txt'), true);
 });
 
 test('provider timing accepts persistent app-cache indexing state and cache age', () => {

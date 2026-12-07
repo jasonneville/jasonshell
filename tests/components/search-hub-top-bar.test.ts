@@ -73,8 +73,12 @@ async function mountSearch(rows: Row[], query: string) {
 
 type Published = { query: string; selectedIndex: number; results: Array<{ id: string }>; phase?: string; sequence?: number };
 function lastPayload(tauri: ReturnType<typeof tauriMocks>) {
-  const published = tauri.invoke.mock.calls.filter(([name]) => name === 'publish_search_panel');
-  return published.at(-1)?.[1]?.payload as Published | undefined;
+  // Selection-only moves are `publish_search_panel_selection` events: the effective selection is the latest of a payload or such an event.
+  const calls = tauri.invoke.mock.calls;
+  const lastFull = calls.map(([name]) => name).lastIndexOf('publish_search_panel');
+  const payload = calls[lastFull]?.[1]?.payload as Published | undefined;
+  const later = calls.slice(lastFull + 1).filter(([name]) => name === 'publish_search_panel_selection').at(-1)?.[1]?.selection as { sequence: number; index: number } | undefined;
+  return payload && later ? { ...payload, selectedIndex: later.index, sequence: later.sequence } : payload;
 }
 
 function select(target: Row, resultIndex: number) {

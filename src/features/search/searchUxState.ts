@@ -1,6 +1,6 @@
 import type { SearchPanelResult } from '../../lib/searchPanel';
 import type { SearchMode } from '../../lib/searchSettings';
-import { implicitSearchSelectionIndex, isWebSearchFallback } from '../../lib/searchSelection.js';
+import { implicitSearchSelectionIndex } from '../../lib/searchSelection.js';
 
 export {
   implicitSearchSelectionIndex,
@@ -62,6 +62,8 @@ export type SearchVisibleGroupOverflow = {
 export type SearchVisibleRowsBuildOptions = {
   expandedGroups?: ReadonlySet<SearchExpandableGroupId>;
   perGroupLimit?: number;
+  /** Specific-scope panel only: keep per-scope reserve rows (default drops them). */
+  includeReserve?: boolean;
 };
 
 export type SearchProgressiveResultSet = {
@@ -152,22 +154,24 @@ export function buildVisibleSearchRows(
   results: readonly SearchPanelResult[],
   options: SearchVisibleRowsBuildOptions = {}
 ): SearchVisibleRow[] {
-  const orderedResults = reorderVisibleSearchResults(results);
-
-  void options;
-
+  // Rust order is final: rows are shown exactly as ranked. Reserve rows keep their original resultIndex.
   const seenKeys = new Set<string>();
-  return orderedResults.map((entry, visibleIndex) => ({
-    result: entry.result,
-    resultIndex: entry.index,
-    id: entry.result.id,
-    rowKey: visibleRowKey(entry.result, seenKeys),
-    domId: visibleRowDomId(entry.index),
-    visibleIndex,
-    groupId: 'bestMatch',
-    groupLabel: visibleGroupLabel('bestMatch'),
-    showGroupLabel: false
-  }));
+  const rows: SearchVisibleRow[] = [];
+  results.forEach((result, index) => {
+    if (result.reserve && !options.includeReserve) return;
+    rows.push({
+      result,
+      resultIndex: index,
+      id: result.id,
+      rowKey: visibleRowKey(result, seenKeys),
+      domId: visibleRowDomId(index),
+      visibleIndex: rows.length,
+      groupId: 'bestMatch',
+      groupLabel: visibleGroupLabel('bestMatch'),
+      showGroupLabel: false
+    });
+  });
+  return rows;
 }
 
 export function buildVisibleSearchGroupOverflows(
@@ -563,29 +567,3 @@ export function streamedSearchSelection(
   return { index: results.length ? implicitSearchSelectionIndex(results, interim) : 0, chosen: false };
 }
 
-function reorderVisibleSearchResults(results: readonly SearchPanelResult[]): GroupedSearchResult[] {
-  const last = results.length - 1;
-  if (last > 0 && isWebSearchFallback(results[last])) {
-    return reorderVisibleSearchResults(results.slice(0, last)).concat({ result: results[last], index: last });
-  }
-  const leadingApps: GroupedSearchResult[] = [];
-  let tailStartIndex = results.length;
-
-  for (let index = 0; index < results.length; index += 1) {
-    const result = results[index];
-    if (result.kind === 'app' && tailStartIndex === results.length) {
-      leadingApps.push({ result, index });
-      continue;
-    }
-    tailStartIndex = index;
-    break;
-  }
-
-  const tail = results.slice(tailStartIndex).map((result, index) => ({ result, index: tailStartIndex + index }));
-
-  if (!tail.length || leadingApps.length <= 4) {
-    return results.map((result, index) => ({ result, index }));
-  }
-
-  return leadingApps.slice(0, 4).concat(tail, leadingApps.slice(4));
-}

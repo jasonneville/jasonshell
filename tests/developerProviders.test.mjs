@@ -7,7 +7,6 @@ import {
   buildDeveloperSearchProviders,
   filterSavedSearchesForScope
 } from '../dist-tests/features/search/developerProviders.js';
-import { buildSearchCatalog } from '../dist-tests/lib/searchCatalog.js';
 
 const activeContext = {
   activeWorkspaceId: 'workspace-a',
@@ -161,11 +160,3 @@ test('exposes saved-search persistence and scope contracts', () => {
   assert.equal(response.results[0].persistedScope, 'workspace');
 });
 
-test('static settings command row opens Settings (the Control Plane window no longer exists)', () => {
-  const catalog = buildSearchCatalog([], [], []);
-  const command = catalog.find((result) => result.id === 'command:open-settings');
-
-  assert.equal(command?.kind, 'command');
-  assert.match(command?.terms ?? '', /settings.*control plane/);
-  assert.equal(catalog.some((result) => result.id === 'command:open-control-plane'), false);
-});

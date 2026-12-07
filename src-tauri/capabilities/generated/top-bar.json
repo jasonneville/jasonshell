@@ -33,6 +33,7 @@
     "allow-open-task-view",
     "allow-pin-stack-folder",
     "allow-publish-search-panel",
+    "allow-publish-search-panel-selection",
     "allow-relay-shell-event",
     "allow-reorder-pinned-stack-folders",
     "allow-report-shell-surface-runtime-metrics",

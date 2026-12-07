@@ -39,6 +39,21 @@ test('migration salvages valid usage entries and drops the rest instead of losin
   assert.deepEqual(searchUsage, { version: 1, counts: { good: 2, overflow: 1_000_000 } });
 });
 
+test('migration never emits {n,d} object entries: they are kept as plain counts or dropped, so the request stays valid', () => {
+  const storage = memoryStorage([[LEGACY_USAGE_KEY, JSON.stringify({
+    legacy: 4, decayed: { n: 5, d: 20_000 }, alsoDecayed: { n: 2, d: 1 }
+  })]]);
+  const request = collectLocalMigration(storage);
+  const counts = request?.searchUsage?.counts ?? {};
+  assert.equal(counts.legacy, 4, 'plain numeric entries survive');
+  for (const [key, value] of Object.entries(counts)) {
+    assert.ok(Number.isInteger(value) && value >= 1 && value <= 1_000_000, `${key} must be a valid plain count, got ${JSON.stringify(value)}`);
+  }
+  const onlyDecayed = collectLocalMigration(memoryStorage([[LEGACY_USAGE_KEY, JSON.stringify({ decayed: { n: 5, d: 20_000 } })]]));
+  const kept = onlyDecayed?.searchUsage?.counts ?? {};
+  for (const value of Object.values(kept)) assert.ok(Number.isInteger(value) && value >= 1);
+});
+
 test('migration keeps at most 1000 usage keys, preferring the most used', () => {
   const counts = {};
   for (let index = 0; index < 1500; index += 1) counts[`k${String(index).padStart(4, '0')}`] = index < 1000 ? 1 : 2;

@@ -1,5 +1,5 @@
 use crate::search::phase3_harness::{phase3_observed_regression_summary, Phase3RegressionSummary};
-use crate::search::providers::everything::test_search_everything_with_latest_gate;
+use crate::search::providers::everything_reliability_tests::search_with_stub_sdk;
 use crate::search::scoring::rank_visible_results;
 use crate::search_sources::everything_ffi::{EverythingSdkRawResult, EverythingSdkResultKind};
 use serde::Serialize;
@@ -7,6 +7,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 const SAMPLE_COUNT: u64 = 30;
@@ -56,13 +57,14 @@ fn phase4_artifact_with_phase3_summary(phase3: Phase3RegressionSummary) -> Phase
     let mut details = Vec::with_capacity(SAMPLE_COUNT as usize);
     for sample in 0..SAMPLE_COUNT {
         let started = Instant::now();
-        let observed_request_max = AtomicUsize::new(0);
-        let run = test_search_everything_with_latest_gate(
+        let observed_request_max = Arc::new(AtomicUsize::new(0));
+        let observed_for_sdk = Arc::clone(&observed_request_max);
+        let run = search_with_stub_sdk(
             "dev",
             LIMIT,
             10_000 + sample,
-            |_, request| {
-                observed_request_max.store(request.max_results, Ordering::SeqCst);
+            move |_, request| {
+                observed_for_sdk.store(request.max_results, Ordering::SeqCst);
                 let mut rows = (0..BEST_RAW_INDEX)
                     .map(|index| EverythingSdkRawResult {
                         full_path: PathBuf::from(format!(

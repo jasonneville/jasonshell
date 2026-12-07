@@ -1063,9 +1063,16 @@
     "windows": [
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
+    "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "publish_search_panel_selection",
+    "path": "search_panel::publish_search_panel_selection",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
   },
   {
     "name": "read_stack_basic_text_file",

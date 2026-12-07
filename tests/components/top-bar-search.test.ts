@@ -33,6 +33,14 @@ const type = (query: string, inputSequence: number) => env.events.emit('search-p
 const engineCalls = () => env.ipc.argsOf('search_engine').map((args) => args.request as { query: string; sequence: number; limit: number; presentation: string });
 const lastPublished = () => env.published().at(-1)!;
 const completePublished = () => env.published().filter((payload) => payload.phase === 'complete');
+/** Selection-only moves travel as `publish_search_panel_selection`; the effective selection is the latest of it and a full payload. */
+const lastSelected = () => {
+  for (const call of [...env.ipc.calls].reverse()) {
+    if (call.command === 'publish_search_panel_selection') return (call.args as { selection: { index: number } }).selection.index;
+    if (call.command === 'publish_search_panel') return (call.args as { payload: { selectedIndex: number } }).payload.selectedIndex;
+  }
+  return undefined;
+};
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 const engineReturns = (rows: Record<string, unknown>[]) => env.ipc.on('search_engine', (args) => searchResponse(args.request as never, rows) as never);
 
@@ -309,21 +317,24 @@ describe('keyboard navigation relayed from the panel', () => {
   it('ArrowDown/ArrowUp move the published selection and stay inside the result list', async () => {
     await withResults();
     expect(completePublished().at(-1)!.selectedIndex).toBe(0);
+    const fullBefore = env.published().length;
     await key('ArrowDown');
-    await waitFor(() => expect(lastPublished().selectedIndex).toBe(1));
+    await waitFor(() => expect(lastSelected()).toBe(1));
     await key('ArrowDown');
     await key('ArrowDown');
-    expect(lastPublished().selectedIndex).toBe(1);
+    expect(lastSelected()).toBe(1);
     await key('ArrowUp');
-    await waitFor(() => expect(lastPublished().selectedIndex).toBe(0));
+    await waitFor(() => expect(lastSelected()).toBe(0));
     await key('ArrowUp');
-    expect(lastPublished().selectedIndex).toBe(0);
+    expect(lastSelected()).toBe(0);
+    expect(env.published(), 'selection moves send no full payload').toHaveLength(fullBefore);
+    expect(env.ipc.argsOf('publish_search_panel_selection').at(0)).toMatchObject({ selection: { index: 1, recordKey: 'app:two' } });
   });
 
   it('Enter activates the selected row and closes the panel', async () => {
     await withResults();
     await key('ArrowDown');
-    await waitFor(() => expect(lastPublished().selectedIndex).toBe(1));
+    await waitFor(() => expect(lastSelected()).toBe(1));
     await key('Enter');
     await waitFor(() => expect(env.ipc.argsOf('launch_app_path')).toEqual([{ path: 'C:\\Apps\\Two.lnk' }]));
     await waitFor(() => expect(env.commands()).toContain('hide_search_panel'));
@@ -347,7 +358,7 @@ describe('keyboard navigation relayed from the panel', () => {
   it('a row selected by the panel (hover/click) is kept and Enter then activates that row', async () => {
     await withResults();
     await env.events.emit('search-panel:select', { id: 'app:two', recordKey: 'app:two', resultIndex: 1 });
-    await waitFor(() => expect(lastPublished().selectedIndex).toBe(1));
+    await waitFor(() => expect(lastSelected()).toBe(1));
     await env.events.emit('search-panel:key', 'Enter');
     await waitFor(() => expect(env.ipc.argsOf('launch_app_path')).toEqual([{ path: 'C:\\Apps\\Two.lnk' }]));
   });

@@ -9,7 +9,6 @@ import {
   isSearchAction,
   isSearchEngineResponse,
   isSearchResult,
-  mergeSearchPanelResultsByStableKey,
   searchEngineResultToPanelResult,
   validateSearchResultActionSafety
 } from '../dist-tests/lib/searchEngine.js';
@@ -121,15 +120,6 @@ test('web, bookmark and quick-command rows normalise to the actions the activati
   // The renderer row never carries command text, args, cwd or any path for a quick command.
   assert.equal(quick.path, undefined);
   assert.equal(quick.copyText, undefined);
-});
-
-test('the web fallback keeps its identity when progress payloads re-merge', () => {
-  const fallback = searchEngineResultToPanelResult(result({ id: 'web:search', recordKey: 'web:search' }));
-  const app = searchEngineResultToPanelResult(result({
-    id: 'app:a', providerId: 'apps', kind: 'app', title: 'A', action: A.openApp, recordKey: 'app:a'
-  }));
-  const merged = mergeSearchPanelResultsByStableKey([app, fallback], [fallback, app]);
-  assert.deepEqual(merged.map((row) => row.id), ['app:a', 'web:search']);
 });
 
 test('new search activation IPC commands are named in the renderer registry and Rust contract', () => {

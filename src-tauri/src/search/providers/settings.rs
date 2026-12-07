@@ -526,6 +526,7 @@ fn row_to_result(row: &SettingsProviderRow, score: i32, matched: MatchData) -> S
             Vec::new()
         },
         icon_url: None,
+        reserve: false,
     }
 }
 

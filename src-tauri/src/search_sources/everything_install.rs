@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::process::Command;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EverythingInstallationStatus {
@@ -93,16 +92,48 @@ fn process_entry_name(
     String::from_utf16_lossy(&entry.szExeFile[..end])
 }
 
+/// Queries the Service Control Manager directly (no `sc.exe` spawn).
+#[cfg(target_os = "windows")]
 fn everything_service_running() -> bool {
-    let mut command = Command::new("sc.exe");
-    command.args(["query", "Everything"]);
-    let Ok(output) = crate::process_flags::no_console_window(&mut command).output() else {
-        return false;
+    use std::mem::size_of;
+    use windows::core::w;
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+        SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+        SERVICE_STATUS_PROCESS,
     };
-    if !output.status.success() {
-        return false;
+
+    // SAFETY: handles are opened and closed in this scope; the buffer is large enough for
+    // SERVICE_STATUS_PROCESS and is read with an unaligned copy.
+    unsafe {
+        let Ok(manager) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else {
+            return false;
+        };
+        let running = match OpenServiceW(manager, w!("Everything"), SERVICE_QUERY_STATUS) {
+            Ok(service) => {
+                let mut buffer = [0u8; size_of::<SERVICE_STATUS_PROCESS>()];
+                let mut needed = 0u32;
+                let running = QueryServiceStatusEx(
+                    service,
+                    SC_STATUS_PROCESS_INFO,
+                    Some(&mut buffer),
+                    &mut needed,
+                )
+                .is_ok()
+                    && std::ptr::read_unaligned(buffer.as_ptr().cast::<SERVICE_STATUS_PROCESS>())
+                        .dwCurrentState
+                        == SERVICE_RUNNING;
+                let _ = CloseServiceHandle(service);
+                running
+            }
+            Err(_) => false,
+        };
+        let _ = CloseServiceHandle(manager);
+        running
     }
-    String::from_utf8_lossy(&output.stdout)
-        .to_ascii_uppercase()
-        .contains("RUNNING")
+}
+
+#[cfg(not(target_os = "windows"))]
+fn everything_service_running() -> bool {
+    false
 }

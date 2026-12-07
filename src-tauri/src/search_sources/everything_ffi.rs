@@ -12,6 +12,9 @@ const REQUEST_RUN_COUNT: u32 = 0x0000_0400;
 const REQUEST_HIGHLIGHTED_FILE_NAME: u32 = 0x0000_2000;
 const BUFFER_CHARS: usize = 4096;
 static EVERYTHING_SDK_LOCK: Mutex<()> = Mutex::new(());
+/// Marker in the error text for "an earlier SDK call still holds the lock"; the provider maps it to Timeout.
+pub(crate) const SDK_BUSY_MARKER: &str = "SDK busy";
+const SDK_LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EverythingSdkRequest {
@@ -592,9 +595,29 @@ fn load_everything_library(_dll_path: &Path, _flags: u32) -> Result<Library, Eve
 fn with_serialized_sdk_access<T>(
     operation: impl FnOnce() -> Result<T, EverythingSdkError>,
 ) -> Result<T, EverythingSdkError> {
-    let _guard = EVERYTHING_SDK_LOCK
-        .lock()
-        .map_err(|_| EverythingSdkError::QueryFailed("Everything SDK lock failed".to_string()))?;
+    // Bounded wait: a previous query abandoned by the deadline may still be inside the SDK holding this lock.
+    // Replacement workers must fail fast instead of piling up behind it.
+    let started = std::time::Instant::now();
+    let _guard = loop {
+        match EVERYTHING_SDK_LOCK.try_lock() {
+            Ok(guard) => break guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                // A panic inside an earlier query poisoned the lock; the SDK resets per query, so recover.
+                tracing::warn!("Everything SDK lock was poisoned by an earlier panic; recovering");
+                let guard = poisoned.into_inner();
+                EVERYTHING_SDK_LOCK.clear_poison();
+                break guard;
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if started.elapsed() >= SDK_LOCK_WAIT {
+                    return Err(EverythingSdkError::QueryFailed(
+                        format!("Everything {SDK_BUSY_MARKER}: a previous query is still running"),
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    };
     operation()
 }
 
@@ -745,6 +768,11 @@ unsafe fn string_from_wide_ptr(ptr: *const u16) -> Option<String> {
     }))
 }
 
+/// Test-only guard: every test that touches the process-global `EVERYTHING_SDK_LOCK` (hold, poison, or
+/// contend on it) must hold this for its whole body so the filters pass deterministically in parallel.
+#[cfg(test)]
+pub(crate) static SDK_TEST_GUARD: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -786,25 +814,42 @@ mod tests {
 
     #[test]
     fn sdk_access_lock_serializes_overlapping_queries() {
+        let _serial = SDK_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let active = Arc::new(AtomicUsize::new(0));
         let max_active = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
         let barrier = Arc::new(Barrier::new(4));
         let mut handles = Vec::new();
 
         for _ in 0..4 {
             let active = Arc::clone(&active);
             let max_active = Arc::clone(&max_active);
+            let completed = Arc::clone(&completed);
             let barrier = Arc::clone(&barrier);
             handles.push(thread::spawn(move || {
                 barrier.wait();
-                with_serialized_sdk_access(|| {
-                    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
-                    max_active.fetch_max(current, Ordering::SeqCst);
-                    thread::sleep(Duration::from_millis(5));
-                    active.fetch_sub(1, Ordering::SeqCst);
-                    Ok(())
-                })
-                .unwrap();
+                // The lock is process-global and other (non-guarded) tests drive the real Everything runtime, which can
+                // hold it past the 250 ms busy wait. Busy is a legitimate outcome: retry (bounded) until this thread runs.
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                loop {
+                    let result = with_serialized_sdk_access(|| {
+                        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_active.fetch_max(current, Ordering::SeqCst);
+                        thread::sleep(Duration::from_millis(5));
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        Ok(())
+                    });
+                    match result {
+                        Ok(()) => {
+                            completed.fetch_add(1, Ordering::SeqCst);
+                            break;
+                        }
+                        Err(EverythingSdkError::QueryFailed(message))
+                            if message.contains(SDK_BUSY_MARKER)
+                                && std::time::Instant::now() < deadline => {}
+                        Err(other) => panic!("unexpected SDK access error: {other:?}"),
+                    }
+                }
             }));
         }
 
@@ -812,6 +857,8 @@ mod tests {
             handle.join().unwrap();
         }
 
+        assert_eq!(completed.load(Ordering::SeqCst), 4, "every thread must eventually run");
+        assert_eq!(active.load(Ordering::SeqCst), 0);
         assert_eq!(max_active.load(Ordering::SeqCst), 1);
     }
 }
@@ -831,3 +878,7 @@ mod everything_review_tests;
 #[cfg(test)]
 #[path = "everything_flags_tests.rs"]
 mod everything_flags_tests;
+
+#[cfg(test)]
+#[path = "everything_lock_tests.rs"]
+mod everything_lock_tests;

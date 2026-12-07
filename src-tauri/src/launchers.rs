@@ -29,11 +29,22 @@ pub fn run_pinned_taskbar_app_as_admin(shortcut_path: String) -> Result<(), Stri
 /// asks the user at the UAC prompt.
 pub(crate) fn run_app_as_admin(path: String) -> Result<(), String> {
     let path = path.trim();
+    validate_admin_launch_target(path)?;
+    imp::run_audited_app_as_admin(path.to_string())
+}
+
+/// Every check before an elevated launch. `shell:AppsFolder\...` (Store/MSIX) targets are refused:
+/// elevating an AUMID launch is unsupported.
+pub(crate) fn validate_admin_launch_target(path: &str) -> Result<(), String> {
+    let path = path.trim();
+    if crate::search::providers::apps_folder::is_apps_folder_path(path) {
+        return Err("Store apps cannot be run as administrator".to_string());
+    }
     crate::shell_paths::classify_app_launch_target(path)?;
     if !crate::shell_paths::is_audited_app_launch_path(std::path::Path::new(path)) {
         return Err("Application path extension is not allowed".to_string());
     }
-    imp::run_audited_app_as_admin(path.to_string())
+    Ok(())
 }
 
 pub fn handle_launch_pinned_taskbar_helper_args() -> Result<bool, String> {
@@ -1006,3 +1017,7 @@ mod imp {
         Err("Taskbar pinning is only supported on Windows".to_string())
     }
 }
+
+#[cfg(test)]
+#[path = "launchers_admin_tests.rs"]
+mod launchers_admin_tests;

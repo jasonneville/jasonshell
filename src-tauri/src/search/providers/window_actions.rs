@@ -187,6 +187,7 @@ fn row(entry: &Entry, score: i32, rank: usize) -> SearchResult {
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
         icon_url: None,
+        reserve: false,
     }
 }
 

@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Files larger than this are skipped unread.
@@ -22,8 +22,11 @@ pub(crate) const MAX_BOOKMARK_PROFILES: usize = 16;
 pub(crate) const MAX_BOOKMARK_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 /// An unreadable file is not retried sooner than this while it is unchanged.
 pub(crate) const BOOKMARK_FAILURE_TTL: Duration = Duration::from_secs(5);
-/// Background refreshes of one root are at least this far apart.
+/// Background refreshes of one root are at least this far apart, and file stamps are
+/// revalidated at this cadence.
 pub(crate) const BOOKMARK_DISCOVERY_INTERVAL: Duration = Duration::from_secs(2);
+/// Profile directory discovery is reused for this long.
+pub(crate) const BOOKMARK_PROFILE_SCAN_INTERVAL: Duration = Duration::from_secs(60);
 const FIRST_INDEX_WAIT: Duration = Duration::from_secs(1);
 const MAX_TITLE_CHARS: usize = 512;
 
@@ -110,6 +113,10 @@ pub(crate) struct BookmarkCache {
     landed: Condvar,
     file_reads: AtomicUsize,
     discovery_scans: AtomicUsize,
+    /// Job queue of the one long-lived refresh worker; created on first use.
+    worker: Mutex<Option<mpsc::Sender<(PathBuf, Instant)>>>,
+    workers_spawned: AtomicUsize,
+    passes: AtomicUsize,
 }
 
 impl Default for BookmarkCache {
@@ -136,7 +143,20 @@ impl BookmarkCache {
             landed: Condvar::new(),
             file_reads: AtomicUsize::new(0),
             discovery_scans: AtomicUsize::new(0),
+            worker: Mutex::new(None),
+            workers_spawned: AtomicUsize::new(0),
+            passes: AtomicUsize::new(0),
         }
+    }
+
+    /// OS threads ever spawned for background refresh.
+    pub(crate) fn refresh_workers_spawned(&self) -> usize {
+        self.workers_spawned.load(Ordering::SeqCst)
+    }
+
+    /// Background passes fully landed (counted after the in-flight flag clears).
+    pub(crate) fn refresh_passes(&self) -> usize {
+        self.passes.load(Ordering::SeqCst)
     }
 
     /// Number of profile directory scans ever performed.
@@ -177,7 +197,11 @@ impl BookmarkCache {
 
     /// Starts a background refresh unless one is running or this root was refreshed recently.
     pub(crate) fn refresh_if_due(self: &Arc<Self>, local_app_data: &Path) -> bool {
-        let now = Instant::now();
+        self.refresh_if_due_at(local_app_data, Instant::now())
+    }
+
+    /// `refresh_if_due` with an injectable clock. The work runs on one long-lived worker.
+    pub(crate) fn refresh_if_due_at(self: &Arc<Self>, local_app_data: &Path, now: Instant) -> bool {
         {
             let mut flight = lock(&self.flight);
             let recent = flight
@@ -194,15 +218,52 @@ impl BookmarkCache {
                 .or_insert((now, now))
                 .1 = now;
         }
-        // Dropped on completion, panic, or a failed spawn.
-        let landing = Landing(Arc::clone(self));
-        let root = local_app_data.to_path_buf();
-        std::thread::Builder::new()
-            .name("jasonshell-search-bookmarks-refresh".into())
-            .spawn(move || {
-                landing.0.refresh(&root, Instant::now());
-            })
-            .is_ok()
+        if self.enqueue(local_app_data.to_path_buf(), now) {
+            true
+        } else {
+            // No worker could take the job: release the single flight.
+            self.land(false);
+            false
+        }
+    }
+
+    /// Sends a job to the worker, spawning it on first use or after it died.
+    fn enqueue(self: &Arc<Self>, root: PathBuf, now: Instant) -> bool {
+        let mut worker = lock(&self.worker);
+        let mut job = (root, now);
+        for _ in 0..2 {
+            if worker.is_none() {
+                let (tx, rx) = mpsc::channel();
+                let weak = Arc::downgrade(self);
+                let spawned = std::thread::Builder::new()
+                    .name("jasonshell-search-bookmarks-refresh".into())
+                    .spawn(move || refresh_worker(weak, rx))
+                    .is_ok();
+                if !spawned {
+                    return false;
+                }
+                self.workers_spawned.fetch_add(1, Ordering::SeqCst);
+                *worker = Some(tx);
+            }
+            match worker.as_ref().map(|tx| tx.send(job)) {
+                Some(Ok(())) => return true,
+                Some(Err(mpsc::SendError(returned))) => {
+                    job = returned;
+                    *worker = None;
+                }
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Clears the in-flight flag, then counts the pass.
+    fn land(&self, count_pass: bool) {
+        lock(&self.flight).running = false;
+        self.landed.notify_all();
+        if count_pass {
+            self.passes.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     /// Waits for the first-ever index of a root. The wait is measured from the first refresh, so
@@ -237,7 +298,15 @@ impl BookmarkCache {
         let candidates = match state
             .discovered
             .take()
-            .filter(|(at, _)| now.saturating_duration_since(*at) < BOOKMARK_DISCOVERY_INTERVAL)
+            .filter(|(at, files)| {
+                let reuse_for = if files.is_empty() {
+                    // Nothing found yet: look again at the refresh cadence.
+                    BOOKMARK_DISCOVERY_INTERVAL
+                } else {
+                    BOOKMARK_PROFILE_SCAN_INTERVAL
+                };
+                now.saturating_duration_since(*at) < reuse_for
+            })
         {
             Some(discovered) => discovered,
             None => {
@@ -300,12 +369,17 @@ impl BookmarkCache {
     }
 }
 
-struct Landing(Arc<BookmarkCache>);
-
-impl Drop for Landing {
-    fn drop(&mut self) {
-        lock(&self.0.flight).running = false;
-        self.0.landed.notify_all();
+/// Parks on the job queue; exits when the cache (and so the sender) is dropped.
+fn refresh_worker(cache: Weak<BookmarkCache>, jobs: mpsc::Receiver<(PathBuf, Instant)>) {
+    while let Ok((root, now)) = jobs.recv() {
+        let Some(cache) = cache.upgrade() else {
+            break;
+        };
+        // A panicking pass must not kill the worker or leave the flight held.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cache.refresh(&root, now);
+        }));
+        cache.land(true);
     }
 }
 
@@ -577,5 +651,6 @@ fn bookmark_result(tier: BookmarkMatch, entry: &BookmarkEntry) -> SearchResult {
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
         icon_url: None,
+        reserve: false,
     }
 }

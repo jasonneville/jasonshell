@@ -417,6 +417,12 @@ const WINDOW_ACTIONS: [ResultActionId; 12] = [
 fn offered_ids(result: &SearchResult, ctx: &ActionContext) -> Vec<ResultActionId> {
     use ResultActionId::*;
     match &result.action {
+        // Store/MSIX rows launch through `shell:AppsFolder\<AUMID>`: no file to reveal, copy, or elevate.
+        SearchResultAction::OpenApp { path }
+            if crate::search::providers::apps_folder::is_apps_folder_path(path) =>
+        {
+            vec![Open, CopyName]
+        }
         SearchResultAction::OpenApp { .. } => {
             vec![
                 Open,
@@ -1169,6 +1175,12 @@ fn execute(
     };
     match plan {
         ActionPlan::OpenPath(path) => {
+            if matches!(item.result.action, SearchResultAction::OpenFolder { .. }) {
+                // Cached folder rows may be stale: re-check on activation, never on a keystroke.
+                crate::search::providers::local::local_folder_cache()
+                    .validate_for_activation(std::path::Path::new(&path))
+                    .map_err(Refusal::failed)?;
+            }
             let opened = if matches!(item.result.action, SearchResultAction::OpenApp { .. }) {
                 crate::shell_paths::launch_app_path_blocking(path)
             } else {

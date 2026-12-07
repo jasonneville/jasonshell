@@ -4,12 +4,14 @@ import {
   hideSearchPanel,
   isSearchPanelQueryPayload,
   publishSearchPanel,
+  publishSearchPanelSelection,
   readCenteredSearchPanelSize,
   showCenteredSearchPanel,
   showSearchPanel,
   type SearchPanelPayload,
   type SearchPanelQueryPayload,
-  type SearchPanelResult
+  type SearchPanelResult,
+  type SearchPanelSelection
 } from '../../lib/searchPanel';
 import { isAppSearchIndexRefreshedPayload, type SearchIndexRefreshedPayload } from '../../lib/searchEngine';
 import type { SearchMode } from '../../lib/searchSettings';
@@ -39,6 +41,10 @@ import type { TopBarRefs } from './topBarRefs';
 import { replyToSearchAction, runSearchAction } from './topBarSearchActions';
 import { SearchActivator, searchActionErrorMessage } from './topBarSearchActivation';
 import { SearchEngineRunner, type SearchEngineHost } from './topBarSearchEngine';
+
+const PUBLISH_RETRY_DELAY_MS = 150;
+/** Panel queries this soon after a close are relays that were already in flight, and are dropped. */
+const CLOSE_STALE_QUERY_WINDOW_MS = 300;
 
 type OpenOptions = { publishCurrentPayload?: boolean };
 
@@ -90,9 +96,18 @@ export class SearchController implements SearchEngineHost {
   #chosenQuery = '';
   #anchor: SearchPanelAnchorState | null = null;
   #lastSignature: string | null = null;
+  /** The last full payload handed to `queuePublish` (as the panel shows it) and its publish sequence. */
+  #lastPayload: SearchPanelPayload | null = null;
+  #lastSequence: number | null = null;
+  /** Publishes still on their way to Rust: selection events queue behind them to keep their order. */
+  #fullInflight: Promise<void> | null = null;
+  #selectionInflight: Promise<void> | null = null;
+  #publishToken = 0;
   #payloadSequence = 0;
   #published: Pick<SearchPanelPayload, 'query' | 'phase'> | null = null;
   #lastPanelInputSequence = 0;
+  /** When the search last closed; panel queries arriving right after are late relays, not new typing. */
+  #closedAt = Number.NEGATIVE_INFINITY;
   #lastIndexRefreshGeneration = 0;
   readonly #deps: SearchDeps;
 
@@ -142,9 +157,82 @@ export class SearchController implements SearchEngineHost {
     const sequenced = this.#sequenced(payload);
     this.#payloadSequence = Math.max(this.#payloadSequence, sequenced.sequence ?? 0);
     this.#published = { query: payload.query.trim(), phase: sequenced.phase };
-    void publishSearchPanel(sequenced).catch((error) => {
-      console.error('Failed to update search panel', error);
+    this.#lastPayload = payload;
+    this.#lastSequence = sequenced.sequence ?? null;
+    this.#send(sequenced, signature, ++this.#publishToken, true);
+  }
+
+  /**
+   * Only the highlighted row changed (arrow keys, a pointer pick): the panel already shows these rows, so
+   * a few bytes tell it which one is selected instead of republishing every row. Any other change (rows,
+   * status, presentation, a publish that failed or none yet) takes the full path.
+   */
+  #publishSelection() {
+    const last = this.#lastPayload;
+    const row = this.results[this.selectedIndex];
+    if (
+      !this.open ||
+      !last ||
+      this.#lastSignature === null ||
+      this.#lastSequence === null ||
+      !row ||
+      last.results !== this.results ||
+      last.statusMessage !== this.status ||
+      last.presentation !== this.presentation
+    ) {
+      this.queuePublish();
+      return;
+    }
+    if (last.selectedIndex === this.selectedIndex) return;
+    this.#lastPayload = { ...last, selectedIndex: this.selectedIndex };
+    this.#lastSignature = searchPanelPayloadSignature(this.#lastPayload);
+    const selection: SearchPanelSelection = {
+      sequence: this.#lastSequence,
+      index: this.selectedIndex,
+      ...(row.recordKey ? { recordKey: row.recordKey } : {})
+    };
+    // Behind any publish still in flight, so the event cannot reach the panel before the rows it names.
+    const sent = this.#after([this.#fullInflight, this.#selectionInflight], () => publishSearchPanelSelection(selection));
+    this.#selectionInflight = this.#settle(sent, (settled) => {
+      if (this.#selectionInflight === settled) this.#selectionInflight = null;
+    });
+    void sent.catch((error) => {
+      console.error('Failed to publish search panel selection', error);
+      // The panel may now disagree with the top bar: the next change republishes everything.
       this.#lastSignature = null;
+    });
+  }
+
+  /** Runs `run` once every promise in `blockers` has settled; at once when none is pending. */
+  #after(blockers: Array<Promise<void> | null>, run: () => Promise<void>): Promise<void> {
+    const pending = blockers.filter((promise): promise is Promise<void> => promise !== null);
+    return pending.length ? Promise.all(pending).then(run) : run();
+  }
+
+  /** A never-rejecting copy of `sent`; `release` runs when it settles so the caller can drop it. */
+  #settle(sent: Promise<void>, release: (settled: Promise<void>) => void): Promise<void> {
+    const settled: Promise<void> = sent.then(() => undefined, () => undefined);
+    void settled.then(() => release(settled));
+    return settled;
+  }
+
+  /** A failed publish of the latest payload is retried once; a superseded one is dropped. */
+  #send(payload: SearchPanelPayload, signature: string, token: number, retry: boolean) {
+    // Full publishes and selection events reach Rust in order (Rust emits after releasing its lock).
+    const sent = this.#after([this.#fullInflight, this.#selectionInflight], () => publishSearchPanel(payload));
+    this.#fullInflight = this.#settle(sent, (settled) => {
+      if (this.#fullInflight === settled) this.#fullInflight = null;
+    });
+    void sent.then(() => {
+      if (!retry && token === this.#publishToken) this.#lastSignature = signature;
+    }, (error) => {
+      console.error('Failed to update search panel', error);
+      if (token !== this.#publishToken) return;
+      this.#lastSignature = null;
+      if (!retry) return;
+      window.setTimeout(() => {
+        if (token === this.#publishToken) this.#send(payload, signature, token, false);
+      }, PUBLISH_RETRY_DELAY_MS);
     });
   }
 
@@ -249,6 +337,8 @@ export class SearchController implements SearchEngineHost {
   close = async (reason?: SearchHideReason) => {
     this.#resetActiveState();
     this.#clearOpenState();
+    // Only a close the bar itself started: a relay the panel already sent may still be on its way here.
+    this.#closedAt = Date.now();
     await publishSearchPanel({
       query: '',
       results: [],
@@ -268,13 +358,17 @@ export class SearchController implements SearchEngineHost {
   };
 
   #clearOpenState() {
+    this.#publishToken += 1; // a pending publish retry must not outlive the open
     this.open = false;
     this.#published = null;
     this.#anchor = null;
     this.#lastSignature = null;
+    this.#lastPayload = null;
+    this.#lastSequence = null;
   }
 
   #resetActiveState() {
+    this.#publishToken += 1;
     this.runner.cleanup();
     this.query = '';
     this.#draft = '';
@@ -288,6 +382,7 @@ export class SearchController implements SearchEngineHost {
   }
 
   dispose() {
+    this.#publishToken += 1;
     this.runner.dispose();
     void hideSearchPanel().catch(() => undefined);
   }
@@ -338,6 +433,8 @@ export class SearchController implements SearchEngineHost {
 
   receivePanelQuery = (payload: SearchPanelQueryPayload) => {
     if (!isSearchPanelQueryPayload(payload)) return;
+    // A relay queued or in flight when the bar closed the search must not reopen it with that query.
+    if (!this.open && Date.now() - this.#closedAt < CLOSE_STALE_QUERY_WINDOW_MS) return;
     if (payload.inputSequence <= this.#lastPanelInputSequence) return;
     this.#lastPanelInputSequence = payload.inputSequence;
     this.scope = payload.scope ?? null;
@@ -372,7 +469,7 @@ export class SearchController implements SearchEngineHost {
     this.#chosenQuery = this.resultsQuery;
     if (this.selectedIndex !== index) {
       this.#setSelected(index);
-      this.queuePublish();
+      this.#publishSelection();
     }
   };
 
@@ -413,7 +510,7 @@ export class SearchController implements SearchEngineHost {
       this.chosenRow = this.results[this.selectedIndex] ?? null;
       this.#chosenQuery = this.resultsQuery;
     }
-    this.queuePublish();
+    this.#publishSelection();
   }
 
   applyKeyboardAction = (key: string): boolean => {

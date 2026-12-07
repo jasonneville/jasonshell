@@ -10,6 +10,7 @@ export const SEARCH_PANEL_LABEL = 'search-panel';
 export const SEARCH_PANEL_UPDATE_EVENT = EVENTS.searchPanelUpdate;
 export const SEARCH_PANEL_ACTIVATE_EVENT = EVENTS.searchPanelActivate;
 export const SEARCH_PANEL_SELECT_EVENT = EVENTS.searchPanelSelect;
+export const SEARCH_PANEL_SELECTION_EVENT = EVENTS.searchPanelSelection;
 export const SEARCH_PANEL_QUERY_EVENT = EVENTS.searchPanelQuery;
 export const SEARCH_PANEL_KEY_EVENT = EVENTS.searchPanelKey;
 export const SEARCH_PANEL_PIN_FOLDER_EVENT = EVENTS.searchPanelPinFolder;
@@ -158,6 +159,8 @@ export type SearchPanelResult = {
   subtitleHighlightData?: number[];
   recordKey?: string;
   matchReason?: string;
+  /** Per-scope extra row beyond the top-N cut: shown only in a specific scope, never in All/anchored. */
+  reserve?: boolean;
   runCount?: number;
   topMost?: boolean;
   providerHealth?: ProviderHealthState;
@@ -212,6 +215,17 @@ export function hideSearchPanel(reason?: SearchHideReason): Promise<void> {
 
 export function publishSearchPanel(payload: SearchPanelPayload): Promise<void> {
   return invoke(IPC_COMMANDS.publishSearchPanel, { payload });
+}
+
+/** Selection-only change of the published payload `sequence`: the panel applies it when the row at `index` is `recordKey`. */
+export type SearchPanelSelection = {
+  sequence: number;
+  index: number;
+  recordKey?: string;
+};
+
+export function publishSearchPanelSelection(selection: SearchPanelSelection): Promise<void> {
+  return invoke(IPC_COMMANDS.publishSearchPanelSelection, { selection });
 }
 
 export function getSearchPanelPayload(): Promise<SearchPanelPayload | null> {

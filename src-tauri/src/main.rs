@@ -769,7 +769,9 @@ fn main() {
             let (shell_settings, missing_snipping) =
                 settings::load_hotkey_startup_settings(app.handle())?;
             search::providers::apps::initialize_app_index_cache(app.handle());
+            search::providers::local::prewarm_local_folder_cache();
             search::providers::apps::warm_app_index_async();
+            search::providers::everything::prewarm_everything_runtime();
             windows_key_hook::install_loaded_windows_key_hook(
                 app.handle().clone(),
                 shell_settings.hotkeys,

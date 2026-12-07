@@ -13,12 +13,15 @@
     hideSearchPanel,
     readCenteredSearchPanelSize,
     resizeSearchPanel,
+    SEARCH_PANEL_SELECTION_EVENT,
     SEARCH_PANEL_UPDATE_EVENT,
     writeCenteredSearchPanelSize,
     type CenteredSearchPanelSize,
     type SearchPanelPayload,
-    type SearchPanelResult
+    type SearchPanelResult,
+    type SearchPanelSelection
   } from '../lib/searchPanel';
+  import { searchPanelPayloadSignature } from '../lib/systemSearchState';
   import {
     applySearchPanelPayload,
     defaultSearchPanelViewState,
@@ -90,7 +93,9 @@
   const statusMessage = $derived(panelState.statusMessage);
   const presentation = $derived(panelState.presentation);
   // Filter after building so activation retains the supplied result index and record key.
-  const visibleRows = $derived(buildVisibleSearchRows(results).filter((row) =>
+  // Reserve rows (beyond the top-N cut) appear only in a specific scope of the centered panel.
+  const scopedPanel = $derived(presentation === 'centered' && searchScope !== 'all');
+  const visibleRows = $derived(buildVisibleSearchRows(results, { includeReserve: scopedPanel }).filter((row) =>
     presentation !== 'centered' || searchScope === 'all' ||
     (searchScope === 'everything' ? row.result.providerId === 'everything' : row.result.kind === searchScope)
   ));
@@ -102,8 +107,17 @@
   const selectedRowIndex = $derived(presentation === 'centered' && underlyingSelectedRowIndex < 0 && visibleRows.length
     ? implicitSearchSelectionIndex(selectableResults, interim) : underlyingSelectedRowIndex);
   const selectedRow = $derived(selectedRowIndex >= 0 ? visibleRows[selectedRowIndex] : null);
-  const visibleStatusMessage = $derived(actionNotice || searchPanelStatusMessage(statusMessage, results.length));
-  const emitToTopBar = createSearchPanelEmitter();
+  // A relay the top bar never received: shown until the next live update proves the channel works again.
+  let relayFailed = $state(false);
+  const visibleStatusMessage = $derived(
+    actionNotice || (relayFailed ? 'Search unavailable' : searchPanelStatusMessage(statusMessage, results.length))
+  );
+  const emitToTopBar = createSearchPanelEmitter(undefined, (error) => {
+    console.error('[jasonshell] search panel query relay failed', error);
+    relayFailed = true;
+  }, () => { relayFailed = false; });
+  // Signature of the last payload applied (live or polled); an unchanged poll is not re-applied.
+  let lastAppliedSignature: string | null = null;
 
   // Reveal only when the selected row or row count changes; the reveal itself reads other state untracked.
   $effect(() => {
@@ -113,6 +127,7 @@
   });
 
   function applyPayload(payload: SearchPanelPayload | null) {
+    lastAppliedSignature = payload ? searchPanelPayloadSignature(payload) : lastAppliedSignature;
     const previousQuery = panelState.query.trim();
     panelState = applySearchPanelPayload(panelState, payload);
     if (panelState.phase !== 'typing') {
@@ -137,21 +152,42 @@
         pendingActions.delete(payload.requestId);
         pending.settle(payload.response);
       }),
+      // Highlight-only change: applied only to the payload it was made for and to the row it names.
+      () => listenHere<SearchPanelSelection>(SEARCH_PANEL_SELECTION_EVENT, ({ payload }) => {
+        const row = payload ? panelState.results[payload.index] : undefined;
+        if (
+          !row ||
+          payload.sequence !== panelState.sequence ||
+          (row.recordKey ?? undefined) !== (payload.recordKey ?? undefined) ||
+          payload.index === panelState.selectedIndex
+        ) return;
+        panelState = { ...panelState, selectedIndex: payload.index };
+      }),
       () => listenHere<SearchPanelPayload>(SEARCH_PANEL_UPDATE_EVENT, (event) => {
         restartFallbackToken();
         stopFallbackPolling();
         fallbackAttempt = 0;
+        relayFailed = false;
+        // The panel was emptied (closed): a failed query relay must not be replayed into the next open.
+        if (!event.payload?.query?.trim()) {
+          // Only a failed relay awaiting its retry is dropped; a query still in flight (fast retype) is kept.
+          emitToTopBar.cancelPendingQueryRetry();
+          needsRearm = true;
+        }
         applyPayload(event.payload);
         if (shouldFocusCenteredQueryInput()) {
           void focusQueryInput();
         }
-        scheduleFallbackPoll();
+        // The live channel works for this open: the fallback poll is not rescheduled.
       })
     ]);
     scheduleFallbackPoll(0);
     // The shell hides this window the moment it loses focus: clipboard previews do not stay in memory.
     const dropClipboardRows = () => {
       panelState = withoutClipboardRows(panelState);
+      // The shell hides this window on blur: a failed query relay awaiting its retry must not reopen search.
+      emitToTopBar.cancelPendingQueryRetry();
+      needsRearm = true;
     };
     window.addEventListener('blur', dropClipboardRows);
 
@@ -177,9 +213,13 @@
         if (!fallbackPolls.isCurrent(token)) {
           return;
         }
-        applyPayload(payload);
-        if (shouldFocusCenteredQueryInput()) {
-          void focusQueryInput();
+        const firstPayload = payload !== null && lastAppliedSignature === null;
+        if (!payload || lastAppliedSignature !== searchPanelPayloadSignature(payload)) {
+          applyPayload(payload);
+          // Only the payload that opens the panel focuses the input; later polls must not steal focus.
+          if (firstPayload && shouldFocusCenteredQueryInput()) {
+            void focusQueryInput();
+          }
         }
         if (
           shouldContinueSearchPanelFallbackPolling(
@@ -205,6 +245,18 @@
         }
       });
     }, delay);
+  }
+
+  // The shell shows and hides this window without remounting it: each show is a new open and re-arms the poll.
+  let needsRearm = false;
+  function rearmFallbackPolling() {
+    if (!needsRearm || document.visibilityState === 'hidden') return;
+    needsRearm = false;
+    lastAppliedSignature = null;
+    fallbackAttempt = 0;
+    restartFallbackToken();
+    stopFallbackPolling();
+    scheduleFallbackPoll(0);
   }
 
   function stopFallbackPolling() {
@@ -245,8 +297,9 @@
     const value = input.value;
     actionNotice = '';
     optimisticQueryDraft = value;
-    announcePanelInteraction();
+    // The query goes first: it is the relay whose failure is reported and retried.
     queueQueryEmit(value);
+    announcePanelInteraction();
   }
 
   async function clearCenteredSearch() {
@@ -478,6 +531,8 @@
   function hideCenteredPanelImmediately() {
     optimisticQueryDraft = null;
     queryInput?.blur();
+    emitToTopBar.cancelQuery();
+    needsRearm = true;
     fallbackPolls.retire();
     stopFallbackPolling();
     void hideSearchPanel().catch(() => undefined);
@@ -553,7 +608,8 @@
   }
 </script>
 
-<svelte:window onmousedown={markPanelInteraction} onkeydown={handleActionHotkey} />
+<svelte:window onmousedown={markPanelInteraction} onkeydown={handleActionHotkey} onfocus={rearmFallbackPolling} />
+<svelte:document onvisibilitychange={rearmFallbackPolling} />
 
 <section
   class="search-panel"

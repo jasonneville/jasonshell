@@ -43,32 +43,56 @@ export function shouldShowSearchPanelForAnchor(
     || previousAnchor.width !== nextAnchor.width;
 }
 
+const FIELD = '\u0001';
+const ROW = '\u0002';
+
+/** Icons are data URLs of several KB: a length plus an FNV-1a hash of the whole string stands for them. */
+function iconSignature(iconUrl: string | undefined): string {
+  if (!iconUrl) return '';
+  if (iconUrl.length <= 48) return iconUrl;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < iconUrl.length; i += 1) {
+    hash = Math.imul(hash ^ iconUrl.charCodeAt(i), 0x01000193);
+  }
+  return `${iconUrl.length}:${(hash >>> 0).toString(36)}`;
+}
+
+/**
+ * Changes when anything the panel renders changes. Built by concatenation: serializing every row to JSON on
+ * each publish was the cost of a selection-only change (FE-08).
+ */
 export function searchPanelPayloadSignature(payload: SearchPanelPayload): string {
-  return JSON.stringify({
-    query: payload.query,
-    phase: payload.phase ?? null,
-    presentation: payload.presentation ?? null,
-    sequence: payload.sequence ?? null,
-    selectedIndex: payload.selectedIndex,
-    statusMessage: payload.statusMessage,
-    results: payload.results.map((result) => ({
-      id: result.id,
-      providerId: result.providerId ?? null,
-      kind: result.kind,
-      title: result.title,
-      subtitle: result.subtitle,
-      terms: result.terms,
-      priority: result.priority,
-      iconUrl: result.iconUrl ?? null,
-      path: result.path ?? null,
-      url: result.url ?? null,
-      actionId: result.actionId ?? null,
-      actionArgs: result.actionArgs ?? null,
-      recordKey: result.recordKey ?? null,
-      runCount: result.runCount ?? null,
-      topMost: result.topMost ?? null
-    }))
-  });
+  let signature = [
+    payload.query,
+    payload.phase ?? '',
+    payload.presentation ?? '',
+    payload.sequence ?? '',
+    payload.selectedIndex,
+    payload.statusMessage,
+    payload.results.length
+  ].join(FIELD);
+  for (const result of payload.results) {
+    signature += ROW
+      + [
+        result.id,
+        result.providerId ?? '',
+        result.kind,
+        result.title,
+        result.subtitle,
+        result.terms,
+        result.priority,
+        iconSignature(result.iconUrl),
+        result.path ?? '',
+        result.url ?? '',
+        result.actionId ?? '',
+        result.actionArgs ? result.actionArgs.join(FIELD) : '',
+        result.recordKey ?? '',
+        result.reserve === true ? 'reserve' : '',
+        result.runCount ?? '',
+        result.topMost ?? ''
+      ].join(FIELD);
+  }
+  return signature;
 }
 
 export function shouldPublishSearchPanelPayload(

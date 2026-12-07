@@ -28,7 +28,7 @@ test('dev-only candidates (env var, cwd ancestors) are gated on debug_assertions
 });
 
 test('no other module loads the Everything DLL itself', () => {
-  for (const file of ['src-tauri/src/search/providers/everything.rs', 'src-tauri/src/search_sources/everything.rs']) {
+  for (const file of ['src-tauri/src/search/providers/everything.rs']) {
     const text = productionPart(readRust(file));
     assert.ok(!/Library::new|load_with_flags|LoadLibrary/.test(text), `${file} must not load the DLL directly`);
   }

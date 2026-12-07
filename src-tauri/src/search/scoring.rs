@@ -12,7 +12,7 @@ use crate::search::providers::quick_commands::QuickCommandMatch;
 use crate::search::providers::web::{WEB_BARE_DOMAIN_REASON, WEB_SEARCH_ID, WEB_URL_REASON};
 use crate::search::providers::window_actions::WINDOW_ACTION_MATCH_REASON;
 use crate::search::usage::{usage_key, UsageBook};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Above every attainable match, kind, provider and intent total.
 const CALCULATOR_SCORE: i32 = 20_000;
@@ -86,43 +86,199 @@ pub(crate) fn rank_visible_results_with_usage(
     let intent = classify_intent(query, &tokens);
     let mut deduped: HashMap<String, SearchResult> = HashMap::new();
     let mut web_fallback = None;
+    // ACC-08: the indexed Apps row is the one identity of a program (and owns its usage key); an Everything
+    // App row that points at the same path or shortcut target is a twin of it and is dropped.
+    let indexed_identities = indexed_app_identities(&rows);
 
     for mut row in rows {
         if is_web_search_fallback(&row) {
             web_fallback = Some(row);
             continue;
         }
+        let same_title_as_indexed = is_everything_app_row(&row)
+            .then(|| indexed_identities.get(&normalize(&row.title)))
+            .flatten();
+        if let Some(identities) = same_title_as_indexed {
+            if app_identities(&row).iter().any(|id| identities.contains(id)) {
+                continue;
+            }
+        }
         let Some(score) = score_row(&row, &query_text, &tokens, intent) else {
             continue;
         };
         let boost = usage_key(&row).map_or(0, |key| usage.boost(&key));
-        row.score = score.score + boost;
+        row.score = if is_helper_executable(&row, &query_text) {
+            HELPER_SCORE
+        } else if same_title_as_indexed.is_some() {
+            // Same title, unrelated path (a second install): kept, but never ahead of the indexed program.
+            (score.score + boost - UNRELATED_TWIN_PENALTY).max(HELPER_SCORE + 1)
+        } else {
+            score.score + boost
+        };
         row.match_reason = score.reason.to_string();
         row.title_highlight_data = score.title_highlight_data;
         row.subtitle_highlight_data = score.subtitle_highlight_data;
         let key = duplicate_key(&row);
-        match deduped.get(&key) {
-            Some(existing) if compare_results(&row, existing).is_ge() => {}
-            _ => {
-                deduped.insert(key, row);
-            }
-        }
+        insert_deduped(&mut deduped, key, row);
     }
 
     let mut results = deduped.into_values().collect::<Vec<_>>();
     results.sort_by(compare_results);
-    results.truncate(limit);
+    // Production asks for exactly the panel limit: rows below it feed the per-scope reserve.
+    let mut tail = results.split_off(limit.min(results.len()));
     if let Some(mut row) = web_fallback.filter(|_| limit > 0) {
         row.score = 0;
         // Pinned last with a reserved slot, but never at the cost of the only real result.
-        if limit > 1 {
-            results.truncate(limit - 1);
+        if limit > 1 && results.len() == limit {
+            tail.insert(0, results.pop().expect("limit > 1 rows"));
         }
         if results.len() < limit {
             results.push(row);
         }
     }
+    if limit == RESERVE_TOP_N {
+        results.extend(scope_reserve_rows(tail));
+    }
     results
+}
+
+/// One path, one row: the curated provider's row (Apps, Local folders) keeps its identity and usage key and
+/// inherits the better score; rows of the same provider keep the better row.
+fn insert_deduped(deduped: &mut HashMap<String, SearchResult>, key: String, row: SearchResult) {
+    let Some(existing) = deduped.remove(&key) else {
+        deduped.insert(key, row);
+        return;
+    };
+    let keep_new = provider_order(row.provider_id)
+        .cmp(&provider_order(existing.provider_id))
+        .then_with(|| compare_results(&row, &existing))
+        .is_lt();
+    let (mut winner, other) = if keep_new {
+        (row, existing)
+    } else {
+        (existing, row)
+    };
+    winner.score = winner.score.max(other.score);
+    deduped.insert(key, winner);
+}
+
+/// Below every real match (the weakest tier scores far above this) yet above the pinned web fallback.
+const HELPER_SCORE: i32 = 1;
+
+fn is_everything_app_row(row: &SearchResult) -> bool {
+    row.provider_id == SearchProviderId::Everything && row.kind == SearchResultKind::App
+}
+
+/// Installer-owned helper programs that Everything returns as App rows (`chrome_proxy.exe`,
+/// `*_pwa_launcher.exe`, `crashpad_handler.exe`, ...): findable, never ahead of a real result.
+fn is_helper_executable(row: &SearchResult, query_text: &str) -> bool {
+    if !is_everything_app_row(row) {
+        return false;
+    }
+    let Some(path) = row.path.as_deref() else {
+        return false;
+    };
+    let path = std::path::Path::new(path);
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return false;
+    }
+    let Some(stem) = path.file_stem().map(|stem| stem.to_string_lossy().to_lowercase()) else {
+        return false;
+    };
+    let helper = matches!(
+        stem.as_str(),
+        "crashpad_handler" | "elevation_service" | "notification_helper"
+    ) || stem.ends_with("_proxy")
+        || stem.ends_with("_launcher");
+    // Typing the helper's own name finds it like any other row.
+    helper && normalize(&stem) != query_text
+}
+
+/// A same-title row with an unrelated path ranks this far below its indexed twin's tier.
+const UNRELATED_TWIN_PENALTY: i32 = 300;
+
+fn path_identity(path: &str) -> String {
+    normalize_record_key(path)
+}
+
+/// Normalized path of an app row plus, for a `.lnk`, its resolved target (cached; see
+/// `apps::cached_shortcut_target`). Only called for rows whose title equals an indexed app's.
+fn app_identities(row: &SearchResult) -> Vec<String> {
+    let mut identities = Vec::new();
+    if let Some(path) = row.path.as_deref().filter(|path| !path.trim().is_empty()) {
+        identities.push(path_identity(path));
+        if let Some(target) = crate::search::providers::apps::cached_shortcut_target(std::path::Path::new(path)) {
+            identities.push(path_identity(&target.display().to_string()));
+        }
+    }
+    identities
+}
+
+/// Identities of indexed Apps rows, by normalized title, only for titles an Everything App row also has
+/// (typically 0-3), so link resolution stays off the hot path.
+fn indexed_app_identities(rows: &[SearchResult]) -> HashMap<String, HashSet<String>> {
+    let everything_titles: HashSet<String> = rows
+        .iter()
+        .filter(|row| is_everything_app_row(row))
+        .map(|row| normalize(&row.title))
+        .collect();
+    let mut identities: HashMap<String, HashSet<String>> = HashMap::new();
+    if everything_titles.is_empty() {
+        return identities;
+    }
+    for row in rows {
+        if row.provider_id != SearchProviderId::Apps || row.kind != SearchResultKind::App {
+            continue;
+        }
+        let title = normalize(&row.title);
+        if everything_titles.contains(&title) {
+            identities.entry(title).or_default().extend(app_identities(row));
+        }
+    }
+    identities
+}
+
+/// The global cut that gets a per-scope reserve (the panel's row limit).
+const RESERVE_TOP_N: usize = 50;
+/// Extra best rows per scope below the cut.
+const RESERVE_PER_SCOPE: usize = 15;
+const RESERVE_SCOPES: usize = 6;
+
+/// Scope membership mirrors the renderer's scope filter: apps, windows, settings, folders, commands, and
+/// everything (any row from the Everything provider).
+fn scope_flags(row: &SearchResult) -> [bool; RESERVE_SCOPES] {
+    [
+        row.kind == SearchResultKind::App,
+        row.kind == SearchResultKind::Window,
+        row.kind == SearchResultKind::Setting,
+        row.kind == SearchResultKind::Folder,
+        row.kind == SearchResultKind::Command,
+        row.provider_id == SearchProviderId::Everything,
+    ]
+}
+
+/// ACC-07: from the ranked rows below the cut, the best `RESERVE_PER_SCOPE` of each scope, in global rank
+/// order, flagged `reserve`.
+fn scope_reserve_rows(tail: Vec<SearchResult>) -> Vec<SearchResult> {
+    let mut taken = [0usize; RESERVE_SCOPES];
+    let mut reserve = Vec::new();
+    for mut row in tail {
+        let mut wanted = false;
+        for (count, member) in taken.iter_mut().zip(scope_flags(&row)) {
+            if member {
+                wanted |= *count < RESERVE_PER_SCOPE;
+                *count += 1;
+            }
+        }
+        if wanted {
+            row.reserve = true;
+            reserve.push(row);
+        }
+    }
+    reserve
 }
 
 fn is_web_search_fallback(row: &SearchResult) -> bool {
@@ -235,10 +391,21 @@ fn score_row(
     score.score += provider_base(row.provider_id);
     score.score += intent_boost(row.kind, intent);
     score.score += open_window_match_boost(row.kind, score.quality);
-    score.score += important_folder_boost(row, query, tokens, intent);
+    score.score += everything_folder_adjustment(row);
     score.score += provider_signal_bonus(row.provider_signal);
 
     Some(score)
+}
+
+/// A folder found by file search is a weaker answer than an app or setting of the same match quality:
+/// `settings` must open Windows Settings before a folder named Settings, `chrome` the app before
+/// `Chrome Extensions`. Folders from the Local Folders provider are unaffected.
+fn everything_folder_adjustment(row: &SearchResult) -> i32 {
+    if row.provider_id == SearchProviderId::Everything && row.kind == SearchResultKind::Folder {
+        -100
+    } else {
+        0
+    }
 }
 
 fn provider_signal_bonus(provider_signal: i32) -> i32 {
@@ -344,32 +511,6 @@ fn open_window_match_boost(kind: SearchResultKind, quality: MatchQuality) -> i32
         | MatchQuality::Subsequence => 300,
         MatchQuality::EditDistance => 0,
     }
-}
-
-fn important_folder_boost(
-    row: &SearchResult,
-    query: &str,
-    tokens: &[String],
-    intent: QueryIntent,
-) -> i32 {
-    if row.kind != SearchResultKind::Folder || !intent.folder {
-        return 0;
-    }
-    let path = row.path.as_deref().map(normalize).unwrap_or_default();
-    let title = normalize(&row.title);
-    let is_dev_root = path == "c dev" || title == "c dev" || title == "dev";
-    if is_dev_root && (query == "dev" || query == "c dev" || tokens.iter().any(|t| t == "dev")) {
-        let local_root_bonus = if row.provider_id == SearchProviderId::LocalFolders {
-            1_200
-        } else {
-            0
-        };
-        return 1_000 + local_root_bonus;
-    }
-    if path.contains("jasonshell") && tokens.iter().any(|t| t == "jasonshell" || t == "repo") {
-        return 900;
-    }
-    0
 }
 
 fn kind_base(kind: SearchResultKind) -> i32 {
@@ -592,6 +733,7 @@ mod tests {
             title_highlight_data: Vec::new(),
             subtitle_highlight_data: Vec::new(),
             icon_url: None,
+            reserve: false,
         }
     }
 
@@ -679,12 +821,7 @@ mod tests {
             row.title_highlight_data = score.title_highlight_data;
             row.subtitle_highlight_data = score.subtitle_highlight_data;
             let key = duplicate_key(&row);
-            match deduped.get(&key) {
-                Some(existing) if compare_results(&row, existing).is_ge() => {}
-                _ => {
-                    deduped.insert(key, row);
-                }
-            }
+            insert_deduped(&mut deduped, key, row);
         }
 
         let mut results = deduped.into_values().collect::<Vec<_>>();
@@ -1307,6 +1444,7 @@ mod tests {
                 title_highlight_data: Vec::new(),
                 subtitle_highlight_data: Vec::new(),
                 icon_url: None,
+                reserve: false,
             },
         ];
 
@@ -1499,3 +1637,11 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "scope_reserve_tests.rs"]
+mod scope_reserve_tests;
+
+#[cfg(test)]
+#[path = "app_identity_dedupe_tests.rs"]
+mod app_identity_dedupe_tests;

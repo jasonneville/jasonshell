@@ -6,7 +6,6 @@ import {
   defaultSearchPanelViewState,
   shouldRevealSelectedResult
 } from '../dist-tests/lib/searchPanelState.js';
-import { buildSearchCatalog } from '../dist-tests/lib/searchCatalog.js';
 import {
   shouldRefreshSystemSearchAfterIndexUpdate,
   shouldApplySystemSearchResponse,
@@ -71,52 +70,6 @@ test('applies filesystem search results with launch paths', () => {
   assert.equal(next.query, 'spotify');
   assert.equal(next.results[0].kind, 'file');
   assert.equal(next.results[0].path, 'C:\\Users\\me\\Documents\\spotify notes.txt');
-});
-
-test('includes backend app and file results in the visible catalog', () => {
-  const catalog = buildSearchCatalog([], [], [
-    {
-      id: 'system:app:C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Spotify.lnk',
-      kind: 'app',
-      path: 'C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Spotify.lnk',
-      title: 'Spotify',
-      subtitle: 'Installed app - Start Menu',
-      terms: 'spotify installed program',
-      priority: 210
-    },
-    {
-      id: 'system:file:C:\\Users\\me\\Downloads\\spotify receipt.pdf',
-      kind: 'file',
-      path: 'C:\\Users\\me\\Downloads\\spotify receipt.pdf',
-      title: 'spotify receipt',
-      subtitle: 'File - Downloads',
-      terms: 'spotify receipt file',
-      priority: 160
-    }
-  ]);
-
-  assert.equal(catalog.some((result) => result.title === 'Spotify'), true);
-  assert.equal(catalog.some((result) => result.kind === 'file'), true);
-});
-
-test('catalog exposes system settings intents before incidental filesystem matches', () => {
-  const catalog = buildSearchCatalog([], [], [
-    {
-      id: 'system:folder:C:\\Docs\\Control Panel',
-      providerId: 'everything',
-      kind: 'folder',
-      path: 'C:\\Docs\\Control Panel',
-      title: 'Control Panel',
-      subtitle: 'Folder',
-      terms: 'control panel folder',
-      priority: 999
-    }
-  ]);
-
-  assert.equal(catalog.some((result) => result.id === 'setting:windows-settings'), true);
-  assert.equal(catalog.some((result) => result.id === 'setting:control-panel'), true);
-  assert.equal(catalog.find((result) => result.id === 'setting:windows-settings')?.path, 'ms-settings:');
-  assert.equal(catalog.find((result) => result.id === 'setting:control-panel')?.path, 'control.exe');
 });
 
 test('ignores stale system search responses while keeping latest query live', () => {
@@ -506,4 +459,30 @@ test('search panel minimum layout keeps header outside internal result scroller'
   assert.match(resultsRule, /min-height:\s*0;/);
   assert.match(resultsRule, /overflow-y:\s*auto;/);
   assert.doesNotMatch(resultsRule, /max-height:\s*calc\(/);
+});
+
+test('search panel payload signature changes when only a row reserve flag changes (ACC-07)', () => {
+  const row = { id: 'folder:a', providerId: 'local', kind: 'folder', title: 'Alpha', subtitle: '', terms: 'alpha', priority: 1, recordKey: 'folder:a' };
+  const make = (reserve) => ({ query: 'alpha', presentation: 'centered', selectedIndex: 0, statusMessage: '', results: [reserve === undefined ? row : { ...row, reserve }] });
+  const absent = searchPanelPayloadSignature(make(undefined));
+  const flagged = searchPanelPayloadSignature(make(true));
+  assert.notEqual(flagged, absent, 'a reserve flag must republish the payload, or the panel keeps stale visibility');
+  assert.equal(searchPanelPayloadSignature(make(false)), absent, 'false and absent are the same row');
+  assert.equal(shouldPublishSearchPanelPayload(absent, make(true)), true);
+});
+
+test('review: icon data URLs that share length, first and last 24 chars but differ in the middle have different signatures and republish', () => {
+  const head = 'data:image/png;base64,AAAAAAAA';
+  const tail = 'ZZZZZZZZZZZZZZZZZZZZZZZZ';
+  const icon = (middle) => `${head}${middle}${tail}`;
+  const row = (iconUrl) => ({ id: 'app:one', providerId: 'apps', kind: 'app', title: 'One', subtitle: '', terms: '', priority: 1, iconUrl });
+  const payload = (iconUrl) => ({ query: 'o', results: [row(iconUrl)], selectedIndex: 0, statusMessage: 'ok', presentation: 'centered', phase: 'complete', sequence: 3 });
+  const a = icon('1111111111111111111111111111111111111111');
+  const b = icon('1111111111111111111122221111111111111111');
+  assert.equal(a.length, b.length);
+  assert.equal(a.slice(0, 24), b.slice(0, 24));
+  assert.equal(a.slice(-24), b.slice(-24));
+  assert.notEqual(searchPanelPayloadSignature(payload(a)), searchPanelPayloadSignature(payload(b)));
+  assert.equal(shouldPublishSearchPanelPayload(searchPanelPayloadSignature(payload(a)), payload(b)), true);
+  assert.equal(shouldPublishSearchPanelPayload(searchPanelPayloadSignature(payload(a)), payload(a)), false);
 });

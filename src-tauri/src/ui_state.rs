@@ -468,7 +468,23 @@ fn validate_search_usage(value: &Value) -> Result<(), IpcError> {
                 "Search usage keys must be 1 to 256 characters",
             ));
         }
-        match count.as_u64() {
+        // `{"n": count, "d": last-used day}`, or a bare legacy count.
+        let count_value = match count.as_object() {
+            Some(entry) => {
+                let day_ok = entry
+                    .get("d")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|day| day <= u64::from(u32::MAX));
+                if entry.len() != 2 || !day_ok {
+                    return Err(IpcError::invalid(
+                        "Search usage entries need a count and a last-used day",
+                    ));
+                }
+                entry.get("n").and_then(Value::as_u64)
+            }
+            None => count.as_u64(),
+        };
+        match count_value {
             Some(count) if (1..=MAX_SEARCH_USAGE_COUNT).contains(&count) => {}
             _ => {
                 return Err(IpcError::invalid(

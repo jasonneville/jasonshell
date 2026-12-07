@@ -4,11 +4,12 @@ use crate::search::contracts::{
 };
 use crate::search::icons::icon_url_for_path;
 use crate::search::matcher::{
-    acronym as matcher_acronym, best_match_with_aliases, full_highlight,
-    query_tokens as match_query_tokens, MatchData, MatchField,
+    acronym as matcher_acronym, best_match_prefolded, full_highlight,
+    query_tokens as match_query_tokens, MatchData, MatchField, PrefoldedFields,
 };
 #[cfg(test)]
 use crate::search::test_observer::{record, SearchOperation};
+use crate::sync_ext::LockExt;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -19,9 +20,21 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
-const APP_INDEX_TTL: Duration = Duration::from_secs(60);
+use super::apps_folder::{apps_folder_launch_string, enumerate_apps_folder, is_apps_folder_path};
+#[cfg(test)]
+use super::apps_folder::is_valid_aumid;
+#[cfg(target_os = "windows")]
+use super::apps_folder::{link_aumid, ComScope};
+
+/// Safety net only: the Start Menu watcher marks the index dirty on real changes.
+const APP_INDEX_TTL: Duration = Duration::from_secs(20 * 60);
+const APP_INDEX_DEBOUNCE_MS: u64 = 750;
+const APPS_FOLDER_SOURCE: &str = "appsFolder";
+const APPS_FOLDER_PRIORITY: i32 = 1_520;
 const APP_INDEX_CACHE_FILE: &str = "search-app-index-v1.json";
-const APP_INDEX_CACHE_VERSION: u32 = 2;
+/// v3 adds `arguments`/`target`/`aumid`; v2 files (no such fields) still load.
+const APP_INDEX_CACHE_VERSION: u32 = 3;
+const APP_INDEX_CACHE_MIN_VERSION: u32 = 2;
 const MAX_INDEXED_APPS: usize = 4_000;
 const MAX_VISITED_APP_DIRS: usize = 8_000;
 
@@ -36,7 +49,7 @@ struct AppSearchIndexRefreshedPayload {
     generated_at_epoch_secs: u64,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppIndexEntry {
     title: String,
@@ -44,6 +57,305 @@ struct AppIndexEntry {
     source: String,
     aliases: Vec<String>,
     priority: i32,
+    #[serde(default)]
+    arguments: String,
+    #[serde(default)]
+    target: Option<PathBuf>,
+    #[serde(default)]
+    aumid: Option<String>,
+    /// Title and aliases folded once at build / cache load (SB-06); never persisted, ignored by `==`.
+    #[serde(skip)]
+    folded: PrefoldedFields,
+}
+
+impl AppIndexEntry {
+    fn prefold(&mut self) {
+        self.folded = PrefoldedFields::new(&self.title, &self.aliases);
+    }
+}
+
+/// What a `.lnk` says about itself. `target` is only a dedupe/icon hint; launching uses the `.lnk`.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ShortcutInfo {
+    target: Option<PathBuf>,
+    arguments: String,
+    working_dir: Option<PathBuf>,
+    aumid: Option<String>,
+}
+
+/// Standalone resolve (own COM scope). The index build holds one scope and calls the inner fn.
+fn resolve_shortcut_info(shortcut_path: &Path) -> Option<ShortcutInfo> {
+    #[cfg(target_os = "windows")]
+    {
+        let _com = ComScope::enter();
+        resolve_shortcut_info_in_com(shortcut_path)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = shortcut_path;
+        None
+    }
+}
+
+/// Resolved target of a `.lnk` for the ranker's identity check (ACC-08). The caller only asks for the few
+/// rows whose title equals an indexed app; results are cached per (path, size, mtime) so a keystroke
+/// never re-reads a link it has already seen. Empty for non-`.lnk` paths and off Windows.
+pub(crate) fn cached_shortcut_target(path: &Path) -> Option<PathBuf> {
+    type Stamp = (u64, Option<SystemTime>);
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Stamp, Option<PathBuf>)>>> = OnceLock::new();
+    const MAX_CACHED_LINKS: usize = 256;
+
+    let is_lnk = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("lnk"));
+    if !is_lnk {
+        return None;
+    }
+    let metadata = fs::metadata(path).ok()?;
+    let stamp: Stamp = (metadata.len(), metadata.modified().ok());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((cached_stamp, target)) = cache.lock().ok()?.get(path) {
+        if *cached_stamp == stamp {
+            return target.clone();
+        }
+    }
+    let target = resolve_shortcut_info(path).and_then(|info| info.target);
+    let mut guard = cache.lock().ok()?;
+    if guard.len() >= MAX_CACHED_LINKS {
+        guard.clear();
+    }
+    guard.insert(path.to_path_buf(), (stamp, target.clone()));
+    target
+}
+
+/// Identity of a launch: normalised path plus trimmed arguments, so two shortcuts to one exe with
+/// different arguments stay separate rows.
+fn app_dedupe_key(path: &Path, arguments: &str) -> String {
+    format!(
+        "{}|{}",
+        normalize_record_key(&path.display().to_string()),
+        arguments.trim()
+    )
+}
+
+/// Icons come from the resolved target when known, else from the entry path itself.
+fn app_icon_path(entry: &AppIndexEntry) -> &Path {
+    entry.target.as_deref().unwrap_or(&entry.path)
+}
+
+fn app_entry_from_apps_folder_item(display_name: &str, aumid: &str) -> Option<AppIndexEntry> {
+    let title = display_name.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let launch = apps_folder_launch_string(aumid)?;
+    Some(AppIndexEntry {
+        aliases: app_aliases(title, Path::new(title)),
+        title: title.to_string(),
+        path: PathBuf::from(launch),
+        source: APPS_FOLDER_SOURCE.to_string(),
+        priority: APPS_FOLDER_PRIORITY,
+        arguments: String::new(),
+        target: None,
+        aumid: Some(aumid.to_string()),
+        folded: PrefoldedFields::default(),
+    })
+}
+
+/// Appends AppsFolder rows that do not duplicate an indexed shortcut (same normalised title or AUMID)
+/// or each other (same AUMID).
+fn merge_apps_folder_entries(
+    mut indexed: Vec<AppIndexEntry>,
+    apps_folder: Vec<AppIndexEntry>,
+) -> Vec<AppIndexEntry> {
+    let mut titles = indexed
+        .iter()
+        .map(|entry| normalize(&entry.title))
+        .collect::<HashSet<_>>();
+    let mut aumids = indexed
+        .iter()
+        .filter_map(|entry| entry.aumid.as_deref())
+        .map(str::to_ascii_lowercase)
+        .collect::<HashSet<_>>();
+    for item in apps_folder {
+        let aumid_key = item
+            .aumid
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if titles.contains(&normalize(&item.title)) || !aumids.insert(aumid_key) {
+            continue;
+        }
+        titles.insert(normalize(&item.title));
+        indexed.push(item);
+    }
+    indexed
+}
+
+fn sort_app_entries(entries: &mut [AppIndexEntry]) {
+    entries.sort_by(|left, right| {
+        right
+            .priority
+            .cmp(&left.priority)
+            .then(left.title.cmp(&right.title))
+            .then(left.path.cmp(&right.path))
+    });
+}
+
+/// Cache snapshot with the watcher's dirty flag: a dirty index refreshes even while within the TTL,
+/// unless a refresh is already running.
+fn app_cache_snapshot(
+    cached: Option<&CachedAppIndex>,
+    now_epoch_secs: u64,
+    refresh_in_flight: bool,
+    dirty: bool,
+) -> CachedAppEntriesSnapshot {
+    let mut snapshot = cached_app_entries_from_cache(cached, now_epoch_secs, refresh_in_flight);
+    if dirty && !refresh_in_flight && cached.is_some() {
+        snapshot.cache_state = SearchProviderCacheState::Refresh;
+        snapshot.refresh_needed = true;
+    }
+    snapshot
+}
+
+/// Debounce state machine for file-system change events. Times are caller-supplied milliseconds.
+#[derive(Debug)]
+struct AppIndexDirtyTracker {
+    debounce_ms: u64,
+    last_change_ms: Option<u64>,
+}
+
+impl AppIndexDirtyTracker {
+    const fn new(debounce_ms: u64) -> Self {
+        Self {
+            debounce_ms,
+            last_change_ms: None,
+        }
+    }
+
+    fn note_change(&mut self, now_ms: u64) {
+        self.last_change_ms = Some(now_ms);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.last_change_ms.is_some()
+    }
+
+    /// True once, after events stop for the debounce window; clears the dirty flag.
+    fn take_refresh(&mut self, now_ms: u64) -> bool {
+        match self.last_change_ms {
+            Some(last) if now_ms.saturating_sub(last) >= self.debounce_ms => {
+                self.last_change_ms = None;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Skips the JSON rewrite when the entries are unchanged and the file is still there.
+fn write_persisted_app_index_if_changed(
+    path: &Path,
+    previous: Option<&CachedAppIndex>,
+    next: &CachedAppIndex,
+) -> Result<bool, String> {
+    if previous.is_some_and(|previous| previous.entries == next.entries) && path.exists() {
+        return Ok(false);
+    }
+    write_persisted_app_index(path, next).map(|()| true)
+}
+
+static APP_INDEX_DIRTY: Mutex<AppIndexDirtyTracker> =
+    Mutex::new(AppIndexDirtyTracker::new(APP_INDEX_DEBOUNCE_MS));
+static APP_INDEX_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+static APP_INDEX_DEBOUNCE_PENDING: AtomicBool = AtomicBool::new(false);
+
+fn monotonic_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Watcher callback: marks the index dirty and makes sure one debounce timer is running.
+fn note_app_index_change() {
+    APP_INDEX_DIRTY.lock_or_recover().note_change(monotonic_ms());
+    if APP_INDEX_DEBOUNCE_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    crate::sync_ext::spawn_named("jasonshell-app-index-debounce", run_debounce_loop);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DebounceStep {
+    Wait,
+    Refresh,
+    Exit,
+}
+
+/// One debounce poll. A running refresh keeps the dirty flag for the next round; `Refresh` clears it.
+fn debounce_tick(
+    tracker: &mut AppIndexDirtyTracker,
+    refresh_in_flight: bool,
+    now_ms: u64,
+) -> DebounceStep {
+    if !tracker.is_dirty() {
+        return DebounceStep::Exit;
+    }
+    if refresh_in_flight {
+        return DebounceStep::Wait;
+    }
+    if tracker.take_refresh(now_ms) {
+        DebounceStep::Refresh
+    } else {
+        DebounceStep::Wait
+    }
+}
+
+/// A change that landed after the timer decided to exit needs a new timer.
+fn debounce_needs_restart(tracker: &AppIndexDirtyTracker) -> bool {
+    tracker.is_dirty()
+}
+
+fn run_debounce_loop() {
+    loop {
+        loop {
+            std::thread::sleep(Duration::from_millis(APP_INDEX_DEBOUNCE_MS / 2));
+            let step = debounce_tick(
+                &mut APP_INDEX_DIRTY.lock_or_recover(),
+                APP_INDEX_REFRESH_IN_FLIGHT.load(Ordering::Acquire),
+                monotonic_ms(),
+            );
+            match step {
+                DebounceStep::Wait => {}
+                DebounceStep::Refresh => {
+                    warm_app_index_async();
+                    break;
+                }
+                DebounceStep::Exit => break,
+            }
+        }
+        APP_INDEX_DEBOUNCE_PENDING.store(false, Ordering::Release);
+        let restart = debounce_needs_restart(&APP_INDEX_DIRTY.lock_or_recover());
+        if !restart || APP_INDEX_DEBOUNCE_PENDING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+    }
+}
+
+fn start_app_index_watcher_once() {
+    if APP_INDEX_WATCHER_STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let roots = app_roots()
+        .into_iter()
+        .filter(|root| {
+            matches!(
+                root.source,
+                "currentUserStartMenu" | "allUsersStartMenu" | "pinnedTaskbar"
+            )
+        })
+        .map(|root| root.path)
+        .collect();
+    super::apps_watch::start_app_index_watcher(roots, note_app_index_change);
 }
 
 #[derive(Clone, Debug)]
@@ -190,11 +502,13 @@ pub(crate) fn initialize_app_index_cache(app_handle: &AppHandle) {
             });
 
     let runtime = app_index_runtime();
-    if let Ok(mut guard) = runtime.lock() {
+    {
+        let mut guard = runtime.lock_or_recover();
         guard.cache_path = cache_path;
         guard.app_handle = Some(app_handle.clone());
         guard.cache = persisted_cache;
     }
+    start_app_index_watcher_once();
 }
 
 pub(crate) fn warm_app_index_async() {
@@ -211,32 +525,39 @@ pub(crate) fn warm_app_index_async() {
 
 fn refresh_app_index_cache() -> usize {
     let indexed_at_epoch_secs = current_epoch_secs();
+    // One COM apartment for the whole refresh: shortcut resolves and the AppsFolder walk share it.
+    #[cfg(target_os = "windows")]
+    let _com = ComScope::enter();
     let entries = build_app_index(app_roots(), MAX_INDEXED_APPS);
+    let apps_folder = enumerate_apps_folder()
+        .into_iter()
+        .filter_map(|(name, aumid)| app_entry_from_apps_folder_item(&name, &aumid))
+        .collect::<Vec<_>>();
+    let mut entries = merge_apps_folder_entries(entries, apps_folder);
+    sort_app_entries(&mut entries);
+    entries.truncate(MAX_INDEXED_APPS);
+    entries.iter_mut().for_each(AppIndexEntry::prefold);
     let entry_count = entries.len();
     let cache = CachedAppIndex {
         indexed_at_epoch_secs,
         entries: entries.into(),
     };
 
-    let cache_path = app_index_runtime()
-        .lock()
-        .ok()
-        .and_then(|guard| guard.cache_path.clone());
+    let (cache_path, previous) = {
+        let guard = app_index_runtime().lock_or_recover();
+        (guard.cache_path.clone(), guard.cache.clone())
+    };
     if let Some(path) = cache_path.as_ref() {
-        let _ = write_persisted_app_index(path, &cache);
+        // In-memory `indexed_at` still advances below even when the file write is skipped.
+        let _ = write_persisted_app_index_if_changed(path, previous.as_ref(), &cache);
     }
 
-    if let Ok(mut guard) = app_index_runtime().lock() {
-        guard.cache = Some(cache);
-    }
+    app_index_runtime().lock_or_recover().cache = Some(cache);
     entry_count
 }
 
 fn emit_app_index_refreshed(entry_count: usize) {
-    let app_handle = app_index_runtime()
-        .lock()
-        .ok()
-        .and_then(|guard| guard.app_handle.clone());
+    let app_handle = app_index_runtime().lock_or_recover().app_handle.clone();
     if let Some(app_handle) = app_handle {
         let _ = crate::ipc::emit::to_label(
             &app_handle,
@@ -252,20 +573,19 @@ fn emit_app_index_refreshed(entry_count: usize) {
 }
 
 fn cached_app_entries(now_epoch_secs: u64) -> CachedAppEntriesSnapshot {
-    if let Ok(guard) = app_index_runtime().lock() {
-        let refresh_in_flight = APP_INDEX_REFRESH_IN_FLIGHT.load(Ordering::Acquire);
-        return cached_app_entries_from_cache(
-            guard.cache.as_ref(),
-            now_epoch_secs,
-            refresh_in_flight,
-        );
-    }
-    CachedAppEntriesSnapshot {
-        entries: Arc::default(),
-        cache_state: SearchProviderCacheState::Disabled,
-        cache_age_ms: None,
-        refresh_needed: false,
-    }
+    let guard = app_index_runtime().lock_or_recover();
+    let refresh_in_flight = APP_INDEX_REFRESH_IN_FLIGHT.load(Ordering::Acquire);
+    // A debounced change claims the refresh here; during a refresh the flag is left for the next round.
+    let dirty = !refresh_in_flight
+        && APP_INDEX_DIRTY
+            .lock_or_recover()
+            .take_refresh(monotonic_ms());
+    app_cache_snapshot(
+        guard.cache.as_ref(),
+        now_epoch_secs,
+        refresh_in_flight,
+        dirty,
+    )
 }
 
 fn cached_app_entries_from_cache(
@@ -370,6 +690,9 @@ fn env_path(name: &str) -> Option<PathBuf> {
 
 fn build_app_index(roots: Vec<AppRoot>, limit: usize) -> Vec<AppIndexEntry> {
     let mut entries_by_key: HashMap<String, AppIndexEntry> = HashMap::new();
+    // Shared COM apartment for every shortcut resolve in this build (nests under a refresh's scope).
+    #[cfg(target_os = "windows")]
+    let _com = ComScope::enter();
 
     for root in roots {
         if !root.path.exists() {
@@ -380,14 +703,9 @@ fn build_app_index(roots: Vec<AppRoot>, limit: usize) -> Vec<AppIndexEntry> {
 
     let entries = entries_by_key.into_values().collect::<Vec<_>>();
     let mut entries = collapse_duplicate_app_identities(entries);
-    entries.sort_by(|left, right| {
-        right
-            .priority
-            .cmp(&left.priority)
-            .then(left.title.cmp(&right.title))
-            .then(left.path.cmp(&right.path))
-    });
+    sort_app_entries(&mut entries);
     entries.truncate(limit);
+    entries.iter_mut().for_each(AppIndexEntry::prefold);
     entries
 }
 
@@ -426,14 +744,20 @@ fn push_app_entry(
     entries_by_key: &mut HashMap<String, AppIndexEntry>,
 ) {
     let title = display_name(&path);
-    let launch_path = canonical_launch_path(&path);
-    let dedupe_key = normalize_record_key(&launch_path.display().to_string());
+    // Shortcuts stay the launch path (arguments, working dir and AUMID apply); the resolved target is
+    // only a dedupe/icon hint.
+    let info = shortcut_info_for(&path);
+    let dedupe_key = app_dedupe_key(info.target.as_deref().unwrap_or(&path), &info.arguments);
     let candidate = AppIndexEntry {
         aliases: app_aliases(&title, &path),
         title,
-        path: launch_path,
+        path,
         source: root.source.to_string(),
         priority: root.priority,
+        arguments: info.arguments,
+        target: info.target,
+        aumid: info.aumid,
+        folded: PrefoldedFields::default(),
     };
 
     if let Some(existing) = entries_by_key.get_mut(&dedupe_key) {
@@ -450,8 +774,8 @@ fn push_app_entry(
 }
 
 fn should_replace_entry(existing: &AppIndexEntry, candidate: &AppIndexEntry) -> bool {
-    let existing_windows_apps = is_windows_apps_path(&existing.path);
-    let candidate_windows_apps = is_windows_apps_path(&candidate.path);
+    let existing_windows_apps = entry_is_windows_apps(existing);
+    let candidate_windows_apps = entry_is_windows_apps(candidate);
     if existing_windows_apps != candidate_windows_apps {
         return !candidate_windows_apps;
     }
@@ -480,16 +804,16 @@ fn merged_aliases(existing: &AppIndexEntry, aliases: &[String]) -> Vec<String> {
     merged
 }
 
-fn canonical_launch_path(path: &Path) -> PathBuf {
+/// Shortcut details for `.lnk` files (COM scope must already be held); empty for everything else.
+fn shortcut_info_for(path: &Path) -> ShortcutInfo {
     #[cfg(target_os = "windows")]
     {
         if has_lnk_extension(path) {
-            if let Some(target) = resolve_shortcut_target(path) {
-                return target;
-            }
+            return resolve_shortcut_info_in_com(path).unwrap_or_default();
         }
     }
-    path.to_path_buf()
+    let _ = path;
+    ShortcutInfo::default()
 }
 
 fn collapse_duplicate_app_identities(entries: Vec<AppIndexEntry>) -> Vec<AppIndexEntry> {
@@ -517,7 +841,16 @@ fn app_identity_key(entry: &AppIndexEntry) -> String {
         .file_stem()
         .map(|stem| normalize(&stem.to_string_lossy()))
         .unwrap_or_default();
-    format!("{title_key}|{stem_key}")
+    format!("{title_key}|{stem_key}|{}", entry.arguments.trim())
+}
+
+/// WindowsApps alias either as the row path or behind a shortcut's resolved target.
+fn entry_is_windows_apps(entry: &AppIndexEntry) -> bool {
+    is_windows_apps_path(&entry.path)
+        || entry
+            .target
+            .as_deref()
+            .is_some_and(is_windows_apps_path)
 }
 
 fn is_windows_apps_path(path: &Path) -> bool {
@@ -602,7 +935,13 @@ fn app_result(entry: &AppIndexEntry, score: i32, matched: MatchData) -> SearchRe
             MatchField::Subtitle => Vec::new(),
         },
         subtitle_highlight_data: Vec::new(),
-        icon_url: icon_url_for_path(&entry.path),
+        // AppsFolder rows have no file to extract an icon from.
+        icon_url: if is_apps_folder_path(&entry.path.to_string_lossy()) {
+            None
+        } else {
+            icon_url_for_path(app_icon_path(entry))
+        },
+        reserve: false,
     }
 }
 
@@ -618,7 +957,7 @@ fn score_app(
     } else {
         Vec::new()
     };
-    let matched = best_match_with_aliases(
+    let matched = best_match_prefolded(
         &entry.title,
         None,
         &entry.aliases,
@@ -626,6 +965,7 @@ fn score_app(
         &query,
         tokens,
         true,
+        Some(&entry.folded),
     )?;
     Some((entry.priority + matched.score, matched))
 }
@@ -643,6 +983,7 @@ pub(crate) fn test_app_result_from_source(
         source: source.to_string(),
         aliases: app_aliases(title, Path::new(path)),
         priority: source_rank(source) * 100,
+        ..Default::default()
     };
     let tokens = query_tokens(query);
     let path_like = query.contains([':', '\\', '/']);
@@ -716,51 +1057,58 @@ fn has_lnk_extension(path: &Path) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn resolve_shortcut_target(shortcut_path: &Path) -> Option<PathBuf> {
+fn resolve_shortcut_info_in_com(shortcut_path: &Path) -> Option<ShortcutInfo> {
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED, STGM_READ,
+        CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
     };
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-    use windows::Win32::UI::Shell::{SLR_NOSEARCH, SLR_NOTRACK, SLR_NO_UI};
+    use windows::Win32::UI::Shell::{SLR_NOLINKINFO, SLR_NOSEARCH, SLR_NOTRACK, SLR_NO_UI};
 
-    struct ComGuard {
-        initialized: bool,
-    }
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            if self.initialized {
-                unsafe { CoUninitialize() };
-            }
-        }
-    }
-
-    let _com_guard = ComGuard {
-        initialized: unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() },
-    };
     let shell_link: IShellLinkW =
         unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok()?;
     let persist_file: IPersistFile = shell_link.cast().ok()?;
     let shortcut_wide = to_wide(shortcut_path);
     unsafe { persist_file.Load(PCWSTR(shortcut_wide.as_ptr()), STGM_READ) }.ok()?;
+    // No link-tracking search, no UI, no network/volume probing: Resolve must stay fast and silent.
     unsafe {
         let _ = shell_link.Resolve(
             HWND::default(),
-            (SLR_NO_UI.0 | SLR_NOSEARCH.0 | SLR_NOTRACK.0) as u32,
+            (SLR_NOLINKINFO.0 | SLR_NO_UI.0 | SLR_NOSEARCH.0 | SLR_NOTRACK.0) as u32,
         );
     }
 
-    let mut target_path = vec![0_u16; 260];
+    let mut target_path = vec![0_u16; 1_024];
     let mut find_data = WIN32_FIND_DATAW::default();
-    unsafe { shell_link.GetPath(&mut target_path, &mut find_data, 0) }.ok()?;
-    let path = trim_wide_buffer(&target_path);
-    if path.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(path))
+    let target = unsafe { shell_link.GetPath(&mut target_path, &mut find_data, 0) }
+        .ok()
+        .map(|()| trim_wide_buffer(&target_path))
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let mut arguments = vec![0_u16; 2_048];
+    let arguments = unsafe { shell_link.GetArguments(&mut arguments) }
+        .ok()
+        .map(|()| trim_wide_buffer(&arguments))
+        .unwrap_or_default();
+    let mut working_dir = vec![0_u16; 1_024];
+    let working_dir = unsafe { shell_link.GetWorkingDirectory(&mut working_dir) }
+        .ok()
+        .map(|()| trim_wide_buffer(&working_dir))
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    Some(ShortcutInfo {
+        target,
+        arguments,
+        working_dir,
+        aumid: link_aumid(&shell_link).filter(|aumid| is_valid_aumid_text(aumid)),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn is_valid_aumid_text(aumid: &str) -> bool {
+    super::apps_folder::is_valid_aumid(aumid)
 }
 
 #[cfg(target_os = "windows")]
@@ -838,13 +1186,21 @@ fn read_persisted_app_index(path: &Path) -> Result<Option<CachedAppIndex>, Strin
         .map_err(|error| format!("failed to read persisted app index cache: {error}"))?;
     let persisted = serde_json::from_slice::<PersistedAppIndexCache>(&bytes)
         .map_err(|error| format!("failed to parse persisted app index cache: {error}"))?;
-    if persisted.version != APP_INDEX_CACHE_VERSION {
+    if !(APP_INDEX_CACHE_MIN_VERSION..=APP_INDEX_CACHE_VERSION).contains(&persisted.version) {
         return Err(format!(
             "unsupported persisted app index cache version {}",
             persisted.version
         ));
     }
-    Ok(Some(persisted.into()))
+    let older_format = persisted.version < APP_INDEX_CACHE_VERSION;
+    let mut persisted = persisted;
+    persisted.entries.iter_mut().for_each(AppIndexEntry::prefold);
+    let mut cache: CachedAppIndex = persisted.into();
+    if older_format {
+        // Rows are kept, but stamping them as ancient makes the first search rebuild the new fields.
+        cache.indexed_at_epoch_secs = 0;
+    }
+    Ok(Some(cache))
 }
 
 fn write_persisted_app_index(path: &Path, cache: &CachedAppIndex) -> Result<(), String> {
@@ -903,7 +1259,8 @@ mod tests {
         };
 
         assert!(cache.is_fresh(105));
-        assert!(!cache.is_fresh(220));
+        assert!(cache.is_fresh(100 + 19 * 60));
+        assert!(!cache.is_fresh(100 + 21 * 60));
     }
 
     #[test]
@@ -952,14 +1309,15 @@ mod tests {
                 source: "test".to_string(),
                 aliases: vec!["Spotify".to_string()],
                 priority: 1_550,
+                ..Default::default()
             }]
             .into(),
         };
-        let snapshot = cached_app_entries_from_cache(Some(&cached), 220, false);
+        let snapshot = cached_app_entries_from_cache(Some(&cached), 100 + 21 * 60, false);
 
         assert_eq!(snapshot.entries.len(), 1);
         assert_eq!(snapshot.cache_state, SearchProviderCacheState::Refresh);
-        assert_eq!(snapshot.cache_age_ms, Some(120_000));
+        assert_eq!(snapshot.cache_age_ms, Some(21 * 60 * 1_000));
         assert!(snapshot.refresh_needed);
     }
 
@@ -982,6 +1340,7 @@ mod tests {
                 source: "test".to_string(),
                 aliases: vec!["Spotify".to_string()],
                 priority: 1_550,
+                ..Default::default()
             }]
             .into(),
         };
@@ -1006,6 +1365,7 @@ mod tests {
                 source: "windowsApps".to_string(),
                 aliases: vec!["Code".to_string(), "VS Code".to_string()],
                 priority: 1_500,
+                ..Default::default()
             }]
             .into(),
         };
@@ -1043,6 +1403,7 @@ mod tests {
             source: "testStartMenu".to_string(),
             aliases: vec!["Spotify".to_string()],
             priority: 1_550,
+            ..Default::default()
         };
 
         let result = rank_apps(&[entry], "spotify", 1).pop().unwrap();
@@ -1058,6 +1419,7 @@ mod tests {
             source: "testStartMenu".to_string(),
             aliases: vec!["Code".to_string(), "Visual Studio Code".to_string()],
             priority: 1_550,
+            ..Default::default()
         };
 
         let result = rank_apps(&[entry], "vs code", 1).pop().unwrap();
@@ -1074,6 +1436,7 @@ mod tests {
             source: "testStartMenu".to_string(),
             aliases: vec!["music player".to_string()],
             priority: 1_550,
+            ..Default::default()
         };
 
         let result = rank_apps(&[entry], "music player", 1).pop().unwrap();
@@ -1118,6 +1481,7 @@ mod tests {
             source: "windowsApps".to_string(),
             aliases: vec!["Spotify".to_string()],
             priority: 1_550,
+            ..Default::default()
         };
         let native_entry = AppIndexEntry {
             title: "Spotify".to_string(),
@@ -1125,6 +1489,7 @@ mod tests {
             source: "currentUserStartMenu".to_string(),
             aliases: vec!["Spotify".to_string(), "Music".to_string()],
             priority: 1_500,
+            ..Default::default()
         };
 
         let collapsed = collapse_duplicate_app_identities(vec![windows_apps_entry, native_entry]);
@@ -1148,3 +1513,11 @@ mod tests {
             .join(format!("search-phase4-{name}-{id}"))
     }
 }
+
+#[cfg(test)]
+#[path = "apps_identity_tests.rs"]
+mod apps_identity_tests;
+
+#[cfg(test)]
+#[path = "apps_prefold_tests.rs"]
+mod apps_prefold_tests;

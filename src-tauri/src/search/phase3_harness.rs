@@ -1,7 +1,5 @@
 use crate::search::contracts::{SearchProgressPhase, SearchProviderId, SearchQueryRequest};
-use crate::search::providers::everything::{
-    clear_everything_cache_for_test, test_search_everything_with_latest_gate,
-};
+use crate::search::providers::everything_reliability_tests::search_with_stub_sdk;
 use crate::search::test_observer::{self, SearchOperation};
 use crate::search_sources::everything_ffi::{EverythingSdkRawResult, EverythingSdkResultKind};
 use serde::Serialize;
@@ -77,7 +75,6 @@ impl From<&Phase3HarnessArtifact> for Phase3RegressionSummary {
 
 fn phase3_harness_artifact() -> Phase3HarnessArtifact {
     let _guard = super::phase3_registry_test_guard();
-    clear_everything_cache_for_test();
     super::reset_latest_search_sequence_for_test(0);
     let _ = test_observer::take();
 
@@ -113,13 +110,15 @@ fn phase3_harness_artifact() -> Phase3HarnessArtifact {
                     request,
                     |payload| progress_events.push(payload.phase),
                     |query, limit| {
-                        test_search_everything_with_latest_gate(
+                        let total_entries = Arc::clone(&sdk_entry_counter_for_run);
+                        let worker_entries = Arc::clone(&sdk_entries_for_worker_run);
+                        search_with_stub_sdk(
                             query,
                             limit,
                             sequence,
-                            |_, _| {
-                                sdk_entry_counter_for_run.fetch_add(1, Ordering::SeqCst);
-                                sdk_entries_for_worker_run.fetch_add(1, Ordering::SeqCst);
+                            move |_, _| {
+                                total_entries.fetch_add(1, Ordering::SeqCst);
+                                worker_entries.fetch_add(1, Ordering::SeqCst);
                                 Ok(vec![EverythingSdkRawResult {
                                     full_path: PathBuf::from(format!(r"C:\phase3\{sequence}.txt")),
                                     kind: EverythingSdkResultKind::File,

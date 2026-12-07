@@ -8,7 +8,7 @@
 //!   is mirrored by `catch_unwind`: a candidate the Apps provider would not return for the query is dropped).
 //! - Settings: the real `search_settings` over the bundled dataset (except VPN, see `vpn_setting`).
 //! - Open windows: the real `search_open_windows` with supplied window context.
-//! - Everything: the real provider path (`test_search_everything_with_latest_gate`) with a stub SDK, so
+//! - Everything: the real provider path (`EverythingRuntime` via `search_with_stub_sdk`) with a stub SDK, so
 //!   `map_sdk_result_for_mode` builds the rows, including the literal "everything voidtools ..." terms and
 //!   highlight spans.
 //! The rows then run through the live ranker `scoring::rank_visible_results`.
@@ -18,10 +18,8 @@ use super::contracts::{
     SearchProviderCacheState, SearchProviderHealth, SearchProviderHealthState, SearchProviderId,
     SearchProviderTiming, SearchQueryRequest, SearchResult, SearchResultAction, SearchResultKind,
 };
-use super::providers::everything::{
-    clear_everything_cache_for_test, test_everything_run, test_search_everything_with_latest_gate,
-    EverythingSearchRun,
-};
+use super::providers::everything::{test_everything_run, EverythingSearchRun};
+use super::providers::everything_reliability_tests::search_with_stub_sdk;
 use super::providers::{apps, open_windows, settings};
 use super::scoring::rank_visible_results;
 use super::{run_search_engine_core, SearchProviderInputs};
@@ -81,9 +79,7 @@ fn folder(path: &str) -> EverythingSdkRawResult {
 /// Rows the Everything provider would return when the SDK answers with `raws`.
 fn everything(query: &str, raws: Vec<EverythingSdkRawResult>) -> Vec<SearchResult> {
     let _guard = shell_guard();
-    clear_everything_cache_for_test();
-    test_search_everything_with_latest_gate(query, 50, 1, move |_, _| Ok(raws.clone()), |_| true)
-        .results
+    search_with_stub_sdk(query, 50, 1, move |_, _| Ok(raws.clone()), |_| true).results
 }
 
 fn settings_rows_for(query: &str) -> Vec<SearchResult> {
@@ -128,6 +124,7 @@ fn vpn_setting() -> SearchResult {
         title_highlight_data: vec![0, 3],
         subtitle_highlight_data: Vec::new(),
         icon_url: None,
+        reserve: false,
     }
 }
 
@@ -659,6 +656,7 @@ fn setting_row(id: &str, title: &str, uri: &str, terms: &[&str]) -> SearchResult
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
         icon_url: None,
+        reserve: false,
     }
 }
 
@@ -1142,5 +1140,310 @@ mod proposed_sb01_seam {
             r"c:\program files\foo\foo.exe".to_string(),
             Some(vec![1]),
         );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Phase 3 golden additions (ACC-06 typos, ACC-10/11 Unicode folding). Separate from the 16-case table so
+// the table's top-1 summary stays comparable.
+// ---------------------------------------------------------------------------------------------------
+
+fn assert_phase3_top(query: &str, rows: Vec<SearchResult>, expect_top: &str) {
+    assert!(
+        rows.iter().any(|row| row.title == expect_top),
+        "the provider pre-filter rejected `{expect_top}` for `{query}`; candidates: {:?}",
+        rows.iter().map(|row| row.title.as_str()).collect::<Vec<_>>()
+    );
+    let out = rank_visible_results(query, rows, 50);
+    assert_eq!(
+        out.first().map(|row| row.title.as_str()),
+        Some(expect_top),
+        "golden `{query}` expected top-1 `{expect_top}`; ranking:\n    {}",
+        describe(&out)
+    );
+}
+
+const CHROME: &str = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+const SLACK: &str = r"C:\Users\jason\AppData\Local\slack\slack.exe";
+const WINDOWS_TERMINAL: &str = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\wt.exe";
+const REGEDIT: &str = r"C:\WINDOWS\regedit.exe";
+
+#[test]
+fn golden_phase3_chorme_finds_chrome_first() {
+    let q = "chorme";
+    assert_phase3_top(
+        q,
+        some_rows([
+            app("Google Chrome", CHROME, q),
+            app("Notepad", NOTEPAD, q),
+            app("Paint", MSPAINT, q),
+        ]),
+        "Google Chrome",
+    );
+}
+
+#[test]
+fn golden_phase3_slakc_finds_slack_first() {
+    let q = "slakc";
+    assert_phase3_top(
+        q,
+        some_rows([app("Slack", SLACK, q), app("Notepad", NOTEPAD, q)]),
+        "Slack",
+    );
+}
+
+#[test]
+fn golden_phase3_termnial_finds_windows_terminal_first() {
+    let q = "termnial";
+    assert_phase3_top(
+        q,
+        some_rows([
+            app("Windows Terminal", WINDOWS_TERMINAL, q),
+            app("Paint", MSPAINT, q),
+        ]),
+        "Windows Terminal",
+    );
+}
+
+#[test]
+fn golden_phase3_studo_finds_visual_studio_code_first() {
+    let q = "studo";
+    assert_phase3_top(
+        q,
+        some_rows([
+            app("Visual Studio Code", VS_CODE, q),
+            app("Notepad", NOTEPAD, q),
+        ]),
+        "Visual Studio Code",
+    );
+}
+
+#[test]
+fn golden_phase3_edi_finds_editeur_du_registre_first() {
+    let q = "édi";
+    assert_phase3_top(
+        q,
+        some_rows([
+            app("Éditeur du Registre", REGEDIT, q),
+            app("Notepad", NOTEPAD, q),
+        ]),
+        "Éditeur du Registre",
+    );
+    let q = "edi";
+    assert_phase3_top(
+        q,
+        some_rows([app("Éditeur du Registre", REGEDIT, q)]),
+        "Éditeur du Registre",
+    );
+}
+
+#[test]
+fn golden_phase3_cafe_finds_cafe_above_cafeteria() {
+    let q = "cafe";
+    assert_phase3_top(
+        q,
+        some_rows([
+            app("Cafeteria Menu", r"C:\Apps\menu.exe", q),
+            app("Café", r"C:\Apps\cafe.exe", q),
+        ]),
+        "Café",
+    );
+}
+
+#[test]
+fn golden_phase3_resume_finds_accented_resume_pdf_above_substring_hit() {
+    let q = "resume";
+    let rows = everything(
+        q,
+        vec![
+            file(r"C:\Users\jason\Documents\Presumed.txt", None),
+            file(r"C:\Users\jason\Documents\Résumé.pdf", None),
+        ],
+    );
+    assert_phase3_top(q, rows, "Résumé");
+}
+
+#[test]
+fn golden_phase3_typo_does_not_surface_path_only_rows() {
+    // `chorme` must not pull in an app merely because `chrome` is in its install path.
+    let q = "chorme";
+    let rows = some_rows([app("Notepad", r"C:\Program Files\Chrome Tools\notepad.exe", q)]);
+    assert!(rows.is_empty(), "path-only typo hit leaked: {rows:?}");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Wave-2 Lane E: ported legacy ranking guarantees (search_sources::scoring tests, ACC-15) on the LIVE ranker.
+// Real provider constructors only. A failure here is a real ranker finding, not a test bug.
+// ---------------------------------------------------------------------------------------------------
+
+fn everything_folder_with_runs(path: &str, run_count: u32) -> EverythingSdkRawResult {
+    EverythingSdkRawResult {
+        full_path: PathBuf::from(path),
+        kind: EverythingSdkResultKind::Folder,
+        run_count,
+        highlighted_file_name: None,
+    }
+}
+
+#[test]
+fn legacy_exact_spotify_app_beats_high_priority_everything_folder_named_spotify() {
+    let q = "spotify";
+    let rows = [
+        some_rows([app("Spotify", SPOTIFY, q)]),
+        everything(
+            q,
+            vec![
+                everything_folder_with_runs(r"C:\Users\jason\Music\Spotify", 20),
+                everything_folder_with_runs(r"C:\Users\jason\AppData\Roaming\Spotify", 20),
+            ],
+        ),
+    ]
+    .concat();
+    let ranked = rank_visible_results(q, rows, 50);
+    assert_eq!(
+        ranked.first().map(|row| (row.title.as_str(), row.provider_id)),
+        Some(("Spotify", SearchProviderId::Apps)),
+        "exact Spotify app must lead; ranking:\n    {}",
+        describe(&ranked)
+    );
+}
+
+#[test]
+fn legacy_sptfy_finds_spotify() {
+    let q = "sptfy";
+    let rows = some_rows([app("Spotify", SPOTIFY, q)]);
+    assert_eq!(rows.len(), 1, "the Apps provider must return Spotify for `sptfy`");
+    let ranked = rank_visible_results(q, rows, 50);
+    assert_eq!(ranked.first().map(|row| row.title.as_str()), Some("Spotify"), "{}", describe(&ranked));
+}
+
+#[test]
+fn legacy_control_panel_setting_above_everything_file_control_panel_notes() {
+    let q = "control panel";
+    let settings = settings_rows_for(q);
+    assert!(
+        settings.iter().any(|row| row.title == "Control Panel"),
+        "bundled dataset must return the Control Panel row: {}",
+        describe(&settings)
+    );
+    let rows = [
+        settings,
+        everything(q, vec![file(r"C:\Users\jason\Documents\Control Panel Notes.txt", None)]),
+    ]
+    .concat();
+    let ranked = rank_visible_results(q, rows, 50);
+    let panel = position(&ranked, "Control Panel").expect("Control Panel row");
+    let notes = position(&ranked, "Control Panel Notes").expect("notes file row");
+    assert!(panel < notes, "Control Panel (#{panel}) must outrank the notes file (#{notes}):\n    {}", describe(&ranked));
+    assert_eq!(ranked[0].provider_id, SearchProviderId::Settings, "{}", describe(&ranked));
+}
+
+#[test]
+fn legacy_settings_query_puts_windows_settings_above_an_exact_settings_folder() {
+    let q = "settings";
+    let rows = [
+        settings_rows_for(q),
+        everything(
+            q,
+            vec![
+                everything_folder_with_runs(r"C:\Users\jason\Settings", 20),
+                folder(r"D:\projects\Settings"),
+            ],
+        ),
+    ]
+    .concat();
+    let ranked = rank_visible_results(q, rows, 50);
+    let windows_settings = position(&ranked, "Windows Settings").expect("Windows Settings row");
+    for (at, row) in ranked.iter().enumerate() {
+        if row.kind == SearchResultKind::Folder && row.title == "Settings" {
+            assert!(
+                windows_settings < at,
+                "Windows Settings (#{windows_settings}) must outrank the exact Settings folder (#{at}):\n    {}",
+                describe(&ranked)
+            );
+        }
+    }
+}
+
+// ---- ACC-14: no hard-coded personal boosts, no stray searchable fields ------------------------------------
+
+#[test]
+fn acc14_path_word_jasonshell_gives_no_folder_boost() {
+    // `docs repo` has folder intent (docs) and the token `repo`. Two folders with the same title and the same
+    // title match must score identically; a `jasonshell` path segment must not add anything.
+    let q = "docs repo";
+    let rows = everything(
+        q,
+        vec![
+            folder(r"C:\dev\jasonshell\docs repo"),
+            folder(r"C:\dev\alpha\docs repo"),
+        ],
+    );
+    let ranked = rank_visible_results(q, rows, 50);
+    let scores: Vec<(String, i32)> = ranked
+        .iter()
+        .map(|row| (row.path.clone().unwrap_or_default(), row.score))
+        .collect();
+    assert_eq!(ranked.len(), 2, "{scores:?}");
+    assert_eq!(
+        ranked[0].score, ranked[1].score,
+        "a jasonshell path must not be boosted: {scores:?}"
+    );
+}
+
+#[test]
+fn acc14_jasonshell_named_folder_ranks_by_normal_rules_against_the_exact_app() {
+    // Path-like query => folder intent. The exact app row keeps its normal tier; the folder gets no +900.
+    let q = r"dev jasonshell";
+    let rows = [
+        some_rows([app("jasonshell dev", r"C:\Program Files\jasonshell\jasonshell.exe", q)]),
+        everything(q, vec![folder(r"C:\dev\jasonshell dev")]),
+    ]
+    .concat();
+    let ranked = rank_visible_results(q, rows, 50);
+    let app_at = position(&ranked, "jasonshell dev").expect("rows present");
+    let folders: Vec<&SearchResult> = ranked.iter().filter(|r| r.kind == SearchResultKind::Folder).collect();
+    let app_row = ranked.iter().find(|r| r.kind == SearchResultKind::App).expect("app row");
+    for folder in folders {
+        assert!(
+            app_row.score >= folder.score,
+            "app score {} (#{app_at}) must not trail the folder {} (boost leaked):\n    {}",
+            app_row.score,
+            folder.score,
+            describe(&ranked)
+        );
+    }
+}
+
+#[test]
+fn acc14_scoring_source_has_no_personal_hard_coded_boosts() {
+    let source = include_str!("scoring.rs");
+    let production = source.split("#[cfg(test)]").next().expect("production part");
+    for banned in ["\"jasonshell\"", "\"c dev\"", "\"repo\"", "important_folder_boost"] {
+        assert!(
+            !production.contains(banned),
+            "scoring.rs production code still hard-codes {banned}"
+        );
+    }
+}
+
+#[test]
+fn acc14_build_numbers_and_glyph_names_are_not_searchable() {
+    // `22` used to match Windows 11-gated settings through their build numbers (22000).
+    for query in ["22", "22000", "10240", "volume-2", "panel-top"] {
+        for row in settings_rows_for(query) {
+            let text = [
+                vec![row.title.to_lowercase()],
+                row.aliases.iter().map(|a| a.to_lowercase()).collect(),
+                row.terms.iter().map(|t| t.to_lowercase()).collect(),
+            ]
+            .concat()
+            .join(" ");
+            assert!(
+                text.contains(query),
+                "`{query}` matched `{}` only through a hidden field (build number or glyph)",
+                row.title
+            );
+        }
     }
 }

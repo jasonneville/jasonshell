@@ -7,8 +7,301 @@ use crate::search::matcher::{best_match_with_aliases, query_tokens as match_quer
 #[cfg(test)]
 use crate::search::test_observer::{record, SearchOperation};
 use std::env;
-use std::path::PathBuf;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Folder rows older than this are served stale while one background re-probe refreshes them.
+pub(crate) const LOCAL_FOLDER_CACHE_TTL: Duration = Duration::from_secs(30);
+const WORKSPACE_ROW_PREFIX: &str = "folder:workspace:";
+
+/// Every filesystem check behind a folder row goes through this seam.
+pub(crate) trait FolderProbe: Send + Sync {
+    fn is_dir(&self, path: &Path) -> bool;
+    fn exists(&self, path: &Path) -> bool;
+}
+
+struct StdFolderProbe;
+
+impl FolderProbe for StdFolderProbe {
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+}
+
+struct CacheEntry {
+    roots: Vec<String>,
+    rows: Vec<LocalRow>,
+    at: Instant,
+    generation: u64,
+}
+
+/// An in-flight probe older than this (by the caller's clock) is presumed hung and replaced.
+pub(crate) const LOCAL_PROBE_WATCHDOG: Duration = Duration::from_secs(10);
+
+/// At most this many probe threads may be outstanding (not yet returned) at once.
+pub(crate) const LOCAL_MAX_HUNG_PROBES: usize = 3;
+
+struct Flight {
+    token: u64,
+    started: Instant,
+    roots: Vec<String>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    entry: Option<CacheEntry>,
+    flight: Option<Flight>,
+    generation: u64,
+    next_token: u64,
+    /// Roots requested while a probe for other roots was in flight.
+    wanted: Option<(Vec<String>, Instant)>,
+}
+
+/// Folder rows validated against the filesystem off the query path.
+pub(crate) struct LocalFolderCache {
+    probe: Arc<dyn FolderProbe>,
+    ttl: Duration,
+    watchdog: Duration,
+    probe_calls: AtomicUsize,
+    threads_spawned: AtomicUsize,
+    /// Probe threads started and not yet returned.
+    outstanding: AtomicUsize,
+    passes: AtomicUsize,
+    state: Mutex<CacheState>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Releases the flight if its probe thread panics (a superseded flight is left alone).
+struct FlightGuard {
+    cache: Arc<LocalFolderCache>,
+    token: u64,
+}
+
+impl Drop for FlightGuard {
+    fn drop(&mut self) {
+        self.cache.outstanding.fetch_sub(1, Ordering::SeqCst);
+        let mut state = lock(&self.cache.state);
+        if state.flight.as_ref().is_some_and(|f| f.token == self.token) {
+            state.flight = None;
+        }
+    }
+}
+
+/// Counts every probe call.
+impl FolderProbe for LocalFolderCache {
+    fn is_dir(&self, path: &Path) -> bool {
+        self.probe_calls.fetch_add(1, Ordering::SeqCst);
+        self.probe.is_dir(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        self.probe_calls.fetch_add(1, Ordering::SeqCst);
+        self.probe.exists(path)
+    }
+}
+
+impl LocalFolderCache {
+    pub(crate) fn new() -> Self {
+        Self::with_probe(Arc::new(StdFolderProbe), LOCAL_FOLDER_CACHE_TTL)
+    }
+
+    pub(crate) fn with_probe(probe: Arc<dyn FolderProbe>, ttl: Duration) -> Self {
+        Self::with_probe_and_watchdog(probe, ttl, LOCAL_PROBE_WATCHDOG)
+    }
+
+    pub(crate) fn with_probe_and_watchdog(
+        probe: Arc<dyn FolderProbe>,
+        ttl: Duration,
+        watchdog: Duration,
+    ) -> Self {
+        Self {
+            probe,
+            ttl,
+            watchdog,
+            probe_calls: AtomicUsize::new(0),
+            threads_spawned: AtomicUsize::new(0),
+            outstanding: AtomicUsize::new(0),
+            passes: AtomicUsize::new(0),
+            state: Mutex::default(),
+        }
+    }
+
+    /// Background probe threads ever spawned.
+    pub(crate) fn probe_threads_spawned(&self) -> usize {
+        self.threads_spawned.load(Ordering::SeqCst)
+    }
+
+    /// Probe passes that finished, published or discarded.
+    pub(crate) fn probe_passes(&self) -> usize {
+        self.passes.load(Ordering::SeqCst)
+    }
+
+    /// Total `is_dir` + `exists` calls ever made through the probe.
+    pub(crate) fn probe_calls(&self) -> usize {
+        self.probe_calls.load(Ordering::SeqCst)
+    }
+
+    /// Drops the cached rows' freshness; the next search re-probes in the background.
+    pub(crate) fn invalidate(&self) {
+        lock(&self.state).generation += 1;
+    }
+
+    /// Fresh probe, never the cache. A vanished folder is evicted and reported by path.
+    pub(crate) fn validate_for_activation(&self, path: &Path) -> Result<(), String> {
+        if FolderProbe::is_dir(self, path) {
+            return Ok(());
+        }
+        let wanted = path.display().to_string().to_lowercase();
+        if let Some(entry) = lock(&self.state).entry.as_mut() {
+            entry.rows.retain(|row| {
+                row.path
+                    .as_ref()
+                    .is_none_or(|p| p.display().to_string().to_lowercase() != wanted)
+            });
+        }
+        Err(format!("Folder is not accessible: {}", path.display()))
+    }
+
+    /// Cached rows for the query path (never probes) and whether a re-probe is needed.
+    fn rows_for(
+        self: &Arc<Self>,
+        context: &SearchQueryContext,
+        now: Instant,
+    ) -> Vec<LocalRow> {
+        let roots = context.workspace_roots.clone().unwrap_or_default();
+        let mut state = lock(&self.state);
+        let generation = state.generation;
+        let (rows, fresh) = match state.entry.as_ref() {
+            Some(entry) => {
+                let same_roots = entry.roots == roots;
+                let fresh = same_roots
+                    && entry.generation == generation
+                    && now.saturating_duration_since(entry.at) < self.ttl;
+                let rows = entry
+                    .rows
+                    .iter()
+                    .filter(|row| same_roots || !row.id.starts_with(WORKSPACE_ROW_PREFIX))
+                    .cloned()
+                    .collect();
+                (rows, fresh)
+            }
+            None => (Vec::new(), false),
+        };
+        let replace_hung = state
+            .flight
+            .as_ref()
+            .is_some_and(|f| now.saturating_duration_since(f.started) >= self.watchdog);
+        match state.flight.as_ref() {
+            Some(flight) if !replace_hung => {
+                // Single flight: remember different roots; the landing pass chains one re-probe.
+                state.wanted = (flight.roots != roots).then(|| (roots, now));
+            }
+            // Too many probes already stuck on a hung filesystem: keep serving stale rows.
+            _ if self.outstanding.load(Ordering::SeqCst) >= LOCAL_MAX_HUNG_PROBES => {}
+            None if fresh => {}
+            _ => {
+                // A new token supersedes any hung pass: its late result is discarded.
+                state.next_token += 1;
+                let token = state.next_token;
+                state.wanted = None;
+                let generation = state.generation;
+                state.flight = Some(Flight {
+                    token,
+                    started: now,
+                    roots: roots.clone(),
+                });
+                drop(state);
+                if !self.spawn_refresh(roots, now, generation, token) {
+                    let mut state = lock(&self.state);
+                    if state.flight.as_ref().is_some_and(|f| f.token == token) {
+                        state.flight = None;
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    fn spawn_refresh(
+        self: &Arc<Self>,
+        roots: Vec<String>,
+        now: Instant,
+        generation: u64,
+        token: u64,
+    ) -> bool {
+        // The guard's drop releases this, on thread exit, panic, or a failed spawn.
+        self.outstanding.fetch_add(1, Ordering::SeqCst);
+        let guard = FlightGuard {
+            cache: Arc::clone(self),
+            token,
+        };
+        let spawned = std::thread::Builder::new()
+            .name("jasonshell-search-local-folders".into())
+            .spawn(move || {
+                let cache = Arc::clone(&guard.cache);
+                let (mut roots, mut at, mut generation) = (roots, now, generation);
+                loop {
+                    let rows = folder_rows(cache.as_ref(), &roots);
+                    let mut state = lock(&cache.state);
+                    let current = state.flight.as_ref().is_some_and(|f| f.token == token);
+                    let mut chained = None;
+                    if current {
+                        state.entry = Some(CacheEntry {
+                            roots: roots.clone(),
+                            rows,
+                            at,
+                            generation,
+                        });
+                        chained = state.wanted.take().filter(|(wanted, _)| *wanted != roots);
+                        match &chained {
+                            Some((wanted, wanted_at)) => {
+                                if let Some(flight) = state.flight.as_mut() {
+                                    flight.roots = wanted.clone();
+                                    flight.started = *wanted_at;
+                                }
+                            }
+                            None => state.flight = None,
+                        }
+                    }
+                    let next_generation = state.generation;
+                    drop(state);
+                    cache.passes.fetch_add(1, Ordering::SeqCst);
+                    match chained {
+                        Some((wanted, wanted_at)) => {
+                            roots = wanted;
+                            at = wanted_at;
+                            generation = next_generation;
+                        }
+                        None => break,
+                    }
+                }
+                drop(guard);
+            })
+            .is_ok();
+        if spawned {
+            self.threads_spawned.fetch_add(1, Ordering::SeqCst);
+        }
+        spawned
+    }
+}
+
+static LOCAL_FOLDER_CACHE: OnceLock<Arc<LocalFolderCache>> = OnceLock::new();
+
+pub(crate) fn local_folder_cache() -> &'static Arc<LocalFolderCache> {
+    LOCAL_FOLDER_CACHE.get_or_init(|| Arc::new(LocalFolderCache::new()))
+}
+
+/// Starts the first folder probe in the background so the first search has folder rows.
+pub(crate) fn prewarm_local_folder_cache() {
+    let _ = local_folder_cache().rows_for(&SearchQueryContext::default(), Instant::now());
+}
 
 #[derive(Clone, Debug)]
 struct LocalRow {
@@ -37,9 +330,31 @@ pub(crate) fn search_local(
 ) -> LocalSearchRun {
     #[cfg(test)]
     record(SearchOperation::Local);
+    search_local_run(local_folder_cache(), query, limit, context, Instant::now())
+}
+
+/// Never touches the filesystem: folder rows come from `cache`, which re-probes in the background.
+pub(crate) fn search_local_with(
+    cache: &Arc<LocalFolderCache>,
+    query: &str,
+    limit: usize,
+    context: &SearchQueryContext,
+    now: Instant,
+) -> LocalSearchRun {
+    search_local_run(cache, query, limit, context, now)
+}
+
+fn search_local_run(
+    cache: &Arc<LocalFolderCache>,
+    query: &str,
+    limit: usize,
+    context: &SearchQueryContext,
+    now: Instant,
+) -> LocalSearchRun {
     let started_at = crate::search::contracts::iso_now();
     let started = Instant::now();
-    let rows = local_rows(context);
+    let mut rows = cache.rows_for(context, now);
+    rows.push(settings_command_row());
     let results = rank_local_rows(&rows, query, limit);
     let result_count = results.len();
 
@@ -65,9 +380,11 @@ pub(crate) fn search_local(
     }
 }
 
-fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
+/// The only place folder rows touch the filesystem; runs on the background probe thread.
+fn folder_rows(probe: &dyn FolderProbe, workspace_roots: &[String]) -> Vec<LocalRow> {
     let mut rows = Vec::new();
-    push_existing_folder(
+    push_existing_folder_with(
+        probe,
         &mut rows,
         "folder:dev-root",
         "C:\\dev",
@@ -76,7 +393,8 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
         1_420,
     );
     if let Ok(current_dir) = env::current_dir() {
-        push_existing_folder(
+        push_existing_folder_with(
+            probe,
             &mut rows,
             "folder:workspace-current",
             current_dir
@@ -88,8 +406,9 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
             1_430,
         );
     }
-    if let Some(profile) = env_path("USERPROFILE") {
-        push_existing_folder(
+    if let Some(profile) = env_path(probe, "USERPROFILE") {
+        push_existing_folder_with(
+            probe,
             &mut rows,
             "folder:user-profile",
             profile
@@ -100,7 +419,8 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
             &["home", "profile", "user"],
             1_300,
         );
-        push_existing_folder(
+        push_existing_folder_with(
+            probe,
             &mut rows,
             "folder:desktop",
             "Desktop",
@@ -108,7 +428,8 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
             &["desktop"],
             1_360,
         );
-        push_existing_folder(
+        push_existing_folder_with(
+            probe,
             &mut rows,
             "folder:downloads",
             "Downloads",
@@ -116,7 +437,8 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
             &["downloads", "download"],
             1_360,
         );
-        push_existing_folder(
+        push_existing_folder_with(
+            probe,
             &mut rows,
             "folder:documents",
             "Documents",
@@ -125,23 +447,25 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
             1_340,
         );
     }
-    if let Some(workspace_roots) = context.workspace_roots.as_ref() {
-        for (index, root) in workspace_roots.iter().enumerate() {
-            push_existing_folder(
-                &mut rows,
-                &format!("folder:workspace:{index}"),
-                PathBuf::from(root)
-                    .file_name()
-                    .map(|value| value.to_string_lossy().to_string())
-                    .unwrap_or_else(|| root.clone()),
-                PathBuf::from(root),
-                &["workspace", "repo", "project"],
-                1_410,
-            );
-        }
+    for (index, root) in workspace_roots.iter().enumerate() {
+        push_existing_folder_with(
+            probe,
+            &mut rows,
+            &format!("{WORKSPACE_ROW_PREFIX}{index}"),
+            PathBuf::from(root)
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_else(|| root.clone()),
+            PathBuf::from(root),
+            &["workspace", "repo", "project"],
+            1_410,
+        );
     }
+    rows
+}
 
-    rows.push(LocalRow {
+fn settings_command_row() -> LocalRow {
+    LocalRow {
         id: "command:open-settings".to_string(),
         title: "JasonShell Settings".to_string(),
         subtitle: "Open JasonShell settings".to_string(),
@@ -160,11 +484,10 @@ fn local_rows(context: &SearchQueryContext) -> Vec<LocalRow> {
             "preferences".to_string(),
         ],
         priority: 1_250,
-    });
-
-    rows
+    }
 }
 
+#[cfg(test)]
 fn push_existing_folder(
     rows: &mut Vec<LocalRow>,
     id: &str,
@@ -173,7 +496,19 @@ fn push_existing_folder(
     aliases: &[&str],
     priority: i32,
 ) {
-    if !path.is_dir() {
+    push_existing_folder_with(&StdFolderProbe, rows, id, title, path, aliases, priority);
+}
+
+fn push_existing_folder_with(
+    probe: &dyn FolderProbe,
+    rows: &mut Vec<LocalRow>,
+    id: &str,
+    title: impl Into<String>,
+    path: PathBuf,
+    aliases: &[&str],
+    priority: i32,
+) {
+    if !probe.is_dir(&path) {
         return;
     }
     rows.push(LocalRow {
@@ -191,10 +526,10 @@ fn push_existing_folder(
     });
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
+fn env_path(probe: &dyn FolderProbe, name: &str) -> Option<PathBuf> {
     env::var_os(name)
         .map(PathBuf::from)
-        .filter(|path| path.exists())
+        .filter(|path| probe.exists(path))
 }
 
 fn rank_local_rows(rows: &[LocalRow], query: &str, limit: usize) -> Vec<SearchResult> {
@@ -251,6 +586,7 @@ fn local_result(row: &LocalRow, score: i32, reason: &'static str) -> SearchResul
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
         icon_url,
+        reserve: false,
     }
 }
 

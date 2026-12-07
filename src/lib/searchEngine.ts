@@ -100,6 +100,7 @@ export type SearchResult = {
   score: number;
   matchReason: string;
   recordKey: string;
+  reserve?: boolean;
   titleHighlightData?: number[];
   subtitleHighlightData?: number[];
   iconUrl?: string;
@@ -140,6 +141,8 @@ export type SearchEngineResponse = {
   diagnostics?: SearchDiagnostics;
   /** The worker abandoned this request for a newer one: no rows, never applied as a result. */
   superseded?: boolean;
+  /** The rows already arrived in the Complete progress event: `results` is empty on purpose, not "no matches". */
+  resultsDelivered?: boolean;
 };
 
 export type SearchDiagnostics = {
@@ -192,7 +195,8 @@ export function searchEngineResultToPanelResult(result: SearchResult): SearchPan
     titleHighlightData: result.titleHighlightData,
     subtitleHighlightData: result.subtitleHighlightData,
     recordKey: result.recordKey,
-    matchReason: result.matchReason
+    matchReason: result.matchReason,
+    ...(result.reserve ? { reserve: true } : {})
   };
 }
 
@@ -283,33 +287,6 @@ export function searchPanelStatusMessageFromProgress(
   return normalized;
 }
 
-export function mergeSearchPanelResultsByStableKey(
-  current: readonly SearchPanelResult[],
-  incoming: readonly SearchPanelResult[]
-): SearchPanelResult[] {
-  const merged = new Map<string, SearchPanelResult>();
-  const order: string[] = [];
-
-  for (const result of current) {
-    const key = stablePanelResultKey(result);
-    if (!merged.has(key)) {
-      order.push(key);
-    }
-    merged.set(key, result);
-  }
-
-  for (const result of incoming) {
-    const key = stablePanelResultKey(result);
-    if (!merged.has(key)) {
-      order.push(key);
-    }
-    const currentResult = merged.get(key);
-    merged.set(key, currentResult ? mergePanelResult(currentResult, result) : result);
-  }
-
-  return order.map((key) => merged.get(key)).filter((result): result is SearchPanelResult => Boolean(result));
-}
-
 export function isSearchQueryRequest(value: unknown): value is SearchQueryRequest {
   const record = asRecord(value);
   const sequence = record?.sequence;
@@ -386,6 +363,7 @@ export function isSearchResult(value: unknown): value is SearchResult {
       Number.isFinite(record.score) &&
       typeof record.matchReason === 'string' &&
       typeof record.recordKey === 'string' &&
+      (record.reserve === undefined || typeof record.reserve === 'boolean') &&
       isOptionalHighlightData(record.titleHighlightData) &&
       isOptionalHighlightData(record.subtitleHighlightData) &&
       (iconUrl === undefined || (typeof iconUrl === 'string' && isIconUrl(iconUrl)))
@@ -622,19 +600,6 @@ function panelActionId(action: SearchAction): SearchActivationKind {
     default:
       return action.kind;
   }
-}
-
-function stablePanelResultKey(result: SearchPanelResult): string {
-  return result.recordKey?.trim() || result.id;
-}
-
-function mergePanelResult(current: SearchPanelResult, incoming: SearchPanelResult): SearchPanelResult {
-  return {
-    ...current,
-    ...incoming,
-    titleHighlightData: incoming.titleHighlightData ?? current.titleHighlightData,
-    subtitleHighlightData: incoming.subtitleHighlightData ?? current.subtitleHighlightData
-  };
 }
 
 function searchPanelEverythingStatusMessage(

@@ -11,6 +11,7 @@
 
 use super::bookmarks::{
     BookmarkCache, BookmarkFileReader, BOOKMARK_DISCOVERY_INTERVAL, BOOKMARK_FAILURE_TTL,
+    BOOKMARK_PROFILE_SCAN_INTERVAL,
     MAX_BOOKMARK_FILE_BYTES, MAX_BOOKMARK_PROFILES, MAX_BOOKMARK_TOTAL_BYTES,
 };
 use super::quick_commands::search_quick_commands;
@@ -70,6 +71,7 @@ fn row(
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
         icon_url: None,
+        reserve: false,
     }
 }
 
@@ -474,7 +476,7 @@ fn directory_discovery_is_throttled_by_the_interval() {
     );
     let later = cache.snapshot_at(
         &root.0,
-        t0 + BOOKMARK_DISCOVERY_INTERVAL + Duration::from_secs(1),
+        t0 + BOOKMARK_PROFILE_SCAN_INTERVAL + Duration::from_secs(1),
     );
     assert_eq!(cache.discovery_scans(), 2);
     assert_eq!(later.entries.len(), 2);

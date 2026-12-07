@@ -178,6 +178,59 @@ fn usage_counts_must_be_positive_integers_within_the_cap() {
 }
 
 #[test]
+fn usage_entries_may_carry_a_last_used_day_and_legacy_numbers_still_save() {
+    let dir = TempDir::new("usage-decay-shape");
+    let store = UiStateStore::new(dir.file());
+    let value = usage(json!({
+        "legacy": 3,
+        "decayed": { "n": 5, "d": 20_000 },
+        "big": { "n": MAX_SEARCH_USAGE_COUNT, "d": 0 },
+    }));
+    let snapshot = store
+        .save(save(UiStateSectionName::SearchUsage, 0, value.clone()))
+        .expect("count-only and {n,d} entries are both valid");
+    assert_eq!(snapshot.search_usage.value, Some(value));
+}
+
+#[test]
+fn malformed_usage_entries_with_a_day_are_rejected() {
+    for bad in [
+        json!({ "n": 0, "d": 20_000 }),
+        json!({ "n": MAX_SEARCH_USAGE_COUNT + 1, "d": 20_000 }),
+        json!({ "n": 1 }),
+        json!({ "d": 20_000 }),
+        json!({ "n": "1", "d": 20_000 }),
+        json!({ "n": 1, "d": -1 }),
+        json!({ "n": 1, "d": 1.5 }),
+        json!({ "n": 1, "d": 20_000, "extra": true }),
+        json!([1, 20_000]),
+    ] {
+        rejected(
+            UiStateSectionName::SearchUsage,
+            usage(json!({ "app:code": bad.clone() })),
+        );
+    }
+}
+
+#[test]
+fn a_full_usage_book_with_hashed_keys_and_max_values_fits_the_byte_cap() {
+    let mut counts = serde_json::Map::new();
+    for index in 0..MAX_SEARCH_USAGE_ENTRIES {
+        counts.insert(
+            format!("h1:{index:032x}"),
+            json!({ "n": MAX_SEARCH_USAGE_COUNT, "d": u32::MAX }),
+        );
+    }
+    let value = usage(Value::Object(counts));
+    assert!(serialized_len(&value) < MAX_SEARCH_USAGE_BYTES);
+    let dir = TempDir::new("usage-full");
+    let store = UiStateStore::new(dir.file());
+    store
+        .save(save(UiStateSectionName::SearchUsage, 0, value))
+        .expect("1000 realistic entries validate");
+}
+
+#[test]
 fn usage_keys_are_non_empty_and_bounded() {
     assert_eq!(MAX_SEARCH_USAGE_KEY_CHARS, 256);
     rejected(UiStateSectionName::SearchUsage, usage(json!({ "": 1 })));

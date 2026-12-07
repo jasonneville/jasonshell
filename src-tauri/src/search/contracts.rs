@@ -82,6 +82,10 @@ pub(crate) struct SearchEngineResponse {
     /// be applied as a result, whatever the sequence comparison says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,
+    /// The rows of this answer already travelled in the Complete progress event, so `results` is empty
+    /// here on purpose (not "no matches"). The caller keeps the rows it received from that event.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub results_delivered: bool,
 }
 
 impl SearchEngineResponse {
@@ -96,6 +100,7 @@ impl SearchEngineResponse {
             generated_at: iso_now(),
             diagnostics: None,
             superseded: false,
+            results_delivered: false,
         }
     }
 }
@@ -154,6 +159,10 @@ pub(crate) struct SearchResult {
     pub subtitle_highlight_data: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
+    /// Row from a per-scope reserve (ACC-07): ranked below the global top N but kept so every scope filter
+    /// can show its best rows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reserve: bool,
 }
 
 impl std::fmt::Debug for SearchResult {
@@ -373,6 +382,7 @@ pub(crate) enum SearchProviderReasonCode {
     IpcUnavailable,
     EmptyDataset,
     ProviderError,
+    Timeout,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]

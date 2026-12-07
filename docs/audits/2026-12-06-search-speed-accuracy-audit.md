@@ -1,6 +1,6 @@
 # Search speed and accuracy audit (2026-12-06)
 
-Status update (2026-12-06): Phases 0-2 implemented. Done: FE-01, FE-02, FE-03, SB-01, SB-02, SB-13, ACC-01, ACC-02, ACC-03, ACC-04, ACC-05, ACC-09; partial ACC-10/ACC-11 (Unicode per-char lowercase and separator-free compare); ACC-14 glyph/build-number part. Phases 3-4 remain open. Current contract: `docs/search-ranking.md`. The text below is the original audit, written before the implementation.
+Status update (2026-12-06): Phases 0-2 implemented. Done: FE-01, FE-02, FE-03, SB-01, SB-02, SB-13, ACC-01, ACC-02, ACC-03, ACC-04, ACC-05, ACC-09; partial ACC-10/ACC-11 (Unicode per-char lowercase and separator-free compare); ACC-14 glyph/build-number part. Status update (2026-12-07): Phases 3-4 implemented. Current contract: `docs/search-ranking.md`. The text below is the original audit, written before the implementation.
 
 Status: read-only audit. No production code changed. Three parallel lanes (Rust backend latency, matching/ranking accuracy, Svelte frontend pipeline) plus leader spot-checks in source. No live timing was measured and no build/test was run; latency sizes are estimates, score examples are hand traces of the live ranker.
 

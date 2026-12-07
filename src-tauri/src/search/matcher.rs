@@ -1,3 +1,25 @@
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
+
+/// Letters, digits and combining marks: marks that survive folding (Thai/Devanagari vowel signs, kana
+/// dakuten) are part of their word, never separators.
+trait WordChar {
+    fn is_word_char(self) -> bool;
+}
+
+impl WordChar for char {
+    fn is_word_char(self) -> bool {
+        self.is_ascii_alphanumeric() || (!self.is_ascii() && (self.is_alphanumeric() || is_combining_mark(self)))
+    }
+}
+
+/// Latin and Greek: the only scripts whose combining marks are accents to strip.
+fn is_latin_or_greek(ch: char) -> bool {
+    matches!(ch as u32,
+        0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA | 0xC0..=0x24F | 0x250..=0x2AF
+        | 0x370..=0x3FF | 0x1E00..=0x1EFF | 0x1F00..=0x1FFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MatchTier {
     Exact,
@@ -72,10 +94,202 @@ struct WordPart {
     normalized: String,
 }
 
+/// Accent/compatibility folding with a map from each folded char to the index of the ORIGINAL char it
+/// came from (`ﬁ` becomes `f`,`i`, both mapping to one original index; combining marks vanish). Case is
+/// kept so CamelCase word splitting still works; compare through `lower_char`.
+pub(crate) fn fold_with_map(value: &str) -> (Vec<char>, Vec<usize>) {
+    #[cfg(test)]
+    bump_fold_builds();
+    let mut chars = Vec::with_capacity(value.len());
+    let mut map = Vec::with_capacity(value.len());
+    // Whether the last base char was Latin/Greek: a standalone combining mark after it is an accent.
+    let mut strip_marks = false;
+    for (index, ch) in value.chars().enumerate() {
+        if ch.is_ascii() {
+            chars.push(ch);
+            map.push(index);
+            strip_marks = true;
+            continue;
+        }
+        if is_combining_mark(ch) {
+            if !strip_marks {
+                chars.push(ch);
+                map.push(index);
+            }
+            continue;
+        }
+        let decomposed = std::iter::once(ch).nfkd().collect::<Vec<_>>();
+        if decomposed.first().copied().is_some_and(is_latin_or_greek) {
+            strip_marks = true;
+            for part in decomposed.into_iter().filter(|part| !is_combining_mark(*part)) {
+                chars.push(part);
+                map.push(index);
+            }
+        } else {
+            // Other scripts keep their marks (kana dakuten, Cyrillic й, Thai/Devanagari vowel signs, Hangul
+            // syllables); NFKC only unwraps compatibility forms such as half-width kana.
+            strip_marks = false;
+            for part in std::iter::once(ch).nfkc() {
+                chars.push(part);
+                map.push(index);
+            }
+        }
+    }
+    (chars, map)
+}
+
+#[cfg(test)]
+thread_local! {
+    static FOLD_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn bump_fold_builds() {
+    FOLD_BUILDS.with(|count| count.set(count.get() + 1));
+}
+
+/// Test seam (SB-06): folds built on this thread since the last reset.
+#[cfg(test)]
+pub(crate) fn test_fold_builds() -> usize {
+    FOLD_BUILDS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn test_reset_fold_builds() {
+    FOLD_BUILDS.with(|count| count.set(0));
+}
+
+/// A title and its aliases folded once (at index build or cache load) so per-keystroke matching does not
+/// re-fold them. It remembers the source text and is only used while that text is unchanged. Never
+/// serialized; every instance compares equal so it cannot break a derived `PartialEq` on its owner.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PrefoldedFields {
+    title: Option<(String, FoldedField<'static>)>,
+    aliases: Vec<(String, FoldedField<'static>)>,
+}
+
+impl PartialEq for PrefoldedFields {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl PrefoldedFields {
+    pub(crate) fn new(title: &str, aliases: &[String]) -> Self {
+        Self {
+            title: (!title.is_empty()).then(|| (title.to_string(), FoldedField::owned(title))),
+            aliases: aliases
+                .iter()
+                .map(|alias| (alias.clone(), FoldedField::owned(alias)))
+                .collect(),
+        }
+    }
+
+    fn title_for(&self, title: &str) -> Option<&FoldedField<'static>> {
+        self.title
+            .as_ref()
+            .filter(|(source, _)| source == title)
+            .map(|(_, field)| field)
+    }
+
+    fn alias_for(&self, index: usize, alias: &str) -> Option<&FoldedField<'static>> {
+        self.aliases
+            .get(index)
+            .filter(|(source, _)| source == alias)
+            .map(|(_, field)| field)
+    }
+}
+
+/// A field folded for matching: `text` is what the tier functions scan, `map` (None = identity, the
+/// ASCII fast path) turns folded char indices back into original-title indices.
+#[derive(Clone, Debug)]
+struct FoldedField<'a> {
+    text: std::borrow::Cow<'a, str>,
+    map: Option<Vec<usize>>,
+    original_len: usize,
+    words: std::sync::OnceLock<Vec<WordPart>>,
+    compact: std::sync::OnceLock<String>,
+}
+
+impl<'a> FoldedField<'a> {
+    fn new(value: &'a str) -> Self {
+        #[cfg(test)]
+        bump_fold_builds();
+        if value.is_ascii() {
+            return Self {
+                text: std::borrow::Cow::Borrowed(value),
+                map: None,
+                original_len: value.len(),
+                words: std::sync::OnceLock::new(),
+                compact: std::sync::OnceLock::new(),
+            };
+        }
+        let (chars, map) = fold_with_map(value);
+        Self {
+            text: std::borrow::Cow::Owned(chars.into_iter().collect()),
+            map: Some(map),
+            original_len: value.chars().count(),
+            words: std::sync::OnceLock::new(),
+            compact: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// An owned copy for caching beside the source row (see [`PrefoldedFields`]).
+    fn owned(value: &str) -> FoldedField<'static> {
+        let field = FoldedField::new(value);
+        FoldedField {
+            text: std::borrow::Cow::Owned(field.text.into_owned()),
+            map: field.map,
+            original_len: field.original_len,
+            words: field.words,
+            compact: field.compact,
+        }
+    }
+
+    fn compact(&self) -> &str {
+        self.compact.get_or_init(|| compact(&self.text))
+    }
+
+    fn words(&self) -> &[WordPart] {
+        self.words.get_or_init(|| word_parts_of_folded(&self.text))
+    }
+
+    /// `[start, len, ...]` spans over folded chars to spans over original chars. A covered folded char
+    /// covers its original char plus any stripped combining marks right after it.
+    fn to_original(&self, spans: &[usize]) -> Vec<usize> {
+        let Some(map) = &self.map else {
+            return spans.to_vec();
+        };
+        let mut ends = vec![self.original_len; map.len()];
+        for index in (0..map.len().saturating_sub(1)).rev() {
+            ends[index] = if map[index + 1] > map[index] {
+                map[index + 1]
+            } else {
+                ends[index + 1]
+            };
+        }
+        let mut pairs = Vec::new();
+        for span in spans.chunks_exact(2) {
+            for index in span[0]..(span[0] + span[1]).min(map.len()) {
+                pairs.extend([map[index], ends[index].saturating_sub(map[index]).max(1)]);
+            }
+        }
+        merge_highlight_pairs(pairs)
+    }
+}
+
 pub(crate) fn normalize(value: &str) -> String {
-    value
-        .trim()
-        .to_lowercase()
+    let trimmed = value.trim();
+    let folded: String = if trimmed.is_ascii() {
+        trimmed.to_lowercase()
+    } else {
+        fold_with_map(trimmed)
+            .0
+            .iter()
+            .flat_map(|ch| ch.to_lowercase())
+            .collect()
+    };
+    folded
         .replace(['_', '-', '.', '/', '\\', ':'], " ")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -142,6 +356,31 @@ pub(crate) fn best_match_with_aliases(
     tokens: &[String],
     allow_fuzzy: bool,
 ) -> Option<MatchData> {
+    best_match_prefolded(
+        title,
+        subtitle,
+        aliases,
+        hidden_values,
+        query,
+        tokens,
+        allow_fuzzy,
+        None,
+    )
+}
+
+/// [`best_match_with_aliases`] reusing a [`PrefoldedFields`] for the title and aliases when it still
+/// matches their text.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn best_match_prefolded(
+    title: &str,
+    subtitle: Option<&str>,
+    aliases: &[String],
+    hidden_values: &[String],
+    query: &str,
+    tokens: &[String],
+    allow_fuzzy: bool,
+    prefolded: Option<&PrefoldedFields>,
+) -> Option<MatchData> {
     let query = normalize(query);
     if query.is_empty() || tokens.is_empty() {
         return None;
@@ -155,9 +394,17 @@ pub(crate) fn best_match_with_aliases(
         } else {
             &TITLE_TIERS
         };
+        let built;
+        let field = match prefolded.and_then(|cache| cache.title_for(title)) {
+            Some(field) => field,
+            None => {
+                built = FoldedField::new(title);
+                &built
+            }
+        };
         for &tier in tiers {
-            if let Some(highlight_data) = match_display_tier(title, &query, tokens, tier) {
-                let score = tier.score() + refinement(title, &highlight_data);
+            if let Some((highlight_data, refined)) = match_display_tier(&field, &query, tokens, tier) {
+                let score = tier.score() + refined;
                 consider(
                     &mut best,
                     MatchData {
@@ -174,9 +421,11 @@ pub(crate) fn best_match_with_aliases(
     }
 
     if let Some(subtitle) = subtitle.filter(|value| !value.is_empty()) {
+        let field = FoldedField::new(subtitle);
         for tier in CLASSIC_TIERS {
-            if let Some(highlight_data) = match_display_tier(subtitle, &query, tokens, tier) {
-                let score = secondary_score(tier) + refinement(subtitle, &highlight_data);
+            if let Some((highlight_data, refined)) = match_display_tier(&field, &query, tokens, tier)
+            {
+                let score = secondary_score(tier) + refined;
                 consider(
                     &mut best,
                     MatchData {
@@ -192,15 +441,27 @@ pub(crate) fn best_match_with_aliases(
         }
     }
 
-    for alias in aliases.iter().filter(|alias| !alias.is_empty()) {
+    for (index, alias) in aliases
+        .iter()
+        .enumerate()
+        .filter(|(_, alias)| !alias.is_empty())
+    {
         let tiers: &[MatchTier] = if allow_fuzzy {
             &ALIAS_TIERS_FUZZY
         } else {
             &CLASSIC_TIERS
         };
+        let built;
+        let field = match prefolded.and_then(|cache| cache.alias_for(index, alias)) {
+            Some(field) => field,
+            None => {
+                built = FoldedField::new(alias);
+                &built
+            }
+        };
         for &tier in tiers {
-            if let Some(highlight_data) = match_display_tier(alias, &query, tokens, tier) {
-                let score = tier.score() - ALIAS_PENALTY + refinement(alias, &highlight_data);
+            if let Some((_, refined)) = match_display_tier(&field, &query, tokens, tier) {
+                let score = tier.score() - ALIAS_PENALTY + refined;
                 consider(
                     &mut best,
                     MatchData {
@@ -285,7 +546,7 @@ fn secondary_score(tier: MatchTier) -> i32 {
 
 /// In-tier ordering, at most 40 points: how much of the matched title chunk the query covers (24), how
 /// early that chunk is (8), whether the match is one contiguous run (4) and whether it starts a word (4).
-fn refinement(value: &str, highlight: &[usize]) -> i32 {
+fn refinement(value: &str, words: &[WordPart], highlight: &[usize]) -> i32 {
     if highlight.len() < 2 {
         return 0;
     }
@@ -297,12 +558,12 @@ fn refinement(value: &str, highlight: &[usize]) -> i32 {
     let mut chunk = None;
     let mut index = 0usize;
     while index < chars.len() {
-        if !chars[index].is_alphanumeric() {
+        if !chars[index].is_word_char() {
             index += 1;
             continue;
         }
         let start = index;
-        while index < chars.len() && chars[index].is_alphanumeric() {
+        while index < chars.len() && chars[index].is_word_char() {
             index += 1;
         }
         if first < index {
@@ -330,7 +591,7 @@ fn refinement(value: &str, highlight: &[usize]) -> i32 {
         _ => 0,
     };
     let word_start_points =
-        if first == chunk_start || word_parts(value).iter().any(|word| word.start == first) {
+        if first == chunk_start || words.iter().any(|word| word.start == first) {
             4
         } else {
             0
@@ -347,7 +608,7 @@ fn hidden_matches_tier(value: &str, query: &str, tokens: &[String], tier: MatchT
         MatchTier::Exact => normalized == query,
         MatchTier::Prefix => normalized.starts_with(query),
         MatchTier::Acronym => !acronym(value).is_empty() && acronym(value) == query,
-        MatchTier::TokenPrefix => token_prefix_positions(value, tokens).is_some(),
+        MatchTier::TokenPrefix => token_prefix_positions(&word_parts(value), tokens).is_some(),
         // Secondary fields (terms, paths) are never matched loosely.
         MatchTier::AnyOrder
         | MatchTier::Substring
@@ -356,16 +617,29 @@ fn hidden_matches_tier(value: &str, query: &str, tokens: &[String], tier: MatchT
     }
 }
 
+/// Matches one field after folding it. Returns spans over the ORIGINAL chars plus the in-tier refinement.
 fn match_display_tier(
-    value: &str,
+    field: &FoldedField,
+    query: &str,
+    tokens: &[String],
+    tier: MatchTier,
+) -> Option<(Vec<usize>, i32)> {
+    let spans = match_folded_tier(field, query, tokens, tier)?;
+    let refined = refinement(&field.text, field.words(), &spans);
+    Some((field.to_original(&spans), refined))
+}
+
+fn match_folded_tier(
+    field: &FoldedField,
     query: &str,
     tokens: &[String],
     tier: MatchTier,
 ) -> Option<Vec<usize>> {
+    let value: &str = &field.text;
     match tier {
         MatchTier::Exact => {
             // Separator-free comparison too, so `wifi` is exact for `Wi-Fi`.
-            if normalize(value) == query || compact(value) == compact(query) {
+            if field.compact() == compact(query) {
                 Some(vec![0, value.chars().count()])
             } else {
                 None
@@ -374,17 +648,13 @@ fn match_display_tier(
         MatchTier::Prefix => {
             prefix_positions(value, query).or_else(|| compact_prefix_positions(value, query))
         }
-        MatchTier::Acronym => acronym_positions(value, query),
-        MatchTier::TokenPrefix => token_prefix_positions(value, tokens),
-        MatchTier::AnyOrder => any_order_positions(value, tokens),
+        MatchTier::Acronym => acronym_positions(field.words(), query),
+        MatchTier::TokenPrefix => token_prefix_positions(field.words(), tokens),
+        MatchTier::AnyOrder => any_order_positions(field.words(), tokens),
         MatchTier::Substring => substring_positions(value, query),
         MatchTier::Subsequence => subsequence_positions(value, query),
         MatchTier::EditDistance => {
-            if bounded_edit_distance_match(value, query) {
-                Some(vec![0, value.chars().count()])
-            } else {
-                None
-            }
+            edit_distance_positions(field, query, tokens)
         }
     }
 }
@@ -399,7 +669,7 @@ fn prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     let mut matched = 0usize;
 
     for (index, ch) in chars.iter().enumerate() {
-        if !ch.is_alphanumeric() {
+        if !ch.is_word_char() {
             if matched == 0 {
                 continue;
             }
@@ -429,7 +699,7 @@ fn prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
 fn compact_prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     let query_chars = query
         .chars()
-        .filter(|ch| ch.is_alphanumeric())
+        .filter(|ch| ch.is_word_char())
         .collect::<Vec<_>>();
     if query_chars.is_empty() {
         return None;
@@ -437,7 +707,7 @@ fn compact_prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     let indexed = value
         .chars()
         .enumerate()
-        .filter(|(_, ch)| ch.is_alphanumeric())
+        .filter(|(_, ch)| ch.is_word_char())
         .take(query_chars.len())
         .collect::<Vec<_>>();
     if indexed.len() != query_chars.len()
@@ -456,8 +726,7 @@ fn compact_prefix_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     ))
 }
 
-fn acronym_positions(value: &str, query: &str) -> Option<Vec<usize>> {
-    let words = word_parts(value);
+fn acronym_positions(words: &[WordPart], query: &str) -> Option<Vec<usize>> {
     if words.is_empty() {
         return None;
     }
@@ -486,8 +755,7 @@ fn acronym_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     )
 }
 
-fn token_prefix_positions(value: &str, tokens: &[String]) -> Option<Vec<usize>> {
-    let words = word_parts(value);
+fn token_prefix_positions(words: &[WordPart], tokens: &[String]) -> Option<Vec<usize>> {
     if words.is_empty() {
         return None;
     }
@@ -498,7 +766,10 @@ fn token_prefix_positions(value: &str, tokens: &[String]) -> Option<Vec<usize>> 
         let mut matched = None;
         for start_index in cursor..words.len() {
             if words[start_index].normalized.starts_with(token) {
-                matched = Some((start_index + 1, vec![words[start_index].start, token.len()]));
+                matched = Some((
+                    start_index + 1,
+                    vec![words[start_index].start, token.chars().count()],
+                ));
                 break;
             }
 
@@ -519,11 +790,10 @@ fn token_prefix_positions(value: &str, tokens: &[String]) -> Option<Vec<usize>> 
 }
 
 /// Every token starts a distinct word, in any order (`plan quarterly` finds `Quarterly Plan`).
-fn any_order_positions(value: &str, tokens: &[String]) -> Option<Vec<usize>> {
+fn any_order_positions(words: &[WordPart], tokens: &[String]) -> Option<Vec<usize>> {
     if tokens.len() < 2 {
         return None;
     }
-    let words = word_parts(value);
     if words.len() < tokens.len() {
         return None;
     }
@@ -550,7 +820,7 @@ fn any_order_positions(value: &str, tokens: &[String]) -> Option<Vec<usize>> {
 fn substring_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     let query_chars = query
         .chars()
-        .filter(|ch| ch.is_alphanumeric())
+        .filter(|ch| ch.is_word_char())
         .collect::<Vec<_>>();
     if query_chars.len() < SUBSTRING_MIN_CHARS {
         return None;
@@ -558,7 +828,7 @@ fn substring_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     let indexed = value
         .chars()
         .enumerate()
-        .filter(|(_, ch)| ch.is_alphanumeric())
+        .filter(|(_, ch)| ch.is_word_char())
         .map(|(index, ch)| (index, ch.to_lowercase().next().unwrap_or(ch)))
         .collect::<Vec<_>>();
     if indexed.len() < query_chars.len() {
@@ -583,7 +853,7 @@ fn initials_group_positions(
     start_index: usize,
     token: &str,
 ) -> Option<(usize, Vec<usize>)> {
-    if token.len() < 2 {
+    if token.chars().count() < 2 {
         return None;
     }
     let mut initials = String::new();
@@ -618,7 +888,7 @@ fn subsequence_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     let mut matched_positions = Vec::new();
     let mut query_index = 0usize;
     for (index, ch) in value.chars().enumerate() {
-        if !ch.is_alphanumeric() {
+        if !ch.is_word_char() {
             continue;
         }
         if query_index < query_chars.len() && lower_char(ch) == query_chars[query_index] {
@@ -642,55 +912,99 @@ fn subsequence_positions(value: &str, query: &str) -> Option<Vec<usize>> {
     ))
 }
 
-fn bounded_edit_distance_match(value: &str, query: &str) -> bool {
-    let left = compact(value);
-    let right = compact(query);
+/// Typo tolerance (ACC-06): every query token must match some title word within its edit budget (0 edits
+/// under 4 chars, 1 for 4-6, 2 from 7; chars, not bytes), or the whole compacted query must match the
+/// whole compacted title within the budget of the query. Distances are OSA (a swap costs one edit).
+fn edit_distance_positions(
+    field: &FoldedField,
+    query: &str,
+    tokens: &[String],
+) -> Option<Vec<usize>> {
+    let words = field.words();
+    if !words.is_empty() {
+        let mut used = vec![false; words.len()];
+        let mut positions = Vec::new();
+        let mut all = true;
+        for token in tokens {
+            let token_len = token.chars().count();
+            let budget = max_edit_distance(token_len);
+            let pick = words.iter().enumerate().find(|(index, word)| {
+                if used[*index] {
+                    return false;
+                }
+                if word.normalized.starts_with(token.as_str()) {
+                    return true;
+                }
+                if budget == 0 || (word.end - word.start).abs_diff(token_len) > budget {
+                    return false;
+                }
+                let word_chars = word.normalized.chars().collect::<Vec<_>>();
+                let token_chars = token.chars().collect::<Vec<_>>();
+                osa_distance(&word_chars, &token_chars) <= budget
+            });
+            let Some((index, word)) = pick else {
+                all = false;
+                break;
+            };
+            used[index] = true;
+            positions.extend([word.start, word.end - word.start]);
+        }
+        if all {
+            return Some(merge_highlight_pairs(positions));
+        }
+    }
+
+    let left = field.compact().chars().collect::<Vec<_>>();
+    let right = compact(query).chars().collect::<Vec<_>>();
+    if left.len().abs_diff(right.len()) > 2 {
+        return None;
+    }
     if left.is_empty() || right.is_empty() {
-        return false;
+        return None;
     }
-    let threshold = max_edit_distance(right.chars().count());
-    if left.len().abs_diff(right.len()) > threshold {
-        return false;
-    }
-    bounded_levenshtein(&left, &right, threshold).is_some()
-}
-
-fn max_edit_distance(query_len: usize) -> usize {
-    if query_len >= 7 {
-        2
-    } else {
-        1
-    }
-}
-
-fn bounded_levenshtein(left: &str, right: &str, threshold: usize) -> Option<usize> {
-    let left_chars = left.chars().collect::<Vec<_>>();
-    let right_chars = right.chars().collect::<Vec<_>>();
-    let mut previous = (0..=right_chars.len()).collect::<Vec<_>>();
-    let mut current = vec![0usize; right_chars.len() + 1];
-
-    for (left_index, left_char) in left_chars.iter().enumerate() {
-        current[0] = left_index + 1;
-        let mut row_min = current[0];
-        for (right_index, right_char) in right_chars.iter().enumerate() {
-            let substitution_cost = usize::from(left_char != right_char);
-            current[right_index + 1] = (previous[right_index + 1] + 1)
-                .min(current[right_index] + 1)
-                .min(previous[right_index] + substitution_cost);
-            row_min = row_min.min(current[right_index + 1]);
-        }
-        if row_min > threshold {
-            return None;
-        }
-        previous.clone_from_slice(&current);
-    }
-
-    let distance = previous[right_chars.len()];
-    if distance <= threshold {
-        Some(distance)
+    let budget = max_edit_distance(right.len());
+    if budget > 0 && left.len().abs_diff(right.len()) <= budget && osa_distance(&left, &right) <= budget
+    {
+        Some(vec![0, field.text.chars().count()])
     } else {
         None
     }
+}
+
+fn max_edit_distance(query_chars: usize) -> usize {
+    match query_chars {
+        0..=3 => 0,
+        4..=6 => 1,
+        _ => 2,
+    }
+}
+
+/// Optimal string alignment distance: insert, delete, substitute and adjacent transposition cost 1.
+fn osa_distance(left: &[char], right: &[char]) -> usize {
+    let width = right.len() + 1;
+    let mut rows = [
+        vec![0usize; width],
+        (0..width).collect::<Vec<_>>(),
+        vec![0usize; width],
+    ];
+    for (i, left_char) in left.iter().enumerate() {
+        let (before, rest) = rows.split_at_mut(2);
+        let (two_back, one_back) = (&before[0], &before[1]);
+        let current = &mut rest[0];
+        current[0] = i + 1;
+        for (j, right_char) in right.iter().enumerate() {
+            let cost = usize::from(left_char != right_char);
+            let mut best = (one_back[j + 1] + 1)
+                .min(current[j] + 1)
+                .min(one_back[j] + cost);
+            if i > 0 && j > 0 && *left_char == right[j - 1] && left[i - 1] == *right_char {
+                best = best.min(two_back[j - 1] + 1);
+            }
+            current[j + 1] = best;
+        }
+        rows.rotate_left(1);
+    }
+    rows[1][right.len()]
 }
 
 fn compact(value: &str) -> String {
@@ -730,12 +1044,22 @@ fn merge_highlight_pairs(pairs: Vec<usize>) -> Vec<usize> {
     merged
 }
 
+/// Words of an arbitrary (unfolded) value.
 fn word_parts(value: &str) -> Vec<WordPart> {
+    if value.is_ascii() {
+        word_parts_of_folded(value)
+    } else {
+        word_parts_of_folded(&fold_with_map(value).0.into_iter().collect::<String>())
+    }
+}
+
+/// Words of text that is already folded (indices are folded-char indices).
+fn word_parts_of_folded(value: &str) -> Vec<WordPart> {
     let chars = value.chars().collect::<Vec<_>>();
     let mut parts = Vec::new();
     let mut index = 0usize;
     while index < chars.len() {
-        while index < chars.len() && !chars[index].is_alphanumeric() {
+        while index < chars.len() && !chars[index].is_word_char() {
             index += 1;
         }
         if index >= chars.len() {
@@ -744,7 +1068,7 @@ fn word_parts(value: &str) -> Vec<WordPart> {
         let start = index;
         index += 1;
         while index < chars.len()
-            && chars[index].is_alphanumeric()
+            && chars[index].is_word_char()
             && !is_word_boundary(&chars, index)
         {
             index += 1;

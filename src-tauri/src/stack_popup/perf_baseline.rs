@@ -239,6 +239,7 @@ fn search_row(index: usize) -> SearchResult {
         title_highlight_data: Vec::new(),
         subtitle_highlight_data: Vec::new(),
         icon_url: None,
+        reserve: false,
     }
 }
 

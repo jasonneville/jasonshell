@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-publish-search-panel-selection"
+description = "Enables the publish_search_panel_selection command without any pre-configured scope."
+commands.allow = ["publish_search_panel_selection"]
+
+[[permission]]
+identifier = "deny-publish-search-panel-selection"
+description = "Denies the publish_search_panel_selection command without any pre-configured scope."
+commands.deny = ["publish_search_panel_selection"]

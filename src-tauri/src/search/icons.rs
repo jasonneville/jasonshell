@@ -262,6 +262,7 @@ mod tests {
             title_highlight_data: Vec::new(),
             subtitle_highlight_data: Vec::new(),
             icon_url: None,
+            reserve: false,
         };
         let store = IconStore::new(BLOB_BYTE_CAP);
         let lookup = |path: &Path| icon_url_for_path_cached_only_with(&store, path, |_| {});

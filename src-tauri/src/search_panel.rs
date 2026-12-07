@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 const SEARCH_PANEL_UPDATE_EVENT: &str = "search-panel:update";
+pub const SEARCH_PANEL_SELECTION_EVENT: &str = "search-panel:selection";
 pub const SEARCH_PANEL_INTERACTION_EVENT: &str = "search-panel:interaction";
 pub const SEARCH_PANEL_CLOSED_EVENT: &str = "search-panel:closed";
 const SEARCH_PANEL_MARGIN_PHYSICAL: i32 = 0;
@@ -207,6 +208,8 @@ pub struct SearchPanelResult {
     pub run_count: Option<f64>,
     pub top_most: Option<bool>,
     pub provider_health: Option<String>,
+    /// Per-scope reserve row (ACC-07): ranked below the global top N.
+    pub reserve: Option<bool>,
 }
 
 impl SearchPanelResult {
@@ -515,27 +518,116 @@ pub fn emit_search_panel_closed_to_top_bar(app_handle: &AppHandle) -> Result<(),
 
 #[tauri::command]
 #[specta::specta]
-pub fn publish_search_panel(
+pub async fn publish_search_panel(
     window: WebviewWindow,
     app_handle: AppHandle,
-    state: tauri::State<'_, Mutex<SearchPanelRuntimeState>>,
     payload: SearchPanelPayload,
 ) -> Result<(), IpcError> {
     crate::ipc::policy::authorize(&window, "publish_search_panel")?;
     payload.validate()?;
-    let mut payload = serde_json::to_value(&payload)
-        .map_err(|_| IpcError::invalid("Search payload is not serializable"))?;
-    drop_dead_clipboard_rows(&mut payload, crate::clipboard_history::row_is_live);
-    if !store_search_panel_payload(&state, payload.clone()) {
-        return Ok(());
+    // Serializing, the clipboard liveness probe and the state lock stay off the runtime thread.
+    crate::ipc::blocking::run_blocking_ipc("publish_search_panel", move || {
+        let state = app_handle.state::<Mutex<SearchPanelRuntimeState>>();
+        let mut payload = serde_json::to_value(&payload)
+            .map_err(|_| IpcError::invalid("Search payload is not serializable"))?;
+        drop_dead_clipboard_rows(&mut payload, crate::clipboard_history::row_is_live);
+        if !store_search_panel_payload(&state, payload.clone()) {
+            return Ok(());
+        }
+        let _panel = app_handle
+            .get_webview_window(SEARCH_PANEL_LABEL)
+            .ok_or_else(|| "Search panel window is unavailable".to_string())?;
+        (app_handle
+            .emit_to(SEARCH_PANEL_LABEL, SEARCH_PANEL_UPDATE_EVENT, payload)
+            .map_err(|error| format!("Failed to publish search panel results: {error}")))
+        .map_err(IpcError::from)
+    })
+    .await
+}
+
+/// Selection-only change: which row of the payload published under `sequence` is selected.
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchPanelSelection {
+    /// The publish counter of the payload this selection belongs to; a safe integer.
+    #[specta(type = f64)]
+    pub sequence: u64,
+    pub index: i32,
+    /// Identity of the selected row, so the panel never selects a different row after a reorder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_key: Option<String>,
+}
+
+/// Arrow keys and pointer selection move only the highlight: this sends the tiny event instead of a full
+/// republish. The stored payload follows (when it is the same publish), so the polling fallback agrees.
+#[tauri::command]
+#[specta::specta]
+pub async fn publish_search_panel_selection(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+    selection: SearchPanelSelection,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "publish_search_panel_selection")?;
+    if selection.index < -1 {
+        return Err(IpcError::invalid("Search selection is out of range"));
     }
-    let _panel = app_handle
-        .get_webview_window(SEARCH_PANEL_LABEL)
-        .ok_or_else(|| "Search panel window is unavailable".to_string())?;
-    (app_handle
-        .emit_to(SEARCH_PANEL_LABEL, SEARCH_PANEL_UPDATE_EVENT, payload)
-        .map_err(|error| format!("Failed to publish search panel results: {error}")))
-    .map_err(IpcError::from)
+    if selection
+        .record_key
+        .as_ref()
+        .is_some_and(|key| key.chars().count() > MAX_PANEL_TEXT_CHARS)
+    {
+        return Err(IpcError::invalid("Search selection key is too long"));
+    }
+    crate::ipc::blocking::run_blocking_ipc("publish_search_panel_selection", move || {
+        let state = app_handle.state::<Mutex<SearchPanelRuntimeState>>();
+        apply_selection_to_stored_payload(&state, &selection);
+        crate::ipc::emit::to_label(
+            &app_handle,
+            SEARCH_PANEL_LABEL,
+            SEARCH_PANEL_SELECTION_EVENT,
+            selection,
+        )
+        .map_err(|error| {
+            IpcError::from(format!("Failed to publish search panel selection: {error}"))
+        })
+    })
+    .await
+}
+
+/// Updates `selectedIndex` of the stored payload when the selection belongs to it and names a real row.
+fn apply_selection_to_stored_payload(
+    state: &Mutex<SearchPanelRuntimeState>,
+    selection: &SearchPanelSelection,
+) -> bool {
+    let mut guard = state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(payload) = guard.latest_payload.as_mut() else {
+        return false;
+    };
+    if search_panel_payload_sequence(payload) != Some(selection.sequence) {
+        return false;
+    }
+    let Some(rows) = payload.get("results").and_then(Value::as_array) else {
+        return false;
+    };
+    if selection.index >= 0 {
+        let Some(row) = rows.get(selection.index as usize) else {
+            return false;
+        };
+        if let Some(key) = &selection.record_key {
+            if row.get("recordKey").and_then(Value::as_str) != Some(key.as_str()) {
+                return false;
+            }
+        }
+    }
+    match payload.as_object_mut() {
+        Some(fields) => {
+            fields.insert("selectedIndex".into(), Value::from(selection.index));
+            true
+        }
+        None => false,
+    }
 }
 
 #[tauri::command]
@@ -1129,3 +1221,7 @@ mod tests {
 #[cfg(test)]
 #[path = "search_panel_tier3c_tests.rs"]
 mod tier3c_tests;
+
+#[cfg(test)]
+#[path = "search_panel_reserve_tests.rs"]
+mod reserve_tests;

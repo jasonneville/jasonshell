@@ -166,7 +166,7 @@ test('phase 0 performance script derives no-scan guard from harness and source',
     extractFunctionByPattern(local, /pub\(crate\) fn search_local\b/),
     extractFunctionByPattern(openWindows, /pub\(crate\) fn search_open_windows\b/),
     extractFunctionByPattern(everything, /pub\(crate\) fn search_everything\b/),
-    extractFunctionByPattern(everything, /fn search_everything_with\b/)
+    extractFunctionByPattern(everything, /fn search_everything_latest_only\b/)
   ];
 
   for (const body of hotPathBodies) {

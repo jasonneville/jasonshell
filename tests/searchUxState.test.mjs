@@ -89,7 +89,7 @@ test('best match removes top backend rows from later groups while preserving gro
   assert.equal(new Set(visibleRows.map((row) => row.rowKey)).size, visibleRows.length);
 });
 
-test('caps only leading consecutive apps at four and preserves tail order with interleaved apps', () => {
+test('ACC-13: Rust order is final - a strong 5th app is not demoted below weaker non-app rows', () => {
   const visibleRows = buildVisibleSearchRows([
     { id: 'app:1', kind: 'app', title: 'App 1', subtitle: 'App', terms: 'app 1', priority: 1000 },
     { id: 'app:2', kind: 'app', title: 'App 2', subtitle: 'App', terms: 'app 2', priority: 999 },
@@ -104,30 +104,30 @@ test('caps only leading consecutive apps at four and preserves tail order with i
 
   assert.deepEqual(
     visibleRows.map((row) => row.result.title),
-    ['App 1', 'App 2', 'App 3', 'App 4', 'Docs', 'Tail App', 'notes.txt', 'Editor', 'App 5']
+    ['App 1', 'App 2', 'App 3', 'App 4', 'App 5', 'Docs', 'Tail App', 'notes.txt', 'Editor']
   );
-  assert.deepEqual(visibleRows.map((row) => row.resultIndex), [0, 1, 2, 3, 5, 6, 7, 8, 4]);
+  assert.deepEqual(visibleRows.map((row) => row.resultIndex), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual(visibleRows.map((row) => row.rowKey), [
     'app:1',
     'app:2',
     'app:3',
     'app:4',
+    'app:5',
     'folder:docs',
     'app:tail',
     'file:notes',
-    'window:editor',
-    'app:5'
+    'window:editor'
   ]);
   assert.deepEqual(visibleRows.map((row) => row.domId), [
     'search-result-0',
     'search-result-1',
     'search-result-2',
     'search-result-3',
+    'search-result-4',
     'search-result-5',
     'search-result-6',
     'search-result-7',
-    'search-result-8',
-    'search-result-4'
+    'search-result-8'
   ]);
 });
 
@@ -447,22 +447,30 @@ test('top-bar keyboard traversal can map visible-row movement back to backend re
     { id: 'app:spotify', kind: 'app', title: 'Spotify', subtitle: 'App', terms: 'spotify app', priority: 1 }
   ]);
 
+  // ACC-13: Rust order is final, so visible rows map 1:1 to backend result indices.
+  assert.deepEqual(visibleRows.map((row) => row.resultIndex), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
   let selectedIndex = 4;
   let selectedVisibleIndex = selectedVisibleRowIndex(visibleRows, selectedIndex);
-  assert.equal(selectedVisibleIndex, 9);
+  assert.equal(selectedVisibleIndex, 4);
   assert.equal(visibleRows[selectedVisibleIndex].result.title, 'Overflow');
 
   selectedIndex = visibleRows[nextVisibleRowIndex(visibleRows, selectedVisibleIndex, -1)].resultIndex;
   selectedVisibleIndex = selectedVisibleRowIndex(visibleRows, selectedIndex);
-  assert.equal(selectedVisibleIndex, 8);
-  assert.equal(visibleRows[selectedVisibleIndex].result.title, 'Spotify');
-  assert.equal(selectedIndex, 9);
+  assert.equal(selectedVisibleIndex, 3);
+  assert.equal(visibleRows[selectedVisibleIndex].result.title, 'Delta');
+  assert.equal(selectedIndex, 3);
 
-  selectedIndex = visibleRows[nextVisibleRowIndex(visibleRows, selectedVisibleIndex, -1)].resultIndex;
+  selectedIndex = visibleRows[nextVisibleRowIndex(visibleRows, selectedVisibleIndex, 1)].resultIndex;
   selectedVisibleIndex = selectedVisibleRowIndex(visibleRows, selectedIndex);
-  assert.equal(selectedVisibleIndex, 7);
-  assert.equal(visibleRows[selectedVisibleIndex].result.title, 'Sound Settings');
-  assert.equal(selectedIndex, 8);
+  assert.equal(visibleRows[selectedVisibleIndex].result.title, 'Overflow');
+  assert.equal(selectedIndex, 4);
+
+  selectedIndex = visibleRows[nextVisibleRowIndex(visibleRows, selectedVisibleIndex, 1)].resultIndex;
+  selectedVisibleIndex = selectedVisibleRowIndex(visibleRows, selectedIndex);
+  assert.equal(selectedVisibleIndex, 5);
+  assert.equal(visibleRows[selectedVisibleIndex].result.title, 'Display Settings');
+  assert.equal(selectedIndex, 5);
 });
 
 test('search panel fallback polling is bounded with backoff', () => {

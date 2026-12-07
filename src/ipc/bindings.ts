@@ -179,6 +179,11 @@ export const commands = {
 	 */
 	previewCompletionSound: (sound: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_completion_sound", { sound }, options),
 	publishSearchPanel: (payload: SearchPanelPayload, options?: InvokeOptions) => __TAURI_INVOKE<void>("publish_search_panel", { payload }, options),
+	/**
+	 *  Arrow keys and pointer selection move only the highlight: this sends the tiny event instead of a full
+	 *  republish. The stored payload follows (when it is the same publish), so the polling fallback agrees.
+	 */
+	publishSearchPanelSelection: (selection: SearchPanelSelection, options?: InvokeOptions) => __TAURI_INVOKE<void>("publish_search_panel_selection", { selection }, options),
 	readStackBasicTextFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StackBasicTextFile>("read_stack_basic_text_file", { path }, options),
 	readStackFolder: (path: string, offset: SafeUsize, limit: SafeUsize | null, sessionId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StackFolderPage>("read_stack_folder", { path, offset, limit, sessionId }, options),
 	/**
@@ -1403,6 +1408,11 @@ export type SearchEngineResponse = {
 	 *  be applied as a result, whatever the sequence comparison says.
 	 */
 	superseded?: boolean,
+	/**
+	 *  The rows of this answer already travelled in the Complete progress event, so `results` is empty
+	 *  here on purpose (not "no matches"). The caller keeps the rows it received from that event.
+	 */
+	resultsDelivered?: boolean,
 };
 
 /**
@@ -1461,6 +1471,17 @@ export type SearchPanelResult = {
 	runCount: number | null,
 	topMost: boolean | null,
 	providerHealth: string | null,
+	/**  Per-scope reserve row (ACC-07): ranked below the global top N. */
+	reserve: boolean | null,
+};
+
+/**  Selection-only change: which row of the payload published under `sequence` is selected. */
+export type SearchPanelSelection = {
+	/**  The publish counter of the payload this selection belongs to; a safe integer. */
+	sequence: number | null,
+	index: number,
+	/**  Identity of the selected row, so the panel never selects a different row after a reorder. */
+	recordKey?: string | null,
 };
 
 /**  Payload of `search:prefill-requested`. */
@@ -1483,7 +1504,7 @@ export type SearchProviderHealthState = "ready" | "degraded" | "unavailable" | "
 
 export type SearchProviderId = "apps" | "openWindows" | "everything" | "settings" | "commands" | "calculator" | "web" | "bookmarks" | "localFolders" | "diagnostics" | "clipboard" | "windowActions" | "plugins";
 
-export type SearchProviderReasonCode = "notInitialized" | "sdkMissing" | "ipcUnavailable" | "emptyDataset" | "providerError";
+export type SearchProviderReasonCode = "notInitialized" | "sdkMissing" | "ipcUnavailable" | "emptyDataset" | "providerError" | "timeout";
 
 export type SearchProviderTiming = {
 	providerId: SearchProviderId,
@@ -1540,6 +1561,11 @@ export type SearchResult = {
 	titleHighlightData?: number[],
 	subtitleHighlightData?: number[],
 	iconUrl?: string | null,
+	/**
+	 *  Row from a per-scope reserve (ACC-07): ranked below the global top N but kept so every scope filter
+	 *  can show its best rows.
+	 */
+	reserve?: boolean,
 };
 
 export type SearchResultAction = { kind: "openApp"; path: string } | { kind: "focusWindow"; windowId: string } | { kind: "openFile"; path: string } | { kind: "openFolder"; path: string } | { kind: "runCommand"; commandId: string } | { kind: "openSetting"; uri: string } | { kind: "runControlPanel"; executable: string; args?: string[] | null } | { kind: "copyText"; text: string } | { kind: "openWebUrl"; url: string } | { kind: "openBookmark"; url: string } | 
@@ -2790,6 +2816,7 @@ export const COMMAND_NAMES = {
 	prepareStackLocalDrop: "prepare_stack_local_drop",
 	previewCompletionSound: "preview_completion_sound",
 	publishSearchPanel: "publish_search_panel",
+	publishSearchPanelSelection: "publish_search_panel_selection",
 	readStackBasicTextFile: "read_stack_basic_text_file",
 	readStackFolder: "read_stack_folder",
 	readTerminalHistory: "read_terminal_history",
@@ -3024,6 +3051,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"prepare_stack_local_drop": ["stack-popup"],
 	"preview_completion_sound": ["settings-panel"],
 	"publish_search_panel": ["top-bar"],
+	"publish_search_panel_selection": ["top-bar"],
 	"read_stack_basic_text_file": ["stack-popup"],
 	"read_stack_folder": ["stack-popup"],
 	"read_terminal_history": ["terminal-panel"],
@@ -3188,6 +3216,7 @@ export const EVENTS = {
 	searchPanelPinFolder: "search-panel:pin-folder",
 	searchPanelQuery: "search-panel:query",
 	searchPanelSelect: "search-panel:select",
+	searchPanelSelection: "search-panel:selection",
 	searchPanelUpdate: "search-panel:update",
 	stackPopupOpen: "stack-popup:open",
 	stackFolderChanged: "stack-popup:folder-changed",

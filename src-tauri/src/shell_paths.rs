@@ -226,6 +226,12 @@ fn shell_file_extension(path: &Path) -> Option<String> {
 }
 
 pub(crate) fn classify_app_launch_target(path: &str) -> Result<&str, String> {
+    // Store/MSIX apps: `shell:AppsFolder\<AUMID>` has no file to check; only a strictly valid AUMID passes.
+    if crate::search::providers::apps_folder::is_apps_folder_path(path) {
+        return crate::search::providers::apps_folder::apps_folder_aumid(path)
+            .map(|_| path)
+            .ok_or_else(|| "Application AUMID is invalid".to_string());
+    }
     if path.contains("://")
         || path.to_ascii_lowercase().starts_with("file:")
         || looks_like_protocol(path)

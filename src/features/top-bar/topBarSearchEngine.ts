@@ -2,6 +2,7 @@ import {
   searchEngine,
   searchEngineProgressToPanelPayload,
   searchEngineResponseToPanelPayload,
+  searchPanelStatusMessageFromResponse,
   type SearchEngineResponse,
   type SearchProgressPayload,
   type SearchProviderTiming
@@ -21,8 +22,10 @@ import {
 } from '../search/searchUxState';
 
 const PROVIDER_CACHE_RETRY_DELAY_MS = 220;
+const PROVIDER_CACHE_RETRY_MAX_DELAY_MS = 1_760;
 const PROVIDER_CACHE_RETRY_LIMIT = 8;
-const FRESHNESS_RETRY_DELAY_MS = 180;
+// Re-issue a request only after this much silence (no progress event) from the in-flight sequence.
+const FRESHNESS_SILENCE_MS = 600;
 
 type Request = { query: string; sequence: number };
 
@@ -54,6 +57,8 @@ export class SearchEngineRunner {
   #cacheRetryTimer: number | null = null;
   #cacheRetryQuery = '';
   #cacheRetryAttempts = 0;
+  /** Sequence of the last Complete progress event applied: the thin final response relies on it. */
+  #completedSequence = -1;
   readonly #host: SearchEngineHost;
 
   constructor(host: SearchEngineHost) {
@@ -165,6 +170,7 @@ export class SearchEngineRunner {
   #scheduleFreshnessRetry(request: Request) {
     const host = this.#host;
     this.cancelFreshnessRetry();
+    // Restarted by every progress event of this sequence, so a live request is never superseded.
     this.#freshnessTimer = window.setTimeout(() => {
       this.#freshnessTimer = null;
       if (
@@ -175,7 +181,7 @@ export class SearchEngineRunner {
       }
       this.#freshnessRetriedQuery = request.query;
       this.schedule(host.query);
-    }, FRESHNESS_RETRY_DELAY_MS);
+    }, FRESHNESS_SILENCE_MS);
   }
 
   #scheduleProviderCacheRetry(request: Request, providerTimings: SearchProviderTiming[] | undefined) {
@@ -196,12 +202,16 @@ export class SearchEngineRunner {
       this.#cacheRetryAttempts = 0;
     }
     if (this.#cacheRetryAttempts >= PROVIDER_CACHE_RETRY_LIMIT || this.#cacheRetryTimer !== null) return;
+    const delay = Math.min(
+      PROVIDER_CACHE_RETRY_DELAY_MS * 2 ** this.#cacheRetryAttempts,
+      PROVIDER_CACHE_RETRY_MAX_DELAY_MS
+    );
     this.#cacheRetryAttempts += 1;
     this.#cacheRetryTimer = window.setTimeout(() => {
       this.#cacheRetryTimer = null;
       if (!shouldApplySearchEngineResponse(request, host.query, this.queries.currentSequence())) return;
       this.schedule(host.query);
-    }, PROVIDER_CACHE_RETRY_DELAY_MS);
+    }, delay);
   }
 
   /** A failed search must not leave the previous query's rows on screen, inert. */
@@ -231,10 +241,14 @@ export class SearchEngineRunner {
     );
     host.setResults(nextResultSet.results, nextResultSet.query);
     if (payload.phase !== 'typing') host.resultsSequence = payload.sequence;
+    if (payload.phase === 'complete') this.#completedSequence = payload.sequence;
     this.applyStreamedSelection(payload.phase !== 'complete');
     host.status = nextPayload.statusMessage;
     host.queuePublish({ ...nextPayload, results: host.results, selectedIndex: host.selectedIndex });
-    this.#scheduleProviderCacheRetry({ query: payload.query, sequence: payload.sequence }, payload.providerTimings);
+    const progressed = { query: payload.query, sequence: payload.sequence };
+    if (payload.phase === 'complete' || payload.phase === 'error') this.cancelFreshnessRetry();
+    else this.#scheduleFreshnessRetry(progressed);
+    this.#scheduleProviderCacheRetry(progressed, payload.providerTimings);
   }
 
   async load(request: Request) {
@@ -262,6 +276,29 @@ export class SearchEngineRunner {
         host.query,
         this.queries.currentSequence()
       )) {
+        return;
+      }
+      if (response.resultsDelivered === true && response.results.length === 0) {
+        // Thin response (SB-11): the final rows travelled in the Complete progress event and the host
+        // already holds them. An empty array here means "delivered", never "no matches".
+        // Only once this very search's Complete event was applied: rows of an earlier run of the same query
+        // must not be published as this run's final answer.
+        if (this.#completedSequence === response.sequence) {
+          host.resultsSequence = response.sequence;
+          this.applyStreamedSelection(false);
+          host.status = searchPanelStatusMessageFromResponse(response, host.results);
+          host.queuePublish({
+            query: host.query.trim(),
+            results: host.results,
+            selectedIndex: host.selectedIndex,
+            statusMessage: host.status,
+            presentation: host.presentation,
+            phase: 'complete',
+            sequence: response.sequence
+          });
+        }
+        // Otherwise the Complete event has not arrived yet: it supplies the rows and the final publish.
+        this.#scheduleProviderCacheRetry({ query: response.query, sequence: response.sequence }, response.providerTimings);
         return;
       }
       const payload = searchEngineResponseToPanelPayload(response, host.selectedIndex, host.presentation);

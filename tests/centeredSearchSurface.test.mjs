@@ -120,7 +120,7 @@ test('centered search surface targets top-bar explicitly for cross-window search
   const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
   const queryEmit = source.match(/function queueQueryEmit\(value: string\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
   assert.match(source, /let queryInputSequence = 0;/);
-  assert.match(source, /const emitToTopBar = createSearchPanelEmitter\(\);/);
+  assert.match(source, /const emitToTopBar = createSearchPanelEmitter\(undefined,/);
   assert.match(source, /queueQueryEmit\(value\)/);
   assert.match(queryEmit, /queryInputSequence \+= 1;/);
   assert.match(queryEmit, /query: value/);

@@ -18,27 +18,67 @@ pub(crate) const MAX_USAGE_KEYS: usize = 1000;
 pub(crate) const MAX_USAGE_KEY_CHARS: usize = 256;
 pub(crate) const MAX_USAGE_COUNT: u32 = 1_000_000;
 
+/// Usage half-life: a count loses half its weight every this many days without use.
+const HALF_LIFE_DAYS: f64 = 30.0;
+
+/// One key's usage: the (decayed at `day`) count and the day it was last used (UTC days since the epoch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UsageEntry {
+    count: u32,
+    day: u32,
+}
+
+impl UsageEntry {
+    /// The count as of `today`: halves every `HALF_LIFE_DAYS`; a clock that ran backwards is zero age.
+    fn effective(self, today: u32) -> f64 {
+        let age = today.saturating_sub(self.day);
+        f64::from(self.count) * 0.5f64.powf(f64::from(age) / HALF_LIFE_DAYS)
+    }
+}
+
+/// Whole UTC days since the Unix epoch; a clock before the epoch reads as day 0.
+fn today_utc_days() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| u32::try_from(elapsed.as_secs() / 86_400).unwrap_or(u32::MAX))
+        .unwrap_or(0)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UsageBook {
-    counts: BTreeMap<String, u32>,
+    counts: BTreeMap<String, UsageEntry>,
 }
 
 impl UsageBook {
     /// One more activation of `key`. Empty and over-long keys are ignored; at the cap the least used
     /// OTHER key (ties: smallest key) makes room, so the key just recorded is never its own victim.
     pub(crate) fn record(&mut self, key: &str) {
+        self.record_on(key, today_utc_days());
+    }
+
+    /// [`Self::record`] on an explicit day: the old count decays to `today`, then one is added.
+    pub(crate) fn record_on(&mut self, key: &str, today: u32) {
         let chars = key.chars().count();
         if chars == 0 || chars > MAX_USAGE_KEY_CHARS {
             return;
         }
-        let count = self.counts.entry(key.to_string()).or_insert(0);
-        *count = count.saturating_add(1).min(MAX_USAGE_COUNT);
+        let previous = self.counts.get(key).copied();
+        let decayed = previous.map_or(0.0, |entry| entry.effective(today));
+        let count = ((decayed + 1.0).round() as u32).clamp(1, MAX_USAGE_COUNT);
+        // A clock set back never moves the stored day earlier (that would inflate the decayed count).
+        let day = previous.map_or(today, |entry| entry.day.max(today));
+        self.counts
+            .insert(key.to_string(), UsageEntry { count, day });
         if self.counts.len() > MAX_USAGE_KEYS {
             let victim = self
                 .counts
                 .iter()
                 .filter(|(other, _)| other.as_str() != key)
-                .min_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)))
+                .min_by(|a, b| {
+                    a.1.effective(today)
+                        .total_cmp(&b.1.effective(today))
+                        .then_with(|| a.0.cmp(b.0))
+                })
                 .map(|(other, _)| other.clone());
             if let Some(victim) = victim {
                 self.counts.remove(&victim);
@@ -46,13 +86,22 @@ impl UsageBook {
         }
     }
 
-    /// Ranking bonus: 0 for an unseen key, positive from the first use, monotonic, capped.
+    /// Ranking bonus: 0 for an unseen key, positive from the first use, capped, and fading to 0 as the
+    /// key goes unused.
     pub(crate) fn boost(&self, key: &str) -> i32 {
+        self.boost_on(key, today_utc_days())
+    }
+
+    pub(crate) fn boost_on(&self, key: &str, today: u32) -> i32 {
         match self.counts.get(key) {
-            None | Some(0) => 0,
-            Some(count) => {
-                let raw = 12.0 + 14.0 * f64::from(*count).log2();
-                (raw.round() as i32).min(MAX_USAGE_BOOST)
+            None => 0,
+            Some(entry) => {
+                let effective = entry.effective(today);
+                if effective <= 0.0 {
+                    return 0;
+                }
+                let raw = 12.0 + 14.0 * effective.log2();
+                (raw.round() as i32).clamp(0, MAX_USAGE_BOOST)
             }
         }
     }
@@ -61,13 +110,21 @@ impl UsageBook {
         let counts: Map<String, Value> = self
             .counts
             .iter()
-            .map(|(key, count)| (key.clone(), json!(count)))
+            .map(|(key, entry)| (key.clone(), json!({ "n": entry.count, "d": entry.day })))
             .collect();
         json!({ "version": 1, "counts": counts })
     }
 
     /// The exact shape the UI-state store validates; anything else is `None`.
     pub(crate) fn from_section_value(value: &Value) -> Option<Self> {
+        Self::from_section_value_on(value, today_utc_days())
+    }
+
+    /// Entries are `{"n","d"}`; a bare number is a legacy count and counts as used on `today`. Legacy
+    /// counts are re-stamped to `today` on every load until the next save writes `{"n","d"}`, so old
+    /// books get one fresh half-life instead of being discarded. A stored day after `today` (clock moved
+    /// back, or a hand-edited file) is clamped to `today`.
+    pub(crate) fn from_section_value_on(value: &Value, today: u32) -> Option<Self> {
         let object = value.as_object()?;
         if object.len() != 2 || object.get("version")?.as_u64() != Some(1) {
             return None;
@@ -77,16 +134,32 @@ impl UsageBook {
             return None;
         }
         let mut book = BTreeMap::new();
-        for (key, count) in counts {
+        for (key, entry) in counts {
             let chars = key.chars().count();
             if chars == 0 || chars > MAX_USAGE_KEY_CHARS {
                 return None;
             }
-            let count = u32::try_from(count.as_u64()?).ok()?;
+            let (count, day) = if let Some(entry) = entry.as_object() {
+                if entry.len() != 2 {
+                    return None;
+                }
+                (
+                    u32::try_from(entry.get("n")?.as_u64()?).ok()?,
+                    u32::try_from(entry.get("d")?.as_u64()?).ok()?,
+                )
+            } else {
+                (u32::try_from(entry.as_u64()?).ok()?, today)
+            };
             if count == 0 || count > MAX_USAGE_COUNT {
                 return None;
             }
-            book.insert(key.clone(), count);
+            book.insert(
+                key.clone(),
+                UsageEntry {
+                    count,
+                    day: day.min(today),
+                },
+            );
         }
         Some(Self { counts: book })
     }
@@ -192,3 +265,7 @@ pub(crate) fn record_activation(app_handle: &AppHandle, key: &str) -> Result<(),
 #[cfg(test)]
 #[path = "usage_tier3c_tests.rs"]
 mod tier3c_tests;
+
+#[cfg(test)]
+#[path = "usage_decay_tests.rs"]
+mod decay_tests;

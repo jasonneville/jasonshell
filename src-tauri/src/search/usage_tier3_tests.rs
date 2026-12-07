@@ -43,7 +43,7 @@ fn counts_saturate_instead_of_overflowing() {
     let mut book = UsageBook::from_section_value(&value).unwrap();
     book.record("a");
     let saved = book.to_section_value();
-    assert_eq!(saved["counts"]["a"], 1_000_000);
+    assert_eq!(saved["counts"]["a"]["n"], 1_000_000);
 }
 
 #[test]
@@ -103,10 +103,12 @@ fn the_section_value_has_the_exact_validated_shape_and_round_trips() {
     book.record("app:code");
     book.record("folder:work");
     let value = book.to_section_value();
-    assert_eq!(
-        value,
-        json!({ "version": 1, "counts": { "app:code": 2, "folder:work": 1 } })
-    );
+    assert_eq!(value["version"], 1);
+    let counts = value["counts"].as_object().expect("counts object");
+    assert_eq!(counts.len(), 2);
+    assert_eq!(counts["app:code"]["n"], 2);
+    assert_eq!(counts["folder:work"]["n"], 1);
+    assert!(counts["app:code"]["d"].is_u64(), "last-used day is stored");
     let restored = UsageBook::from_section_value(&value).unwrap();
     assert_eq!(restored.boost("app:code"), book.boost("app:code"));
     assert_eq!(restored.to_section_value(), value);

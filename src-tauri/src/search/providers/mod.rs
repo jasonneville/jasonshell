@@ -1,7 +1,11 @@
 pub(crate) mod apps;
+pub(crate) mod apps_folder;
+mod apps_watch;
 pub(crate) mod bookmarks;
 #[cfg(test)]
 mod bookmarks_tier1_tests;
+#[cfg(test)]
+mod bookmarks_refresh_tests;
 pub(crate) mod calculator;
 #[cfg(test)]
 mod calculator_tier1_tests;
@@ -9,7 +13,11 @@ pub(crate) mod clipboard;
 #[cfg(test)]
 mod clipboard_tier3_tests;
 pub(crate) mod everything;
+#[cfg(test)]
+pub(crate) mod everything_reliability_tests;
 pub(crate) mod local;
+#[cfg(test)]
+mod local_cache_tests;
 pub(crate) mod open_windows;
 pub(crate) mod plugins;
 #[cfg(test)]
