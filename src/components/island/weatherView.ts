@@ -1,6 +1,7 @@
 // View helpers for the island Weather tab: a defensive reader for the `weather_forecast` result and the small pieces of
 // geometry and text the pane draws. Pure functions, no IPC; the domain rules (units, labels, headlines) live in
 // src/features/island/weatherModel.ts.
+import { conditionFromCode, conditionLabel, formatLocalTime, formatTemp, type Units } from '../../features/island/weatherModel';
 
 export interface ForecastCurrent {
   tempC: number;
@@ -138,6 +139,84 @@ export function glyphFor(condition: string, isDay: boolean): 'clear' | 'night' |
   if (condition === 'clear') return isDay ? 'clear' : 'night';
   if (condition === 'partly') return isDay ? 'partly' : 'partly-night';
   return condition === 'fog' || condition === 'drizzle' || condition === 'rain' || condition === 'snow' || condition === 'storm' ? condition : 'cloudy';
+}
+
+export type CityRowGlyph = ReturnType<typeof glyphFor>;
+export interface CityRowInput {
+  /** Full city label ("Seattle, Washington, United States"). */
+  label: string;
+  isDefault: boolean;
+  isCurrent: boolean;
+  forecast: Forecast | null;
+  /** The last request failed; a row with data in hand still shows it. */
+  failed: boolean;
+  nowMs: number;
+  units: Units;
+  /** Today's low/high span across every loaded row: the shared scale of the range bars. */
+  span: { min: number; max: number } | null;
+}
+export interface CityRowView {
+  status: 'ready' | 'loading' | 'error';
+  glyph: CityRowGlyph | null;
+  sub: string;
+  temp: string;
+  low: string;
+  high: string;
+  bar: { left: number; width: number } | null;
+  now: number | null;
+  /** Accessible name of the row button. */
+  label: string;
+}
+
+/** One row of the saved-city picker: placeholders while loading, "Unavailable" on failure, never NaN or undefined. */
+export function cityRowView(input: CityRowInput): CityRowView {
+  const { label, isDefault, isCurrent, forecast, failed, nowMs, units, span } = input;
+  const join = (parts: string[]) => parts.filter(Boolean).join(', ');
+  const named = [label, isDefault ? 'default city' : ''];
+  const tail = isCurrent ? 'showing now' : '';
+  if (!forecast) {
+    return {
+      status: failed ? 'error' : 'loading', glyph: null, sub: failed ? 'Unavailable' : 'Loading',
+      temp: '–', low: '–', high: '–', bar: null, now: null,
+      label: join([...named, failed ? 'forecast unavailable' : 'loading forecast', tail])
+    };
+  }
+  const t = (celsius: number) => (Number.isFinite(celsius) ? formatTemp(celsius, units) : '–');
+  const { current } = forecast;
+  const today = forecast.daily[0];
+  const condition = conditionFromCode(current.weatherCode);
+  const conditionText = conditionLabel(condition, current.isDay);
+  const localTime = formatLocalTime(localIsoAt(nowMs, forecast.utcOffsetSeconds));
+  const temp = t(current.tempC);
+  const low = t(today.minC);
+  const high = t(today.maxC);
+  // No bar (and no now-dot) without a finite day range and scale: NaN never reaches a style.
+  const ranged = !!span && Number.isFinite(span.min) && Number.isFinite(span.max) && Number.isFinite(today.minC) && Number.isFinite(today.maxC);
+  return {
+    status: 'ready',
+    glyph: glyphFor(condition, current.isDay),
+    sub: [localTime, conditionText].filter(Boolean).join(' · '),
+    temp,
+    low,
+    high,
+    bar: ranged && span ? rangeBar(today.minC, today.maxC, span.min, span.max) : null,
+    now: ranged && span && Number.isFinite(current.tempC) ? percentIn(current.tempC, span.min, span.max) : null,
+    label: join([...named, temp, conditionText, `high ${high}`, `low ${low}`, localTime ? `local time ${localTime}` : '', tail])
+  };
+}
+
+/** Today's low/high span across the forecasts in hand (null before any has arrived). */
+export function todaySpan(forecasts: readonly (Forecast | null)[]): { min: number; max: number } | null {
+  const days = forecasts.map((forecast) => forecast?.daily[0])
+    .filter((day): day is ForecastDay => !!day && Number.isFinite(day.minC) && Number.isFinite(day.maxC));
+  if (days.length === 0) return null;
+  return { min: Math.min(...days.map((day) => day.minC)), max: Math.max(...days.map((day) => day.maxC)) };
+}
+
+/** Items whose label contains the trimmed query, case-insensitively; all of them for a blank query. */
+export function filterByLabel<T>(items: readonly T[], query: string, labelOf: (item: T) => string): T[] {
+  const needle = query.trim().toLowerCase();
+  return needle ? items.filter((item) => labelOf(item).toLowerCase().includes(needle)) : [...items];
 }
 
 /** The IPC error's WeatherError kind (`details.kind`), defaulting to a bad response. */

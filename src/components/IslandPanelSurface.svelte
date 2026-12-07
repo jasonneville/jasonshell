@@ -48,13 +48,15 @@
   /** Direction the incoming pane slides from; null = an instant swap (open, reduced motion). */
   let slide = $state<'left' | 'right' | null>(null);
   let managerOpen = $state(false);
+  /** The Weather tab's "Saved cities" slide-over (it handles its own keys, Escape included). */
+  let pickerOpen = $state(false);
   /** Media as it was when the panel last closed: a session that started playing since then opens on Media. */
   let closedMedia: { playing: boolean; key: string } | null = null;
   let mediaCheckUntil = 0;
   let persistedPending = false;
   const wheelStep = createWheelStepper(250);
   const weather = new WeatherController();
-  let weatherTab: { stepCity: (delta: -1 | 1) => void } | undefined = $state();
+  let weatherTab: { stepCity: (delta: -1 | 1) => void; closePicker: () => void } | undefined = $state();
 
   // ------------------------------------------------------------------------------------------------- media state
   const mediaFailed = $derived(media.error !== null || media.status === 'error');
@@ -264,6 +266,7 @@
     if (panelOpen) closedMedia = session ? { playing: session.status === 'playing', key: trackKey(session) } : { playing: false, key: '' };
     panelOpen = false;
     managerOpen = false;
+    pickerOpen = false;
     mediaCheckUntil = 0;
     releaseFeeds?.();
     releaseFeeds = null;
@@ -280,9 +283,14 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    // The city manager handles its own Escape (clear the search, then close) and prevents the default.
+    // The city manager and the city picker handle their own Escape (clear the text, then close) and prevent the default.
     if (event.defaultPrevented) return;
     if (event.key === 'Escape') {
+      if (pickerOpen) {
+        if (weatherTab) weatherTab.closePicker();
+        else pickerOpen = false;
+        return;
+      }
       if (managerOpen) {
         managerOpen = false;
         return;
@@ -290,7 +298,7 @@
       void invoke(IPC_COMMANDS.hideIslandPanel).catch((error) => console.error('Island panel: hide failed', error));
       return;
     }
-    if (managerOpen || isEditableTarget(event.target)) return;
+    if (managerOpen || pickerOpen || isEditableTarget(event.target)) return;
     if (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === 'PageDown' || event.key === 'PageUp')) {
       event.preventDefault();
       step(event.key === 'PageDown' ? 1 : -1);
@@ -377,7 +385,7 @@
     {panelId}
     idPrefix={uid}
     {peek}
-    inert={managerOpen}
+    inert={managerOpen || pickerOpen}
     onselect={(next, focus) => selectTab(next, { focus })}
     onstep={step}
     onwheel={handleWheel}
@@ -404,7 +412,7 @@
           onsend={send}
         />
       {:else}
-        <IslandWeatherTab bind:this={weatherTab} controller={weather} {units} bind:managerOpen />
+        <IslandWeatherTab bind:this={weatherTab} controller={weather} {units} bind:managerOpen bind:pickerOpen />
       {/if}
     </div>
   {/key}

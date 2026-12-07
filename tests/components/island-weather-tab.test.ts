@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
 import { setUiStateClientForTests, uiState } from '../../src/lib/uiState';
 import { createWeatherHarness, media, pinDate, stateWith, type WeatherHarness } from '../support/weatherPanelHarness';
-import { LONDON, NOW_MS, SEATTLE, TOKYO, forecastFor, weatherFailure } from '../support/weatherFixtures';
+import { LONDON, NOW_MS, SEATTLE, SPRINGFIELD_IL, TOKYO, forecastFor, weatherFailure } from '../support/weatherFixtures';
 import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
 
 // Weather tab of the island panel (window `island-panel`), forecast fixed at 2026-12-07 14:20 Seattle (UTC-8).
@@ -649,6 +649,93 @@ describe('city picker (V3 slide-over)', () => {
       await fireEvent.keyDown(dialog(), { key: ']' });
       await settle(80);
       expect(saves()).toHaveLength(0);
+    });
+  });
+
+  describe('state changes while the picker is open', () => {
+    const withCities = (...cities: Array<typeof SEATTLE>) => stateWith(cities, { units: 'metric', lastTab: 'weather', activeCityId: SEATTLE.id });
+    // jsdom has no inert reflection: Svelte sets the `inert` property, so read the property (or the attribute) up the ancestors.
+    const headerInert = () => { for (let el: Element | null = screen.getByTestId('island-carousel-header'); el; el = el.parentElement) if ((el as HTMLElement & { inert?: boolean }).inert === true || el.hasAttribute('inert')) return true; return false; };
+
+    it('cities dropping to zero close the picker and free the header; adding one later does not reopen it', async () => {
+      await readyThree();
+      expect(headerInert()).toBe(true);
+      h.seed(stateWith([], { units: 'metric', lastTab: 'weather' }));
+      await waitFor(pickerGone);
+      await waitFor(() => expect(headerInert()).toBe(false));
+      await screen.findByTestId('weather-empty');
+      h.seed(withCities(SEATTLE));
+      await screen.findByTestId('weather-temp');
+      await settle(100);
+      pickerGone();
+      expect(headerInert()).toBe(false);
+      expect(cityButton().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('a city with non-finite daily low/high never puts NaN in any row style, and the other rows keep their bars', async () => {
+      h.onForecast(({ latitude }) => {
+        const value = forecastFor();
+        if (latitude === TOKYO.latitude) { value.daily[0].minC = Number.NaN; value.daily[0].maxC = Number.NaN; }
+        return value;
+      });
+      await readyThree();
+      await settle(100);
+      const styled = Array.from(picker().querySelectorAll('[style]')).map((el) => el.getAttribute('style') ?? '');
+      expect(styled.join(' | ')).not.toMatch(/NaN|undefined|Infinity/);
+      expect(picker().innerHTML).not.toMatch(/NaN|Infinity/);
+      const bars = picker().querySelectorAll('.weather-picker-bar i');
+      expect(bars.length).toBeGreaterThanOrEqual(2);
+      for (const bar of Array.from(bars)) {
+        expect((bar as HTMLElement).style.left).toMatch(/^[\d.]+%$/);
+        expect((bar as HTMLElement).style.width).toMatch(/^[\d.]+%$/);
+      }
+    });
+
+    it('a city added while the picker is open gets exactly one forecast request', async () => {
+      await readyThree();
+      h.seed(withCities(SEATTLE, TOKYO, LONDON, SPRINGFIELD_IL));
+      await waitFor(() => expect(rowButtons()).toHaveLength(4));
+      await waitFor(() => expect(forecasts().filter((call) => call.latitude === SPRINGFIELD_IL.latitude)).toHaveLength(1));
+      await settle(120);
+      expect(forecasts().filter((call) => call.latitude === SPRINGFIELD_IL.latitude)).toHaveLength(1);
+      expect(forecasts()).toHaveLength(4);
+      await waitFor(() => expect(rowOf('Springfield').textContent).toContain('20°'));
+    });
+
+    it('removing the focused row externally moves focus to the filter; Escape then closes and returns focus to the city button', async () => {
+      await readyThree();
+      rowOf('Tokyo').focus();
+      expect(document.activeElement).toBe(rowOf('Tokyo'));
+      h.seed(withCities(SEATTLE, LONDON));
+      await waitFor(() => expect(rowButtons()).toHaveLength(2));
+      await waitFor(() => expect(document.activeElement).toBe(filter()));
+      expect(document.activeElement).not.toBe(document.body);
+      await key(filter(), 'Escape');
+      await waitFor(pickerGone);
+      await waitFor(() => expect(document.activeElement).toBe(cityButton()));
+      expect(hides()).toHaveLength(0);
+    });
+  });
+
+  describe('Enter in the filter', () => {
+    it.each(['', '   '])('with a blank filter (%j) does nothing: the picker stays and nothing is saved', async (blank) => {
+      await readyThree();
+      if (blank) await type(blank);
+      filter().focus();
+      await key(filter(), 'Enter');
+      await settle(100);
+      expect(picker()).toBeTruthy();
+      expect(saves()).toHaveLength(0);
+      expect(rowButtons()).toHaveLength(3);
+    });
+
+    it('with a query still picks the first match', async () => {
+      await readyThree();
+      await type('lon');
+      filter().focus();
+      await key(filter(), 'Enter');
+      await waitFor(() => expect(saves().at(-1)?.value.activeCityId).toBe(LONDON.id));
+      await waitFor(pickerGone);
     });
   });
 

@@ -4,24 +4,26 @@
     aqiLabel, cityLabel, compassPoint, conditionFromCode, conditionLabel, formatLocalTime, formatTemp, formatUpdated, formatWind,
     precipHeadline, sunTile, tempValue, uvLabel, type Units
   } from '../../features/island/weatherModel';
-  import { Button, IconButton, Skeleton } from '../../ui';
+  import { Button, Skeleton } from '../../ui';
   import WeatherCityManager from './WeatherCityManager.svelte';
+  import WeatherCityPicker from './WeatherCityPicker.svelte';
   import WeatherGlyph from './WeatherGlyph.svelte';
-  import type { WeatherController } from './weatherController.svelte';
+  import type { WeatherCity, WeatherController } from './weatherController.svelte';
   import { curvePoints, dayLabel, glyphFor, linePath, localIsoAt, percentIn, precipScale, rangeBar, userClock } from './weatherView';
 
-  // Weather tab of the island panel ("ambient sky"): the city pager, the hero (city and local time, temperature,
-  // condition line), the next-hour precipitation line, a 12-hour curve, five day ranges and four tiles, with "Updated",
-  // the unit toggle and "Cities" in the footer. Everything fits the fixed 380x600 window without scrolling. The sky
+  // Weather tab of the island panel ("ambient sky"): the city line (a button that opens the "Saved cities" slide-over,
+  // with the local time), the hero (temperature, condition line), the next-hour precipitation line, a 12-hour curve, five
+  // day ranges and four tiles, with "Updated" and the unit toggle in the footer. Everything fits the fixed 380x600 window without scrolling. The sky
   // behind it is painted by the surface. Data comes from the controller (Rust-owned state and forecasts).
   interface Props {
     controller: WeatherController;
     units: Units;
     managerOpen: boolean;
+    pickerOpen?: boolean;
   }
-  let { controller, units, managerOpen = $bindable(false) }: Props = $props();
+  let { controller, units, managerOpen = $bindable(false), pickerOpen = $bindable(false) }: Props = $props();
 
-  const uid = $props.id();
+  let cityButton: HTMLButtonElement | null | undefined = $state();
   let citiesButton: HTMLButtonElement | null | undefined = $state();
   let addButton: HTMLButtonElement | null | undefined = $state();
 
@@ -96,23 +98,37 @@
     ? `${entry.error === 'offline' ? 'Offline' : "Couldn't refresh"} · showing data from ${userClock(entry.receivedAt)}`
     : '');
 
-  function selectCity(index: number, focus = false) {
+  function selectCity(index: number) {
     const target = weather.cities[index];
     if (!target || target.id === city?.id) return;
     void controller.save((state) => ({ ...state, activeCityId: target.id }));
-    if (focus) void tick().then(() => document.getElementById(`${uid}-city-${index}`)?.focus());
   }
 
-  function handleCityKey(event: KeyboardEvent) {
-    const last = weather.cities.length - 1;
-    const target = event.key === 'ArrowRight' ? Math.min(last, cityIndex + 1)
-      : event.key === 'ArrowLeft' ? Math.max(0, cityIndex - 1)
-      : event.key === 'Home' ? 0
-      : event.key === 'End' ? last
-      : null;
-    if (target === null) return;
-    event.preventDefault();
-    selectCity(target, true);
+  async function focusCityButton() {
+    await tick();
+    (cityButton ?? citiesButton ?? addButton)?.focus();
+  }
+
+  /** Close the "Saved cities" picker and return focus to the city button (also the panel's Escape fallback). */
+  export function closePicker() {
+    pickerOpen = false;
+    void focusCityButton();
+  }
+
+  // With no cities left the picker has nothing to show (and its markup is gone): drop it, so it never pops back.
+  $effect(() => {
+    if (weather.cities.length === 0 && pickerOpen) pickerOpen = false;
+  });
+
+  function pickCity(target: WeatherCity) {
+    pickerOpen = false;
+    if (target.id !== city?.id) void controller.save((state) => ({ ...state, activeCityId: target.id }));
+    void focusCityButton();
+  }
+
+  function openManagerFromPicker() {
+    pickerOpen = false;
+    managerOpen = true;
   }
 
   function setUnits(next: Units) {
@@ -124,15 +140,14 @@
     if (city) controller.ensure(city, true);
   }
 
-  async function closeManager() {
+  function closeManager() {
     managerOpen = false;
-    await tick();
-    (citiesButton ?? addButton)?.focus();
+    void focusCityButton();
   }
 
-  /** "]" / "[" from the panel: step the shown city (clamped). */
+  /** "]" / "[" from the panel: step the shown city (clamped); a no-op while the picker or the manager is open. */
   export function stepCity(delta: -1 | 1) {
-    if (managerOpen || cityIndex < 0) return;
+    if (managerOpen || pickerOpen || cityIndex < 0) return;
     selectCity(Math.max(0, Math.min(weather.cities.length - 1, cityIndex + delta)));
   }
 </script>
@@ -158,121 +173,112 @@
       <Button class="weather-cities" variant="ghost" size="sm" bind:element={citiesButton} onclick={() => { managerOpen = true; }}>Cities</Button>
     </div>
   {:else}
-    <div class="weather-pager">
-      <IconButton size="sm" label="Previous city" tooltip="" disabled={cityIndex <= 0} onclick={() => stepCity(-1)}>
-        <WeatherGlyph name="chevron-left" size={14} />
-      </IconButton>
-      <div class="weather-city-dots" role="tablist" aria-label="Saved cities" tabindex="-1" onkeydown={handleCityKey}>
-        {#each weather.cities as saved, index (saved.id)}
-          <button
-            type="button"
-            class="weather-city-dot"
-            role="tab"
-            id={`${uid}-city-${index}`}
-            aria-selected={saved.id === city?.id}
-            aria-label={`${cityLabel(saved)}${saved.id === weather.defaultCityId ? ' (default)' : ''}`}
-            tabindex={saved.id === city?.id ? 0 : -1}
-            onclick={() => selectCity(index)}
-          ></button>
-        {/each}
-      </div>
-      <IconButton size="sm" label="Next city" tooltip="" disabled={cityIndex < 0 || cityIndex >= weather.cities.length - 1} onclick={() => stepCity(1)}>
-        <WeatherGlyph name="chevron-right" size={14} />
-      </IconButton>
-    </div>
+    <div class="weather-main" inert={pickerOpen}>
+      <p class="weather-city" data-testid="weather-city">
+        {#if city && city.id === weather.defaultCityId}<span class="weather-star" aria-hidden="true">★</span><span class="weather-sr">Default city: </span>{/if}<button
+          type="button"
+          class="weather-city-button"
+          aria-haspopup="dialog"
+          aria-expanded={pickerOpen}
+          aria-label={`${city ? cityLabel(city) : ''}. Change city`}
+          bind:this={cityButton}
+          onclick={() => { pickerOpen = true; }}
+        ><span class="weather-city-name">{city ? cityLabel(city) : ''}</span><WeatherGlyph name="down" size={12} /></button>
+        {#if view?.localTime}<span class="weather-city-time">· {view.localTime}</span>{/if}
+      </p>
 
-    {#if view}
-      {#if banner}
-        <div class="weather-banner" data-testid="weather-banner" role="status">
-          <span class="weather-banner-text">{banner}</span>
+      {#if view}
+        {#if banner}
+          <div class="weather-banner" data-testid="weather-banner" role="status">
+            <span class="weather-banner-text">{banner}</span>
+            <Button size="sm" onclick={retry}>Retry</Button>
+          </div>
+        {/if}
+        <div class="weather-data">
+          <div class="weather-hero">
+            <p class="weather-temp" data-testid="weather-temp">{view.temp}</p>
+            <p class="weather-condition" data-testid="weather-condition">{view.conditionText}</p>
+          </div>
+
+          <div class="weather-precip" data-testid="weather-precip">
+            <span class={['weather-precip-dot', view.wet && 'is-wet']} aria-hidden="true"></span>
+            <span class="weather-precip-text">{view.precip}</span>
+            <span class="weather-precip-bars" aria-hidden="true">
+              {#each view.bars as scale, index (index)}
+                <i data-testid="weather-precip-bar" class={[scale === 0 && 'is-dry']} style:transform={`scaleY(${Math.max(scale, 0.12).toFixed(3)})`}></i>
+              {/each}
+            </span>
+          </div>
+
+          {#if view.points.length}
+            <svg class="weather-curve" viewBox={`0 0 ${CURVE_WIDTH} 70`} role="img" aria-label={view.curveLabel}>
+              <path class="weather-curve-area" d={`${view.path} L${view.points.at(-1)?.x.toFixed(1)} 56 L${view.points[0].x.toFixed(1)} 56 Z`} />
+              <path class="weather-curve-line" d={view.path} vector-effect="non-scaling-stroke" />
+              {#each view.points as point, index (index)}
+                {#if point.marked}
+                  <circle class="weather-curve-dot" cx={point.x} cy={point.y} r="2.5" />
+                  <text class="weather-curve-temp" x={point.x} y={point.y - 7} text-anchor="middle">{Math.round(point.temp)}°</text>
+                  <text class="weather-curve-hour" x={point.x} y="68" text-anchor="middle">{point.label}</text>
+                {/if}
+              {/each}
+            </svg>
+          {/if}
+
+          <ul class="weather-days" aria-label="5-day forecast">
+            {#each view.days as day (day.key)}
+              <li class="weather-day" data-testid="weather-day">
+                <span class="weather-day-name">{day.name}</span>
+                <WeatherGlyph name={day.glyph} size={18} label={day.condition} />
+                <span class="weather-day-low">{day.low}</span>
+                <span class="weather-day-range" aria-hidden="true">
+                  <i style:left={`${day.bar.left}%`} style:width={`${day.bar.width}%`}></i>
+                  {#if day.now !== null}<em data-now-dot style:left={`${day.now}%`}></em>{/if}
+                </span>
+                <span class="weather-day-high">{day.high}</span>
+              </li>
+            {/each}
+          </ul>
+
+          <div class="weather-tiles">
+            <div class="weather-tile" data-testid="weather-tile-wind">
+              <span class="weather-tile-key">Wind</span><b>{view.wind}</b><span class="weather-tile-detail">{[view.direction, view.gust ? `gusts ${view.gust}` : ''].filter(Boolean).join(' · ')}</span>
+            </div>
+            <div class="weather-tile" data-testid="weather-tile-uv">
+              <span class="weather-tile-key">UV</span><b>{view.uv}</b><span class="weather-tile-detail">{view.uvDetail}</span>
+            </div>
+            <div class="weather-tile" data-testid="weather-tile-sun">
+              <span class="weather-tile-key">{view.sun.label}</span><b>{view.sun.time || '–'}</b><span class="weather-tile-detail">{view.sun.detail}</span>
+            </div>
+            <div class="weather-tile" data-testid="weather-tile-humidity">
+              <span class="weather-tile-key">Humidity</span><b>{view.humidity}</b><span class="weather-tile-detail">{view.aqi}</span>
+            </div>
+          </div>
+        </div>
+      {:else if entry?.error}
+        <div class="weather-error" data-testid="weather-error" role="alert">
+          <WeatherGlyph name="offline" size={20} />
+          <p class="weather-error-title">Weather unavailable</p>
+          <p class="weather-error-text">{entry.error === 'offline' ? 'The weather service could not be reached.' : 'The weather service did not answer properly.'} Your cities are kept.</p>
           <Button size="sm" onclick={retry}>Retry</Button>
         </div>
+      {:else}
+        <div class="weather-loading" data-testid="weather-loading">
+          <span class="weather-sr" role="status">Loading the forecast</span>
+          <Skeleton class="weather-loading-hero" lines={2} height="16px" />
+          <Skeleton class="weather-loading-block" lines={1} height="72px" />
+          <Skeleton class="weather-loading-rows" lines={5} height="14px" />
+        </div>
       {/if}
-      <div class="weather-data">
-        <div class="weather-hero">
-          <p class="weather-city" data-testid="weather-city">
-            {#if city && city.id === weather.defaultCityId}<span class="weather-star" aria-hidden="true">★</span><span class="weather-sr">Default city: </span>{/if}<span class="weather-city-name" title={city ? cityLabel(city) : ''}>{city ? cityLabel(city) : ''}</span>
-            {#if view.localTime}<span class="weather-city-time">· {view.localTime}</span>{/if}
-          </p>
-          <p class="weather-temp" data-testid="weather-temp">{view.temp}</p>
-          <p class="weather-condition" data-testid="weather-condition">{view.conditionText}</p>
-        </div>
 
-        <div class="weather-precip" data-testid="weather-precip">
-          <span class={['weather-precip-dot', view.wet && 'is-wet']} aria-hidden="true"></span>
-          <span class="weather-precip-text">{view.precip}</span>
-          <span class="weather-precip-bars" aria-hidden="true">
-            {#each view.bars as scale, index (index)}
-              <i data-testid="weather-precip-bar" class={[scale === 0 && 'is-dry']} style:transform={`scaleY(${Math.max(scale, 0.12).toFixed(3)})`}></i>
-            {/each}
-          </span>
-        </div>
-
-        {#if view.points.length}
-          <svg class="weather-curve" viewBox={`0 0 ${CURVE_WIDTH} 70`} role="img" aria-label={view.curveLabel}>
-            <path class="weather-curve-area" d={`${view.path} L${view.points.at(-1)?.x.toFixed(1)} 56 L${view.points[0].x.toFixed(1)} 56 Z`} />
-            <path class="weather-curve-line" d={view.path} vector-effect="non-scaling-stroke" />
-            {#each view.points as point, index (index)}
-              {#if point.marked}
-                <circle class="weather-curve-dot" cx={point.x} cy={point.y} r="2.5" />
-                <text class="weather-curve-temp" x={point.x} y={point.y - 7} text-anchor="middle">{Math.round(point.temp)}°</text>
-                <text class="weather-curve-hour" x={point.x} y="68" text-anchor="middle">{point.label}</text>
-              {/if}
-            {/each}
-          </svg>
-        {/if}
-
-        <ul class="weather-days" aria-label="5-day forecast">
-          {#each view.days as day (day.key)}
-            <li class="weather-day" data-testid="weather-day">
-              <span class="weather-day-name">{day.name}</span>
-              <WeatherGlyph name={day.glyph} size={18} label={day.condition} />
-              <span class="weather-day-low">{day.low}</span>
-              <span class="weather-day-range" aria-hidden="true">
-                <i style:left={`${day.bar.left}%`} style:width={`${day.bar.width}%`}></i>
-                {#if day.now !== null}<em data-now-dot style:left={`${day.now}%`}></em>{/if}
-              </span>
-              <span class="weather-day-high">{day.high}</span>
-            </li>
-          {/each}
-        </ul>
-
-        <div class="weather-tiles">
-          <div class="weather-tile" data-testid="weather-tile-wind">
-            <span class="weather-tile-key">Wind</span><b>{view.wind}</b><span class="weather-tile-detail">{[view.direction, view.gust ? `gusts ${view.gust}` : ''].filter(Boolean).join(' · ')}</span>
-          </div>
-          <div class="weather-tile" data-testid="weather-tile-uv">
-            <span class="weather-tile-key">UV</span><b>{view.uv}</b><span class="weather-tile-detail">{view.uvDetail}</span>
-          </div>
-          <div class="weather-tile" data-testid="weather-tile-sun">
-            <span class="weather-tile-key">{view.sun.label}</span><b>{view.sun.time || '–'}</b><span class="weather-tile-detail">{view.sun.detail}</span>
-          </div>
-          <div class="weather-tile" data-testid="weather-tile-humidity">
-            <span class="weather-tile-key">Humidity</span><b>{view.humidity}</b><span class="weather-tile-detail">{view.aqi}</span>
-          </div>
-        </div>
+      <div class="weather-footer">
+        {#if view}<span class="weather-updated" data-testid="weather-updated">{view.updated}</span>{:else}<span></span>{/if}
+        {@render unitToggle()}
       </div>
-    {:else if entry?.error}
-      <div class="weather-error" data-testid="weather-error" role="alert">
-        <WeatherGlyph name="offline" size={20} />
-        <p class="weather-error-title">Weather unavailable</p>
-        <p class="weather-error-text">{entry.error === 'offline' ? 'The weather service could not be reached.' : 'The weather service did not answer properly.'} Your cities are kept.</p>
-        <Button size="sm" onclick={retry}>Retry</Button>
-      </div>
-    {:else}
-      <div class="weather-loading" data-testid="weather-loading">
-        <span class="weather-sr" role="status">Loading the forecast</span>
-        <Skeleton class="weather-loading-hero" lines={2} height="16px" />
-        <Skeleton class="weather-loading-block" lines={1} height="72px" />
-        <Skeleton class="weather-loading-rows" lines={5} height="14px" />
-      </div>
-    {/if}
-
-    <div class="weather-footer">
-      {#if view}<span class="weather-updated" data-testid="weather-updated">{view.updated}</span>{:else}<span></span>{/if}
-      {@render unitToggle()}
-      <Button class="weather-cities" variant="ghost" size="sm" bind:element={citiesButton} onclick={() => { managerOpen = true; }}>Cities</Button>
     </div>
+
+    {#if pickerOpen}
+      <WeatherCityPicker {controller} {units} onpick={pickCity} onclose={closePicker} onmanage={openManagerFromPicker} />
+    {/if}
   {/if}
 
   {#if managerOpen}
@@ -298,55 +304,53 @@
     width: 1px;
   }
 
-  /* ---- city pager */
-  .weather-pager {
+  /* The content behind the city picker; inert while it is open. Its children stay flex items of the tab. */
+  .weather-main {
+    display: contents;
+  }
+
+  /* ---- city line: the city button (opens "Saved cities") and its local time */
+  .weather-city {
     align-items: center;
+    align-self: center;
+    color: var(--js-fg-strong);
     display: flex;
+    font: var(--js-type-body-strong);
     gap: var(--js-space-1);
-  }
-
-  .weather-pager :global(.js-button) {
-    color: var(--js-fg-muted);
-  }
-
-  .weather-city-dots {
-    align-items: center;
-    display: flex;
-    flex: 1 1 auto;
     justify-content: center;
+    margin: 0;
+    max-width: 100%;
+    min-width: 0;
   }
 
-  .weather-city-dots:focus {
-    outline: none;
-  }
-
-  .weather-city-dot {
+  .weather-city-button {
     align-items: center;
     background: transparent;
-    border: 0;
-    border-radius: var(--js-radius-full);
+    border: 1px solid transparent;
+    border-radius: var(--js-radius-sm);
+    color: inherit;
     cursor: pointer;
     display: inline-flex;
-    height: var(--js-target-min);
-    justify-content: center;
-    padding: 0;
-    width: calc(var(--js-space-4) + var(--js-space-1));
+    font: inherit;
+    gap: var(--js-space-1);
+    min-height: var(--js-control-md);
+    min-width: 0;
+    padding: 0 var(--js-space-1-5);
   }
 
-  .weather-city-dot::before {
-    background: var(--js-fg-subtle);
-    border-radius: var(--js-radius-full);
-    content: '';
-    height: var(--js-space-1-5);
-    opacity: 0.55;
-    transition: width var(--js-duration-slow) var(--js-ease-decelerate), opacity var(--js-duration-normal) var(--js-ease-standard);
-    width: var(--js-space-1-5);
+  .weather-city-button:hover,
+  .weather-city-button[aria-expanded='true'] {
+    background: var(--js-fill-hover);
   }
 
-  .weather-city-dot[aria-selected='true']::before {
-    background: var(--js-fg-strong);
-    opacity: 1;
-    width: var(--js-space-4);
+  .weather-city-button:focus-visible {
+    outline: 2px solid var(--js-stroke-focus);
+    outline-offset: 1px;
+  }
+
+  .weather-city-button :global(.weather-glyph) {
+    color: var(--js-fg-muted);
+    flex: 0 0 auto;
   }
 
   /* ---- hero */
@@ -367,15 +371,6 @@
   .weather-hero p {
     margin: 0;
     max-width: 100%;
-  }
-
-  .weather-city {
-    align-items: baseline;
-    color: var(--js-fg-strong);
-    display: flex;
-    font: var(--js-type-body-strong);
-    gap: var(--js-space-1);
-    min-width: 0;
   }
 
   .weather-star {
@@ -731,12 +726,8 @@
   }
 
   @media (forced-colors: active) {
-    .weather-city-dot::before {
-      background: CanvasText;
-    }
-
-    .weather-city-dot[aria-selected='true']::before {
-      background: Highlight;
+    .weather-city-button {
+      border-color: CanvasText;
     }
 
     .weather-temp,
