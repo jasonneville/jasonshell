@@ -1,5 +1,7 @@
 # P03 native evidence packet template
 
+> **Superseded 2026-12-06:** the P03 experiment harness (`npm run p03:experiment`, `stack_text_p03` example, p03 Vite entry) was removed as a dead experiment. Kept as historical record only.
+
 Packet status: **BLOCKED — unsigned template**
 
 | Field | Recorded value |

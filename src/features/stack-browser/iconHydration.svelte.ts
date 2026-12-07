@@ -121,8 +121,8 @@ export class StackIconHydration {
     const core = this.core;
     if (core.disposed || loadSequence !== core.folderLoadSequence || folderPath !== core.view.currentPath) return;
     const onScreen = new Set(core.view.entries.map((entry) => entry.path));
-    const visiblePaths = core.c.viewport.virtualWindow.rows
-      .map((row) => row.item)
+    const rendered = core.c.spread.active ? core.c.spread.renderedEntries() : core.c.viewport.virtualWindow.rows.map((row) => row.item);
+    const visiblePaths = rendered
       .filter((entry) => onScreen.has(entry.path) && !entry.iconUrl && !this.cache.has(normalizeIconCacheKey(entry.path)))
       .map((entry) => entry.path);
     this.queue.promote(visiblePaths);

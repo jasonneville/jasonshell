@@ -50,6 +50,9 @@ export function installBottomBarEnv(options: { windows?: TaskWindow[]; launchers
     ...uiState.handlers,
     request_taskbar_windows_refresh: () => undefined,
     allocate_task_preview_request_id: () => ++previewId,
+    // H4: show allocates natively when requestId is omitted and RETURNS the id it used; hide takes no id.
+    show_task_window_preview: ({ request }) => (request as { requestId?: number }).requestId ?? ++previewId,
+    hide_task_window_preview: () => undefined,
     resize_shell_bar: ({ request }) => request,
     save_shell_bar_height: ({ request }) => {
       const saved = { ...settings, ui: { ...settings.ui, bottomBarHeightLogical: (request as { heightLogical: number }).heightLogical } };

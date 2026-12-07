@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>JasonShell: network status hover card mockups</title>
+<style>
+  :root {
+    color-scheme: dark;
+    /* Mirrors the default dark theme in src/app.css */
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --surface: rgba(13, 17, 27, 0.985);
+    --raised: #181e2b;            /* --js-color-surface-raised rgba(24,30,43,.985) */
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(138, 167, 255, 0.16);
+    --active: rgba(138, 167, 255, 0.24);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #8aa7ff;
+    --accent-soft: rgba(138, 167, 255, 0.18);
+    --accent-border: rgba(138, 167, 255, 0.54);
+    --ok: #5cd695;
+    --ok-soft: rgba(92, 214, 149, 0.18);
+    --ok-border: rgba(92, 214, 149, 0.42);
+    --warn: #ffd54f;
+    --warn-soft: rgba(245, 191, 92, 0.18);
+    --warn-border: rgba(245, 191, 92, 0.44);
+    --err: #ff7789;
+    --err-soft: rgba(255, 84, 104, 0.15);
+    --err-border: rgba(255, 119, 137, 0.46);
+    --unlit: rgba(227, 235, 255, 0.18);
+    --shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.48);
+    --shadow-big: 0 14px 36px rgba(0, 0, 0, 0.58);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 10px;
+    --font: 'Google Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --bar-h: 24px;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code, .mono { font-family: var(--mono); font-size: 11px; }
+
+  .page { max-width: 1320px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 980px; }
+  .notes { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 0; }
+  .toc a { color: var(--text); text-decoration: none; font-size: 12px; padding: 4px 10px; border: 1px solid var(--border-soft); border-radius: 999px; background: var(--overlay); }
+  .toc a:hover { background: var(--hover); border-color: var(--accent-border); }
+
+  section.mock { margin-top: 40px; padding-top: 22px; border-top: 1px solid var(--border-soft); }
+  .mock-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; }
+  .mock-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .mock-head .num { color: var(--accent); font-family: var(--mono); font-size: 12px; }
+  .rationale { margin: 6px 0 0; color: var(--muted); max-width: 980px; }
+  .data-line { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); }
+  .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border); background: var(--overlay); color: var(--text); white-space: nowrap; }
+  .tag.today { border-color: var(--ok-border); background: var(--ok-soft); color: var(--ok); }
+  .tag.new { border-color: var(--warn-border); background: var(--warn-soft); color: var(--warn); }
+  .tag.act { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+
+  /* Live stage */
+  .stage-wrap { margin-top: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .stage-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; padding: 2px; border-radius: 999px; border: 1px solid var(--border-soft); background: var(--overlay); }
+  .seg label { position: relative; padding: 3px 11px; border-radius: 999px; cursor: pointer; color: var(--muted); font-size: 12px; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg label:has(input:checked) { background: var(--active); color: var(--strong); }
+  .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .stage { position: relative; height: 380px; border-radius: var(--r-lg); border: 1px solid var(--border-soft); overflow: hidden;
+    background:
+      radial-gradient(900px 300px at 20% 110%, rgba(90, 110, 190, 0.18), transparent 60%),
+      radial-gradient(600px 260px at 90% 120%, rgba(70, 160, 150, 0.12), transparent 60%),
+      #0b0f18; }
+  .stage .hint { position: absolute; left: 14px; bottom: 10px; font-size: 11.5px; color: var(--subtle); }
+
+  /* Mock top bar (TopBar.css proportions) */
+  .tb { display: flex; align-items: center; gap: 6px; min-height: var(--bar-h); padding: 0 12px; background: var(--raised); border-bottom: 1px solid var(--border-soft); font-size: 11.5px; color: var(--text); position: relative; z-index: 5; }
+  .tb .left { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .tb .logo { width: 10px; height: 10px; border-radius: 3px; background: linear-gradient(135deg, var(--accent), #6be0c4); }
+  .tb .spacer { flex: 1; }
+  .tb .island { padding: 1px 10px; border-radius: 999px; background: var(--overlay); border: 1px solid var(--border-soft); color: var(--muted); font-size: 11px; }
+  .tb .group { display: flex; align-items: center; gap: 2px; }
+  .tb-btn { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); cursor: default; font-size: 11px; line-height: 1; }
+  .tb-btn:hover { background: var(--hover); }
+  .tb-btn .pct { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .clock { display: inline-flex; gap: 6px; align-items: baseline; padding: 0 8px; font-variant-numeric: tabular-nums; }
+  .clock .d { color: var(--muted); font-size: 10.5px; }
+  .g { display: inline-block; width: 14px; height: 14px; flex: 0 0 auto; vertical-align: middle; }
+
+  /* Hover target + card */
+  .nw { position: relative; display: inline-flex; }
+  .nw-trigger { position: relative; }
+  .nw-trigger.is-offline { color: var(--muted); }
+  .nw.open .nw-trigger, .nw-trigger.pinned { background: var(--active); border-color: var(--accent-border); }
+  .nw-trigger .badge { position: absolute; right: 3px; top: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 1.5px var(--raised); }
+  .nw-trigger.focus-demo { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .nw-card { position: absolute; top: calc(100% + 6px); right: var(--shift, -118px); width: var(--w, 300px); max-width: calc(100vw - 32px);
+    background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-big), var(--inset);
+    padding: 12px; color: var(--text); font-size: 12px; line-height: 1.4; text-align: left; z-index: 30;
+    opacity: 0; visibility: hidden; transform: translateY(-4px);
+    transition: opacity .12s ease, transform .16s var(--ease), visibility 0s linear .16s; }
+  .nw-card::before { content: ''; position: absolute; left: 0; right: 0; top: -9px; height: 9px; } /* pointer bridge */
+  .nw.open > .nw-card { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+  .nw-card.static { position: relative; top: auto; right: auto; opacity: 1; visibility: visible; transform: none; transition: none; }
+  @media (prefers-reduced-motion: reduce) { .nw-card { transform: none !important; transition: opacity .01s, visibility 0s; } }
+
+  /* Pinned previews */
+  .pins-title { margin: 14px 0 6px; font-size: 12px; color: var(--subtle); text-transform: uppercase; letter-spacing: .06em; }
+  .pins { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  .pin { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .pin-bar { display: flex; align-items: center; gap: 2px; padding: 2px 8px; min-height: var(--bar-h); background: var(--raised); border: 1px solid var(--border-soft); border-radius: var(--r-sm); font-size: 11px; color: var(--muted); }
+  .pin-cap { align-self: stretch; font-size: 11px; color: var(--subtle); display: flex; justify-content: space-between; gap: 8px; }
+  .pin-cap b { color: var(--muted); font-weight: 600; }
+
+  /* Shared card atoms */
+  .row { display: flex; align-items: center; gap: 8px; }
+  .between { justify-content: space-between; }
+  .title { font-size: 13px; font-weight: 600; color: var(--strong); }
+  .sub { color: var(--muted); font-size: 11.5px; }
+  .subtle { color: var(--subtle); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--subtle); flex: 0 0 auto; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .err { color: var(--err); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); } .dot.acc { background: var(--accent); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; border: 1px solid var(--border-soft); background: var(--overlay); color: var(--muted); white-space: nowrap; }
+  .chip.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+  .chip.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-soft); }
+  .chip.err { color: var(--err); border-color: var(--err-border); background: var(--err-soft); }
+  .chip.acc { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+  .sep { height: 1px; background: var(--border-soft); margin: 10px -12px; }
+  dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+  dl.kv dt { color: var(--subtle); font-size: 11px; white-space: nowrap; }
+  dl.kv dd { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--text); text-align: right; overflow-wrap: anywhere; }
+  .ico-disc { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: 0 0 auto; }
+  .ico-disc .g { width: 18px; height: 18px; }
+  .ico-disc.ok { background: var(--ok-soft); color: var(--ok); }
+  .ico-disc.warn { background: var(--warn-soft); color: var(--warn); }
+  .ico-disc.err { background: var(--err-soft); color: var(--err); }
+  .ico-disc.mute { background: var(--overlay); color: var(--subtle); }
+
+  /* M3 dial */
+  .dial { position: relative; width: 112px; height: 100px; flex: 0 0 auto; }
+  .dial svg { width: 112px; height: 100px; }
+  .dial .val { position: absolute; inset: 26px 0 auto; text-align: center; }
+  .dial .val b { display: block; font-size: 20px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .dial .val span { font-size: 10.5px; color: var(--muted); }
+  .minis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+  .mini { padding: 6px 8px; border-radius: var(--r-md); background: var(--overlay); border: 1px solid var(--border-soft); }
+  .mini small { display: block; font-size: 10px; color: var(--subtle); text-transform: uppercase; letter-spacing: .05em; }
+  .mini b { font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* M4 traffic */
+  .spark-row { display: grid; grid-template-columns: 62px 1fr; gap: 8px; align-items: center; margin-top: 8px; }
+  .spark-row .lbl { font-size: 10.5px; color: var(--subtle); }
+  .spark-row .lbl b { display: block; font-size: 12.5px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .spark { width: 100%; height: 34px; display: block; }
+  .lat-dots { display: flex; gap: 2px; align-items: flex-end; height: 14px; }
+  .lat-dots i { width: 3px; border-radius: 1px; background: var(--ok); opacity: .8; }
+
+  /* M5 route */
+  .route { display: grid; grid-template-columns: auto 1fr auto 1fr auto; align-items: start; gap: 0; margin: 6px 0 2px; }
+  .node { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; text-align: center; }
+  .node .ico-disc { width: 30px; height: 30px; }
+  .node .n { font-size: 11px; color: var(--text); font-weight: 600; }
+  .node .m { font-family: var(--mono); font-size: 9.5px; color: var(--subtle); white-space: nowrap; }
+  .link { position: relative; height: 30px; display: flex; align-items: center; }
+  .link::before { content: ''; position: absolute; left: -2px; right: -2px; top: 50%; border-top: 2px solid var(--ok); opacity: .75; }
+  .link.bad::before { border-top: 2px dashed var(--err); }
+  .link.off::before { border-top: 2px dashed var(--unlit); }
+  .link span { position: relative; margin: -26px auto 0; font-size: 10px; color: var(--muted); white-space: nowrap; font-family: var(--mono); }
+  .link .x { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 14px; height: 14px; border-radius: 50%; background: var(--raised); border: 1px solid var(--err-border); color: var(--err); font-size: 10px; line-height: 12px; text-align: center; }
+  .verdict { margin-top: 10px; padding: 6px 9px; border-radius: var(--r-md); font-size: 11.5px; display: flex; gap: 6px; align-items: center; }
+  .verdict.ok { background: var(--ok-soft); color: var(--ok); }
+  .verdict.warn { background: var(--warn-soft); color: var(--warn); }
+  .verdict.err { background: var(--err-soft); color: var(--err); }
+
+  /* M6 adapters */
+  .ad { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; padding: 7px 8px; border-radius: var(--r-md); border: 1px solid transparent; }
+  .ad + .ad { margin-top: 3px; }
+  .ad.active { background: var(--accent-soft); border-color: var(--accent-border); }
+  .ad.active.warn-b { background: var(--warn-soft); border-color: var(--warn-border); }
+  .ad .g { width: 16px; height: 16px; color: var(--muted); }
+  .ad.active .g { color: var(--strong); }
+  .ad .n { font-size: 12px; color: var(--text); font-weight: 600; }
+  .ad .s { font-size: 10.5px; color: var(--subtle); }
+  .ad.dim .n { color: var(--muted); font-weight: 500; }
+
+  /* M7 chips */
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+
+  /* M8 uptime */
+  .big { font-size: 18px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; }
+  .ribbon { display: flex; height: 14px; border-radius: 4px; overflow: hidden; margin-top: 10px; gap: 1px; background: var(--border-soft); }
+  .ribbon i { display: block; height: 100%; }
+  .ribbon i.ok { background: rgba(92, 214, 149, .7); } .ribbon i.warn { background: rgba(255, 213, 79, .75); } .ribbon i.err { background: rgba(255, 119, 137, .8); } .ribbon i.unk { background: rgba(227, 235, 255, .14); }
+  .ticks { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--subtle); margin-top: 3px; font-family: var(--mono); }
+  .legend { display: flex; gap: 10px; margin-top: 8px; font-size: 10.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+
+  /* M9 inspector */
+  .insp { font-family: var(--mono); font-size: 11px; background: rgba(7, 10, 17, 0.82); border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 6px 0; }
+  .insp .l { display: grid; grid-template-columns: 60px 1fr 22px; gap: 6px; align-items: center; padding: 2px 6px 2px 10px; }
+  .insp .l:hover { background: var(--overlay); }
+  .insp .k { color: var(--subtle); }
+  .insp .v { color: var(--text); overflow-wrap: anywhere; }
+  .insp .v.err { color: var(--err); } .insp .v.warn { color: var(--warn); }
+  .copy { width: 20px; height: 18px; display: grid; place-items: center; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--subtle); opacity: 0; cursor: pointer; padding: 0; }
+  .insp .l:hover .copy, .copy:focus-visible { opacity: 1; }
+  .copy:hover { background: var(--hover); color: var(--text); }
+  .copy.done { color: var(--ok); opacity: 1; }
+  .foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--control); font-size: 11.5px; cursor: pointer; }
+  .btn:hover { background: var(--hover); border-color: var(--accent-border); }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--accent); }
+  .btn.ghost:hover { background: var(--accent-soft); }
+
+  /* M10 hero */
+  .hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 6px 2px 2px; }
+  .hero .hg { width: 56px; height: 56px; color: var(--accent); }
+  .hero .hg svg { width: 56px; height: 56px; }
+  .hero .name { margin-top: 6px; font-size: 15px; font-weight: 600; color: var(--strong); }
+  .hero .q { margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+  .hero .line { margin-top: 10px; display: flex; gap: 14px; font-size: 10.5px; color: var(--subtle); }
+  .hero .line b { display: block; color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* M11 sentence */
+  .sentence { font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .sentence b { color: var(--strong); font-weight: 600; }
+  .sentence .hl { color: var(--text); background: var(--overlay); border: 1px solid var(--border-soft); border-radius: 4px; padding: 0 4px; font-family: var(--mono); font-size: 11px; }
+
+  .footer-notes { margin-top: 48px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Network status hover card: mockups</h1>
+    <p>Hover cards for the Wi-Fi / Ethernet / cellular glyph in the top bar's system-status group (disk, battery, network, next to the clock). Each direction has a live top bar you can hover or Tab into, a state switcher, and pinned previews of every state so it is reviewable without hovering. Dark mode only; colours mirror the default theme tokens in <code>src/app.css</code>.</p>
+    <div class="notes">
+      <b>Shared hover contract (all live demos)</b>
+      <ul>
+        <li><b>Opens on hover</b> after a 400 ms dwell on the glyph (today's tooltip uses 500 ms). Never on click.</li>
+        <li><b>Grace close</b>: leaving the glyph or card starts a 220 ms close timer; entering the card cancels it. An invisible 9 px bridge covers the gap, so the pointer can travel into the card.</li>
+        <li><b>Keyboard</b>: focusing the glyph (Tab) opens immediately; Esc closes and keeps focus on the glyph; focus leaving the glyph and card closes it. The card is linked by <code>aria-describedby</code> and the glyph keeps a short <code>aria-label</code>.</li>
+        <li><b>Data</b>: today's feed is only <code>{ state: connected | offline | unknown, kind: wifi | ethernet | cellular | null }</code> (<code>src/features/top-bar/systemStatus.ts</code>). <span class="tag today">Today's data</span> works now; <span class="tag new">Needs backend</span> lists new fields; <span class="tag act">Has actions</span> means the card must stay open on pointer-in (grace rule above) and be reachable by keyboard.</li>
+        <li>"Limited (no internet)" is not in today's model; it is shown where a direction can express it.</li>
+      </ul>
+    </div>
+    <nav class="toc" id="toc" aria-label="Mockups"></nav>
+  </header>
+  <main id="mocks"></main>
+
+  <section class="footer-notes notes">
+    <b>Implementation notes</b>
+    <ul>
+      <li>Card would replace the melt <code>Tooltip</code> in <code>TopBarStatusWidgets.svelte</code> with a hover card (melt Popover with hover trigger, or Tooltip with <code>disableHoverableContent: false</code>), placement bottom-end, same <code>--js-color-surface-raised</code> surface and <code>--js-shadow-panel</code>.</li>
+      <li>Live values (throughput, latency) should only be polled while the card is open, so idle cost stays zero.</li>
+      <li>Directions with actions (Inspector) need a focusable card: Tab from the glyph moves into the card; Esc returns focus to the glyph.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+(() => {
+  // ---------- Glyphs (StatusGlyph.svelte paths, 960 grid) ----------
+  const WIFI_PARTS = [
+    'M480-150L388.1-241.9A130 130 0 0 1 571.9-241.9Z',
+    'M260.8-369.2A310 310 0 0 1 699.2-369.2L635.6-305.6A220 220 0 0 0 324.4-305.6Z',
+    'M133.5-496.5A490 490 0 0 1 826.5-496.5L762.8-432.8A400 400 0 0 0 197.2-432.8Z',
+    'M6.2-623.8A670 670 0 0 1 953.8-623.8L890.1-560.1A580 580 0 0 0 69.9-560.1Z'
+  ];
+  const WIFI = WIFI_PARTS.join('');
+  const P = {
+    wifi: WIFI,
+    wifi_off: WIFI + 'M181.8-860.6L861.8-140.6L818.2-99.4L138.2-819.4Z',
+    lan: 'M380-840H580V-640H380ZM450-640H510V-520H450ZM180-520H780V-460H180ZM180-460H240V-320H180ZM720-460H780V-320H720ZM110-320H310V-120H110ZM650-320H850V-120H650Z',
+    signal_cellular: 'M160-320H280V-160H160ZM340-480H460V-160H340ZM500-640H620V-160H500ZM660-800H780V-160H660Z',
+    battery_075: 'M80-720H800V-240H80ZM140-660V-300H740V-660ZM800-580H880V-380H800ZM180-620H570V-340H180Z',
+    disk: 'M160-760H800V-200H160ZM220-700V-260H740V-700ZM260-380H560V-320H260ZM640-380H700V-320H640Z',
+    bell: 'M200-240V-320H260V-520Q260-610 315-683Q370-756 440-776V-800Q440-840 480-840Q520-840 520-800V-776Q590-756 645-683Q700-610 700-520V-320H760V-240ZM400-200H560Q560-120 480-120Q400-120 400-200Z',
+    pc: 'M120-800H840V-280H120ZM180-740V-340H780V-740ZM360-200H600V-140H360ZM450-280H510V-200H450Z',
+    router: 'M140-440H820V-200H140ZM200-380V-260H760V-380ZM260-340H320V-300H260ZM380-340H440V-300H380ZM460-440H500V-640H460ZM400-720A110 110 0 0 1 560-720L520-680A55 55 0 0 0 440-680Z',
+    globe: 'M480-860A380 380 0 1 1 480-100A380 380 0 1 1 480-860ZM480-800A320 320 0 1 0 480-160A320 320 0 1 0 480-800ZM180-510H780V-450H180ZM450-800H510V-160H450ZM480-800Q620-660 620-480Q620-300 480-160L440-200Q560-320 560-480Q560-640 440-760ZM480-800Q340-660 340-480Q340-300 480-160L520-200Q400-320 400-480Q400-640 520-760Z',
+    tower: 'M450-600H510V-120H450ZM380-120L460-560H500L580-120H520L480-380L440-120ZM330-760A210 210 0 0 0 330-460L370-500A150 150 0 0 1 370-720ZM630-760A210 210 0 0 1 630-460L590-500A150 150 0 0 0 590-720Z',
+    shield: 'M480-860L780-740V-520Q780-310 480-120Q180-310 180-520V-740ZM480-796L240-700V-520Q240-350 480-190Q720-350 720-520V-700Z',
+    copy: 'M320-800H760V-320H320ZM380-740V-380H700V-740ZM200-680H260V-200H640V-140H200Z',
+    check: 'M380-280L180-480L222-522L380-364L738-722L780-680Z',
+    ext: 'M200-760H440V-700H260V-260H700V-440H760V-200H200ZM560-760H760V-560H700V-658L478-436L436-478L658-700H560Z',
+    bt: 'M440-880L700-640L540-480L700-320L440-80V-380L300-240L258-282L436-460V-500L258-678L300-720L440-580ZM500-736V-584L576-660ZM500-376V-224L576-300Z'
+  };
+  const glyph = (n, cls = 'g') => `<svg class="${cls}" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" focusable="false"><path d="${P[n]}"/></svg>`;
+  const wifiBars = (lit, cls = 'g', on = 'currentColor') =>
+    `<svg class="${cls}" viewBox="0 -960 960 960" aria-hidden="true" focusable="false">${WIFI_PARTS.map((d, i) => `<path d="${d}" fill="${i < lit ? on : 'var(--unlit)'}"/>`).join('')}</svg>`;
+  const CELL_PARTS = ['M160-320H280V-160H160Z', 'M340-480H460V-160H340Z', 'M500-640H620V-160H500Z', 'M660-800H780V-160H660Z'];
+  const cellBars = (lit, cls = 'g', on = 'currentColor') =>
+    `<svg class="${cls}" viewBox="0 -960 960 960" aria-hidden="true" focusable="false">${CELL_PARTS.map((d, i) => `<path d="${d}" fill="${i < lit ? on : 'var(--unlit)'}"/>`).join('')}</svg>`;
+
+  // ---------- Sample states ----------
+  const series = (seed, n, base, amp) => Array.from({ length: n }, (_, i) => Math.max(0, base + amp * (Math.sin(i * 0.55 + seed) * 0.6 + Math.sin(i * 1.7 + seed * 2) * 0.3 + ((i * 7 + seed * 13) % 5) / 12)));
+  const S = {
+    wifi: { tab: 'Wi-Fi', state: 'connected', kind: 'wifi', tone: 'ok', name: 'Halcyon-5G', kindLabel: 'Wi-Fi', signal: 78, bars: 3, quality: 'Good', dbm: -54, band: '5 GHz', channel: '44', width: '80 MHz', std: 'Wi-Fi 6', sec: 'WPA3', link: '1.2 Gbps', ipv4: '192.168.1.42', cidr: '/24', ipv6: 'fd00::3e91:80ff:fe7b:104a', gw: '192.168.1.1', dns: '1.1.1.1, 1.0.0.1', mac: '3C:91:80:7B:10:4A', adapter: 'Intel Wi-Fi 6 AX201', lat: 14, hop1: 3, hop2: 11, down: '12.4 MB/s', up: '1.1 MB/s', since: '2 h 14 m', metered: false, internet: true, today: 'Network connected, Wi-Fi', dn: series(1, 36, 9, 6), upS: series(4, 36, 1, 0.9), latS: [12, 14, 13, 18, 14, 12, 15, 13, 14, 22, 14, 13, 12, 14, 16, 14] },
+    ethernet: { tab: 'Ethernet', state: 'connected', kind: 'ethernet', tone: 'ok', name: 'Ethernet', kindLabel: 'Ethernet', link: '2.5 Gbps', duplex: 'Full duplex', ipv4: '10.0.0.23', cidr: '/24', ipv6: 'fd12:7::23', gw: '10.0.0.1', dns: '10.0.0.1', mac: 'D8:BB:C1:4E:02:9F', adapter: 'Realtek PCIe 2.5GbE', lat: 3, hop1: 1, hop2: 2, down: '38.0 MB/s', up: '4.6 MB/s', since: '3 d 6 h', metered: false, internet: true, today: 'Network connected, Ethernet', dn: series(2, 36, 28, 16), upS: series(5, 36, 4, 2.5), latS: [3, 3, 2, 4, 3, 3, 2, 3, 5, 3, 3, 2, 3, 3, 4, 3] },
+    cellular: { tab: 'Cellular', state: 'connected', kind: 'cellular', tone: 'ok', name: 'Mobile broadband', kindLabel: 'Cellular', signal: 55, bars: 2, quality: 'Fair', dbm: -98, band: 'LTE B66', std: 'LTE-A', sec: 'SIM', link: '~42 Mbps', ipv4: '100.72.14.9', cidr: '', ipv6: '2600:380:4b1c::9', gw: 'Carrier', dns: 'Carrier DNS', mac: 'n/a', adapter: 'Quectel EM120R', lat: 48, hop1: 31, hop2: 17, down: '2.1 MB/s', up: '0.4 MB/s', since: '26 m', metered: true, internet: true, today: 'Network connected, cellular', dn: series(3, 36, 1.6, 1.2), upS: series(6, 36, 0.3, 0.25), latS: [44, 52, 47, 61, 48, 45, 50, 72, 49, 46, 48, 55, 47, 46, 50, 48] },
+    limited: { tab: 'Limited', state: 'limited', kind: 'wifi', tone: 'warn', name: 'Halcyon-5G', kindLabel: 'Wi-Fi', signal: 70, bars: 3, quality: 'Good', dbm: -58, band: '5 GHz', channel: '44', width: '80 MHz', std: 'Wi-Fi 6', sec: 'WPA3', link: '960 Mbps', ipv4: '192.168.1.42', cidr: '/24', ipv6: 'fd00::3e91:80ff:fe7b:104a', gw: '192.168.1.1', dns: '1.1.1.1 (no reply)', mac: '3C:91:80:7B:10:4A', adapter: 'Intel Wi-Fi 6 AX201', lat: null, hop1: 4, hop2: null, down: '0.0 MB/s', up: '0.0 MB/s', since: '9 m', metered: false, internet: false, today: null, dn: series(7, 36, 0.05, 0.05), upS: series(8, 36, 0.02, 0.02), latS: [] },
+    offline: { tab: 'Offline', state: 'offline', kind: null, tone: 'err', name: 'Offline', last: 'Halcyon-5G', lastSeen: '4 min ago', wifiState: 'On, not connected', ethState: 'Cable unplugged', today: 'Network offline', dn: [], upS: [], latS: [] },
+    unknown: { tab: 'Unknown', state: 'unknown', kind: null, tone: 'mute', name: 'Network', today: 'Network status unknown' }
+  };
+
+  const triggerGlyph = (d) => {
+    if (d.state === 'offline') return glyph('wifi_off');
+    if (d.state === 'unknown') return glyph('wifi');
+    if (d.kind === 'ethernet') return glyph('lan');
+    if (d.kind === 'cellular') return glyph('signal_cellular');
+    return glyph('wifi');
+  };
+  const triggerLabel = (d) => d.state === 'limited' ? 'Network: Wi-Fi, no internet' : d.today;
+  const kindIcon = (d, cls = 'g') => d.kind === 'ethernet' ? glyph('lan', cls) : d.kind === 'cellular' ? cellBars(d.bars, cls) : d.state === 'offline' ? glyph('wifi_off', cls) : wifiBars(d.state === 'unknown' ? 4 : d.bars, cls);
+  const disc = (d) => d.tone === 'ok' ? 'ok' : d.tone === 'warn' ? 'warn' : d.tone === 'err' ? 'err' : 'mute';
+
+  // ---------- Small chart helpers ----------
+  function spark(vals, color, id) {
+    const w = 220, h = 34;
+    if (!vals.length) return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="${h - 2}" x2="${w}" y2="${h - 2}" stroke="var(--unlit)" stroke-dasharray="3 3"/></svg>`;
+    const max = Math.max(...vals, 0.001) * 1.15;
+    const pts = vals.map((v, i) => [i * (w / (vals.length - 1)), h - 2 - (v / max) * (h - 4)]);
+    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".32"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs><path d="${line}L${w},${h}L0,${h}Z" fill="url(#${id})"/><path d="${line}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+  }
+  function arcPath(cx, cy, r, a0, a1) {
+    const rad = (a) => (a * Math.PI) / 180;
+    const p0 = [cx + r * Math.cos(rad(a0)), cy + r * Math.sin(rad(a0))];
+    const p1 = [cx + r * Math.cos(rad(a1)), cy + r * Math.sin(rad(a1))];
+    return `M${p0[0].toFixed(2)},${p0[1].toFixed(2)}A${r},${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${p1[0].toFixed(2)},${p1[1].toFixed(2)}`;
+  }
+  function dial(pct, color) {
+    const a0 = 140, sweep = 260, a1 = a0 + (sweep * Math.max(0.001, pct)) / 100;
+    return `<svg viewBox="0 0 112 100" aria-hidden="true"><path d="${arcPath(56, 54, 44, a0, a0 + sweep)}" fill="none" stroke="var(--unlit)" stroke-width="8" stroke-linecap="round"/>${pct > 0 ? `<path d="${arcPath(56, 54, 44, a0, a1)}" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round"/>` : ''}</svg>`;
+  }
+  const toneVar = (t) => t === 'ok' ? 'var(--ok)' : t === 'warn' ? 'var(--warn)' : t === 'err' ? 'var(--err)' : 'var(--accent)';
+
+  // ---------- Mockup renderers ----------
+  const MOCKS = [
+    {
+      id: 'm1', name: 'Plain status (today\'s data)', w: 230,
+      why: 'The smallest step up from today\'s text tooltip: a proper card with a tinted glyph, connection kind and plain state. Ships with no backend change and sets the hover-card frame the richer directions grow into.',
+      data: ['today'], newFields: [], states: ['wifi', 'ethernet', 'cellular', 'offline', 'unknown'],
+      render(d) {
+        const title = d.state === 'offline' ? 'Offline' : d.state === 'unknown' ? 'Network' : d.kindLabel;
+        const status = d.state === 'offline' ? '<i class="dot err"></i>Not connected' : d.state === 'unknown' ? '<i class="dot"></i>Status unknown' : '<i class="dot ok"></i>Connected';
+        const line = { wifi: 'Connected over Wi-Fi.', ethernet: 'Connected over a network cable.', cellular: 'Connected over mobile data.', offline: 'No network connection is active.', unknown: 'Waiting for Windows to report network status.' }[d.state === 'connected' ? d.kind : d.state];
+        return `<div class="row"><span class="ico-disc ${disc(d)}">${kindIcon(d)}</span><div><div class="title">${title}</div><div class="sub row" style="gap:6px">${status}</div></div></div><div class="sub" style="margin-top:8px">${line}</div>`;
+      }
+    },
+    {
+      id: 'm2', name: 'Spec sheet', w: 300,
+      why: 'A dense, scannable key/value sheet for people who want the facts: network name, band, link speed, addresses, DNS and adapter. Values in mono so addresses line up; no charts.',
+      data: ['new'], newFields: ['SSID', 'signal bars', 'security', 'band/channel', 'standard', 'link speed', 'IPv4/IPv6', 'gateway', 'DNS', 'adapter', 'connected-since', 'internet reachability'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        if (d.state === 'offline') return `<div class="row"><span class="ico-disc err">${glyph('wifi_off')}</span><div><div class="title">Offline</div><div class="sub">No connection</div></div></div><div class="sep"></div><dl class="kv"><dt>Last network</dt><dd>${d.last}</dd><dt>Disconnected</dt><dd>${d.lastSeen}</dd><dt>Wi-Fi</dt><dd>${d.wifiState}</dd><dt>Ethernet</dt><dd>${d.ethState}</dd></dl>`;
+        const chip = d.state === 'limited' ? '<span class="chip warn">No internet</span>' : d.metered ? '<span class="chip warn">Metered</span>' : d.sec ? `<span class="chip">${glyph('shield', 'g" style="width:10px;height:10px')}${d.sec}</span>` : '<span class="chip ok">Online</span>';
+        const rows = d.kind === 'ethernet'
+          ? [['Link speed', d.link], ['Duplex', d.duplex], ['IPv4', d.ipv4 + d.cidr], ['IPv6', d.ipv6], ['Gateway', d.gw], ['DNS', d.dns], ['Adapter', d.adapter]]
+          : [[d.kind === 'cellular' ? 'Band' : 'Band / ch', d.channel ? `${d.band} · ${d.channel}` : d.band], ['Standard', d.std], ['Link speed', d.link], ['IPv4', d.ipv4 + d.cidr], ['Gateway', d.gw], ['DNS', d.state === 'limited' ? `<span class="err">${d.dns}</span>` : d.dns], ['Adapter', d.adapter]];
+        return `<div class="row between"><div class="row">${kindIcon(d)}<div><div class="title">${d.name}</div><div class="sub">${d.state === 'limited' ? 'Connected, no internet' : 'Connected'} · ${d.since}</div></div></div>${chip}</div><div class="sep"></div><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+      }
+    },
+    {
+      id: 'm3', name: 'Signal dial', w: 300,
+      why: 'Answers "how good is my connection?" first. A gauge shows signal quality (or wired link speed), with three key numbers below. Good for laptops moving between rooms.',
+      data: ['new'], newFields: ['signal % / dBm', 'band', 'standard', 'link speed', 'latency', 'IPv4'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        if (d.state === 'offline') return `<div class="row"><div class="dial">${dial(0)}<div class="val"><b class="err" style="font-size:16px">${glyph('wifi_off', 'g" style="width:22px;height:22px')}</b><span>No signal</span></div></div><div><div class="title">Offline</div><div class="sub">Last on ${d.last}<br>${d.lastSeen}</div></div></div>`;
+        const wired = d.kind === 'ethernet';
+        const pct = wired ? 100 : d.signal;
+        const center = wired ? `<b>${d.link.replace(' Gbps', '')}</b><span>Gbps link</span>` : `<b>${d.signal}%</b><span>${d.dbm} dBm</span>`;
+        const color = d.state === 'limited' ? 'var(--warn)' : wired ? 'var(--accent)' : d.signal >= 70 ? 'var(--ok)' : 'var(--warn)';
+        const q = wired ? 'Wired' : d.quality;
+        return `<div class="row" style="align-items:center"><div class="dial">${dial(pct, color)}<div class="val">${center}</div></div><div style="min-width:0"><div class="title">${d.name}</div><div class="sub">${q} ${wired ? '· ' + d.duplex : 'signal'}</div><div class="chips" style="margin-top:6px">${wired ? `<span class="chip">${d.adapter.split(' ')[0]}</span>` : `<span class="chip acc">${d.band}</span><span class="chip">${d.std}</span>`}${d.state === 'limited' ? '<span class="chip warn">No internet</span>' : ''}</div></div></div><div class="minis"><div class="mini"><small>Link</small><b>${d.link}</b></div><div class="mini"><small>Latency</small><b class="${d.lat == null ? 'warn' : ''}">${d.lat == null ? 'n/a' : d.lat + ' ms'}</b></div><div class="mini"><small>IPv4</small><b style="font-size:11px;font-family:var(--mono)">${d.ipv4.split('.').slice(-2).join('.')}</b></div></div>`;
+      }
+    },
+    {
+      id: 'm4', name: 'Live traffic', w: 300,
+      why: 'Shows what the connection is doing right now: download and upload sparklines for the last 60 s plus a latency strip. Polling runs only while the card is open.',
+      data: ['new'], newFields: ['per-adapter byte counters (rate)', 'latency probe', 'SSID / adapter name'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d, uid) {
+        const head = d.state === 'offline'
+          ? `<div class="row between"><div class="row">${glyph('wifi_off')}<span class="title">Offline</span></div><span class="chip err">No traffic</span></div>`
+          : `<div class="row between"><div class="row">${kindIcon(d)}<span class="title">${d.name}</span></div>${d.state === 'limited' ? '<span class="chip warn">No internet</span>' : `<span class="chip">Last 60 s</span>`}</div>`;
+        const lat = d.latS.length
+          ? `<div class="row between" style="margin-top:10px"><span class="sub">Latency <b style="color:var(--text)">${d.lat} ms</b></span><span class="lat-dots">${d.latS.map((v) => `<i style="height:${Math.min(14, 3 + v / Math.max(...d.latS) * 11)}px;background:${v > d.lat * 1.4 ? 'var(--warn)' : 'var(--ok)'}"></i>`).join('')}</span></div>`
+          : `<div class="row between" style="margin-top:10px"><span class="sub">Latency <b class="${d.state === 'limited' ? 'warn' : 'subtle'}">${d.state === 'limited' ? 'no reply' : 'n/a'}</b></span></div>`;
+        return `${head}<div class="spark-row"><div class="lbl">Down<b>${d.down || '0 B/s'}</b></div>${spark(d.dn, 'var(--accent)', uid + 'd')}</div><div class="spark-row"><div class="lbl">Up<b>${d.up || '0 B/s'}</b></div>${spark(d.upS, 'var(--ok)', uid + 'u')}</div>${lat}`;
+      }
+    },
+    {
+      id: 'm5', name: 'Route check', w: 350,
+      why: 'Diagnoses where things break: This PC, router (or tower) and internet as a chain with per-hop latency. Limited and offline states point at the failing hop instead of a vague "no internet".',
+      data: ['new'], newFields: ['gateway address + ping', 'internet reachability probe', 'DNS check', 'latency'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        const cell = d.kind === 'cellular';
+        const n = (ico, name, meta, tone) => `<div class="node"><span class="ico-disc ${tone}">${glyph(ico)}</span><span class="n">${name}</span><span class="m">${meta}</span></div>`;
+        if (d.state === 'offline') {
+          return `<div class="row between"><span class="title">Connection path</span><span class="chip err">Offline</span></div><div class="route">${n('pc', 'This PC', 'no link', 'err')}<div class="link bad"><span>no link</span><i class="x">×</i></div>${n('router', 'Router', 'unknown', 'mute')}<div class="link off"><span>&nbsp;</span></div>${n('globe', 'Internet', 'unknown', 'mute')}</div><div class="verdict err">No adapter is connected. Wi-Fi is on; cable unplugged.</div>`;
+        }
+        const linkLbl = d.kind === 'ethernet' ? 'cable' : cell ? 'LTE' : 'Wi-Fi';
+        const second = d.internet ? `<div class="link"><span>${d.hop2} ms</span></div>` : `<div class="link bad"><span>no reply</span><i class="x">×</i></div>`;
+        const verdict = d.internet ? `<div class="verdict ok">Internet reachable · ${d.lat} ms round trip</div>` : `<div class="verdict warn">Router reachable, internet is not. DNS ${d.dns.split(' ')[0]} did not reply.</div>`;
+        return `<div class="row between"><span class="title">Connection path</span><span class="chip">${d.name}</span></div><div class="route">${n('pc', 'This PC', d.ipv4, 'ok')}<div class="link"><span>${linkLbl} ${d.hop1} ms</span></div>${n(cell ? 'tower' : 'router', cell ? 'Carrier' : 'Router', d.gw, 'ok')}${second}${n('globe', 'Internet', d.internet ? d.dns.split(',')[0] : 'unreachable', d.internet ? 'ok' : 'warn')}</div>${verdict}`;
+      }
+    },
+    {
+      id: 'm6', name: 'Adapter stack', w: 300,
+      why: 'Lists every network interface with its state, highlighting the one carrying traffic. Makes VPN tunnels, a standby Wi-Fi link or an unplugged cable obvious at a glance.',
+      data: ['new'], newFields: ['adapter enumeration (name, type, state)', 'default-route adapter', 'VPN / tunnel adapters', 'SSID'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        const row = (ico, n, s, right, cls = '') => `<div class="ad ${cls}">${ico}<div><div class="n">${n}</div><div class="s">${s}</div></div>${right}</div>`;
+        const lists = {
+          wifi: [row(wifiBars(3), 'Wi-Fi', 'Halcyon-5G · 5 GHz · 1.2 Gbps', '<span class="chip acc">In use</span>', 'active'), row(glyph('shield'), 'WireGuard · Work', 'Tunnel up · split routes 10.8.0.0/16', '<span class="chip ok">On</span>'), row(glyph('lan'), 'Ethernet', 'Cable unplugged', '<span class="dot"></span>', 'dim'), row(glyph('bt'), 'Bluetooth PAN', 'Off', '<span class="dot"></span>', 'dim')],
+          ethernet: [row(glyph('lan'), 'Ethernet', 'Realtek 2.5GbE · 2.5 Gbps', '<span class="chip acc">In use</span>', 'active'), row(wifiBars(4), 'Wi-Fi', 'Halcyon-5G · standby', '<span class="dot ok"></span>'), row(glyph('shield'), 'WireGuard · Work', 'Disconnected', '<span class="dot"></span>', 'dim'), row(glyph('bt'), 'Bluetooth PAN', 'Off', '<span class="dot"></span>', 'dim')],
+          cellular: [row(cellBars(2), 'Cellular', 'LTE · Mobile broadband · metered', '<span class="chip acc">In use</span>', 'active'), row(glyph('wifi'), 'Wi-Fi', 'On, no known networks', '<span class="dot"></span>', 'dim'), row(glyph('lan'), 'Ethernet', 'Cable unplugged', '<span class="dot"></span>', 'dim')],
+          limited: [row(wifiBars(3), 'Wi-Fi', 'Halcyon-5G · connected, no internet', '<span class="chip warn">No internet</span>', 'active warn-b'), row(glyph('lan'), 'Ethernet', 'Cable unplugged', '<span class="dot"></span>', 'dim'), row(glyph('shield'), 'WireGuard · Work', 'Waiting for internet', '<span class="dot warn"></span>', 'dim')],
+          offline: [row(glyph('wifi_off'), 'Wi-Fi', 'On, not connected', '<span class="dot err"></span>', 'dim'), row(glyph('lan'), 'Ethernet', 'Cable unplugged', '<span class="dot err"></span>', 'dim'), row(glyph('shield'), 'WireGuard · Work', 'Disconnected', '<span class="dot"></span>', 'dim')]
+        };
+        const key = d.state === 'connected' ? d.kind : d.state;
+        return `<div class="row between" style="margin-bottom:6px"><span class="title">Network adapters</span><span class="sub">${d.state === 'offline' ? 'None connected' : d.state === 'limited' ? '1 connected' : (key === 'wifi' ? '2' : key === 'ethernet' ? '2' : '1') + ' active'}</span></div>${lists[key].join('')}`;
+      }
+    },
+    {
+      id: 'm7', name: 'Chip strip', w: 260,
+      why: 'A tooltip-sized card: one header line plus a wrap of fact chips. Keeps the hover light for people who glance often but still surfaces band, speed, latency and metered state.',
+      data: ['new'], newFields: ['SSID', 'band/channel', 'standard', 'link speed', 'latency', 'security', 'metered flag'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        const c = (t, cls = '') => `<span class="chip ${cls}">${t}</span>`;
+        const map = {
+          wifi: [c('5 GHz', 'acc'), c('Ch 44'), c('Wi-Fi 6'), c('1.2 Gbps'), c('14 ms', 'ok'), c('WPA3'), c('Unmetered')],
+          ethernet: [c('2.5 Gbps', 'acc'), c('Full duplex'), c('3 ms', 'ok'), c('Unmetered')],
+          cellular: [c('LTE-A', 'acc'), c('Metered', 'warn'), c('48 ms'), c('~42 Mbps'), c('Roaming off')],
+          limited: [c('No internet', 'warn'), c('DNS not replying', 'err'), c('5 GHz'), c('Router 4 ms', 'ok')],
+          offline: [c('Wi-Fi on, not connected', 'err'), c('Cable unplugged'), c('Last: Halcyon-5G')]
+        };
+        const key = d.state === 'connected' ? d.kind : d.state;
+        const sub = d.state === 'offline' ? '4 min ago' : d.state === 'limited' ? 'No internet' : d.kindLabel;
+        return `<div class="row between"><div class="row">${kindIcon(d)}<span class="title">${d.state === 'offline' ? 'Offline' : d.name}</span></div><span class="sub">${sub}</span></div><div class="chips">${map[key].join('')}</div>`;
+      }
+    },
+    {
+      id: 'm8', name: 'Uptime ribbon', w: 300,
+      why: 'Answers "has my connection been flaky?" with a 24-hour ribbon of connected, limited and offline spans plus drop count. Most of it can be built from today\'s state feed by recording transitions in the frontend.',
+      data: ['today', 'new'], newFields: ['(optional) transition history from before shell start', 'limited state'], todayNote: 'Today\'s state + kind, plus a frontend transition log while the shell runs', states: ['wifi', 'ethernet', 'cellular', 'offline', 'unknown'],
+      render(d) {
+        const segs = {
+          wifi: [['ok', 31], ['err', 1.5], ['ok', 22], ['warn', 3], ['ok', 33], ['err', 0.8], ['ok', 8.7]],
+          ethernet: [['ok', 100]],
+          cellular: [['unk', 40], ['ok', 18], ['err', 4], ['ok', 38]],
+          offline: [['ok', 55], ['err', 2], ['ok', 40], ['err', 3]],
+          unknown: [['unk', 100]]
+        };
+        const key = d.state === 'connected' ? d.kind : d.state;
+        const head = { wifi: ['Connected for', d.since, 'over Wi-Fi'], ethernet: ['Connected for', d.since, 'over Ethernet'], cellular: ['Connected for', d.since, 'over cellular'], offline: ['Offline for', '4 min', ''], unknown: ['Status unknown', '', ''] }[key];
+        const stat = { wifi: '2 drops in 24 h · longest 22 min', ethernet: 'No drops in 24 h', cellular: '1 drop · shell started 14 h ago', offline: '2 drops in 24 h · longest 4 min', unknown: 'No status reported yet' }[key];
+        return `<div class="row between"><div><div class="sub">${head[0]}</div><div class="big ${key === 'offline' ? 'err' : ''}">${head[1] || '<span class="subtle" style="font-size:14px">Waiting for status</span>'}</div></div><span class="ico-disc ${disc(d)}">${kindIcon(d)}</span></div><div class="ribbon" role="img" aria-label="Connection history, last 24 hours">${segs[key].map(([t, w]) => `<i class="${t}" style="width:${w}%"></i>`).join('')}</div><div class="ticks"><span>-24 h</span><span>-12 h</span><span>now</span></div><div class="legend"><span><i class="dot ok"></i>Online</span><span><i class="dot warn"></i>Limited</span><span><i class="dot err"></i>Offline</span></div><div class="sub" style="margin-top:6px">${head[2] ? head[2][0].toUpperCase() + head[2].slice(1) + ' · ' : ''}${stat}</div>`;
+      }
+    },
+    {
+      id: 'm9', name: 'Inspector (copyable)', w: 320,
+      why: 'An ipconfig-style readout for developers: every value is one click to copy, plus a link to Windows network settings. Because it has actions, the card stays open on pointer-in and is reachable by Tab.',
+      data: ['new', 'act'], newFields: ['IPv4/IPv6', 'gateway', 'DNS', 'MAC', 'adapter', 'SSID', 'link speed', 'ms-settings:network launch command'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        const L = (k, v, cls = '') => `<div class="l"><span class="k">${k}</span><span class="v ${cls}">${v}</span><button class="copy" type="button" aria-label="Copy ${k}" data-copy="${String(v).replace(/"/g, '')}">${glyph('copy', 'g" style="width:12px;height:12px')}</button></div>`;
+        const lines = d.state === 'offline'
+          ? [L('state', 'offline', 'err'), L('wifi', 'on, not connected'), L('ethernet', 'cable unplugged'), L('last ssid', d.last)]
+          : [L(d.kind === 'ethernet' ? 'adapter' : d.kind === 'cellular' ? 'carrier' : 'ssid', d.kind === 'ethernet' ? d.adapter : d.name), L('ipv4', d.ipv4 + d.cidr), L('ipv6', d.ipv6), L('gateway', d.gw), L('dns', d.dns, d.state === 'limited' ? 'err' : ''), L('mac', d.mac), L('link', d.link), L('internet', d.internet ? 'reachable' : 'unreachable', d.internet ? '' : 'warn')];
+        return `<div class="row between" style="margin-bottom:8px"><div class="row">${kindIcon(d)}<span class="title">${d.state === 'offline' ? 'Offline' : d.name}</span></div><span class="sub">${d.state === 'offline' ? 'No connection' : d.adapter}</span></div><div class="insp">${lines.join('')}</div><div class="foot"><button class="btn" type="button" data-copyall>${glyph('copy', 'g" style="width:12px;height:12px')}Copy all</button><button class="btn ghost" type="button">Network settings ${glyph('ext', 'g" style="width:12px;height:12px')}</button></div>`;
+      }
+    },
+    {
+      id: 'm10', name: 'Hero glyph', w: 240,
+      why: 'Friendly, centred card: the top-bar glyph scaled up with its arcs lit by real signal strength, the network name, and three numbers. Feels native to the bar\'s icon language.',
+      data: ['new'], newFields: ['SSID', 'signal bars', 'band', 'link speed', 'latency'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        const c = d.state === 'limited' ? 'var(--warn)' : d.state === 'offline' ? 'var(--err)' : 'var(--accent)';
+        const big = d.state === 'offline' ? glyph('wifi_off', '') : d.kind === 'ethernet' ? glyph('lan', '') : d.kind === 'cellular' ? cellBars(d.bars, '', c) : wifiBars(d.bars, '', c);
+        const q = d.state === 'offline' ? `Last on ${d.last} · ${d.lastSeen}` : d.state === 'limited' ? 'Connected · no internet' : d.kind === 'ethernet' ? 'Wired · ' + d.duplex : `${d.quality} signal · ${d.sec}`;
+        const line = d.state === 'offline' ? '' : `<div class="line"><span><b>${d.kind === 'ethernet' ? 'Cable' : d.band}</b>${d.kind === 'ethernet' ? 'medium' : 'band'}</span><span><b>${d.link}</b>link</span><span><b class="${d.lat == null ? 'warn' : ''}">${d.lat == null ? 'n/a' : d.lat + ' ms'}</b>latency</span></div>`;
+        return `<div class="hero"><div class="hg" style="color:${c}">${big}</div><div class="name">${d.state === 'offline' ? 'Offline' : d.name}</div><div class="q">${q}</div>${line}</div>`;
+      }
+    },
+    {
+      id: 'm11', name: 'Plain-language sentence', w: 280,
+      why: 'One readable sentence instead of a table, with key values highlighted inline. Lowest visual weight of the rich directions; reads well with screen readers.',
+      data: ['new'], newFields: ['SSID', 'band', 'link speed', 'latency', 'metered flag', 'connected-since', 'internet reachability'], states: ['wifi', 'ethernet', 'cellular', 'limited', 'offline'],
+      render(d) {
+        const h = (t) => `<span class="hl">${t}</span>`;
+        const s = {
+          wifi: `Connected to <b>${d.name}</b> on ${h(d.band)} at ${h(d.link)}. Internet responds in ${h(d.lat + ' ms')}. Connected for ${d.since}.`,
+          ethernet: `Connected by <b>cable</b> at ${h(d.link)}, ${d.duplex?.toLowerCase()}. Internet responds in ${h(d.lat + ' ms')}. Up for ${d.since}.`,
+          cellular: `Using <b>mobile data</b> (${h('LTE')}, fair signal). This connection is <b class="warn">metered</b>. Internet responds in ${h(d.lat + ' ms')}.`,
+          limited: `Connected to <b>${d.name}</b>, but <b class="warn">the internet is not reachable</b>. The router answers; DNS ${h('1.1.1.1')} does not.`,
+          offline: `<b class="err">You are offline.</b> Wi-Fi is on but not connected, and the network cable is unplugged. Last connected to <b>${d.last}</b> ${d.lastSeen}.`
+        }[d.state === 'connected' ? d.kind : d.state];
+        return `<div class="row" style="align-items:flex-start;gap:10px"><span class="ico-disc ${disc(d)}">${kindIcon(d)}</span><p class="sentence" style="margin:0">${s}</p></div>`;
+      }
+    }
+  ];
+
+  // ---------- Build page ----------
+  const toc = document.getElementById('toc');
+  const root = document.getElementById('mocks');
+  const tagHtml = (m) => {
+    const out = [];
+    if (m.data.includes('today')) out.push(`<span class="tag today">Today's data${m.todayNote ? ': ' + m.todayNote : ''}</span>`);
+    if (m.data.includes('new')) out.push(`<span class="tag new">Needs backend</span><span>${m.newFields.join(', ')}</span>`);
+    if (m.data.includes('act')) out.push('<span class="tag act">Has actions</span>');
+    return out.join('');
+  };
+  const bar = (m, d, trigId, cardId, cardHtml) => `
+    <div class="tb">
+      <div class="left"><span class="logo"></span><span>Main</span><span class="subtle">·</span><span>jasonshell</span></div>
+      <div class="spacer"></div><span class="island">Now playing: Lo-fi set</span><div class="spacer"></div>
+      <div class="group" role="group" aria-label="System status">
+        <button class="tb-btn" type="button" tabindex="-1" aria-hidden="true">${glyph('disk')}</button>
+        <span class="tb-btn" aria-hidden="true">${glyph('battery_075')}<span class="pct">76%</span></span>
+        <span class="nw" data-nw>
+          <button id="${trigId}" class="tb-btn nw-trigger ${d.state === 'offline' || d.state === 'unknown' ? 'is-offline' : ''}" type="button" aria-label="${triggerLabel(d)}" aria-describedby="${cardId}">${triggerGlyph(d)}${d.state === 'limited' ? '<span class="badge"></span>' : ''}</button>
+          <div id="${cardId}" class="nw-card" role="tooltip" style="--w:${m.w}px">${cardHtml}</div>
+        </span>
+        <button class="tb-btn" type="button" tabindex="-1" aria-hidden="true">${glyph('bell')}</button>
+      </div>
+      <span class="clock">14:32<span class="d">Sat 5 Dec</span></span>
+    </div>`;
+
+  MOCKS.forEach((m, mi) => {
+    toc.insertAdjacentHTML('beforeend', `<a href="#${m.id}">${mi + 1}. ${m.name}</a>`);
+    const sec = document.createElement('section');
+    sec.className = 'mock';
+    sec.id = m.id;
+    const first = m.states[0];
+    sec.innerHTML = `
+      <div class="mock-head"><span class="num">${String(mi + 1).padStart(2, '0')}</span><h2>${m.name}</h2></div>
+      <p class="rationale">${m.why}</p>
+      <div class="data-line">${tagHtml(m)}</div>
+      <div class="stage-wrap">
+        <div class="stage-controls"><span>State</span><div class="seg" role="radiogroup" aria-label="${m.name} state">${m.states.map((s) => `<label><input type="radio" name="${m.id}-state" value="${s}" ${s === first ? 'checked' : ''}>${S[s].tab}</label>`).join('')}</div><span class="subtle">Hover the network glyph (400 ms) or Tab to it.</span></div>
+        <div class="stage" data-stage></div>
+      </div>
+      <div class="pins-title">Pinned open (static)</div>
+      <div class="pins">${m.states.map((s, si) => {
+        const d = S[s];
+        return `<div class="pin"><div class="pin-bar">${glyph('battery_075')}<span class="tb-btn nw-trigger pinned ${si === 0 ? 'focus-demo' : ''} ${d.state === 'offline' || d.state === 'unknown' ? 'is-offline' : ''}" aria-hidden="true">${triggerGlyph(d)}${d.state === 'limited' ? '<span class="badge"></span>' : ''}</span>${glyph('bell')}<span style="margin-left:6px">14:32</span></div><div class="nw-card static" style="--w:${m.w}px">${m.render(d, `${m.id}p${si}`)}</div><div class="pin-cap"><b>${d.tab}</b><span>${si === 0 ? 'opened by keyboard focus' : 'opened by hover'}</span></div></div>`;
+      }).join('')}</div>`;
+    root.appendChild(sec);
+
+    const stage = sec.querySelector('[data-stage]');
+    const draw = (state) => {
+      const d = S[state];
+      stage.innerHTML = bar(m, d, `${m.id}-trig`, `${m.id}-card`, m.render(d, `${m.id}l`)) + `<div class="hint">Today's tooltip text for this state: ${d.today ? '"' + d.today + '"' : '<i>not representable today</i>'}</div>`;
+      wireHover(stage.querySelector('[data-nw]'));
+    };
+    sec.querySelectorAll(`input[name="${m.id}-state"]`).forEach((r) => r.addEventListener('change', () => draw(r.value)));
+    draw(first);
+  });
+
+  // ---------- Hover-card controller ----------
+  const OPEN_DELAY = 400, CLOSE_DELAY = 220;
+  function wireHover(wrap) {
+    const trig = wrap.querySelector('.nw-trigger');
+    const card = wrap.querySelector('.nw-card');
+    let openT = 0, closeT = 0;
+    const open = () => { clearTimeout(closeT); clearTimeout(openT); wrap.classList.add('open'); };
+    const close = () => { clearTimeout(openT); clearTimeout(closeT); wrap.classList.remove('open'); };
+    const scheduleClose = () => { clearTimeout(openT); clearTimeout(closeT); closeT = setTimeout(() => { if (!wrap.querySelector(':focus-visible')) close(); }, CLOSE_DELAY); }; // keyboard focus keeps it open
+    trig.addEventListener('pointerenter', () => { clearTimeout(closeT); if (!wrap.classList.contains('open')) openT = setTimeout(open, OPEN_DELAY); });
+    trig.addEventListener('pointerleave', scheduleClose);
+    card.addEventListener('pointerenter', () => clearTimeout(closeT));
+    card.addEventListener('pointerleave', scheduleClose);
+    trig.addEventListener('pointerdown', (e) => e.preventDefault()); // click never toggles; hover-only
+    trig.addEventListener('focus', () => { if (trig.matches(':focus-visible')) open(); });
+    wrap.addEventListener('focusout', (e) => { if (!wrap.contains(e.relatedTarget)) close(); });
+    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape' && wrap.classList.contains('open')) { e.stopPropagation(); close(); trig.focus({ preventScroll: true }); } });
+    card.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-copy],[data-copyall]');
+      if (!b) return;
+      const text = b.hasAttribute('data-copyall') ? [...card.querySelectorAll('[data-copy]')].map((x) => x.getAttribute('aria-label').replace('Copy ', '') + ': ' + x.dataset.copy).join('\n') : b.dataset.copy;
+      navigator.clipboard?.writeText(text).catch(() => {});
+      b.classList.add('done');
+      setTimeout(() => b.classList.remove('done'), 900);
+    });
+  }
+})();
+</script>
+</body>
+</html>

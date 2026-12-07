@@ -38,10 +38,13 @@ export class ListingController {
     this.api = api;
   }
 
-  sortBy(column: StackSortColumn): void {
+  /** Header sort; `focusGrid: false` leaves focus on the caller (the Spread sort bar keeps its focused button). */
+  sortBy(column: StackSortColumn, { focusGrid = true }: { focusGrid?: boolean } = {}): void {
     this.sortLockedByUser = true;
+    // Every sort drops the Spread-bar Auto bypass; SpreadController.sortBy re-arms it after this call.
+    this.core.c.spread.clearSortBypass();
     this.core.view = updateStackSort(this.core.view, column);
-    this.core.c.viewport.focusGrid();
+    if (focusGrid) this.core.c.viewport.focusGrid();
   }
 
   /** Server-reported default sort applies to the first page unless the user already chose a sort. */

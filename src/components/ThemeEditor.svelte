@@ -15,6 +15,7 @@
   } from '../lib/themePalette';
   import { createThemeEditor, deleteCustomTheme, subscribeThemePreview } from '../lib/themePreview';
   import { getUiStateNotice, setUiStateNotice, subscribeUiStateNotice } from '../lib/uiState';
+  import { COMPONENT_THEME_GROUPS, COMPONENT_THEME_SLOTS, isComponentThemeSlot, linkedThemeToken } from '../lib/componentThemeSlots';
 
   let saved = $state.raw(getSavedThemeState());
   let themeList = $state.raw(shellThemeOptions());
@@ -61,7 +62,19 @@
     ['--js-color-surface-raised', 'Raised surface'], ['--js-color-text', 'Text'],
     ['--js-color-text-muted', 'Muted text'], ['--js-color-accent', 'Accent'], ['--js-color-border', 'Border']
   ] as const;
-  const advanced = THEME_PALETTE_TOKENS.filter((token) => !core.some(([coreToken]) => coreToken === token));
+  const advanced = THEME_PALETTE_TOKENS.filter((token) => !core.some(([coreToken]) => coreToken === token) && !isComponentThemeSlot(token));
+  /** Component slots by group; only slots the palette engine actually carries. */
+  const componentGroups = COMPONENT_THEME_GROUPS.map((name) => ({
+    name, slots: COMPONENT_THEME_SLOTS.filter((slot) => slot.group === name && THEME_PALETTE_TOKENS.includes(slot.token))
+  })).filter((group) => group.slots.length > 0);
+  const componentsId = $props.id();
+  /** Group disclosures start collapsed (36+ fields) and keep their state across Reset colors. */
+  let openGroups = $state<Record<string, boolean>>({});
+  /** Per group: slots changed from the draft's starting palette, and slots holding an invalid entry. */
+  const groupState = $derived.by(() => Object.fromEntries(componentGroups.map(({ name, slots }) => [name, {
+    changed: draft ? slots.filter((slot) => draft!.palette[slot.token] !== draft!.startingPalette[slot.token]).length : 0,
+    invalid: slots.filter((slot) => invalidFields.includes(slot.token)).length
+  }])));
   const selectedCustom = $derived(saved.customThemes.find((theme) => theme.id === saved.selectedId));
   const dirty = $derived(draft !== null && JSON.stringify(draft) !== original);
   const nameValid = $derived(Boolean(draft?.label.trim()) && (draft?.label.trim().length ?? 0) <= 80);
@@ -398,14 +411,21 @@
     invalidFields = valid ? invalidFields.filter((field) => field !== token) : [...new Set([...invalidFields, token])];
   }
 
+  /** Last control focused inside the open confirmation, so a stray focus move returns there, not to the first button. */
+  let lastDialogFocus: HTMLElement | null = null;
+
   function containConfirmationFocus(event: FocusEvent) {
-    if (!confirmation) return;
+    if (!confirmation) { lastDialogFocus = null; return; }
     const dialog = dialogHost?.querySelector<HTMLElement>('[role="alertdialog"]');
-    // A closing Melt picker restores its trigger after the shared dialog's
-    // initial-focus tick. Keep that restoration inside the active modal too.
-    if (dialog && event.target instanceof Node && !dialog.contains(event.target)) {
-      dialog.querySelector<HTMLButtonElement>('.stack-confirm-actions button')?.focus();
+    if (!dialog || !(event.target instanceof Node)) return;
+    if (dialog.contains(event.target)) {
+      if (event.target instanceof HTMLElement) lastDialogFocus = event.target;
+      return;
     }
+    // A closing Melt picker restores its trigger 10-60ms after the shared dialog's initial-focus tick. Keep that
+    // restoration inside the modal, on the control the user last reached (they may already have tabbed on).
+    const target = lastDialogFocus?.isConnected && dialog.contains(lastDialogFocus) ? lastDialogFocus : dialog.querySelector<HTMLButtonElement>('.stack-confirm-actions button');
+    target?.focus();
   }
 
   function rgba(theme: CustomTheme, token: string, layerIndex = 0): [number, number, number, number] {
@@ -478,6 +498,13 @@
     return warnings;
   }
 
+  /** Name a linked slot follows: the core field's label when it has one, else the Advanced field's label. */
+  function linkedName(value: string): string | null {
+    const target = linkedThemeToken(value);
+    if (!target) return null;
+    return core.find(([token]) => token === target)?.[1] ?? COMPONENT_THEME_SLOTS.find((slot) => slot.token === target)?.label ?? tokenLabel(target);
+  }
+
   function tokenLabel(token: string) {
     return token.replace(/^--js-/, '').replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase()) + (/shadow|focus-ring|inset-highlight/.test(token) ? ' tint' : '');
   }
@@ -526,6 +553,26 @@
                 locating={locating?.key === spot.key} onLocate={() => locate(spot)} onSpotlight={(kind) => spotlightField(spot, kind)} />
             {/each}
           </div>
+          {#if componentGroups.length}
+            <section class="theme-components" aria-labelledby={`${componentsId}-components`}>
+              <h4 id={`${componentsId}-components`}>Components</h4>
+              <p class="theme-editor-help">Color one part of the shell. Each part follows its general color until you change it; Reset links it again.</p>
+              {#each componentGroups as group (group.name)}
+                {@const tally = groupState[group.name]}
+                <details class="theme-component-group" open={openGroups[group.name] ?? false} ontoggle={(event) => { openGroups[group.name] = event.currentTarget.open; }}>
+                  <summary>{group.name}<span class="theme-component-meta">{group.slots.length} colors{tally.changed ? ` · ${tally.changed} changed` : ''}{#if tally.invalid}<span class="theme-component-invalid"> · {tally.invalid} invalid</span>{/if}</span></summary>
+                  <div class="theme-color-list" role="group" aria-label={`${group.name} colors`} inert={saving}>
+                    {#each group.slots as slot (slot.token)}
+                      {@const spot = { key: `${slot.token}:0`, token: slot.token, label: slot.label.startsWith(group.name) ? slot.label : `${group.name}: ${slot.label}` }}
+                      <ThemeColorField label={slot.label} value={draft.palette[slot.token]} resolved={fieldColor(draft, slot.token)} linkedTo={linkedName(draft.palette[slot.token])}
+                        onChange={(value) => changeColor(slot.token, value)} onReset={() => resetColor(slot.token)} onValidityChange={(valid) => fieldValidity(slot.token, valid)}
+                        locating={locating?.key === spot.key} onLocate={() => locate(spot)} onSpotlight={(kind) => spotlightField(spot, kind)} />
+                    {/each}
+                  </div>
+                </details>
+              {/each}
+            </section>
+          {/if}
           <details class="theme-advanced"><summary>Advanced colors & tints</summary><p class="theme-editor-help">Aliases stay linked until overridden. Composite fields change tint only; shadow and focus geometry stay unchanged.</p>
             <div class="theme-color-list" inert={saving}>
               {#each advanced as token (token)}
@@ -637,7 +684,16 @@
   .theme-draft-dot { background: currentColor; border-radius: var(--js-radius-full); height: var(--js-space-2); width: var(--js-space-2); }
   @media (prefers-reduced-motion: reduce) { .theme-studio-preview { transition: none; } }
   .theme-editor-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--js-space-1); align-items: center; }
-  h3 { font: var(--js-type-body-strong); margin: 0; }
+  h3, h4 { font: var(--js-type-body-strong); margin: 0; }
+  /* Components: one quiet disclosure per group; the count line keeps collapsed groups scannable. */
+  .theme-components { border-top: 1px solid var(--js-recovery-border-soft); display: grid; gap: var(--js-space-1-5); padding-top: var(--js-space-2); }
+  .theme-component-group { background: var(--js-recovery-panel); border-radius: var(--js-radius-sm); padding: 0 var(--js-space-2); }
+  /* Keeps the native disclosure marker (list-item); padding gives a full-height pointer target. */
+  .theme-component-group > summary { font-weight: var(--js-weight-semibold); padding: var(--js-space-1-5) 0; }
+  .theme-component-group[open] > summary { border-bottom: 1px solid var(--js-recovery-border-soft); margin-bottom: var(--js-space-2); }
+  .theme-component-group[open] { padding-bottom: var(--js-space-2); }
+  .theme-component-meta { color: var(--js-recovery-text-muted); font-variant-numeric: tabular-nums; font-weight: var(--js-weight-regular); margin-left: var(--js-space-2); }
+  .theme-component-invalid { color: var(--js-recovery-danger-text); font-weight: var(--js-weight-semibold); }
   .theme-editor-heading span { font-size: var(--js-text-caption); color: var(--js-recovery-warning-text); }
   .theme-editor-help { color: var(--js-recovery-text-muted); font-size: var(--js-text-caption); line-height: 1.5; margin: 0; }
   .theme-editor-actions { display: flex; flex-wrap: wrap; gap: var(--js-space-1-5); }

@@ -2,7 +2,7 @@
 //! (`policy.rs` is std-only).
 //!
 //! Contract (RED until implemented):
-//! * `PREWARM_LABELS = ["stack-popup", "command-panel"]`, `PREWARM_DELAY_MS = 4_000`, `PREWARM_STAGGER_MS = 1_500`.
+//! * `PREWARM_LABELS = ["stack-popup", "command-panel", "task-preview", "task-gallery"]` (H3), `PREWARM_DELAY_MS = 4_000`, `PREWARM_STAGGER_MS = 1_500`.
 //! * Every prewarm label is lazy, none is idle-torn-down (a prewarmed window is kept alive), no duplicates.
 #[path = "../src/lazy_windows/policy.rs"]
 mod policy;
@@ -13,8 +13,38 @@ use std::collections::BTreeSet;
 #[test]
 fn prewarm_set_is_exactly_the_stack_popup_and_quick_commands() {
     let labels: BTreeSet<&str> = PREWARM_LABELS.iter().copied().collect();
-    assert_eq!(labels, BTreeSet::from(["stack-popup", "command-panel"]));
+    assert_eq!(
+        labels,
+        BTreeSet::from([
+            "stack-popup",
+            "command-panel",
+            "task-preview",
+            "task-gallery"
+        ])
+    );
     assert_eq!(PREWARM_LABELS.len(), labels.len(), "no duplicates");
+}
+
+#[test]
+fn h3_hover_surfaces_are_prewarmed_and_exempt_from_idle_teardown() {
+    for label in ["task-preview", "task-gallery"] {
+        assert!(PREWARM_LABELS.contains(&label), "{label} must be prewarmed");
+        assert!(
+            !IDLE_TEARDOWN_LABELS.contains(&label),
+            "{label} must not be idle-torn-down"
+        );
+        assert!(!is_stateless(label), "{label}");
+    }
+}
+
+#[test]
+fn h3_prewarm_and_idle_teardown_sets_are_disjoint_subsets_of_lazy() {
+    for label in PREWARM_LABELS {
+        assert!(!IDLE_TEARDOWN_LABELS.contains(label), "{label}");
+    }
+    for label in IDLE_TEARDOWN_LABELS {
+        assert!(LAZY_LABELS.contains(label), "{label}");
+    }
 }
 
 #[test]

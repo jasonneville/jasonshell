@@ -1,8 +1,10 @@
 <script lang="ts">
   import { Button } from '../ui';
 
-  let { label, value, resolved, onChange, onReset, onValidityChange = () => {}, locating = false, onLocate, onSpotlight, contrast = null }: {
+  let { label, value, resolved, onChange, onReset, onValidityChange = () => {}, locating = false, onLocate, onSpotlight, contrast = null, linkedTo = null }: {
     label: string;
+    /** Friendly name of the color this field follows while its value is an alias ("Follows Accent"). */
+    linkedTo?: string | null;
     value: string;
     resolved: string;
     onChange: (value: string) => void;
@@ -73,7 +75,10 @@
 <div class="theme-color-field" role="group" aria-label={label} onfocusin={() => onSpotlight?.('focus')} onfocusout={(event) => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) onSpotlight?.('blur'); }} onpointerenter={() => onSpotlight?.('hover')} onpointerleave={() => onSpotlight?.('leave')}>
   <div class="theme-color-caption">
     <strong>{label}</strong>
-    {#if value.includes('var(')}<small>Linked · override to unlink</small>{/if}
+    {#if value.includes('var(')}
+      {#if linkedTo}<small class="theme-linked" title="Stays linked until you change it; Reset links it again">Follows {linkedTo}</small>
+      {:else}<small>Linked · override to unlink</small>{/if}
+    {/if}
     {#if locating}<small class="theme-locate-state">Showing in shell…</small>{/if}
     {#if contrast}
       <small class="theme-contrast-hint" data-tone={contrastPasses ? 'pass' : 'warn'} title={`Estimated contrast on ${contrast.against}; suggested ${contrast.target}:1 or more`}>
@@ -94,21 +99,27 @@
         onChange(parts.hex + Math.round(alpha / 100 * 255).toString(16).padStart(2, '0'));
       }
     }} /><span>%</span></label>
-    <div class="theme-color-actions">
-      <Button aria-label={`Reset ${label}`} onclick={reset}>Reset</Button>
-      <Button aria-label={`Locate ${label}`} aria-pressed={locating ? 'true' : 'false'} onclick={() => onLocate?.()}>Locate</Button>
-    </div>
+  </div>
+  <!-- Beside the inputs, not inside them: the field (caption + inputs + actions) is the one row. -->
+  <div class="theme-color-actions">
+    <Button aria-label={`Reset ${label}`} onclick={reset}>Reset</Button>
+    <Button aria-label={`Locate ${label}`} aria-pressed={locating ? 'true' : 'false'} onclick={() => onLocate?.()}>Locate</Button>
   </div>
   {#if invalid}<small id={`${fieldId}-hex-error`} class="theme-field-error">Use #RGB, #RRGGBB, or #RRGGBBAA. Preview keeps the last valid color.</small>{/if}
   {#if alphaInvalid}<small id={`${fieldId}-alpha-error`} class="theme-field-error">Alpha must be between 0 and 100. Preview keeps the last valid color.</small>{/if}
 </div>
 
 <style>
-  .theme-color-field { container-type: inline-size; display: grid; gap: var(--js-space-1); min-width: 0; }
+  /* Two columns: inputs and actions share a row; caption and errors span it. Container queries move children only. */
+  .theme-color-field { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--js-space-1) var(--js-space-1-5); align-items: center; min-width: 0; }
+  .theme-color-field > :not(.theme-color-controls, .theme-color-actions) { grid-column: 1 / -1; }
   .theme-color-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--js-space-1-5); }
   strong { font-size: var(--js-text-caption); font-weight: var(--js-weight-semibold); }
   small { color: #abb9ce; font-size: var(--js-text-caption); }
-  .theme-color-controls { display: grid; grid-template-columns: 2rem minmax(4.5rem, 1fr) minmax(6.3rem, .7fr) auto; gap: var(--js-space-1-5); align-items: center; }
+  .theme-linked { align-items: center; display: inline-flex; gap: var(--js-space-1); }
+  /* A short link stroke: shape, not only colour, marks a linked field. */
+  .theme-linked::before { border-top: 1px dashed currentColor; content: ''; width: var(--js-space-2); }
+  .theme-color-controls { display: grid; grid-template-columns: 2rem minmax(4.5rem, 1fr) minmax(6.3rem, .7fr); gap: var(--js-space-1-5); align-items: center; min-width: 0; }
   .theme-color-actions { display: flex; gap: var(--js-space-1); justify-content: flex-end; min-width: 0; }
   .theme-contrast-hint { align-items: center; display: inline-flex; font-variant-numeric: tabular-nums; gap: var(--js-space-1); margin-left: auto; }
   .theme-contrast-hint[data-tone='pass'] { color: var(--js-recovery-success-text); }
@@ -128,7 +139,7 @@
   /* Reset and Locate drop to their own row before the four columns get tight. */
   @container (max-width: 26rem) {
     .theme-color-controls { grid-template-columns: 2rem minmax(0, 1fr) auto; }
-    .theme-color-actions { grid-column: 1 / -1; }
+    .theme-color-controls, .theme-color-actions { grid-column: 1 / -1; }
   }
   @container (max-width: 15rem) {
     .theme-hex { grid-column: 2 / -1; }

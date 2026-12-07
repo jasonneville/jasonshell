@@ -19,6 +19,7 @@
       "command-panel",
       "context-menu-overlay",
       "island-panel",
+      "network-card",
       "notification-center",
       "process-manager",
       "quick-command-notification",
@@ -49,6 +50,14 @@
     "reason": "in-memory: reads or updates in-process state only; no I/O, no waits"
   },
   {
+    "name": "activate_notification",
+    "path": "notification_center::activate_notification",
+    "windows": [
+      "notification-center"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "activate_task_gallery_window",
     "path": "task_gallery::activate_task_gallery_window",
     "windows": [
@@ -62,6 +71,7 @@
     "windows": [
       "bottom-bar",
       "secondary-bar-*",
+      "task-preview",
       "top-bar"
     ],
     "thread": "async",
@@ -338,6 +348,14 @@
     "blocking_exempt": "Planning stats the archive and the extractor path before the extraction itself runs under spawn_blocking; the long work is off the runtime thread."
   },
   {
+    "name": "fit_network_card",
+    "path": "network_card::fit_network_card",
+    "windows": [
+      "network-card"
+    ],
+    "thread": "async"
+  },
+  {
     "name": "get_backdrop_status",
     "path": "backdrop::get_backdrop_status",
     "windows": [
@@ -354,6 +372,14 @@
     "thread": "main",
     "reason": "in-memory: reads or updates in-process state only; no I/O, no waits",
     "note": "Window-scoped: reports the calling panel's own applied backdrop."
+  },
+  {
+    "name": "get_network_details",
+    "path": "system_status::get_network_details",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
   },
   {
     "name": "get_process_manager_context",
@@ -539,6 +565,14 @@
     "path": "island_panel::hide_island_panel",
     "windows": [
       "island-panel",
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "hide_network_card",
+    "path": "network_card::hide_network_card",
+    "windows": [
       "top-bar"
     ],
     "thread": "async"
@@ -742,6 +776,14 @@
     ],
     "thread": "async",
     "note": "NO Rust label guard: capability would be the only caller restriction."
+  },
+  {
+    "name": "launch_task_window_instance",
+    "path": "task_windows::launch_task_window_instance",
+    "windows": [
+      "bottom-bar"
+    ],
+    "thread": "async"
   },
   {
     "name": "list_hotkey_action_targets",
@@ -1065,6 +1107,7 @@
     "windows": [
       "bottom-bar",
       "context-menu-overlay",
+      "network-card",
       "search-panel",
       "task-gallery",
       "task-preview",
@@ -1459,6 +1502,14 @@
   {
     "name": "show_island_panel",
     "path": "island_panel::show_island_panel",
+    "windows": [
+      "top-bar"
+    ],
+    "thread": "async"
+  },
+  {
+    "name": "show_network_card",
+    "path": "network_card::show_network_card",
     "windows": [
       "top-bar"
     ],
@@ -1908,6 +1959,7 @@
       "command-panel",
       "context-menu-overlay",
       "island-panel",
+      "network-card",
       "notification-center",
       "process-manager",
       "quick-command-notification",
@@ -1964,6 +2016,7 @@
       "calendar-panel",
       "command-panel",
       "island-panel",
+      "network-card",
       "notification-center",
       "process-manager",
       "quick-launch-panel",
@@ -2045,6 +2098,7 @@
       "command-panel",
       "context-menu-overlay",
       "island-panel",
+      "network-card",
       "notification-center",
       "process-manager",
       "quick-command-notification",

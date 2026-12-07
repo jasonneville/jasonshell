@@ -1,6 +1,7 @@
 <script lang="ts">
   import { sizeTaskGroupGlyph } from '../features/bottom-bar/sizeTaskGroupGlyph';
-  import { taskGroupStateLabel } from '../features/bottom-bar/taskbarUxState';
+  import { taskGroupStateLabel, taskWindowStateLabel } from '../features/bottom-bar/taskbarUxState';
+  import { capsuleStopId, tileStopId } from '../features/bottom-bar/taskStrip.svelte';
   import type { TaskbarContext } from '../features/bottom-bar/taskbarContext';
   import { otherDesktopDescription } from '../features/bottom-bar/taskDesktop';
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
@@ -27,7 +28,7 @@
   class:task-group-toasted={hasToast}
   class:task-group-busy={group.isBusy}
   class:task-group-minimized={group.isMinimized}
-  class:task-group-dragging={groupDrag.drag.id === group.key}
+  class:task-group-dragging={groupDrag.isDragging(group.key)}
   class:task-group-drop-target={groupDrag.dropTargetKey === group.key && groupDrag.drag.id !== group.key}
   class={`task-group ${strip.displayClass(group)}`}
   data-task-group-key={group.key}
@@ -45,16 +46,27 @@
     {#each group.windows as taskWindow (taskWindow.hwnd)}
       {@const desktopNote = otherDesktopDescription(taskWindow)}
       <MeltActionButton
-        data={{ 'other-desktop': desktopNote ? 'true' : undefined }}
+        data={{ 'other-desktop': desktopNote ? 'true' : undefined, 'stop-id': tileStopId(taskWindow.hwnd) }}
         ariaDescribedby={desktopNote ? desktopNoteId(taskWindow) : undefined}
+        ariaLabel={taskWindowStateLabel(taskWindow)}
+        noTooltip
+        ariaBusy={model.activatingHwnd === taskWindow.hwnd ? true : undefined}
+        tabindex={strip.tabIndexFor(tileStopId(taskWindow.hwnd))}
         class={`task-button${taskWindow.isActive ? ' task-button-active' : ''}${taskWindow.isMinimized ? ' task-button-minimized' : ''}${hasVisibleAttention(taskWindow) ? ' task-window-attention' : ''}${preview.connector?.hwnd === taskWindow.hwnd ? ' task-button-preview-connected' : ''}`}
         type="button"
         ariaCurrent={taskWindow.isActive ? true : undefined}
-        disabled={model.activatingHwnd === taskWindow.hwnd}
         onPointerDown={(event) => groupDrag.handleWindowPointerDown(taskWindow, event)}
         onClick={(event) => groupDrag.handleWindowClick(taskWindow, event)}
-        onMouseEnter={(event) => preview.queue(taskWindow, event)}
+        onAuxClick={(event) => groupDrag.handleWindowAuxClick(taskWindow, event)}
+        onMouseEnter={(event) => preview.queue(taskWindow, event.currentTarget as HTMLButtonElement | null)}
         onMouseLeave={preview.scheduleHide}
+        onFocus={(event) => {
+          const button = event.currentTarget as HTMLButtonElement;
+          strip.setTabStop(button);
+          preview.queueForFocus(taskWindow, button);
+        }}
+        onBlur={() => preview.handleBlur(taskWindow.hwnd)}
+        onKeyDown={(event) => menus.handleTaskKeydown(taskWindow, event)}
         onContextMenu={(event) => void menus.openTaskMenu(taskWindow, event)}
       >
         <img class="task-icon" src={iconSrc(taskWindow.iconUrl)} alt="" draggable="false" onerror={() => markIconFailed(taskWindow.iconUrl)} />
@@ -66,10 +78,15 @@
     <MeltActionButton
       class={`task-button task-capsule task-capsule-${galleryMode}${group.isActive ? ' task-button-active' : ''}${group.isMinimized ? ' task-button-minimized' : ''}`}
       type="button"
+      data={{ 'stop-id': capsuleStopId(group.key) }}
+      tabindex={strip.tabIndexFor(capsuleStopId(group.key))}
       ariaCurrent={group.isActive ? true : undefined}
       ariaExpanded={gallery.openGroupKey === group.key}
       ariaHaspopup="dialog"
       onClick={(event) => groupDrag.handleGalleryClick(group, event)}
+      onAuxClick={(event) => groupDrag.handleGroupAuxClick(group, event)}
+      onFocus={(event) => strip.setTabStop(event.currentTarget as HTMLElement)}
+      onKeyDown={(event) => menus.handleGroupKeydown(group, event)}
       onContextMenu={(event) => void menus.openGroupMenu(group, event)}
       onMouseEnter={(event) => gallery.scheduleOpen(group, event)}
       onMouseLeave={() => gallery.scheduleClose(group.key)}

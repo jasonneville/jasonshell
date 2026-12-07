@@ -84,6 +84,11 @@ export function closeTaskWindow(hwnd: string): Promise<void> {
   return invoke(IPC_COMMANDS.closeTaskWindow, { hwnd });
 }
 
+/** Starts a new instance of the window's app; Rust resolves the executable from the hwnd (the renderer has no path). */
+export function launchTaskWindowInstance(hwnd: string): Promise<void> {
+  return invoke(IPC_COMMANDS.launchTaskWindowInstance, { hwnd });
+}
+
 export function requestTaskbarWindowsRefresh(): Promise<void> {
   return invoke(IPC_COMMANDS.requestTaskbarWindowsRefresh);
 }

@@ -1,6 +1,9 @@
+use super::scan_policy::{
+    force_emit as scan_force_emit, native_burst_delay, NativeEvent, RefreshKind, NATIVE_COALESCE_MS,
+};
 use super::{
     actions, attention,
-    icons::{window_icon_url, NO_ICON_URL},
+    icons::{prune_wm_geticon_cache, window_icon_url, NO_ICON_URL},
     notifications, TaskbarProcessWindow, TaskbarWindow, TaskbarWindowActivityState,
     TaskbarWindowsSnapshot,
 };
@@ -50,7 +53,7 @@ fn taskbar_watchdog_cadence(subscribed: bool) -> Duration {
         TASKBAR_SNAPSHOT_IDLE_CADENCE
     }
 }
-const TASKBAR_REFRESH_NATIVE_COALESCE: Duration = Duration::from_millis(30);
+const TASKBAR_REFRESH_NATIVE_COALESCE: Duration = Duration::from_millis(NATIVE_COALESCE_MS);
 const TASKBAR_REFRESH_MANUAL_COALESCE: Duration = Duration::from_millis(120);
 
 static TASKBAR_SNAPSHOT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -113,14 +116,26 @@ const TASKBAR_SNAPSHOT_MAX_AGE: Duration = Duration::from_millis(1_120);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TaskbarRefreshReason {
     Native,
+    /// Native burst made only of NAMECHANGE events: debounced longer (see `scan_policy`).
+    NativeNameChange,
     Manual,
 }
 
 impl TaskbarRefreshReason {
     fn as_str(self) -> &'static str {
         match self {
-            TaskbarRefreshReason::Native => "native",
+            TaskbarRefreshReason::Native | TaskbarRefreshReason::NativeNameChange => "native",
             TaskbarRefreshReason::Manual => "manual",
+        }
+    }
+
+    /// Native scans emit only on a snapshot diff; manual ones always emit.
+    fn refresh_kind(self) -> RefreshKind {
+        match self {
+            TaskbarRefreshReason::Native | TaskbarRefreshReason::NativeNameChange => {
+                RefreshKind::Native
+            }
+            TaskbarRefreshReason::Manual => RefreshKind::Manual,
         }
     }
 }
@@ -205,9 +220,13 @@ pub(super) fn ensure_taskbar_snapshot_worker_started(app: AppHandle) {
                 );
                 let next_refresh_at = last_refresh_at + taskbar_watchdog_cadence(subscribed);
                 let mut request_driven = false;
+                // Any manual request merged into this scan keeps the emit forced, even when a
+                // native request wins the coalesce on due time.
+                let mut force = false;
                 match rx.recv_timeout(next_refresh_at.saturating_duration_since(Instant::now())) {
                     Ok(mut request) => {
                         request_driven = true;
+                        force |= scan_force_emit(request.reason.refresh_kind());
                         let mut due = request_due_at(request);
                         loop {
                             if SNAPSHOTS_STOPPED.load(Ordering::Acquire) {
@@ -219,6 +238,7 @@ pub(super) fn ensure_taskbar_snapshot_worker_started(app: AppHandle) {
                             }
                             match rx.recv_timeout(due.saturating_duration_since(now)) {
                                 Ok(next) => {
+                                    force |= scan_force_emit(next.reason.refresh_kind());
                                     request = coalesce_request(request, next);
                                     due = request_due_at(request);
                                     if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
@@ -245,15 +265,16 @@ pub(super) fn ensure_taskbar_snapshot_worker_started(app: AppHandle) {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 }
-                // Watchdog ticks skip the notification when nothing changed; refreshes that
-                // were requested (native hook / manual) always notify. With nobody subscribed to
+                // Watchdog ticks and native-hook scans skip the notification when nothing changed
+                // (the 1 s max-age heartbeat rule still applies); manual / post-activation /
+                // first-subscriber refreshes always notify. With nobody subscribed to
                 // the feed nothing is enumerated: the first subscriber's snapshot pulls a fresh
                 // scan and its demand start requests one.
                 if crate::state_feed::has_subscribers(
                     &app,
                     crate::state_feed::StateTopic::TaskbarWindows,
                 ) {
-                    let _ = if request_driven {
+                    let _ = if request_driven && force {
                         refresh_taskbar_snapshot_now(Some(&app))
                     } else {
                         refresh_taskbar_snapshot_heartbeat(Some(&app))
@@ -289,17 +310,25 @@ pub(super) fn request_taskbar_snapshot_refresh() {
     }
 }
 
-pub(super) fn request_taskbar_snapshot_refresh_native(signal_timestamp: Instant) {
+pub(super) fn request_taskbar_snapshot_refresh_native(
+    signal_timestamp: Instant,
+    event: NativeEvent,
+) {
+    let reason = if event == NativeEvent::NameChange {
+        TaskbarRefreshReason::NativeNameChange
+    } else {
+        TaskbarRefreshReason::Native
+    };
     if let Some(tx) = TASKBAR_REFRESH_TX.get() {
         if let Ok(mut diag) = TASKBAR_REFRESH_DIAGNOSTICS
             .get_or_init(|| Mutex::new(TaskbarRefreshDiagnostics::default()))
             .lock()
         {
-            diag.last_reason = Some(TaskbarRefreshReason::Native);
+            diag.last_reason = Some(reason);
             diag.last_signal_at = Some(signal_timestamp);
         }
         let _ = tx.try_send(TaskbarRefreshRequest {
-            reason: TaskbarRefreshReason::Native,
+            reason,
             requested_at: signal_timestamp,
         });
     }
@@ -345,6 +374,9 @@ fn request_due_at(request: TaskbarRefreshRequest) -> Instant {
     request.requested_at
         + match request.reason {
             TaskbarRefreshReason::Native => TASKBAR_REFRESH_NATIVE_COALESCE,
+            TaskbarRefreshReason::NativeNameChange => {
+                native_burst_delay(&[NativeEvent::NameChange])
+            }
             TaskbarRefreshReason::Manual => TASKBAR_REFRESH_MANUAL_COALESCE,
         }
 }
@@ -592,6 +624,11 @@ fn refresh_taskbar_snapshot_with(app: Option<&AppHandle>, force_emit: bool) -> R
     attention::reconcile_taskbar_attention(&visible_attention_identities);
     sort_windows_stably(&mut windows);
     retain_activity_snapshots(windows.iter().map(|window| window.hwnd.as_str()));
+    let live_hwnds: std::collections::HashSet<isize> = windows
+        .iter()
+        .filter_map(|window| window.hwnd.parse::<isize>().ok())
+        .collect();
+    prune_wm_geticon_cache(&live_hwnds);
     publish_taskbar_snapshot(app, ticket, force_emit, windows)
 }
 

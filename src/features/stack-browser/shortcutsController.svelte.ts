@@ -8,9 +8,14 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('.inline-editor, [contenteditable="true"]')));
 }
 
-/** A native control in the grid chrome (sort-header buttons): Enter/Space/typing belong to it, not to the rows. */
+/** A native control in the grid chrome (Details sort headers, the Spread sort bar): Enter/Space/typing belong to it, not to the rows. */
 function isGridChromeControl(target: EventTarget | null): boolean {
-  return target instanceof Element && Boolean(target.closest('[role="columnheader"]'));
+  return target instanceof Element && Boolean(target.closest('[role="columnheader"], .stack-spread-sort'));
+}
+
+function isToolbarButton(target: EventTarget | null): boolean {
+  const button = target instanceof Element ? target.closest('button') : null;
+  return !!button && Boolean(button.closest('.stack-toolbar, .stack-folder-view'));
 }
 
 /** Window-level keyboard shortcuts and mouse back/forward routing, layered by whatever owns input right now. */
@@ -46,6 +51,10 @@ export class ShortcutsController {
     const key = event.key.toLowerCase();
     // Let the focused sort-header button handle its own activation (no preventDefault, so the native click sorts).
     if (isGridChromeControl(event.target) && (event.key === 'Enter' || (!primary && !event.altKey && event.key.length === 1))) return;
+    // Enter/Space on a toolbar button (view toggle, actions) belong to the button's native click.
+    if ((event.key === 'Enter' || event.key === ' ') && isToolbarButton(event.target)) return;
+    // Spread owns its arrows/Page keys, live type-to-filter and query editing; everything else is shared.
+    if (core.c.spread.handleKeydown(event)) return;
     const entries = core.entries;
     if (event.key === 'Escape') {
       event.preventDefault();

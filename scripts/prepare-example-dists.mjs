@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-export const EXAMPLE_DISTS = ['dist-text-probe', 'dist-p03-experiment'];
+export const EXAMPLE_DISTS = ['dist-text-probe'];
 const PLACEHOLDER = '<!doctype html><meta charset="utf-8"><title>example placeholder</title><p>Placeholder frontend so cargo examples compile; build the real one with the matching npm script.</p>\n';
 
 export function prepareExampleDists(base = root) {

@@ -25,6 +25,7 @@ const KNOWN_LABELS: &[&str] = &[
     "command-panel",
     "context-menu-overlay",
     "island-panel",
+    "network-card",
     "notification-center",
     "process-manager",
     "quick-command-notification",

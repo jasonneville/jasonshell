@@ -6,6 +6,8 @@ export interface ShowCommandPanelRequest {
   anchorLeft: number;
   anchorWidth: number;
   notificationId?: string;
+  /** A notification-center entry the flyout activated; Rust holds the run it opens. */
+  centerNotificationId?: string;
   /** Saved command to show without opening or starting a run. */
   commandId?: string;
   /** With `commandId`: open that command's inputs form (declared inputs still need a value). */

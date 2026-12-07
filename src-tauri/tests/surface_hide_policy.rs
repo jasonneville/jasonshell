@@ -65,6 +65,7 @@ fn participants_and_never_lists_are_disjoint_and_pinned() {
         "task-preview",
         "stack-popup",
         "terminal-panel",
+        "network-card",
     ] {
         assert!(never.contains(label), "{label} must never animate its hide");
     }

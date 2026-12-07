@@ -13,9 +13,9 @@ import NotificationCenterSurface from '../../src/components/NotificationCenterSu
 //  * Follows the feed while open (`notification-center:open` event starts it); no pull command, no timer.
 //  * Header: role=switch "Do not disturb" (aria-checked from the frame; click -> `set_do_not_disturb { enabled }`, never
 //    optimistic), a Focus Assist status line (focusAssistLabel), button "Clear all" (`clear_notifications`).
-//  * Body grouped by app (groupByApp). B5 dense rows: every entry is ONE collapsed row (app icon, title, relative time) whose
-//    toggle is a native button carrying aria-expanded; activating it (click / Enter / Space) expands the row in place to show
-//    the body; ArrowUp / ArrowDown move focus between row toggles. Unread rows (the newest `unreadCount` entries of the frame
+//  * Body grouped by app (groupByApp). B5 dense rows: every entry is ONE collapsed row (app icon, title, relative time) with a
+//    native `button.notification-entry-open` (activates the entry) and a separate expand button carrying aria-expanded
+//    (click / Enter / Space expands the row in place to show the body); ArrowUp / ArrowDown move focus between open buttons. Unread rows (the newest `unreadCount` entries of the frame
 //    present when the panel opened, captured BEFORE mark-read) sit inside an element carrying `data-unread`.
 //  * Each row also holds a native sibling (not nested) button "Dismiss <title>" (`dismiss_notification { id }`, `data-dismiss-id`)
 //    that CSS reveals on row hover / focus-within at the row's right edge. Entries leave only when the next frame drops them.
@@ -299,46 +299,53 @@ describe('keyboard and semantics', () => {
 // B5 dense rows, hover/focus dismiss, close button, icons, unread emphasis (concepts B5 in
 // docs/mockups/notification-bell-and-center-mockups.html). jsdom has no :hover, so the hover reveal itself is asserted in
 // tests/browser/specs/notification-center.spec.mjs; here the DOM contract that makes it possible is pinned.
-const rowToggles = () => Array.from(dialog().querySelectorAll<HTMLButtonElement>('button[aria-expanded]'));
-const rowToggle = (title: string) => {
-  const found = rowToggles().find((button) => (button.textContent ?? '').includes(title));
+const rowExpands = () => Array.from(dialog().querySelectorAll<HTMLButtonElement>('button[aria-expanded]'));
+// The expand control is its own button labelled `Details for <title>`; the row's main area is `.notification-entry-open`.
+const rowExpand = (title: string) => {
+  const found = rowExpands().find((button) => button.getAttribute('aria-label') === `Details for ${title}`);
   if (!found) throw new Error(`no row toggle for ${title}`);
   return found;
 };
+const rowOpen = (title: string) => {
+  const found = Array.from(dialog().querySelectorAll<HTMLButtonElement>('button.notification-entry-open')).find((button) => (button.textContent ?? '').includes(title));
+  if (!found) throw new Error(`no open button for ${title}`);
+  return found;
+};
+const rowOpens = () => Array.from(dialog().querySelectorAll<HTMLButtonElement>('button.notification-entry-open'));
 
 describe('dense rows (B5)', () => {
   it('lists every entry as one collapsed row with a native aria-expanded toggle', async () => {
     await open();
     await screen.findByText('Standup moved');
-    const toggles = rowToggles();
+    const toggles = rowExpands();
     expect(toggles).toHaveLength(3);
     for (const toggle of toggles) {
       expect(toggle.tagName).toBe('BUTTON');
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect((toggle.textContent ?? '').trim().length).toBeGreaterThan(0);
+      expect((toggle.getAttribute('aria-label') ?? '').startsWith('Details for ')).toBe(true);
     }
-    expect(rowToggle('Lunch?').textContent).toMatch(/6m/);
+    expect(rowOpen('Lunch?').textContent).toMatch(/6m/);
   });
 
   it('clicking a row expands only that row in place and shows the body; clicking again collapses it', async () => {
     await open();
     await screen.findByText('Standup moved');
-    const lunch = rowToggle('Lunch?');
+    const lunch = rowExpand('Lunch?');
     await fireEvent.click(lunch);
     expect(lunch.getAttribute('aria-expanded')).toBe('true');
-    expect(rowToggle('Standup moved').getAttribute('aria-expanded')).toBe('false');
-    expect(rowToggle('build finished').getAttribute('aria-expanded')).toBe('false');
+    expect(rowExpand('Standup moved').getAttribute('aria-expanded')).toBe('false');
+    expect(rowExpand('build finished').getAttribute('aria-expanded')).toBe('false');
     expect(within(dialog()).getAllByText('Anyone').length).toBeGreaterThanOrEqual(1);
     expect(calls('dismiss_notification')).toHaveLength(0);
     await fireEvent.click(lunch);
     expect(lunch.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('Enter and Space on a focused row toggle it', async () => {
+  it('Enter and Space on a focused expand button toggle it', async () => {
     const user = userEvent.setup();
     await open();
     await screen.findByText('Standup moved');
-    const standup = rowToggle('Standup moved');
+    const standup = rowExpand('Standup moved');
     standup.focus();
     await user.keyboard('{Enter}');
     expect(standup.getAttribute('aria-expanded')).toBe('true');
@@ -346,10 +353,10 @@ describe('dense rows (B5)', () => {
     expect(standup.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('ArrowDown / ArrowUp move focus between row toggles and stop at the ends', async () => {
+  it('ArrowDown / ArrowUp move focus between row open buttons and stop at the ends', async () => {
     await open();
     await screen.findByText('Standup moved');
-    const [first, second, third] = rowToggles();
+    const [first, second, third] = rowOpens();
     first.focus();
     await fireEvent.keyDown(first, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(second);
@@ -368,27 +375,27 @@ describe('dense rows (B5)', () => {
   it('arrow keys never expand or collapse a row', async () => {
     await open();
     await screen.findByText('Standup moved');
-    const [first] = rowToggles();
+    const [first] = rowOpens();
     first.focus();
     await fireEvent.keyDown(first, { key: 'ArrowDown' });
-    for (const toggle of rowToggles()) expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    for (const toggle of rowExpands()) expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('keeps a row expanded across an unrelated frame and drops it with its entry', async () => {
     await open();
     await screen.findByText('Standup moved');
-    await fireEvent.click(rowToggle('Standup moved'));
+    await fireEvent.click(rowExpand('Standup moved'));
     server.publish('notification-center', snapshot({ doNotDisturb: true }));
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Do not disturb' }).getAttribute('aria-checked')).toBe('true'));
-    expect(rowToggle('Standup moved').getAttribute('aria-expanded')).toBe('true');
+    expect(rowExpand('Standup moved').getAttribute('aria-expanded')).toBe('true');
     server.publish('notification-center', snapshot({ entries: [entry({ id: 'win:Teams:2', title: 'Lunch?', body: 'Anyone' })], unreadCount: 0 }));
-    await waitFor(() => expect(rowToggles()).toHaveLength(1));
-    expect(rowToggle('Lunch?').getAttribute('aria-expanded')).toBe('false');
+    await waitFor(() => expect(rowExpands()).toHaveLength(1));
+    expect(rowExpand('Lunch?').getAttribute('aria-expanded')).toBe('false');
   });
 });
 
 describe('unread emphasis', () => {
-  const unreadFlag = (title: string) => rowToggle(title).closest('[data-unread]') !== null;
+  const unreadFlag = (title: string) => rowExpand(title).closest('[data-unread]') !== null;
 
   it('flags exactly the newest unreadCount entries', async () => {
     await open(snapshot({ unreadCount: 2 }));
@@ -422,7 +429,7 @@ describe('hover and focus dismiss', () => {
     await open();
     await screen.findByText('Standup moved');
     for (const title of ['Standup moved', 'Lunch?', 'build finished']) {
-      const toggle = rowToggle(title);
+      const toggle = rowExpand(title);
       const dismiss = screen.getByRole('button', { name: `Dismiss ${title}` });
       expect(toggle.contains(dismiss)).toBe(false);
       const row = toggle.closest('li');
@@ -437,8 +444,8 @@ describe('hover and focus dismiss', () => {
     await screen.findByText('Standup moved');
     await fireEvent.click(screen.getByRole('button', { name: 'Dismiss Lunch?' }));
     await waitFor(() => expect(calls('dismiss_notification')).toHaveLength(1));
-    await fireEvent.click(rowToggle('Standup moved'));
-    const dismiss = within(rowToggle('Standup moved').closest('li')!).getAllByRole('button', { name: 'Dismiss Standup moved' });
+    await fireEvent.click(rowExpand('Standup moved'));
+    const dismiss = within(rowExpand('Standup moved').closest('li')!).getAllByRole('button', { name: 'Dismiss Standup moved' });
     await fireEvent.click(dismiss[0]);
     await waitFor(() => expect(calls('dismiss_notification')).toHaveLength(2));
     expect(args('dismiss_notification')).toEqual([{ id: 'win:Teams:2' }, { id: 'win:Teams:1' }]);
@@ -448,7 +455,7 @@ describe('hover and focus dismiss', () => {
     await open();
     await screen.findByText('Standup moved');
     await fireEvent.click(screen.getByRole('button', { name: 'Dismiss Lunch?' }));
-    expect(rowToggle('Lunch?').getAttribute('aria-expanded')).toBe('false');
+    expect(rowExpand('Lunch?').getAttribute('aria-expanded')).toBe('false');
   });
 });
 
@@ -481,7 +488,7 @@ describe('close button', () => {
 });
 
 describe('app icons', () => {
-  const rowOf = (title: string) => rowToggle(title).closest('li')!;
+  const rowOf = (title: string) => rowExpand(title).closest('li')!;
 
   it('renders the entry icon url as an image inside its row, decorative, one per row', async () => {
     await open();

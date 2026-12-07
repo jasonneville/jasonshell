@@ -11,6 +11,16 @@ import {
   type TaskbarWindow
 } from '../../lib/taskbarWindows';
 
+function sameTaskbarWindow(a: TaskbarWindow, b: TaskbarWindow): boolean {
+  const keys = Object.keys(a) as Array<keyof TaskbarWindow>;
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => a[key] === b[key]);
+}
+
+function sameTaskbarWindows(a: TaskbarWindow[], b: TaskbarWindow[]): boolean {
+  return a.length === b.length && a.every((window, index) => sameTaskbarWindow(window, b[index]));
+}
+
 export type TaskbarModelDeps = {
   hidePreview(): Promise<void>;
   /** Re-measure the strip; `afterRender` waits for the DOM to reflect the new windows first. */
@@ -34,6 +44,7 @@ export class TaskbarModel {
   #launcherOrder = readStringList('launcherOrder');
   #explorerLaunchers: PinnedTaskbarLauncher[] | null = null;
   #hasWindows = false;
+  #activationSequence = 0;
   readonly #windowsFeed = stateFeed('taskbar-windows');
   readonly #deps: TaskbarModelDeps;
 
@@ -69,9 +80,13 @@ export class TaskbarModel {
     };
   }
 
-  /** Apply a feed snapshot of the open windows and return the new groups. */
+  /**
+   * Apply a feed snapshot of the open windows and return the new groups. A frame equal to what the strip already
+   * shows (optimistic activation included) changes nothing: no regroup, overflow re-measure or gallery refresh.
+   */
   applyWindows(windows: TaskbarWindow[]): TaskWindowGroup[] {
     const nextWindows = windows.map(normalizeTaskbarWindow);
+    if (this.#hasWindows && sameTaskbarWindows(this.openWindows, nextWindows)) return this.groups;
     const nextGroups = buildTaskWindowGroups(nextWindows, this.groupOrder);
     this.openWindows = nextWindows;
     this.groupOrder = nextGroups.map((group) => group.key);
@@ -84,7 +99,7 @@ export class TaskbarModel {
     return nextGroups;
   }
 
-  /** Mirror a toggle locally so the tile reacts before the next snapshot arrives. */
+  /** Mirror a toggle locally so the tile reacts before the native call returns; Rust's next frame replaces it. */
   #applyOptimisticActivation(taskWindow: TaskbarWindow) {
     this.openWindows = this.openWindows.map((window) => ({
       ...window,
@@ -93,22 +108,28 @@ export class TaskbarModel {
     }));
   }
 
+  /**
+   * Activate (or minimize, when already active). The tile changes in the same frame; the native call and the
+   * preview hide run in parallel. Clicks are never dropped: the activation lane keeps only the latest request.
+   */
   async toggleWindow(taskWindow: TaskbarWindow) {
-    if (this.activatingHwnd) return;
-    this.activatingHwnd = taskWindow.hwnd;
-    await this.#deps.hidePreview();
+    // The tile the user clicked may already have been flipped by an earlier click: act on the current state.
+    const current = this.openWindows.find((item) => item.hwnd === taskWindow.hwnd) ?? taskWindow;
+    const sequence = ++this.#activationSequence;
+    this.activatingHwnd = current.hwnd;
+    this.#applyOptimisticActivation(current);
+    void this.#deps.hidePreview();
     try {
-      await activateTaskWindow(taskWindow.hwnd, taskWindow.isActive);
-      this.#applyOptimisticActivation(taskWindow);
+      await activateTaskWindow(current.hwnd, current.isActive);
       void requestTaskbarWindowsRefresh().catch((error) => console.warn('Taskbar window refresh request failed', error));
       this.message = 'Window toggled';
     } catch (error) {
-      console.error(`Failed to focus task window ${taskWindow.hwnd}`, error);
-      this.message = `Window focus unavailable for ${taskWindowLabel(taskWindow)}`;
+      console.error(`Failed to focus task window ${current.hwnd}`, error);
+      this.message = `Window focus unavailable for ${taskWindowLabel(current)}`;
       // Drop the optimistic guess: Rust republishes the real state.
       void requestTaskbarWindowsRefresh().catch((error) => console.warn('Taskbar window refresh request failed', error));
     } finally {
-      this.activatingHwnd = null;
+      if (this.#activationSequence === sequence) this.activatingHwnd = null;
     }
   }
 

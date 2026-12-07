@@ -159,7 +159,7 @@ export function terminalThemeFor(themeId: string, palette: ThemePalette, mode: S
     return contrast(white, background) >= contrast(black, background) ? white : black;
   };
   const foreground = firstReadable(['--js-color-text', '--js-color-text-strong'], TERMINAL_MINIMUM_CONTRAST_RATIO);
-  const cursor = firstReadable(['--js-color-accent', '--js-color-text'], 3);
+  const cursor = firstReadable(['--js-terminal-cursor', '--js-color-accent', '--js-color-text'], 3);
   const selection: Rgba = [cursor[0], cursor[1], cursor[2], 0.32];
   return build([background, foreground, cursor, selection].map(hex), colors(ANSI_BY_MODE[mode]));
 }

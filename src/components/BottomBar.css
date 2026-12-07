@@ -1,13 +1,13 @@
 .bottom-bar.surface {
   /* Status cues read theme roles: attention is the opaque warning status, activity the accent. */
-  --task-attention-band: inset 0 4px 0 var(--js-status-warning);
-  --task-activity-cue: var(--js-color-accent);
+  --task-attention-band: inset 0 4px 0 var(--js-taskbar-attention);
+  --task-activity-cue: var(--js-taskbar-activity);
   align-items: stretch;
-  background: var(--js-bg-bar);
-  border-top: 1px solid var(--js-color-border-soft);
+  background: var(--js-taskbar-bg);
+  border-top: 1px solid var(--js-taskbar-border);
   box-sizing: border-box;
   box-shadow: var(--js-inset-highlight);
-  color: var(--js-color-text);
+  color: var(--js-taskbar-item-text);
   display: flex;
   height: 100%;
   min-height: var(--bottom-bar-height-logical, 32.4px);
@@ -64,6 +64,38 @@
   top: calc(100% - 1px);
 }
 
+/* H6: task tiles also own the 3px gutter (2.5px to the right of each face, 0.5px
+   to the left, so the gutter midpoint belongs to the tile the pointer is
+   leaving), so pointer travel between tiles never lands on the strip and
+   fires no leave/enter in the gap. Unpainted; z-index -1 keeps it under the
+   face and its content, but above the group's own fill (the group's
+   clip-path makes it a stacking context). The containing block is the
+   padding box, hence the 1px border compensation. Faces, widths and the gap
+   are unchanged. */
+.bottom-bar .task-button::after {
+  bottom: -1px;
+  content: '';
+  left: -1.5px;
+  position: absolute;
+  right: -3.5px;
+  top: -1px;
+  z-index: -1;
+}
+
+/* The strip's last tile has no gutter to its right; stopping at its border
+   edge keeps the hit area out of the strip's scrollable overflow (a 2.5px
+   tail would read as false overflow when the tiles fill the strip). */
+.bottom-bar .task-group:not(:has(~ .task-group)) .task-button:not(:has(~ .task-button))::after {
+  right: -1px;
+}
+
+/* The secondary bar still disables its activating tile; it keeps that busy
+   cue. Primary tiles are never disabled during activation and stay undimmed. */
+.bottom-bar.secondary-bar .task-button:disabled {
+  cursor: progress;
+  opacity: 0.72;
+}
+
 .bottom-bar .launcher-strip {
   align-items: stretch;
   display: flex;
@@ -75,11 +107,11 @@
 
 
 .bottom-bar .quick-launch-button {
-  background: var(--js-color-surface-overlay);
+  background: var(--js-taskbar-launcher-bg);
   border: 1px solid var(--js-color-border);
   border-radius: var(--js-radius-sm);
   box-shadow: var(--js-inset-highlight);
-  color: var(--js-color-text-muted);
+  color: var(--js-taskbar-launcher-text);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -108,11 +140,6 @@
 .bottom-bar .task-button:focus-visible {
   outline: 2px solid var(--js-focus-color);
   outline-offset: -2px;
-}
-
-.bottom-bar .task-button:disabled {
-  cursor: progress;
-  opacity: 0.72;
 }
 
 
@@ -166,13 +193,15 @@
   gap: 3px;
   height: auto;
   min-width: 0;
-  /* Axis-specific clip keeps hard horizontal clipping at the original bounds.
-     The separate vertical clip admits the hit tail, but not paint above the
-     group. Its horizontal allowance avoids double-antialiasing fractional
-     button edges; overflow-x already clips those edges. */
-  overflow-x: clip;
-  overflow-y: visible;
-  clip-path: inset(0 -2px -2px);
+  /* One clip bounds paint and hit testing: nothing above the group, the hit
+     tail below it, and the tiles' unpainted gutter hit areas at the sides
+     (H6: 2.5px right, 0.5px left), so neighbouring clips meet in the 3px gutter
+     but never overlap. Chromium ignores overflow-clip-margin on a single
+     clipped axis, so an overflow-x clip here would cut those hit areas off at
+     the face. The horizontal allowance also keeps the clip off fractional
+     button edges (no double antialiasing). */
+  overflow: visible;
+  clip-path: inset(0 -2.5px -2px -0.5px);
   padding: 0;
   position: relative;
   touch-action: none;
@@ -194,18 +223,18 @@
 }
 
 .bottom-bar .task-group-active {
-  background: var(--js-color-selected);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-taskbar-group-active-bg);
+  border-color: var(--js-taskbar-group-active-border);
 }
 
 .bottom-bar .task-window-attention,
 .bottom-bar .task-group-toasted {
-  box-shadow: inset 0 2px 0 var(--js-color-warning-border);
+  box-shadow: inset 0 2px 0 var(--js-taskbar-toast);
 }
 
 /* Opaque inset faces must not cover the group's toast cue. */
 .bottom-bar .task-group-toasted .task-button {
-  box-shadow: inset 0 2px 0 var(--js-color-warning-border);
+  box-shadow: inset 0 2px 0 var(--js-taskbar-toast);
 }
 
 .bottom-bar .task-button.task-window-attention {
@@ -285,7 +314,7 @@
   background: transparent;
   border: 0;
   border-radius: 0;
-  color: var(--js-color-text);
+  color: var(--js-taskbar-item-text);
   display: inline-flex;
   flex: 0 0 auto;
   font-size: var(--js-taskbar-font-size);
@@ -308,7 +337,7 @@
 .bottom-bar .task-group-glyph rect {
   fill: var(--js-color-text-muted);
 }
-.bottom-bar .task-group-glyph rect:first-child { fill: var(--js-color-accent); }
+.bottom-bar .task-group-glyph rect:first-child { fill: var(--js-taskbar-activity); }
 .bottom-bar .task-ribbon-marks {
   bottom: 3px;
   display: flex;
@@ -322,7 +351,7 @@
   height: 2px;
   width: 8px;
 }
-.bottom-bar .task-ribbon-marks i:first-child { background: var(--js-color-accent); }
+.bottom-bar .task-ribbon-marks i:first-child { background: var(--js-taskbar-activity); }
 
 .bottom-bar .task-button.task-window-attention,
 .bottom-bar .task-group-toasted .task-button {
@@ -336,11 +365,11 @@
   align-self: stretch;
   background: var(--js-color-control);
   /* Keep inset tile faces opaque and theme-derived. */
-  background-color: color-mix(in srgb, var(--js-bg-bar) 93%, var(--js-color-text) 7%);
-  border: 1px solid var(--js-color-border);
+  background-color: color-mix(in srgb, var(--js-taskbar-bg) 93%, var(--js-taskbar-item-tint) 7%);
+  border: 1px solid var(--js-taskbar-item-border);
   border-radius: var(--js-radius-sm);
   box-shadow: var(--js-inset-highlight);
-  color: var(--js-color-text);
+  color: var(--js-taskbar-item-text);
   cursor: pointer;
   display: inline-flex;
   flex: 1 1 0;
@@ -363,18 +392,32 @@
   position: relative;
 }
 
+/* Dark schemes (each theme's own color-scheme) take a larger rest-to-hover
+   step; light schemes keep the original mix. The first declaration is the
+   fallback for engines without light-dark(). */
 .bottom-bar .task-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--js-bg-bar) 86%, var(--js-color-text) 14%);
+  background: color-mix(in srgb, var(--js-taskbar-bg) 86%, var(--js-taskbar-item-tint) 14%);
+  background: light-dark(
+    color-mix(in srgb, var(--js-taskbar-bg) 86%, var(--js-taskbar-item-tint) 14%),
+    color-mix(in srgb, var(--js-taskbar-bg) 81%, var(--js-taskbar-item-tint) 19%)
+  );
 }
 
 /* A hovered active tile keeps its accent fill, one step stronger. */
 .bottom-bar .task-button.task-button-active:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--js-bg-bar) 72%, var(--js-color-accent) 28%);
+  background: color-mix(in srgb, var(--js-taskbar-bg) 72%, var(--js-taskbar-item-active-tint) 28%);
+  background: light-dark(
+    color-mix(in srgb, var(--js-taskbar-bg) 72%, var(--js-taskbar-item-active-tint) 28%),
+    color-mix(in srgb, var(--js-taskbar-bg) 67%, var(--js-taskbar-item-active-tint) 33%)
+  );
 }
 
+/* C7: the press lands in the same frame; release eases back over the base
+   --js-duration-fast transition. */
 .bottom-bar .task-button:active:not(:disabled),
 .bottom-bar .task-button.task-button-active:active:not(:disabled) {
-  background: var(--js-color-control-active);
+  background: var(--js-taskbar-item-pressed-bg);
+  transition-duration: 0ms;
 }
 
 /* System colours cannot be mixed: hover and press use the Highlight pair. */
@@ -395,7 +438,7 @@
 
 .bottom-bar .task-button-active {
   background: var(--js-bg-active);
-  background-color: color-mix(in srgb, var(--js-bg-bar) 76%, var(--js-color-accent) 24%);
+  background-color: color-mix(in srgb, var(--js-taskbar-bg) 76%, var(--js-taskbar-item-active-tint) 24%);
   box-shadow: var(--js-inset-highlight);
 }
 
@@ -404,7 +447,7 @@
 }
 
 .bottom-bar .task-button-minimized {
-  color: var(--js-color-text-muted);
+  color: var(--js-taskbar-item-text-muted);
 }
 
 .bottom-bar .task-icon {
@@ -475,7 +518,7 @@
    without competing with the active, attention or busy cues; the description says which desktop. */
 .bottom-bar .task-button[data-other-desktop='true'] {
   border-style: dashed;
-  color: var(--js-color-text-muted);
+  color: var(--js-taskbar-item-text-muted);
 }
 
 .bottom-bar .task-button[data-other-desktop='true'] .task-icon {

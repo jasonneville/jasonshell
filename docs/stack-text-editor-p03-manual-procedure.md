@@ -1,5 +1,7 @@
 # P03 native manual procedure
 
+> **Superseded 2026-12-06:** the P03 experiment harness (`npm run p03:experiment`, `stack_text_p03` example, p03 Vite entry) was removed as a dead experiment. The steps below no longer run; kept as historical record only.
+
 Status: **BLOCKED — runnable procedure; no named native/human session has run.** Automated checks cannot PASS T03-04, mounted T03-07, or T03-08.
 
 ## Launch and evidence root

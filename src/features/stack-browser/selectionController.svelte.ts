@@ -17,6 +17,10 @@ type MarqueeSelection = {
   additive: boolean;
   baseSelection: string[];
   folderPath: string;
+  /** Spread only: horizontal scroll at the press, so the start stays pinned to content while autoscrolling. */
+  startScroll?: number;
+  /** Spread only: the start point as drawn (content-pinned, clamped to the scroller). */
+  drawStart?: StackBrowserMarqueePoint;
 };
 
 const TYPE_TO_SELECT_RESET_MS = 700;
@@ -24,7 +28,7 @@ const TYPE_TO_SELECT_RESET_MS = 700;
 /** Row selection by mouse, keyboard and type-ahead, plus the rubber-band (marquee) gesture. */
 export class SelectionController {
   marquee = $state.raw<MarqueeSelection | null>(null);
-  marqueeRect = $derived(this.marquee ? stackBrowserMarqueeRect(this.marquee.start, this.marquee.current) : null);
+  marqueeRect = $derived(this.marquee ? stackBrowserMarqueeRect(this.marquee.drawStart ?? this.marquee.start, this.marquee.current) : null);
 
   private typeToSelectBuffer = '';
   private typeToSelectTimer: number | null = null;
@@ -111,7 +115,7 @@ export class SelectionController {
     flushSync();
     const body = this.core.dom.detailsBody;
     if (!body) return;
-    for (const row of body.querySelectorAll<HTMLElement>('[role="row"][data-stack-entry-path]')) {
+    for (const row of body.querySelectorAll<HTMLElement>('[data-stack-entry-path]')) {
       if (row.dataset.stackEntryPath === path) {
         row.focus({ preventScroll: true });
         return;
@@ -135,6 +139,7 @@ export class SelectionController {
   // ----- marquee -----
 
   private isScrollbarTarget(event: PointerEvent): boolean {
+    if (this.core.c.spread.active) return this.core.c.spread.isScrollbarTarget(event);
     const body = this.core.dom.detailsBody;
     if (!body || event.target !== body) return false;
     if (body.scrollHeight <= body.clientHeight) return false;
@@ -168,7 +173,8 @@ export class SelectionController {
       current: start,
       additive: event.ctrlKey || event.metaKey,
       baseSelection: [...core.selectedPaths],
-      folderPath: core.currentPath
+      folderPath: core.currentPath,
+      startScroll: core.c.spread.active ? dom.detailsBody.scrollLeft : undefined
     };
     try {
       dom.detailsGrid.setPointerCapture(event.pointerId);
@@ -184,7 +190,7 @@ export class SelectionController {
     event.preventDefault();
     this.marquee = { ...this.marquee, current: { x: event.clientX, y: event.clientY } };
     this.updateMarquee();
-    this.scheduleAutoscroll(event.clientY);
+    this.scheduleAutoscroll(event.clientX, event.clientY);
   };
 
   endMarquee = (event: PointerEvent): void => {
@@ -209,6 +215,16 @@ export class SelectionController {
       this.stopAutoscroll();
       return;
     }
+    if (core.c.spread.active && marquee.startScroll !== undefined) {
+      // Pin the start to content: horizontal autoscroll grows the rectangle over the columns it passes.
+      const bounds = body.getBoundingClientRect();
+      const start = { x: marquee.start.x - (body.scrollLeft - marquee.startScroll), y: marquee.start.y };
+      const drawStart = { x: Math.min(bounds.right, Math.max(bounds.left, start.x)), y: start.y };
+      this.marquee = { ...marquee, drawStart };
+      const spreadRect = stackBrowserMarqueeRect(start, marquee.current);
+      core.view = selectStackEntryPaths(core.view, core.c.spread.marqueePaths(spreadRect, marquee.baseSelection, marquee.additive));
+      return;
+    }
     const rect = stackBrowserMarqueeRect(marquee.start, marquee.current);
     const bounds = body.getBoundingClientRect();
     const selected = stackBrowserMarqueeSelectedVirtualPaths(
@@ -227,7 +243,11 @@ export class SelectionController {
     core.view = selectStackEntryPaths(core.view, selected);
   }
 
-  private scheduleAutoscroll(pointerY: number): void {
+  private scheduleAutoscroll(pointerX: number, pointerY: number): void {
+    if (this.core.c.spread.active) {
+      this.scheduleSpreadAutoscroll(pointerX);
+      return;
+    }
     const body = this.core.dom.detailsBody;
     if (!body) return;
     const bounds = body.getBoundingClientRect();
@@ -251,7 +271,25 @@ export class SelectionController {
       liveBody.scrollTop += step;
       this.core.c.viewport.handleScroll();
       this.updateMarquee();
-      if (this.marquee) this.scheduleAutoscroll(this.marquee.current.y);
+      if (this.marquee) this.scheduleAutoscroll(this.marquee.current.x, this.marquee.current.y);
+    });
+  }
+
+  /** Spread scrolls sideways: autoscroll near the left/right edges of the column flow. */
+  private scheduleSpreadAutoscroll(pointerX: number): void {
+    const spread = this.core.c.spread;
+    const step = spread.autoscrollStep(pointerX);
+    if (!step) {
+      this.stopAutoscroll();
+      return;
+    }
+    if (this.autoscrollFrame !== null) return;
+    this.autoscrollFrame = window.requestAnimationFrame(() => {
+      this.autoscrollFrame = null;
+      if (!this.marquee || !spread.active) return;
+      spread.scrollBy(step);
+      this.updateMarquee();
+      if (this.marquee) this.scheduleSpreadAutoscroll(this.marquee.current.x);
     });
   }
 

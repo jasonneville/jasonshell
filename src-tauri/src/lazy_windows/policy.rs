@@ -52,6 +52,7 @@ pub const LAZY_LABELS: &[&str] = &[
     "calendar-panel",
     "notification-center",
     "island-panel",
+    "network-card",
 ];
 
 /// Stateless subset of [`LAZY_LABELS`]: nothing in these windows outlives a close.
@@ -65,15 +66,20 @@ pub const IDLE_TEARDOWN_LABELS: &[&str] = &[
     "tray-panel",
     "speech-history-panel",
     "quick-launch-panel",
-    "task-gallery",
-    "task-preview",
 ];
 
 /// Kept-alive windows (not in [`IDLE_TEARDOWN_LABELS`]) that the user opens from the bar and that
 /// are built shortly after startup, hidden, so the first click finds a ready renderer. This restores
 /// the pre-lazy first-click latency for roughly 50 MiB each. Never a stateless flyout: an idle
 /// teardown would destroy the prewarmed window again.
-pub const PREWARM_LABELS: &[&str] = &["stack-popup", "command-panel"];
+/// H3: the hover surfaces (`task-preview`, `task-gallery`) are prewarmed too so the first hover
+/// does not pay a WebView2 boot.
+pub const PREWARM_LABELS: &[&str] = &[
+    "stack-popup",
+    "command-panel",
+    "task-preview",
+    "task-gallery",
+];
 /// Quiet period after startup before the first prewarm, so it never competes with the eager windows.
 pub const PREWARM_DELAY_MS: Millis = 4_000;
 /// Pause after each window a prewarm actually built, so two WebView2 boots never overlap.

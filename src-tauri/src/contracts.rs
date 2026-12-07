@@ -21,6 +21,7 @@ pub mod surfaces {
     pub const ISLAND_PANEL: &str = "island-panel";
     pub const CONTEXT_MENU_OVERLAY: &str = "context-menu-overlay";
     pub const SPEECH_INDICATOR: &str = "speech-indicator";
+    pub const NETWORK_CARD: &str = "network-card";
 
     pub const ALL: &[&str] = &[
         TOP_BAR,
@@ -43,6 +44,7 @@ pub mod surfaces {
         ISLAND_PANEL,
         CONTEXT_MENU_OVERLAY,
         SPEECH_INDICATOR,
+        NETWORK_CARD,
     ];
 }
 
@@ -83,8 +85,12 @@ pub mod events {
         CALENDAR_PANEL_CLOSED = "calendar-panel:closed",
         NOTIFICATION_CENTER_OPEN = "notification-center:open",
         NOTIFICATION_CENTER_CLOSED = "notification-center:closed",
+        NOTIFICATION_CENTER_OPEN_COMMAND_PANEL = "notification-center:open-command-panel",
         ISLAND_PANEL_OPEN = "island-panel:open",
         ISLAND_PANEL_CLOSED = "island-panel:closed",
+        NETWORK_CARD_OPEN = "network-card:open",
+        NETWORK_CARD_CLOSED = "network-card:closed",
+        NETWORK_CARD_HOVER = "network-card:hover",
         COMMAND_PANEL_CLOSED = "command-panel:closed",
         TERMINAL_PANEL_OPEN = "terminal-panel:open",
         TERMINAL_PANEL_CLOSED = "terminal-panel:closed",
@@ -171,6 +177,7 @@ mod tests {
                 "island-panel",
                 "context-menu-overlay",
                 "speech-indicator",
+                "network-card",
             ]
         );
     }
@@ -301,6 +308,9 @@ mod tests {
             "notification-center:closed",
             "island-panel:open",
             "island-panel:closed",
+            "network-card:open",
+            "network-card:closed",
+            "network-card:hover",
             "command-panel:closed",
             "terminal-panel:open",
             "terminal-panel:closed",

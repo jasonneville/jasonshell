@@ -26,6 +26,9 @@ function harness({ page, context, base }) {
   async function open() {
     await page.goto(origin);
     await until(`window.fixture && document.querySelector('${row('beta.txt')}')`);
+    // These cases pin the Details contract (.details-body rows); Auto would open this 3-entry folder as Spread.
+    await page.getByRole('button', { name: 'Details view' }).click();
+    await until(`document.querySelector('.details-body ${row('beta.txt')}')`);
     assert.equal(await evaluate('devicePixelRatio'), 1.5);
     return evaluate('({paths: fixture.paths, root: fixture.root, dest: fixture.dest, external: fixture.external})');
   }

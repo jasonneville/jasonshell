@@ -25,7 +25,8 @@ const until = (page, expression) => page.waitForFunction(expression, undefined, 
 const dialog = (page) => page.getByRole('dialog', { name: 'Notifications' });
 const calls = (page, command) => page.evaluate((name) => window.fixture.calls(name).map((call) => call.args), command);
 const rowOf = (page, id) => page.locator(`li:has([data-dismiss-id="${id}"])`);
-const toggleOf = (page, id) => rowOf(page, id).locator('button[aria-expanded]');
+const expandOf = (page, id) => rowOf(page, id).locator('button[aria-expanded]');
+const openOf = (page, id) => rowOf(page, id).locator('button.notification-entry-open');
 const dismissOf = (page, id) => rowOf(page, id).locator('[data-dismiss-id]');
 const opacityOf = (locator) => locator.evaluate((node) => Number(getComputedStyle(node).opacity));
 const ID = { lunch: 'win:Teams:2', standup: 'win:Teams:1', build: 'js:1' };
@@ -74,7 +75,7 @@ test('a new notification arrives on the next frame and a remote removal drops it
 test('Dismiss sends the exact id and the entry leaves with the next frame', async () => {
   await withFixture(NAME, 'dismiss', OPTIONS, async ({ page, base }) => {
     await open(page, base);
-    await toggleOf(page, ID.lunch).hover();
+    await expandOf(page, ID.lunch).hover();
     await dismissOf(page, ID.lunch).click();
     await until(page, "window.fixture.calls('dismiss_notification').length === 1");
     assert.deepEqual(await calls(page, 'dismiss_notification'), [{ id: 'win:Teams:2' }]);
@@ -87,7 +88,7 @@ test('Dismiss sends the exact id and the entry leaves with the next frame', asyn
 test('dismissing the last entry of an app removes its heading', async () => {
   await withFixture(NAME, 'dismiss-group', OPTIONS, async ({ page, base }) => {
     await open(page, base);
-    await toggleOf(page, ID.build).hover();
+    await expandOf(page, ID.build).hover();
     await dismissOf(page, ID.build).click();
     await until(page, "!document.body.innerText.includes('build finished')");
     assert.ok(!(await dialog(page).innerText()).includes('JasonShell'), 'empty group heading is gone');
@@ -97,7 +98,7 @@ test('dismissing the last entry of an app removes its heading', async () => {
 test('a dismiss that fails keeps the entry and the surface alive', async () => {
   await withFixture(NAME, 'dismiss-fails', OPTIONS, async ({ page, base }) => {
     await open(page, base, '?failDismiss=1');
-    await toggleOf(page, ID.lunch).hover();
+    await expandOf(page, ID.lunch).hover();
     await dismissOf(page, ID.lunch).click();
     await until(page, "window.fixture.calls('dismiss_notification').length === 1");
     assert.ok((await dialog(page).innerText()).includes('Lunch?'));
@@ -231,43 +232,52 @@ test('rows are dense: collapsed single-line toggles that expand in place and col
     await open(page, base);
     await page.getByText('Standup moved').waitFor();
     for (const id of Object.values(ID)) {
-      assert.equal(await toggleOf(page, id).getAttribute('aria-expanded'), 'false');
-      assert.ok((await toggleOf(page, id).boundingBox()).height <= 44, `${id} collapsed row is dense`);
+      assert.equal(await expandOf(page, id).getAttribute('aria-expanded'), 'false');
+      assert.ok((await expandOf(page, id).boundingBox()).height <= 44, `${id} collapsed row is dense`);
     }
     const before = await rowOf(page, ID.lunch).boundingBox();
     const standupBefore = await rowOf(page, ID.standup).boundingBox();
-    await toggleOf(page, ID.lunch).click();
-    assert.equal(await toggleOf(page, ID.lunch).getAttribute('aria-expanded'), 'true');
-    assert.equal(await toggleOf(page, ID.standup).getAttribute('aria-expanded'), 'false');
+    await expandOf(page, ID.lunch).click();
+    assert.equal(await expandOf(page, ID.lunch).getAttribute('aria-expanded'), 'true');
+    assert.equal(await expandOf(page, ID.standup).getAttribute('aria-expanded'), 'false');
     const after = await rowOf(page, ID.lunch).boundingBox();
     assert.ok(after.height > before.height, `expanding grew the row in place (${before.height} -> ${after.height})`);
     assert.ok((await rowOf(page, ID.standup).boundingBox()).y > standupBefore.y, 'rows below shift down');
     await rowOf(page, ID.lunch).getByText('Anyone around').first().waitFor({ state: 'visible' });
     assert.equal((await calls(page, 'dismiss_notification')).length, 0, 'expanding is not dismissing');
     await shot(page, 'expanded');
-    await toggleOf(page, ID.lunch).click();
-    assert.equal(await toggleOf(page, ID.lunch).getAttribute('aria-expanded'), 'false');
+    await expandOf(page, ID.lunch).click();
+    assert.equal(await expandOf(page, ID.lunch).getAttribute('aria-expanded'), 'false');
     assert.ok(Math.abs((await rowOf(page, ID.lunch).boundingBox()).height - before.height) <= 0.5);
   });
 });
 
-test('Enter and Space toggle a focused row and ArrowUp / ArrowDown walk between rows', async () => {
+test('ArrowUp / ArrowDown walk between row open buttons, ArrowRight / ArrowLeft expand and collapse, Enter and Space on Expand toggle', async () => {
   await withFixture(NAME, 'dense-keys', OPTIONS, async ({ page, base }) => {
     await open(page, base);
     await page.getByText('Standup moved').waitFor();
-    await toggleOf(page, ID.lunch).focus();
+    const focusedId = () => page.evaluate(() => document.activeElement?.closest('li')?.querySelector('[data-dismiss-id]')?.getAttribute('data-dismiss-id'));
+    await openOf(page, ID.lunch).focus();
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement?.closest('li')?.querySelector('[data-dismiss-id]')?.getAttribute('data-dismiss-id')), ID.standup);
+    assert.equal(await focusedId(), ID.standup);
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('notification-entry-open')), true);
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement?.closest('li')?.querySelector('[data-dismiss-id]')?.getAttribute('data-dismiss-id')), ID.build);
+    assert.equal(await focusedId(), ID.build);
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement?.closest('li')?.querySelector('[data-dismiss-id]')?.getAttribute('data-dismiss-id')), ID.build, 'stops at the last row');
+    assert.equal(await focusedId(), ID.build, 'stops at the last row');
     await page.keyboard.press('ArrowUp');
+    assert.equal(await focusedId(), ID.standup);
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await expandOf(page, ID.standup).getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await expandOf(page, ID.standup).getAttribute('aria-expanded'), 'false');
+    await expandOf(page, ID.standup).focus();
     await page.keyboard.press('Enter');
-    assert.equal(await toggleOf(page, ID.standup).getAttribute('aria-expanded'), 'true');
+    assert.equal(await expandOf(page, ID.standup).getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Space');
-    assert.equal(await toggleOf(page, ID.standup).getAttribute('aria-expanded'), 'false');
+    assert.equal(await expandOf(page, ID.standup).getAttribute('aria-expanded'), 'false');
     assert.equal((await calls(page, 'hide_notification_center')).length, 0);
+    assert.equal((await calls(page, 'activate_notification')).length, 0, 'arrows and Expand never activate');
   });
 });
 
@@ -278,7 +288,7 @@ test('hovering a collapsed row reveals an X on its right edge; leaving hides it;
     const x = dismissOf(page, ID.lunch);
     await page.mouse.move(5, 5);
     assert.ok((await opacityOf(x)) < 0.05, 'hidden visually before hover');
-    await toggleOf(page, ID.lunch).hover();
+    await expandOf(page, ID.lunch).hover();
     await until(page, "[...document.querySelectorAll('[data-dismiss-id=\"win:Teams:2\"]')].every((n) => Number(getComputedStyle(n).opacity) > 0.95)");
     const row = await rowOf(page, ID.lunch).boundingBox();
     const box = await x.boundingBox();
@@ -286,14 +296,14 @@ test('hovering a collapsed row reveals an X on its right edge; leaving hides it;
     assert.ok(box.x + box.width <= row.x + row.width + 0.5, 'X stays inside the row');
     assert.ok(row.x + row.width - (box.x + box.width) <= 16, `X hugs the right edge (gap ${row.x + row.width - (box.x + box.width)})`);
     assert.ok(box.x > row.x + row.width / 2, 'X sits on the right half');
-    assert.ok(Math.abs((box.y + box.height / 2) - (row.y + (await toggleOf(page, ID.lunch).boundingBox()).height / 2)) <= 12, 'X is vertically on the collapsed line');
+    assert.ok(Math.abs((box.y + box.height / 2) - (row.y + (await expandOf(page, ID.lunch).boundingBox()).height / 2)) <= 12, 'X is vertically on the collapsed line');
     assert.equal(await dismissOf(page, ID.lunch).getAttribute('aria-label'), 'Dismiss Lunch?');
     await shot(page, 'hover-x');
     // Only the hovered row shows its X.
     assert.ok((await opacityOf(dismissOf(page, ID.standup))) < 0.05);
     await page.mouse.move(5, 5);
     await until(page, "Number(getComputedStyle(document.querySelector('[data-dismiss-id=\"win:Teams:2\"]')).opacity) < 0.05");
-    await toggleOf(page, ID.lunch).hover();
+    await expandOf(page, ID.lunch).hover();
     await x.click();
     await until(page, "window.fixture.calls('dismiss_notification').length === 1");
     assert.deepEqual(await calls(page, 'dismiss_notification'), [{ id: ID.lunch }]);
@@ -306,10 +316,11 @@ test('keyboard focus inside a row reveals its X too (focus-within)', async () =>
     await open(page, base);
     await page.getByText('Standup moved').waitFor();
     await page.mouse.move(5, 5);
-    await toggleOf(page, ID.standup).focus();
+    await openOf(page, ID.standup).focus();
     await until(page, "Number(getComputedStyle(document.querySelector('[data-dismiss-id=\"win:Teams:1\"]')).opacity) > 0.95");
     await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-dismiss-id')), ID.standup, 'Tab moves from the row to its own X');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-dismiss-id')), ID.standup, 'Tab moves from the open button, past Expand, to the row X');
     assert.ok((await opacityOf(dismissOf(page, ID.standup))) > 0.95, 'the focused X is fully visible');
     await page.keyboard.press('Enter');
     await until(page, "window.fixture.calls('dismiss_notification').length === 1");
@@ -366,7 +377,7 @@ test('each row shows its app icon as a loaded image; entries without one show an
       assert.ok(box.width >= 14 && box.width <= 40 && Math.abs(box.width - box.height) <= 1, `${id} icon ${box.width}x${box.height}`);
       assert.equal(await img.getAttribute('alt'), '');
     }
-    assert.match(await toggleOf(page, ID.build).locator('img').getAttribute('src'), /^http:\/\/icon\.localhost\/b{32}$/);
+    assert.match(await openOf(page, ID.build).locator('img').getAttribute('src'), /^http:\/\/icon\.localhost\/b{32}$/);
     await shot(page, 'icons');
   });
   await withFixture(NAME, 'icons-fallback', OPTIONS, async ({ page, base }) => {
@@ -402,7 +413,7 @@ test('unread rows are bold and stay bold after the panel marks everything read; 
     await page.getByText('Standup moved').waitFor();
     await until(page, "window.fixture.calls('mark_notifications_read').length >= 1");
     const weight = (id, title) => rowOf(page, id).getByText(title, { exact: true }).first().evaluate((node) => Number(getComputedStyle(node).fontWeight));
-    const unreadAttr = (id) => toggleOf(page, id).evaluate((node) => node.closest('[data-unread]') !== null);
+    const unreadAttr = (id) => expandOf(page, id).evaluate((node) => node.closest('[data-unread]') !== null);
     assert.equal(await unreadAttr(ID.lunch), true);
     assert.equal(await unreadAttr(ID.standup), true);
     assert.equal(await unreadAttr(ID.build), false);
@@ -422,5 +433,108 @@ test('with nothing unread no row is flagged unread', async () => {
     await open(page, base, '?unread=0');
     await page.getByText('Standup moved').waitFor();
     assert.equal(await dialog(page).locator('[data-unread]').count(), 0);
+  });
+});
+
+test('clicking a row asks Rust to activate that entry; the entry stays until the next frame removes it', async () => {
+  await withFixture(NAME, 'activate', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    await openOf(page, ID.standup).click();
+    await until(page, "window.fixture.calls('activate_notification').length === 1");
+    assert.deepEqual(await calls(page, 'activate_notification'), [{ id: ID.standup }]);
+    await until(page, "!document.body.innerText.includes('Standup moved')");
+    assert.equal((await calls(page, 'dismiss_notification')).length, 0);
+    assert.equal((await calls(page, 'hide_notification_center')).length, 0, 'the flyout hide on activation is Rust-side');
+    assert.ok((await dialog(page).innerText()).includes('Lunch?'));
+  });
+});
+
+test('Enter on a focused row activates it from the keyboard', async () => {
+  await withFixture(NAME, 'activate-keyboard', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    await openOf(page, ID.build).focus();
+    await page.keyboard.press('Enter');
+    await until(page, "window.fixture.calls('activate_notification').length === 1");
+    assert.deepEqual(await calls(page, 'activate_notification'), [{ id: ID.build }]);
+  });
+});
+
+test('the Expand button shows the body without activating, and Dismiss does not activate', async () => {
+  await withFixture(NAME, 'expand-button', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    const expand = page.getByRole('button', { name: 'Details for Lunch?' });
+    assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+    await expand.click();
+    assert.equal(await expand.getAttribute('aria-expanded'), 'true');
+    await rowOf(page, ID.lunch).getByText('Anyone around').first().waitFor({ state: 'visible' });
+    assert.equal((await calls(page, 'activate_notification')).length, 0);
+    await expand.click();
+    assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+    await openOf(page, ID.standup).hover();
+    await dismissOf(page, ID.standup).click();
+    await until(page, "window.fixture.calls('dismiss_notification').length === 1");
+    assert.equal((await calls(page, 'activate_notification')).length, 0);
+  });
+});
+
+test('a failing activation keeps the entry and the flyout open', async () => {
+  await withFixture(NAME, 'activate-fails', OPTIONS, async ({ page, base }) => {
+    await open(page, base, '?failActivate=1');
+    await page.getByText('Standup moved').waitFor();
+    await openOf(page, ID.standup).click();
+    await until(page, "window.fixture.calls('activate_notification').length === 1");
+    assert.ok((await dialog(page).innerText()).includes('Standup moved'));
+    assert.equal((await calls(page, 'hide_notification_center')).length, 0);
+    await page.getByRole('button', { name: 'Dismiss build finished' }).waitFor();
+  });
+});
+
+test('dismissing the last entry hides the flyout; dismissing a non-last entry does not', async () => {
+  await withFixture(NAME, 'hide-after-last-dismiss', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    for (const id of [ID.lunch, ID.standup]) {
+      await openOf(page, id).hover();
+      await dismissOf(page, id).click();
+      await until(page, `!document.querySelector('[data-dismiss-id="${id}"]')`);
+    }
+    assert.equal((await calls(page, 'hide_notification_center')).length, 0, 'entries remain, so no hide');
+    await openOf(page, ID.build).hover();
+    await dismissOf(page, ID.build).click();
+    await page.getByText('No notifications').waitFor();
+    await until(page, "window.fixture.calls('hide_notification_center').length === 1");
+    assert.equal((await calls(page, 'hide_notification_center')).length, 1);
+  });
+});
+
+test('Clear all hides the flyout once the list is empty', async () => {
+  await withFixture(NAME, 'hide-after-clear', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByRole('button', { name: 'Clear all' }).click();
+    await page.getByText('No notifications').waitFor();
+    await until(page, "window.fixture.calls('hide_notification_center').length === 1");
+  });
+});
+
+test('a list emptied by Rust without a user action (reconcile) does not hide the flyout', async () => {
+  await withFixture(NAME, 'no-hide-reconcile', OPTIONS, async ({ page, base }) => {
+    await open(page, base);
+    await page.getByText('Standup moved').waitFor();
+    await page.evaluate(() => { for (const id of ['win:Teams:2', 'win:Teams:1', 'js:1']) window.fixture.remove(id); });
+    await page.getByText('No notifications').waitFor();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 100)))));
+    assert.equal((await calls(page, 'hide_notification_center')).length, 0);
+  });
+});
+
+test('a flyout opened with no entries stays on its empty state', async () => {
+  await withFixture(NAME, 'no-hide-empty-open', OPTIONS, async ({ page, base }) => {
+    await open(page, base, '?empty=1');
+    await page.getByText('No notifications').waitFor();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 100)))));
+    assert.equal((await calls(page, 'hide_notification_center')).length, 0);
   });
 });

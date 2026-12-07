@@ -7,7 +7,13 @@
 
   let { popup }: { popup: StackPopup } = $props();
   // svelte-ignore state_referenced_locally
-  const { core, path, routing, listing, ops, git, watch, icons, entryEdit, entryActions, exit, viewport } = popup;
+  const { core, path, routing, listing, ops, git, watch, icons, entryEdit, entryActions, exit, viewport, spread } = popup;
+
+  const viewModes = [
+    { mode: 'auto', label: 'Auto', name: 'Auto view' },
+    { mode: 'spread', label: 'Spread', name: 'Spread view' },
+    { mode: 'details', label: 'Details', name: 'Details view' }
+  ] as const;
 
   const statusClass = $derived({
     error: !!core.errorMessage || !!git.errorMessage || !!watch.errorMessage || core.activeOperation?.phase === 'failed',
@@ -151,6 +157,17 @@
           <span title={icons.statusMessage}>{icons.statusMessage}</span>
         {/if}
       </div>
+    </div>
+    <div class="stack-folder-view" role="group" aria-label="Folder view">
+      {#each viewModes as option (option.mode)}
+        <button
+          type="button"
+          aria-label={option.name}
+          aria-pressed={spread.mode === option.mode}
+          title={option.mode === 'auto' ? `Auto view (showing ${spread.resolved === 'spread' ? 'Spread' : 'Details'})` : option.name}
+          onclick={() => spread.setMode(option.mode)}
+        >{option.label}</button>
+      {/each}
     </div>
     <div class="stack-search">
       <div class="stack-search-input-wrapper">

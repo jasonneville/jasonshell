@@ -38,7 +38,7 @@ const UI_STATE_FILE: &str = "jasonshell-ui-state-v1.dev.json";
 const UI_STATE_FILE: &str = "jasonshell-ui-state-v1.json";
 const UI_STATE_VERSION: u32 = 1;
 const MAX_CUSTOM_THEMES: usize = 100;
-const MAX_THEMES_BYTES: usize = 512 * 1024;
+const MAX_THEMES_BYTES: usize = 1024 * 1024;
 const MAX_PREFERENCES_BYTES: usize = 64 * 1024;
 const MAX_LAUNCHER_ORDER_ENTRIES: usize = 512;
 const MAX_LAUNCHER_KEY_CHARS: usize = 1024;
@@ -421,7 +421,7 @@ fn validate_themes(value: &Value) -> Result<(), IpcError> {
         return Err(IpcError::invalid("Unsupported theme schema"));
     }
     if serialized_len(value) > MAX_THEMES_BYTES {
-        return Err(IpcError::invalid("Saved themes exceed 512KiB"));
+        return Err(IpcError::invalid("Saved themes exceed 1MiB"));
     }
     match object.get("selectedId").and_then(Value::as_str) {
         Some(id) if !id.is_empty() && id.chars().count() <= MAX_THEME_ID_CHARS => {}
@@ -1125,6 +1125,28 @@ mod tests {
                 themes("nord", &hundred),
             ))
             .expect("exactly 100 custom themes are allowed");
+    }
+
+    #[test]
+    fn themes_section_accepts_roughly_700_kib_and_rejects_more_than_1_mib() {
+        let dir = TempDir::new("themes-1mib");
+        let store = UiStateStore::new(dir.file());
+        let mut roomy = themes("nord", &["a"]);
+        roomy["customThemes"][0]["palette"] = json!("x".repeat(700 * 1024));
+        let snapshot = store
+            .save(save(UiStateSectionName::Themes, 0, roomy))
+            .expect("a ~700 KiB themes section fits the 1 MiB cap");
+        let mut huge = themes("nord", &["a"]);
+        huge["customThemes"][0]["palette"] = json!("x".repeat(1024 * 1024 + 1));
+        let error = store
+            .save(save(
+                UiStateSectionName::Themes,
+                snapshot.themes.revision,
+                huge,
+            ))
+            .unwrap_err();
+        assert_eq!(error.code, IpcErrorCode::Invalid);
+        assert!(error.message.contains("1MiB"), "{}", error.message);
     }
 
     #[test]

@@ -50,6 +50,11 @@ export class ViewportController {
     const core = this.core;
     const body = core.dom.detailsBody;
     if (core.editorPath || core.gitStatusPopupOpen || !body) return;
+    // Spread keeps its own horizontal scroll; never carry its offsets into the Details checkpoint.
+    if (core.c.spread.active) {
+      this.checkpoint = null;
+      return;
+    }
     this.scrollTop = body.scrollTop;
     this.height = body.getBoundingClientRect().height;
     this.checkpoint = { path: core.currentPath, search: core.searchQuery, scrollTop: this.scrollTop, height: this.height };
@@ -137,6 +142,7 @@ export class ViewportController {
     const input = event.currentTarget as HTMLInputElement;
     this.core.searchQuery = input.value;
     this.resetScrollForSearch();
+    this.core.c.spread.afterQueryChange();
     await tick();
     this.emitWindowChanged();
   };
@@ -156,6 +162,7 @@ export class ViewportController {
     this.scrollTop = 0;
     const body = this.core.dom.detailsBody;
     if (body) body.scrollTop = 0;
+    this.core.c.spread.afterQueryChange();
     await tick();
     this.emitWindowChanged();
     this.core.dom.searchInput?.focus();

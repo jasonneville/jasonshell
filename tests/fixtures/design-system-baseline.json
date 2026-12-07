@@ -15,9 +15,6 @@
     "src/components/StackMarkdownPreview.svelte": {
       "fontSize": 1
     },
-    "src/components/TextEditorProjectionExperiment.svelte": {
-      "fontSize": 1
-    },
     "src/components/TopBar.css": {
       "fontSize": 2
     }

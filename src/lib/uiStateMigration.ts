@@ -11,7 +11,7 @@
 import type { LocalMigration } from './uiState.js';
 import { validateCustomTheme } from './themePalette.js';
 import { normalizeShellPreferences, SHELL_PREFERENCES_STORAGE_KEY } from './shellPreferences.js';
-import { loadLocalThemeCache, MAX_CUSTOM_THEMES, SAVED_THEMES_STORAGE_KEY } from './themePersistence.js';
+import { loadLocalThemeCache, MAX_CUSTOM_THEMES, MAX_THEME_STORAGE_BYTES, SAVED_THEMES_STORAGE_KEY } from './themePersistence.js';
 import { defaultShellThemeId, normalizeShellThemeId, SHELL_THEME_STORAGE_KEY } from './themes.js';
 import { normalizeTopBarControlOrder } from './topBarControls.js';
 import { FIRST_PAINT_KEYS, type StorageLike } from './uiState.js';
@@ -51,7 +51,7 @@ function salvageThemes(storage: StorageLike): { value: object; skipped: number }
   let parsed: unknown;
   try {
     const raw = storage.getItem(SAVED_THEMES_STORAGE_KEY);
-    if (!raw || raw.length > 512 * 1024) return null;
+    if (!raw || raw.length > MAX_THEME_STORAGE_BYTES) return null;
     parsed = JSON.parse(raw);
   } catch { return null; }
   const envelope = parsed as { version?: unknown; selectedId?: unknown; customThemes?: unknown } | null;

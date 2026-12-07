@@ -17,6 +17,7 @@ export type ShellSurface =
   | 'calendar-panel'
   | 'notification-center'
   | 'island-panel'
+  | 'network-card'
   | 'speech-indicator'
   | 'context-menu-overlay'
   | 'snip-overlay'
@@ -105,6 +106,10 @@ export const shellSurfaceMetadata: Record<ShellSurface, SurfaceMeta> = {
     subtitle: 'Now playing and CPU and RAM usage',
     title: 'JasonShell Island'
   },
+  'network-card': {
+    subtitle: 'Noninteractive network details card',
+    title: 'JasonShell Network'
+  },
   'speech-indicator': {
     subtitle: 'Noninteractive speech capture level',
     title: 'JasonShell Speech Indicator'
@@ -148,6 +153,7 @@ export function resolveSurfaceFromLabel(label: string | undefined): ShellSurface
     || label === 'calendar-panel'
     || label === 'notification-center'
     || label === 'island-panel'
+    || label === 'network-card'
     || label === 'speech-indicator'
     || label === 'context-menu-overlay'
   ) {

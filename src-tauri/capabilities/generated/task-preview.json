@@ -8,6 +8,7 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-ack-state",
+    "allow-activate-task-window",
     "allow-close-task-gallery-previewed-window",
     "allow-close-task-window",
     "allow-maximize-task-window",

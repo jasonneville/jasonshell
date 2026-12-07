@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stack Browser: scan-speed directory view mockups</title>
+<style>
+  :root {
+    color-scheme: dark;
+    /* base-dark palette from src/app.css */
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --surface: rgba(13, 17, 27, 0.985);
+    --raised: rgba(24, 30, 43, 0.985);
+    --sunken: rgba(7, 10, 17, 0.82);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    /* file-kind identity tokens (app.css --js-color-kind-*) plus proposed config/doc/lock/text hues */
+    --k-folder: #d79932;
+    --k-folder-tab: #ffd67a;
+    --k-code: #83a3ff;
+    --k-image: #6bd8bd;
+    --k-archive: #ac75df;
+    --k-app: #4f8dff;
+    --k-config: #9fb4cc;
+    --k-doc: #dfe5f1;
+    --k-lock: #7a8396;
+    --k-text: #b8c0cf;
+    /* git tokens (dark side of light-dark) */
+    --g-added: #76ad4f;
+    --g-modified: #c67f13;
+    --g-deleted: #da5b4a;
+    --g-untracked: #479fe6;
+    /* Precision olive (proposal accent carried from prior study) */
+    --olive: #bac9a4;
+    --olive-sel: #354337;
+    --r-sm: 4px; --r-md: 8px; --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  :focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
+  code, kbd { font-family: var(--mono); font-size: 12px; }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: var(--r-sm); padding: 0 4px; background: var(--overlay); color: var(--text); line-height: 16px; display: inline-block; }
+  a { color: var(--olive); }
+
+  .page { max-width: 1240px; margin: 0 auto; padding: 32px 24px 80px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 8px; color: var(--muted); max-width: 960px; }
+  .problems { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 6px; }
+  .problems div { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); padding: 10px 12px; font-size: 12px; color: var(--muted); }
+  .problems b { display: block; color: var(--text); font-size: 13px; margin-bottom: 2px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; position: sticky; top: 0; z-index: 30; padding: 8px 0; background: rgba(9, 12, 19, 0.96); border-bottom: 1px solid var(--border-soft); }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: rgba(186, 201, 164, 0.5); }
+  .toc a b { color: var(--olive); font-family: var(--mono); font-weight: 400; margin-right: 4px; }
+
+  section.variant { margin-top: 48px; scroll-margin-top: 56px; }
+  .vhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+  .vhead .n { font-family: var(--mono); color: var(--olive); font-size: 14px; }
+  .vhead h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .vlede { color: var(--muted); margin: 0 0 12px; max-width: 900px; }
+  .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 0 8px; }
+  .tag b { color: var(--text); font-weight: 600; }
+  .tag.lo { border-color: rgba(118, 173, 79, .5); } .tag.lo b { color: #9fd17a; }
+  .tag.md { border-color: rgba(198, 127, 19, .5); } .tag.md b { color: #e3a54a; }
+  .tag.hi { border-color: rgba(218, 91, 74, .55); } .tag.hi b { color: #f08a7c; }
+
+  .stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px; border: 1px solid var(--border-soft); border-radius: var(--r-lg); background: radial-gradient(120% 90% at 20% 0%, #121827 0%, #0b0f18 60%); }
+  .stage.two { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
+  @media (max-width: 1080px) { .stage.two { grid-template-columns: minmax(0, 1fr); } }
+  .state-label { font-size: 12px; color: var(--subtle); margin: 0 0 6px 2px; }
+  .state-label b { color: var(--muted); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--subtle); margin-top: 8px; }
+  .legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--c, var(--olive)); vertical-align: 0; }
+
+  .caption { margin-top: 12px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; font-size: 12px; color: var(--muted); }
+  .caption > div { border-top: 1px solid var(--border-soft); padding-top: 8px; }
+  .caption b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; font-size: 12px; }
+  @media (max-width: 960px) { .caption { grid-template-columns: 1fr 1fr; } .problems { grid-template-columns: 1fr; } }
+
+  /* ================= window mock (shared) ================= */
+  .dock { max-width: 880px; width: 100%; }
+  .topbar { height: 30px; background: var(--raised); border: 1px solid var(--border-soft); border-bottom: 0; border-radius: var(--r-md) var(--r-md) 0 0; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12px; color: var(--subtle); }
+  .topbar .pill { border: 1px solid var(--border-soft); border-radius: 999px; padding: 0 8px; color: var(--muted); }
+  .topbar .pill.on { border-color: rgba(186, 201, 164, .45); color: var(--olive); }
+  .base .topbar .pill.on, .dock.base .pill.on { border-color: rgba(138, 167, 255, .54); color: #8aa7ff; }
+  .win {
+    --acc: var(--olive); --acc-soft: rgba(186, 201, 164, 0.13); --acc-border: rgba(186, 201, 164, 0.5);
+    --sel: var(--olive-sel); --hov: rgba(186, 201, 164, 0.075);
+    position: relative; background: var(--raised); border: 1px solid var(--border); border-top: 0;
+    border-radius: 0 0 var(--r-lg) var(--r-lg); padding: 12px; display: grid; gap: 8px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55); font: 12px/16px var(--font); color: var(--text); min-width: 0;
+  }
+  .dock.base .win { --acc: #8aa7ff; --acc-soft: rgba(138, 167, 255, 0.18); --acc-border: rgba(138, 167, 255, 0.54); --sel: rgba(138, 167, 255, 0.2); --hov: rgba(138, 167, 255, 0.2); }
+  .xbtn { position: absolute; right: 7px; top: 7px; width: 34px; height: 24px; display: grid; place-items: center; color: var(--text); border-radius: var(--r-sm); }
+  .tb { display: grid; gap: 8px; padding-right: 44px; min-width: 0; }
+  .pathed { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px; display: grid; gap: 4px; min-width: 0; }
+  .pathed .pin { font-weight: 600; color: var(--strong); padding: 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs { display: flex; gap: 2px; align-items: center; color: var(--muted); font-weight: 600; }
+  .crumbs span { padding: 0 2px; } .crumbs i { font-style: normal; color: var(--subtle); padding: 0 2px; } .crumbs b { color: var(--text); padding: 0 2px; }
+  .gitsum { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+  .gitsum span { border: 1px solid var(--border-soft); border-radius: var(--r-sm); padding: 2px 4px; line-height: 1; font-weight: 600; background: var(--overlay); }
+  .gitsum .br { color: var(--text); background: none; }
+  .gitsum .m { color: var(--g-modified); } .gitsum .a { color: var(--g-added); } .gitsum .u { color: var(--g-untracked); }
+  .gitsum .rl { color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+  .acts { display: flex; align-items: center; gap: 0; min-width: 0; }
+  .ib { width: 28px; height: 28px; display: inline-grid; place-items: center; color: var(--text); flex: 0 0 auto; border-radius: var(--r-sm); }
+  .ib.off { color: var(--subtle); }
+  .ib svg, .xbtn svg { width: 16px; height: 16px; }
+  .acts .sep { width: 1px; height: 13px; background: var(--border-soft); margin: 0 6px; flex: 0 0 auto; }
+  .acts .status { color: var(--muted); flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .search { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 168px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--sunken); color: var(--subtle); flex: 0 0 auto; }
+  .search svg { width: 14px; height: 14px; }
+  .search.typed { color: var(--text); border-color: var(--acc-border); }
+  .grip { position: absolute; right: 4px; bottom: 4px; width: 14px; height: 14px; border-right: 2px solid var(--border); border-bottom: 2px solid var(--border); opacity: .75; }
+
+  /* ================= 00 baseline: faithful current ================= */
+  .b-table { border: 1px solid var(--border-soft); border-radius: var(--r-md); overflow: hidden; display: grid; grid-template-rows: auto 1fr; }
+  .b-head, .b-row { display: grid; grid-template-columns: minmax(10rem, 1fr) 5.5rem 5rem 8.5rem; }
+  .b-head { background: var(--overlay); color: var(--muted); font-weight: 600; min-height: 1.65rem; }
+  .b-head > span { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+  .b-head > span.on { background: rgba(138, 167, 255, 0.24); color: var(--strong); }
+  .b-head .ind { color: #8aa7ff; }
+  .b-body { height: 420px; overflow-y: auto; padding-left: 6px; scrollbar-color: rgba(227,235,255,.22) transparent; }
+  .b-row { min-height: 30px; border-bottom: 1px solid var(--border-soft); }
+  .b-row > span { display: flex; align-items: center; padding: 0 8px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .b-row > span:first-child { gap: 6px; }
+  .b-row:hover, .b-row.hov, .b-row.sel { background: var(--sel); }
+  .b-row.sel { outline: 1px solid var(--acc-border); outline-offset: -1px; }
+  .b-row.sub { color: var(--muted); }
+  .b-row.g-M { box-shadow: inset 5px 0 0 var(--g-modified); } .b-row.g-A { box-shadow: inset 5px 0 0 var(--g-added); } .b-row.g-U { box-shadow: inset 5px 0 0 var(--g-untracked); }
+  .bi { width: 16px; height: 16px; flex: 0 0 auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--overlay); position: relative; overflow: hidden; }
+  .bi::before, .bi::after { content: ''; position: absolute; box-sizing: border-box; }
+  .bi.folder { background: color-mix(in srgb, var(--k-folder-tab) 34%, transparent); border-color: color-mix(in srgb, var(--k-folder-tab) 38%, transparent); }
+  .bi.folder::before { background: var(--k-folder-tab); border-radius: 3px 3px 0 0; height: 4px; left: 2px; top: 3px; width: 7px; }
+  .bi.folder::after { background: var(--k-folder); border: 1px solid rgba(255, 239, 177, 0.55); border-radius: 3px; inset: 5px 1.5px 1.5px; }
+  .bi.sheet::before { background: rgba(235, 242, 255, 0.92); border: 1px solid rgba(255,255,255,.5); border-radius: 3px; inset: 2px 3px 2px; }
+  .bi.sheet::after { border-left: 3px solid transparent; border-top: 3px solid rgba(105, 133, 190, 0.75); right: 3px; top: 2px; }
+  .bi.code { background: color-mix(in srgb, var(--k-code) 30%, transparent); border-color: color-mix(in srgb, var(--k-code) 34%, transparent); }
+  .bi.code::before { background: var(--k-code); }
+  .bi.image { background: color-mix(in srgb, var(--k-image) 30%, transparent); border-color: color-mix(in srgb, var(--k-image) 32%, transparent); }
+  .bi.image::before { background: var(--k-image); }
+  .bi.archive { background: color-mix(in srgb, var(--k-archive) 30%, transparent); border-color: color-mix(in srgb, var(--k-archive) 32%, transparent); }
+  .bi.archive::before { background: var(--k-archive); }
+  .bi.app { background: color-mix(in srgb, var(--k-app) 34%, transparent); border-color: color-mix(in srgb, var(--k-app) 42%, transparent); }
+  .bi.app::before { background: var(--k-app); inset: 2.5px; border: 0; }
+  .bi.app::after { background: rgba(255,255,255,.72); border: 0; border-radius: 50%; inset: 6px; }
+  .badge { font-size: 11px; line-height: 1; padding: 0 4px 2px; border: 1px solid var(--border-soft); border-radius: 999px; background: var(--overlay); color: var(--muted); margin-left: 6px; }
+  .gbadge { font-weight: 600; width: 16px; text-align: center; margin-left: 2px; }
+  .gbadge.g-M { color: var(--g-modified); } .gbadge.g-A { color: var(--g-added); } .gbadge.g-U { color: var(--g-untracked); }
+  .verdict { margin-top: 12px; font-size: 12px; color: var(--muted); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .verdict div { border: 1px solid rgba(218, 91, 74, .3); background: rgba(218, 91, 74, .06); border-radius: var(--r-md); padding: 8px 10px; }
+  .verdict b { color: #f3b2a8; display: block; font-weight: 600; }
+
+  /* ================= shared concept atoms ================= */
+  .ki { width: 16px; height: 16px; flex: 0 0 auto; display: block; }
+  .ki.lg { width: 20px; height: 20px; }
+  .gm { font-weight: 700; font-size: 12px; width: 14px; text-align: center; flex: 0 0 auto; }
+  .gm.g-M { color: var(--g-modified); } .gm.g-A { color: var(--g-added); } .gm.g-U { color: var(--g-untracked); }
+  .gdot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+  .gdot.g-M { background: var(--g-modified); } .gdot.g-A { background: var(--g-added); } .gdot.g-U { background: var(--g-untracked); }
+  .ext { color: var(--kc, var(--muted)); font-weight: 400; }
+  .num { font-variant-numeric: tabular-nums; }
+  .panel { border: 1px solid var(--border-soft); border-radius: var(--r-md); overflow: hidden; background: rgba(7, 10, 17, 0.35); }
+  .hd { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; }
+  .scroll { overflow-y: auto; scrollbar-color: rgba(227,235,255,.2) transparent; scrollbar-width: thin; }
+
+  /* ================= 01 Folder Shelf ================= */
+  .c1 .shelf { border: 1px solid rgba(215, 153, 50, 0.22); background: linear-gradient(180deg, rgba(215,153,50,.07), rgba(215,153,50,.02)); border-radius: var(--r-md); padding: 8px; display: grid; gap: 8px; }
+  .c1 .shelf .hd { color: var(--k-folder-tab); }
+  .c1 .shelf .hd .cnt { color: var(--muted); font-weight: 400; }
+  .c1 .shelf .hd .sp { flex: 1; }
+  .c1 .shelf .hd .tools { font-weight: 400; color: var(--subtle); display: flex; gap: 10px; align-items: center; }
+  .c1 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .c1 .chip { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 7px; border-radius: 6px; background: rgba(255,255,255,.045); border: 1px solid var(--border-soft); color: var(--strong); font-size: 13px; font-weight: 600; cursor: default; transition: transform 120ms cubic-bezier(.33,0,.67,1); }
+  .c1 .chip small { font-size: 12px; font-weight: 400; color: var(--subtle); font-variant-numeric: tabular-nums; }
+  .c1 .chip:hover, .c1 .chip.hov { background: rgba(215,153,50,.14); border-color: rgba(255,214,122,.35); transform: translateY(-1px); }
+  .c1 .chip.sel { background: var(--sel); border-color: var(--acc-border); box-shadow: inset 0 -2px 0 var(--acc); }
+  .c1 .chip.noise { background: transparent; border-style: dashed; color: var(--muted); font-weight: 400; }
+  .c1 .chip.noise .ki { opacity: .55; }
+  .c1 .chip.more { color: var(--muted); font-weight: 400; background: transparent; }
+  .c1 .files .hd { padding: 6px 10px; border-bottom: 1px solid var(--border-soft); }
+  .c1 .files .hd .cols { margin-left: auto; display: grid; grid-template-columns: 6rem 5rem 8rem; font-weight: 400; color: var(--subtle); text-align: right; }
+  .c1 .frow { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 5rem 8rem; height: 28px; align-items: center; padding: 0 10px; border-bottom: 1px solid rgba(227,235,255,.04); color: var(--text); }
+  .c1 .frow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c1 .frow .nm { display: flex; align-items: center; gap: 8px; }
+  .c1 .frow .t, .c1 .frow .s, .c1 .frow .d { color: var(--subtle); text-align: right; }
+  .c1 .frow:hover, .c1 .frow.hov { background: var(--hov); }
+  .c1 .frow.dim { color: var(--muted); }
+  .c1 .files .scroll { height: 280px; }
+
+  /* ================= 02 Sift ================= */
+  .c2 .sift { display: grid; gap: 6px; }
+  .c2 .sift-in { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: var(--r-md); background: var(--sunken); border: 1px solid var(--acc-border); box-shadow: 0 0 0 3px rgba(186,201,164,.08); font-size: 14px; color: var(--strong); }
+  .c2 .sift-in svg { width: 16px; height: 16px; color: var(--acc); }
+  .c2 .caret { width: 1px; height: 18px; background: var(--acc); margin-left: -6px; }
+  .c2 .sift-in .meta { margin-left: auto; font-size: 12px; color: var(--muted); display: flex; gap: 10px; align-items: center; }
+  .c2 .lens { display: flex; flex-wrap: wrap; gap: 4px; }
+  .c2 .lens span { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-soft); color: var(--muted); }
+  .c2 .lens span i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+  .c2 .lens span b { font-weight: 400; color: var(--subtle); font-variant-numeric: tabular-nums; }
+  .c2 .lens span.on { color: var(--strong); border-color: var(--acc-border); background: var(--acc-soft); }
+  .c2 .lens span.on b { color: var(--muted); }
+  .c2 .srow { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem 4.5rem 7.5rem; height: 30px; align-items: center; padding: 0 10px 0 13px; position: relative; color: var(--text); }
+  .c2 .srow::before { content: ''; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border-radius: 0 2px 2px 0; background: var(--kc); }
+  .c2 .srow.folder::before { width: 4px; top: 0; bottom: 0; border-radius: 0; }
+  .c2 .srow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c2 .srow .nm { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .c2 .srow .t, .c2 .srow .s, .c2 .srow .d { color: var(--subtle); }
+  .c2 .srow .s { text-align: right; padding-right: 12px; }
+  .c2 .srow:hover, .c2 .srow.hov { background: var(--hov); }
+  .c2 .srow.sel { background: var(--sel); color: var(--strong); }
+  .c2 .srow.sel .t, .c2 .srow.sel .s, .c2 .srow.sel .d { color: var(--muted); }
+  .c2 mark { background: rgba(186, 201, 164, 0.24); color: var(--strong); border-radius: 2px; box-shadow: 0 1px 0 var(--acc); padding: 0 1px; }
+  .c2 .top { font-size: 11px; line-height: 1; padding: 2px 5px; border-radius: 999px; border: 1px solid var(--acc-border); color: var(--acc); }
+  .c2 .divider { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; color: var(--subtle); border-top: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft); background: rgba(255,255,255,.02); }
+  .c2 .rest .srow { opacity: .38; }
+  .c2 .main .scroll { height: 380px; }
+  .c2 .mini .srow { grid-template-columns: minmax(0, 1fr) 4rem; }
+  .c2 .mini .scroll { height: 336px; }
+
+  /* ================= 03 Landmark rail ================= */
+  .c3 .body { display: grid; grid-template-columns: minmax(0, 1fr) 26px; gap: 0; position: relative; }
+  .c3 .scroll { height: 420px; position: relative; }
+  .c3 .lh { position: sticky; top: 0; z-index: 2; height: 26px; display: flex; align-items: center; gap: 10px; padding: 0 10px; background: rgb(17, 22, 33); border-bottom: 1px solid var(--border-soft); }
+  .c3 .lh .L { font-size: 16px; font-weight: 600; color: var(--acc); width: 18px; text-align: center; font-family: var(--mono); }
+  .c3 .lh.fold .L { color: var(--k-folder-tab); }
+  .c3 .lh .c { color: var(--subtle); }
+  .c3 .lh .rule { flex: 1; height: 1px; background: linear-gradient(90deg, var(--border), transparent); }
+  .c3 .lrow { display: grid; grid-template-columns: 38px minmax(0, 1fr) 6rem 4.5rem 8rem; height: 28px; align-items: center; padding-right: 10px; color: var(--text); }
+  .c3 .lrow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c3 .lrow .ic { display: flex; justify-content: center; }
+  .c3 .lrow .nm { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .c3 .lrow .nm .first { color: var(--strong); font-weight: 700; }
+  .c3 .lrow .t, .c3 .lrow .s, .c3 .lrow .d { color: var(--subtle); }
+  .c3 .lrow .s { text-align: right; padding-right: 12px; }
+  .c3 .lrow:hover, .c3 .lrow.hov { background: var(--hov); }
+  .c3 .lrow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--acc); }
+  .c3 .lrow.folder .nm { font-weight: 600; color: var(--strong); }
+  .c3 .rail { display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 4px 0; border-left: 1px solid var(--border-soft); background: rgba(255,255,255,.015); font-family: var(--mono); font-size: 12px; line-height: 1; position: relative; }
+  .c3 .rail span { width: 20px; height: 15px; display: grid; place-items: center; border-radius: 3px; color: rgba(222,230,248,.22); }
+  .c3 .rail span.has { color: var(--muted); }
+  .c3 .rail span.fold { color: var(--k-folder-tab); }
+  .c3 .rail span.cur { background: var(--acc); color: #1b2316; font-weight: 700; }
+  .c3 .rail span.hv { outline: 1px solid var(--acc-border); color: var(--strong); }
+  .c3 .bubble { position: absolute; right: 34px; z-index: 5; width: 200px; padding: 10px; border-radius: var(--r-md); background: rgb(30, 37, 52); border: 1px solid var(--border); box-shadow: 0 10px 28px rgba(0,0,0,.5); display: grid; grid-template-columns: 44px 1fr; gap: 2px 10px; align-items: center; }
+  .c3 .bubble .big { grid-row: span 3; font-size: 28px; line-height: 36px; font-weight: 600; color: var(--acc); text-align: center; border-right: 1px solid var(--border-soft); font-family: var(--mono); }
+  .c3 .bubble b { color: var(--strong); font-weight: 600; }
+  .c3 .bubble span { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ================= 04 Typeset ================= */
+  .c4 .thead { display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem 5rem 6rem; padding: 0 12px 4px 14px; color: var(--subtle); align-items: end; }
+  .c4 .thead .sortpill { display: inline-flex; gap: 6px; align-items: center; color: var(--text); }
+  .c4 .thead .sortpill b { font-weight: 600; border-bottom: 2px solid var(--acc); padding-bottom: 1px; }
+  .c4 .thead .sortpill small { font-size: 12px; color: var(--subtle); border: 1px solid var(--border-soft); border-radius: 999px; padding: 0 7px; }
+  .c4 .thead .r { text-align: right; }
+  .c4 .scroll { height: 430px; border-radius: var(--r-md); background: rgba(7, 10, 17, 0.32); border: 1px solid var(--border-soft); padding: 4px; }
+  .c4 .trow { display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem 5rem 6rem; height: 32px; align-items: center; padding: 0 8px 0 10px; border-radius: 6px; color: var(--text); }
+  .c4 .trow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c4 .trow .nm { display: flex; align-items: center; gap: 10px; }
+  .c4 .trow .stem { font-size: 13px; font-weight: 600; color: var(--strong); letter-spacing: .005em; }
+  .c4 .trow .ext { font-size: 12px; margin-left: 1px; }
+  .c4 .trow .kd { font-size: 12px; color: var(--kc); opacity: .85; }
+  .c4 .trow .s, .c4 .trow .d { text-align: right; color: var(--subtle); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .c4 .trow.dot .stem { color: var(--muted); font-weight: 400; }
+  .c4 .trow.folder { background: linear-gradient(90deg, rgba(215,153,50,.10), rgba(215,153,50,.035) 55%, transparent); margin-bottom: 2px; }
+  .c4 .trow.folder .stem { font-size: 14px; }
+  .c4 .trow.folder .chev { color: var(--k-folder-tab); opacity: .7; margin-left: -4px; }
+  .c4 .trow.folder .items { font-size: 12px; color: var(--subtle); font-variant-numeric: tabular-nums; }
+  .c4 .trow.folder.noise { background: none; }
+  .c4 .trow.folder.noise .stem { color: var(--muted); font-weight: 400; font-size: 13px; }
+  .c4 .trow:hover, .c4 .trow.hov { background: rgba(255,255,255,.05); }
+  .c4 .trow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--acc); }
+  .c4 .trow .gm { margin-left: 2px; }
+  .c4 .split { display: flex; align-items: center; gap: 10px; height: 26px; padding: 0 10px; color: var(--subtle); }
+  .c4 .split::after { content: ''; flex: 1; height: 1px; background: var(--border-soft); }
+
+  /* ================= 05 Recents + Changed lane ================= */
+  .c5 .lane { display: grid; gap: 6px; }
+  .c5 .lane .hd .seg { display: inline-flex; border: 1px solid var(--border-soft); border-radius: 6px; padding: 2px; gap: 2px; font-weight: 400; }
+  .c5 .lane .hd .seg span { padding: 0 8px; height: 20px; display: inline-flex; align-items: center; border-radius: 4px; color: var(--muted); }
+  .c5 .lane .hd .seg span.on { background: var(--acc-soft); color: var(--strong); }
+  .c5 .lane .hd .seg span em { font-style: normal; color: var(--g-modified); margin-left: 4px; }
+  .c5 .lane .hd .hint { margin-left: auto; font-weight: 400; color: var(--subtle); }
+  .c5 .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .c5 .card { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; padding: 8px 10px; border-radius: var(--r-md); background: rgba(255,255,255,.04); border: 1px solid var(--border-soft); transition: transform 120ms cubic-bezier(.33,0,.67,1); }
+  .c5 .card .ki { grid-row: span 2; align-self: center; }
+  .c5 .card b { font-size: 13px; font-weight: 600; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c5 .card span { color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c5 .card kbd { position: absolute; right: 6px; bottom: 6px; font-size: 12px; opacity: .7; }
+  .c5 .card span { padding-right: 40px; }
+  .c5 .card:hover, .c5 .card.hov { transform: translateY(-1px); border-color: var(--acc-border); background: rgba(186,201,164,.07); }
+  .c5 .card:hover kbd, .c5 .card.hov kbd { opacity: 1; color: var(--acc); }
+  .c5 .rrow { display: grid; grid-template-columns: 14px minmax(0, 1fr) 6rem 4.5rem 7.5rem; height: 28px; align-items: center; padding: 0 10px 0 6px; color: var(--text); border-bottom: 1px solid rgba(227,235,255,.04); }
+  .c5 .rrow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c5 .rrow .rc { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); justify-self: center; opacity: 0; }
+  .c5 .rrow.recent .rc { opacity: 1; }
+  .c5 .rrow .nm { display: flex; align-items: center; gap: 8px; }
+  .c5 .rrow.folder .nm { font-weight: 600; color: var(--strong); }
+  .c5 .rrow .t, .c5 .rrow .s, .c5 .rrow .d { color: var(--subtle); }
+  .c5 .rrow .s { text-align: right; padding-right: 12px; }
+  .c5 .rrow:hover, .c5 .rrow.hov { background: var(--hov); }
+  .c5 .rrow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--acc); }
+  .c5 .scroll { height: 312px; }
+
+  /* ================= 06 Overview scrubber ================= */
+  .c6 .body { display: grid; grid-template-columns: minmax(0, 1fr) 40px; border: 1px solid var(--border-soft); border-radius: var(--r-md); overflow: hidden; }
+  .c6 .scroll { height: 410px; }
+  .c6 .orow { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem 4.5rem 7.5rem; height: 28px; align-items: center; padding: 0 10px; color: var(--text); border-bottom: 1px solid rgba(227,235,255,.04); }
+  .c6 .orow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c6 .orow .nm { display: flex; align-items: center; gap: 8px; }
+  .c6 .orow.folder .nm { font-weight: 600; color: var(--strong); }
+  .c6 .orow .t, .c6 .orow .s, .c6 .orow .d { color: var(--subtle); }
+  .c6 .orow .s { text-align: right; padding-right: 12px; }
+  .c6 .orow:hover, .c6 .orow.hov { background: var(--hov); }
+  .c6 .orow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--acc); }
+  .c6 .orow.flash { background: rgba(186,201,164,.16); }
+  .c6 .strip { position: relative; background: rgba(255,255,255,.02); border-left: 1px solid var(--border-soft); cursor: pointer; }
+  .c6 .tick { position: absolute; left: 6px; height: calc(var(--h) - 2px); border-radius: 2px; background: var(--kc); opacity: .75; }
+  .c6 .tick.folder { right: 12px; opacity: .9; }
+  .c6 .tick.file { width: 14px; }
+  .c6 .tick.selt { background: var(--acc); opacity: 1; right: 6px; width: auto; box-shadow: 0 0 0 1px #1b2316; }
+  .c6 .gtick { position: absolute; right: 4px; width: 4px; height: 4px; border-radius: 50%; }
+  .c6 .gtick.g-M { background: var(--g-modified); } .c6 .gtick.g-A { background: var(--g-added); } .c6 .gtick.g-U { background: var(--g-untracked); }
+  .c6 .view { position: absolute; left: 2px; right: 2px; border: 1px solid rgba(238,243,255,.55); background: rgba(238,243,255,.06); border-radius: 3px; pointer-events: none; transition: transform 120ms cubic-bezier(.33,0,.67,1); top: 0; }
+  .c6 .flag { position: absolute; right: 46px; transform: translateY(-50%); white-space: nowrap; padding: 4px 8px; border-radius: 6px; background: rgb(30, 37, 52); border: 1px solid var(--border); box-shadow: 0 8px 22px rgba(0,0,0,.5); display: flex; align-items: center; gap: 6px; color: var(--strong); font-size: 13px; z-index: 6; pointer-events: none; }
+  .c6 .flag small { color: var(--subtle); font-size: 12px; }
+  .c6 .flag::after { content: ''; position: absolute; right: -5px; top: 50%; width: 8px; height: 8px; background: rgb(30,37,52); border-right: 1px solid var(--border); border-top: 1px solid var(--border); transform: translateY(-50%) rotate(45deg); }
+  .c6 .wrapbody { position: relative; }
+
+  /* ================= 07 Smart groups ================= */
+  .c7 .scroll { height: 440px; border: 1px solid var(--border-soft); border-radius: var(--r-md); }
+  .c7 .gh { position: sticky; top: 0; z-index: 2; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: rgb(19, 24, 36); border-bottom: 1px solid var(--border-soft); color: var(--text); }
+  .c7 .gh .chev { width: 16px; color: var(--muted); text-align: center; transition: transform 120ms; }
+  .c7 .gh.closed .chev { transform: rotate(-90deg); }
+  .c7 .gh .sw { width: 10px; height: 10px; border-radius: 3px; background: var(--kc); }
+  .c7 .gh b { font-weight: 600; font-size: 13px; }
+  .c7 .gh .ct { color: var(--subtle); font-variant-numeric: tabular-nums; }
+  .c7 .gh .sum { margin-left: auto; color: var(--subtle); display: flex; gap: 10px; align-items: center; }
+  .c7 .gh .sum .gc { display: inline-flex; align-items: center; gap: 4px; }
+  .c7 .grow { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem 4.5rem 7.5rem; height: 28px; align-items: center; padding: 0 10px 0 34px; color: var(--text); }
+  .c7 .grow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c7 .grow .nm { display: flex; align-items: center; gap: 8px; }
+  .c7 .grow.folder .nm { font-weight: 600; color: var(--strong); }
+  .c7 .grow .t, .c7 .grow .s, .c7 .grow .d { color: var(--subtle); }
+  .c7 .grow .s { text-align: right; padding-right: 12px; }
+  .c7 .grow:hover, .c7 .grow.hov { background: var(--hov); }
+  .c7 .grow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--acc); }
+  .c7 .grow.collapsed { color: var(--muted); }
+  .c7 .grow.collapsed .nm em { font-style: normal; color: var(--subtle); }
+  .c7 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .c7 .grid2 .grow { grid-template-columns: minmax(0, 1fr) 4.5rem; }
+
+  /* ================= 08 Spread ================= */
+  .c8 .viewbar { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .c8 .viewbar .seg { display: inline-flex; border: 1px solid var(--border-soft); border-radius: 6px; padding: 2px; gap: 2px; }
+  .c8 .viewbar .seg span { padding: 0 8px; height: 20px; display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; }
+  .c8 .viewbar .seg span.on { background: var(--acc-soft); color: var(--strong); }
+  .c8 .viewbar .sp { flex: 1; }
+  .c8 .flow { display: grid; grid-auto-flow: column; grid-template-rows: repeat(14, 28px); grid-auto-columns: minmax(0, 1fr); column-gap: 10px; padding: 8px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: rgba(7,10,17,.32); }
+  .c8 .cell { display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 5px; min-width: 0; color: var(--text); font-size: 13px; }
+  .c8 .cell > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .c8 .cell .gm { margin-left: auto; }
+  .c8 .cell.folder { background: rgba(215,153,50,.09); font-weight: 600; color: var(--strong); }
+  .c8 .cell.folder.noise { background: rgba(215,153,50,.035); font-weight: 400; color: var(--muted); }
+  .c8 .cell.dot { color: var(--muted); }
+  .c8 .cell:hover, .c8 .cell.hov { background: rgba(255,255,255,.07); }
+  .c8 .cell.sel { background: var(--sel); box-shadow: inset 0 0 0 1px var(--acc-border); }
+  .c8 .insp { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 10px; border-radius: var(--r-md); background: var(--sunken); border: 1px solid var(--border-soft); color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .c8 .insp b { color: var(--strong); font-weight: 600; font-size: 13px; }
+  .c8 .insp .dv { width: 1px; height: 14px; background: var(--border-soft); }
+  .c8 .insp .hovtag { margin-left: auto; color: var(--subtle); }
+
+  /* ================= comparison ================= */
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+  table.cmp th, table.cmp td { border-bottom: 1px solid var(--border-soft); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.cmp th { color: var(--muted); font-weight: 600; background: var(--overlay); }
+  table.cmp td:first-child { color: var(--strong); font-weight: 600; white-space: nowrap; }
+  .dots { letter-spacing: 2px; color: var(--olive); font-family: var(--mono); }
+  .dots i { color: rgba(222,230,248,.18); font-style: normal; }
+  .rec { margin-top: 18px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+  .rec > div { border: 1px solid rgba(186,201,164,.32); background: rgba(186,201,164,.05); border-radius: var(--r-md); padding: 14px 16px; color: var(--muted); }
+  .rec h3 { margin: 0 0 6px; color: var(--strong); font-size: 15px; font-weight: 600; }
+  .rec ol, .rec ul { margin: 6px 0 0; padding-left: 18px; }
+  .rec li { margin: 4px 0; }
+  .rec b { color: var(--text); }
+  @media (max-width: 960px) { .rec { grid-template-columns: 1fr; } }
+  footer.foot { margin-top: 40px; color: var(--subtle); font-size: 12px; border-top: 1px solid var(--border-soft); padding-top: 12px; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Stack Browser: scan-speed directory view</h1>
+    <p>Eight directions for the folder listing inside the Stack Browser, plus a faithful rendering of today's view. Every concept uses the same realistic repo root (11 folders, 30 files) so you can compare them side by side. Each one shows a selected row, a hovered row, and the filter state where that applies.</p>
+    <p>Static and offline, dark mode only. Surfaces, text, borders, kind and Git colors come from the base-dark tokens in <code>src/app.css</code>. The concepts use the olive accent from the earlier <a href="../prototypes/stack-browser-precision-seven-designs.html">Precision study</a> you liked. The baseline keeps the shipped blue accent. The prior studies already covered toolbars, Git columns, favorite paths, row numbers, selection shelves, action docks, Miller columns, previews and tiles, so none of them come back here.</p>
+    <div class="problems">
+      <div><b>1. Folders don't pop</b>Folders sort first, but a folder row looks like a file row with a slightly different 16px icon. Your eye still has to read names to find where folders end.</div>
+      <div><b>2. Scrolling past the target</b>Thirty rows of 30px, all 12px text with the same weight and rhythm, give no landmarks. Nothing breaks the list into chunks, so a fast scroll goes right past the file you wanted.</div>
+      <div><b>3. Reads as a data table</b>A boxed header band, gridlines on every row, four equal-weight columns and a generic type column ("JSON File") make it feel like a spreadsheet, not a crafted tool.</div>
+    </div>
+  </header>
+  <nav class="toc" aria-label="Concepts">
+    <a href="#baseline"><b>00</b>Current</a>
+    <a href="#shelf"><b>01</b>Folder Shelf</a>
+    <a href="#sift"><b>02</b>Sift</a>
+    <a href="#landmarks"><b>03</b>Landmark Rail</a>
+    <a href="#typeset"><b>04</b>Typeset</a>
+    <a href="#lanes"><b>05</b>Here Lanes</a>
+    <a href="#scrubber"><b>06</b>Overview Scrubber</a>
+    <a href="#groups"><b>07</b>Smart Groups</a>
+    <a href="#spread"><b>08</b>Spread</a>
+    <a href="#compare"><b>&#8594;</b>Compare and pick</a>
+  </nav>
+  <main id="root"></main>
+  <footer class="foot">Mockup only. No production code changed. The fixture is illustrative: names mirror a JasonShell-like repo root, but sizes, dates, child counts, Git states and "recently used" data are invented for comparison. Folder child counts, per-folder usage history and kind grouping do not exist in the current backend contract; each concept's notes say what it would need.</footer>
+</div>
+
+<script>
+/* ---------------- fixture ---------------- */
+const NOW = new Date(2026, 11, 4, 15, 40);
+const F = (n, k, o = {}) => ({ n, k, d: k === 'folder', ...o });
+const raw = [
+  F('.git', 'folder', { h: 1, c: null, ago: 3, noise: 1 }),
+  F('.github', 'folder', { h: 1, c: 3, ago: 9000 }),
+  F('.vscode', 'folder', { h: 1, c: 2, ago: 40000 }),
+  F('dist', 'folder', { c: 8, ago: 300, noise: 1 }),
+  F('docs', 'folder', { c: 64, ago: 25, g: 'M' }),
+  F('node_modules', 'folder', { c: 412, ago: 6000, noise: 1 }),
+  F('public', 'folder', { c: 12, ago: 20000 }),
+  F('scripts', 'folder', { c: 18, ago: 700, g: 'M' }),
+  F('src', 'folder', { c: 143, ago: 14, g: 'M' }),
+  F('src-tauri', 'folder', { c: 96, ago: 40, g: 'M' }),
+  F('tests', 'folder', { c: 220, ago: 60, g: 'A' }),
+  F('.editorconfig', 'config', { h: 1, s: 312, ago: 90000 }),
+  F('.gitignore', 'config', { h: 1, s: 611, ago: 2000, g: 'M' }),
+  F('.prettierrc', 'config', { h: 1, s: 204, ago: 80000 }),
+  F('AGENTS.md', 'doc', { s: 3150, ago: 4000 }),
+  F('app-icon.png', 'image', { s: 49152, ago: 50000 }),
+  F('build.rs', 'code', { s: 912, ago: 30000 }),
+  F('bundle-preview.zip', 'archive', { s: 2516582, ago: 200, g: 'U' }),
+  F('Cargo.lock', 'lock', { s: 94208, ago: 1500 }),
+  F('Cargo.toml', 'config', { s: 1843, ago: 1500, g: 'M' }),
+  F('changelog.md', 'doc', { s: 41984, ago: 30, g: 'M' }),
+  F('CHANGELOG_POLICY.md', 'doc', { s: 2048, ago: 26000 }),
+  F('eslint.config.js', 'config', { s: 1434, ago: 12000 }),
+  F('index.html', 'code', { s: 328, ago: 70000 }),
+  F('jasonshell-setup.exe', 'app', { s: 7130317, ago: 220, g: 'U' }),
+  F('LICENSE', 'text', { s: 1092, ago: 100000 }),
+  F('logo.svg', 'image', { s: 3277, ago: 45000 }),
+  F('main.ts', 'code', { s: 614, ago: 9000 }),
+  F('master_spec.md', 'doc', { s: 131072, ago: 12, g: 'M' }),
+  F('notes.txt', 'text', { s: 1741, ago: 400, g: 'U' }),
+  F('package-lock.json', 'lock', { s: 146432, ago: 1600 }),
+  F('package.json', 'config', { s: 2611, ago: 180, g: 'M' }),
+  F('Playground.svelte', 'code', { s: 4301, ago: 95, g: 'A' }),
+  F('playwright.config.ts', 'config', { s: 1229, ago: 15000 }),
+  F('README.md', 'doc', { s: 12595, ago: 1300 }),
+  F('rust-toolchain.toml', 'config', { s: 96, ago: 60000 }),
+  F('splash.webp', 'image', { s: 215040, ago: 52000 }),
+  F('svelte.config.js', 'config', { s: 402, ago: 33000 }),
+  F('tsconfig.json', 'config', { s: 717, ago: 11000 }),
+  F('vite.config.ts', 'config', { s: 1296, ago: 2600 }),
+  F('vitest.config.ts', 'config', { s: 921, ago: 2700 })
+];
+const cmp = (a, b) => (a.d === b.d ? a.n.localeCompare(b.n, 'en', { sensitivity: 'base' }) : a.d ? -1 : 1);
+const ALL = [...raw].sort(cmp);
+const FOLDERS = ALL.filter((e) => e.d);
+const FILES = ALL.filter((e) => !e.d);
+const byName = (n) => ALL.find((e) => e.n === n);
+
+const dtf = new Intl.DateTimeFormat('en-US', { dateStyle: 'short', timeStyle: 'short' });
+const absDate = (e) => dtf.format(new Date(NOW - e.ago * 60000));
+const relDate = (e) => {
+  const m = e.ago;
+  if (m < 60) return `${m} min ago`;
+  if (m < 60 * 24) return `${Math.round(m / 60)} h ago`;
+  if (m < 60 * 48) return 'Yesterday';
+  const d = new Date(NOW - m * 60000);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+const size = (s) => {
+  if (s == null) return '';
+  if (s < 1024) return `${s} B`;
+  const u = ['KB', 'MB', 'GB']; let v = s / 1024, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+};
+const extOf = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 1) : ''; };
+const typeLabel = (e) => (e.d ? 'Folder' : extOf(e.n) ? `${extOf(e.n).toUpperCase()} File` : 'File');
+const split = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? [n.slice(0, i), n.slice(i)] : [n, '']; };
+const KIND_WORD = { folder: 'Folder', code: 'Source', config: 'Config', doc: 'Document', image: 'Image', archive: 'Archive', app: 'Program', lock: 'Lockfile', text: 'Text' };
+const kc = (k) => `var(--k-${k})`;
+const GLABEL = { M: 'Modified', A: 'Added', U: 'Untracked' };
+const gm = (e) => (e.g ? `<span class="gm g-${e.g}" title="${GLABEL[e.g]}">${e.g === 'U' ? '?' : e.g}</span>` : '');
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+/* ---------------- icons ---------------- */
+const ICONS = {
+  close: 'M5 5l10 10M15 5L5 15',
+  back: 'M9 4 3 10l6 6M3 10h14', fwd: 'M11 4l6 6-6 6M17 10H3', refresh: 'M16 8a6.5 6.5 0 1 0-.8 6M16 3v5h-5',
+  undo: 'M7 6 3 10l4 4M3 10h9a4 4 0 0 1 0 8H8', copy: 'M7 7h10v10H7zM13 4V3H3v10h1', cut: 'M6 8l11 9M6 12 17 3M7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M7 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  paste: 'M7 4H4v13h12V4h-3M7 2.5h6v3H7z', rename: 'm4 13 9-9 3 3-9 9H4zM11 6l3 3', del: 'M4 6h12M8 6V3.5h4V6M5.5 6l1 11h7l1-11',
+  newf: 'M2.5 5h5l1.5 1.5h8.5V16h-15zM10 9v5M7.5 11.5h5', reveal: 'M3 4h14v10H3zM7 17h6', pin: 'M10 18s5.5-6 5.5-10.5a5.5 5.5 0 0 0-11 0C4.5 12 10 18 10 18ZM10 5.5v4M8 7.5h4',
+  search: 'M13 8.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0m-1 3.5 4.5 4.5'
+};
+const ic = (k) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[k]}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+function ki(k, cls = '') {
+  if (k === 'folder') return `<svg class="ki ${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.6c0-.6.4-1 1-1h3.7l1.5 1.6h5.8c.6 0 1 .4 1 1v7.3c0 .6-.4 1-1 1h-11c-.6 0-1-.4-1-1z" fill="var(--k-folder)"/><path d="M1.5 6.1h13v6.4c0 .6-.4 1-1 1h-11c-.6 0-1-.4-1-1z" fill="var(--k-folder-tab)" fill-opacity=".85"/></svg>`;
+  const c = kc(k);
+  const g = {
+    code: `<path d="M6.8 8.3 5.4 9.8l1.4 1.5M9.2 8.3l1.4 1.5-1.4 1.5" stroke="${c}" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+    config: `<path d="M5.5 8.2h5M5.5 11h5" stroke="${c}" stroke-width="1"/><circle cx="7" cy="8.2" r="1.1" fill="${c}"/><circle cx="9.2" cy="11" r="1.1" fill="${c}"/>`,
+    doc: `<path d="M5.6 7.6h4.8M5.6 9.6h4.8M5.6 11.6h3" stroke="${c}" stroke-width="1"/>`,
+    text: `<path d="M5.6 8h4.8M5.6 10h4.8M5.6 12h3" stroke="${c}" stroke-width="1" stroke-opacity=".8"/>`,
+    image: `<path d="M5 12.2 7.1 9.4l1.6 1.8 1.1-1.2 1.3 2.2z" fill="${c}"/><circle cx="9.6" cy="7.3" r=".9" fill="${c}"/>`,
+    archive: `<path d="M8 2.5v1.2M8 4.9v1.2M8 7.3v1.2" stroke="${c}" stroke-width="1.2"/><rect x="6.9" y="9.2" width="2.2" height="2.6" rx=".5" fill="${c}"/>`,
+    app: `<rect x="5.6" y="7.6" width="4.8" height="4.4" rx="1" fill="${c}"/>`,
+    lock: `<rect x="5.8" y="9" width="4.4" height="3.4" rx=".7" fill="${c}"/><path d="M6.8 9V7.9a1.2 1.2 0 0 1 2.4 0V9" stroke="${c}" fill="none"/>`
+  }[k] || '';
+  return `<svg class="ki ${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h5.6l3.4 3.4v9.6h-9z" fill="${c}" fill-opacity=".14" stroke="${c}" stroke-opacity=".85" stroke-linejoin="round"/><path d="M9.1 1.5v3.4h3.4" fill="none" stroke="${c}" stroke-opacity=".85" stroke-linejoin="round"/>${g}</svg>`;
+}
+const BI = { folder: 'folder', code: 'sheet code', config: 'sheet code', image: 'sheet image', archive: 'sheet archive', app: 'app', doc: 'sheet', text: 'sheet', lock: 'sheet' };
+
+/* ---------------- chrome ---------------- */
+function chrome({ search = '', status = '41 items', hideSearch = false } = {}) {
+  const acts = ['back', 'fwd', 'refresh', 'undo', 'copy', 'cut', 'paste', 'rename', 'del', 'newf', 'reveal']
+    .map((k) => `<span class="ib ${k === 'fwd' || k === 'undo' ? 'off' : ''}">${ic(k)}</span>`).join('');
+  return `
+  <span class="xbtn">${ic('close')}</span>
+  <div class="tb">
+    <div class="pathed">
+      <div class="pin">C:\\dev\\jasonshell</div>
+      <nav class="crumbs"><span>C:</span><i>/</i><span>dev</span><i>/</i><b>jasonshell</b></nav>
+      <div class="gitsum"><span class="br">master</span><span class="m">8 M</span><span class="a">2 A</span><span class="u">3 ?</span><span class="rl">&#8599;</span></div>
+    </div>
+    <div class="acts">${acts}<span class="ib">${ic('pin')}</span><span class="sep"></span><span class="status">${status}</span>
+      ${hideSearch ? '' : `<span class="search ${search ? 'typed' : ''}">${ic('search')}<span>${search || 'Search folder'}</span></span>`}
+    </div>
+  </div>`;
+}
+const dock = (inner, cls = '', label = '') => `
+  <div class="dock ${cls}" role="img" aria-label="${label}">
+    <div class="topbar"><span class="pill">Apps</span><span class="pill on">jasonshell</span><span class="pill">Downloads</span><span style="margin-left:auto">3:40 PM</span></div>
+    <div class="win">${inner}<span class="grip"></span></div>
+  </div>`;
+const caption = (what, why, trade, cost) => `
+  <div class="caption">
+    <div><b>What changes</b>${what}</div>
+    <div><b>Why it's faster</b>${why}</div>
+    <div><b>Tradeoff</b>${trade}</div>
+    <div><b>Implementation cost</b>${cost}</div>
+  </div>`;
+const head = (id, n, title, lede, tags) => `
+  <div class="vhead"><span class="n">${n}</span><h2>${title}</h2>${tags}</div>
+  <p class="vlede">${lede}</p>`;
+
+const SEL = 'package.json', HOV = 'README.md';
+const sections = [];
+
+/* ================= 00 baseline ================= */
+{
+  const rows = ALL.map((e) => {
+    const cls = ['b-row', e.g ? `g-${e.g}` : '', e.h ? 'sub' : '', e.n === SEL ? 'sel' : '', e.n === HOV ? 'hov' : ''].join(' ');
+    return `<div class="${cls}"><span><span class="bi ${BI[e.k]}"></span><span>${e.n}</span>${e.h ? '<span class="badge">Hidden</span>' : ''}${e.g ? `<span class="gbadge g-${e.g}">${e.g === 'U' ? '?' : e.g}</span>` : ''}</span><span>${typeLabel(e)}</span><span>${size(e.s)}</span><span>${absDate(e)}</span></div>`;
+  }).join('');
+  const body = chrome() + `
+    <div class="b-table">
+      <div class="b-head"><span class="on">Name <span class="ind">&#8593;</span></span><span>Type</span><span>Size</span><span>Modified</span></div>
+      <div class="b-body">${rows}</div>
+    </div>`;
+  sections.push(`<section class="variant" id="baseline">
+    ${head('baseline', '00', 'Current (baseline)', 'A faithful rendering of today\'s <code>StackDetailsGrid</code>: 4-column grid (Name, Type, Size, Modified), 30px rows, 12px text throughout, 16px boxed kind icon, Git shown as a 5px left inset bar plus a letter badge, and hover and selection sharing one fill. Selected: <b>package.json</b>. Hovered: <b>README.md</b>. Scroll the list to feel the rhythm.', '<span class="tag"><b>shipped</b> base-dark</span>')}
+    <div class="stage">${dock(body, 'base', 'Current Stack Browser rendering')}</div>
+    <div class="verdict">
+      <div><b>Folder signal is one 16px icon</b>Folder rows have the same weight, size, fill and rhythm as file rows, and the Type column says "Folder" in the same gray as "JSON File". The folder block has no edge.</div>
+      <div><b>No landmarks</b>41 identical bands. The only thing breaking the rhythm is the Git bar, which marks <em>change</em>, not <em>where you are</em>. Hover and selection share the same fill, so the pointer and the selection can look alike.</div>
+      <div><b>Spreadsheet chrome</b>A header band with a filled active column, a rule under every row, and four equally weighted columns. "TS File" and "JSON File" repeat what the extension already says.</div>
+    </div>
+  </section>`);
+}
+
+/* ================= 01 Folder Shelf ================= */
+{
+  const real = FOLDERS.filter((f) => !f.noise);
+  const noise = FOLDERS.filter((f) => f.noise);
+  const chip = (f) => `<span class="chip ${f.noise ? 'noise' : ''} ${f.n === 'src' ? 'sel' : ''} ${f.n === 'docs' ? 'hov' : ''}">${ki('folder')}${f.n}${f.c != null ? `<small>${f.c}</small>` : ''}${f.g ? `<span class="gdot g-${f.g}" title="Contains ${GLABEL[f.g].toLowerCase()} files"></span>` : ''}</span>`;
+  const frows = FILES.map((e) => `<div class="frow ${e.h ? 'dim' : ''} ${e.n === HOV ? 'hov' : ''}"><span class="nm">${ki(e.k)}<span>${e.n}</span>${gm(e)}</span><span class="t">${typeLabel(e)}</span><span class="s num">${size(e.s)}</span><span class="d num">${absDate(e)}</span></div>`).join('');
+  const body = chrome({ status: '11 folders, 30 files' }) + `
+    <div class="shelf">
+      <div class="hd">Folders <span class="cnt">11</span><span class="sp"></span><span class="tools"><span><kbd>Tab</kbd> to files</span><span>Collapse &#9662;</span></span></div>
+      <div class="chips">${real.map(chip).join('')}${noise.map(chip).join('')}</div>
+    </div>
+    <div class="panel files">
+      <div class="hd">Files <span style="font-weight:400;color:var(--subtle)">30</span><span style="font-weight:400;color:var(--subtle)">&#183; Name &#8593;</span><span class="cols"><span>Type</span><span>Size</span><span>Modified</span></span></div>
+      <div class="scroll">${frows}</div>
+    </div>`;
+  sections.push(`<section class="variant c1" id="shelf">
+    ${head('shelf', '01', 'Folder Shelf', 'Folders move out of the list and into a wrapping shelf of 28px chips above it. You choose between folders by shape, not by scrolling. The file list underneath only holds files. Tooling folders (<code>.git</code>, <code>dist</code>, <code>node_modules</code>) sit last as dashed ghost chips. Each chip shows its child count and a Git dot when something inside changed.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">bends: two focus regions</span>')}
+    <div class="stage">
+      <div><p class="state-label"><b>Selected:</b> src (chip) &#183; <b>Hovered:</b> docs (chip, lifted 1px) and README.md (file row)</p>${dock(body, '', 'Folder Shelf concept')}</div>
+    </div>
+    ${caption(
+      'Folders render as a chip shelf (wraps, capped at about 3 rows, with a "+N more" chip). Files keep the 4-column grid. Hidden and tooling folders are de-emphasized but stay reachable. The shelf collapses to one line when you don\'t need it.',
+      'In a typical repo root every folder is visible at once with no scrolling. Chips have a distinct shape, gold fill and 13px semibold names, so "is it a folder?" never needs reading. The file list gets shorter by the folder count.',
+      'Two keyboard regions (Tab between shelf and list, arrows inside each). Range-select can\'t span folders and files. Folder dates and sizes move to a tooltip. A folder of 300 subfolders needs the overflow chip and a filter.',
+      'Medium. Split <code>core.visibleEntries</code> into folders and files in the view model. Add a second roving-tabindex region (a chip <code>role=grid</code> with one row, or a listbox) next to <code>StackDetailsGrid</code>. Selection, marquee and drag targets must cover both. Child counts need a new optional backend field (or omit them). Virtualization stays on files only.'
+    )}
+  </section>`);
+}
+
+/* ================= 02 Sift ================= */
+{
+  const q = 'conf';
+  const hl = (n) => { const i = n.toLowerCase().indexOf(q); return i < 0 ? esc(n) : `${esc(n.slice(0, i))}<mark>${esc(n.slice(i, i + q.length))}</mark>${esc(n.slice(i + q.length))}`; };
+  const score = (n) => { const l = n.toLowerCase(), i = l.indexOf(q); if (i < 0) return -1; if (i === 0) return 3; return /[._\-\s]/.test(l[i - 1]) ? 2 : 1; };
+  const matches = ALL.filter((e) => score(e.n) >= 0).sort((a, b) => score(b.n) - score(a.n) || cmp(a, b));
+  const rest = ALL.filter((e) => score(e.n) < 0);
+  const row = (e, i, rank) => `<div class="srow ${e.d ? 'folder' : ''} ${e.n === 'vite.config.ts' && rank ? 'sel' : ''} ${e.n === 'svelte.config.js' && rank ? 'hov' : ''}" style="--kc:${kc(e.k)}"><span class="nm">${ki(e.k)}<span>${rank ? hl(e.n) : esc(e.n)}</span>${gm(e)}${rank && i === 0 ? '<span class="top">Top match</span>' : ''}</span><span class="t">${KIND_WORD[e.k]}</span><span class="s num">${size(e.s)}</span><span class="d num">${relDate(e)}</span></div>`;
+  const counts = { folder: 0, code: 0, config: 0, doc: 0, media: 0, other: 0 };
+  ALL.forEach((e) => { const k = e.k === 'image' ? 'media' : ['archive', 'app', 'lock', 'text'].includes(e.k) ? 'other' : e.k; counts[k]++; });
+  const lens = `<div class="lens"><span class="on">All <b>41</b></span><span style="--c:var(--k-folder)"><i></i>Folders <b>${counts.folder}</b></span><span style="--c:var(--k-code)"><i></i>Source <b>${counts.code}</b></span><span style="--c:var(--k-config)"><i></i>Config <b>${counts.config}</b></span><span style="--c:var(--k-doc)"><i></i>Docs <b>${counts.doc}</b></span><span style="--c:var(--k-image)"><i></i>Media <b>${counts.media}</b></span><span style="--c:var(--k-lock)"><i></i>Other <b>${counts.other}</b></span></div>`;
+  const body = chrome({ hideSearch: true, status: `${matches.length} of 41 match "conf"` }) + `
+    <div class="sift">
+      <div class="sift-in">${ic('search')}<span>${q}</span><span class="caret"></span><span class="meta"><span>${matches.length} matches</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> clear</span></span></div>
+      ${lens}
+    </div>
+    <div class="panel">
+      <div class="scroll">${matches.map((e, i) => row(e, i, true)).join('')}
+        <div class="divider">${rest.length} other items &#183; dimmed, skipped by arrow keys</div>
+        <div class="rest">${rest.map((e, i) => row(e, i, false)).join('')}</div>
+      </div>
+    </div>`;
+  /* resting mini: Folders lens on, no query */
+  const miniRows = FOLDERS.map((e) => `<div class="srow folder ${e.n === 'src-tauri' ? 'sel' : ''} ${e.n === 'tests' ? 'hov' : ''}" style="--kc:${kc(e.k)}"><span class="nm">${ki(e.k)}<span ${e.noise ? 'style="color:var(--muted)"' : ''}>${e.n}</span>${gm(e)}</span><span class="t num" style="text-align:right">${e.c ?? ''}</span></div>`).join('');
+  const mini = `<div class="sift"><div class="lens"><span>All <b>41</b></span><span class="on" style="--c:var(--k-folder)"><i></i>Folders <b>11</b></span><span style="--c:var(--k-code)"><i></i>Source <b>${counts.code}</b></span></div></div>
+    <div class="panel"><div class="scroll">${miniRows}</div></div>`;
+  sections.push(`<section class="variant c2" id="sift">
+    ${head('sift', '02', 'Sift', 'A keyboard-first filter. Start typing anywhere in the grid and a sift bar opens above the list. Matches rise to the top, ranked by prefix, then word start, then substring, with the matched letters highlighted. Everything else stays in place, dimmed below a divider, so you keep your spatial memory. A row of kind lenses (with counts) filters by category in one click. Every row has a 3px kind-colored gutter, and folders get a full-height gold edge.', '<span class="tag lo"><b>Low-medium</b> cost</span><span class="tag">bends: Git moves off the left edge</span>')}
+    <div class="stage two">
+      <div class="main"><p class="state-label"><b>Typing:</b> "conf" &#183; <b>Selected:</b> vite.config.ts (arrowed down from the top match) &#183; <b>Hovered:</b> svelte.config.js</p>${dock(body, '', 'Sift concept, typing state')}</div>
+      <div class="mini"><p class="state-label"><b>Resting with the Folders lens on</b> (no query). Selected: src-tauri &#183; Hovered: tests</p>
+        <div class="win" style="border-top:1px solid var(--border);border-radius:var(--r-lg)">${mini}</div>
+        <div class="legend"><span style="--c:var(--k-folder)">folder</span><span style="--c:var(--k-code)">source</span><span style="--c:var(--k-config)">config</span><span style="--c:var(--k-doc)">doc</span><span style="--c:var(--k-image)">media</span><span style="--c:var(--k-archive)">archive</span></div>
+      </div>
+    </div>
+    ${caption(
+      'Search moves from the far right of the toolbar into a full-width sift bar above the grid. It opens on the first printable key, or <kbd>/</kbd> or <kbd>Ctrl+F</kbd> as today. Matches are ranked and highlighted, non-matches are dimmed instead of removed, and kind lenses show counts. A kind gutter on every row. The Type column shows a kind word ("Config") instead of "JSON File".',
+      'You type 3 or 4 letters instead of scrolling. The likely target is the first row, and <kbd>Enter</kbd> opens it. Highlighted letters confirm the match without reading the whole name. Kind gutters form color runs, so "the config cluster" is visible before any name is read.',
+      'Typing in the grid currently jumps by type-ahead; Sift replaces that (keep type-ahead with Alt held, or as a setting). Dimmed rows cost vertical space, so a "hide others" toggle helps in big folders. The left edge was Git\'s; Git becomes the trailing letter, which already exists.',
+      'Low to medium. The filter already exists (<code>stackPopupViewModel.ts</code> search filter, <code>viewport.handleSearchInput</code>). Add a ranking pass and match ranges, a lens predicate and counts from <code>stackFileIconForEntry().kind</code>, and render <code>&lt;mark&gt;</code> segments in the name cell. The row stays 4 gridcells. Arrow keys skip dimmed rows (selection controller).'
+    )}
+  </section>`);
+}
+
+/* ================= 03 Landmark Rail ================= */
+{
+  const groups = [];
+  groups.push({ L: '&#9634;', key: 'fold', label: 'Folders', items: FOLDERS, fold: true });
+  const map = new Map();
+  FILES.forEach((e) => { const ch = e.n[0] === '.' ? '.' : e.n[0].toUpperCase(); if (!map.has(ch)) map.set(ch, []); map.get(ch).push(e); });
+  for (const [ch, items] of map) groups.push({ L: ch, key: ch, label: ch === '.' ? 'Dotfiles' : '', items });
+  const row = (e) => { const [first, ...restN] = e.n; return `<div class="lrow ${e.d ? 'folder' : ''} ${e.n === SEL ? 'sel' : ''} ${e.n === 'Playground.svelte' ? 'hov' : ''}"><span class="ic">${ki(e.k)}</span><span class="nm"><span>${e.d ? e.n : `<span class="first">${first}</span>${restN.join('')}`}</span>${gm(e)}</span><span class="t">${KIND_WORD[e.k]}</span><span class="s num">${e.d ? (e.c ?? '') : size(e.s)}</span><span class="d num">${absDate(e)}</span></div>`; };
+  const list = groups.map((g) => `<div class="lgroup" data-key="${g.key}"><div class="lh ${g.fold ? 'fold' : ''}"><span class="L">${g.fold ? ki('folder') : g.L}</span><span>${g.label}</span><span class="c">${g.items.length}</span><span class="rule"></span></div>${g.items.map(row).join('')}</div>`).join('');
+  const present = new Set([...map.keys()]);
+  const letters = ['fold', '.', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  const rail = letters.map((l) => `<span class="${l === 'fold' ? 'fold has' : present.has(l) ? 'has' : ''} ${l === 'P' ? 'cur' : ''} ${l === 'S' ? 'hv' : ''}">${l === 'fold' ? '&#9632;' : l === '.' ? '&#183;' : l}</span>`).join('');
+  const s = map.get('S') || [];
+  const body = chrome({ status: '41 items &#183; jump with a letter key' }) + `
+    <div class="panel"><div class="body">
+      <div class="scroll" id="c3scroll">${list}</div>
+      <div class="rail" id="c3rail">${rail}</div>
+      <div class="bubble" id="c3bubble"><span class="big">S</span><b>${s.length} items</b>${s.map((e) => `<span>${e.n}</span>`).join('')}</div>
+    </div></div>`;
+  sections.push(`<section class="variant c3" id="landmarks">
+    ${head('landmarks', '03', 'Landmark Rail', 'The list is broken into named chunks: one Folders block, then one sticky letter header per initial. The current chunk\'s header stays pinned while you scroll, and the first letter of each file name is bold. A slim index rail on the right lights up only the letters that exist. Pointing at the rail shows a preview card, clicking jumps, and pressing a letter key jumps the same way.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">bends: header rows inside the grid</span>')}
+    <div class="stage">
+      <div><p class="state-label"><b>Scrolled to P</b> (pinned header) &#183; <b>Selected:</b> package.json &#183; <b>Hovered row:</b> Playground.svelte &#183; <b>Rail hover:</b> S</p>${dock(body, '', 'Landmark Rail concept')}</div>
+    </div>
+    ${caption(
+      'Sticky group headers (Folders, then the dotfiles, A, B, C and so on) chunk the list into short runs. A 26px index rail shows which letters exist, the current letter, and a hover preview. The first letter of each name is bold so the sort key reads first.',
+      'You never lose your place: the pinned header always says where you are. Chunks of 1 to 6 rows are easy to scan, and a fast scroll stops on letter boundaries. The rail is a one-click jump to any part of a long folder, and absent letters are visibly absent.',
+      'Letter grouping only makes sense for a Name sort. For Modified, the rail and headers become time buckets (Today, This week, Earlier). For Size they become size bands. Headers add rows (about 15 here), so tiny folders should drop them below a threshold.',
+      'Medium. Group header rows go into the virtual window (<code>viewport.virtualWindow</code>) and need sticky positioning inside the virtualized body. Grid semantics change: a header is a <code>role=row</code> with one spanning cell, or the grid becomes a <code>treegrid</code> (bends the 4-gridcell rule). The rail is decorative (<code>aria-hidden</code>) because letter keys already jump.'
+    )}
+  </section>`);
+}
+
+/* ================= 04 Typeset ================= */
+{
+  const row = (e) => {
+    const [stem, ext] = split(e.n);
+    if (e.d) return `<div class="trow folder ${e.noise ? 'noise' : ''} ${e.n === 'src' ? 'hov' : ''}"><span class="nm">${ki('folder', 'lg')}<span class="stem">${e.n}</span><span class="chev">&#8250;</span>${e.g ? `<span class="gdot g-${e.g}"></span>` : ''}</span><span class="items">${e.c != null ? `${e.c} items` : ''}</span><span class="s"></span><span class="d">${relDate(e)}</span></div>`;
+    return `<div class="trow ${e.h ? 'dot' : ''} ${e.n === SEL ? 'sel' : ''} ${e.n === HOV ? 'hov' : ''}" style="--kc:${kc(e.k)}"><span class="nm">${ki(e.k)}<span><span class="stem">${esc(stem)}</span><span class="ext">${ext}</span></span>${gm(e)}</span><span class="kd">${KIND_WORD[e.k]}</span><span class="s">${size(e.s)}</span><span class="d" title="${absDate(e)}">${relDate(e)}</span></div>`;
+  };
+  const body = chrome() + `
+    <div class="thead"><span class="sortpill"><b>Name &#8593;</b><small>Folders first</small></span><span>Kind</span><span class="r">Size</span><span class="r">Modified</span></div>
+    <div class="scroll">${FOLDERS.map(row).join('')}<div class="split">30 files</div>${FILES.map(row).join('')}</div>`;
+  sections.push(`<section class="variant c4" id="typeset">
+    ${head('typeset', '04', 'Typeset', 'No new features, just typography and rhythm doing the work. The stem of each name is 13px semibold in the strongest text color. The extension is lighter and tinted with its kind color, so <code>.ts</code>, <code>.md</code> and <code>.json</code> read as color before letters. Folder rows are 14px with a 20px icon, a warm gold wash and a chevron, so the folder block has a visible edge. The gridlines and the header band are gone, and Modified reads as relative time.', '<span class="tag lo"><b>Low</b> cost</span><span class="tag">fits the current grid contract</span>')}
+    <div class="stage">
+      <div><p class="state-label"><b>Selected:</b> package.json (olive rail) &#183; <b>Hovered:</b> README.md and src (folder)</p>${dock(body, '', 'Typeset concept')}</div>
+    </div>
+    ${caption(
+      'Name split into stem and extension. Folders get a heavier type step (14px semibold), a larger icon, a gold gradient wash, a chevron and a child count. A "30 files" divider marks the switch. Gridlines and the boxed header are removed, and the header becomes a sort pill plus quiet labels. Type becomes a kind word, and Modified is relative with the exact date in a tooltip. Hidden dotfiles drop to regular weight.',
+      'Two-level contrast (strong stems, quiet metadata) means the eye lands on names, not on columns. The gold band makes the folders and files boundary visible in peripheral vision. Kind-tinted extensions give each row a distinct shape and color, so scrolling past a target is less likely. Relative dates ("12 min ago") are faster to read than "12/4/26, 3:28 PM".',
+      'Mostly a taste change, with no structural help for very long folders. A heavier type step for folders costs about 2px per folder row. Relative time is less precise at a glance (tooltip and Git context keep the exact value).',
+      'Low. Template change in <code>StackDetailsGrid.svelte</code> (stem and extension spans, folder class) plus CSS in <code>StackPopupSurface.css</code> (remove row borders, folder wash, type steps 13 and 14 are on the ramp). Still 4 gridcells, roving tabindex untouched. A kind word comes from the existing <code>stackFileIconForEntry</code>. A child count needs an optional backend field and can ship without it.'
+    )}
+  </section>`);
+}
+
+/* ================= 05 Here Lanes ================= */
+{
+  const recent = [
+    { n: 'master_spec.md', meta: 'Edited 12m' },
+    { n: 'src', meta: '14m ago' },
+    { n: 'package.json', meta: '3h ago' },
+    { n: 'README.md', meta: 'Yesterday' },
+    { n: 'tests', meta: 'Yesterday' }
+  ];
+  const recentSet = new Set(recent.map((r) => r.n));
+  const cards = recent.map((r, i) => { const e = byName(r.n); return `<div class="card ${i === 1 ? 'hov' : ''}">${ki(e.k, 'lg')}<b>${r.n}</b><span>${r.meta}</span><kbd>Alt ${i + 1}</kbd></div>`; }).join('');
+  const rows = ALL.map((e) => `<div class="rrow ${recentSet.has(e.n) ? 'recent' : ''} ${e.d ? 'folder' : ''} ${e.n === SEL ? 'sel' : ''} ${e.n === 'Cargo.toml' ? 'hov' : ''}"><span class="rc"></span><span class="nm">${ki(e.k)}<span>${e.n}</span>${gm(e)}</span><span class="t">${KIND_WORD[e.k]}</span><span class="s num">${e.d ? '' : size(e.s)}</span><span class="d num">${relDate(e)}</span></div>`).join('');
+  const changed = ALL.filter((e) => e.g && !e.d).length;
+  const body = chrome() + `
+    <div class="lane">
+      <div class="hd"><span class="seg"><span class="on">Recent here</span><span>Changed<em>${changed}</em></span><span>Pinned</span></span><span class="hint"><kbd>Alt 1</kbd> to <kbd>Alt 5</kbd> open &#183; lane hides when empty</span></div>
+      <div class="cards">${cards}</div>
+    </div>
+    <div class="panel"><div class="scroll">${rows}</div></div>`;
+  sections.push(`<section class="variant c5" id="lanes">
+    ${head('lanes', '05', 'Here Lanes', 'Most visits to a folder come back for the same few items. One compact lane above the list holds the five you touch most <em>in this folder</em>, ranked by how often and how recently you used them. Each has an <kbd>Alt</kbd>+number key. A segmented switch flips the lane to <b>Changed</b> (Git-modified files, which needs no new data) or <b>Pinned</b>. Recent items are also marked with an olive dot in the full list.', '<span class="tag hi"><b>Medium-high</b> cost</span><span class="tag">bends: new persisted usage data</span>')}
+    <div class="stage">
+      <div><p class="state-label"><b>Lane:</b> Recent here (card 2 hovered, lifted) &#183; <b>Selected row:</b> package.json &#183; <b>Hovered row:</b> Cargo.toml</p>${dock(body, '', 'Here Lanes concept')}</div>
+    </div>
+    ${caption(
+      'A 5-card lane between the toolbar and the grid, with three modes: Recent here (usage per folder), Changed (from the existing Git status index), and Pinned (items you pin by hand, not routes). A recent dot appears in a narrow lead column of the list.',
+      'The common case becomes zero scrolling and zero reading: one glance or <kbd>Alt+2</kbd>. The Changed mode puts the files you are actively editing in a repo one click away. This is the fastest path for your habitual visits, which are most of them.',
+      'It only helps on repeat visits, and a new folder shows nothing (the lane hides). It costs about 56px of height. Usage history is personal data, so it needs a clear-history control and a cap, and stays local only. Five cards get cramped below roughly 640px wide (drop to 3).',
+      'Medium-high. The <b>Changed</b> mode alone is low cost (<code>git.statusIndex</code> already exists). Recent needs a Rust-owned, per-folder, capped usage store (the <code>searchUsage</code> section of <code>ui_state.rs</code> is the precedent) plus record-on-activate in <code>routing.activateEntry</code>. That is backend and persistence work and needs a Leader handoff. The lane is a separate toolbar or listbox region outside the grid.'
+    )}
+  </section>`);
+}
+
+/* ================= 06 Overview Scrubber ================= */
+{
+  const rows = ALL.map((e, i) => `<div class="orow ${e.d ? 'folder' : ''} ${e.n === SEL ? 'sel' : ''} ${e.n === 'Playground.svelte' ? 'hov' : ''}" data-i="${i}"><span class="nm">${ki(e.k)}<span>${e.n}</span>${gm(e)}</span><span class="t">${KIND_WORD[e.k]}</span><span class="s num">${e.d ? '' : size(e.s)}</span><span class="d num">${relDate(e)}</span></div>`).join('');
+  const body = chrome() + `
+    <div class="wrapbody">
+      <div class="body">
+        <div class="scroll" id="c6scroll">${rows}</div>
+        <div class="strip" id="c6strip" title="Overview: click to jump"></div>
+      </div>
+      <div class="flag" id="c6flag">${ki('doc')}README.md <small>Document &#183; 1 day ago</small></div>
+    </div>`;
+  sections.push(`<section class="variant c6" id="scrubber">
+    ${head('scrubber', '06', 'Overview Scrubber', 'A 40px overview strip replaces the plain scrollbar. Every entry in the folder is drawn as one kind-colored mark: full-width gold for folders, short colored marks for files, a dot on the right edge for Git changes, olive for the selection. You see the shape of the whole folder at once, plus a frame showing what\'s on screen. Hover the strip to see the name under the pointer, and click to jump. This one is live: scroll the list or click the strip.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">fits the grid contract (strip is decorative)</span>')}
+    <div class="stage">
+      <div><p class="state-label"><b>Selected:</b> package.json (olive mark) &#183; <b>Hovered row:</b> Playground.svelte &#183; <b>Strip hover:</b> README.md flag. Interactive: scroll, or click the strip</p>${dock(body, '', 'Overview Scrubber concept')}</div>
+    </div>
+    ${caption(
+      'A minimap strip right of the grid, one mark per row, scaled to fit, colored by kind, with a Git dot and a viewport frame. A hover flag names the row under the pointer, and click or drag scrubs. Rows elsewhere stay compact with kind icons and relative dates.',
+      'The target is often found <em>before</em> scrolling: "the blue cluster near the bottom", "the orange dots". You can see how far the folders run, where the media sits and what changed, without reading. Scrubbing with a name flag is a direct jump instead of a scroll-and-check loop.',
+      'Takes 40px of width. It adds little for folders that fit on screen, so it should auto-hide below about 1.5 screens of rows. With thousands of rows, marks merge into density bands (still useful, less precise). It\'s a pointer feature; keyboard users already have Home, End and PageDown.',
+      'Medium. A small component reading <code>core.visibleEntries</code> (kind from <code>stackFileIconForEntry</code>, Git from <code>git.statusIndex</code>) drawn to a <code>&lt;canvas&gt;</code> or absolutely positioned divs. Pointer y maps to an index, then to scrollTop on <code>core.dom.detailsBody</code> (rows are a fixed 30px, so the math is exact with virtualization). <code>aria-hidden</code>, no grid contract change. Only transform animates the frame.'
+    )}
+  </section>`);
+}
+
+/* ================= 07 Smart Groups ================= */
+{
+  const G = [
+    { key: 'folder', name: 'Folders', kcol: 'folder', items: FOLDERS.filter((f) => !f.noise), extra: FOLDERS.filter((f) => f.noise) },
+    { key: 'code', name: 'Source', kcol: 'code', items: FILES.filter((e) => e.k === 'code') },
+    { key: 'config', name: 'Config', kcol: 'config', items: FILES.filter((e) => e.k === 'config') },
+    { key: 'doc', name: 'Docs', kcol: 'doc', items: FILES.filter((e) => e.k === 'doc' || e.k === 'text') },
+    { key: 'image', name: 'Media', kcol: 'image', items: FILES.filter((e) => e.k === 'image') },
+    { key: 'gen', name: 'Packages and generated', kcol: 'lock', items: FILES.filter((e) => ['lock', 'archive', 'app'].includes(e.k)), closed: true }
+  ];
+  const row = (e) => `<div class="grow ${e.d ? 'folder' : ''} ${e.n === SEL ? 'sel' : ''} ${e.n === 'Cargo.toml' ? 'hov' : ''}"><span class="nm">${ki(e.k)}<span>${e.n}</span>${gm(e)}</span><span class="t">${e.d ? `${e.c ?? ''} items` : extOf(e.n).toUpperCase() || 'File'}</span><span class="s num">${e.d ? '' : size(e.s)}</span><span class="d num">${relDate(e)}</span></div>`;
+  const html = G.map((g) => {
+    const changed = g.items.filter((e) => e.g).length;
+    const sum = `<span class="sum">${changed ? `<span class="gc"><span class="gdot g-M"></span>${changed} changed</span>` : ''}<span>${g.closed ? 'Expand' : ''}</span></span>`;
+    let inner = '';
+    if (!g.closed) {
+      inner = g.items.map(row).join('');
+      if (g.extra) inner += `<div class="grow collapsed"><span class="nm">${ki('folder')}<span>${g.extra.length} tooling folders <em>&#183; ${g.extra.map((e) => e.n).join(', ')}</em></span></span><span class="t"></span><span class="s"></span><span class="d">Show</span></div>`;
+    }
+    return `<div class="gh ${g.closed ? 'closed' : ''}" style="--kc:${kc(g.kcol)}"><span class="chev">&#9662;</span><span class="sw"></span><b>${g.name}</b><span class="ct">${g.items.length + (g.extra ? g.extra.length : 0)}</span>${sum}</div>${inner}`;
+  }).join('');
+  const body = chrome({ status: 'Grouped by kind &#183; Ctrl+&#8595; next group' }) + `<div class="scroll">${html}</div>`;
+  sections.push(`<section class="variant c7" id="groups">
+    ${head('groups', '07', 'Smart Groups', 'The listing is grouped by what files <em>are</em>: Folders, Source, Config, Docs, Media, and Packages and generated. Each group has a sticky, collapsible header with a kind swatch, a count and a changed-files summary. Noise is folded away by default: tooling folders become one summary row, and lockfiles, installers and archives start collapsed. <kbd>Ctrl+&#8595;</kbd> and <kbd>Ctrl+&#8593;</kbd> jump between groups.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">bends: treegrid semantics</span>')}
+    <div class="stage">
+      <div><p class="state-label"><b>Selected:</b> package.json (in Config) &#183; <b>Hovered:</b> Cargo.toml &#183; <b>Collapsed:</b> tooling folders, Packages and generated</p>${dock(body, '', 'Smart Groups concept')}</div>
+    </div>
+    ${caption(
+      'Kind grouping (new view-model step) with sticky group headers, collapse state per group, a changed count per group, and noise folding (.git, dist, node_modules, lockfiles, binaries). Rows inside a group are indented 24px under the header. Sort still applies inside each group.',
+      'You usually know <em>what kind</em> of thing you want before its name. Jumping to "Config" and scanning 13 rows beats scanning 41. Folding noise removes the rows you never wanted (lockfiles and node_modules are often the ones you scroll past). Group headers act as landmarks while scrolling.',
+      'An item\'s position now depends on a classification you have to learn (is <code>vite.config.ts</code> Source or Config?). Sorting by Size or Modified across groups needs a "flat" toggle. Collapsed groups can hide something you expected to see, so headers always show counts.',
+      'Medium. A kind classifier (extend <code>stackFileIcons.ts</code> with a config and generated set) plus grouped virtual rows. The grid becomes a <code>treegrid</code> with <code>aria-level</code> and <code>aria-expanded</code> on headers, which bends the flat 4-gridcell contract. Collapse state per folder is a small UI preference. Marquee and range selection must skip header rows.'
+    )}
+  </section>`);
+}
+
+/* ================= 08 Spread ================= */
+{
+  const cells = ALL.map((e) => `<div class="cell ${e.d ? 'folder' : ''} ${e.noise ? 'noise' : ''} ${e.h && !e.d ? 'dot' : ''} ${e.n === SEL ? 'sel' : ''} ${e.n === HOV ? 'hov' : ''}">${ki(e.k)}<span>${e.n}</span>${gm(e)}</div>`).join('');
+  const s = byName(SEL), h = byName(HOV);
+  const body = chrome() + `
+    <div class="viewbar"><span class="seg"><span>Details</span><span class="on">Spread</span></span><span>Name &#8593; &#183; folders first</span><span class="sp"></span><span>41 items &#183; no scrolling at this size</span></div>
+    <div class="flow">${cells}</div>
+    <div class="insp">${ki(s.k)}<b>${s.n}</b><span>${KIND_WORD[s.k]}</span><span class="dv"></span><span class="num">${size(s.s)}</span><span class="dv"></span><span class="num">Modified ${absDate(s)}</span><span class="dv"></span><span style="color:var(--g-modified)">Modified in Git</span><span class="hovtag">Pointer: ${h.n} &#183; ${size(h.s)} &#183; ${relDate(h)}</span></div>`;
+  sections.push(`<section class="variant c8" id="spread">
+    ${head('spread', '08', 'Spread', 'A dense view mode next to Details. Names flow into columns, top to bottom (like Explorer\'s List view or <code>ls</code>), so a 41-item folder fits on screen with nothing to scroll past. Folders form a gold-tinted first column, so the boundary is architectural. Metadata for the selection, and for whatever the pointer is over, moves into a one-line inspector at the bottom.', '<span class="tag hi"><b>High</b> cost</span><span class="tag">bends: not 4-gridcell rows</span>')}
+    <div class="stage">
+      <div><p class="state-label"><b>Selected:</b> package.json (outlined, details in inspector) &#183; <b>Hovered:</b> README.md (pointer details on the right of the inspector)</p>${dock(body, '', 'Spread concept')}</div>
+    </div>
+    ${caption(
+      'A new Details | Spread toggle. Spread lays entries out in column-major order across a 2D grid, with 28px cells and 13px names. Folders get a tinted cell and noise folders a fainter one. A bottom inspector line shows kind, size, modified and Git for the selection, and the pointer target on the right.',
+      'The fastest way to stop scrolling past things is to not scroll. Three or four columns show 3 to 4 times as many names per screen. Column position becomes a spatial memory ("package.json is near the top of column three"). <kbd>&#8592;</kbd> and <kbd>&#8594;</kbd> jump by a whole column of 14.',
+      'Size, date and type columns are gone from view, so you can\'t compare or sort visually by them (switch back to Details for that). Long names truncate sooner. Column-major order surprises some users. With more than about 150 items it scrolls horizontally, which is a different habit.',
+      'High. A new layout mode with 2D keyboard navigation (up and down within a column, left and right across), horizontal virtualization, marquee in 2D, and a different ARIA shape (<code>role=grid</code> rows would be visual rows of unrelated items, or use <code>role=listbox</code> with multi-select). This bends the Stack grid contract and needs new E2E coverage. The view choice persists as a preference.'
+    )}
+  </section>`);
+}
+
+/* ================= comparison ================= */
+{
+  const d = (n) => `<span class="dots">${'&#9679;'.repeat(n)}<i>${'&#9679;'.repeat(5 - n)}</i></span>`;
+  const rowsT = [
+    ['01 Folder Shelf', 5, 3, 4, 'Medium', 'Two focus regions'],
+    ['02 Sift', 3, 5, 4, 'Low-medium', 'Git leaves the left edge; type-ahead becomes filter'],
+    ['03 Landmark Rail', 3, 4, 3, 'Medium', 'Header rows in grid'],
+    ['04 Typeset', 4, 3, 5, 'Low', 'None'],
+    ['05 Here Lanes', 2, 5, 3, 'Medium-high (Changed mode: low)', 'New persisted usage store'],
+    ['06 Overview Scrubber', 4, 4, 4, 'Medium', 'None (decorative)'],
+    ['07 Smart Groups', 4, 4, 4, 'Medium', 'Treegrid semantics'],
+    ['08 Spread', 5, 4, 3, 'High', 'Not 4-gridcell rows; new view mode']
+  ];
+  sections.push(`<section class="variant" id="compare">
+    <div class="vhead"><span class="n">&#8594;</span><h2>Compare and pick</h2></div>
+    <p class="vlede">Scores are design judgment against the three problems, not measurements. Every concept assumes the shared olive accent and kind-colored icons.</p>
+    <table class="cmp">
+      <thead><tr><th>Concept</th><th>Folder findability</th><th>Scan and target speed</th><th>Feels crafted, not procedural</th><th>Cost against current code</th><th>Contract bends</th></tr></thead>
+      <tbody>${rowsT.map((r) => `<tr><td>${r[0]}</td><td>${d(r[1])}</td><td>${d(r[2])}</td><td>${d(r[3])}</td><td>${r[4]}</td><td>${r[5]}</td></tr>`).join('')}</tbody>
+    </table>
+    <div class="rec">
+      <div>
+        <h3>Recommendation: Typeset as the base, Sift as the engine, Scrubber for long folders</h3>
+        <p>Your complaint has three parts, and no single concept answers all three cheaply. This combination does, and none of it breaks the 4-gridcell grid contract:</p>
+        <ol>
+          <li><b>04 Typeset first (low cost).</b> Strong stems with kind-tinted extensions, the gold folder band with its child-count slot, no gridlines, and kind words instead of "JSON File". This alone fixes the "procedural" feel and gives the folder block a visible edge. It's a template and CSS change in <code>StackDetailsGrid.svelte</code> and <code>StackPopupSurface.css</code>.</li>
+          <li><b>02 Sift next (low-medium).</b> Type-anywhere filtering with ranked, highlighted matches, dimmed non-matches and kind lenses. This turns "scroll and squint" into "type 3 letters, press Enter". It builds on the existing search filter, and the kind gutter carries over from Typeset.</li>
+          <li><b>06 Scrubber, shown only when the list overflows by about 1.5 screens (medium).</b> It covers the case where you don't know the name: you see the folder's shape and jump. It's decorative and contract-neutral.</li>
+        </ol>
+        <p>Then cheap borrowings: the <b>Changed</b> mode from 05 (Git data already exists) as a lens chip in Sift, and the noise folding from 07 (tooling folders collapsed to one row) as a Typeset rule.</p>
+      </div>
+      <div>
+        <h3>Why not the others first</h3>
+        <ul>
+          <li><b>01 Folder Shelf</b> is the strongest pure fix for folders. If Typeset's gold band still isn't enough after living with it, add the Shelf next. It's the natural second step, but two focus regions is real selection-model work.</li>
+          <li><b>03 Landmark Rail</b> and <b>07 Smart Groups</b> both need header rows in the virtualized grid (treegrid). They're worth doing later, and only one of them, because they compete for the same space.</li>
+          <li><b>05 Here Lanes</b> (Recent) needs a new Rust-owned usage store, which is backend and persistence scope. Keep it as a follow-up.</li>
+          <li><b>08 Spread</b> is the biggest single speed win for medium folders, but it's a whole new view mode with 2D keyboard navigation and a new ARIA shape. Good as an optional view once the Details view is fixed.</li>
+        </ul>
+        <p style="margin-top:8px">Spec bends to flag before building: kind words replacing "TS File" labels (display only), relative dates (exact value stays in the tooltip), and new kind hues for config, doc, lock and text alongside the existing <code>--js-color-kind-*</code> tokens.</p>
+      </div>
+    </div>
+  </section>`);
+}
+
+document.getElementById('root').innerHTML = sections.join('');
+
+/* ---------------- post-render behaviour ---------------- */
+/* 03: scroll to P, keep rail current letter in sync */
+(() => {
+  const sc = document.getElementById('c3scroll');
+  const p = sc.querySelector('[data-key="P"]');
+  if (p) sc.scrollTop = p.offsetTop;
+  const bubble = document.getElementById('c3bubble');
+  const rail = document.getElementById('c3rail');
+  const hv = rail.querySelector('.hv');
+  if (hv) bubble.style.top = `${Math.max(0, hv.offsetTop - 30)}px`;
+  const groups = [...sc.querySelectorAll('.lgroup')];
+  const spans = [...rail.querySelectorAll('span')];
+  const keyToSpan = (k) => spans.find((s) => (k === 'fold' ? s.classList.contains('fold') : (k === '.' ? s.textContent === '\u00b7' : s.textContent === k)));
+  sc.addEventListener('scroll', () => {
+    let cur = groups[0];
+    for (const g of groups) if (g.offsetTop <= sc.scrollTop + 2) cur = g;
+    spans.forEach((s) => s.classList.remove('cur'));
+    const s = keyToSpan(cur.dataset.key); if (s) s.classList.add('cur');
+  });
+  spans.forEach((s) => s.addEventListener('click', () => {
+    const t = s.classList.contains('fold') ? 'fold' : s.textContent === '\u00b7' ? '.' : s.textContent;
+    const g = groups.find((x) => x.dataset.key === t); if (g) sc.scrollTop = g.offsetTop;
+  }));
+})();
+
+/* 06: overview strip ticks + viewport frame + click-to-jump */
+(() => {
+  const sc = document.getElementById('c6scroll');
+  const strip = document.getElementById('c6strip');
+  const flag = document.getElementById('c6flag');
+  const n = ALL.length;
+  const draw = () => {
+    const H = strip.clientHeight; const h = H / n;
+    strip.innerHTML = ALL.map((e, i) => {
+      const cls = e.n === SEL ? 'selt' : e.d ? 'folder' : 'file';
+      return `<span class="tick ${cls}" style="top:${i * h + 1}px;--h:${h}px;--kc:${kc(e.k)}"></span>${e.g ? `<span class="gtick g-${e.g}" style="top:${i * h + h / 2 - 2}px"></span>` : ''}`;
+    }).join('') + '<span class="view" id="c6view"></span>';
+    const view = document.getElementById('c6view');
+    const upd = () => {
+      const ratio = sc.clientHeight / sc.scrollHeight;
+      view.style.height = `${H * ratio}px`;
+      view.style.transform = `translateY(${(sc.scrollTop / sc.scrollHeight) * H}px)`;
+    };
+    sc.onscroll = upd; upd();
+    const ri = ALL.findIndex((e) => e.n === HOV);
+    flag.style.top = `${ri * h + h / 2}px`;
+  };
+  draw();
+  const sel = sc.querySelector('.sel');
+  if (sel) sc.scrollTop = Math.max(0, sel.offsetTop - 140);
+  sc.dispatchEvent(new Event('scroll'));
+  strip.addEventListener('click', (ev) => {
+    const r = strip.getBoundingClientRect();
+    const i = Math.min(n - 1, Math.max(0, Math.floor(((ev.clientY - r.top) / r.height) * n)));
+    const row = sc.querySelector(`[data-i="${i}"]`);
+    sc.scrollTop = Math.max(0, row.offsetTop - sc.clientHeight / 2);
+    row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 600);
+  });
+  strip.addEventListener('mousemove', (ev) => {
+    const r = strip.getBoundingClientRect();
+    const i = Math.min(n - 1, Math.max(0, Math.floor(((ev.clientY - r.top) / r.height) * n)));
+    const e = ALL[i];
+    flag.innerHTML = `${ki(e.k)}${esc(e.n)} <small>${KIND_WORD[e.k]} &#183; ${relDate(e)}</small>`;
+    flag.style.top = `${ev.clientY - r.top}px`;
+  });
+})();
+</script>
+</body>
+</html>

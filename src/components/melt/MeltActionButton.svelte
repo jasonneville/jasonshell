@@ -13,6 +13,7 @@
     ariaSelected?: boolean | 'true' | 'false';
     ariaPressed?: boolean | 'true' | 'false' | 'mixed';
     ariaDisabled?: boolean | 'true' | 'false';
+    ariaBusy?: boolean | 'true' | 'false';
     ariaControls?: string;
     ariaExpanded?: boolean | 'true' | 'false';
     /** Extra description ids; merged with the tooltip's own description when one is shown. */
@@ -27,9 +28,15 @@
     style?: string;
     title?: string;
     tooltip?: string;
+    /** Keep `ariaLabel` for assistive tech only: no hover tooltip (the task preview is the tooltip). */
+    noTooltip?: boolean;
+    tabindex?: number;
     type?: 'button' | 'submit' | 'reset';
     value?: string | number;
     onClick?: Handler<MouseEvent>;
+    onAuxClick?: Handler<MouseEvent>;
+    onFocus?: Handler<FocusEvent>;
+    onBlur?: Handler<FocusEvent>;
     onContextMenu?: Handler<MouseEvent>;
     onDblClick?: Handler<MouseEvent>;
     onDragEnd?: Handler<DragEvent>;
@@ -60,6 +67,7 @@
     ariaSelected,
     ariaPressed,
     ariaDisabled,
+    ariaBusy,
     ariaControls,
     ariaExpanded,
     ariaDescribedby,
@@ -72,9 +80,14 @@
     style,
     title,
     tooltip = '',
+    noTooltip = false,
+    tabindex,
     type = 'button',
     value,
     onClick,
+    onAuxClick,
+    onFocus,
+    onBlur,
     onContextMenu,
     onDblClick,
     onDragEnd,
@@ -107,7 +120,7 @@
     }
   });
 
-  const tooltipText = $derived(tooltip || title || ariaLabel);
+  const tooltipText = $derived(noTooltip ? '' : tooltip || title || ariaLabel);
 
   // Caller pointer handlers run after the tooltip builder's own handlers on the same events.
   function after<E>(builderHandler: unknown, callerHandler: Handler<E> | undefined) {
@@ -126,6 +139,8 @@
       ...dataAttrs,
       ...builder,
       'aria-describedby': describedBy,
+      onfocus: after<FocusEvent>(builder.onfocus, onFocus),
+      onblur: after<FocusEvent>(builder.onblur, onBlur),
       onpointerdown: after<PointerEvent>(builder.onpointerdown, onPointerDown),
       onpointerenter: after<PointerEvent>(builder.onpointerenter, onPointerEnter),
       onpointerleave: after<PointerEvent>(builder.onpointerleave, onPointerLeave),
@@ -147,6 +162,7 @@
   aria-selected={ariaSelected}
   aria-pressed={ariaPressed}
   aria-disabled={ariaDisabled}
+  aria-busy={ariaBusy}
   aria-controls={ariaControls}
   aria-expanded={ariaExpanded}
   title={title}
@@ -156,7 +172,9 @@
   name={name}
   style={style}
   value={value}
+  tabindex={tabindex}
   onclick={onClick}
+  onauxclick={onAuxClick}
   oncontextmenu={onContextMenu}
   ondblclick={onDblClick}
   ondragstart={onDragStart}

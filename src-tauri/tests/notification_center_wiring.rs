@@ -48,7 +48,8 @@ fn contains_word(text: &str, word: &str) -> bool {
     })
 }
 
-const COMMANDS: [&str; 6] = [
+const COMMANDS: [&str; 7] = [
+    "activate_notification",
     "show_notification_center",
     "hide_notification_center",
     "dismiss_notification",
@@ -414,5 +415,29 @@ fn generated_bindings_carry_the_entry_icon_url() {
     assert!(
         entry.contains("iconUrl: string"),
         "bindings:generate must be rerun: {entry}"
+    );
+}
+
+#[test]
+fn activate_notification_answers_unknown_ids_and_hides_with_the_activation_reason() {
+    let source = read("src/notification_center.rs");
+    let body = fn_body(&source, "fn activate_notification");
+    assert!(body.contains("authorize"), "authorizes the caller first");
+    assert!(body.contains("NotFound"), "an unknown id answers notFound");
+    assert!(
+        body.contains("Activation") || source.contains("Reason::Activation"),
+        "the flyout hides with surface_hide Reason::Activation"
+    );
+    assert!(
+        body.contains("try_begin"),
+        "a second activation of the same id while one is in flight is refused through InFlightIds::try_begin"
+    );
+    assert!(
+        source.contains("is_safe_aumid"),
+        "a launch goes through icon_store::hicon::is_safe_aumid"
+    );
+    assert!(
+        read("src/contracts.rs").contains("\"notification-center:open-command-panel\""),
+        "the top-bar open-command-panel event is declared"
     );
 }

@@ -29,7 +29,8 @@ const expectedSurfaceImports = {
   'audio-panel': '../components/AudioPanelSurface.svelte',
   'calendar-panel': '../components/CalendarPanelSurface.svelte',
   'notification-center': '../components/NotificationCenterSurface.svelte',
-  'island-panel': '../components/IslandPanelSurface.svelte'
+  'island-panel': '../components/IslandPanelSurface.svelte',
+  'network-card': '../components/NetworkCardSurface.svelte'
 };
 
 function shellSurfaceLabels() {

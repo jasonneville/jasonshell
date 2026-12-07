@@ -90,7 +90,6 @@
     "stackTextEditorFoldControlsA11y.test.mjs": 16,
     "stackTextEditorP02RunnerContract.test.mjs": 8,
     "stackTextEditorProjection.test.mjs": 1,
-    "stackTextEditorProjectionHarness.test.mjs": 18,
     "stackTextEditorXmlTagEditing.test.mjs": 5,
     "surfaceCodeSplitting.test.mjs": 8,
     "systemInfoContract.test.mjs": 19,

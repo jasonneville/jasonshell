@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-network-card"
+description = "Enables the show_network_card command without any pre-configured scope."
+commands.allow = ["show_network_card"]
+
+[[permission]]
+identifier = "deny-show-network-card"
+description = "Denies the show_network_card command without any pre-configured scope."
+commands.deny = ["show_network_card"]

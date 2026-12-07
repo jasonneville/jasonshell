@@ -17,6 +17,9 @@ const PRESSURE_EXIT_PX = 48;
 
 const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 
+export const tileStopId = (hwnd: string) => `w:${hwnd}`;
+export const capsuleStopId = (groupKey: string) => `g:${groupKey}`;
+
 /** The scrolling task strip: width, overflow summary, direct/capsule display pressure and roving focus. */
 export class TaskStripController {
   el: HTMLElement | null = null;
@@ -40,7 +43,16 @@ export class TaskStripController {
     this.#pressure = next;
     return next;
   });
+  /** Roving tabindex: the strip is one Tab stop, held by the last focused tile (else the first). */
+  tabStopId = $state<string | null>(null);
   readonly #model: TaskbarModel;
+  #stopIds = $derived.by(() => this.#model.groups.flatMap((group) => this.display(group) === 'direct'
+    ? group.windows.map((taskWindow) => tileStopId(taskWindow.hwnd))
+    : [capsuleStopId(group.key)]));
+  #effectiveTabStop = $derived.by(() => {
+    const ids = this.#stopIds;
+    return this.tabStopId !== null && ids.includes(this.tabStopId) ? this.tabStopId : (ids[0] ?? null);
+  });
   readonly #isPointerDragActive: () => boolean;
 
   constructor(model: TaskbarModel, options: { isPointerDragActive?: () => boolean } = {}) {
@@ -50,6 +62,21 @@ export class TaskStripController {
 
   display(group: TaskWindowGroup) {
     return taskGroupDisplayMode(group, { policy: 'auto', pressure: this.pressure });
+  }
+
+  /** `tabindex` of a tile or capsule: 0 for the strip's one Tab stop, -1 for the rest (arrows still reach them). */
+  tabIndexFor(stopId: string): 0 | -1 {
+    return this.#effectiveTabStop === stopId ? 0 : -1;
+  }
+
+  /** Make `button` the Tab stop. The DOM is updated synchronously so a Tab pressed right after sees it. */
+  setTabStop(button: HTMLElement) {
+    const id = button.dataset.stopId;
+    if (!id) return;
+    this.tabStopId = id;
+    for (const item of this.el?.querySelectorAll<HTMLElement>('.task-button') ?? []) {
+      item.tabIndex = item === button ? 0 : -1;
+    }
   }
 
   displayClass(group: TaskWindowGroup) {
@@ -103,8 +130,11 @@ export class TaskStripController {
     const nextIndex = nextTaskbarFocusIndex(currentIndex, buttons.length, event.key);
     if (nextIndex < 0) return;
     event.preventDefault();
-    buttons[nextIndex]?.focus();
-    buttons[nextIndex]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const next = buttons[nextIndex];
+    if (!next) return;
+    this.setTabStop(next);
+    next.focus();
+    next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     this.update();
   };
 

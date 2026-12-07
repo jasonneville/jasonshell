@@ -58,7 +58,7 @@ test('native monitor placement converts layout once, clamps above live bottom ba
   assert.match(native, /\.clamp\(min_x, max_x\.max\(min_x\)\)/);
   assert.match(native, /bottom_position\.y - padding - height as i32/);
   assert.match(native, /ShowWindow\(hwnd, SW_SHOWNOACTIVATE\)/);
-  assert.match(native, /if focus_gallery && !same_session/);
+  assert.match(native, /if !same_session \{\s*show_task_gallery_window\(gallery, focus_gallery\)\?;/);
 });
 
 test('same-session snapshot must not unconditionally clear all committed native registrations', () => {

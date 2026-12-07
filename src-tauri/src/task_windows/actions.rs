@@ -1,7 +1,9 @@
+use super::foreground_ladder::{
+    run_foreground_ladder, wait_for_restore, ForegroundOps, ForegroundOutcome,
+};
 use super::{helper::process_image_path, parse_hwnd, TaskWindowAction};
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, GetProcessTimes, OpenProcess,
@@ -16,8 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const CLOSE_TIMEOUT_MS: u32 = 750;
-const ACTIVATE_RESTORE_ATTEMPTS: usize = 10;
-const ACTIVATE_RESTORE_DELAY_MS: u64 = 50;
 
 /// True when the window's thread is not pumping messages.
 fn window_is_hung(hwnd: windows::Win32::Foundation::HWND) -> bool {
@@ -126,52 +126,89 @@ fn activate_window(
         }
     }
 
-    unsafe {
-        let _ = BringWindowToTop(target);
-        let _ = SetForegroundWindow(target);
+    // One SetForegroundWindow before any fallback (the click that triggered this activation is
+    // what grants this process the foreground right). No synthetic ALT injection: it would
+    // interact with the Windows-key hook. `foreground_privilege` reports UIPI integrity for the
+    // hotkey paths and cannot satisfy the foreground lock, and `AllowSetForegroundWindow` grants
+    // the right to ANOTHER process, so neither helps here; the ladder escalates through
+    // AttachThreadInput and SwitchToThisWindow only (see `foreground_ladder`).
+    let mut ops = Win32ForegroundOps::new(target);
+    let outcome = run_foreground_ladder(&mut ops);
+    super::diagnostics::note_activation_outcome(outcome);
+    match outcome {
+        ForegroundOutcome::Ok | ForegroundOutcome::Fallback => Ok(()),
+        ForegroundOutcome::Failed => Err("Failed to focus task window".to_string()),
     }
+}
 
-    let set_foreground_succeeded = unsafe { SetForegroundWindow(target).as_bool() };
-    let foreground_window = unsafe { GetForegroundWindow() };
-    let target_root_owner = unsafe { GetAncestor(target, GA_ROOTOWNER) };
-    let foreground_thread = unsafe { GetWindowThreadProcessId(foreground_window, None) };
-    let target_thread = unsafe { GetWindowThreadProcessId(target, None) };
+/// Real Win32 operations for the foreground ladder on one (non-hung) target window.
+struct Win32ForegroundOps {
+    target: windows::Win32::Foundation::HWND,
+    target_root_owner: windows::Win32::Foundation::HWND,
+    last_set_foreground: bool,
+}
 
-    if should_use_foreground_handoff(set_foreground_succeeded)
-        && foreground_window != target
-        && foreground_window != target_root_owner
-        && foreground_thread != 0
-        && target_thread != 0
-        && foreground_thread != target_thread
-        && attach_allowed(
-            current_thread_owns_windows(),
-            window_is_hung(target),
-            window_is_hung(foreground_window),
-        )
-    {
-        // Both attachments are released by the guard on every path, including a panic.
-        let _attached = InputAttachGuard::attach(foreground_thread, target_thread);
+impl Win32ForegroundOps {
+    fn new(target: windows::Win32::Foundation::HWND) -> Self {
+        Self {
+            target,
+            target_root_owner: unsafe { GetAncestor(target, GA_ROOTOWNER) },
+            last_set_foreground: false,
+        }
+    }
+}
+
+impl ForegroundOps for Win32ForegroundOps {
+    fn bring_to_top(&mut self) {
+        // SAFETY: plain call on a window handle; a stale handle just fails.
         unsafe {
-            let _ = BringWindowToTop(target);
-            let _ = SetForegroundWindow(target);
+            let _ = BringWindowToTop(self.target);
         }
     }
 
-    let foreground_window = unsafe { GetForegroundWindow() };
-    if foreground_window != target && foreground_window != target_root_owner {
-        unsafe {
-            let _ = BringWindowToTop(target);
-            let _ = SetForegroundWindow(target);
-            SwitchToThisWindow(target, true);
+    fn set_foreground(&mut self) -> bool {
+        // SAFETY: as above.
+        self.last_set_foreground = unsafe { SetForegroundWindow(self.target).as_bool() };
+        self.last_set_foreground
+    }
+
+    fn is_target_foreground(&mut self) -> bool {
+        let foreground = unsafe { GetForegroundWindow() };
+        foreground == self.target || foreground == self.target_root_owner
+    }
+
+    fn attach_and_retry(&mut self) {
+        let foreground_window = unsafe { GetForegroundWindow() };
+        let foreground_thread = unsafe { GetWindowThreadProcessId(foreground_window, None) };
+        let target_thread = unsafe { GetWindowThreadProcessId(self.target, None) };
+        if should_use_foreground_handoff(self.last_set_foreground)
+            && foreground_window != self.target
+            && foreground_window != self.target_root_owner
+            && foreground_thread != 0
+            && target_thread != 0
+            && foreground_thread != target_thread
+            && attach_allowed(
+                current_thread_owns_windows(),
+                window_is_hung(self.target),
+                window_is_hung(foreground_window),
+            )
+        {
+            // Both attachments are released by the guard on every path, including a panic.
+            let _attached = InputAttachGuard::attach(foreground_thread, target_thread);
+            unsafe {
+                let _ = BringWindowToTop(self.target);
+                let _ = SetForegroundWindow(self.target);
+            }
         }
     }
 
-    let verified_foreground = unsafe { GetForegroundWindow() };
-    if verified_foreground == target || verified_foreground == target_root_owner {
-        return Ok(());
+    fn switch_to_this_window(&mut self) {
+        // SAFETY: plain call on a window handle.
+        unsafe {
+            let _ = BringWindowToTop(self.target);
+            SwitchToThisWindow(self.target, true);
+        }
     }
-
-    Err("Failed to focus task window".to_string())
 }
 
 /// Best-effort focus for a window whose thread is not pumping messages: only
@@ -224,15 +261,14 @@ fn resolve_activation_root(
 }
 
 fn wait_for_windows_restore(targets: &[windows::Win32::Foundation::HWND]) {
-    for _ in 0..ACTIVATE_RESTORE_ATTEMPTS {
-        if targets
-            .iter()
-            .all(|hwnd| !unsafe { IsIconic(*hwnd).as_bool() })
-        {
-            return;
-        }
-        thread::sleep(Duration::from_millis(ACTIVATE_RESTORE_DELAY_MS));
-    }
+    wait_for_restore(
+        || {
+            targets
+                .iter()
+                .all(|hwnd| !unsafe { IsIconic(*hwnd).as_bool() })
+        },
+        thread::sleep,
+    );
 }
 
 pub(super) fn resolve_activation_target(

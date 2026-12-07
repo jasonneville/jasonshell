@@ -4,7 +4,7 @@ import { uiState } from './uiState.js';
 
 export const SAVED_THEMES_STORAGE_KEY = 'jasonshell.themes.v1';
 export const MAX_CUSTOM_THEMES = 100;
-export const MAX_THEME_STORAGE_BYTES = 512 * 1024;
+export const MAX_THEME_STORAGE_BYTES = 1024 * 1024;
 export interface SavedThemeState {
   version: 1;
   /** The Rust section revision as a string; `initial` until anything is stored. */
@@ -48,7 +48,7 @@ export function loadLocalThemeCache(storage: ThemeStorageLike | null = themeStor
   try {
     const raw = storage?.getItem(SAVED_THEMES_STORAGE_KEY);
     if (raw == null) return { state: emptyThemeState(normalizeShellThemeId(storage?.getItem(SHELL_THEME_STORAGE_KEY))), error: null, readOnly: !storage, initial: true };
-    if (new TextEncoder().encode(raw).byteLength > MAX_THEME_STORAGE_BYTES) throw new Error('Saved themes exceed 512KiB');
+    if (new TextEncoder().encode(raw).byteLength > MAX_THEME_STORAGE_BYTES) throw new Error('Saved themes exceed 1MiB');
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && 'version' in parsed && typeof parsed.version === 'number' && parsed.version > 1) {
       return { state: emptyThemeState(), error: 'Themes were saved by a newer version; existing data is protected', readOnly: true, initial: false };
@@ -110,7 +110,7 @@ export async function saveThemeState(state: SavedThemeState, expectedRevision: s
   if (current.state.revision !== expectedRevision) throw new Error('Saved themes changed in another window; reload and retry');
   const validated = validateSavedThemeState({ ...state, revision: 'pending' });
   const json = JSON.stringify(validated);
-  if (new TextEncoder().encode(json).byteLength > MAX_THEME_STORAGE_BYTES) throw new Error('Saved themes exceed 512KiB');
+  if (new TextEncoder().encode(json).byteLength > MAX_THEME_STORAGE_BYTES) throw new Error('Saved themes exceed 1MiB');
   await client.save('themes', validated, expectedSectionRevision(expectedRevision));
   return loadSavedThemeState().state;
 }

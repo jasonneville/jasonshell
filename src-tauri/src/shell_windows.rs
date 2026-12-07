@@ -12,7 +12,7 @@ use windows::Win32::Foundation::{GetLastError, SetLastError, ERROR_SUCCESS, HWND
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINDOW_EX_STYLE, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 pub const TOP_BAR_LABEL: &str = "top-bar";
@@ -36,6 +36,7 @@ pub const CALENDAR_PANEL_LABEL: &str = "calendar-panel";
 pub const NOTIFICATION_CENTER_LABEL: &str = "notification-center";
 pub const ISLAND_PANEL_LABEL: &str = "island-panel";
 pub const SPEECH_INDICATOR_LABEL: &str = "speech-indicator";
+pub const NETWORK_CARD_LABEL: &str = "network-card";
 pub const CONTEXT_MENU_OVERLAY_LABEL: &str = "context-menu-overlay";
 #[cfg(test)]
 pub const ALL_LABELS: &[&str] = &[
@@ -59,6 +60,7 @@ pub const ALL_LABELS: &[&str] = &[
     ISLAND_PANEL_LABEL,
     CONTEXT_MENU_OVERLAY_LABEL,
     SPEECH_INDICATOR_LABEL,
+    NETWORK_CARD_LABEL,
 ];
 pub const TOP_BAR_HEIGHT_LOGICAL: f64 = 23.4;
 pub const BOTTOM_BAR_HEIGHT_LOGICAL: f64 = 32.4;
@@ -101,6 +103,9 @@ pub const NOTIFICATION_CENTER_WIDTH_LOGICAL: f64 = 380.0;
 pub const NOTIFICATION_CENTER_HEIGHT_LOGICAL: f64 = 520.0;
 pub const ISLAND_PANEL_WIDTH_LOGICAL: f64 = 380.0;
 pub const ISLAND_PANEL_HEIGHT_LOGICAL: f64 = 260.0;
+/// 300 px card plus its transparent side margins (shadow inset); the window is hoverable and non-activating.
+pub const NETWORK_CARD_WIDTH_LOGICAL: f64 = 316.0;
+pub const NETWORK_CARD_HEIGHT_LOGICAL: f64 = 360.0;
 pub const CONTEXT_MENU_OVERLAY_WIDTH_LOGICAL: f64 = 360.0;
 pub const CONTEXT_MENU_OVERLAY_HEIGHT_LOGICAL: f64 = 360.0;
 pub const SPEECH_INDICATOR_WIDTH_LOGICAL: f64 = 280.0;
@@ -255,9 +260,9 @@ pub(crate) struct LazySpec {
     transparent: bool,
 }
 
-/// The fourteen lazy windows, with exactly the settings the first twelve had when they were built eagerly.
+/// The fifteen lazy windows, with exactly the settings the first twelve had when they were built eagerly.
 /// `lazy_windows::policy::LAZY_LABELS` is the same set (a unit test pins it).
-pub(crate) const LAZY_SPECS: [LazySpec; 14] = [
+pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
     LazySpec {
         label: TASK_PREVIEW_LABEL,
         title: "JasonShell Task Preview",
@@ -386,6 +391,15 @@ pub(crate) const LAZY_SPECS: [LazySpec; 14] = [
         resizable: false,
         shadow: true,
         transparent: false,
+    },
+    LazySpec {
+        label: NETWORK_CARD_LABEL,
+        title: "JasonShell Network",
+        width: NETWORK_CARD_WIDTH_LOGICAL,
+        height: NETWORK_CARD_HEIGHT_LOGICAL,
+        resizable: false,
+        shadow: false,
+        transparent: true,
     },
 ];
 
@@ -640,7 +654,9 @@ fn apply_no_alt_tab_shell_style<R: Runtime>(window: &WebviewWindow<R>) -> AppRes
 }
 
 #[cfg(windows)]
-fn apply_nonactivating_indicator_style<R: Runtime>(window: &WebviewWindow<R>) -> AppResult<()> {
+pub(crate) fn apply_nonactivating_indicator_style<R: Runtime>(
+    window: &WebviewWindow<R>,
+) -> AppResult<()> {
     let hwnd = hwnd_from_tauri_window(window)?;
     // SAFETY: HWND is owned by the supplied window.
     let current_style = unsafe {
@@ -673,8 +689,60 @@ fn apply_nonactivating_indicator_style<R: Runtime>(window: &WebviewWindow<R>) ->
     Ok(())
 }
 
+/// The extended style flag `set_ignore_cursor_events(true)` sets; named here so the card helper can clear it.
+#[cfg(windows)]
+const CLICK_THROUGH_EX_STYLE: u32 = WS_EX_TRANSPARENT.0;
+
+/// Non-activating, taskbar-less, pointer-receiving style of the hoverable network card. Idempotent, works on a
+/// visible or hidden window, and clears the click-through flag a previous build or call may have left on a kept window.
+#[cfg(windows)]
+pub(crate) fn apply_nonactivating_card_style<R: Runtime>(window: &WebviewWindow<R>) -> AppResult<()> {
+    let hwnd = hwnd_from_tauri_window(window)?;
+    // SAFETY: HWND is owned by the supplied window.
+    let current_style = unsafe {
+        SetLastError(WIN32_ERROR(0));
+        let value = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if value == 0 && GetLastError() != ERROR_SUCCESS {
+            return Err("failed to read card window style".into());
+        }
+        value
+    };
+    let desired_style = (current_style | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0)
+        & !WS_EX_APPWINDOW.0
+        & !CLICK_THROUGH_EX_STYLE;
+    if desired_style == current_style {
+        return Ok(());
+    }
+    // SAFETY: HWND is owned by the supplied window; the calls only change its extended style and frame.
+    unsafe {
+        SetLastError(WIN32_ERROR(0));
+        if SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_style as isize) == 0
+            && GetLastError() != ERROR_SUCCESS
+        {
+            return Err("failed to apply card window style".into());
+        }
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(not(windows))]
-fn apply_nonactivating_indicator_style<R: Runtime>(_window: &WebviewWindow<R>) -> AppResult<()> {
+pub(crate) fn apply_nonactivating_card_style<R: Runtime>(_window: &WebviewWindow<R>) -> AppResult<()> {
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn apply_nonactivating_indicator_style<R: Runtime>(
+    _window: &WebviewWindow<R>,
+) -> AppResult<()> {
     Ok(())
 }
 

@@ -10,6 +10,7 @@ let contentWidth = 180;
 let reduced = false;
 let resize: ResizeObserverCallback;
 const cancel = vi.fn();
+const observers = { created: 0, observed: 0, disconnected: 0 };
 const animate = vi.fn((_frames: Keyframe[] | PropertyIndexedKeyframes, _options?: number | KeyframeAnimationOptions) => ({ cancel, play: vi.fn(), finish: vi.fn() }));
 const mediaListeners = new Set<(event: MediaQueryListEvent) => void>();
 
@@ -17,9 +18,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   width = 100; contentWidth = 180; reduced = false;
   animate.mockClear(); cancel.mockClear(); mediaListeners.clear();
+  observers.created = 0; observers.observed = 0; observers.disconnected = 0;
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: ResizeObserverCallback) { resize = callback; }
-    observe() {} unobserve() {} disconnect() {}
+    constructor(callback: ResizeObserverCallback) { resize = callback; observers.created += 1; }
+    observe() { observers.observed += 1; } unobserve() {} disconnect() { observers.disconnected += 1; }
   });
   vi.stubGlobal('matchMedia', vi.fn(() => ({
     get matches() { return reduced; }, media: '(prefers-reduced-motion: reduce)',
@@ -143,4 +145,41 @@ it('unmount cancels motion so detached titles cannot keep running', async () => 
   const { button, unmount } = await mount(); await hover(button);
   cancel.mockClear(); unmount();
   expect(cancel).toHaveBeenCalled();
+});
+
+// H9: observers are created lazily on first engagement and survive title changes (terminals and browsers retitle constantly).
+it('creates no ResizeObserver until the tile is first hovered or focused', async () => {
+  await mount();
+  expect(observers.created).toBe(0);
+});
+
+it('creates observers once on first engagement and reuses them across text changes', async () => {
+  const { button, rerender } = await mount();
+  await hover(button);
+  expect(observers.created).toBe(1);
+  const observed = observers.observed;
+  await rerender({ text: 'Another long document title' }); await tick();
+  await rerender({ text: 'Yet another long document title' }); await tick();
+  expect(observers.created).toBe(1);
+  expect(observers.observed).toBe(observed);
+  expect(observers.disconnected).toBe(0);
+  expect(screen.getByRole('button', { name: 'Yet another long document title' })).toBe(button);
+});
+
+it('a text change while engaged re-measures through the existing observer and keeps the motion contract', async () => {
+  const { button, rerender } = await mount();
+  await hover(button);
+  animate.mockClear();
+  contentWidth = 240;
+  await rerender({ text: 'Long document title' }); await tick();
+  resize([], {} as ResizeObserver); await tick();
+  expect(observers.created).toBe(1);
+  expect(animate).toHaveBeenCalled();
+});
+
+it('unmount disconnects the observers that were created', async () => {
+  const { button, unmount } = await mount();
+  await hover(button);
+  unmount();
+  expect(observers.disconnected).toBe(observers.created);
 });

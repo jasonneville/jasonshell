@@ -5,7 +5,7 @@
 //! geometry is the pure `placement::panel_rect`, fed the top bar's OUTER physical rect and its monitor work area.
 //! The panel shows media text only through the `media` feed topic; nothing here logs or persists it.
 
-mod placement;
+pub(crate) mod placement;
 
 use crate::ipc::IpcError;
 use crate::shell_windows::{ISLAND_PANEL_LABEL, TOP_BAR_LABEL};

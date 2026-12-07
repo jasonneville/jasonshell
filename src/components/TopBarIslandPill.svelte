@@ -296,7 +296,7 @@
 
   /* Round hit target at the leading end of the capsule; the glyph carries the accent. */
   .top-bar-island-play {
-    color: var(--js-color-accent);
+    color: var(--js-topbar-island-accent);
     height: 1.1rem;
     width: 1.1rem;
   }
@@ -308,7 +308,7 @@
   }
 
   .top-bar-island-play:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--js-color-accent) 20%, transparent);
+    background: color-mix(in srgb, var(--js-topbar-island-accent) 20%, transparent);
   }
 
   .top-bar-island-play:active:not(:disabled) svg {
@@ -347,7 +347,7 @@
   }
 
   .top-bar-island-eq i {
-    background: var(--js-color-accent);
+    background: var(--js-topbar-island-accent);
     border-radius: var(--js-radius-full);
     flex: 0 0 auto;
     height: 100%;

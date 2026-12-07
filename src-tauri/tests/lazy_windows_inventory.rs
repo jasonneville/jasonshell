@@ -12,11 +12,12 @@ use serde::Deserialize;
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 /// Decided in `lazy_windows_policy.rs` (`LAZY_LABELS`); repeated here so this file compiles today.
-const LAZY: [&str; 14] = [
+const LAZY: [&str; 15] = [
     "audio-panel",
     "calendar-panel",
     "command-panel",
     "island-panel",
+    "network-card",
     "notification-center",
     "process-manager",
     "quick-launch-panel",

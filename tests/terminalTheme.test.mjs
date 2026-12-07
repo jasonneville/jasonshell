@@ -97,6 +97,20 @@ test('custom light mode derives a light terminal; unreadable custom text is corr
   assert.ok(contrast(opaque(fixed.foreground), opaque(fixed.background)) >= 4.5, 'foreground contrast is enforced for custom palettes');
 });
 
+test('custom terminal cursor follows --js-terminal-cursor, not the accent role', () => {
+  const palette = customPalette({ '--js-color-accent': '#ff0000', '--js-terminal-cursor': '#00ffcc' });
+  assert.equal(terminalThemeFor('custom:cursor', palette, 'dark').cursor.toLowerCase(), '#00ffcc');
+  const linked = customPalette({ '--js-color-accent': '#ff3366', '--js-terminal-cursor': 'var(--js-color-accent)' });
+  assert.equal(terminalThemeFor('custom:linked', linked, 'dark').cursor.toLowerCase(), '#ff3366', 'an unedited slot still follows accent');
+});
+
+test('an unreadable --js-terminal-cursor falls back to a readable cursor (contrast >= 3) instead of being copied', () => {
+  const palette = customPalette({ '--js-color-accent': '#ffb000', '--js-terminal-cursor': BUILTIN_THEME_PALETTES['base-dark']['--js-color-surface'] });
+  const result = terminalThemeFor('custom:invisible', palette, 'dark');
+  assert.ok(contrast(opaque(result.cursor), opaque(result.background)) >= 3, 'fallback cursor is visible');
+  assert.notEqual(result.cursor.toLowerCase(), result.background.toLowerCase());
+});
+
 test('mapping is pure: deterministic, no input mutation, fresh result objects, unknown ids do not throw', () => {
   const input = JSON.parse(JSON.stringify(BUILTIN_THEME_PALETTES['base-dark']));
   const snapshot = JSON.stringify(input);
@@ -111,7 +125,8 @@ test('mapping is pure: deterministic, no input mutation, fresh result objects, u
 });
 
 test('there is still no custom terminal palette contract in the theme token set', () => {
-  assert.equal(THEME_PALETTE_TOKENS.filter((token) => /term|ansi/i.test(token)).length, 0);
+  // Terminal UI slots (--js-terminal-cursor, tab/header slots) are component paints, not ANSI colors.
+  assert.equal(THEME_PALETTE_TOKENS.filter((token) => /^--js-(?:term-|ansi)|ansi/i.test(token)).length, 0);
   for (const file of ['src/components/ThemeEditor.svelte', 'src/lib/themePalette.ts']) {
     assert.doesNotMatch(readRepoFile(file), /--js-(?:term|ansi)-/, `${file} must not grow terminal palette tokens`);
   }

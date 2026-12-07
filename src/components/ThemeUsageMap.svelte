@@ -12,7 +12,9 @@
     'status-success': 'panel', 'status-warning': 'panel', 'status-error': 'panel', 'status-info': 'panel',
     'panel-button': 'panel', 'accent-button': 'panel', 'focus-ring': 'panel', 'accent-chip': 'panel', scrollbar: 'panel',
     terminal: 'backdrop', 'terminal-tabs': 'terminal', 'terminal-cursor': 'terminal',
-    'bottom-bar': 'backdrop', 'taskbar-item': 'bottom-bar', 'taskbar-active': 'bottom-bar'
+    'bottom-bar': 'backdrop', 'taskbar-item': 'bottom-bar', 'taskbar-active': 'bottom-bar',
+    'taskbar-attention': 'bottom-bar', 'taskbar-activity': 'bottom-bar',
+    island: 'top-bar', 'notification-badge': 'top-bar-button', 'notification-toast': 'backdrop'
   };
 </script>
 
@@ -67,7 +69,8 @@
   <div class="map" role="img" aria-label={spotlight ? `Theme usage map: ${spotlight.label} highlighted` : 'Theme usage map: where each color is used in the shell'} style={mapStyle}>
     <div class="backdrop" {...r('backdrop')}>
       <div class="top-bar" {...r('top-bar')}>
-        <span class="chip" {...r('top-bar-button')}>12:40</span>
+        <span class="chip" {...r('top-bar-button')}>12:40<span class="badge" {...r('notification-badge')}>3</span></span>
+        <span class="island" {...r('island')}><span class="wave"></span>Music</span>
         <span class="active" {...r('top-bar-active')}>Stack</span>
       </div>
       <div class="workspace">
@@ -102,9 +105,15 @@
           <span class="prompt">PS&gt; npm run dev<span class="cursor" {...r('terminal-cursor')}></span></span>
         </div>
       </div>
+      <div class="toast" {...r('notification-toast')}>
+        <span class="mark ok"></span>Done
+        <span class="mark failed"></span>Failed
+      </div>
       <div class="bottom-bar" {...r('bottom-bar')}>
         <span class="task" {...r('taskbar-item')}>Code</span>
         <span class="task current" {...r('taskbar-active')}>Terminal</span>
+        <span class="task attention" {...r('taskbar-attention')}>Mail</span>
+        <span class="task busy" {...r('taskbar-activity')}>Build</span>
       </div>
     </div>
   </div>
@@ -145,13 +154,38 @@
     [data-spotlit]:not(.backdrop)::before { animation: none; }
   }
 
+  /* Bars and component cues paint from the component slots (`--map-taskbar-*`, `--map-topbar-*`, ...), which follow
+     their generic role until overridden; fallbacks keep the schematic whole if a slot is ever dropped. */
   .top-bar, .bottom-bar {
-    align-items: center; background: var(--map-bg-bar); border-radius: var(--js-radius-sm); display: flex; gap: var(--js-space-1);
+    align-items: center; border-radius: var(--js-radius-sm); display: flex; flex-wrap: wrap; gap: var(--js-space-1);
     min-width: 0; padding: var(--js-space-0-5) var(--js-space-1);
   }
-  .top-bar { border-bottom: 1px solid var(--map-color-border-soft); box-shadow: inset 0 1px 0 var(--map-inset-highlight); justify-content: space-between; }
-  .bottom-bar { border-top: 1px solid var(--map-color-border-soft); box-shadow: inset 0 1px 0 var(--map-inset-highlight); }
-  .chip { background: var(--map-color-surface-overlay); border: 1px solid var(--map-color-border-soft); border-radius: var(--js-radius-full); color: var(--map-color-text-muted); padding: 0 var(--js-space-1-5); }
+  .top-bar {
+    background: var(--map-topbar-bg, var(--map-bg-bar)); border-bottom: 1px solid var(--map-topbar-border, var(--map-color-border-soft));
+    box-shadow: inset 0 1px 0 var(--map-inset-highlight); justify-content: space-between;
+  }
+  .bottom-bar {
+    background: var(--map-taskbar-bg, var(--map-bg-bar)); border-top: 1px solid var(--map-taskbar-border, var(--map-color-border-soft));
+    box-shadow: inset 0 1px 0 var(--map-inset-highlight); color: var(--map-taskbar-item-text, var(--map-color-text));
+  }
+  .chip {
+    align-items: center; background: var(--map-color-surface-overlay); border: 1px solid var(--map-color-border-soft); border-radius: var(--js-radius-full);
+    color: var(--map-topbar-clock-text, var(--map-color-text-muted)); display: inline-flex; gap: var(--js-space-0-5); padding: 0 var(--js-space-1-5);
+  }
+  .badge {
+    --badge: var(--map-notification-badge-bg, var(--map-color-accent));
+    background: var(--badge); border-radius: var(--js-radius-full); box-shadow: 0 0 0 1px var(--map-topbar-bg, var(--map-bg-bar));
+    color: oklch(from var(--badge) clamp(0, (0.57 - l) * 1000, 1) 0 h); font-weight: var(--js-weight-semibold); line-height: 1.1; padding: 0 var(--js-space-0-5);
+  }
+  .island { align-items: center; background: var(--map-color-surface-overlay); border-radius: var(--js-radius-full); display: inline-flex; gap: var(--js-space-1); padding: 0 var(--js-space-1-5); }
+  .wave { border-left: 2px solid var(--map-topbar-island-accent, var(--map-color-accent)); border-right: 2px solid var(--map-topbar-island-accent, var(--map-color-accent)); height: 0.7em; width: var(--js-space-1-5); }
+  .toast {
+    align-items: center; background: var(--map-notification-toast-bg, var(--map-bg-surface)); border: 1px solid var(--map-notification-toast-border, var(--map-color-border-soft));
+    border-radius: var(--js-radius-sm); display: flex; flex-wrap: wrap; gap: var(--js-space-1); justify-self: end; min-width: 0; padding: 0 var(--js-space-1-5);
+  }
+  .mark { border-radius: var(--js-radius-full); display: inline-block; height: 0.6em; width: 0.6em; }
+  .mark.ok { background: var(--map-notification-toast-success, var(--map-color-success-border)); }
+  .mark.failed { background: var(--map-notification-toast-failed, var(--map-color-error-border)); border-radius: 0; transform: rotate(45deg); }
   .active { background: var(--map-color-accent-soft); border-radius: var(--js-radius-sm); box-shadow: inset 0 0 0 1px var(--map-color-accent-border); color: var(--map-color-text-strong); padding: 0 var(--js-space-1-5); }
   .workspace { display: grid; gap: var(--js-space-2); grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); min-width: 0; }
   .panel {
@@ -191,10 +225,21 @@
     border: 1px solid var(--map-color-border-soft); border-radius: var(--js-radius-md); color: var(--map-color-text); display: grid;
     font-family: var(--js-font-mono); gap: var(--js-space-1); min-width: 0; padding: var(--js-space-1);
   }
-  .tabs { background: var(--map-color-surface); border: 1px solid var(--map-color-border-soft); border-radius: var(--js-radius-sm); justify-self: start; padding: 0 var(--js-space-1-5); }
-  .cursor { background: var(--map-color-accent); display: inline-block; height: 1em; margin-left: var(--js-space-0-5); vertical-align: text-bottom; width: 0.5em; }
-  .task { background: var(--map-color-surface-overlay); border-radius: var(--js-radius-sm); padding: 0 var(--js-space-1-5); }
-  .current { background: var(--map-bg-active); color: var(--map-color-text-strong); }
+  /* Active terminal tab: the header fill mixed with the tab tint, as TerminalPanelSurface.css does. */
+  .tabs {
+    background: color-mix(in srgb, var(--map-terminal-header-bg, var(--map-bg-bar)) 76%, var(--map-terminal-tab-active-tint, var(--map-color-accent)) 24%);
+    border: 1px solid var(--map-color-border-soft); border-radius: var(--js-radius-sm); color: var(--map-terminal-tab-active-text, var(--map-color-text-strong));
+    justify-self: start; padding: 0 var(--js-space-1-5);
+  }
+  .cursor { background: var(--map-terminal-cursor, var(--map-color-accent)); display: inline-block; height: 1em; margin-left: var(--js-space-0-5); vertical-align: text-bottom; width: 0.5em; }
+  /* Taskbar tiles blend from the bar fill as BottomBar.css does: idle 7% tile tint, active 24% active tint. */
+  .task {
+    background: color-mix(in srgb, var(--map-taskbar-bg, var(--map-bg-bar)) 93%, var(--map-taskbar-item-tint, var(--map-color-text)) 7%);
+    border: 1px solid var(--map-taskbar-item-border, var(--map-color-border)); border-radius: var(--js-radius-sm); padding: 0 var(--js-space-1-5);
+  }
+  .current { background: color-mix(in srgb, var(--map-taskbar-bg, var(--map-bg-bar)) 76%, var(--map-taskbar-item-active-tint, var(--map-color-accent)) 24%); }
+  .attention { box-shadow: inset 0 3px 0 var(--map-taskbar-attention, var(--map-color-warning-border)); padding-top: 3px; }
+  .busy { box-shadow: inset 0 -2px 0 var(--map-taskbar-activity, var(--map-color-accent)); }
   .caption { color: var(--js-recovery-text-muted); font-size: var(--js-text-caption); line-height: 1.5; margin: 0; min-height: 3em; }
   .caption strong { color: var(--js-recovery-text); }
   .visually-hidden { clip-path: inset(50%); height: 1px; margin: -1px; overflow: hidden; position: absolute; white-space: nowrap; width: 1px; }

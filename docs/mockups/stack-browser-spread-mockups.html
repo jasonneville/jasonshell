@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stack Browser: Spread variations</title>
+<style>
+  :root {
+    color-scheme: dark;
+    /* base-dark palette from src/app.css */
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --surface: rgba(13, 17, 27, 0.985);
+    --raised: rgba(24, 30, 43, 0.985);
+    --sunken: rgba(7, 10, 17, 0.82);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    /* file-kind identity tokens (app.css --js-color-kind-*) plus proposed config/doc/lock/text hues */
+    --k-folder: #d79932;
+    --k-folder-tab: #ffd67a;
+    --k-code: #83a3ff;
+    --k-image: #6bd8bd;
+    --k-archive: #ac75df;
+    --k-app: #4f8dff;
+    --k-config: #9fb4cc;
+    --k-doc: #dfe5f1;
+    --k-lock: #7a8396;
+    --k-text: #b8c0cf;
+    /* git tokens (dark side of light-dark) */
+    --g-added: #76ad4f;
+    --g-modified: #c67f13;
+    --g-deleted: #da5b4a;
+    --g-untracked: #479fe6;
+    /* Precision olive (proposal accent carried from prior study) */
+    --olive: #bac9a4;
+    --olive-sel: #354337;
+    --r-sm: 4px; --r-md: 8px; --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  :focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
+  code, kbd { font-family: var(--mono); font-size: 12px; }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: var(--r-sm); padding: 0 4px; background: var(--overlay); color: var(--text); line-height: 16px; display: inline-block; }
+  a { color: var(--olive); }
+
+  .page { max-width: 1240px; margin: 0 auto; padding: 32px 24px 80px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 8px; color: var(--muted); max-width: 960px; }
+  .problems { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 6px; }
+  .problems div { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); padding: 10px 12px; font-size: 12px; color: var(--muted); }
+  .problems b { display: block; color: var(--text); font-size: 13px; margin-bottom: 2px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; position: sticky; top: 0; z-index: 30; padding: 8px 0; background: rgba(9, 12, 19, 0.96); border-bottom: 1px solid var(--border-soft); }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: rgba(186, 201, 164, 0.5); }
+  .toc a b { color: var(--olive); font-family: var(--mono); font-weight: 400; margin-right: 4px; }
+
+  section.variant { margin-top: 48px; scroll-margin-top: 56px; }
+  .vhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+  .vhead .n { font-family: var(--mono); color: var(--olive); font-size: 14px; }
+  .vhead h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .vlede { color: var(--muted); margin: 0 0 12px; max-width: 900px; }
+  .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 0 8px; }
+  .tag b { color: var(--text); font-weight: 600; }
+  .tag.lo { border-color: rgba(118, 173, 79, .5); } .tag.lo b { color: #9fd17a; }
+  .tag.md { border-color: rgba(198, 127, 19, .5); } .tag.md b { color: #e3a54a; }
+  .tag.hi { border-color: rgba(218, 91, 74, .55); } .tag.hi b { color: #f08a7c; }
+
+  .stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px; border: 1px solid var(--border-soft); border-radius: var(--r-lg); background: radial-gradient(120% 90% at 20% 0%, #121827 0%, #0b0f18 60%); }
+  .stage.two { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
+  @media (max-width: 1080px) { .stage.two { grid-template-columns: minmax(0, 1fr); } }
+  .state-label { font-size: 12px; color: var(--subtle); margin: 0 0 6px 2px; }
+  .state-label b { color: var(--muted); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--subtle); margin-top: 8px; }
+  .legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--c, var(--olive)); vertical-align: 0; }
+
+  .caption { margin-top: 12px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; font-size: 12px; color: var(--muted); }
+  .caption > div { border-top: 1px solid var(--border-soft); padding-top: 8px; }
+  .caption b { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; font-size: 12px; }
+  @media (max-width: 960px) { .caption { grid-template-columns: 1fr 1fr; } .problems { grid-template-columns: 1fr; } }
+
+  /* ================= window mock (shared) ================= */
+  .dock { max-width: 880px; width: 100%; }
+  .topbar { height: 30px; background: var(--raised); border: 1px solid var(--border-soft); border-bottom: 0; border-radius: var(--r-md) var(--r-md) 0 0; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12px; color: var(--subtle); }
+  .topbar .pill { border: 1px solid var(--border-soft); border-radius: 999px; padding: 0 8px; color: var(--muted); }
+  .topbar .pill.on { border-color: rgba(186, 201, 164, .45); color: var(--olive); }
+  .base .topbar .pill.on, .dock.base .pill.on { border-color: rgba(138, 167, 255, .54); color: #8aa7ff; }
+  .win {
+    --acc: var(--olive); --acc-soft: rgba(186, 201, 164, 0.13); --acc-border: rgba(186, 201, 164, 0.5);
+    --sel: var(--olive-sel); --hov: rgba(186, 201, 164, 0.075);
+    position: relative; background: var(--raised); border: 1px solid var(--border); border-top: 0;
+    border-radius: 0 0 var(--r-lg) var(--r-lg); padding: 12px; display: grid; gap: 8px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55); font: 12px/16px var(--font); color: var(--text); min-width: 0;
+  }
+  .dock.base .win { --acc: #8aa7ff; --acc-soft: rgba(138, 167, 255, 0.18); --acc-border: rgba(138, 167, 255, 0.54); --sel: rgba(138, 167, 255, 0.2); --hov: rgba(138, 167, 255, 0.2); }
+  .xbtn { position: absolute; right: 7px; top: 7px; width: 34px; height: 24px; display: grid; place-items: center; color: var(--text); border-radius: var(--r-sm); }
+  .tb { display: grid; gap: 8px; padding-right: 44px; min-width: 0; }
+  .pathed { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px; display: grid; gap: 4px; min-width: 0; }
+  .pathed .pin { font-weight: 600; color: var(--strong); padding: 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs { display: flex; gap: 2px; align-items: center; color: var(--muted); font-weight: 600; }
+  .crumbs span { padding: 0 2px; } .crumbs i { font-style: normal; color: var(--subtle); padding: 0 2px; } .crumbs b { color: var(--text); padding: 0 2px; }
+  .gitsum { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+  .gitsum span { border: 1px solid var(--border-soft); border-radius: var(--r-sm); padding: 2px 4px; line-height: 1; font-weight: 600; background: var(--overlay); }
+  .gitsum .br { color: var(--text); background: none; }
+  .gitsum .m { color: var(--g-modified); } .gitsum .a { color: var(--g-added); } .gitsum .u { color: var(--g-untracked); }
+  .gitsum .rl { color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+  .acts { display: flex; align-items: center; gap: 0; min-width: 0; }
+  .ib { width: 28px; height: 28px; display: inline-grid; place-items: center; color: var(--text); flex: 0 0 auto; border-radius: var(--r-sm); }
+  .ib.off { color: var(--subtle); }
+  .ib svg, .xbtn svg { width: 16px; height: 16px; }
+  .acts .sep { width: 1px; height: 13px; background: var(--border-soft); margin: 0 6px; flex: 0 0 auto; }
+  .acts .status { color: var(--muted); flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .search { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 168px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--sunken); color: var(--subtle); flex: 0 0 auto; }
+  .search svg { width: 14px; height: 14px; }
+  .search.typed { color: var(--text); border-color: var(--acc-border); }
+  .grip { position: absolute; right: 4px; bottom: 4px; width: 14px; height: 14px; border-right: 2px solid var(--border); border-bottom: 2px solid var(--border); opacity: .75; }
+
+  /* ================= shared concept atoms ================= */
+  .ki { width: 16px; height: 16px; flex: 0 0 auto; display: block; }
+  .ki.lg { width: 20px; height: 20px; }
+  .gm { font-weight: 700; font-size: 12px; width: 14px; text-align: center; flex: 0 0 auto; }
+  .gm.g-M { color: var(--g-modified); } .gm.g-A { color: var(--g-added); } .gm.g-U { color: var(--g-untracked); }
+  .gdot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+  .gdot.g-M { background: var(--g-modified); } .gdot.g-A { background: var(--g-added); } .gdot.g-U { background: var(--g-untracked); }
+  .ext { color: var(--kc, var(--muted)); font-weight: 400; }
+  .num { font-variant-numeric: tabular-nums; }
+  .panel { border: 1px solid var(--border-soft); border-radius: var(--r-md); overflow: hidden; background: rgba(7, 10, 17, 0.35); }
+  .hd { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; }
+  .scroll { overflow-y: auto; scrollbar-color: rgba(227,235,255,.2) transparent; scrollbar-width: thin; }
+
+
+  /* ================= Spread shared ================= */
+  .viewbar { display: flex; align-items: center; gap: 8px; color: var(--muted); min-width: 0; flex-wrap: wrap; }
+  .viewbar .seg { display: inline-flex; border: 1px solid var(--border-soft); border-radius: 6px; padding: 2px; gap: 2px; }
+  .viewbar .seg span, .viewbar .seg button { padding: 0 8px; height: 24px; display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+  .viewbar .seg .on { background: var(--acc-soft); color: var(--strong); }
+  .viewbar .sp { flex: 1; }
+  .viewbar .chipt { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-soft); color: var(--muted); }
+  .viewbar .chipt.on { border-color: var(--acc-border); color: var(--strong); background: var(--acc-soft); }
+  .flow { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 14), 28px); grid-auto-columns: minmax(0, 1fr); column-gap: 10px; padding: 8px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: rgba(7,10,17,.32); position: relative; }
+  .cell { display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 5px; min-width: 0; color: var(--text); font-size: 13px; height: 28px; position: relative; cursor: default; transition: opacity 120ms cubic-bezier(.33,0,.67,1); }
+  .cell > .nmx { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cell .gm { margin-left: auto; }
+  .cell.folder { background: rgba(215,153,50,.09); font-weight: 600; color: var(--strong); }
+  .cell.folder.noise { background: rgba(215,153,50,.035); font-weight: 400; color: var(--muted); }
+  .cell.dot { color: var(--muted); }
+  .cell:hover, .cell.hov { background: rgba(255,255,255,.07); }
+  .cell.sel { background: var(--sel); box-shadow: inset 0 0 0 1px var(--acc-border); }
+  .cell:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .cell.dim { opacity: .28; }
+  .cell mark { background: rgba(186, 201, 164, 0.24); color: var(--strong); border-radius: 2px; box-shadow: 0 1px 0 var(--acc); padding: 0 1px; }
+  .insp { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 10px; border-radius: var(--r-md); background: var(--sunken); border: 1px solid var(--border-soft); color: var(--muted); white-space: nowrap; overflow: hidden; min-width: 0; }
+  .insp b { color: var(--strong); font-weight: 600; font-size: 13px; }
+  .insp .dv { width: 1px; height: 14px; background: var(--border-soft); flex: 0 0 auto; }
+  .insp .hovtag { margin-left: auto; color: var(--subtle); overflow: hidden; text-overflow: ellipsis; }
+  .a11y { margin-top: 10px; border: 1px solid rgba(71,159,230,.28); background: rgba(71,159,230,.05); border-radius: var(--r-md); padding: 8px 12px; font-size: 12px; color: var(--muted); }
+  .a11y b { color: #9ccbf2; font-weight: 600; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--subtle); font-size: 12px; }
+
+  /* S1 folder band + peek */
+  .s1 .band { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-radius: var(--r-md); background: linear-gradient(180deg, rgba(215,153,50,.08), rgba(215,153,50,.02)); border: 1px solid rgba(215,153,50,.22); }
+  .s1 .tile { width: 132px; height: 52px; display: grid; grid-template-columns: 20px minmax(0,1fr); grid-template-rows: 1fr 1fr; column-gap: 8px; align-items: center; padding: 6px 10px; border-radius: 7px; background: rgba(255,255,255,.04); border: 1px solid var(--border-soft); transition: transform 120ms cubic-bezier(.33,0,.67,1); }
+  .s1 .tile .ki { grid-row: span 2; }
+  .s1 .tile b { font-weight: 600; font-size: 13px; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; align-self: end; }
+  .s1 .tile span { color: var(--subtle); display: flex; gap: 6px; align-items: center; align-self: start; }
+  .s1 .tile:hover, .s1 .tile.hov { transform: translateY(-1px); border-color: rgba(255,214,122,.35); background: rgba(215,153,50,.12); }
+  .s1 .tile.noise { border-style: dashed; background: transparent; }
+  .s1 .tile.noise b { color: var(--muted); font-weight: 400; }
+  .s1 .tile.sel { background: var(--sel); border-color: var(--acc-border); }
+  .s1 .files { --rows: 10; grid-auto-columns: max-content; justify-content: start; column-gap: 18px; }
+  .s1 .files .cell { min-width: 150px; }
+  .s1 .wrap { position: relative; }
+  .s1 .peek { position: absolute; z-index: 6; width: 236px; padding: 10px 12px; border-radius: var(--r-md); background: rgb(30,37,52); border: 1px solid var(--border); box-shadow: 0 12px 30px rgba(0,0,0,.55); display: grid; gap: 4px; pointer-events: none; transition: opacity 120ms, transform 120ms; }
+  .s1 .peek .t { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--strong); }
+  .s1 .peek .r { display: flex; justify-content: space-between; color: var(--muted); }
+  .s1 .peek .r span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* S2 kind columns */
+  .s2 .kcols { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .s2 .kcol { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: rgba(7,10,17,.32); display: grid; grid-template-rows: 30px 1fr; min-width: 0; overflow: hidden; }
+  .s2 .kcol.fold { border-color: rgba(215,153,50,.28); background: rgba(215,153,50,.04); }
+  .s2 .kh { white-space: nowrap; overflow: hidden; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--border-soft); color: var(--text); font-weight: 600; }
+  .s2 .kh i { width: 10px; height: 10px; border-radius: 3px; background: var(--kc); }
+  .s2 .kh small { color: var(--subtle); font-weight: 400; font-size: 12px; }
+  .s2 .kh .ch { margin-left: auto; color: var(--g-modified); font-weight: 400; font-size: 12px; }
+  .s2 .kb { padding: 4px; height: 400px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(227,235,255,.2) transparent; }
+  .s2 .cell.folder { background: transparent; }
+  .s2 .cell.folder:hover, .s2 .cell.folder.hov { background: rgba(255,255,255,.07); }
+  .s2 .cell.unch { opacity: .32; }
+
+  /* S3 live sift spread */
+  .s3 .fin { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: var(--r-md); background: var(--sunken); border: 1px solid var(--border); flex: 1 1 260px; min-width: 200px; }
+  .s3 .fin:focus-within { border-color: var(--acc-border); box-shadow: 0 0 0 3px rgba(186,201,164,.08); }
+  .s3 .fin svg { width: 16px; height: 16px; color: var(--acc); }
+  .s3 .fin input { flex: 1; background: none; border: 0; color: var(--strong); font: 14px var(--font); outline: none; min-width: 0; }
+  .s3 .fin .cnt { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .s3 .flow { min-height: calc(14 * 28px + 16px); align-content: start; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .s3 .flow:focus-within { border-color: rgba(186,201,164,.35); }
+  .s3 .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--subtle); }
+  .s3 .ta { position: absolute; right: 10px; bottom: 8px; padding: 2px 8px; border-radius: 999px; background: rgb(30,37,52); border: 1px solid var(--acc-border); color: var(--acc); font-family: var(--mono); font-size: 12px; opacity: 0; transition: opacity 120ms; }
+  .s3 .ta.show { opacity: 1; }
+
+  /* S4 pane */
+  .s4 .split { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 8px; }
+  .s4 .flow { grid-auto-columns: minmax(0, 1fr); }
+  .s4 .pane { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--sunken); padding: 12px; display: grid; gap: 10px; align-content: start; }
+  .s4 .pane .hero { display: grid; justify-items: start; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border-soft); }
+  .s4 .pane .hero b { font-size: 16px; line-height: 22px; font-weight: 600; color: var(--strong); word-break: break-all; }
+  .s4 .pane .hero .k { color: var(--k-config); }
+  .s4 .pane dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+  .s4 .pane dt { color: var(--subtle); } .s4 .pane dd { margin: 0; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+  .s4 .pane .path { font-family: var(--mono); color: var(--muted); word-break: break-all; }
+  .s4 .pane .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .s4 .pane .btns span { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--control); color: var(--text); }
+  .s4 .pane .btns span.p { border-color: var(--acc-border); background: var(--acc-soft); color: var(--strong); }
+  .s4 .mid { font-family: inherit; }
+
+  /* S5 meta cells */
+  .s5 .flow { grid-auto-columns: minmax(0, 1fr); --rows: 21; column-gap: 14px; }
+  .s5 .cell { padding-left: 10px; }
+  .s5 .cell .meta { margin-left: auto; display: flex; gap: 10px; color: var(--subtle); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+  .s5 .cell .meta .sz { width: 52px; text-align: right; }
+  .s5 .cell .meta .dt { width: 64px; text-align: right; }
+  .s5 .cell .gm { margin-left: 0; }
+  .s5 .cell::before { content: ''; position: absolute; left: 2px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--gc, transparent); }
+  .s5 .sizebar { position: absolute; left: 0; bottom: 3px; height: 2px; border-radius: 1px; background: var(--kc); opacity: .35; }
+
+  /* S6 paged */
+  .s6 .pager { overflow: hidden; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: rgba(7,10,17,.32); }
+  .s6 .strip { display: flex; transition: transform 200ms cubic-bezier(0,0,0,1); }
+  .s6 .page { flex: 0 0 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 10px; padding: 8px; }
+  .s6 .colw { display: grid; grid-template-rows: 24px repeat(12, 28px); min-width: 0; }
+  .s6 .colh { display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--subtle); font-family: var(--mono); font-size: 12px; border-bottom: 1px solid var(--border-soft); margin-bottom: 2px; }
+  .s6 .colh b { color: var(--acc); font-weight: 400; }
+  .s6 .pnav { display: flex; align-items: center; gap: 8px; }
+  .s6 .pnav button { height: 28px; min-width: 28px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--control); color: var(--text); font: inherit; cursor: pointer; }
+  .s6 .pnav button:disabled { color: var(--subtle); cursor: default; }
+  .s6 .dots { display: flex; gap: 6px; }
+  .s6 .dots i { width: 22px; height: 6px; border-radius: 3px; background: rgba(227,235,255,.16); }
+  .s6 .dots i.on { background: var(--acc); }
+  .s6 .ranges { display: flex; gap: 8px; color: var(--subtle); font-family: var(--mono); font-size: 12px; }
+  .s6 .ranges span.on { color: var(--strong); }
+
+  /* S7 hybrid */
+  .s7 .stagev { position: relative; }
+  .s7 .view { animation: fadein 160ms cubic-bezier(0,0,0,1); }
+  @keyframes fadein { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+  .s7 .dt { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: rgba(7,10,17,.32); padding: 4px; height: calc(14 * 28px + 16px); overflow-y: auto; scrollbar-width: thin; }
+  .s7 .drow { display: grid; grid-template-columns: minmax(0,1fr) 6rem 5rem 6rem; height: 28px; align-items: center; padding: 0 8px; border-radius: 5px; font-size: 13px; }
+  .s7 .drow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s7 .drow .nm { display: flex; gap: 8px; align-items: center; }
+  .s7 .drow .m { color: var(--subtle); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  .s7 .drow.folder { background: linear-gradient(90deg, rgba(215,153,50,.10), transparent 60%); font-weight: 600; color: var(--strong); }
+  .s7 .drow.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--acc); }
+  .s7 .drow:hover { background: rgba(255,255,255,.06); }
+  .s7 .auto { color: var(--subtle); }
+
+  /* S8 row-major ribbons */
+  .s8 .ribbon { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 8px; padding: 8px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: rgba(7,10,17,.32); }
+  .s8 .lh { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 24px; color: var(--subtle); margin-top: 4px; }
+  .s8 .lh:first-child { margin-top: 0; }
+  .s8 .lh b { color: var(--acc); font-family: var(--mono); font-weight: 400; font-size: 14px; width: 14px; text-align: center; }
+  .s8 .lh.fold b { color: var(--k-folder-tab); }
+  .s8 .lh::after { content: ''; flex: 1; height: 1px; background: var(--border-soft); }
+
+  /* comparison */
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+  table.cmp th, table.cmp td { border-bottom: 1px solid var(--border-soft); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.cmp th { color: var(--muted); font-weight: 600; background: var(--overlay); }
+  table.cmp td:first-child { color: var(--strong); font-weight: 600; white-space: nowrap; }
+  .dots5 { letter-spacing: 2px; color: var(--olive); font-family: var(--mono); }
+  .dots5 i { color: rgba(222,230,248,.18); font-style: normal; }
+  .rec { margin-top: 18px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+  .rec > div { border: 1px solid rgba(186,201,164,.32); background: rgba(186,201,164,.05); border-radius: var(--r-md); padding: 14px 16px; color: var(--muted); }
+  .rec h3 { margin: 0 0 6px; color: var(--strong); font-size: 15px; font-weight: 600; }
+  .rec ol, .rec ul { margin: 6px 0 0; padding-left: 18px; } .rec li { margin: 4px 0; } .rec b { color: var(--text); }
+  @media (max-width: 960px) { .rec { grid-template-columns: 1fr; } .s4 .split { grid-template-columns: 1fr; } .s2 .kcols { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+  footer.foot { margin-top: 40px; color: var(--subtle); font-size: 12px; border-top: 1px solid var(--border-soft); padding-top: 12px; }
+  @media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; animation-duration: 1ms !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Stack Browser: Spread variations</h1>
+    <p>Spread lays the folder out as a dense, multi-column flow of names, so a typical folder fits on screen and there is nothing to scroll past. This page takes concept 08 from the <a href="stack-browser-scan-speed-mockups.html#spread">scan-speed study</a> and pushes it along different axes: how folders are set apart, flow direction and column width, where details live, kind grouping, Git marks, filtering inside the spread, very large folders, and how Spread coexists with the details grid.</p>
+    <p>Same 11-folder, 30-file fixture, same base-dark tokens, same olive accent. Static and offline, dark mode only. Variants S3, S6 and S7 are interactive, and S1's peek card follows the pointer.</p>
+    <div class="problems">
+      <div><b>What every variant must answer</b>Folders readable as a block at a glance, a target found without scrolling or close reading, and a crafted look rather than a table.</div>
+      <div><b>The shared accessibility change</b>Spread cannot keep "rows are <code>div[role=row].stack-entry-row</code> with 4 gridcells". Every variant uses a 2D <code>role=grid</code> where <b>each item is one gridcell</b>, with roving tabindex on cells. Each variant spells out its own mapping.</div>
+      <div><b>Shared constraints kept</b>Type ramp 12/13/14px (16px only in S4's pane title), 11px only for attribute badges, 28px cells (at least 24px targets), opaque floating cards, and only opacity and transform animate.</div>
+    </div>
+  </header>
+  <nav class="toc" aria-label="Variants">
+    <a href="#ref"><b>08</b>Reference</a>
+    <a href="#s1"><b>S1</b>Folder Band + Peek</a>
+    <a href="#s2"><b>S2</b>Kind Columns</a>
+    <a href="#s3"><b>S3</b>Live Sift Spread</a>
+    <a href="#s4"><b>S4</b>Spread + Pane</a>
+    <a href="#s5"><b>S5</b>Meta Cells</a>
+    <a href="#s6"><b>S6</b>Paged Spread</a>
+    <a href="#s7"><b>S7</b>Hybrid Toggle</a>
+    <a href="#s8"><b>S8</b>Letter Ribbons</a>
+    <a href="#compare"><b>&#8594;</b>Compare and pick</a>
+  </nav>
+  <main id="root"></main>
+  <footer class="foot">Mockup only. No production code changed. Fixture names mirror a JasonShell-like repo root; sizes, dates, child counts and Git states are invented. The S6 large folder is a generated list of component names used only to show overflow behaviour.</footer>
+</div>
+<script>
+/* ---------------- fixture ---------------- */
+const NOW = new Date(2026, 11, 4, 15, 40);
+const F = (n, k, o = {}) => ({ n, k, d: k === 'folder', ...o });
+const raw = [
+  F('.git', 'folder', { h: 1, c: null, ago: 3, noise: 1 }),
+  F('.github', 'folder', { h: 1, c: 3, ago: 9000 }),
+  F('.vscode', 'folder', { h: 1, c: 2, ago: 40000 }),
+  F('dist', 'folder', { c: 8, ago: 300, noise: 1 }),
+  F('docs', 'folder', { c: 64, ago: 25, g: 'M' }),
+  F('node_modules', 'folder', { c: 412, ago: 6000, noise: 1 }),
+  F('public', 'folder', { c: 12, ago: 20000 }),
+  F('scripts', 'folder', { c: 18, ago: 700, g: 'M' }),
+  F('src', 'folder', { c: 143, ago: 14, g: 'M' }),
+  F('src-tauri', 'folder', { c: 96, ago: 40, g: 'M' }),
+  F('tests', 'folder', { c: 220, ago: 60, g: 'A' }),
+  F('.editorconfig', 'config', { h: 1, s: 312, ago: 90000 }),
+  F('.gitignore', 'config', { h: 1, s: 611, ago: 2000, g: 'M' }),
+  F('.prettierrc', 'config', { h: 1, s: 204, ago: 80000 }),
+  F('AGENTS.md', 'doc', { s: 3150, ago: 4000 }),
+  F('app-icon.png', 'image', { s: 49152, ago: 50000 }),
+  F('build.rs', 'code', { s: 912, ago: 30000 }),
+  F('bundle-preview.zip', 'archive', { s: 2516582, ago: 200, g: 'U' }),
+  F('Cargo.lock', 'lock', { s: 94208, ago: 1500 }),
+  F('Cargo.toml', 'config', { s: 1843, ago: 1500, g: 'M' }),
+  F('changelog.md', 'doc', { s: 41984, ago: 30, g: 'M' }),
+  F('CHANGELOG_POLICY.md', 'doc', { s: 2048, ago: 26000 }),
+  F('eslint.config.js', 'config', { s: 1434, ago: 12000 }),
+  F('index.html', 'code', { s: 328, ago: 70000 }),
+  F('jasonshell-setup.exe', 'app', { s: 7130317, ago: 220, g: 'U' }),
+  F('LICENSE', 'text', { s: 1092, ago: 100000 }),
+  F('logo.svg', 'image', { s: 3277, ago: 45000 }),
+  F('main.ts', 'code', { s: 614, ago: 9000 }),
+  F('master_spec.md', 'doc', { s: 131072, ago: 12, g: 'M' }),
+  F('notes.txt', 'text', { s: 1741, ago: 400, g: 'U' }),
+  F('package-lock.json', 'lock', { s: 146432, ago: 1600 }),
+  F('package.json', 'config', { s: 2611, ago: 180, g: 'M' }),
+  F('Playground.svelte', 'code', { s: 4301, ago: 95, g: 'A' }),
+  F('playwright.config.ts', 'config', { s: 1229, ago: 15000 }),
+  F('README.md', 'doc', { s: 12595, ago: 1300 }),
+  F('rust-toolchain.toml', 'config', { s: 96, ago: 60000 }),
+  F('splash.webp', 'image', { s: 215040, ago: 52000 }),
+  F('svelte.config.js', 'config', { s: 402, ago: 33000 }),
+  F('tsconfig.json', 'config', { s: 717, ago: 11000 }),
+  F('vite.config.ts', 'config', { s: 1296, ago: 2600 }),
+  F('vitest.config.ts', 'config', { s: 921, ago: 2700 })
+];
+const cmp = (a, b) => (a.d === b.d ? a.n.localeCompare(b.n, 'en', { sensitivity: 'base' }) : a.d ? -1 : 1);
+const ALL = [...raw].sort(cmp);
+const FOLDERS = ALL.filter((e) => e.d);
+const FILES = ALL.filter((e) => !e.d);
+const byName = (n) => ALL.find((e) => e.n === n);
+
+const dtf = new Intl.DateTimeFormat('en-US', { dateStyle: 'short', timeStyle: 'short' });
+const absDate = (e) => dtf.format(new Date(NOW - e.ago * 60000));
+const relDate = (e) => {
+  const m = e.ago;
+  if (m < 60) return `${m} min ago`;
+  if (m < 60 * 24) return `${Math.round(m / 60)} h ago`;
+  if (m < 60 * 48) return 'Yesterday';
+  const d = new Date(NOW - m * 60000);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+const size = (s) => {
+  if (s == null) return '';
+  if (s < 1024) return `${s} B`;
+  const u = ['KB', 'MB', 'GB']; let v = s / 1024, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+};
+const extOf = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 1) : ''; };
+const typeLabel = (e) => (e.d ? 'Folder' : extOf(e.n) ? `${extOf(e.n).toUpperCase()} File` : 'File');
+const split = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? [n.slice(0, i), n.slice(i)] : [n, '']; };
+const KIND_WORD = { folder: 'Folder', code: 'Source', config: 'Config', doc: 'Document', image: 'Image', archive: 'Archive', app: 'Program', lock: 'Lockfile', text: 'Text' };
+const kc = (k) => `var(--k-${k})`;
+const GLABEL = { M: 'Modified', A: 'Added', U: 'Untracked' };
+const gm = (e) => (e.g ? `<span class="gm g-${e.g}" title="${GLABEL[e.g]}">${e.g === 'U' ? '?' : e.g}</span>` : '');
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+/* ---------------- icons ---------------- */
+const ICONS = {
+  close: 'M5 5l10 10M15 5L5 15',
+  back: 'M9 4 3 10l6 6M3 10h14', fwd: 'M11 4l6 6-6 6M17 10H3', refresh: 'M16 8a6.5 6.5 0 1 0-.8 6M16 3v5h-5',
+  undo: 'M7 6 3 10l4 4M3 10h9a4 4 0 0 1 0 8H8', copy: 'M7 7h10v10H7zM13 4V3H3v10h1', cut: 'M6 8l11 9M6 12 17 3M7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M7 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  paste: 'M7 4H4v13h12V4h-3M7 2.5h6v3H7z', rename: 'm4 13 9-9 3 3-9 9H4zM11 6l3 3', del: 'M4 6h12M8 6V3.5h4V6M5.5 6l1 11h7l1-11',
+  newf: 'M2.5 5h5l1.5 1.5h8.5V16h-15zM10 9v5M7.5 11.5h5', reveal: 'M3 4h14v10H3zM7 17h6', pin: 'M10 18s5.5-6 5.5-10.5a5.5 5.5 0 0 0-11 0C4.5 12 10 18 10 18ZM10 5.5v4M8 7.5h4',
+  search: 'M13 8.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0m-1 3.5 4.5 4.5'
+};
+const ic = (k) => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[k]}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+function ki(k, cls = '') {
+  if (k === 'folder') return `<svg class="ki ${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.6c0-.6.4-1 1-1h3.7l1.5 1.6h5.8c.6 0 1 .4 1 1v7.3c0 .6-.4 1-1 1h-11c-.6 0-1-.4-1-1z" fill="var(--k-folder)"/><path d="M1.5 6.1h13v6.4c0 .6-.4 1-1 1h-11c-.6 0-1-.4-1-1z" fill="var(--k-folder-tab)" fill-opacity=".85"/></svg>`;
+  const c = kc(k);
+  const g = {
+    code: `<path d="M6.8 8.3 5.4 9.8l1.4 1.5M9.2 8.3l1.4 1.5-1.4 1.5" stroke="${c}" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+    config: `<path d="M5.5 8.2h5M5.5 11h5" stroke="${c}" stroke-width="1"/><circle cx="7" cy="8.2" r="1.1" fill="${c}"/><circle cx="9.2" cy="11" r="1.1" fill="${c}"/>`,
+    doc: `<path d="M5.6 7.6h4.8M5.6 9.6h4.8M5.6 11.6h3" stroke="${c}" stroke-width="1"/>`,
+    text: `<path d="M5.6 8h4.8M5.6 10h4.8M5.6 12h3" stroke="${c}" stroke-width="1" stroke-opacity=".8"/>`,
+    image: `<path d="M5 12.2 7.1 9.4l1.6 1.8 1.1-1.2 1.3 2.2z" fill="${c}"/><circle cx="9.6" cy="7.3" r=".9" fill="${c}"/>`,
+    archive: `<path d="M8 2.5v1.2M8 4.9v1.2M8 7.3v1.2" stroke="${c}" stroke-width="1.2"/><rect x="6.9" y="9.2" width="2.2" height="2.6" rx=".5" fill="${c}"/>`,
+    app: `<rect x="5.6" y="7.6" width="4.8" height="4.4" rx="1" fill="${c}"/>`,
+    lock: `<rect x="5.8" y="9" width="4.4" height="3.4" rx=".7" fill="${c}"/><path d="M6.8 9V7.9a1.2 1.2 0 0 1 2.4 0V9" stroke="${c}" fill="none"/>`
+  }[k] || '';
+  return `<svg class="ki ${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h5.6l3.4 3.4v9.6h-9z" fill="${c}" fill-opacity=".14" stroke="${c}" stroke-opacity=".85" stroke-linejoin="round"/><path d="M9.1 1.5v3.4h3.4" fill="none" stroke="${c}" stroke-opacity=".85" stroke-linejoin="round"/>${g}</svg>`;
+}
+const BI = { folder: 'folder', code: 'sheet code', config: 'sheet code', image: 'sheet image', archive: 'sheet archive', app: 'app', doc: 'sheet', text: 'sheet', lock: 'sheet' };
+
+/* ---------------- chrome ---------------- */
+function chrome({ search = '', status = '41 items', hideSearch = false } = {}) {
+  const acts = ['back', 'fwd', 'refresh', 'undo', 'copy', 'cut', 'paste', 'rename', 'del', 'newf', 'reveal']
+    .map((k) => `<span class="ib ${k === 'fwd' || k === 'undo' ? 'off' : ''}">${ic(k)}</span>`).join('');
+  return `
+  <span class="xbtn">${ic('close')}</span>
+  <div class="tb">
+    <div class="pathed">
+      <div class="pin">C:\\dev\\jasonshell</div>
+      <nav class="crumbs"><span>C:</span><i>/</i><span>dev</span><i>/</i><b>jasonshell</b></nav>
+      <div class="gitsum"><span class="br">master</span><span class="m">8 M</span><span class="a">2 A</span><span class="u">3 ?</span><span class="rl">&#8599;</span></div>
+    </div>
+    <div class="acts">${acts}<span class="ib">${ic('pin')}</span><span class="sep"></span><span class="status">${status}</span>
+      ${hideSearch ? '' : `<span class="search ${search ? 'typed' : ''}">${ic('search')}<span>${search || 'Search folder'}</span></span>`}
+    </div>
+  </div>`;
+}
+const dock = (inner, cls = '', label = '') => `
+  <div class="dock ${cls}" role="img" aria-label="${label}">
+    <div class="topbar"><span class="pill">Apps</span><span class="pill on">jasonshell</span><span class="pill">Downloads</span><span style="margin-left:auto">3:40 PM</span></div>
+    <div class="win">${inner}<span class="grip"></span></div>
+  </div>`;
+const caption = (what, why, trade, cost) => `
+  <div class="caption">
+    <div><b>What changes</b>${what}</div>
+    <div><b>Why it's faster</b>${why}</div>
+    <div><b>Tradeoff</b>${trade}</div>
+    <div><b>Implementation cost</b>${cost}</div>
+  </div>`;
+const head = (id, n, title, lede, tags) => `
+  <div class="vhead"><span class="n">${n}</span><h2>${title}</h2>${tags}</div>
+  <p class="vlede">${lede}</p>`;
+
+
+const SEL = 'package.json', HOV = 'README.md';
+const sections = [];
+const a11y = (t) => `<div class="a11y"><b>Accessibility and spec change.</b> ${t}</div>`;
+const cell = (e, o = {}) => {
+  const cls = ['cell', e.d ? 'folder' : '', e.noise ? 'noise' : '', e.h && !e.d ? 'dot' : '', e.n === (o.sel ?? SEL) ? 'sel' : '', e.n === (o.hov ?? HOV) ? 'hov' : '', o.cls || ''].join(' ');
+  return `<div class="${cls}" role="gridcell" aria-selected="${e.n === (o.sel ?? SEL)}" data-n="${esc(e.n)}">${ki(e.k)}<span class="nmx">${o.label ? o.label(e) : esc(e.n)}</span>${o.extra ? o.extra(e) : gm(e)}</div>`;
+};
+const inspector = (s, h) => `<div class="insp">${ki(s.k)}<b>${esc(s.n)}</b><span>${KIND_WORD[s.k]}</span><span class="dv"></span><span class="num">${s.d ? `${s.c ?? ''} items` : size(s.s)}</span><span class="dv"></span><span class="num">Modified ${absDate(s)}</span>${s.g ? `<span class="dv"></span><span style="color:var(--g-${s.g === 'M' ? 'modified' : s.g === 'A' ? 'added' : 'untracked'})">${GLABEL[s.g]} in Git</span>` : ''}${h ? `<span class="hovtag">Pointer: ${esc(h.n)} &#183; ${h.d ? `${h.c ?? ''} items` : size(h.s)} &#183; ${relDate(h)}</span>` : ''}</div>`;
+const mid = (n, max = 20) => { if (n.length <= max) return esc(n); const [stem, ext] = split(n); const keep = max - ext.length - 1; if (keep < 6) return esc(n.slice(0, max - 1)) + '&#8230;'; const a = Math.ceil(keep / 2), b = Math.floor(keep / 2); return esc(stem.slice(0, a)) + '&#8230;' + esc(stem.slice(stem.length - b)) + esc(ext); };
+
+/* ================= Reference ================= */
+{
+  const body = chrome() + `
+    <div class="viewbar"><span class="seg"><span>Details</span><span class="on">Spread</span></span><span>Name &#8593; &#183; folders first</span><span class="sp"></span><span>41 items &#183; no scrolling at this size</span></div>
+    <div class="flow" role="grid" aria-label="Folder contents">${ALL.map((e) => cell(e)).join('')}</div>
+    ${inspector(byName(SEL), byName(HOV))}`;
+  sections.push(`<section class="variant" id="ref">
+    ${head('ref', '08', 'Spread (reference)', 'The original concept, unchanged. Column-major flow, 14 rows by 3 equal columns, folders tinted gold so they form the leading column, and a one-line inspector for the selection and the pointer target. Selected: <b>package.json</b>. Hovered: <b>README.md</b>.', '<span class="tag"><b>reference</b></span>')}
+    <div class="stage">${dock(body, '', 'Spread reference')}</div>
+    ${a11y('<code>role=grid</code> where each <em>visual</em> row is a <code>role=row</code>, and each item is a <code>role=gridcell</code> with <code>aria-selected</code>, <code>aria-rowindex</code> and <code>aria-colindex</code>. Roving tabindex moves to the cell. Up and Down step by item (column-major order), Left and Right jump a column. VIS-24 needs a Spread clause: "In Spread mode, rows are layout rows of up to N item cells; one item equals one gridcell; there are no sort columnheaders (sort lives in the view bar); reflow on resize keeps the focused item focused."')}
+  </section>`);
+}
+
+/* ================= S1 Folder Band + Peek ================= */
+{
+  const tiles = FOLDERS.filter((f) => !f.noise).concat(FOLDERS.filter((f) => f.noise)).map((f) => `<div class="tile ${f.noise ? 'noise' : ''} ${f.n === 'src' ? 'hov' : ''}" role="gridcell" aria-selected="false" data-n="${f.n}">${ki('folder', 'lg')}<b>${f.n}</b><span>${f.c != null ? `${f.c} items` : 'repo data'}${f.g ? `<span class="gdot g-${f.g}"></span>` : ''}</span></div>`).join('');
+  const files = FILES.map((e) => cell(e, { hov: '' })).join('');
+  const h = byName(HOV);
+  const body = chrome({ status: '11 folders &#183; 30 files' }) + `
+    <div class="band" role="grid" aria-label="Folders">${tiles}</div>
+    <div class="wrap">
+      <div class="flow files" role="grid" aria-label="Files" id="s1flow">${files}</div>
+      <div class="peek" id="s1peek"></div>
+    </div>`;
+  sections.push(`<section class="variant s1" id="s1">
+    ${head('s1', 'S1', 'Folder Band + Peek', 'Folders leave the flow and lead it as a band of 52px tiles, row-major and wrapping, each with a child count and a Git dot. Files flow column-major underneath in <b>fit-to-longest</b> columns: each column is as wide as its longest name, so nothing truncates and the flow stays left-aligned. Details appear in a <b>hover peek card</b> (or <kbd>Space</kbd> on the focused cell). There is no inspector line, which buys back a row. Hover any file to move the card.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">two grids</span>')}
+    <div class="stage"><div><p class="state-label"><b>Selected:</b> package.json &#183; <b>Hovered:</b> README.md (peek card) and src (tile, lifted)</p>${dock(body, '', 'Spread Folder Band variant')}</div></div>
+    ${caption(
+      'Folders become a wrapping tile band above a files-only flow. Columns size to their content (<code>grid-auto-columns: max-content</code>). Details move to a peek card on hover or <kbd>Space</kbd>.',
+      'Folders are a different <em>shape</em>, not just a tint, so you pick one before reading. Files never truncate, so names are recognized whole. The peek shows exact metadata on demand without permanently giving up a row.',
+      'Two regions to Tab between. Fit-to-longest lets one very long name make its column wide, so cap it (around 28 characters) and middle-ellipsize past that. The peek is pointer-first; keyboard users need <kbd>Space</kbd> to toggle it.',
+      'Medium. A folder/file split in the view model, two small grid components, and a peek popover anchored to the cell rect (fixed positioning, as context menus already do). Column-major virtualization only on files.'
+    )}
+    ${a11y('Two <code>role=grid</code> regions: "Folders" (tile band, row-major: Left and Right step, Up and Down move by visual row) and "Files" (column-major). Each has one roving tab stop, and Tab moves between them. The peek is a non-modal <code>role=tooltip</code> linked through <code>aria-describedby</code> on the focused cell. Spec: VIS-24 changes from "the body is a single tab stop" to one stop per region, and range selection does not cross regions.')}
+  </section>`);
+}
+
+/* ================= S2 Kind Columns ================= */
+{
+  const groups = [
+    { name: 'Folders', k: 'folder', items: FOLDERS, fold: true },
+    { name: 'Source', k: 'code', items: FILES.filter((e) => e.k === 'code') },
+    { name: 'Config', k: 'config', items: FILES.filter((e) => e.k === 'config') },
+    { name: 'Docs', k: 'doc', items: FILES.filter((e) => e.k === 'doc' || e.k === 'text') },
+    { name: 'Media &amp; misc', k: 'image', items: FILES.filter((e) => ['image', 'archive', 'app', 'lock'].includes(e.k)) }
+  ];
+  const cols = groups.map((g) => {
+    const ch = g.items.filter((e) => e.g).length;
+    return `<div class="kcol ${g.fold ? 'fold' : ''}" role="presentation"><div class="kh" style="--kc:${kc(g.k)}" role="columnheader"><i></i>${g.name}<small>${g.items.length}</small>${ch ? `<span class="ch">${ch} changed</span>` : ''}</div><div class="kb">${g.items.map((e) => cell(e, { hov: 'Cargo.toml', label: (x) => mid(x.n, 17) })).join('')}</div></div>`;
+  }).join('');
+  const body = chrome() + `
+    <div class="viewbar"><span class="seg"><span>Details</span><span class="on">Spread</span></span><span class="seg"><span>Name</span><span class="on">By kind</span></span><span class="chipt">Changed only</span><span class="sp"></span><span>5 kinds &#183; each column scrolls on its own</span></div>
+    <div class="kcols" role="grid" aria-label="Folder contents by kind">${cols}</div>
+    ${inspector(byName(SEL), byName('Cargo.toml'))}`;
+  sections.push(`<section class="variant s2" id="s2">
+    ${head('s2', 'S2', 'Kind Columns', 'Each column <em>is</em> a kind: Folders, Source, Config, Docs, Media &amp; misc. A column header carries the kind swatch, a count and a changed count. Folders always own the first column. Columns scroll independently, so a big Config list doesn\'t push Docs off screen. A "Changed only" chip dims unchanged items in every column at once. Long names middle-ellipsize (<code>playwr&#8230;config.ts</code>) so the extension stays visible.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">kind classifier</span>')}
+    <div class="stage"><div><p class="state-label"><b>Selected:</b> package.json (Config) &#183; <b>Hovered:</b> Cargo.toml</p>${dock(body, '', 'Spread Kind Columns variant')}</div></div>
+    ${caption(
+      'Grouping replaces flow. Five fixed kind columns with headers, per-column scroll, middle ellipsis, a changed count per header, and a Changed-only dimming toggle.',
+      'You know the kind before the name ("it\'s a config file"), and that column holds 13 items instead of 41. Column positions are stable across folders, so muscle memory builds: Config is always third.',
+      'Uneven columns waste space (Source has 4 items, Config 13). The kind classification has to be learned. You can\'t sort across kinds. Five columns need about 800px; below that drop to 3 with merged kinds.',
+      'Medium. A kind classifier (extend <code>stackFileIcons.ts</code>), five small scroll containers, and a middle-ellipsis helper. Each column is short, so no virtualization is needed until a kind exceeds a few hundred items.'
+    )}
+    ${a11y('<code>role=grid</code> with a <code>columnheader</code> per kind, where each kind column\'s items are gridcells at <code>aria-colindex</code> = kind. Up and Down move within a kind, Left and Right move to the same index in the neighbouring kind (clamped). Cell names use the full name as the accessible label (<code>aria-label</code>), so middle ellipsis is visual only. Spec: a Spread-by-kind clause, and columnheaders become kind labels rather than sort buttons.')}
+  </section>`);
+}
+
+/* ================= S3 Live Sift Spread (interactive) ================= */
+{
+  const body = chrome({ hideSearch: true, status: 'Type to filter &#183; arrows move in 2D' }) + `
+    <div class="viewbar"><label class="fin">${ic('search')}<input id="s3q" value="conf" aria-label="Filter folder" spellcheck="false" autocomplete="off"><span class="cnt" id="s3cnt"></span></label>
+      <span class="seg" role="radiogroup" aria-label="Filter mode"><button type="button" id="s3dim" class="on" role="radio" aria-checked="true">Dim in place</button><button type="button" id="s3re" role="radio" aria-checked="false">Reflow</button></span></div>
+    <div class="flow" role="grid" aria-label="Folder contents" id="s3flow"></div>
+    <div id="s3insp"></div>
+    <div class="keys"><span><kbd>&#8593;</kbd><kbd>&#8595;</kbd> next/previous match</span><span><kbd>&#8592;</kbd><kbd>&#8594;</kbd> jump a column</span><span><kbd>Enter</kbd> open</span><span>Any letter in the grid refines the filter</span><span><kbd>Esc</kbd> clear</span></div>`;
+  sections.push(`<section class="variant s3" id="s3">
+    ${head('s3', 'S3', 'Live Sift Spread', '<b>Interactive.</b> Typing filters the spread live. In <b>Dim in place</b> mode, non-matches fade to 28% but keep their positions, so spatial memory survives, and arrow keys hop only between matches. In <b>Reflow</b> mode, matches close up into a tighter flow. Matched letters are highlighted, and the inspector tracks the focused item. Click into the grid and use the arrow keys; type letters to refine; <kbd>Esc</kbd> clears.', '<span class="tag lo"><b>Low-medium</b> cost</span><span class="tag">interactive</span>')}
+    <div class="stage"><div><p class="state-label"><b>Starting state:</b> query "conf", Dim in place, vite.config.ts focused. Try it: arrow keys, typing, mode switch</p>${dock(body, '', 'Spread Live Sift variant')}</div></div>
+    ${caption(
+      'The filter input moves into the view bar with a Dim/Reflow mode. Matches are highlighted, and printable keys in the grid feed the filter (the type-ahead cue shows what you typed). The inspector follows focus.',
+      'Spread already shows everything; the filter makes the target the only bright thing on screen. Dimming keeps positions stable, so the eye doesn\'t re-scan after each key. Three letters plus <kbd>Enter</kbd> beats any scrolling.',
+      'Dimmed items still take space (Reflow fixes that but moves things). Typing in the grid now always filters rather than jump-selecting by prefix, so pick one convention. Reflow animation must be opacity only (no layout animation), so it snaps.',
+      'Low to medium on top of a Spread mode. The search filter and <code>viewport.handleSearchInput</code> already exist; add match ranges, a dim predicate and match-only arrow traversal in the selection controller.'
+    )}
+    ${a11y('Same item-per-gridcell grid as the reference. Dimmed cells get <code>aria-disabled="true"</code> and are skipped by arrows (Dim mode); in Reflow mode they are removed from the grid and <code>aria-rowcount</code> and <code>aria-colcount</code> update. A polite live region announces "7 matches". Focus stays on the matching item across reflow. Spec: VIS-24 type-to-select becomes type-to-filter in Spread, with the count announced.')}
+  </section>`);
+}
+
+/* ================= S4 Spread + Pane ================= */
+{
+  const s = byName(SEL);
+  const body = chrome() + `
+    <div class="viewbar"><span class="seg"><span>Details</span><span class="on">Spread</span></span><span>Name &#8593;</span><span class="chipt on">Detail pane</span><span class="sp"></span><span>Middle ellipsis keeps extensions</span></div>
+    <div class="split">
+      <div class="flow" role="grid" aria-label="Folder contents" style="--rows:21">${ALL.map((e) => cell(e, { label: (x) => mid(x.n, 19) })).join('')}</div>
+      <aside class="pane" aria-label="Selection details">
+        <div class="hero">${ki(s.k, 'lg')}<b>${s.n}</b><span class="k">${KIND_WORD[s.k]} &#183; JSON File</span></div>
+        <dl><dt>Size</dt><dd>${size(s.s)}</dd><dt>Modified</dt><dd>${absDate(s)}</dd><dt>Relative</dt><dd>${relDate(s)}</dd><dt>Git</dt><dd style="color:var(--g-modified)">Modified</dd><dt>Attributes</dt><dd>None</dd></dl>
+        <div class="path">C:\\dev\\jasonshell\\${s.n}</div>
+        <div class="btns"><span class="p">Open</span><span>Open with</span><span>Reveal</span><span>Copy path</span></div>
+      </aside>
+    </div>`;
+  sections.push(`<section class="variant s4" id="s4">
+    ${head('s4', 'S4', 'Spread + Pane', 'Two columns of names on the left (21 rows, so all 41 fit), and a fixed 240px detail pane on the right for the selection: large name, kind, exact size and date, Git state, path and the main actions. Names over 19 characters <b>middle-ellipsize</b> (<code>playwrigh&#8230;onfig.ts</code>), so the start and the extension both survive.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">pane is outside the grid</span>')}
+    <div class="stage"><div><p class="state-label"><b>Selected:</b> package.json (in pane) &#183; <b>Hovered:</b> README.md</p>${dock(body, '', 'Spread with detail pane variant')}</div></div>
+    ${caption(
+      'Spread narrows to two columns plus a persistent detail pane with metadata and actions. Middle ellipsis replaces end truncation. The pane can be toggled off to give the flow full width.',
+      'Every bit of metadata is always visible for the selection, without hovering or reading a long inspector line. Actions sit next to the item you just picked, so there are fewer trips to the toolbar.',
+      'The pane takes 240px, so it needs about 760px or more to be worth it. It overlaps with the earlier "selection shelf" and "action dock" ideas (keep only one). Two columns hold fewer names than three.',
+      'Medium. A pane component reading <code>core.selectedEntry</code>; actions call the existing <code>entryActions</code> and <code>ops</code>. Middle ellipsis must be computed per cell width (measure once per column width).'
+    )}
+    ${a11y('The grid as in the reference; the pane is a <code>complementary</code> region after the grid, reached by Tab, with its buttons in normal tab order. Middle-ellipsized names keep the full name in <code>aria-label</code> and <code>title</code>. Spec: VIS-24 Spread clause plus "the selection pane is outside the grid and is not a second roving region".')}
+  </section>`);
+}
+
+/* ================= S5 Meta Cells ================= */
+{
+  const maxS = Math.log(Math.max(...FILES.map((e) => e.s)));
+  const extra = (e) => `${gm(e)}<span class="meta"><span class="sz">${e.d ? (e.c != null ? e.c : '') : size(e.s)}</span><span class="dt">${relDate(e).replace(' ago', '')}</span></span>${e.d ? '' : `<span class="sizebar" style="width:${Math.max(4, (Math.log(e.s) / maxS) * 100)}%;--kc:${kc(e.k)}"></span>`}`;
+  const gcol = (e) => (e.g ? `--gc:var(--g-${e.g === 'M' ? 'modified' : e.g === 'A' ? 'added' : 'untracked'})` : '');
+  const cells = ALL.map((e) => cell(e, { extra, hov: 'master_spec.md' }).replace('class="cell', `style="${gcol(e)}" class="cell`)).join('');
+  const body = chrome() + `
+    <div class="viewbar"><span class="seg"><span>Details</span><span class="on">Spread</span></span><span class="chipt on">Inline: Size &#183; Modified</span><span class="chipt">Size bars</span><span class="sp"></span><span>2 columns &#183; 21 rows &#183; Git as left tick</span></div>
+    <div class="flow" role="grid" aria-label="Folder contents">${cells}</div>`;
+  sections.push(`<section class="variant s5" id="s5">
+    ${head('s5', 'S5', 'Meta Cells', 'A toggle brings size and relative date <em>into</em> each cell, right-aligned in tabular figures, so Spread keeps some of what Details offers. Two wide columns of 21 rows. Git state becomes a 3px tick on the left edge of the cell, and a faint kind-colored size bar under each file shows relative size (log scale) without reading numbers.', '<span class="tag lo"><b>Low-medium</b> cost</span><span class="tag">no inspector needed</span>')}
+    <div class="stage"><div><p class="state-label"><b>Selected:</b> package.json &#183; <b>Hovered:</b> master_spec.md &#183; Inline meta on</p>${dock(body, '', 'Spread Meta Cells variant')}</div></div>
+    ${caption(
+      'An "Inline: Size and Modified" toggle (on here) adds two quiet right-aligned fields per cell. Git moves to a left tick, and a size bar under each cell is optional. Two columns instead of three.',
+      'There is no glance away to an inspector: compare sizes and recency across the whole folder at once. Size bars make "the big one" pop instantly (the lockfiles and the exe). Names stay the brightest thing.',
+      'Fewer columns, so long folders overflow sooner. More ink per cell, which drifts back toward a table if overdone (keep meta at the subtle text color). A size bar on a 2px line is decorative and must not be the only signal.',
+      'Low to medium on top of Spread. Formatting already exists (<code>formatStackSize</code>, plus a relative-date formatter to add). Size bars come from <code>entry.size</code> with a log scale. All CSS, plus one more cell span.'
+    )}
+    ${a11y('The item gridcell\'s accessible name includes the meta ("package.json, 2.5 KB, modified 3 hours ago, Git modified") through <code>aria-label</code> or a visually hidden span. Size bars are <code>aria-hidden</code>. Same 2D grid and roving tabindex as the reference. Spec: Spread clause; the Git signal stays both color and text (the letter is kept).')}
+  </section>`);
+}
+
+/* ================= S6 Paged Spread (big folder, interactive) ================= */
+{
+  const pre = ['About', 'Account', 'Activity', 'Alert', 'App', 'Audio', 'Avatar', 'Badge', 'Banner', 'Bell', 'Bottom', 'Button', 'Calendar', 'Card', 'Chart', 'Clock', 'Command', 'Context', 'Dialog', 'Dock', 'Drawer', 'Editor', 'Empty', 'File', 'Focus', 'Gallery', 'Git', 'Hotkey', 'Icon', 'Island', 'Launcher', 'Layout', 'Media', 'Menu', 'Notification', 'Pane', 'Panel', 'Picker', 'Process', 'Quick', 'Search', 'Settings', 'Speech', 'Stack', 'Status', 'Tab', 'Task', 'Terminal', 'Theme', 'Toast', 'Toolbar', 'Tray', 'Window'];
+  const suf = ['Surface.svelte', 'Item.svelte', 'Logic.ts'];
+  const big = [];
+  pre.forEach((p, i) => suf.forEach((s, j) => { if ((i + j) % 3 !== 2 || j === 0) big.push({ n: p + s, k: s.endsWith('ts') ? 'code' : 'code', g: (i * 7 + j) % 23 === 0 ? 'M' : null }); }));
+  const dirs = ['icons', 'melt', 'stack', 'settings'].map((n) => ({ n, k: 'folder', d: true }));
+  const items = [...dirs, ...big.sort((a, b) => a.n.localeCompare(b.n))];
+  const per = 48; const pages = [];
+  for (let i = 0; i < items.length; i += per) pages.push(items.slice(i, i + per));
+  const pageHtml = pages.map((pg) => {
+    const cols = [];
+    for (let c = 0; c < 4; c++) cols.push(pg.slice(c * 12, c * 12 + 12));
+    return `<div class="page">${cols.map((col) => col.length ? `<div class="colw"><div class="colh"><b>${esc(col[0].n.slice(0, 3))}</b>&#8211;<b>${esc(col[col.length - 1].n.slice(0, 3))}</b><span style="margin-left:auto">${col.length}</span></div>${col.map((e) => `<div class="cell ${e.d ? 'folder' : ''} ${e.n === 'CommandSurface.svelte' ? 'sel' : ''}" role="gridcell">${ki(e.k)}<span class="nmx">${esc(e.n)}</span>${e.g ? `<span class="gm g-M">M</span>` : ''}</div>`).join('')}</div>` : '<div></div>').join('')}</div>`;
+  }).join('');
+  const ranges = pages.map((pg, i) => `<span class="${i === 0 ? 'on' : ''}">${esc(pg[0].n.slice(0, 2))}&#8211;${esc(pg[pg.length - 1].n.slice(0, 2))}</span>`).join('<span>&#183;</span>');
+  const body = chrome({ status: `${items.length} items &#183; page 1 of ${pages.length}` }).replace('C:\\dev\\jasonshell', 'C:\\dev\\jasonshell\\src\\components').replace('<b>jasonshell</b>', '<span>jasonshell</span><i>/</i><span>src</span><i>/</i><b>components</b>') + `
+    <div class="viewbar"><span class="seg"><span>Details</span><span class="on">Spread</span></span><span class="pnav"><button type="button" id="s6prev" aria-label="Previous page" disabled>&#8249;</button><span class="dots" id="s6dots">${pages.map((_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</span><button type="button" id="s6next" aria-label="Next page">&#8250;</button></span><span class="ranges" id="s6ranges">${ranges}</span><span class="sp"></span><span><kbd>PgDn</kbd> next page &#183; wheel pages sideways</span></div>
+    <div class="pager"><div class="strip" id="s6strip">${pageHtml}</div></div>`;
+  sections.push(`<section class="variant s6" id="s6">
+    ${head('s6', 'S6', 'Paged Spread (large folder)', '<b>Interactive.</b> What happens when a folder doesn\'t fit? Here a generated <code>src\\components</code> with ' + items.length + ' items. Spread becomes <b>pages</b> of 4 by 12 cells that slide sideways (transform only). Each column header shows its letter range (<code>Car&#8211;Com</code>), and the view bar shows page dots and per-page ranges, so you can jump to the right page by alphabet. Use the arrow buttons.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">interactive</span>')}
+    <div class="stage"><div><p class="state-label"><b>Large folder:</b> page 1 of ${pages.length} &#183; <b>Selected:</b> CommandSurface.svelte. Click &#8250; to page</p>${dock(body, '', 'Paged Spread variant')}</div></div>
+    ${caption(
+      'Overflow becomes discrete pages with letter-range column headers and a page strip. Alternatives considered: continuous horizontal column scroll (less predictable stops) and "+N more" (hides items, bad for browsing).',
+      'A page is a stable "screen" you can memorize ("Settings is on page 3"). Column range headers work like a dictionary\'s guide words: you skip whole columns without reading them. Paging never leaves a half-visible row to misread.',
+      'Pages break the "everything at once" promise of Spread. Page boundaries shift when items are added. The mouse wheel needs to map to paging (vertical wheel pages sideways, which is surprising at first).',
+      'Medium. Page-based virtualization (render the current page plus neighbours) is simpler than row virtualization. PgUp and PgDn already exist conceptually. Range headers come from the first and last names on each page.'
+    )}
+    ${a11y('The grid spans the visible page only, with <code>aria-rowcount</code> and <code>aria-colcount</code> for the page, plus a polite announcement "Page 2 of ' + pages.length + ', Car to Dra" on page change. Right arrow on the last column moves to the next page\'s first column, and focus follows. Column range headers are <code>columnheader</code>s. Spec: Spread clause plus "paging replaces vertical virtualization in Spread".')}
+  </section>`);
+}
+
+/* ================= S7 Hybrid Toggle (interactive) ================= */
+{
+  const spread = `<div class="flow view" role="grid" aria-label="Folder contents">${ALL.map((e) => cell(e, { hov: '' })).join('')}</div>`;
+  const details = `<div class="dt view" role="grid" aria-label="Folder details">${ALL.map((e) => { const [st, ex] = split(e.n); return `<div class="drow ${e.d ? 'folder' : ''} ${e.n === SEL ? 'sel' : ''}" role="row"><span class="nm" role="gridcell">${ki(e.k)}<span>${e.d ? e.n : `${esc(st)}<span class="ext" style="--kc:${kc(e.k)}">${ex}</span>`}</span>${gm(e)}</span><span class="m" role="gridcell">${KIND_WORD[e.k]}</span><span class="m" role="gridcell">${e.d ? '' : size(e.s)}</span><span class="m" role="gridcell">${relDate(e)}</span></div>`; }).join('')}</div>`;
+  const body = chrome() + `
+    <div class="viewbar"><span class="seg" role="radiogroup" aria-label="View"><button type="button" id="s7d" role="radio" aria-checked="false">Details</button><button type="button" id="s7s" class="on" role="radio" aria-checked="true">Spread</button></span><span class="auto">Auto: Spread when everything fits, Details otherwise &#183; <kbd>Ctrl+Shift+V</kbd></span><span class="sp"></span><span id="s7hint">Selection kept across views</span></div>
+    <div class="stagev" id="s7stage">${spread}</div>
+    ${inspector(byName(SEL))}`;
+  sections.push(`<section class="variant s7" id="s7">
+    ${head('s7', 'S7', 'Hybrid Toggle', '<b>Interactive.</b> Spread and a Typeset-style details grid are two views of one selection. A segmented toggle (or <kbd>Ctrl+Shift+V</kbd>) switches with a 160ms fade. Optional <b>Auto</b> picks Spread when the whole folder fits and Details when it doesn\'t, or when you sort by size or date, where columns matter. Click Details and Spread: package.json stays selected.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">interactive</span>')}
+    <div class="stage"><div><p class="state-label"><b>Selected:</b> package.json in both views. Try the toggle</p>${dock(body, '', 'Spread Details hybrid variant')}</div></div>
+    ${caption(
+      'One selection, two renderers. Spread for finding, Details for comparing metadata. Auto mode switches on fit and on sort column. The view choice persists per folder or globally.',
+      'You get Spread\'s no-scroll find in normal folders, without losing Details for "which is newest" and "which is biggest". Auto removes the decision in the common cases.',
+      'Two layouts to maintain and test. Auto switching can surprise people (show why in the hint, and let a manual choice stick). Focus has to survive the swap.',
+      'Medium. Keep <code>StackDetailsGrid</code> and add a sibling <code>StackSpreadGrid</code> sharing the selection, menus and drag controllers. Each renderer owns its own key mapping. A UI preference for view mode, plus the auto rule.'
+    )}
+    ${a11y('Each view keeps its own correct grid shape: Details stays the VIS-24 4-gridcell rows with sort headers, and Spread uses item-per-gridcell. On switch, focus moves to the selected item\'s cell or row, and a polite announcement says "Spread view" or "Details view". The toggle is a radiogroup. Spec: VIS-24 gains "View modes: Details (as above) and Spread (item-per-cell 2D grid)".')}
+  </section>`);
+}
+
+/* ================= S8 Letter Ribbons (row-major) ================= */
+{
+  const map = new Map();
+  map.set('fold', FOLDERS);
+  FILES.forEach((e) => { const c = e.n[0] === '.' ? '&#183;' : e.n[0].toUpperCase(); if (!map.has(c)) map.set(c, []); map.get(c).push(e); });
+  const html = [...map].map(([k, items]) => `<div class="lh ${k === 'fold' ? 'fold' : ''}" role="row"><b>${k === 'fold' ? '&#9632;' : k}</b><span>${k === 'fold' ? 'Folders' : ''} ${items.length}</span></div>${items.map((e) => cell(e, { hov: 'Playground.svelte' })).join('')}`).join('');
+  const body = chrome({ status: '41 items &#183; press a letter to jump' }) + `
+    <div class="viewbar"><span class="seg"><span>Details</span><span class="on">Spread</span></span><span class="seg"><span>Columns</span><span class="on">Ribbons</span></span><span class="sp"></span><span>Row-major &#183; letter headers</span></div>
+    <div class="ribbon" role="grid" aria-label="Folder contents">${html}</div>
+    ${inspector(byName(SEL), byName('Playground.svelte'))}`;
+  sections.push(`<section class="variant s8" id="s8">
+    ${head('s8', 'S8', 'Letter Ribbons (row-major)', 'Flip the flow: items run <b>left to right</b> like reading, wrapping into as many columns as fit (minimum 150px). Each initial letter starts a new ribbon with a small header (Folders first, gold). Short ribbons mean the eye reads one line per letter. Resizing the window adds or removes columns without reshuffling which ribbon an item is in.', '<span class="tag md"><b>Medium</b> cost</span><span class="tag">header rows in grid</span>')}
+    <div class="stage"><div><p class="state-label"><b>Selected:</b> package.json (P ribbon) &#183; <b>Hovered:</b> Playground.svelte</p>${dock(body, '', 'Spread Letter Ribbons variant')}</div></div>
+    ${caption(
+      'Row-major flow with responsive column count, letter ribbon headers, and a Folders ribbon first. The inspector stays.',
+      'Row-major matches reading order, so finding "p" means jumping to the P ribbon and reading one line. Resize keeps items in their ribbon (column-major reshuffles everything on resize). Letter keys jump straight to ribbons.',
+      'Uses more height than column-major (headers plus partial ribbons), so big folders scroll vertically again, though in chunks. Meaningless when sorted by date or size (ribbons become time or size buckets).',
+      'Medium. Plain CSS grid with <code>auto-fill</code> and full-width header rows; vertical virtualization by ribbon is natural. Letter jump reuses type-ahead.'
+    )}
+    ${a11y('<code>role=grid</code> with visual rows as <code>role=row</code>. Ribbon headers are rows holding one <code>rowheader</code> cell, skipped by arrows. Left and Right step, Up and Down keep the column index, and Home or End go to the ribbon edges. Column count changes on resize, so <code>aria-colcount</code> updates and focus stays on the item. Spec: Spread clause plus header rows.')}
+  </section>`);
+}
+
+/* ================= Compare ================= */
+{
+  const d = (n) => `<span class="dots5">${'&#9679;'.repeat(n)}<i>${'&#9679;'.repeat(5 - n)}</i></span>`;
+  const rows = [
+    ['08 Reference', 4, 4, 3, 3, 'Medium-high', 'Baseline Spread'],
+    ['S1 Folder Band + Peek', 5, 4, 4, 3, 'Medium', 'Two grids'],
+    ['S2 Kind Columns', 4, 4, 4, 2, 'Medium', 'Kind-as-column'],
+    ['S3 Live Sift Spread', 4, 5, 4, 4, 'Low-medium (on Spread)', 'Type-to-filter in grid'],
+    ['S4 Spread + Pane', 4, 3, 5, 3, 'Medium', 'Pane outside grid'],
+    ['S5 Meta Cells', 4, 4, 5, 3, 'Low-medium (on Spread)', 'Richer cell label'],
+    ['S6 Paged Spread', 3, 4, 3, 5, 'Medium', 'Paging, page-scoped grid'],
+    ['S7 Hybrid Toggle', 4, 4, 5, 5, 'Medium', 'Two view modes'],
+    ['S8 Letter Ribbons', 4, 4, 3, 4, 'Medium', 'Header rows']
+  ];
+  sections.push(`<section class="variant" id="compare">
+    <div class="vhead"><span class="n">&#8594;</span><h2>Compare and pick</h2></div>
+    <p class="vlede">Scores are design judgment, not measurements. "Large folders" means behaviour past about 50 items.</p>
+    <table class="cmp"><thead><tr><th>Variant</th><th>Folder findability</th><th>Find speed</th><th>Metadata access</th><th>Large folders</th><th>Cost</th><th>Spec change</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${r[0]}</td><td>${d(r[1])}</td><td>${d(r[2])}</td><td>${d(r[3])}</td><td>${d(r[4])}</td><td>${r[5]}</td><td>${r[6]}</td></tr>`).join('')}</tbody></table>
+    <div class="rec">
+      <div>
+        <h3>Recommendation: S7 Hybrid as the vehicle, S3 filtering inside, S5 meta as a toggle</h3>
+        <ol>
+          <li><b>S7 Hybrid Toggle</b> is the safe way to ship Spread. Details stays exactly as VIS-24 specifies (and gets the Typeset polish), and Spread arrives as a second view sharing selection, menus and drag. Auto mode (Spread when the folder fits, Details when it doesn't or when sorting by size or date) means you rarely toggle by hand.</li>
+          <li><b>S3 Live Sift Spread</b> inside Spread, in Dim-in-place mode by default. With everything on screen, the filter makes the target the only bright thing, and positions don't move. This is where the speed comes from.</li>
+          <li><b>Reference flow</b> (column-major, gold leading folder column, inspector line), with <b>S5 Meta Cells</b> as an optional "Inline: Size and Modified" toggle for people who want Details-like comparison without switching.</li>
+          <li>For overflow, <b>S6 paging</b> beats horizontal scroll, but with Auto mode the large-folder case can simply fall back to Details at first, so S6 can wait.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>Spec change required (VIS-24)</h3>
+        <p>Today: rows are <code>div[role=row].stack-entry-row</code> with 4 gridcells, the body is a single tab stop with roving tabindex on rows, and sort headers are columnheaders. Proposed addition:</p>
+        <ul>
+          <li><b>View modes.</b> Details (unchanged) and Spread.</li>
+          <li><b>Spread grid.</b> <code>role=grid</code>; visual rows are <code>role=row</code>; <b>one item = one <code>role=gridcell</code></b> carrying <code>aria-selected</code>, <code>aria-rowindex</code> and <code>aria-colindex</code>; roving tabindex on cells; the cell's accessible name is the full file name (plus meta when inline).</li>
+          <li><b>Keys.</b> Up and Down follow item order, Left and Right move a column, Home and End go to first and last, PgUp and PgDn move a page. Typing filters (S3) with a polite match count.</li>
+          <li><b>Sort.</b> Moves from columnheaders to a view-bar control in Spread.</li>
+          <li><b>Reflow.</b> On resize or filter, focus stays on the same item, and <code>aria-rowcount</code> and <code>aria-colcount</code> update.</li>
+        </ul>
+        <p style="margin-top:8px">Skip for now: S2 (learned classification, uneven columns), S4 (overlaps the earlier shelf and dock ideas), S1's second region (S7 plus gold tint covers folders well enough; revisit if folders still get lost).</p>
+      </div>
+    </div>
+  </section>`);
+}
+
+document.getElementById('root').innerHTML = sections.join('');
+
+/* ---------- S1 peek follows hover ---------- */
+(() => {
+  const flow = document.getElementById('s1flow'), peek = document.getElementById('s1peek');
+  const show = (el) => {
+    const e = byName(el.dataset.n); if (!e) return;
+    peek.innerHTML = `<div class="t">${ki(e.k)}${esc(e.n)}</div><div class="r"><span>Kind</span><span>${KIND_WORD[e.k]}</span></div><div class="r"><span>Size</span><span>${size(e.s)}</span></div><div class="r"><span>Modified</span><span>${absDate(e)}</span></div>${e.g ? `<div class="r"><span>Git</span><span>${GLABEL[e.g]}</span></div>` : ''}`;
+    const fr = flow.parentElement.getBoundingClientRect(), r = el.getBoundingClientRect();
+    let left = r.right - fr.left + 6; if (left + 240 > fr.width) left = r.left - fr.left - 242;
+    peek.style.left = `${left}px`; peek.style.top = `${r.top - fr.top - 8}px`;
+    flow.querySelectorAll('.hov').forEach((x) => x.classList.remove('hov')); el.classList.add('hov');
+  };
+  flow.addEventListener('mouseover', (ev) => { const c = ev.target.closest('.cell'); if (c) show(c); });
+  requestAnimationFrame(() => show(flow.querySelector(`[data-n="${HOV}"]`)));
+  addEventListener('resize', () => { const h = flow.querySelector('.hov'); if (h) show(h); });
+})();
+
+/* ---------- S3 live sift ---------- */
+(() => {
+  const q = document.getElementById('s3q'), flow = document.getElementById('s3flow'), cnt = document.getElementById('s3cnt'), insp = document.getElementById('s3insp');
+  let mode = 'dim', focus = 'vite.config.ts', taTimer;
+  const ta = document.createElement('span'); ta.className = 'ta';
+  const hl = (n, s) => { if (!s) return esc(n); const i = n.toLowerCase().indexOf(s); return i < 0 ? esc(n) : `${esc(n.slice(0, i))}<mark>${esc(n.slice(i, i + s.length))}</mark>${esc(n.slice(i + s.length))}`; };
+  const ROWS = 14;
+  const render = (keepFocus = true) => {
+    const s = q.value.trim().toLowerCase();
+    const match = (e) => !s || e.n.toLowerCase().includes(s);
+    const list = mode === 'reflow' ? ALL.filter(match) : ALL;
+    const ms = ALL.filter(match);
+    if (!ms.find((e) => e.n === focus)) focus = ms[0]?.n ?? null;
+    cnt.textContent = s ? `${ms.length} of 41` : '41 items';
+    flow.innerHTML = list.map((e) => `<div class="cell ${e.d ? 'folder' : ''} ${e.noise ? 'noise' : ''} ${match(e) ? '' : 'dim'} ${e.n === focus ? 'sel' : ''}" role="gridcell" aria-selected="${e.n === focus}" ${match(e) ? '' : 'aria-disabled="true"'} tabindex="${e.n === focus ? 0 : -1}" data-n="${esc(e.n)}">${ki(e.k)}<span class="nmx">${hl(e.n, s)}</span>${gm(e)}</div>`).join('') || '<div class="empty">No matches. Esc clears</div>';
+    flow.appendChild(ta);
+    const f = focus && byName(focus); insp.innerHTML = f ? inspector(f) : '';
+    if (keepFocus && flow.contains(document.activeElement) === false && document.activeElement !== q) return;
+    if (document.activeElement && flow.contains(document.activeElement)) flow.querySelector('.sel')?.focus();
+  };
+  const move = (delta) => {
+    const s = q.value.trim().toLowerCase();
+    const cells = [...flow.querySelectorAll('.cell')];
+    const i = cells.findIndex((c) => c.dataset.n === focus);
+    let j = i;
+    do { j += delta; } while (j >= 0 && j < cells.length && cells[j].classList.contains('dim'));
+    if (j < 0 || j >= cells.length) {
+      if (Math.abs(delta) === 1) return;
+      j = i; const step = Math.sign(delta); // clamp column jump to nearest match
+      let k = i + delta; k = Math.max(0, Math.min(cells.length - 1, k));
+      while (k !== i && cells[k].classList.contains('dim')) k -= step;
+      j = k;
+    }
+    focus = cells[j].dataset.n; render(); flow.querySelector('.sel')?.focus();
+  };
+  flow.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); move(1); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); move(-1); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); move(ROWS); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); move(-ROWS); }
+    else if (ev.key === 'Escape') { q.value = ''; render(); flow.querySelector('.sel')?.focus(); }
+    else if (ev.key === 'Enter') { insp.querySelector('.insp')?.insertAdjacentHTML('beforeend', `<span class="hovtag" style="color:var(--olive)">Open: ${esc(focus)}</span>`); }
+    else if (ev.key === 'Backspace') { ev.preventDefault(); q.value = q.value.slice(0, -1); render(); flow.querySelector('.sel')?.focus(); }
+    else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault(); q.value += ev.key; render(); flow.querySelector('.sel')?.focus();
+      ta.textContent = `filter: ${q.value}`; ta.classList.add('show'); clearTimeout(taTimer); taTimer = setTimeout(() => ta.classList.remove('show'), 900);
+    }
+  });
+  flow.addEventListener('click', (ev) => { const c = ev.target.closest('.cell'); if (c && !c.classList.contains('dim')) { focus = c.dataset.n; render(); flow.querySelector('.sel')?.focus(); } });
+  q.addEventListener('input', () => render());
+  q.addEventListener('keydown', (ev) => { if (ev.key === 'ArrowDown' || ev.key === 'Enter') { ev.preventDefault(); flow.querySelector('.sel')?.focus(); } if (ev.key === 'Escape') { q.value = ''; render(); } });
+  const setMode = (m) => { mode = m; document.getElementById('s3dim').classList.toggle('on', m === 'dim'); document.getElementById('s3re').classList.toggle('on', m === 'reflow'); document.getElementById('s3dim').setAttribute('aria-checked', m === 'dim'); document.getElementById('s3re').setAttribute('aria-checked', m === 'reflow'); render(); };
+  document.getElementById('s3dim').onclick = () => setMode('dim');
+  document.getElementById('s3re').onclick = () => setMode('reflow');
+  render(false);
+})();
+
+/* ---------- S6 paging ---------- */
+(() => {
+  const strip = document.getElementById('s6strip'), prev = document.getElementById('s6prev'), next = document.getElementById('s6next');
+  const dots = [...document.querySelectorAll('#s6dots i')], ranges = [...document.querySelectorAll('#s6ranges span')].filter((s) => s.textContent !== '\u00b7');
+  let p = 0; const n = dots.length;
+  const go = (i) => { p = Math.max(0, Math.min(n - 1, i)); strip.style.transform = `translateX(-${p * 100}%)`; dots.forEach((d, k) => d.classList.toggle('on', k === p)); ranges.forEach((r, k) => r.classList.toggle('on', k === p)); prev.disabled = p === 0; next.disabled = p === n - 1; };
+  prev.onclick = () => go(p - 1); next.onclick = () => go(p + 1);
+})();
+
+/* ---------- S7 hybrid ---------- */
+(() => {
+  const stage = document.getElementById('s7stage'), bd = document.getElementById('s7d'), bs = document.getElementById('s7s');
+  const spreadHtml = stage.innerHTML;
+  const detailsHtml = `<div class="dt view" role="grid" aria-label="Folder details">${ALL.map((e) => { const [st, ex] = split(e.n); return `<div class="drow ${e.d ? 'folder' : ''} ${e.n === SEL ? 'sel' : ''}" role="row"><span class="nm" role="gridcell">${ki(e.k)}<span>${e.d ? e.n : `${esc(st)}<span class="ext" style="--kc:${kc(e.k)}">${ex}</span>`}</span>${gm(e)}</span><span class="m" role="gridcell">${KIND_WORD[e.k]}</span><span class="m" role="gridcell">${e.d ? '' : size(e.s)}</span><span class="m" role="gridcell">${relDate(e)}</span></div>`; }).join('')}</div>`;
+  const set = (v) => {
+    stage.innerHTML = v === 'd' ? detailsHtml : spreadHtml;
+    bd.classList.toggle('on', v === 'd'); bs.classList.toggle('on', v === 's');
+    bd.setAttribute('aria-checked', v === 'd'); bs.setAttribute('aria-checked', v === 's');
+    if (v === 'd') { const dt = stage.querySelector('.dt'); const sel = dt.querySelector('.sel'); dt.scrollTop = sel.offsetTop - 120; }
+  };
+  bd.onclick = () => set('d'); bs.onclick = () => set('s');
+})();
+</script>
+</body>
+</html>

@@ -34,6 +34,7 @@ export const surfaceComponentLoaders: Record<LoadableShellSurface, SurfaceCompon
   'calendar-panel': () => import('../components/CalendarPanelSurface.svelte'),
   'notification-center': () => import('../components/NotificationCenterSurface.svelte'),
   'island-panel': () => import('../components/IslandPanelSurface.svelte'),
+  'network-card': () => import('../components/NetworkCardSurface.svelte'),
   'speech-indicator': () => import('../components/SpeechIndicatorSurface.svelte'),
   'context-menu-overlay': () => import('../components/ContextMenuOverlaySurface.svelte')
 };

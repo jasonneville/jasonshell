@@ -87,8 +87,8 @@
   box-shadow: inset 0 0 0 1px var(--js-color-accent), var(--js-inset-highlight);
 }
 .task-gallery-tile.active {
-  background-color: color-mix(in srgb, var(--js-bg-bar) 76%, var(--js-color-accent) 24%);
-  box-shadow: inset 0 -2px var(--js-color-accent), inset 0 0 0 1px var(--js-color-border), var(--js-inset-highlight);
+  background-color: color-mix(in srgb, var(--js-bg-bar) 76%, var(--js-taskbar-item-active-tint) 24%);
+  box-shadow: inset 0 -2px var(--js-taskbar-item-active-tint), inset 0 0 0 1px var(--js-color-border), var(--js-inset-highlight);
 }
 .task-gallery-matrix .task-gallery-tile.active {
   box-shadow: inset 0 0 0 1px var(--js-color-accent), var(--js-inset-highlight);

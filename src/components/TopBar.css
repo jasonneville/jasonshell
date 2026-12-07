@@ -1,7 +1,7 @@
 .top-bar.surface {
   align-items: center;
-  background: var(--js-bg-bar);
-  border-bottom: 1px solid var(--js-color-border-soft);
+  background: var(--js-topbar-bg);
+  border-bottom: 1px solid var(--js-topbar-border);
   box-shadow: var(--js-inset-highlight);
   color: var(--js-color-text);
   display: flex;
@@ -45,13 +45,13 @@
 }
 
 .top-bar .stack-browser-button {
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   width: 1.95rem;
 }
 
 .top-bar .stack-browser-button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .shell-home-button {
@@ -59,7 +59,7 @@
   background: none;
   border: none;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   display: inline-flex;
   flex: 0 0 auto;
@@ -70,8 +70,8 @@
 }
 
 .top-bar .shell-home-button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .top-bar-identity {
@@ -141,7 +141,7 @@
 .top-bar .rail-scroll {
   background: transparent;
   border: 0;
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   font-size: var(--js-text-subtitle);
   line-height: var(--js-leading-subtitle);
@@ -204,7 +204,7 @@
   background: transparent;
   border: transparent;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   font-size: var(--js-text-caption);
   font-weight: var(--js-weight-semibold);
   height: 1.4rem;
@@ -217,8 +217,8 @@
 }
 
 .top-bar .stack-pins button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .stack-pins button.dragging {
@@ -237,7 +237,7 @@
   border: none;
   border-radius: var(--js-radius-sm);
   box-shadow: var(--js-inset-highlight);
-  color: var(--js-color-text);
+  color: var(--js-topbar-clock-text);
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -250,8 +250,8 @@
 
 .top-bar .time-pill:hover,
 .top-bar .time-pill[aria-expanded="true"] {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .time-pill strong {
@@ -262,7 +262,7 @@
 }
 
 .top-bar .time-pill span {
-  color: var(--js-color-text-muted);
+  color: var(--js-topbar-clock-date);
   font-size: var(--js-text-caption);
   font-weight: var(--js-weight-semibold);
 }
@@ -341,7 +341,7 @@
   align-items: center;
   background: transparent;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   display: inline-flex;
   font-size: var(--js-text-caption);
@@ -354,7 +354,7 @@
   align-items: center;
   background: transparent;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   display: inline-flex;
   font-size: var(--js-text-caption);
@@ -367,7 +367,7 @@
   align-items: center;
   background: transparent;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   display: inline-flex;
   height: 1.7rem;
@@ -376,27 +376,27 @@
 }
 
 .top-bar .process-manager-button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .terminal-button:hover,
 .top-bar .command-button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .terminal-button.terminal-complete {
   background: var(--js-color-accent-soft);
   box-shadow: 0 0 0 1px var(--js-color-accent-border), 0 0 0.7rem var(--js-color-accent-soft);
-  color: var(--js-color-accent);
+  color: var(--js-topbar-complete);
 }
 
 .top-bar .tray-button {
   align-items: center;
   background: transparent;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   display: inline-flex;
   font-size: var(--js-text-body);
@@ -406,8 +406,8 @@
 }
 
 .top-bar .tray-button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .tray-arrow {
@@ -418,7 +418,7 @@
   align-items: center;
   background: transparent;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   display: inline-flex;
   height: 1.7rem;
@@ -442,7 +442,7 @@
 }
 
 .top-bar .mic-button:hover {
-  background: var(--js-fill-hover);
+  background: var(--js-topbar-button-hover-bg);
   border-color: transparent;
 }
 
@@ -611,15 +611,15 @@
 }
 
 .top-bar .sound-button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 .top-bar .search-button {
   align-items: center;
   background: transparent;
   border-radius: var(--js-radius-sm);
-  color: var(--js-color-text);
+  color: var(--js-topbar-button-text);
   cursor: pointer;
   display: inline-flex;
   height: 1.7rem;
@@ -628,8 +628,8 @@
 }
 
 .top-bar .search-button:hover {
-  background: var(--js-fill-hover);
-  border-color: var(--js-color-accent-border);
+  background: var(--js-topbar-button-hover-bg);
+  border-color: var(--js-topbar-button-hover-border);
 }
 
 @media (max-width: 520px) {
@@ -763,6 +763,19 @@
   z-index: var(--js-z-tooltip);
 }
 
+/* The network card's text for assistive tech (the card itself is a hoverable, non-activating native window, aria-hidden). */
+.top-bar .top-bar-network-description {
+  border: 0;
+  clip-path: inset(50%);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
 /* PRD-24 virtual desktop indicator: the desktop number in a small outlined tile (a desktop, not a percentage),
    then a custom name when there is one. Names are user text, so only the name truncates; the label keeps it. */
 .top-bar .top-bar-desktop-indicator {
@@ -805,7 +818,7 @@
    reflows. Only transform and opacity animate. Do Not Disturb swaps in the slashed bell and mutes the dot. The bell is
    never hidden by the narrow-bar rules: it is the only way to reach the flyout. */
 .top-bar .top-bar-notification-bell {
-  color: var(--js-fg);
+  color: var(--js-notification-bell);
   gap: var(--js-space-0-5);
   min-width: 1.9rem;
   position: relative;
@@ -823,12 +836,13 @@
 
 .top-bar .top-bar-notification-badge {
   align-items: center;
-  background: var(--js-fill-accent);
+  background: var(--js-notification-badge-bg);
   border-radius: var(--js-radius-full);
   /* A ring in the bar colour cuts the dot out of the glyph so both stay legible. */
-  box-shadow: 0 0 0 2px var(--js-bg-bar);
+  box-shadow: 0 0 0 2px var(--js-topbar-bg);
   box-sizing: border-box;
-  color: var(--js-fg-on-accent);
+  /* Count text stays derived: black or white, whichever reads on the badge fill (same formula as --js-fg-on-accent). */
+  color: oklch(from var(--js-notification-badge-bg) clamp(0, (0.57 - l) * 1000, 1) 0 h);
   display: inline-flex;
   font-size: var(--js-badge-font-size);
   font-variant-numeric: tabular-nums;

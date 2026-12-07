@@ -86,6 +86,9 @@ mod attention;
 mod diagnostics;
 #[cfg(target_os = "windows")]
 pub(crate) mod flash_fixture;
+/// Std-only activation policy (ladder, outcome counters, restore pacing); unit-tested without Win32.
+#[cfg(target_os = "windows")]
+mod foreground_ladder;
 #[cfg(target_os = "windows")]
 mod helper;
 #[cfg(target_os = "windows")]
@@ -96,6 +99,9 @@ mod native_hooks;
 mod notifications;
 #[cfg(target_os = "windows")]
 mod previews;
+/// Std-only scan-churn policy (emit-on-diff, debounce, WM_GETICON cache).
+#[cfg(target_os = "windows")]
+mod scan_policy;
 #[cfg(all(target_os = "windows", test))]
 mod tests;
 #[cfg(target_os = "windows")]
@@ -104,6 +110,12 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub(crate) fn start_notification_tracking() {
     notifications::start_notification_tracking();
+}
+
+/// Focuses an open window of the app behind a toast's AppUserModelID; `Ok(false)` when it has none. Blocking.
+#[cfg(target_os = "windows")]
+pub(crate) fn focus_notification_app_window(app_id: &str) -> Result<bool, String> {
+    notifications::focus_app_window(app_id)
 }
 
 #[cfg(target_os = "windows")]
@@ -297,8 +309,12 @@ pub(crate) async fn activate_task_window_latest(
 pub fn activate_task_window_blocking(hwnd: String, minimize_if_active: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let app_path = task_window_process_path(&hwnd).ok();
-        actions::activate_task_window(hwnd, minimize_if_active)?;
+        // The process-path lookup runs after the focus change so it never delays it.
+        let lookup_hwnd = hwnd.clone();
+        let app_path = foreground_ladder::activate_then_lookup(
+            || actions::activate_task_window(hwnd, minimize_if_active),
+            || task_window_process_path(&lookup_hwnd).ok(),
+        )?;
         if let Some(app_path) = app_path {
             notifications::clear_notifications_for_process_path(&app_path);
         }
@@ -309,6 +325,167 @@ pub fn activate_task_window_blocking(hwnd: String, minimize_if_active: bool) -> 
         let _ = hwnd;
         let _ = minimize_if_active;
         Err("Taskbar window integration is only supported on Windows".to_string())
+    }
+}
+
+/// Launches a NEW instance (no arguments) of the application that owns a task window. The renderer
+/// never sees a process path: it is resolved here from the window handle.
+#[tauri::command]
+#[specta::specta]
+pub async fn launch_task_window_instance(
+    window: tauri::WebviewWindow,
+    hwnd: String,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "launch_task_window_instance")?;
+    (crate::ipc::blocking::run_blocking("launch_task_window_instance", move || {
+        launch_task_window_instance_blocking(hwnd)
+    })
+    .await)
+        .map_err(IpcError::from)
+}
+
+fn launch_task_window_instance_blocking(hwnd: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = resolve_instance_launch_target(
+            &hwnd,
+            |hwnd| {
+                // The latest published snapshot (or a fresh scan when stale).
+                windows::list_open_task_windows().is_ok_and(|listed| {
+                    listed
+                        .iter()
+                        .any(|window| hwnd_strings_match(&window.hwnd, hwnd))
+                })
+            },
+            task_window_process_path,
+            reject_internal_shell_process_path,
+        )?;
+        // Same audited launcher as `launch_app_path` (protocol/extension checks, ShellExecute on an
+        // STA worker). Sends no window message, so a hung target cannot block it; an elevated
+        // target either starts through the shell's normal UAC flow or fails with an error.
+        crate::shell_paths::launch_app_path_blocking(target)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = hwnd;
+        Err("Taskbar window integration is only supported on Windows".to_string())
+    }
+}
+
+/// Handle equality by numeric value (so formatting differences cannot matter).
+#[cfg(target_os = "windows")]
+fn hwnd_strings_match(left: &str, right: &str) -> bool {
+    matches!((left.parse::<isize>(), right.parse::<isize>()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Validates the handle (well-formed and currently a listed taskbar window) and resolves the
+/// executable to launch; never our own executable.
+#[cfg(target_os = "windows")]
+fn resolve_instance_launch_target(
+    hwnd: &str,
+    is_listed: impl FnOnce(&str) -> bool,
+    lookup: impl FnOnce(&str) -> Result<std::path::PathBuf, String>,
+    is_internal: impl FnOnce(&std::path::Path) -> Result<bool, String>,
+) -> Result<String, String> {
+    parse_hwnd(hwnd)?;
+    if !is_listed(hwnd) {
+        return Err("Task window is not a listed taskbar window".to_string());
+    }
+    let path = lookup(hwnd)?;
+    if is_internal(&path)? {
+        return Err("Refusing to launch another JasonShell instance from the taskbar".to_string());
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(all(target_os = "windows", test))]
+mod launch_instance_tests {
+    use super::{hwnd_strings_match, resolve_instance_launch_target, same_executable_path};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn invalid_hwnd_is_rejected_before_any_lookup() {
+        let got = resolve_instance_launch_target(
+            "not-a-handle",
+            |_| panic!("listing must not run"),
+            |_| panic!("lookup must not run"),
+            |_| Ok(false),
+        );
+        assert!(got.unwrap_err().contains("Invalid window handle"));
+    }
+
+    #[test]
+    fn unlisted_window_is_rejected_before_path_resolution() {
+        let got = resolve_instance_launch_target(
+            "42",
+            |_| false,
+            |_| panic!("lookup must not run"),
+            |_| Ok(false),
+        );
+        assert!(got.unwrap_err().contains("not a listed taskbar window"));
+    }
+
+    #[test]
+    fn path_resolution_failure_is_propagated() {
+        let got = resolve_instance_launch_target(
+            "42",
+            |_| true,
+            |_| Err("Process image path unavailable".to_string()),
+            |_| Ok(false),
+        );
+        assert_eq!(got, Err("Process image path unavailable".to_string()));
+    }
+
+    #[test]
+    fn own_executable_is_refused() {
+        let got = resolve_instance_launch_target(
+            "42",
+            |_| true,
+            |_| Ok(PathBuf::from("C:\\app\\jasonshell.exe")),
+            |_| Ok(true),
+        );
+        assert!(got.unwrap_err().contains("Refusing"));
+    }
+
+    #[test]
+    fn resolved_path_is_returned() {
+        let got = resolve_instance_launch_target(
+            "42",
+            |_| true,
+            |_| Ok(PathBuf::from("C:\\apps\\notepad.exe")),
+            |_| Ok(false),
+        );
+        assert_eq!(got, Ok("C:\\apps\\notepad.exe".to_string()));
+    }
+
+    #[test]
+    fn hwnd_match_is_numeric() {
+        assert!(hwnd_strings_match("42", "042"));
+        assert!(!hwnd_strings_match("42", "43"));
+        assert!(!hwnd_strings_match("x", "x"));
+    }
+
+    #[test]
+    fn executable_path_compare_ignores_case_verbatim_prefix_and_slashes() {
+        assert!(same_executable_path(
+            Path::new("C:\\Apps\\Jason.EXE"),
+            Path::new("\\\\?\\c:\\apps\\jason.exe")
+        ));
+        assert!(same_executable_path(
+            Path::new("C:/apps/jason.exe"),
+            Path::new("c:\\APPS\\jason.exe")
+        ));
+        assert!(!same_executable_path(
+            Path::new("C:\\apps\\jason.exe"),
+            Path::new("C:\\apps\\other.exe")
+        ));
+    }
+
+    #[test]
+    fn current_exe_matches_itself_through_a_differently_cased_path() {
+        let exe = std::env::current_exe().unwrap();
+        let shouty = PathBuf::from(exe.to_string_lossy().to_uppercase());
+        assert!(same_executable_path(&exe, &shouty));
     }
 }
 
@@ -431,7 +608,26 @@ pub(super) fn reject_internal_shell_process_path(
 ) -> Result<bool, String> {
     let current_exe = std::env::current_exe()
         .map_err(|error| format!("Current JasonShell executable path is unavailable: {error}"))?;
-    Ok(target_path == current_exe)
+    Ok(same_executable_path(target_path, &current_exe))
+}
+
+/// Path identity for the "is this our own exe" guard: canonicalized when possible (resolves
+/// links and 8.3 names), `\\?\` verbatim prefix stripped, compared case-insensitively.
+#[cfg(target_os = "windows")]
+fn same_executable_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    normalized_exe_path(left) == normalized_exe_path(right)
+}
+
+#[cfg(target_os = "windows")]
+fn normalized_exe_path(path: &std::path::Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy().replace('/', "\\");
+    let text = text
+        .strip_prefix("\\\\?\\UNC\\")
+        .map(|rest| format!("\\\\{rest}"))
+        .or_else(|| text.strip_prefix("\\\\?\\").map(str::to_string))
+        .unwrap_or(text);
+    text.to_lowercase()
 }
 
 #[cfg(target_os = "windows")]

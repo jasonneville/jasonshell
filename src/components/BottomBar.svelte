@@ -11,6 +11,7 @@
   import { TaskGalleryController } from '../features/bottom-bar/taskbarGallery.svelte';
   import { TaskbarModel } from '../features/bottom-bar/taskbarModel.svelte';
   import { TaskPreviewController } from '../features/bottom-bar/taskbarPreview.svelte';
+  import { TaskbarWarmClock } from '../features/bottom-bar/taskbarWarmClock';
   import { QuickLaunchController } from '../features/bottom-bar/taskbarQuickLaunch.svelte';
   import { TaskGroupDragController } from '../features/bottom-bar/taskGroupDrag.svelte';
   import { TaskStripController } from '../features/bottom-bar/taskStrip.svelte';
@@ -31,7 +32,9 @@
   const secondary = $derived(variant === 'secondary');
 
   const resize = new ShellBarResizeController('bottom');
-  const preview = new TaskPreviewController();
+  // One cold/warm hover clock: moving between a tile preview and a capsule gallery stays warm.
+  const warmClock = new TaskbarWarmClock();
+  const preview = new TaskPreviewController(warmClock);
   // The controllers reference each other; every cross call happens after construction.
   const model: TaskbarModel = new TaskbarModel({
     hidePreview: () => preview.hide(),
@@ -52,6 +55,7 @@
     }
   });
   const gallery: TaskGalleryController = new TaskGalleryController({
+    clock: warmClock,
     group: (key) => model.groups.find((group) => group.key === key),
     isCapsule: (group) => strip.display(group) === 'capsule',
     capsuleElement: (key) => strip.capsuleElement(key),
@@ -146,12 +150,16 @@
   };
 </script>
 
-<svelte:window onkeydown={handleGlobalKeydown} />
+<svelte:window
+  onkeydown={handleGlobalKeydown}
+  onkeydowncapture={() => preview.setPointerModality(false)}
+  onpointerdowncapture={() => preview.setPointerModality(true)}
+/>
 
 {#if secondary}
 <SecondaryTaskStrip monitorKey={readMonitorKey()} />
 {:else}
-<div class="surface bottom-bar" {@attach trackRoot} style={`--bottom-bar-height-logical: ${resize.heightLogical}px; --preview-connector-left: ${preview.connector?.left ?? 0}px; --preview-connector-width: ${preview.connector?.width ?? 0}px; --preview-connector-color: ${preview.connector?.color ?? 'transparent'};`}>
+<div class="surface bottom-bar" {@attach trackRoot} style={`--bottom-bar-height-logical: ${resize.heightLogical}px; --preview-connector-left: ${preview.connector?.left ?? 0}px; --preview-connector-width: ${preview.connector?.width ?? 0}px; --preview-connector-color: transparent;`}>
   {#if !resize.locked}
     <MeltActionButton
       class="bar-resize-handle bottom-bar-resize-handle"

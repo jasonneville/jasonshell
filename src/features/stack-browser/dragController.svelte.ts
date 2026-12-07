@@ -187,8 +187,10 @@ export class DragController {
   private dropTarget(session: LocalDragSession, x: number, y: number): StackEntry | null {
     const core = this.core;
     if (!this.canDropLocally(session)) return null;
-    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[role="row"][data-stack-entry-path]');
-    if (!row || row.getAttribute('aria-disabled') === 'true' || row.parentElement !== core.dom.detailsBody || !session.grid.contains(row)) return null;
+    // Details rows sit directly in the body; Spread cells are gridcells inside per-cell rows.
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[role="row"][data-stack-entry-path], .stack-spread-cell[data-stack-entry-path]');
+    const placed = row?.classList.contains('stack-spread-cell') ? true : row?.parentElement === core.dom.detailsBody;
+    if (!row || row.getAttribute('aria-disabled') === 'true' || !placed || !session.grid.contains(row)) return null;
     const destination = core.view.entries.find((entry) => entry.path === row.dataset.stackEntryPath);
     if (!destination || destination.entryType !== 'Folder' || destination.isSymlink || destination.isReparsePoint ||
         destination.path === session.folderPath || session.paths.includes(destination.path) ||

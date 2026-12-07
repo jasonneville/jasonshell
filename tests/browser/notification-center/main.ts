@@ -9,7 +9,7 @@ import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
 // PRD-32 journey: the PRODUCTION NotificationCenterSurface behind the real @tauri-apps/api transport, as window
 // `notification-center`. Mocked: the `notification-center` feed (frames are produced here exactly like Rust would after each
 // command: dismiss/clear/mark-read/DND each republish the snapshot) and every command (recorded in `fixture.ledger`).
-// `?access=denied|unavailable`, `?dnd=1`, `?focus=quietHours`, `?empty=1`, `?failDismiss=1` seed the first frame;
+// `?access=denied|unavailable`, `?dnd=1`, `?focus=quietHours`, `?empty=1`, `?failDismiss=1`, `?failActivate=1` seed the first frame;
 // `?noIcons=1` sends every entry with `iconUrl: ''`; `?unread=N` makes the newest N entries unread (default: all).
 // Icon URLs are `http://icon.localhost/<32 hex>`; the spec harness routes them to a placeholder image (context.route).
 // Real: layout, focus, clicks, keyboard and the production stylesheets.
@@ -51,6 +51,15 @@ mockIPC((command, args) => {
   switch (command) {
     case 'dismiss_notification': {
       if (params.get('failDismiss') === '1') throw { code: 'notFound', message: 'gone' };
+      const at = entries.findIndex((entry) => entry.id === payload.id);
+      if (at < 0) throw { code: 'notFound', message: 'unknown id' };
+      entries.splice(at, 1);
+      republish();
+      return undefined;
+    }
+    case 'activate_notification': {
+      // Rust: authorize, open the source, remove the entry and republish; the flyout hide is Rust's too (not recorded here).
+      if (params.get('failActivate') === '1') throw { code: 'notFound', message: 'gone' };
       const at = entries.findIndex((entry) => entry.id === payload.id);
       if (at < 0) throw { code: 'notFound', message: 'unknown id' };
       entries.splice(at, 1);

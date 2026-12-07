@@ -82,6 +82,49 @@
   --js-bg-bar: var(--js-color-surface-raised);
   --js-bg-control: var(--js-color-control);
   --js-bg-active: var(--js-color-control-active);
+  /* Component theme slots: each aliases the generic role it replaces so defaults stay pixel-identical. */
+  /* Taskbar */
+  --js-taskbar-bg: var(--js-bg-bar);
+  --js-taskbar-border: var(--js-color-border-soft);
+  --js-taskbar-item-tint: var(--js-color-text);
+  --js-taskbar-item-border: var(--js-color-border);
+  --js-taskbar-item-text: var(--js-color-text);
+  --js-taskbar-item-text-muted: var(--js-color-text-muted);
+  --js-taskbar-item-pressed-bg: var(--js-color-control-active);
+  --js-taskbar-item-active-tint: var(--js-color-accent);
+  --js-taskbar-group-active-bg: var(--js-color-selected);
+  --js-taskbar-group-active-border: var(--js-color-accent-border);
+  --js-taskbar-activity: var(--js-color-accent);
+  --js-taskbar-attention: var(--js-status-warning);
+  --js-taskbar-toast: var(--js-color-warning-border);
+  --js-taskbar-launcher-bg: var(--js-color-surface-overlay);
+  --js-taskbar-launcher-text: var(--js-color-text-muted);
+  /* Top bar */
+  --js-topbar-bg: var(--js-bg-bar);
+  --js-topbar-border: var(--js-color-border-soft);
+  --js-topbar-button-text: var(--js-color-text);
+  --js-topbar-button-hover-bg: var(--js-color-control-hover);
+  --js-topbar-button-hover-border: var(--js-color-accent-border);
+  --js-topbar-clock-text: var(--js-color-text);
+  --js-topbar-clock-date: var(--js-color-text-muted);
+  --js-topbar-island-accent: var(--js-color-accent);
+  --js-topbar-complete: var(--js-color-accent);
+  /* Notifications */
+  --js-notification-bell: var(--js-color-text);
+  --js-notification-badge-bg: var(--js-color-accent);
+  --js-notification-flyout-bg: var(--js-color-surface-raised);
+  --js-notification-flyout-border: var(--js-color-border);
+  --js-notification-toast-bg: var(--js-bg-surface);
+  --js-notification-toast-border: var(--js-color-border-soft);
+  --js-notification-toast-success: var(--js-status-success);
+  --js-notification-toast-failed: var(--js-status-error);
+  /* Terminal */
+  --js-terminal-header-bg: var(--js-bg-bar);
+  --js-terminal-tab-text: var(--js-color-text-muted);
+  --js-terminal-tab-active-tint: var(--js-color-accent);
+  --js-terminal-tab-active-text: var(--js-color-text-strong);
+  --js-terminal-pane-focus-border: var(--js-color-accent-border);
+  --js-terminal-cursor: var(--js-color-accent);
   --js-scrollbar-thumb: rgba(238, 243, 255, 0.36);
   --js-scrollbar-track: rgba(238, 243, 255, 0.05);
   font-family: var(--js-font-sans);
@@ -1161,6 +1204,45 @@
   --js-bg-active: var(--js-custom-bg-active);
   --js-scrollbar-thumb: var(--js-custom-scrollbar-thumb);
   --js-scrollbar-track: var(--js-custom-scrollbar-track);
+  /* Component theme slots */
+  --js-taskbar-bg: var(--js-custom-taskbar-bg);
+  --js-taskbar-border: var(--js-custom-taskbar-border);
+  --js-taskbar-item-tint: var(--js-custom-taskbar-item-tint);
+  --js-taskbar-item-border: var(--js-custom-taskbar-item-border);
+  --js-taskbar-item-text: var(--js-custom-taskbar-item-text);
+  --js-taskbar-item-text-muted: var(--js-custom-taskbar-item-text-muted);
+  --js-taskbar-item-pressed-bg: var(--js-custom-taskbar-item-pressed-bg);
+  --js-taskbar-item-active-tint: var(--js-custom-taskbar-item-active-tint);
+  --js-taskbar-group-active-bg: var(--js-custom-taskbar-group-active-bg);
+  --js-taskbar-group-active-border: var(--js-custom-taskbar-group-active-border);
+  --js-taskbar-activity: var(--js-custom-taskbar-activity);
+  --js-taskbar-attention: var(--js-custom-taskbar-attention);
+  --js-taskbar-toast: var(--js-custom-taskbar-toast);
+  --js-taskbar-launcher-bg: var(--js-custom-taskbar-launcher-bg);
+  --js-taskbar-launcher-text: var(--js-custom-taskbar-launcher-text);
+  --js-topbar-bg: var(--js-custom-topbar-bg);
+  --js-topbar-border: var(--js-custom-topbar-border);
+  --js-topbar-button-text: var(--js-custom-topbar-button-text);
+  --js-topbar-button-hover-bg: var(--js-custom-topbar-button-hover-bg);
+  --js-topbar-button-hover-border: var(--js-custom-topbar-button-hover-border);
+  --js-topbar-clock-text: var(--js-custom-topbar-clock-text);
+  --js-topbar-clock-date: var(--js-custom-topbar-clock-date);
+  --js-topbar-island-accent: var(--js-custom-topbar-island-accent);
+  --js-topbar-complete: var(--js-custom-topbar-complete);
+  --js-notification-bell: var(--js-custom-notification-bell);
+  --js-notification-badge-bg: var(--js-custom-notification-badge-bg);
+  --js-notification-flyout-bg: var(--js-custom-notification-flyout-bg);
+  --js-notification-flyout-border: var(--js-custom-notification-flyout-border);
+  --js-notification-toast-bg: var(--js-custom-notification-toast-bg);
+  --js-notification-toast-border: var(--js-custom-notification-toast-border);
+  --js-notification-toast-success: var(--js-custom-notification-toast-success);
+  --js-notification-toast-failed: var(--js-custom-notification-toast-failed);
+  --js-terminal-header-bg: var(--js-custom-terminal-header-bg);
+  --js-terminal-tab-text: var(--js-custom-terminal-tab-text);
+  --js-terminal-tab-active-tint: var(--js-custom-terminal-tab-active-tint);
+  --js-terminal-tab-active-text: var(--js-custom-terminal-tab-active-text);
+  --js-terminal-pane-focus-border: var(--js-custom-terminal-pane-focus-border);
+  --js-terminal-cursor: var(--js-custom-terminal-cursor);
 }
 
 /* Fixed identity colours. They are not editable palette inputs (the generator reads only the

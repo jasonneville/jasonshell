@@ -91,7 +91,7 @@ test('inline gallery uses guarded sync rather than on-demand separate preview', 
   assert.match(gallerySource, /requestId/);
   // Legacy native preview routes still must pass caller generations through safely.
   assert.match(nativeGallerySource, /request_id: args\.request_id/);
-  assert.match(nativeGallerySource, /hide_task_window_preview\(\s*app_handle,\s*state,\s*crate::ipc::wire::SafeU64\(request_id\)/);
+  assert.match(nativeGallerySource, /hide_task_window_preview\(\s*app_handle,\s*state,\s*Some\(crate::ipc::wire::SafeU64\(request_id\)\)/);
   assert.doesNotMatch(nativeGallerySource, /let request_id = task_preview::next_task_preview_request_id\(&state\)\?/);
   assert.match(gallerySource, /panelElement\?\.focus\(\)/);
   assert.doesNotMatch(gallerySource, /rowButtons\[focusedIndex\]\?\.focus\(\);\s*\n\s*\}\);/);
@@ -119,7 +119,7 @@ test('closing a gallery preview retains the gallery until snapshot count leaves 
 test('hover-open gallery does not steal native focus', () => {
   assert.match(nativeGallerySource, /ShowWindow\(hwnd, SW_SHOWNOACTIVATE\)/);
   assert.match(nativeGallerySource, /show_task_gallery_window\(gallery, focus_gallery\)/);
-  assert.match(nativeGallerySource, /if focus_gallery && !same_session \{[\s\S]*?gallery\.set_focus\(\)/);
+  assert.match(nativeGallerySource, /if !same_session \{\s*show_task_gallery_window\(gallery, focus_gallery\)\?;\s*\}[\s\S]*?\/\/ H7[\s\S]*?if focus_gallery \{\s*gallery\.set_focus\(\)/);
   assert.match(gallerySource, /if \(!sameNonce && incoming\.focusGallery\) panelElement\?\.focus\(\)/);
 });
 

@@ -1,5 +1,5 @@
 import { loadSavedThemeState, persistThemeSelection, type SavedThemeState } from './themePersistence.js';
-import { THEME_PALETTE_TOKENS, getPresetThemePalette, getThemePaletteColorLayers, resolveThemePaletteColor, validateCustomTheme, type CustomTheme } from './themePalette.js';
+import { THEME_PALETTE_TOKENS, getPresetThemePalette, isComponentSlotToken, getThemePaletteColorLayers, resolveThemePaletteColor, validateCustomTheme, type CustomTheme } from './themePalette.js';
 import { installThemePreviewSync, previewSelectionGuard, requestPreviewSelection, currentPreviewTheme, reportThemeSyncError } from './themePreview.js';
 import { paintBackdropTint } from './backdropPaint.js';
 import { uiState } from './uiState.js';
@@ -192,7 +192,13 @@ export function applyThemeToElement(value: string | CustomTheme, element: ThemeD
     .replace(/^(#[0-9a-f]{6})[0-9a-f]{2}$|^(#[0-9a-f]{3})[0-9a-f]$/i, '$1$2')
     .replace(/^rgba\((.*),[^,]*\)$/, 'rgb($1)');
   for (const [name, color] of [...Object.entries(theme.palette), ['--js-focus-color', focusColor]]) {
-    element.style?.setProperty?.(name.replace('--js-', '--js-custom-'), color.replace(/var\((--js-[\w-]+)\)/g, (_match, ref: string) => `var(${ref.replace('--js-', '--js-custom-')})`));
+    // A component slot still linked to a generic role resolves through the LIVE role (not its custom input), so
+    // reduced-transparency and forced-colors overrides on the role flow through; edited slots stay fixed.
+    const linkedRole = isComponentSlotToken(name) ? color.match(/^var\((--js-[\w-]+)\)$/)?.[1] : undefined;
+    const value = linkedRole && !isComponentSlotToken(linkedRole)
+      ? color
+      : color.replace(/var\((--js-[\w-]+)\)/g, (_match, ref: string) => `var(${ref.replace('--js-', '--js-custom-')})`);
+    element.style?.setProperty?.(name.replace('--js-', '--js-custom-'), value);
   }
   paintBackdropTint(element, theme.palette);
 }

@@ -35,20 +35,44 @@ pub fn panel_rect(
     anchor_width_logical: f64,
     scale: f64,
 ) -> PxRect {
+    anchored_rect(
+        top_bar,
+        work_area,
+        anchor_left_logical,
+        anchor_width_logical,
+        scale,
+        PANEL_WIDTH_LOGICAL,
+        PANEL_HEIGHT_LOGICAL,
+        PANEL_MARGIN_LOGICAL,
+    )
+}
+
+/// [`panel_rect`] with the size and margin as parameters (the network card window reuses the same rules).
+#[allow(clippy::too_many_arguments)]
+pub fn anchored_rect(
+    top_bar: PxRect,
+    work_area: PxRect,
+    anchor_left_logical: f64,
+    anchor_width_logical: f64,
+    scale: f64,
+    width_logical: f64,
+    height_logical: f64,
+    margin_logical: f64,
+) -> PxRect {
     let scale = if scale.is_finite() && scale > 0.0 {
         scale
     } else {
         1.0
     };
-    let margin = px(PANEL_MARGIN_LOGICAL, scale);
+    let margin = px(margin_logical, scale);
     let work_left = i64::from(work_area.left);
     let work_right = i64::from(work_area.right);
     let work_width = work_right.saturating_sub(work_left);
 
-    let width = px(PANEL_WIDTH_LOGICAL, scale)
+    let width = px(width_logical, scale)
         .min(work_width.saturating_sub(margin.saturating_mul(2)))
         .max(1);
-    let height = px(PANEL_HEIGHT_LOGICAL, scale).max(1);
+    let height = px(height_logical, scale).max(1);
 
     let anchor_mid = px(anchor_left_logical + anchor_width_logical / 2.0, scale);
     let midpoint = i64::from(top_bar.left).saturating_add(anchor_mid);

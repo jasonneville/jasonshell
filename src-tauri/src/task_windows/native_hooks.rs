@@ -464,7 +464,14 @@ fn handle_event(event: HookEvent) {
     };
     if taskbar_native_hooks_enabled_from_env() {
         process_native_signal(event.event, event.hwnd);
-        super::windows::request_taskbar_snapshot_refresh_native(Instant::now());
+        if event.event == NativeTaskbarLifecycleEvent::NameChange {
+            // A title change may come with a new icon: ask WM_GETICON again for this window only.
+            super::icons::invalidate_wm_geticon(event.hwnd);
+        }
+        super::windows::request_taskbar_snapshot_refresh_native(
+            Instant::now(),
+            scan_event_for(event.event),
+        );
     }
     if let Some(state) = STATE.get() {
         if let Ok(mut guard) = state.lock() {
@@ -492,6 +499,26 @@ fn handle_event(event: HookEvent) {
             signal, event.hwnd, event.timestamp_ms
         );
         let _ = io::stdout().flush();
+    }
+}
+
+/// Burst class for the scan debounce: only NAMECHANGE is delayed beyond the 30 ms coalesce.
+fn scan_event_for(event: NativeTaskbarLifecycleEvent) -> super::scan_policy::NativeEvent {
+    use super::scan_policy::NativeEvent;
+    match event {
+        NativeTaskbarLifecycleEvent::NameChange => NativeEvent::NameChange,
+        NativeTaskbarLifecycleEvent::Create | NativeTaskbarLifecycleEvent::Show => {
+            NativeEvent::Create
+        }
+        NativeTaskbarLifecycleEvent::Destroy | NativeTaskbarLifecycleEvent::Hide => {
+            NativeEvent::Destroy
+        }
+        NativeTaskbarLifecycleEvent::MinimizeStart | NativeTaskbarLifecycleEvent::MinimizeEnd => {
+            NativeEvent::Minimize
+        }
+        NativeTaskbarLifecycleEvent::Flash | NativeTaskbarLifecycleEvent::Foreground => {
+            NativeEvent::Foreground
+        }
     }
 }
 

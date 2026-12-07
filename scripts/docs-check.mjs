@@ -35,8 +35,34 @@ export function relativeLinks(markdown) {
   return out.filter(Boolean);
 }
 
+export const SPEC_ENTRY_MAX = 1200;
+
+/**
+ * Entries (bullets or paragraphs, one per line) longer than `max` characters. Fenced code blocks and
+ * table rows are skipped. Structural cap only: keeps master_spec.md a reference, not a change ledger.
+ */
+export function oversizedSpecEntries(text, max = SPEC_ENTRY_MAX) {
+  const out = [];
+  let inFence = false;
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      return;
+    }
+    if (inFence || line.trimStart().startsWith('|')) return;
+    if (line.length > max) out.push({ line: index + 1, length: line.length });
+  });
+  return out;
+}
+
 export function checkDocs(root = ROOT) {
   const problems = [];
+  const spec = join(root, 'master_spec.md');
+  if (existsSync(spec)) {
+    for (const e of oversizedSpecEntries(readFileSync(spec, 'utf8'))) {
+      problems.push(`master_spec.md:${e.line}: entry is ${e.length} chars (cap ${SPEC_ENTRY_MAX}); move detail to module docs or docs/archive/`);
+    }
+  }
   for (const file of REQUIRED_FILES) {
     if (!existsSync(join(root, file))) problems.push(`required file missing: ${file}`);
   }

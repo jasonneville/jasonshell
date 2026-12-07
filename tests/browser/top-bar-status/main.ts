@@ -1,5 +1,6 @@
 import '../../../src/app.css';
 import { mount } from 'svelte';
+import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import TopBar from '../../../src/components/TopBar.svelte';
 import { defaultShellSettings } from '../../../src/lib/settings';
@@ -34,6 +35,20 @@ const { feed, handle } = createBridgeFeed('top-bar', {
   'system-status': initialStatus
 }, {});
 
+// Network hover card: `get_network_details` is answered from this mutable value (the spec swaps it through
+// `window.fixture.setNetworkDetails`; `undefined` makes the command reject like a failed Win32 read).
+let networkDetails: unknown = {
+  connectivity: 'internet',
+  metered: false,
+  primary: {
+    kind: 'wifi', name: 'Wi-Fi', description: 'Intel(R) Wi-Fi 6 AX201 160MHz', linkSpeedBps: 866_000_000,
+    ipv4: '192.168.1.23/24', ipv6: '2001:db8::42', gateway: '192.168.1.1', dns: ['1.1.1.1', '8.8.8.8'],
+    wifi: { ssid: 'Home-5G', signalQuality: 87, band: '5 GHz', channel: 44, standard: 'Wi-Fi 6', security: 'WPA3' }
+  },
+  wifi: 'connected',
+  ethernet: 'absent'
+};
+
 const ledger: Array<{ command: string; args: unknown }> = [];
 mockWindows('top-bar');
 mockIPC((command, args) => {
@@ -45,6 +60,11 @@ mockIPC((command, args) => {
     case 'resize_shell_bar': return payload.request;
     case 'toggle_stack_popup': return true;
     case 'show_process_manager': return undefined;
+    case 'show_network_card': return undefined;
+    case 'hide_network_card': return undefined;
+    case 'get_network_details':
+      if (networkDetails === undefined) throw new Error('GetAdaptersAddresses failed');
+      return structuredClone(networkDetails);
     default: return undefined;
   }
 }, { shouldMockEvents: true });
@@ -54,6 +74,11 @@ uiState().start();
 const host = window as unknown as Record<string, unknown>;
 host.fixture = {
   ledger,
+  /** Rust dismissed the card window (`network-card:closed` goes to the top bar). */
+  closeCard: () => emit('network-card:closed'),
+  /** The card window's pointer report, as the Rust relay delivers it to the top bar. */
+  cardHover: (state: string) => emit('network-card:hover', { state }),
+  setNetworkDetails: (value: unknown) => { networkDetails = value; },
   calls: (command: string) => ledger.filter((entry) => entry.command === command),
   publish: (payload: unknown) => feed.publish('system-status', payload),
   fail: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('system-status', code),

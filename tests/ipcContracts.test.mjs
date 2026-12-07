@@ -251,3 +251,48 @@ test('dynamic snip windows keep their globs and hold only snip commands plus eve
     }
   }
 });
+
+test('get_network_details is a top-bar-only async command (hover card details; never on a shared or feed surface)', () => {
+  const entry = commands.find((command) => command.name === 'get_network_details');
+  assert.ok(entry, 'get_network_details is registered in src-tauri/ipc/commands.json');
+  assert.deepEqual(entry.windows, ['top-bar']);
+  assert.equal(entry.thread, 'async');
+  assert.equal(entry.path, 'system_status::get_network_details');
+  assert.ok(!entry.raw_response, 'typed in the generated bindings');
+  const capability = readJson(path.join(generatedDir, labelFile('top-bar')));
+  assert.ok(capability.permissions.includes(permissionId('get_network_details')), 'top-bar capability grants it');
+  for (const file of readdirSync(generatedDir).filter((name) => name !== labelFile('top-bar'))) {
+    assert.ok(!readJson(path.join(generatedDir, file)).permissions.includes(permissionId('get_network_details')), `${file} must not hold it`);
+  }
+  assert.equal(generatedCommandNames.get('getNetworkDetails'), 'get_network_details');
+});
+
+test('show_network_card and hide_network_card are top-bar-only and the network-card window holds no data command', () => {
+  for (const name of ['show_network_card', 'hide_network_card']) {
+    const entry = commands.find((command) => command.name === name);
+    assert.ok(entry, `${name} is registered in src-tauri/ipc/commands.json`);
+    assert.deepEqual(entry.windows, ['top-bar'], name);
+    assert.equal(entry.path, `network_card::${name}`);
+    assert.ok(!entry.raw_response, `${name} typed in the generated bindings`);
+    assert.ok(readJson(path.join(generatedDir, labelFile('top-bar'))).permissions.includes(permissionId(name)), `${name} granted to the top bar`);
+  }
+  assert.equal(commands.find((command) => command.name === 'show_network_card').thread, 'async');
+  const held = readJson(path.join(generatedDir, labelFile('network-card'))).permissions;
+  assert.deepEqual(new Set(held), new Set(['allow-surface-ready', 'allow-subscribe-state', 'allow-ack-state', 'allow-unsubscribe-state', 'allow-fit-network-card', 'allow-relay-shell-event', 'core:event:allow-listen', 'core:event:allow-unlisten']));
+  assert.equal(generatedCommandNames.get('showNetworkCard'), 'show_network_card');
+  assert.equal(generatedCommandNames.get('hideNetworkCard'), 'hide_network_card');
+});
+
+test('fit_network_card is callable only from the network-card window and relay_shell_event admits the card without widening anything else', () => {
+  const fit = commands.find((command) => command.name === 'fit_network_card');
+  assert.ok(fit, 'fit_network_card is registered in src-tauri/ipc/commands.json');
+  assert.deepEqual(fit.windows, ['network-card']);
+  assert.equal(fit.path, 'network_card::fit_network_card');
+  assert.ok(fit.thread, 'thread declared');
+  assert.ok(!fit.raw_response);
+  assert.equal(generatedCommandNames.get('fitNetworkCard'), 'fit_network_card');
+  assert.ok(!readJson(path.join(generatedDir, labelFile('top-bar'))).permissions.includes(permissionId('fit_network_card')), 'the top bar cannot resize the card');
+  const relay = commands.find((command) => command.name === 'relay_shell_event');
+  assert.ok(relay.windows.includes('network-card') && relay.windows.includes('top-bar'));
+  for (const label of ['bottom-bar', 'task-preview', 'tray-panel', 'search-panel']) assert.ok(relay.windows.includes(label), `${label} keeps the relay`);
+});

@@ -12,7 +12,7 @@
     isNativeLiveTaskPreviewPayload,
     type TaskPreviewPayload
   } from '../lib/taskbarPreview';
-  import { maximizeTaskWindow, requestTaskbarWindowsRefresh } from '../lib/taskbarWindows';
+  import { activateTaskWindow, requestTaskbarWindowsRefresh } from '../lib/taskbarWindows';
 
   let preview = $state.raw<TaskPreviewPayload | null>(null);
   let failedIconUrl = $state('');
@@ -36,11 +36,12 @@
     }
 
     try {
-      await maximizeTaskWindow(preview.hwnd);
+      // Same as a tile click on a non-active window: restore and focus at the window's own size (never maximize).
+      await activateTaskWindow(preview.hwnd, false);
       await requestTaskbarWindowsRefresh();
       await requestPreviewHide('immediate');
     } catch (error) {
-      console.error(`Failed to maximize task window ${preview.hwnd}`, error);
+      console.error(`Failed to activate task window ${preview.hwnd}`, error);
     }
   }
 

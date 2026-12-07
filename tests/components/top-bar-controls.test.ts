@@ -65,6 +65,28 @@ describe('native and hotkey events', () => {
     expect(count('show_command_panel')).toBe(1);
   });
 
+  it('a notification-center activation opens the panel targeted at that center entry and ignores a missing or empty id', async () => {
+    await mount();
+    await env.events.emit('notification-center:open-command-panel', { id: 'js:42' });
+    await waitFor(() => expect(count('show_command_panel')).toBe(1));
+    const request = env.ipc.argsOf('show_command_panel')[0].request as Record<string, unknown>;
+    expect(request.centerNotificationId).toBe('js:42');
+    expect(request.notificationId).toBeUndefined();
+    await env.events.emit('notification-center:open-command-panel', { id: '' });
+    await env.events.emit('notification-center:open-command-panel', {});
+    await settle();
+    expect(count('show_command_panel')).toBe(1);
+  });
+
+  it('a notification-center activation still opens the panel when the command button is absent (falls back to the search anchor)', async () => {
+    await mount();
+    document.querySelector('.command-button')?.remove();
+    expect(document.querySelector('.command-button')).toBeNull();
+    await env.events.emit('notification-center:open-command-panel', { id: 'js:9' });
+    await waitFor(() => expect(count('show_command_panel')).toBe(1));
+    expect((env.ipc.argsOf('show_command_panel')[0].request as Record<string, unknown>).centerNotificationId).toBe('js:9');
+  });
+
   it('the settings open request shows Settings anchored to the settings button as a toggle', async () => {
     await mount();
     await env.events.emit('settings:open-requested');

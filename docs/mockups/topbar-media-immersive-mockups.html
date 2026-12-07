@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell top bar: immersive media + stats popover (artwork backdrops)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --surface: rgb(13, 17, 27);
+    --raised: rgba(24, 30, 43, 0.985);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --control: rgba(255, 255, 255, 0.07);
+    --hover: rgba(255, 255, 255, 0.12);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    /* The current theme's accent in the user's screenshot is tan; production reads --js-fill-accent. */
+    --accent: #d9b88f;
+    --on-accent: #1d1608;
+    --ok: #5cd695;
+    --err: #ff7789;
+    --shadow-big: 0 18px 48px rgba(0, 0, 0, 0.6);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .page { max-width: 1560px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 980px; }
+  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; max-width: 1100px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent); }
+  .toc a.rec { color: var(--accent); border-color: rgba(217, 184, 143, .5); }
+
+  section.concept { margin-top: 52px; scroll-margin-top: 16px; }
+  .concept-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .concept-head .num { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+  .concept-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag.rec { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .why { margin: 0 0 4px; color: var(--muted); max-width: 1000px; }
+  .readability { margin: 0 0 14px; color: var(--muted); font-size: 12px; max-width: 1100px; }
+  .readability b { color: var(--text); font-weight: 600; }
+
+  .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(470px, 1fr)); gap: 22px 18px; align-items: start; }
+  .cell { min-width: 0; }
+  .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin: 0 0 6px 2px; }
+
+  /* ===================== shared popover pieces ===================== */
+  .pop {
+    position: relative; width: 470px; max-width: 100%; border-radius: var(--r-lg); overflow: hidden; isolation: isolate;
+    background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-big), var(--inset); color: var(--text);
+  }
+  .layer { position: absolute; inset: 0; pointer-events: none; }
+  .art { background-image: var(--art); background-size: cover; background-position: center; }
+  .wm {
+    position: absolute; right: 18px; bottom: -34px; font-size: 168px; line-height: 1; font-weight: 700;
+    color: rgba(255, 255, 255, .09); pointer-events: none; letter-spacing: -.04em;
+  }
+  .content { position: relative; z-index: 2; padding: 14px 16px; display: grid; gap: 12px; }
+
+  .meta { display: grid; gap: 2px; min-width: 0; }
+  .meta p { margin: 0; min-width: 0; }
+  .t { color: var(--strong); font-weight: 600; font-size: 14.5px; line-height: 1.32; overflow-wrap: anywhere;
+       display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .a { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .src { color: var(--subtle); font-size: 12px; display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .src::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .src.playing::before { background: var(--ok); }
+
+  /* Text that sits on artwork: brighter secondary colours plus a tight + soft shadow pair. */
+  .over-art .t { text-shadow: 0 1px 2px rgba(0, 0, 0, .6), 0 0 14px rgba(0, 0, 0, .35); }
+  .over-art .a { color: rgba(255, 255, 255, .84); text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+  .over-art .src { color: rgba(255, 255, 255, .7); text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+
+  .tp { display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .tp.start { justify-content: flex-start; }
+  .tp.end { justify-content: flex-end; }
+  .tb { width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--strong);
+        display: grid; place-items: center; cursor: pointer; padding: 0; transition: background .12s; }
+  .tb:hover { background: var(--hover); }
+  .tb svg { width: 20px; height: 20px; fill: currentColor; }
+  .tb.play { width: 42px; height: 42px; background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
+  .tb.play:hover { filter: brightness(1.08); }
+  .tp.sm { gap: 6px; } .tp.sm .tb { width: 32px; height: 32px; } .tp.sm .tb.play { width: 38px; height: 38px; }
+  /* On artwork the round skip buttons get a faint chip so their hit area reads as a control. */
+  .over-art .tb:not(.play) { background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
+  .over-art .tb:not(.play):hover { background: rgba(255, 255, 255, .18); }
+  .over-art .tb svg { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .5)); }
+
+  .rings { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+  .rings.flat { border-top: 0; padding-top: 0; }
+  .ring { --rc: var(--accent); display: grid; grid-template-areas: 'r l' 'r d'; grid-template-columns: 44px minmax(0, 1fr);
+          column-gap: 12px; align-items: center; min-width: 0; }
+  .ring.ram { --rc: var(--ok); }
+  .ring.alert { --rc: var(--err); }
+  .ring svg { grid-area: r; width: 44px; height: 44px; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 3.5; }
+  .ring .trk { stroke: rgba(255, 255, 255, .1); }
+  .ring .fl { stroke: var(--rc); stroke-linecap: round; }
+  .rv { grid-area: r; justify-self: center; font-size: 11.5px; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; }
+  .rl { grid-area: l; align-self: end; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
+  .rd { grid-area: d; align-self: start; font-size: 12px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ring.alert .rl, .ring.alert .rd { color: var(--err); }
+  .over-art .ring .trk { stroke: rgba(255, 255, 255, .17); }
+  .over-art .rl { color: rgba(255, 255, 255, .8); }
+  .over-art .rd { color: rgba(255, 255, 255, .62); }
+  .over-art .ring.alert .rl, .over-art .ring.alert .rd { color: #ff9aa8; }
+  .over-art .rings { border-top-color: rgba(255, 255, 255, .12); }
+
+  /* ===================== A. Blurred full-bleed ===================== */
+  .vA .bd { inset: -56px; filter: blur(34px) saturate(1.35) brightness(.62); }
+  .vA .scrim { background: linear-gradient(180deg, rgba(9, 11, 18, .38), rgba(9, 11, 18, .50) 50%, rgba(9, 11, 18, .72)); }
+  .vA .noise { opacity: .06; background-image: var(--grain); mix-blend-mode: overlay; }
+
+  /* ===================== B. Sharp hero over blurred bed ===================== */
+  .vB .bed { inset: -56px -56px auto -56px; height: 320px; filter: blur(40px) saturate(1.3) brightness(.45);
+             -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent); mask-image: linear-gradient(180deg, #000 55%, transparent); }
+  .vB .hero { position: relative; height: 196px; overflow: hidden; }
+  .vB .sharp { -webkit-mask-image: linear-gradient(180deg, #000 35%, transparent 100%); mask-image: linear-gradient(180deg, #000 35%, transparent 100%); }
+  .vB .hscrim { background: linear-gradient(180deg, rgba(9, 11, 18, .05) 0%, rgba(9, 11, 18, .25) 35%, rgba(10, 13, 21, .78) 72%, rgba(13, 17, 27, .96) 100%); }
+  .vB .hero-body { position: absolute; inset: auto 16px 12px 16px; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px; }
+  .vB .content { padding-top: 4px; }
+
+  /* ===================== C. Ambient glow (solid card) ===================== */
+  .vC .glow { inset: -80px -40px auto -40px; height: 300px; filter: blur(60px) saturate(1.7); opacity: .55;
+              -webkit-mask-image: radial-gradient(70% 70% at 50% 30%, #000 30%, transparent 75%); mask-image: radial-gradient(70% 70% at 50% 30%, #000 30%, transparent 75%); }
+  .vC .tintglow { background: radial-gradient(60% 50% at 50% 0%, color-mix(in srgb, var(--dom) 32%, transparent), transparent 70%); }
+  .vC .meta { text-align: center; justify-items: center; }
+  .vC .src { justify-content: center; }
+  .vC .content { padding-top: 22px; }
+
+  /* ===================== D. Edge bleed ===================== */
+  .vD .media { position: relative; min-height: 176px; }
+  .vD .edge { left: auto; width: 70%; filter: brightness(.82) saturate(1.1);
+              -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 55%); mask-image: linear-gradient(90deg, transparent 0%, #000 55%); }
+  .vD .dscrim { background: linear-gradient(90deg, rgba(13, 17, 27, .97) 34%, rgba(13, 17, 27, .62) 62%, rgba(13, 17, 27, .18)),
+                            linear-gradient(0deg, rgba(13, 17, 27, 1) 0%, transparent 30%); }
+  .vD .media .content { max-width: 66%; padding-top: 18px; padding-bottom: 16px; align-content: center; min-height: 176px; }
+  .vD .stats { position: relative; padding: 0 16px 14px; }
+
+  /* ===================== E. Frosted glass plates ===================== */
+  .vE { padding: 12px; display: grid; gap: 10px; }
+  .vE .full { filter: saturate(1.15) brightness(.85); }
+  .vE .plate { position: relative; z-index: 2; border-radius: 10px; padding: 12px 14px; display: grid; gap: 10px;
+               background: rgba(11, 14, 22, .58); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4);
+               border: 1px solid rgba(255, 255, 255, .12); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); }
+  .vE .plate.media { margin-top: 64px; }
+
+  /* ===================== F. Vinyl bleed ===================== */
+  .vF .bd { inset: -56px; filter: blur(36px) saturate(1.3) brightness(.4); }
+  .vF .media { position: relative; min-height: 186px; overflow: hidden; }
+  .vF .disc { position: absolute; right: -78px; top: 50%; width: 236px; height: 236px; margin-top: -118px; border-radius: 50%;
+              background: radial-gradient(circle, transparent 0 46px, rgba(255, 255, 255, .05) 46px 47px, transparent 47px),
+                          repeating-radial-gradient(circle, #121318 0 2px, #1b1c22 2px 3px);
+              box-shadow: 0 10px 30px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(255, 255, 255, .06);
+              animation: spin 7s linear infinite; }
+  .vF .disc::before { content: ''; position: absolute; inset: 70px; border-radius: 50%; background-image: var(--art); background-size: cover; background-position: center; box-shadow: 0 0 0 2px rgba(0, 0, 0, .5); }
+  .vF .disc::after { content: ''; position: absolute; inset: 112px; border-radius: 50%; background: #0b0c10; }
+  .vF .disc .sheen { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 30deg, transparent 0 15%, rgba(255, 255, 255, .07) 20%, transparent 28% 65%, rgba(255, 255, 255, .05) 70%, transparent 78%); }
+  .vF .fscrim { background: linear-gradient(90deg, rgba(9, 11, 18, .72) 40%, rgba(9, 11, 18, .25) 75%, transparent); }
+  .vF .media .content { max-width: 64%; min-height: 186px; align-content: center; }
+  .vF .stats { position: relative; z-index: 2; padding: 12px 16px 14px; background: rgba(9, 11, 18, .55); border-top: 1px solid rgba(255, 255, 255, .08); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ===================== G. Ken Burns + glass stats band ===================== */
+  .vG .kb { inset: -6%; filter: brightness(.74) saturate(1.1); animation: kb 26s ease-in-out infinite alternate; }
+  @keyframes kb { from { transform: scale(1.04) translate(-2%, -1.5%); } to { transform: scale(1.16) translate(2.5%, 2%); } }
+  .vG .gscrim { background: linear-gradient(180deg, rgba(9, 11, 18, .10) 0%, rgba(9, 11, 18, .35) 30%, rgba(9, 11, 18, .78) 62%, rgba(9, 11, 18, .88)); }
+  .vG .content { padding-top: 92px; }
+  .vG .wm { bottom: auto; top: -24px; }
+  .vG .band { position: relative; z-index: 2; padding: 12px 16px 14px; background: rgba(9, 11, 18, .5);
+              -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top: 1px solid rgba(255, 255, 255, .1); }
+
+  /* ===================== H. Duotone ===================== */
+  .vH .mono { filter: grayscale(1) contrast(1.12) brightness(.42) blur(1.5px); transform: scale(1.03); }
+  .vH .tone { background: linear-gradient(135deg, var(--dom), var(--dom2)); mix-blend-mode: color; opacity: .95; }
+  .vH .hscr { background: linear-gradient(180deg, rgba(9, 11, 18, .08), rgba(9, 11, 18, .38)); }
+
+  /* ===================== I. Banner + scrubber ===================== */
+  .vI .banner { position: relative; overflow: hidden; }
+  .vI .bd { inset: -40px; filter: blur(20px) saturate(1.4) brightness(.55); }
+  .vI .iscr { background: linear-gradient(90deg, rgba(9, 11, 18, .55), rgba(9, 11, 18, .25)); }
+  .vI .banner .content { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 16px 16px 18px; }
+  .vI .scrub { position: relative; z-index: 3; height: 4px; margin-top: -2px; background: rgba(255, 255, 255, .14); }
+  .vI .scrub i { position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--accent); border-radius: 0 2px 2px 0; }
+  .vI .scrub b { position: absolute; left: var(--p); top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--strong); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); opacity: 0; transition: opacity .12s; }
+  .vI .pop:hover .scrub b { opacity: 1; }
+  .vI .times { display: flex; justify-content: space-between; font-size: 11px; color: var(--subtle); font-variant-numeric: tabular-nums; padding: 6px 16px 0; }
+  .vI .lower { padding: 6px 16px 14px; }
+
+  /* ===================== J. Spotlight vignette ===================== */
+  .vJ .soft { inset: -12px; filter: blur(5px) saturate(1.2) brightness(.86); }
+  .vJ .spot { background:
+      radial-gradient(85% 75% at 30% 34%, rgba(8, 10, 16, .86) 0%, rgba(8, 10, 16, .66) 45%, rgba(8, 10, 16, .22) 100%),
+      linear-gradient(0deg, rgba(8, 10, 16, .82) 0%, transparent 38%); }
+
+  /* ===================== K. Palette-matched ===================== */
+  .vK { --accent: var(--tint); --on-accent: #120d08; }
+  .vK .bd { inset: -56px; filter: blur(38px) saturate(1.5) brightness(.5); }
+  .vK .kscr { background: linear-gradient(180deg, rgba(9, 11, 18, .28), rgba(9, 11, 18, .62)); }
+  .vK .ring.cpu { --rc: var(--tint); }
+  .vK .ring.alert { --rc: var(--err); }
+  .vK .tb.play { box-shadow: 0 0 0 4px color-mix(in srgb, var(--tint) 22%, transparent), 0 4px 18px color-mix(in srgb, var(--tint) 45%, transparent); }
+
+  /* ===================== L. Poster (art fills, text card docks bottom) ===================== */
+  .vL .media { position: relative; height: 210px; }
+  .vL .poster { filter: brightness(.9); }
+  .vL .dock { position: absolute; z-index: 2; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center;
+              padding: 10px 12px; border-radius: 10px; background: rgba(11, 14, 22, .82); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+              border: 1px solid rgba(255, 255, 255, .1); }
+  .vL .dock .t { -webkit-line-clamp: 1; line-clamp: 1; }
+
+  /* ===================== motion + forced colours ===================== */
+  .pop.paused .disc, .pop.paused .kb { animation-play-state: paused; }
+  @media (prefers-reduced-motion: reduce) {
+    .vF .disc, .vG .kb { animation: none !important; }
+    .tb { transition: none; }
+  }
+  @media (forced-colors: active) {
+    .layer, .wm, .disc { display: none; }
+    .ring .fl { stroke: Highlight; }
+    .over-art .t, .over-art .a, .over-art .src { text-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Immersive media + stats popover: artwork as the backdrop</h1>
+    <p>Twelve directions for the waveform popover in the top bar (<code style="font-family:var(--mono)">IslandPanelSurface.svelte</code>). The 80px initial tile goes away. The playing media's artwork (Spotify album art, a YouTube video thumbnail, anything Windows SMTC supplies) sits behind the title, artist, source and transport instead, and the CPU/RAM rings stay. Every card is the real 470px popover width.</p>
+    <p>Each row shows the same direction with three inputs: a <b style="color:var(--text)">bright, busy 16:9 YouTube-style thumbnail</b> (the hardest case, since it has its own big text), a <b style="color:var(--text)">square album cover</b> with a bright sun in the middle (shown with CPU in the alert state), and the <b style="color:var(--text)">fallback</b> for an app that gives SMTC no thumbnail. All artwork here is inline SVG or CSS gradients. Dark mode only.</p>
+    <div class="notes">
+      <b>Backend gap.</b> The media feed has no artwork today. <code>src-tauri/src/media_session.rs</code> reads <code>GlobalSystemMediaTransportControlsSessionMediaProperties</code> (title, artist, app) but never calls <code>Properties.Thumbnail()</code> → <code>IRandomAccessStreamReference.OpenReadAsync()</code>. To ship any of these directions, the backend needs to read that stream, downscale it (about 96 to 160px is plenty for a blurred bed; about 480px wide for the sharp-hero options), and hand it to the webview as a data URL or asset URL keyed by a track hash, with change detection so the image is not re-sent every tick. It could also compute the <b>dominant colour</b> and <b>mean luminance</b> there, which feed C, H and K and the adaptive scrim below. Option I's scrubber also needs <code>GetTimelineProperties()</code> (position and duration), which the backend does not read either.
+      <br><br>
+      <b>How readability is guaranteed.</b> Titles stay <code>--strong</code> white. Every direction caps how bright the art behind the text can get, using some mix of <code>brightness()</code>, a dark scrim and blur. Worst case is a pure-white pixel straight behind the title. Blending in sRGB, the surviving value is <code>v = brightness × (1 − scrimα)</code>. With v ≤ 0.47 (linear luminance ≈ 0.18), white text holds at least <b>4.5:1</b>. Example: A's top edge gives 0.62 × 0.62 = 0.38, about 6:1, and it gets darker further down. Blur averages out bright spots, so real art comes out well above the bound. The title also gets a 1–2px text shadow as insurance against fine detail. <b>Recommended production extra:</b> when the backend reports mean luminance above about 0.6, raise the scrim alpha by 0.1–0.15 (an adaptive scrim).
+    </div>
+    <nav class="toc" id="toc" aria-label="Directions"></nav>
+  </header>
+  <main id="root"></main>
+</div>
+
+<script>
+/* ---------------------------------------------------------------- artwork samples (inline SVG) */
+const svgUrl = (s) => `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(s).replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29')}")`;
+
+const ART_YT = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90' preserveAspectRatio='xMidYMid slice'>
+<defs>
+ <linearGradient id='sky' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#fff27a'/><stop offset='.55' stop-color='#ffc23d'/><stop offset='1' stop-color='#ff7a1a'/></linearGradient>
+ <radialGradient id='broth' cx='.5' cy='.4' r='.7'><stop offset='0' stop-color='#fff6dc'/><stop offset='1' stop-color='#eaa54c'/></radialGradient>
+ <radialGradient id='rays' cx='.62' cy='.55' r='.7'><stop offset='0' stop-color='#ffffff' stop-opacity='.9'/><stop offset='.5' stop-color='#ffffff' stop-opacity='0'/></radialGradient>
+</defs>
+<rect width='160' height='90' fill='url(#sky)'/>
+<rect width='160' height='90' fill='url(#rays)'/>
+<g fill='#ffffff' opacity='.35'><path d='M100 50 L160 0 L160 14Z'/><path d='M100 50 L130 0 L118 0Z'/><path d='M100 50 L160 40 L160 54Z'/><path d='M100 50 L70 0 L82 0Z'/></g>
+<rect x='0' y='64' width='160' height='26' fill='#8a4214'/>
+<rect x='0' y='64' width='160' height='3' fill='#c46a2a'/>
+<g transform='translate(34 30)'><circle r='9' fill='#f3c9a0'/><rect x='-10' y='-17' width='20' height='9' rx='3' fill='#ffffff'/><path d='M-16 40 Q-16 10 0 10 Q16 10 16 40Z' fill='#ffffff'/><rect x='-16' y='22' width='32' height='4' fill='#1f1f1f'/></g>
+<ellipse cx='100' cy='70' rx='34' ry='7' fill='#5c2a0b' opacity='.6'/>
+<path d='M68 52 Q100 96 132 52Z' fill='#e0301e'/>
+<path d='M70 54 Q100 90 130 54' fill='none' stroke='#ffffff' stroke-width='2' stroke-dasharray='3 3'/>
+<ellipse cx='100' cy='52' rx='32' ry='9' fill='url(#broth)'/>
+<g fill='none' stroke='#fff3a6' stroke-width='1.6' stroke-linecap='round'><path d='M78 52 q6 -5 12 0 t12 0 t12 0'/><path d='M82 55 q6 -4 12 0 t12 0 t10 0'/><path d='M86 49 q6 -4 12 0 t12 0'/></g>
+<ellipse cx='112' cy='50' rx='6' ry='4' fill='#ffffff'/><ellipse cx='112' cy='50' rx='3' ry='2.2' fill='#ff9a1a'/>
+<rect x='86' y='45' width='9' height='6' rx='1' fill='#3c7a2a'/>
+<g fill='none' stroke='#ffffff' stroke-width='2.4' stroke-linecap='round' opacity='.9'><path d='M92 40 q-4 -6 0 -12 t0 -12'/><path d='M102 40 q4 -6 0 -12 t0 -12'/><path d='M112 40 q-4 -6 0 -12 t0 -10'/></g>
+<g transform='rotate(-6 40 14)'><rect x='4' y='4' width='72' height='22' rx='3' fill='#e3141b' stroke='#111' stroke-width='1.5'/><text x='40' y='21' font-family='Arial Black,Arial,sans-serif' font-weight='900' font-size='15' text-anchor='middle' fill='#ffffff' stroke='#111' stroke-width='.8'>2 SEC!</text></g>
+<g transform='translate(136 76)'><rect x='-20' y='-7' width='40' height='14' rx='3' fill='#111111' opacity='.85'/><text x='0' y='4' font-family='Arial,sans-serif' font-size='9' font-weight='700' text-anchor='middle' fill='#ffffff'>12:04</text></g>
+</svg>`);
+
+const ART_ALBUM = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='xMidYMid slice'>
+<defs>
+ <linearGradient id='sk' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#1a0b3d'/><stop offset='.45' stop-color='#7b1f74'/><stop offset='.62' stop-color='#ff3d8b'/><stop offset='.66' stop-color='#ffb347'/></linearGradient>
+ <linearGradient id='sun' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#fff7a8'/><stop offset='1' stop-color='#ff4f8b'/></linearGradient>
+</defs>
+<rect width='100' height='100' fill='url(#sk)'/>
+<g fill='#ffffff'><circle cx='14' cy='12' r='.6'/><circle cx='30' cy='20' r='.5'/><circle cx='78' cy='9' r='.7'/><circle cx='88' cy='26' r='.5'/><circle cx='60' cy='15' r='.4'/></g>
+<circle cx='50' cy='52' r='22' fill='url(#sun)'/>
+<g fill='#7b1f74'><rect x='26' y='54' width='48' height='1.6'/><rect x='26' y='58' width='48' height='2'/><rect x='26' y='62.5' width='48' height='2.4'/><rect x='26' y='67' width='48' height='3'/></g>
+<path d='M0 66 L14 52 L24 60 L36 46 L50 62 L64 48 L78 58 L88 50 L100 60 L100 70 L0 70Z' fill='#2a0f4a'/>
+<rect x='0' y='68' width='100' height='32' fill='#12062a'/>
+<g stroke='#ff3db8' stroke-width='.6' opacity='.9'>
+ <line x1='0' y1='72' x2='100' y2='72'/><line x1='0' y1='76' x2='100' y2='76'/><line x1='0' y1='82' x2='100' y2='82'/><line x1='0' y1='90' x2='100' y2='90'/>
+ <line x1='50' y1='68' x2='50' y2='100'/><line x1='50' y1='68' x2='30' y2='100'/><line x1='50' y1='68' x2='70' y2='100'/><line x1='50' y1='68' x2='8' y2='100'/><line x1='50' y1='68' x2='92' y2='100'/><line x1='50' y1='68' x2='-14' y2='100'/><line x1='50' y1='68' x2='114' y2='100'/>
+</g>
+<text x='50' y='17' font-family='Georgia,serif' font-style='italic' font-size='8' text-anchor='middle' fill='#ffd6f0' letter-spacing='1.5'>HARBOR LIGHTS</text>
+</svg>`);
+
+const ART_WHITE = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>
+<rect width='100' height='100' fill='#f6f3ec'/>
+<circle cx='64' cy='40' r='18' fill='#ffd84d'/>
+<rect x='14' y='62' width='72' height='3' fill='#1a1a1a'/>
+<text x='14' y='80' font-family='Helvetica,Arial,sans-serif' font-size='7' font-weight='700' fill='#1a1a1a' letter-spacing='.6'>PAPER SUN</text>
+<text x='14' y='88' font-family='Helvetica,Arial,sans-serif' font-size='5' fill='#666'>quiet hours</text>
+</svg>`);
+
+const ART_BLACK = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>
+<rect width='100' height='100' fill='#050506'/>
+<circle cx='50' cy='50' r='26' fill='none' stroke='#2a2a33' stroke-width='1'/>
+<circle cx='50' cy='50' r='1.4' fill='#c9c9d6'/>
+</svg>`);
+
+const GRAIN = svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='120' height='120' filter='url(#n)'/></svg>`);
+document.documentElement.style.setProperty('--grain', GRAIN);
+
+/* Fallback when SMTC supplies no thumbnail: a mesh gradient seeded from the app name's hue plus a faint initial. */
+function hueOf(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function fallbackArt(name) {
+  const h = hueOf(name);
+  return `radial-gradient(90% 120% at 12% 0%, hsl(${h} 70% 52%) 0%, transparent 60%), radial-gradient(80% 110% at 100% 100%, hsl(${(h + 48) % 360} 62% 42%) 0%, transparent 62%), linear-gradient(135deg, hsl(${h} 42% 24%), hsl(${(h + 30) % 360} 48% 13%))`;
+}
+
+const SAMPLES = {
+  yt: { label: 'YouTube thumbnail · 16:9 · bright + busy', art: ART_YT, dom: '#f08a24', dom2: '#c43b2a', tint: '#ffbd6e',
+        title: "Served in Just 2 Seconds! Inside Tokyo's Insanely Fast Ramen Shop", artist: 'Japanese Food Noodles', app: 'brave', initial: 'B', cpu: 9, ram: 58, pos: 0.34, time: ['4:07', '12:04'] },
+  album: { label: 'Album art · square · CPU alert', art: ART_ALBUM, dom: '#c2357f', dom2: '#3b1a7a', tint: '#ff86c0',
+        title: 'Neon Tides', artist: 'Harbor Lights · Afterglow Coast', app: 'spotify', initial: 'S', cpu: 92, ram: 61, pos: 0.62, time: ['2:21', '3:48'] },
+  none: { label: 'Fallback · app gives no thumbnail', art: null, title: 'Episode 142: The Long Build', artist: 'Night Shift Radio', app: 'foobar2000', initial: 'F', cpu: 14, ram: 47, pos: 0.18, time: ['9:52', '54:30'] },
+  white: { label: 'Stress · near-white cover', art: ART_WHITE, dom: '#e9c84a', dom2: '#8a8170', tint: '#f2d36b',
+        title: 'Quiet Hours (Extended Mix)', artist: 'Paper Sun', app: 'spotify', initial: 'S', cpu: 22, ram: 64, pos: 0.5, time: ['3:10', '6:20'] },
+  black: { label: 'Stress · near-black cover', art: ART_BLACK, dom: '#4b4b63', dom2: '#15151c', tint: '#b7b7d6',
+        title: 'Low Orbit', artist: 'Vanta Choir', app: 'spotify', initial: 'S', cpu: 31, ram: 52, pos: 0.8, time: ['4:00', '5:00'] },
+};
+for (const s of Object.values(SAMPLES)) {
+  if (!s.art) { const h = hueOf(s.app); s.art = fallbackArt(s.app); s.fallback = true; s.dom = `hsl(${h} 60% 45%)`; s.dom2 = `hsl(${(h + 48) % 360} 55% 30%)`; s.tint = `hsl(${h} 80% 74%)`; }
+}
+
+/* ---------------------------------------------------------------- shared markup */
+const IC = {
+  prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zM9.5 12 18 6v12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>',
+};
+const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const meta = (s) => `<div class="meta"><p class="t" title="${esc(s.title)}">${esc(s.title)}</p><p class="a">${esc(s.artist)}</p><p class="src playing">${s.app}</p></div>`;
+const transport = (cls = '') => `<div class="tp ${cls}" role="group" aria-label="Playback">
+  <button class="tb" aria-label="Previous track">${IC.prev}</button>
+  <button class="tb play" aria-label="Pause">${IC.pause}</button>
+  <button class="tb" aria-label="Next track">${IC.next}</button></div>`;
+function ring(id, label, detail, v) {
+  const alert = v >= 90;
+  return `<div class="ring ${id}${alert ? ' alert' : ''}"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fl" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="${v} 100"/></svg><span class="rv">${v}%</span><span class="rl">${label}</span><span class="rd">${alert ? detail + ', high' : detail}</span></div>`;
+}
+const rings = (s, cls = '') => `<div class="rings ${cls}" aria-label="System">${ring('cpu', 'CPU', 'Processor', s.cpu)}${ring('ram', 'RAM', 'Memory', s.ram)}</div>`;
+const wm = (s) => s.fallback ? `<span class="wm" aria-hidden="true">${s.initial}</span>` : '';
+const vars = (s) => `--art:${s.art.replace(/"/g, "'")};--dom:${s.dom};--dom2:${s.dom2};--tint:${s.tint}`;
+const pop = (cls, s, inner) => `<div class="pop ${cls}" style="${vars(s)}" role="dialog" aria-label="Now playing and system">${inner}</div>`;
+
+/* ---------------------------------------------------------------- directions */
+const V = [
+  { id: 'A', name: 'Blurred full-bleed', rec: 'Recommended',
+    why: 'The artwork, blurred heavily, fills the whole card, so the popover turns the colour of whatever is playing. Blur removes thumbnail text and faces, so a 16:9 thumbnail and a square cover give the same result and nothing needs cropping. Layout matches the current panel, so the change is mostly paint.',
+    read: '<b>Readability:</b> blur(34px) + brightness(.62) + a 38→72% vertical scrim, with text shadow on the title. Worst-case white pixel at the top edge gives v≈0.38 (about 6:1), and lower down is darker. Rings and controls sit on the same bed. A faint grain overlay stops banding in the blur.',
+    render: (s) => pop('vA over-art', s, `<div class="layer art bd"></div><div class="layer scrim"></div><div class="layer noise"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
+
+  { id: 'B', name: 'Sharp hero over blurred bed', rec: 'Recommended alt',
+    why: 'Puts the actual picture on show. The sharp artwork fills the top 196px and fades through a mask into a blurred copy of itself, which then fades into the solid card where the rings sit. Title and transport sit along the bottom of the hero, like a streaming app\'s now-playing header.',
+    read: '<b>Readability:</b> text sits only in the bottom ~40% of the hero, where the sharp art is mask-faded below 35% opacity and a scrim climbs from 25% to 96%. Busy thumbnail text such as "2 SEC!" stays above the text zone. Stats are on solid surface, so they read exactly as they do today.',
+    render: (s) => pop('vB', s, `<div class="layer art bed"></div>
+      <div class="hero"><div class="layer art sharp"></div><div class="layer hscrim"></div>${wm(s)}
+        <div class="hero-body over-art">${meta(s)}${transport('sm end')}</div></div>
+      <div class="content">${rings(s)}</div>`) },
+
+  { id: 'C', name: 'Ambient glow', rec: 'Safest',
+    why: 'The quietest option. The card stays solid and the artwork only shows as a soft halo of its colours spreading from the top, like Ambilight. Text is centred and sits on near-solid surface. Suits users who find full art backgrounds too loud for a utility popover.',
+    read: '<b>Readability:</b> art is blurred 60px at 55% opacity and masked to a radial patch, so the text effectively sits on the flyout surface. Contrast matches the current design and no text shadow is needed. A dominant-colour radial reinforces the tint when the backend supplies it.',
+    render: (s) => pop('vC', s, `<div class="layer art glow"></div><div class="layer tintglow"></div>
+      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
+
+  { id: 'D', name: 'Edge bleed', rec: '',
+    why: 'The artwork bleeds in from the right edge and fades left into the card, so the text column stays on clean surface while the picture fills the space the old tile and the right-hand gutter used to take. Shows the most recognisable art for 16:9 thumbnails.',
+    read: '<b>Readability:</b> text is limited to the left 66%, where a horizontal scrim is 97% surface fading to 62%, and the art itself is masked transparent on its left 0–55%. The title never touches the bright part of the image. The bottom fades to solid for the rings.',
+    render: (s) => pop('vD', s, `<div class="media"><div class="layer art edge"></div><div class="layer dscrim"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport('start')}</div></div><div class="stats">${rings(s)}</div>`) },
+
+  { id: 'E', name: 'Frosted glass plates', rec: '',
+    why: 'The artwork fills the card at almost full brightness. Two frosted plates (media and system) float on it, and the top 64px leaves a strip of picture showing. Fluent/Mica-like, so it matches the Windows feel of the shell.',
+    read: '<b>Readability:</b> each plate is backdrop-blur(22px) plus a 58% dark fill, so a white region behind it gives v≈0.45 (about 4.9:1). Blur plus fill means no shadow is needed, though one is kept. Needs backdrop-filter, which WebView2 supports.',
+    render: (s) => pop('vE over-art', s, `<div class="layer art full"></div>${wm(s)}
+      <div class="plate media">${meta(s)}${transport()}</div><div class="plate">${rings(s, 'flat')}</div>`) },
+
+  { id: 'F', name: 'Vinyl bleed', rec: 'Playful',
+    why: 'A record half out of frame on the right, with the artwork as its centre label. It spins while playing and stops when paused. The blurred art lights the background. The art is back as an object, but it is decorative and cropped, not a tile beside the text.',
+    read: '<b>Readability:</b> blur(36px) + brightness(.40) bed, with a left-to-right scrim (72% under the text). The text column stops at 64% so it never overlaps the disc. Stats sit on a 55% dark band. Spin stops under prefers-reduced-motion and when paused.',
+    render: (s) => pop('vF over-art', s, `<div class="layer art bd"></div>
+      <div class="media"><div class="disc" aria-hidden="true"><span class="sheen"></span></div><div class="layer fscrim"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport('start')}</div></div><div class="stats">${rings(s, 'flat')}</div>`) },
+
+  { id: 'G', name: 'Ken Burns + glass stats band', rec: '',
+    why: 'Sharp artwork across the whole card, slowly panning and zooming (26s cycle) so the popover feels alive. Text sits at the bottom of the art, and the rings sit in a frosted band over its lower edge, so the stats are part of the picture rather than below it.',
+    read: '<b>Readability:</b> brightness(.74) plus a scrim that is 78–88% dark from 62% down, where all the text is. The stats band adds blur(18px) + 50% fill. Motion is slow and off under prefers-reduced-motion. It also pauses with playback.',
+    render: (s) => pop('vG over-art', s, `<div class="layer art kb"></div><div class="layer gscrim"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport()}</div><div class="band">${rings(s, 'flat')}</div>`) },
+
+  { id: 'H', name: 'Duotone', rec: 'Strongest guarantee',
+    why: 'The artwork is reduced to its light and dark pattern (grayscale, darkened) and recoloured with its own dominant colours. Busy thumbnails become a calm, branded texture, and every track still looks different. Readability is fixed by maths, not by luck.',
+    read: '<b>Readability:</b> grayscale + brightness(.42) means no pixel can exceed v=0.42 before the scrim. The colour blend keeps luminance and changes only hue. The worst case is better than 5:1 for any input, including a pure-white cover (see the stress row). Uses the backend dominant colour, or a CSS fallback pair.',
+    render: (s) => pop('vH over-art', s, `<div class="layer art mono"></div><div class="layer tone"></div><div class="layer hscr"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
+
+  { id: 'I', name: 'Compact banner + scrubber', rec: 'Needs timeline',
+    why: 'A shorter popover: a blurred art banner holds the text and a compact transport side by side. A progress line runs exactly along the banner\'s bottom edge, which also divides media from system. Hovering shows the scrubber knob. Timestamps sit on solid surface.',
+    read: '<b>Readability:</b> blur(20px) + brightness(.55) + a horizontal scrim (55% behind text, 25% behind controls). Timestamps and rings are on solid surface. Depends on SMTC <code style="font-family:var(--mono)">GetTimelineProperties()</code>, which the backend does not expose yet. Without it, drop the line and keep the banner.',
+    render: (s) => pop('vI over-art', s, `<div class="banner"><div class="layer art bd"></div><div class="layer iscr"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport('sm end')}</div></div>
+      <div class="scrub" style="--p:${Math.round(s.pos * 100)}%" role="slider" aria-label="Playback position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(s.pos * 100)}" aria-valuetext="${s.time[0]} of ${s.time[1]}" tabindex="0"><i></i><b></b></div>
+      <div class="times"><span>${s.time[0]}</span><span>${s.time[1]}</span></div>
+      <div class="lower">${rings(s, 'flat')}</div>`) },
+
+  { id: 'J', name: 'Spotlight vignette', rec: '',
+    why: 'Reverses the usual vignette. The artwork stays almost sharp and vivid at the edges and corners, and an elliptical shadow pools directly behind the text block. Feels like a lit stage. More of the actual image shows than in A while text still gets a dark seat.',
+    read: '<b>Readability:</b> radial scrim of 86% at the text centre and 66% at mid-radius, plus a bottom linear scrim (82%) behind the rings. Light blur(5px) takes the edge off thumbnail text without losing the picture. The title also gets a text shadow.',
+    render: (s) => pop('vJ over-art', s, `<div class="layer art soft"></div><div class="layer spot"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport('start')}${rings(s)}</div>`) },
+
+  { id: 'K', name: 'Palette-matched controls', rec: '',
+    why: 'Same blurred bed as A, but the play button, its halo and the CPU ring take a lightened tint of the artwork\'s colour, so the whole popover is themed by the track. RAM stays green and alert stays red, so system meaning never changes with the music.',
+    read: '<b>Readability:</b> blur(38px) + brightness(.50) + a 28→62% scrim. The derived tint must be clamped to a light tone (L ≥ 70%) so the dark glyph on the play button and the ring against the bed both keep contrast. Text colours are unchanged.',
+    render: (s) => pop('vK over-art', s, `<div class="layer art bd"></div><div class="layer kscr"></div>${wm(s)}
+      <div class="content">${meta(s)}${transport()}${rings(s)}</div>`) },
+
+  { id: 'L', name: 'Poster with docked bar', rec: '',
+    why: 'Artwork at full strength and undimmed, poster-style, with a compact frosted bar docked along its bottom holding a one-line title, artist, source and transport. Shows the most of the image of any option, at the cost of a single-line title.',
+    read: '<b>Readability:</b> all text lives inside an 82% dark frosted dock (blur 16px), so it does not depend on the art. The title clamps to one line, with the full text in the title attribute and tooltip. Rings sit on solid surface below.',
+    render: (s) => pop('vL', s, `<div class="media"><div class="layer art poster"></div>${wm(s)}
+      <div class="dock over-art">${meta(s)}${transport('sm end')}</div></div><div class="content">${rings(s, 'flat')}</div>`) },
+];
+
+/* ---------------------------------------------------------------- page assembly */
+const root = document.getElementById('root');
+const toc = document.getElementById('toc');
+const cell = (label, html) => `<div class="cell"><p class="state-label">${label}</p>${html}</div>`;
+
+for (const v of V) {
+  const recTag = v.rec ? `<span class="tag${v.rec.startsWith('Recommended') ? ' rec' : ''}">${v.rec}</span>` : '';
+  root.insertAdjacentHTML('beforeend', `<section class="concept" id="opt-${v.id}" aria-labelledby="h-${v.id}">
+    <div class="concept-head"><span class="num">${v.id}</span><h2 id="h-${v.id}">${v.name}</h2>${recTag}</div>
+    <p class="why">${v.why}</p><p class="readability">${v.read}</p>
+    <div class="row">${['yt', 'album', 'none'].map((k) => cell(SAMPLES[k].label, v.render(SAMPLES[k]))).join('')}</div></section>`);
+  toc.insertAdjacentHTML('beforeend', `<a href="#opt-${v.id}"${v.rec.startsWith('Recommended') ? ' class="rec"' : ''}>${v.id} · ${v.name}</a>`);
+}
+
+/* Stress row: the strongest options against a near-white and a near-black cover. */
+root.insertAdjacentHTML('beforeend', `<section class="concept" id="stress" aria-labelledby="h-stress">
+  <div class="concept-head"><span class="num">≡</span><h2 id="h-stress">Contrast stress test: A, B, H against extreme covers</h2></div>
+  <p class="why">A near-white cover is the worst case for white text, and a near-black cover is the case where "immersive" stops showing. White stays readable everywhere because of the brightness cap. On black art the designs fall back to looking like the current flat panel, which is acceptable.</p>
+  <div class="row">${['A', 'B', 'H'].flatMap((id) => ['white', 'black'].map((k) => cell(`${id} · ${SAMPLES[k].label}`, V.find((v) => v.id === id).render(SAMPLES[k])))).join('')}</div></section>`);
+toc.insertAdjacentHTML('beforeend', '<a href="#stress">Stress test</a>');
+
+/* Recommendation summary. */
+root.insertAdjacentHTML('beforeend', `<section class="concept" id="rec" aria-labelledby="h-rec">
+  <div class="concept-head"><span class="num">→</span><h2 id="h-rec">Recommendation</h2></div>
+  <div class="notes" style="margin-top:0">
+    <b>Ship A (blurred full-bleed) first.</b> It handles every aspect ratio without cropping, removes busy thumbnail text, keeps today's layout and component structure (one backdrop layer plus scrim behind the existing markup), and gives at least 4.5:1 for white text with the stated filter and scrim values. Its fallback (app-hued mesh + faint initial) also replaces the current flat accent tile.
+    <ul>
+      <li><b>B (sharp hero)</b> is the best follow-up if the user wants to <i>see</i> the thumbnail. It needs a larger (~480px) image from the backend and accepts some crop on square art.</li>
+      <li><b>H (duotone)</b> is the fallback if real-world YouTube thumbnails turn out too loud under A: same structure, with an absolute luminance ceiling.</li>
+      <li><b>C (ambient glow)</b> is the conservative choice if full art backdrops feel too loud for a utility flyout.</li>
+      <li>Keep transitions between tracks to a 240–320ms cross-fade of the backdrop layer (none under reduced motion), so skipping tracks does not flash.</li>
+    </ul>
+  </div></section>`);
+toc.insertAdjacentHTML('beforeend', '<a href="#rec" class="rec">Recommendation</a>');
+</script>
+</body>
+</html>

@@ -21,7 +21,9 @@
   // every action is a command whose effect shows up in the next frame (no optimistic state). Notification text is
   // untrusted app content and is only ever rendered as text. No timers: relative times are computed per frame.
   // Layout is concept B5 (docs/mockups/notification-bell-and-center-mockups.html): dense one-line rows under per-app
-  // headings that expand in place on demand; a row's Dismiss X shows on hover / focus-within at its right edge.
+  // headings. A row's main button opens the notification's source (Rust activates, removes the entry and hides the flyout);
+  // a small chevron button beside it expands the body in place, and the Dismiss X shows on hover / focus-within at the
+  // right edge.
   const ACCESS_NOTE = 'Windows notifications need notification access; JasonShell notifications still appear here';
 
   const feed = stateFeed('notification-center');
@@ -56,7 +58,21 @@
     const ids = new Set(next.entries.map((entry) => entry.id));
     for (const id of expanded) if (!ids.has(id)) expanded.delete(id);
     for (const id of unread) if (!ids.has(id)) unread.delete(id);
+    for (const id of bodyIds.keys()) if (!ids.has(id)) bodyIds.delete(id);
     for (const entry of next.entries.slice(0, next.unreadCount)) unread.add(entry.id);
+  }
+
+  /**
+   * DOM ids for expanded bodies (`aria-controls` targets). Entry ids carry ':' and arbitrary app id characters, so each
+   * entry gets a per-component counter instead; stable while the entry is listed, pruned with it.
+   */
+  const bodyIdPrefix = $props.id();
+  const bodyIds = new Map<string, string>();
+  let nextBodyId = 0;
+  function bodyId(id: string) {
+    let found = bodyIds.get(id);
+    if (!found) bodyIds.set(id, (found = `${bodyIdPrefix}-notification-body-${(nextBodyId += 1)}`));
+    return found;
   }
 
   function toggleRow(id: string) {
@@ -64,14 +80,28 @@
     else expanded.add(id);
   }
 
-  /** ArrowUp / ArrowDown walk the row toggles (no wrap); they never expand or collapse a row. */
-  function handleRowKeydown(event: KeyboardEvent) {
+  /**
+   * On a row's open button: ArrowUp / ArrowDown walk the open buttons (no wrap) and never expand or collapse;
+   * ArrowRight expands that row and ArrowLeft collapses it. None of them activate.
+   */
+  function handleRowKeydown(event: KeyboardEvent, id: string) {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      if (event.key === 'ArrowRight') expanded.add(id);
+      else expanded.delete(id);
+      return;
+    }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const toggles = Array.from(dialog?.querySelectorAll<HTMLElement>('.notification-entry-toggle') ?? []);
-    const at = toggles.indexOf(event.currentTarget as HTMLElement);
+    const opens = Array.from(dialog?.querySelectorAll<HTMLElement>('.notification-entry-open') ?? []);
+    const at = opens.indexOf(event.currentTarget as HTMLElement);
     if (at < 0) return;
     event.preventDefault();
-    toggles[at + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    opens[at + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  }
+
+  /** Opening a row is Rust's job end to end: it removes the entry and hides the flyout, so nothing changes here. */
+  function activate(id: string) {
+    call(IPC_COMMANDS.activateNotification, { id }, 'open');
   }
 
   const initial = (name: string) => (Array.from(name.trim())[0] ?? '?').toUpperCase();
@@ -80,6 +110,7 @@
     isOpen = true;
     lastMarked = '';
     pendingFocus = null;
+    userEmptying = null;
     expanded.clear();
     unread.clear();
     releaseFeed?.();
@@ -120,9 +151,38 @@
     target?.focus({ preventScroll: false });
   }
 
+  /**
+   * Set when the user's own Dismiss / Clear all may empty the list: the next frame with no entries then closes the
+   * flyout (once). A failed call, a fresh opening, or a non-empty frame that already reflects the action (the dismissed
+   * entry is gone, or a new entry arrived) drops it, so an emptying the user did not cause (poller reconcile,
+   * activation) never hides. A stale frame from before the action (say a mark-read frame still listing the dismissed
+   * entry, with nothing new) keeps it. The empty frame may land before the call settles.
+   */
+  let userEmptying: { id: string | null; known: Set<string> } | null = null;
+
+  function expectEmptying(id: string | null) {
+    userEmptying = { id, known: new Set(groups.flatMap((group) => group.entries.map((entry) => entry.id))) };
+  }
+
+  function hideIfUserEmptied(value: unknown) {
+    const pending = userEmptying;
+    const next = parseNotificationCenterSnapshot(value);
+    if (!isOpen || !next || !pending) return;
+    if (next.entries.length === 0) {
+      userEmptying = null;
+      hide();
+      return;
+    }
+    const stale =
+      next.entries.every((entry) => pending.known.has(entry.id)) && (pending.id === null || next.entries.some((entry) => entry.id === pending.id));
+    if (!stale) userEmptying = null;
+  }
+
   function dismiss(id: string) {
     rememberFocus(id);
+    expectEmptying(id);
     void invoke(IPC_COMMANDS.dismissNotification, { id }).catch((error) => {
+      userEmptying = null;
       if (pendingFocus?.id === id) pendingFocus = null;
       console.error('Notification center: dismiss failed', error);
     });
@@ -130,7 +190,9 @@
 
   function clearAll() {
     rememberFocus(null);
+    expectEmptying(null);
     void invoke(IPC_COMMANDS.clearNotifications).catch((error) => {
+      userEmptying = null;
       if (pendingFocus?.id === null) pendingFocus = null;
       console.error('Notification center: clear all failed', error);
     });
@@ -181,6 +243,7 @@
       trackFrame(value);
       markReadIfNeeded(value);
       void restoreFocus(value);
+      hideIfUserEmptied(value);
     });
     const unsubscribe = subscribeAll([
       () => listenHere(EVENTS.notificationCenterOpen, follow),
@@ -238,16 +301,7 @@
                 {@const src = iconSrc(entry.iconUrl)}
                 {@const time = relativeTime(entry.arrivedAtMs, now)}
                 <li class={['notification-entry', isExpanded && 'is-expanded']} data-unread={unread.has(entry.id) ? '' : undefined}>
-                  <button
-                    type="button"
-                    class="notification-entry-toggle"
-                    aria-expanded={isExpanded}
-                    onclick={() => toggleRow(entry.id)}
-                    onkeydown={handleRowKeydown}
-                  >
-                    <svg class="notification-entry-chevron" viewBox="0 -960 960 960" aria-hidden="true" focusable="false">
-                      <path d="M504-480 320-664l56-56 240 240-240 240-56-56 184-184Z" />
-                    </svg>
+                  <button type="button" class="notification-entry-open" onclick={() => activate(entry.id)} onkeydown={(event) => handleRowKeydown(event, entry.id)}>
                     {#if src}
                       <img class="notification-entry-icon" {src} alt="" draggable="false" onerror={() => markIconFailed(entry.iconUrl)} />
                     {:else}
@@ -263,6 +317,19 @@
                   </button>
                   <IconButton
                     size="sm"
+                    class="notification-entry-expand"
+                    label={`Details for ${entry.title}`}
+                    tooltip=""
+                    aria-expanded={isExpanded}
+                    aria-controls={isExpanded && entry.body ? bodyId(entry.id) : undefined}
+                    onclick={() => toggleRow(entry.id)}
+                  >
+                    <svg class="notification-entry-chevron" viewBox="0 -960 960 960" aria-hidden="true" focusable="false">
+                      <path d="M480-345 240-585l56-56 184 184 184-184 56 56-240 240Z" />
+                    </svg>
+                  </IconButton>
+                  <IconButton
+                    size="sm"
                     class="notification-entry-dismiss"
                     label={`Dismiss ${entry.title}`}
                     tooltip=""
@@ -271,7 +338,7 @@
                     onclick={() => dismiss(entry.id)}
                   />
                   {#if isExpanded && entry.body}
-                    <p class="notification-entry-body">{entry.body}</p>
+                    <p class="notification-entry-body" id={bodyId(entry.id)}>{entry.body}</p>
                   {/if}
                 </li>
               {/each}
@@ -280,7 +347,7 @@
         {/each}
       </div>
       <p class="notification-center-keys" aria-hidden="true">
-        <kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> expand <kbd>Esc</kbd> close
+        <kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>→</kbd><kbd>←</kbd> details <kbd>Esc</kbd> close
       </p>
     {:else}
       <EmptyState class="notification-center-empty" title="No notifications" />
@@ -294,8 +361,8 @@
   }
 
   .notification-center {
-    background: var(--js-surface-raised);
-    border: 1px solid var(--js-color-border);
+    background: var(--js-notification-flyout-bg);
+    border: 1px solid var(--js-notification-flyout-border);
     box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
     box-sizing: border-box;
     color: var(--js-fg);
@@ -405,14 +472,15 @@
     padding: 0;
   }
 
-  /* B5 dense row: one line (chevron, app icon, title, body excerpt, time) and its Dismiss X at the right edge. The X
-     is always in the layout, so revealing it never shifts the row; only its opacity changes. */
+  /* B5 dense row: the open button (app icon, title, body excerpt, time), then the Details chevron and the Dismiss X at
+     the right edge. Both small buttons are always in the layout, so revealing the X never shifts the row; only its
+     opacity changes. DOM order matches visual order: open, details, dismiss. */
   .notification-entry {
     align-items: start;
     border-radius: var(--js-radius-md);
     column-gap: var(--js-space-0-5);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     min-width: 0;
     padding-inline-end: var(--js-space-1);
     transition: background-color var(--js-duration-fast) var(--js-ease-standard);
@@ -424,7 +492,7 @@
     background: var(--js-color-surface-overlay);
   }
 
-  .notification-entry-toggle {
+  .notification-entry-open {
     align-items: flex-start;
     appearance: none;
     background: none;
@@ -442,27 +510,47 @@
     width: 100%;
   }
 
-  .notification-entry-toggle:focus-visible {
+  .notification-entry-open:focus-visible {
     box-shadow: var(--js-focus-ring);
     outline: none;
   }
 
   /* Every item on the line shares the body line box, so icons and text centre on the first line when a row expands. */
-  .notification-entry-toggle > * {
+  .notification-entry-open > * {
     flex: 0 0 auto;
     line-height: var(--js-leading-body);
   }
 
-  .notification-entry-chevron {
+  /* The Details chevron: quiet at rest, full colour on its own hover; points down, flips up while expanded. */
+  .notification-entry :global(.notification-entry-expand) {
     color: var(--js-fg-subtle);
+    margin-top: calc(var(--js-space-1-5) + (var(--js-leading-body) - var(--js-control-sm)) / 2);
+  }
+
+  /* The highlighted row already marks the expanded state; the chevron flip says it, so no selected plate on top. */
+  .notification-entry :global(.notification-entry-expand[aria-expanded='true']) {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .notification-entry :global(.notification-entry-expand:hover) {
+    background: var(--js-fill-hover);
+  }
+
+  .notification-entry :global(.notification-entry-expand:hover),
+  .notification-entry.is-expanded :global(.notification-entry-expand) {
+    color: var(--js-fg);
+  }
+
+  .notification-entry-chevron {
     fill: currentColor;
-    height: var(--js-leading-body);
+    height: 16px;
     transition: transform var(--js-duration-fast) var(--js-ease-standard);
-    width: 12px;
+    width: 16px;
   }
 
   .notification-entry.is-expanded .notification-entry-chevron {
-    transform: rotate(90deg);
+    transform: rotate(180deg);
   }
 
   .notification-entry-icon {
@@ -559,7 +647,7 @@
     grid-column: 1 / -1;
     margin: 0;
     overflow-wrap: anywhere;
-    padding: 0 var(--js-space-2) var(--js-space-2) calc(var(--js-space-1-5) + 12px + 18px + 2 * var(--js-space-2));
+    padding: 0 var(--js-space-2) var(--js-space-2) calc(var(--js-space-1-5) + 18px + var(--js-space-2));
     white-space: pre-line;
   }
 
@@ -599,12 +687,16 @@
   }
 
   @media (forced-colors: active) {
-    .notification-entry-toggle:focus-visible {
+    .notification-entry-open:focus-visible {
       outline: 2px solid Highlight;
     }
 
     .notification-entry :global(.notification-entry-dismiss) {
       opacity: 1;
+    }
+
+    .notification-entry :global(.notification-entry-expand[aria-expanded='true']) {
+      border-color: ButtonText;
     }
   }
 </style>

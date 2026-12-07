@@ -42,6 +42,9 @@ pub struct ShowCommandPanelRequest {
     /// With `command_id`: the panel opens that command's inputs form (declared inputs need a value).
     #[serde(default)]
     pub focus_inputs: bool,
+    /// A notification-center entry (its `QuickCommandRun` key) the flyout activated: claims the run Rust parked for it.
+    #[serde(default)]
+    pub center_notification_id: Option<String>,
 }
 
 /// An empty run ID means "open the command"; a notification always names a run.
@@ -80,11 +83,14 @@ pub async fn show_command_panel(
     };
     #[cfg(windows)]
     let target = match (
+        request.center_notification_id.as_deref(),
         request.notification_id.as_deref(),
         request.command_id.as_deref(),
     ) {
-        (Some(id), _) => Some(crate::quick_command_notification::claim_open(&window, id)?),
-        (None, Some(id)) => {
+        // A flyout click: the run Rust parked when `activate_notification` told the top bar to open the panel.
+        (Some(key), _, _) => Some(crate::notification_center::claim_panel_open(&window, key)?),
+        (None, Some(id), _) => Some(crate::quick_command_notification::claim_open(&window, id)?),
+        (None, None, Some(id)) => {
             crate::ipc::policy::authorize(&window, "show_command_panel")?;
             // Main thread: serve the primed in-memory settings, never the file.
             Some(saved_command_target(
@@ -93,7 +99,7 @@ pub async fn show_command_panel(
                 request.focus_inputs,
             )?)
         }
-        (None, None) => None,
+        (None, None, None) => None,
     };
     #[cfg(not(windows))]
     let _ = window;

@@ -20,6 +20,12 @@ use windows::Win32::Graphics::Dwm::{
     DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 
+mod request_ids;
+mod switch_plan;
+
+use request_ids::{Claim, RequestIds};
+use switch_plan::{plan_preview_switch, SwitchStep};
+
 const TASK_PREVIEW_UPDATE_EVENT: &str = "task-preview:update";
 const TASK_PREVIEW_HIDE_EVENT: &str = "task-preview:hide";
 const TASK_PREVIEW_MARGIN_LOGICAL: f64 = 8.0;
@@ -32,16 +38,17 @@ const LIVE_PREVIEW_FRAME_BOTTOM_LOGICAL: f64 = 12.0;
 
 #[derive(Default)]
 pub struct TaskPreviewRuntimeState {
-    pub latest_request_id: u64,
-    allocated_request_id: u64,
+    ids: RequestIds,
     live_thumbnail: Option<LiveTaskThumbnail>,
 }
 
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowTaskPreviewRequest {
-    #[specta(type = specta_typescript::Number)]
-    pub request_id: u64,
+    /// Optional (H4): when omitted Rust allocates the next id at command entry.
+    #[serde(default)]
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub request_id: Option<u64>,
     pub hwnd: String,
     pub title: String,
     pub process_name: String,
@@ -111,12 +118,15 @@ pub async fn show_task_window_preview(
     window: tauri::WebviewWindow,
     app_handle: AppHandle,
     request: ShowTaskPreviewRequest,
-) -> Result<(), IpcError> {
+) -> Result<crate::ipc::wire::SafeU64, IpcError> {
     crate::ipc::policy::authorize(&window, "show_task_window_preview")?;
     let bottom_bar = app_handle
         .get_webview_window(BOTTOM_BAR_LABEL)
         .ok_or_else(|| "Bottom bar window is unavailable".to_string())?;
+    // The id is claimed synchronously at the top of `show_task_window_preview_with_host`, before
+    // its first await, so ids follow arrival order.
     (show_task_window_preview_with_host(app_handle, bottom_bar, request).await)
+        .map(crate::ipc::wire::SafeU64)
         .map_err(IpcError::from)
 }
 
@@ -139,17 +149,21 @@ enum PreviewStep {
 pub(crate) async fn show_task_window_preview_with_host(
     app_handle: AppHandle,
     host_window: tauri::WebviewWindow,
-    request: ShowTaskPreviewRequest,
-) -> Result<(), IpcError> {
-    let request_id = request.request_id;
-    // Claim the request at dispatch: this is what makes older ids stale.
-    let is_current = {
+    mut request: ShowTaskPreviewRequest,
+) -> Result<u64, IpcError> {
+    // Claim the request at dispatch (no await yet): this is what makes older ids stale, and an
+    // omitted id is allocated here so it follows arrival order.
+    let Claim {
+        id: request_id,
+        accepted,
+    } = {
         let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
         let mut state = state.lock_or_recover();
-        begin_task_preview_request(&mut state, request_id)
+        claim_show(&mut state, request.request_id)
     };
-    if !is_current {
-        return Ok(());
+    request.request_id = Some(request_id);
+    if !accepted {
+        return Ok(request_id);
     }
     // The preview window is created on first use; the prepare turn runs once its renderer is
     // ready (its `update` listener is live), or not at all if a hide overtook it.
@@ -165,12 +179,12 @@ pub(crate) async fn show_task_window_preview_with_host(
         live_error,
     } = step
     else {
-        return Ok(());
+        return Ok(request_id);
     };
     {
         let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
         if !ensure_preview_request_is_current(&state, request_id)? {
-            return Ok(());
+            return Ok(request_id);
         }
     }
     // Blocking GDI capture: no lock held, no window call.
@@ -196,7 +210,8 @@ pub(crate) async fn show_task_window_preview_with_host(
             placement.y,
         )
     })
-    .await
+    .await?;
+    Ok(request_id)
 }
 
 /// UI thread, on the live preview window. Initial currency check + hide + geometry + live
@@ -208,11 +223,12 @@ fn prepare_preview_on_main(
 ) -> Result<PreviewStep, String> {
     let app_handle = preview_window.app_handle();
     let state = app_handle.state::<Mutex<TaskPreviewRuntimeState>>();
-    let request_id = request.request_id;
+    let request_id = request
+        .request_id
+        .ok_or_else(|| "Task preview request id was not claimed".to_string())?;
     if !ensure_preview_request_is_current(&state, request_id)? {
         return Ok(PreviewStep::Done);
     }
-    let _ = preview_window.hide();
     let scale_factor = host_window
         .scale_factor()
         .map_err(|error| format!("Failed to read the host scale factor: {error}"))?;
@@ -238,47 +254,125 @@ fn prepare_preview_on_main(
         request.anchor_left,
         request.anchor_width,
     );
-    match register_live_task_thumbnail(preview_window, &request.hwnd, scale_factor) {
-        Ok(live_thumbnail) => {
-            {
-                let mut guard = state.lock_or_recover();
-                if !preview_request_is_current(&guard, request_id) {
+    // H2: the switch plan decides the order; a visible window is never hidden, the new thumbnail is
+    // registered and updated before the old one is dropped.
+    let (window_visible, has_old) = (
+        preview_window.is_visible().unwrap_or(false),
+        state.lock_or_recover().live_thumbnail.is_some(),
+    );
+    let plan = plan_preview_switch(window_visible, has_old);
+    let mut new_thumbnail: Option<LiveTaskThumbnail> = None;
+    let mut payload = Some(TaskPreviewPayload {
+        hwnd: request.hwnd.clone(),
+        title: request.title,
+        process_name: request.process_name,
+        icon_url: request.icon_url,
+        is_minimized: request.is_minimized,
+        gallery_nonce: request.gallery_nonce,
+        preview_source: TaskPreviewSource::NativeDwmThumbnail,
+        native_live_thumbnail_active: true,
+        image_url: crate::icon_store::preview::placeholder_url(),
+        width: Some((preview_width.max(0)) as u32),
+        height: Some((preview_height.max(0)) as u32),
+        error: None,
+    });
+    for step in plan {
+        match step {
+            SwitchStep::HideWindow => {
+                let _ = preview_window.hide();
+            }
+            SwitchStep::RegisterNewThumbnail => {
+                match register_live_task_thumbnail(preview_window, &request.hwnd) {
+                    Ok(thumbnail) => new_thumbnail = Some(thumbnail),
+                    Err(live_error) => {
+                        return live_unavailable(&state, live_error, preview_x, preview_y)
+                    }
+                }
+            }
+            SwitchStep::UpdateNewThumbnail => {
+                let updated = match new_thumbnail.as_ref() {
+                    Some(thumbnail) => update_live_task_thumbnail(thumbnail, scale_factor),
+                    None => Err("Live task thumbnail was not registered".to_string()),
+                };
+                if let Err(live_error) = updated {
+                    drop(new_thumbnail.take());
+                    return live_unavailable(&state, live_error, preview_x, preview_y);
+                }
+            }
+            SwitchStep::DropOldThumbnail => {
+                // Installing the new handle retires the old one only after the new one is live.
+                let Some(thumbnail) = new_thumbnail.take() else {
+                    continue;
+                };
+                let old = {
+                    let mut guard = state.lock_or_recover();
+                    if !preview_request_is_current(&guard, request_id) {
+                        return Ok(PreviewStep::Done);
+                    }
+                    guard.live_thumbnail.replace(thumbnail)
+                };
+                drop(old);
+            }
+            SwitchStep::EmitPayload => {
+                if let Some(thumbnail) = new_thumbnail.take() {
+                    let mut guard = state.lock_or_recover();
+                    if !preview_request_is_current(&guard, request_id) {
+                        return Ok(PreviewStep::Done);
+                    }
+                    guard.live_thumbnail = Some(thumbnail);
+                }
+                // The currency check lives here: nothing past this point can be interleaved with a
+                // hide (hide commands run on this same thread).
+                if !ensure_preview_request_is_current(&state, request_id)? {
                     return Ok(PreviewStep::Done);
                 }
-                guard.live_thumbnail = Some(live_thumbnail);
+                let Some(payload) = payload.take() else {
+                    continue;
+                };
+                if let Err(error) = PreviewSurface::publish(preview_window, payload) {
+                    clear_live_thumbnail_if_current(&state, request_id);
+                    return Err(error);
+                }
             }
-            let payload = TaskPreviewPayload {
-                hwnd: request.hwnd,
-                title: request.title,
-                process_name: request.process_name,
-                icon_url: request.icon_url,
-                is_minimized: request.is_minimized,
-                gallery_nonce: request.gallery_nonce,
-                preview_source: TaskPreviewSource::NativeDwmThumbnail,
-                native_live_thumbnail_active: true,
-                image_url: crate::icon_store::preview::placeholder_url(),
-                width: Some((preview_width.max(0)) as u32),
-                height: Some((preview_height.max(0)) as u32),
-                error: None,
-            };
-            publish_if_current(
-                preview_window,
-                &state,
-                request_id,
-                payload,
-                preview_x,
-                preview_y,
-            )?;
-            Ok(PreviewStep::Done)
+            SwitchStep::Reposition { activate: _ } => {
+                // `set_position` never activates; there is no activating variant.
+                if let Err(error) = PreviewSurface::place(preview_window, preview_x, preview_y) {
+                    clear_live_thumbnail_if_current(&state, request_id);
+                    return Err(error);
+                }
+            }
+            SwitchStep::ShowWindow => {
+                if let Err(error) = PreviewSurface::reveal(preview_window) {
+                    clear_live_thumbnail_if_current(&state, request_id);
+                    return Err(error);
+                }
+            }
+            // `lazy_windows::open` already waited for the renderer's `surface_ready`.
+            SwitchStep::AwaitRendererAck => {}
         }
-        Err(live_error) => Ok(PreviewStep::NeedsCapture {
-            placement: PreviewPlacement {
-                x: preview_x,
-                y: preview_y,
-            },
-            live_error,
-        }),
     }
+    Ok(PreviewStep::Done)
+}
+
+/// Live DWM registration failed: the stale thumbnail of the previous tile must not keep painting
+/// over the captured image that follows.
+fn live_unavailable(
+    state: &Mutex<TaskPreviewRuntimeState>,
+    live_error: String,
+    x: i32,
+    y: i32,
+) -> Result<PreviewStep, String> {
+    let old = state.lock_or_recover().live_thumbnail.take();
+    drop(old);
+    Ok(PreviewStep::NeedsCapture {
+        placement: PreviewPlacement { x, y },
+        live_error,
+    })
+}
+
+fn clear_live_thumbnail_if_current(state: &Mutex<TaskPreviewRuntimeState>, request_id: u64) {
+    let mut guard = state.lock_or_recover();
+    clear_active_live_thumbnail_if_current_locked(&mut guard, request_id);
 }
 
 fn preview_position_from_host(
@@ -364,12 +458,15 @@ fn captured_preview_payload(
 pub fn hide_task_window_preview(
     app_handle: AppHandle,
     state: tauri::State<'_, Mutex<TaskPreviewRuntimeState>>,
-    request_id: crate::ipc::wire::SafeU64,
+    request_id: Option<crate::ipc::wire::SafeU64>,
 ) -> Result<(), IpcError> {
-    let request_id = request_id.0;
-    let should_hide = {
+    // Allocated at entry when omitted: an omitted id hides unconditionally (it is the newest).
+    let Claim {
+        id: request_id,
+        accepted: should_hide,
+    } = {
         let mut state = state.lock_or_recover();
-        begin_task_preview_hide(&mut state, request_id)
+        claim_hide(&mut state, request_id.map(|id| id.0))
     };
     if !should_hide {
         return Ok(());
@@ -471,11 +568,7 @@ pub(crate) fn next_task_preview_request_id(
 }
 
 fn allocate_next_task_preview_request_id(state: &mut TaskPreviewRuntimeState) -> u64 {
-    state.allocated_request_id = state
-        .allocated_request_id
-        .max(state.latest_request_id)
-        .saturating_add(1);
-    state.allocated_request_id
+    state.ids.allocate()
 }
 
 #[tauri::command]
@@ -490,28 +583,22 @@ pub fn allocate_task_preview_request_id(
         .map_err(IpcError::from)
 }
 
-fn begin_task_preview_request(state: &mut TaskPreviewRuntimeState, request_id: u64) -> bool {
-    if request_id > state.latest_request_id {
-        state.latest_request_id = request_id;
-        clear_active_live_thumbnail(state);
-        true
-    } else {
-        false
-    }
+/// A show never clears the live thumbnail at claim time (H2): the previous tile's thumbnail keeps
+/// painting until the new one is registered and updated, then it is swapped out.
+fn claim_show(state: &mut TaskPreviewRuntimeState, supplied: Option<u64>) -> Claim {
+    state.ids.begin_show(supplied)
 }
 
 fn preview_request_is_current(state: &TaskPreviewRuntimeState, request_id: u64) -> bool {
-    state.latest_request_id == request_id
+    state.ids.is_current(request_id)
 }
 
-fn begin_task_preview_hide(state: &mut TaskPreviewRuntimeState, request_id: u64) -> bool {
-    if request_id > state.latest_request_id {
-        state.latest_request_id = request_id;
+fn claim_hide(state: &mut TaskPreviewRuntimeState, supplied: Option<u64>) -> Claim {
+    let claim = state.ids.begin_hide(supplied);
+    if claim.accepted {
         clear_active_live_thumbnail(state);
-        true
-    } else {
-        false
     }
+    claim
 }
 
 /// A live DWM thumbnail is registered against the preview window: it must not be torn down.
@@ -539,14 +626,19 @@ fn clear_active_live_thumbnail_if_current_locked(
 fn register_live_task_thumbnail(
     preview_window: &WebviewWindow,
     source_hwnd: &str,
-    scale_factor: f64,
 ) -> Result<LiveTaskThumbnail, String> {
     let source = task_windows::validate_task_window_preview_source(source_hwnd)?;
     let destination = hwnd_from_tauri_window(preview_window)?;
-    let thumbnail = LiveTaskThumbnail {
+    Ok(LiveTaskThumbnail {
         handle: unsafe { DwmRegisterThumbnail(destination, source) }
             .map_err(|error| format!("DWM thumbnail registration failed: {error}"))?,
-    };
+    })
+}
+#[cfg(target_os = "windows")]
+fn update_live_task_thumbnail(
+    thumbnail: &LiveTaskThumbnail,
+    scale_factor: f64,
+) -> Result<(), String> {
     let source_size = unsafe { DwmQueryThumbnailSourceSize(thumbnail.handle) }
         .map_err(|error| format!("DWM thumbnail source size query failed: {error}"))?;
     let frame = live_thumbnail_frame_rect(
@@ -557,16 +649,21 @@ fn register_live_task_thumbnail(
     let destination = fit_source_in_destination_frame(frame, source_size);
     let properties = live_thumbnail_properties(destination);
     unsafe { DwmUpdateThumbnailProperties(thumbnail.handle, &properties) }
-        .map_err(|error| format!("DWM thumbnail update failed: {error}"))?;
-    Ok(thumbnail)
+        .map_err(|error| format!("DWM thumbnail update failed: {error}"))
 }
 #[cfg(not(target_os = "windows"))]
 fn register_live_task_thumbnail(
     _preview_window: &tauri::WebviewWindow,
     _source_hwnd: &str,
-    _scale_factor: f64,
 ) -> Result<LiveTaskThumbnail, String> {
     Err("DWM live task previews are only supported on Windows".to_string())
+}
+#[cfg(not(target_os = "windows"))]
+fn update_live_task_thumbnail(
+    _thumbnail: &LiveTaskThumbnail,
+    _scale_factor: f64,
+) -> Result<(), String> {
+    Ok(())
 }
 #[cfg(target_os = "windows")]
 fn hwnd_from_tauri_window(window: &WebviewWindow) -> Result<HWND, String> {
@@ -641,10 +738,10 @@ fn fit_source_in_destination_frame(frame: RECT, source_size: SIZE) -> RECT {
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::{
-        allocate_next_task_preview_request_id, begin_task_preview_hide, begin_task_preview_request,
-        clear_active_live_thumbnail, fit_source_in_destination_frame, live_thumbnail_frame_rect,
-        live_thumbnail_properties, preview_position_from_host, preview_request_is_current,
-        DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+        allocate_next_task_preview_request_id, claim_hide, claim_show, clear_active_live_thumbnail,
+        fit_source_in_destination_frame, live_thumbnail_frame_rect, live_thumbnail_properties,
+        preview_position_from_host, preview_request_is_current, DWM_TNP_OPACITY,
+        DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
     };
     use tauri::{PhysicalPosition, PhysicalSize};
     use windows::Win32::Foundation::{RECT, SIZE};
@@ -652,9 +749,8 @@ mod tests {
     #[test]
     fn stale_preview_request_does_not_match_latest_request_id() {
         let state = super::TaskPreviewRuntimeState {
-            latest_request_id: 42,
+            ids: super::RequestIds::new(42),
             live_thumbnail: None,
-            ..Default::default()
         };
         assert!(preview_request_is_current(&state, 42));
         assert!(!preview_request_is_current(&state, 41));
@@ -662,22 +758,22 @@ mod tests {
     #[test]
     fn request_hide_request_sequence_rejects_stale_hover_and_hide_generations() {
         let mut state = super::TaskPreviewRuntimeState::default();
-        assert!(begin_task_preview_request(&mut state, 10));
+        assert!(claim_show(&mut state, Some(10)).accepted);
         assert!(preview_request_is_current(&state, 10));
-        assert!(begin_task_preview_hide(&mut state, 11));
+        assert!(claim_hide(&mut state, Some(11)).accepted);
         assert!(!preview_request_is_current(&state, 10));
         assert!(preview_request_is_current(&state, 11));
-        assert!(begin_task_preview_request(&mut state, 12));
+        assert!(claim_show(&mut state, Some(12)).accepted);
         assert!(!preview_request_is_current(&state, 10));
         assert!(!preview_request_is_current(&state, 11));
         assert!(preview_request_is_current(&state, 12));
-        assert!(!begin_task_preview_request(&mut state, 11));
+        assert!(!claim_show(&mut state, Some(11)).accepted);
         assert!(preview_request_is_current(&state, 12));
     }
     #[test]
     fn clear_active_live_thumbnail_drops_stale_handle_from_state() {
         let mut state = super::TaskPreviewRuntimeState {
-            latest_request_id: 42,
+            ids: super::RequestIds::new(42),
             live_thumbnail: Some(super::LiveTaskThumbnail { handle: 0 }),
             ..Default::default()
         };
@@ -687,12 +783,12 @@ mod tests {
     #[test]
     fn shared_allocator_advances_past_latest_and_prior_allocations() {
         let mut state = super::TaskPreviewRuntimeState {
-            latest_request_id: 42,
+            ids: super::RequestIds::new(42),
             ..Default::default()
         };
         assert_eq!(allocate_next_task_preview_request_id(&mut state), 43);
         assert_eq!(allocate_next_task_preview_request_id(&mut state), 44);
-        state.latest_request_id = 80;
+        assert!(claim_show(&mut state, Some(80)).accepted);
         assert_eq!(allocate_next_task_preview_request_id(&mut state), 81);
     }
     #[test]
@@ -1012,7 +1108,7 @@ mod ordering_tests {
 
     fn state_with(latest: u64) -> Mutex<TaskPreviewRuntimeState> {
         Mutex::new(TaskPreviewRuntimeState {
-            latest_request_id: latest,
+            ids: RequestIds::new(latest),
             ..Default::default()
         })
     }
@@ -1048,7 +1144,7 @@ mod ordering_tests {
         }));
         {
             let mut guard = state.lock().unwrap();
-            assert!(begin_task_preview_hide(&mut guard, 8));
+            assert!(claim_hide(&mut guard, Some(8)).accepted);
         }
         for job in queue {
             job();
@@ -1066,7 +1162,7 @@ mod ordering_tests {
         publish_if_current(&surface, &state, 7, payload(), 1, 2).unwrap();
         {
             let mut guard = state.lock().unwrap();
-            assert!(begin_task_preview_hide(&mut guard, 8));
+            assert!(claim_hide(&mut guard, Some(8)).accepted);
             assert!(!preview_request_is_current(&guard, 7));
         }
         assert_eq!(surface.calls.borrow().len(), 3, "show completed first");

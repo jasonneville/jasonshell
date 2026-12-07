@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { readRepoFile } from './support/repoSource.mjs';
+import * as bindings from '../dist-tests/ipc/bindings.js';
 import { defaultShellSettings } from '../dist-tests/lib/settings.js';
 import { resolveSurfaceFromLabel, shellSurfaceMetadata } from '../dist-tests/lib/shellSurface.js';
 
@@ -28,6 +29,7 @@ const COMMANDS = {
   show_notification_center: ['top-bar'],
   hide_notification_center: ['notification-center', 'top-bar'],
   dismiss_notification: ['notification-center'],
+  activate_notification: ['notification-center'],
   clear_notifications: ['notification-center'],
   mark_notifications_read: ['notification-center'],
   set_do_not_disturb: ['notification-center']
@@ -86,4 +88,20 @@ test('the generated bindings give NotificationEntry the iconUrl field', () => {
   const bindings = readRepoFile('src/ipc/bindings.ts');
   const entry = bindings.slice(bindings.indexOf('export type NotificationEntry'), bindings.indexOf('};', bindings.indexOf('export type NotificationEntry')));
   assert.match(entry, /iconUrl: string/, 'run npm run bindings:generate after the Rust model change');
+});
+
+test('activate_notification is allowed for the flyout window only and is bound for the renderer', () => {
+  const capability = JSON.parse(readRepoFile('src-tauri/capabilities/generated/notification-center.json'));
+  assert.ok(capability.permissions.includes('allow-activate-notification'), 'the flyout capability allows activate_notification');
+  for (const other of ['top-bar', 'bottom-bar', 'task-preview', 'command-panel', 'quick-command-notification']) {
+    const permissions = JSON.parse(readRepoFile(`src-tauri/capabilities/generated/${other}.json`)).permissions;
+    assert.ok(!permissions.includes('allow-activate-notification'), `${other} must not call activate_notification`);
+  }
+  assert.equal(typeof bindings.commands.activateNotification, 'function', 'the typed binding exists');
+  assert.equal(bindings.COMMAND_NAMES.activateNotification, 'activate_notification');
+  assert.deepEqual(bindings.COMMAND_WINDOWS.activate_notification, ['notification-center'], 'caller table lists only notification-center');
+});
+
+test('the top bar learns about an activated Quick Command notification through notification-center:open-command-panel', () => {
+  assert.equal(bindings.EVENTS.notificationCenterOpenCommandPanel, 'notification-center:open-command-panel');
 });

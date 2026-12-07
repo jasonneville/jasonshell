@@ -58,6 +58,7 @@ mod layout;
 mod lazy_windows;
 mod media_session;
 mod native_release;
+mod network_card;
 #[cfg(test)]
 #[path = "native_release_tests.rs"]
 mod native_release_tests;

@@ -159,6 +159,7 @@ pub fn complete(
         app,
         &label,
         sample.status == BannerStatus::Success,
+        target.clone(),
     );
     let runtime = app.state::<Runtime>();
     let accepted = graceful_exit::while_running(app, || {

@@ -462,7 +462,6 @@ npm run cargo:clippy
 npm run validate:fast
 npm run hooks:install
 npm run test:search
-npm run p03:experiment
 npm run precargo:check
 npm run cargo:check
 npm run precargo:test

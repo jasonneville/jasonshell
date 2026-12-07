@@ -1,0 +1,185 @@
+/* Network card window (`network-card`, mockup m2 "Spec sheet"). The native window is transparent (app.css keeps html
+   and body clear); the panel sits at its top, inset only horizontally for the shadow, and the window is fitted to the
+   panel's height (`fit_network_card`), so leaving the panel is leaving the window. One opaque panel: a header
+   (kind disc, network name, state, one chip), a hairline, then a label / value sheet with mono values. Title, subtitle,
+   chip and labels are one line with an ellipsis; values wrap to at most two lines, so the largest model Rust accepts
+   (8 rows, 96-char title, 128-char values) stays inside the 316x360 window with no horizontal overflow. Fades in
+   only; closing clears at once. */
+.network-card {
+  box-sizing: border-box;
+  color: var(--js-fg);
+  font: var(--js-type-caption);
+  height: 100%;
+  overflow: hidden;
+  padding: 0 var(--js-space-2);
+  width: 100%;
+}
+
+.network-card-panel {
+  background: var(--js-surface-flyout);
+  border: 1px solid var(--js-stroke);
+  border-radius: var(--js-radius-md);
+  box-shadow: var(--js-elevation-2);
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: var(--js-space-3);
+  text-align: start;
+  /* A press must not start a selection (or focus the window): nothing in the card is selectable. */
+  user-select: none;
+  transition: opacity var(--js-duration-fast) var(--js-ease-decelerate);
+  width: 100%;
+}
+
+@starting-style {
+  .network-card-panel {
+    opacity: 0;
+  }
+}
+
+.network-card-head {
+  align-items: center;
+  display: flex;
+  gap: var(--js-space-2);
+  min-width: 0;
+}
+
+.network-card-kind {
+  align-items: center;
+  background: var(--js-fill-control);
+  border-radius: var(--js-radius-full);
+  color: var(--js-fg-strong);
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: var(--js-space-8);
+  justify-content: center;
+  width: var(--js-space-8);
+}
+
+.network-card-kind[data-tone='danger'] {
+  background: var(--js-color-error);
+  color: var(--js-fg-danger);
+}
+
+.network-card-kind[data-tone='muted'] {
+  color: var(--js-fg-muted);
+}
+
+.network-card-kind .status-glyph {
+  height: var(--js-space-5);
+  width: var(--js-space-5);
+}
+
+.network-card-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.network-card-title,
+.network-card-sub,
+.network-card-chip-text,
+.network-card-rows dt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.network-card-title {
+  color: var(--js-fg-strong);
+  font-size: var(--js-text-body);
+  font-weight: var(--js-weight-semibold);
+  line-height: var(--js-leading-body);
+}
+
+.network-card-sub {
+  color: var(--js-fg-muted);
+}
+
+.network-card-chip {
+  align-items: center;
+  background: var(--js-fill-control);
+  border: 1px solid var(--js-stroke-soft);
+  border-radius: var(--js-radius-full);
+  box-sizing: border-box;
+  color: var(--js-fg-muted);
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--js-space-1);
+  max-width: 45%;
+  min-width: 0;
+  padding: 0 var(--js-space-1-5);
+}
+
+.network-card-chip .status-glyph {
+  height: var(--js-text-caption);
+  width: var(--js-text-caption);
+}
+
+.network-card-chip[data-tone='ok'] {
+  background: var(--js-color-success);
+  border-color: var(--js-color-success-border);
+  color: var(--js-status-success);
+}
+
+.network-card-chip[data-tone='warn'] {
+  background: var(--js-color-warning);
+  border-color: var(--js-color-warning-border);
+  color: var(--js-status-warning);
+}
+
+.network-card-rows {
+  border-top: 1px solid var(--js-stroke-soft);
+  column-gap: var(--js-space-3);
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  margin: var(--js-space-2) calc(-1 * var(--js-space-3)) 0;
+  padding: var(--js-space-2) var(--js-space-3) 0;
+  row-gap: var(--js-space-0-5);
+}
+
+.network-card-rows dt {
+  color: var(--js-fg-subtle);
+  max-width: 8rem;
+}
+
+/* Values wrap anywhere (a full IPv6 address shows whole) and stop at two lines with an ellipsis. */
+.network-card-rows dd {
+  /* app.css makes every dd selectable; not in this non-activating window. */
+  user-select: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--js-fg);
+  display: -webkit-box;
+  font-family: var(--js-font-mono);
+  line-clamp: 2;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+@media (forced-colors: active) {
+  .network-card-panel {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .network-card-kind,
+  .network-card-kind[data-tone='danger'],
+  .network-card-chip,
+  .network-card-chip[data-tone='ok'],
+  .network-card-chip[data-tone='warn'] {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    color: CanvasText;
+  }
+
+  .network-card-rows {
+    border-top-color: CanvasText;
+  }
+
+  .network-card-rows dt,
+  .network-card-sub {
+    color: CanvasText;
+  }
+}

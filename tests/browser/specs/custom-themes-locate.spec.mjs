@@ -44,6 +44,9 @@ for (const [label, width] of [['wide side-by-side', 1100], ['narrow stacked', 64
       await page.getByRole('button', { name: 'Create copy' }).click();
       await page.getByRole('textbox', { name: 'Theme name' }).waitFor();
       await page.locator('.theme-advanced > summary').click();
+      // Component groups are closed by default; open every one so all slot fields are reachable.
+      const groups = page.locator('.theme-component-group > summary');
+      for (let index = 0, count = await groups.count(); index < count; index++) await groups.nth(index).click();
 
       const preview = page.locator('.theme-editor [role="region"][aria-label="Live preview"]');
       await preview.waitFor();

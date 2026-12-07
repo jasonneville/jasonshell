@@ -342,6 +342,7 @@ const ORDERED_SHOWS: &[(&str, &str)] = &[
     ("show_calendar_panel", "calendar-panel"),
     ("show_command_panel", "command-panel"),
     ("show_island_panel", "island-panel"),
+    ("show_network_card", "network-card"),
     ("show_notification_center", "notification-center"),
     ("show_process_manager", "process-manager"),
     ("show_quick_launch_panel", "quick-launch-panel"),

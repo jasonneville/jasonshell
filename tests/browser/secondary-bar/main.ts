@@ -10,6 +10,8 @@ import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
 // `secondary-bar-1`) behind the real @tauri-apps/api transport. Rust injects `window.__JASONSHELL_MONITOR_KEY__`; the
 // fixture does the same from `?key=`. Mocked: Rust's feeds and the task commands. Real: layout, clock, production CSS.
 const params = new URLSearchParams(location.search);
+// ?activateDelay=<ms> holds activate_task_window open, so the in-flight (busy) tile state is observable.
+const activateDelay = Number(params.get('activateDelay') ?? 0);
 const KEY = params.get('key') ?? '\\\\.\\DISPLAY2';
 (window as unknown as Record<string, unknown>).__JASONSHELL_MONITOR_KEY__ = KEY;
 document.documentElement.dataset.theme = params.get('theme') ?? 'base-dark';
@@ -32,11 +34,12 @@ const { feed, handle } = createBridgeFeed('secondary-bar-1', {
 
 const ledger: Array<{ command: string; args: unknown }> = [];
 mockWindows('secondary-bar-1');
-mockIPC((command, args) => {
+mockIPC(async (command, args) => {
   const payload = (args ?? {}) as Record<string, any>;
   if (!['subscribe_state', 'ack_state', 'unsubscribe_state'].includes(command)) ledger.push({ command, args: structuredClone(payload) });
   const handled = handle(command, payload);
   if (handled !== NOT_HANDLED) return handled;
+  if (command === 'activate_task_window' && activateDelay > 0) await new Promise((resolve) => setTimeout(resolve, activateDelay));
   return undefined;
 }, { shouldMockEvents: true });
 

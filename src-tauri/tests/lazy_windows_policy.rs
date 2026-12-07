@@ -98,6 +98,7 @@ const AUDIO: &str = "audio-panel";
 const CALENDAR: &str = "calendar-panel";
 const NOTIFICATIONS: &str = "notification-center";
 const ISLAND: &str = "island-panel";
+const NETWORK_CARD: &str = "network-card";
 const COMMAND: &str = "command-panel";
 const SETTINGS: &str = "settings-panel";
 const PROCESS: &str = "process-manager";
@@ -162,11 +163,12 @@ fn eager_and_lazy_sets_are_the_decided_partition() {
             CALENDAR,
             NOTIFICATIONS,
             ISLAND,
+            NETWORK_CARD,
         ])
     );
     assert_eq!(
         EAGER_LABELS.len() + LAZY_LABELS.len(),
-        20,
+        21,
         "no duplicate or overlapping label"
     );
     assert!(set(EAGER_LABELS).is_disjoint(&set(LAZY_LABELS)));
@@ -184,12 +186,21 @@ fn only_stateless_flyouts_may_be_torn_down_when_idle() {
             TRAY,
             HISTORY,
             QUICK_LAUNCH,
-            GALLERY,
-            PREVIEW
         ])
     );
     assert!(set(IDLE_TEARDOWN_LABELS).is_subset(&set(LAZY_LABELS)));
-    for stateful in [TERMINAL, STACK, SETTINGS, COMMAND, PROCESS] {
+    // H3: hover surfaces are prewarmed, so an idle teardown would destroy them again.
+    for stateful in [
+        TERMINAL,
+        STACK,
+        SETTINGS,
+        COMMAND,
+        PROCESS,
+        GALLERY,
+        PREVIEW,
+        // The network card stays alive like task-preview so later hovers skip the cold create.
+        NETWORK_CARD,
+    ] {
         assert!(
             !IDLE_TEARDOWN_LABELS.contains(&stateful),
             "{stateful} holds state"
@@ -749,42 +760,42 @@ fn idle_teardown_never_applies_to_stateful_windows_or_visible_windows() {
 #[test]
 fn showing_cancels_idle_and_every_hide_restarts_the_clock() {
     let mut reg = registry();
-    let instance = hidden_flyout(&mut reg, GALLERY, 0);
+    let instance = hidden_flyout(&mut reg, CALENDAR, 0);
     let almost = IDLE_TEARDOWN_MS - 1;
     assert!(matches!(
-        reg.open(GALLERY, "again".into(), almost),
+        reg.open(CALENDAR, "again".into(), almost),
         OpenStep::Deliver { .. }
     ));
     assert!(
         reg.idle_due(IDLE_TEARDOWN_MS * 5).is_empty(),
         "visible again: not due"
     );
-    assert!(!reg.begin_teardown(GALLERY, instance, IDLE_TEARDOWN_MS * 5));
-    reg.hide(GALLERY, almost + 10);
+    assert!(!reg.begin_teardown(CALENDAR, instance, IDLE_TEARDOWN_MS * 5));
+    reg.hide(CALENDAR, almost + 10);
     assert!(
         reg.idle_due(almost + 10 + IDLE_TEARDOWN_MS - 1).is_empty(),
         "clock restarted by the later hide"
     );
     assert_eq!(
         reg.idle_due(almost + 10 + IDLE_TEARDOWN_MS),
-        vec![(GALLERY, instance)]
+        vec![(CALENDAR, instance)]
     );
 }
 
 #[test]
 fn a_flyout_created_but_never_shown_ages_from_creation() {
     let mut reg = registry();
-    let EnsureStep::Create { instance } = reg.ensure(PREVIEW, 7) else {
+    let EnsureStep::Create { instance } = reg.ensure(QUICK_LAUNCH, 7) else {
         panic!()
     };
-    assert!(reg.created(PREVIEW, instance, 7));
+    assert!(reg.created(QUICK_LAUNCH, instance, 7));
     assert!(matches!(
-        reg.ready(PREVIEW, instance, 8),
+        reg.ready(QUICK_LAUNCH, instance, 8),
         ReadyStep::Ready { pending: None }
     ));
     assert_eq!(
         reg.idle_due(7 + IDLE_TEARDOWN_MS),
-        vec![(PREVIEW, instance)]
+        vec![(QUICK_LAUNCH, instance)]
     );
     assert!(reg.idle_due(6 + IDLE_TEARDOWN_MS).is_empty());
 }
@@ -920,6 +931,7 @@ fn every_lazy_surface_keeps_its_first_open_payload_until_the_renderer_is_ready()
         (CALENDAR, OpenRequest::Plain),
         (NOTIFICATIONS, OpenRequest::Plain),
         (ISLAND, OpenRequest::Plain),
+        (NETWORK_CARD, OpenRequest::Plain),
         (COMMAND, OpenRequest::NotificationTarget("run-42".into())),
         (SETTINGS, OpenRequest::Plain),
         (PROCESS, OpenRequest::Pid(4242)),

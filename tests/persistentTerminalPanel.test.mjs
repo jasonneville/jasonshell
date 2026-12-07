@@ -75,7 +75,7 @@ test('terminal top bar icon keeps completion state without prompt glyph text', (
   assert.match(topBar, /terminalCompletionPending \? ' terminal-complete' : ''/);
   assert.match(topBar, /<MaterialSymbolIcon name="terminal" \/>/);
   assert.doesNotMatch(topBar, /terminalActivityGlyph|terminalCompletionGlyph|terminal-glyph/);
-  assert.match(topBarCss, /\.top-bar \.terminal-button\.terminal-complete \{[\s\S]*color: var\(--js-color-accent\);/);
+  assert.match(topBarCss, /\.top-bar \.terminal-button\.terminal-complete \{[\s\S]*color: var\(--js-topbar-complete\);/);
 });
 
 test('terminal top bar animation is reserved for important submitted commands', () => {
@@ -159,7 +159,7 @@ test('material symbol icon set keeps official 960-grid paths and equal inline si
   assert.match(topBar, /<MaterialSymbolIcon name="code_blocks" \/>/);
   assert.match(topBar, /<MaterialSymbolIcon name="speaker" \/>/);
   assert.match(topBarControls, /<MaterialSymbolIcon name="monitor_heart" \/>/);
-  assert.match(topBarCss, /\.top-bar \.terminal-button\.terminal-complete \{[\s\S]*color: var\(--js-color-accent\);/);
+  assert.match(topBarCss, /\.top-bar \.terminal-button\.terminal-complete \{[\s\S]*color: var\(--js-topbar-complete\);/);
 });
 
 test('terminal tabs are backend-session authoritative and are not capped at four', () => {

@@ -48,7 +48,7 @@ for (const [name, raw] of [
   ['malformed JSON', '{broken'],
   ['wrong envelope type', '[]'],
   ['future schema', JSON.stringify({ ...envelope('nord'), version: 999 })],
-  ['over 512KiB including JSON whitespace', ' '.repeat(512 * 1024) + JSON.stringify(envelope('nord'))]
+  ['over 1MiB including JSON whitespace', ' '.repeat(1024 * 1024) + JSON.stringify(envelope('nord'))]
 ]) {
   test(`${name} recovers safely and leaves stored bytes unchanged`, () => {
     const storage = memoryStorage([[CANONICAL_KEY, raw]]);
@@ -206,4 +206,43 @@ test('saved envelope rejects duplicates, oversized collection, invalid revision 
   assert.throws(() => validateSavedThemeState(envelope('nord', Array.from({ length: 101 }, (_, i) => ({ ...custom, id: `custom:${i}` })))), /100/);
   assert.throws(() => validateSavedThemeState({ ...envelope(), revision: '' }), /revision/i);
   assert.throws(() => validateSavedThemeState(envelope('nord', [{ ...custom, palette: {} }])));
+});
+
+// ---- themes envelope size cap: component slots make each custom theme ~3 KB larger (cap raised 512 KiB -> 1 MiB) ----
+function paddedEnvelope(totalBytes) {
+  const raw = JSON.stringify(envelope('custom:big', []));
+  return raw + ' '.repeat(totalBytes - new TextEncoder().encode(raw).byteLength); // JSON allows trailing whitespace
+}
+async function bigEnvelopeStorage(totalBytes) {
+  const { createCustomTheme } = await import('../dist-tests/lib/themePalette.js');
+  const theme = createCustomTheme('nord', 'Big', 'custom:big');
+  const raw = JSON.stringify(envelope(theme.id, [theme]));
+  return memoryStorage([[CANONICAL_KEY, raw + ' '.repeat(totalBytes - new TextEncoder().encode(raw).byteLength)]]);
+}
+
+test('the themes envelope cap is 1 MiB and the 100-theme count cap is unchanged', async () => {
+  const persistence = await import('../dist-tests/lib/themePersistence.js');
+  assert.equal(persistence.MAX_THEME_STORAGE_BYTES, 1024 * 1024);
+  assert.equal(persistence.MAX_CUSTOM_THEMES, 100);
+  assert.ok(paddedEnvelope(1024).length === 1024);
+});
+
+test('an envelope above 512 KiB and at or below 1 MiB still loads', async () => {
+  const { loadSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+  for (const bytes of [512 * 1024 + 1, 700 * 1024, 1024 * 1024]) {
+    const loaded = loadSavedThemeState(await bigEnvelopeStorage(bytes));
+    assert.equal(loaded.error, null, `${bytes} bytes`);
+    assert.equal(loaded.readOnly, false, `${bytes} bytes`);
+    assert.equal(loaded.state.customThemes.length, 1, `${bytes} bytes`);
+  }
+});
+
+test('an envelope above 1 MiB is rejected read-only and leaves the stored bytes unchanged', async () => {
+  const { loadSavedThemeState } = await import('../dist-tests/lib/themePersistence.js');
+  const storage = await bigEnvelopeStorage(1024 * 1024 + 1);
+  const before = storage.getItem(CANONICAL_KEY);
+  const loaded = loadSavedThemeState(storage);
+  assert.match(loaded.error ?? '', /exceed/i);
+  assert.equal(loaded.readOnly, true);
+  assert.equal(storage.getItem(CANONICAL_KEY), before);
 });

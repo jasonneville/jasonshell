@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkDocs, relativeLinks, REQUIRED_FILES } from '../scripts/docs-check.mjs';
+import { checkDocs, oversizedSpecEntries, relativeLinks, REQUIRED_FILES, ROOT } from '../scripts/docs-check.mjs';
 import { LEDGER_PATH, listedFiles } from '../scripts/generate-text-test-ledger.mjs';
 import { countTests, listTestFiles } from './support/textAssertionAnalysis.mjs';
 import { readFileSync } from 'node:fs';
@@ -48,4 +48,16 @@ test('invariant tests listed in the ledger must exist and contain tests (deletin
     const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
     assert.ok(countTests(source) > 0, `${file} must contain at least one test`);
   }
+});
+
+test('oversizedSpecEntries flags long bullets and paragraphs but skips table rows and fenced code', () => {
+  const long = 'x'.repeat(30);
+  const text = ['# H', `- ${long}`, `| ${long} |`, '```', long, '```', 'short', long].join('\n');
+  assert.deepEqual(oversizedSpecEntries(text, 20).map((e) => e.line), [2, 8]);
+  assert.deepEqual(oversizedSpecEntries('- ok\n| a | b |\n', 20), []);
+});
+
+test('master_spec.md keeps every entry within the length cap', () => {
+  const oversized = oversizedSpecEntries(readFileSync(join(ROOT, 'master_spec.md'), 'utf8'));
+  assert.deepEqual(oversized.map((e) => `line ${e.line} (${e.length})`), []);
 });

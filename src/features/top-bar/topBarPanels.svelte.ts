@@ -258,8 +258,18 @@ export class PanelsController {
     });
   }
 
-  async openCommand(target: EventTarget | null, notificationId?: string, commandId?: string, focusInputs?: boolean) {
-    const rect = PanelsController.#anchorRect(target);
+  async openCommand(
+    target: EventTarget | null,
+    notificationId?: string,
+    commandId?: string,
+    focusInputs?: boolean,
+    centerNotificationId?: string
+  ) {
+    // A flyout activation has parked a run in Rust: without a command button it still opens, anchored like a reveal.
+    const anchor = centerNotificationId === undefined
+      ? target
+      : target ?? document.querySelector('.command-button') ?? this.#deps.refs.search;
+    const rect = PanelsController.#anchorRect(anchor);
     if (!rect) return;
     const revision = ++this.#commandRevision;
     // Search asked for this command: keep it open until the panel shows, to report a refusal.
@@ -278,6 +288,7 @@ export class PanelsController {
       anchorLeft: rect.left,
       anchorWidth: rect.width,
       ...(notificationId === undefined ? {} : { notificationId }),
+      ...(centerNotificationId === undefined ? {} : { centerNotificationId }),
       ...(commandId === undefined ? {} : { commandId }),
       // Only ever a literal `true`: absent means "reveal as before".
       ...(commandId !== undefined && focusInputs === true ? { focusInputs: true } : {})

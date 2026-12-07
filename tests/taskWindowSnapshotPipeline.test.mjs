@@ -43,7 +43,7 @@ test('producer avoids holding locks across enum/winrt/icon emit', () => {
 
 test('taskbar snapshot worker keeps watchdog cadence and prioritizes native refreshes', () => {
   assert.match(normalizeRust(windowsSource), /const TASKBAR_SNAPSHOT_REFRESH_CADENCE: Duration = Duration::from_secs\(1\);/);
-  assert.match(normalizeRust(windowsSource), /const TASKBAR_REFRESH_NATIVE_COALESCE: Duration = Duration::from_millis\(30\);/);
+  assert.match(normalizeRust(windowsSource), /const TASKBAR_REFRESH_NATIVE_COALESCE: Duration = Duration::from_millis\(NATIVE_COALESCE_MS\);/);
   assert.match(normalizeRust(windowsSource), /const TASKBAR_REFRESH_MANUAL_COALESCE: Duration = Duration::from_millis\(120\);/);
   assert.match(normalizeRust(windowsSource), /const TASKBAR_SNAPSHOT_MAX_AGE: Duration = Duration::from_millis\(1_120\);/);
   assert.doesNotMatch(normalizeRust(windowsSource), /refresh_taskbar_snapshot_now\(Some\(&app\)\);\s*loop \{/);

@@ -55,6 +55,8 @@ These are not current behavior. Read only when the task names the feature or iss
 ## Historical archive
 
 - `archive/master_spec_full_legacy_2026-09-23.md`: previous full master spec. Historical snapshot from 2026-09-23. Use targeted keyword search for legacy detail after checking current `master_spec.md`, nearby source, and tests.
+- `archive/master_spec_detail_2026-12-06.md`: verbatim pre-condense text of `master_spec.md` entries over the 1200-character cap, grouped by section. Historical detail only; current truth is `master_spec.md` plus source and tests.
+- `archive/root-plans-2026/README.md`: one-off root plans, audits, and agent handoffs moved from the repo root on 2026-12-06. Not current truth; use targeted keyword search only.
 
 ## Blocked or superseded docs
 

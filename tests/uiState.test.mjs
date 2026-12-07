@@ -440,3 +440,20 @@ test('saving a theme before any snapshot waits for the load and uses the fresh r
     assert.equal(rust.doc.sections.themes.revision, 2);
   } finally { setUiStateClientForTests(null); }
 });
+
+test('legacy migration salvages a themes envelope between 512 KiB and 1 MiB (cap raised with component slots)', async () => {
+  const { createCustomTheme } = await import('../dist-tests/lib/themePalette.js');
+  const good = createCustomTheme('nord', 'Kept', 'custom:kept');
+  // One malformed record makes the envelope fail whole-validation, so migration takes the salvage path.
+  const raw = JSON.stringify(themes('custom:kept', [good, { id: 'custom:bad' }]));
+  const pad = (bytes) => raw + ' '.repeat(bytes - new TextEncoder().encode(raw).byteLength);
+  for (const bytes of [512 * 1024 + 1, 700 * 1024, 1024 * 1024]) {
+    const request = collectLocalMigration(memoryStorage([[FIRST_PAINT_KEYS.themes, pad(bytes)]]));
+    assert.ok(request?.themes, `${bytes} bytes salvaged`);
+    assert.deepEqual(request.themes.customThemes.map((theme) => theme.id), ['custom:kept'], `${bytes} bytes`);
+    assert.equal(request.themes.selectedId, 'custom:kept');
+    assert.match(request.notes?.themes ?? '', /1 saved theme/, `${bytes} bytes reports the skipped record`);
+  }
+  // Above 1 MiB the data is left entirely alone.
+  assert.equal(collectLocalMigration(memoryStorage([[FIRST_PAINT_KEYS.themes, pad(1024 * 1024 + 1)]])), null);
+});

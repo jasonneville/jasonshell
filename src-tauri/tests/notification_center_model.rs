@@ -802,3 +802,266 @@ fn a_full_list_with_maximum_length_icon_urls_still_fits_the_512_kib_frame() {
     let frame = serde_json::to_vec(&ascii.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
     assert!(frame.len() < 512 * 1024, "{} bytes", frame.len());
 }
+
+// ------------------------------------------------------------------ activation targets (click to open the source)
+//
+// RED until `model.rs` also provides (std + serde only, all `pub`):
+//
+// * `#[derive(Debug, Clone, PartialEq, Eq)] enum ActivationTarget { WindowsApp { app_id: String },
+//   QuickCommandRun { key: String } }`. It is NOT `Serialize`: it lives beside the entry inside `NotificationStore` and
+//   never reaches the feed frame.
+// * `NotificationStore::push_with_target(&mut self, entry: NotificationEntry, target: ActivationTarget) -> bool`
+//   (same insert / dedupe / eviction rules and return value as `push`; the target is stored only when the entry is
+//   inserted and survives).
+// * `NotificationStore::activation_target(&self, id: &str) -> Option<&ActivationTarget>`.
+// * `enum ActivationPlan { NotFound, NoTarget, WindowsApp { app_id: String }, QuickCommandRun { key: String } }`
+//   (`Debug + Clone + PartialEq + Eq`) and `NotificationStore::activation_plan(&self, id: &str) -> ActivationPlan`:
+//   `NotFound` for an id that is not listed (never seen, dismissed, cleared, reconciled, evicted), `NoTarget` for a
+//   listed entry pushed without a target (the glue then only removes it), else the stored target.
+//   Dropping an entry (`remove`, `remove_many`, `clear`, `reconcile`, eviction) also drops its target.
+
+fn windows_target(app: &str) -> ActivationTarget {
+    ActivationTarget::WindowsApp {
+        app_id: app.to_string(),
+    }
+}
+fn run_target(key: &str) -> ActivationTarget {
+    ActivationTarget::QuickCommandRun {
+        key: key.to_string(),
+    }
+}
+
+#[test]
+fn activation_target_is_stored_with_its_entry_and_readable_by_id() {
+    let mut store = NotificationStore::new();
+    assert!(store.push_with_target(win("win:Teams:1", 10), windows_target("MSTeams_8wekyb3d8bbwe!MSTeams")));
+    assert!(store.push_with_target(js("js:1", 20), run_target("run-key-1")));
+    assert_eq!(
+        store.activation_target("win:Teams:1"),
+        Some(&windows_target("MSTeams_8wekyb3d8bbwe!MSTeams"))
+    );
+    assert_eq!(store.activation_target("js:1"), Some(&run_target("run-key-1")));
+    assert_eq!(store.activation_target("win:Missing:9"), None);
+}
+
+#[test]
+fn activation_target_never_appears_in_the_serialized_snapshot() {
+    let mut store = NotificationStore::new();
+    store.push_with_target(win("win:Teams:1", 10), windows_target("SECRET.AUMID!App"));
+    store.push_with_target(js("js:1", 20), run_target("SECRET-RUN-KEY"));
+    let frame = serde_json::to_string(&store.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&frame).unwrap();
+    for entry in value["entries"].as_array().unwrap() {
+        let keys: Vec<&str> = entry.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            vec!["appName", "arrivedAtMs", "body", "iconUrl", "id", "source", "title"],
+            "entries keep exactly the pre-existing wire fields"
+        );
+    }
+    for needle in ["SECRET", "appId", "app_id", "aumid", "AUMID", "target", "Target", "runKey", "key"] {
+        assert!(!frame.contains(needle), "{needle} leaked into the feed frame: {frame}");
+    }
+}
+
+#[test]
+fn a_duplicate_push_with_a_target_keeps_the_first_entry_and_target() {
+    let mut store = NotificationStore::new();
+    assert!(store.push_with_target(win("win:Teams:1", 10), windows_target("first")));
+    assert!(!store.push_with_target(win("win:Teams:1", 99), windows_target("second")));
+    assert_eq!(store.activation_target("win:Teams:1"), Some(&windows_target("first")));
+    assert_eq!(store.len(), 1);
+}
+
+#[test]
+fn a_rejected_remembered_id_does_not_store_a_target() {
+    let mut store = NotificationStore::new();
+    store.push_with_target(win("win:Teams:1", 10), windows_target("first"));
+    assert!(store.remove("win:Teams:1"));
+    assert!(!store.push_with_target(win("win:Teams:1", 11), windows_target("again")));
+    assert_eq!(store.activation_target("win:Teams:1"), None);
+    assert_eq!(store.activation_plan("win:Teams:1"), ActivationPlan::NotFound);
+}
+
+#[test]
+fn remove_drops_the_target() {
+    let mut store = NotificationStore::new();
+    store.push_with_target(win("win:Teams:1", 10), windows_target("a"));
+    store.push_with_target(js("js:1", 20), run_target("k"));
+    assert!(store.remove("win:Teams:1"));
+    assert!(store.remove("js:1"));
+    assert_eq!(store.activation_target("win:Teams:1"), None);
+    assert_eq!(store.activation_target("js:1"), None);
+}
+
+#[test]
+fn remove_many_drops_only_the_named_targets() {
+    let mut store = NotificationStore::new();
+    store.push_with_target(win("win:Teams:1", 10), windows_target("a"));
+    store.push_with_target(win("win:Teams:2", 20), windows_target("b"));
+    store.remove_many(&set(&["win:Teams:1"]));
+    assert_eq!(store.activation_target("win:Teams:1"), None);
+    assert_eq!(store.activation_target("win:Teams:2"), Some(&windows_target("b")));
+}
+
+#[test]
+fn clear_drops_every_target() {
+    let mut store = NotificationStore::new();
+    store.push_with_target(win("win:Teams:1", 10), windows_target("a"));
+    store.push_with_target(js("js:1", 20), run_target("k"));
+    store.clear();
+    assert_eq!(store.activation_target("win:Teams:1"), None);
+    assert_eq!(store.activation_target("js:1"), None);
+    assert_eq!(store.activation_plan("js:1"), ActivationPlan::NotFound);
+}
+
+#[test]
+fn reconcile_drops_the_targets_of_removed_windows_entries_and_keeps_the_rest() {
+    let mut store = NotificationStore::new();
+    store.push_with_target(win("win:Teams:1", 10), windows_target("a"));
+    store.push_with_target(win("win:Teams:2", 20), windows_target("b"));
+    store.push_with_target(js("js:1", 30), run_target("k"));
+    let removed = store.reconcile(&set(&["win:Teams:2"]));
+    assert_eq!(removed, vec!["win:Teams:1".to_string()]);
+    assert_eq!(store.activation_target("win:Teams:1"), None);
+    assert_eq!(store.activation_target("win:Teams:2"), Some(&windows_target("b")));
+    assert_eq!(store.activation_target("js:1"), Some(&run_target("k")), "JasonShell targets survive reconcile");
+}
+
+#[test]
+fn eviction_drops_the_evicted_entrys_target_and_keeps_the_survivors() {
+    let mut store = NotificationStore::new();
+    for i in 0..MAX_ENTRIES as u64 {
+        store.push_with_target(win(&format!("win:A:{i}"), 100 + i), windows_target(&format!("app{i}")));
+    }
+    assert_eq!(store.len(), MAX_ENTRIES);
+    assert!(store.push_with_target(win("win:A:new", 10_000), windows_target("fresh")));
+    assert_eq!(store.len(), MAX_ENTRIES);
+    assert_eq!(store.activation_target("win:A:0"), None, "the oldest entry was evicted with its target");
+    assert_eq!(store.activation_plan("win:A:0"), ActivationPlan::NotFound);
+    assert_eq!(store.activation_target("win:A:1"), Some(&windows_target("app1")));
+    assert_eq!(store.activation_target("win:A:new"), Some(&windows_target("fresh")));
+}
+
+#[test]
+fn eviction_prefers_jasonshell_entries_and_drops_their_run_key() {
+    let mut store = NotificationStore::new();
+    store.push_with_target(js("js:1", 5), run_target("old-run"));
+    for i in 0..(MAX_ENTRIES as u64 - 1) {
+        store.push_with_target(win(&format!("win:A:{i}"), 100 + i), windows_target("app"));
+    }
+    assert!(store.push_with_target(win("win:A:new", 10_000), windows_target("fresh")));
+    assert_eq!(store.activation_target("js:1"), None);
+    assert_eq!(store.activation_plan("js:1"), ActivationPlan::NotFound);
+}
+
+#[test]
+fn activation_plan_classifies_missing_targetless_windows_and_run_entries() {
+    let mut store = NotificationStore::new();
+    store.push(win("win:Plain:1", 10));
+    store.push_with_target(win("win:Teams:1", 20), windows_target("MSTeams!App"));
+    store.push_with_target(js("js:7", 30), run_target("run-7"));
+    assert_eq!(store.activation_plan("nope"), ActivationPlan::NotFound);
+    assert_eq!(store.activation_plan(""), ActivationPlan::NotFound);
+    assert_eq!(store.activation_plan("win:Plain:1"), ActivationPlan::NoTarget);
+    assert_eq!(
+        store.activation_plan("win:Teams:1"),
+        ActivationPlan::WindowsApp {
+            app_id: "MSTeams!App".to_string()
+        }
+    );
+    assert_eq!(
+        store.activation_plan("js:7"),
+        ActivationPlan::QuickCommandRun {
+            key: "run-7".to_string()
+        }
+    );
+}
+
+// ------------------------------------------------------------------ in-flight ids and parked opens
+//
+// RED until `model.rs` also provides (std only, all `pub`):
+//
+// * `#[derive(Debug, Default)] struct InFlightIds` with `try_begin(&mut self, id: &str) -> bool` (false when that id
+//   is already in flight) and `finish(&mut self, id: &str)` (ignores an id that is not in flight). Ids are independent.
+// * `#[derive(Debug)] struct PendingOpens<T>` with `new(cap: usize)`, `park(&mut self, key: &str, value: T)` (the same
+//   key replaces its value and becomes the newest; going over `cap` evicts the oldest key), `claim(&mut self, key:
+//   &str) -> Option<T>` (one-shot), `len()` and `is_empty()`.
+
+#[test]
+fn in_flight_ids_refuse_a_second_begin_until_finished() {
+    let mut in_flight = InFlightIds::default();
+    assert!(in_flight.try_begin("js:1"));
+    assert!(!in_flight.try_begin("js:1"));
+    in_flight.finish("js:1");
+    assert!(in_flight.try_begin("js:1"));
+}
+
+#[test]
+fn in_flight_ids_are_independent_and_finish_of_an_unknown_id_is_harmless() {
+    let mut in_flight = InFlightIds::default();
+    assert!(in_flight.try_begin("a"));
+    assert!(in_flight.try_begin("b"));
+    in_flight.finish("never-started");
+    assert!(!in_flight.try_begin("a"));
+    in_flight.finish("a");
+    assert!(!in_flight.try_begin("b"), "finishing a does not release b");
+    assert!(in_flight.try_begin("a"));
+}
+
+#[test]
+fn pending_opens_claim_is_one_shot() {
+    let mut pending = PendingOpens::new(4);
+    assert!(pending.is_empty());
+    pending.park("js:1", "run-1".to_string());
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending.claim("js:1"), Some("run-1".to_string()));
+    assert_eq!(pending.claim("js:1"), None);
+    assert!(pending.is_empty());
+}
+
+#[test]
+fn pending_opens_claim_of_an_unknown_key_is_none_and_keeps_others() {
+    let mut pending = PendingOpens::new(4);
+    pending.park("a", 1);
+    assert_eq!(pending.claim("zzz"), None);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending.claim("a"), Some(1));
+}
+
+#[test]
+fn pending_opens_over_cap_evicts_the_oldest_key() {
+    let mut pending = PendingOpens::new(2);
+    pending.park("a", 1);
+    pending.park("b", 2);
+    pending.park("c", 3);
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending.claim("a"), None, "the oldest was evicted");
+    assert_eq!(pending.claim("b"), Some(2));
+    assert_eq!(pending.claim("c"), Some(3));
+}
+
+#[test]
+fn pending_opens_parking_the_same_key_replaces_the_value_and_makes_it_newest() {
+    let mut pending = PendingOpens::new(2);
+    pending.park("a", 1);
+    pending.park("b", 2);
+    pending.park("a", 10);
+    assert_eq!(pending.len(), 2, "a replacement does not grow the list or evict");
+    pending.park("c", 3);
+    assert_eq!(pending.claim("b"), None, "b is now the oldest and went first");
+    assert_eq!(pending.claim("a"), Some(10), "the replaced key was not evicted early");
+    assert_eq!(pending.claim("c"), Some(3));
+}
+
+#[test]
+fn pending_opens_with_cap_one_keeps_only_the_latest() {
+    let mut pending = PendingOpens::new(1);
+    pending.park("a", 1);
+    pending.park("b", 2);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending.claim("a"), None);
+    assert_eq!(pending.claim("b"), Some(2));
+}

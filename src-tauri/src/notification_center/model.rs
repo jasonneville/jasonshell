@@ -6,7 +6,7 @@
 //! only, and never persisted or logged.
 
 use serde::Serialize;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Most notifications kept; the oldest is evicted first.
 pub const MAX_ENTRIES: usize = 100;
@@ -161,10 +161,92 @@ pub fn should_suppress_banner(do_not_disturb: bool, follow_focus_assist: bool, q
             ))
 }
 
+/// What clicking an entry opens. Rust-only: it lives beside the entry in the store and never reaches the feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivationTarget {
+    /// A Windows toast: the full (unhashed) AppUserModelID of the app that raised it.
+    WindowsApp { app_id: String },
+    /// A JasonShell Quick Command completion: the key of the stored run target.
+    QuickCommandRun { key: String },
+}
+
+/// How the glue should activate an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivationPlan {
+    /// Not listed (never seen, dismissed, cleared, reconciled away or evicted).
+    NotFound,
+    /// Listed without a target: the glue only removes it.
+    NoTarget,
+    WindowsApp {
+        app_id: String,
+    },
+    QuickCommandRun {
+        key: String,
+    },
+}
+
+/// Ids whose activation is running: a second click on the same row while the first is in flight is a no-op.
+#[derive(Debug, Default)]
+pub struct InFlightIds {
+    ids: HashSet<String>,
+}
+
+impl InFlightIds {
+    /// `false` when `id` is already in flight.
+    pub fn try_begin(&mut self, id: &str) -> bool {
+        self.ids.insert(id.to_string())
+    }
+
+    pub fn finish(&mut self, id: &str) {
+        self.ids.remove(id);
+    }
+}
+
+/// Values parked for a single later claim, oldest first and bounded: the same key replaces its value and becomes the
+/// newest, and parking past the cap evicts the oldest.
+#[derive(Debug)]
+pub struct PendingOpens<T> {
+    cap: usize,
+    items: VecDeque<(String, T)>,
+}
+
+#[allow(dead_code)]
+impl<T> PendingOpens<T> {
+    pub fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            items: VecDeque::new(),
+        }
+    }
+
+    pub fn park(&mut self, key: &str, value: T) {
+        self.items.retain(|(existing, _)| existing != key);
+        self.items.push_back((key.to_string(), value));
+        while self.items.len() > self.cap {
+            self.items.pop_front();
+        }
+    }
+
+    /// One-shot: the value leaves with the claim.
+    pub fn claim(&mut self, key: &str) -> Option<T> {
+        let at = self.items.iter().position(|(existing, _)| existing == key)?;
+        self.items.remove(at).map(|(_, value)| value)
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
 /// Bounded newest-first notification list with a read marker.
 #[derive(Debug, Default)]
 pub struct NotificationStore {
     entries: Vec<NotificationEntry>,
+    targets: HashMap<String, ActivationTarget>,
     last_read_ms: Option<u64>,
     skipped: HashSet<String>,
     skipped_order: VecDeque<String>,
@@ -183,6 +265,35 @@ impl NotificationStore {
     /// entry other than the one just inserted goes first; with none, the oldest entry overall goes (the new one only
     /// when it is genuinely the oldest). An evicted Windows id is remembered until Windows drops the toast.
     pub fn push(&mut self, entry: NotificationEntry) -> bool {
+        self.insert(entry, None)
+    }
+
+    /// `push` that also remembers what clicking the entry opens. The target is kept only when the entry is inserted
+    /// and survives; it is dropped with the entry by every removal path.
+    pub fn push_with_target(&mut self, entry: NotificationEntry, target: ActivationTarget) -> bool {
+        self.insert(entry, Some(target))
+    }
+
+    pub fn activation_target(&self, id: &str) -> Option<&ActivationTarget> {
+        self.targets.get(id)
+    }
+
+    pub fn activation_plan(&self, id: &str) -> ActivationPlan {
+        if self.get(id).is_none() {
+            return ActivationPlan::NotFound;
+        }
+        match self.targets.get(id) {
+            None => ActivationPlan::NoTarget,
+            Some(ActivationTarget::WindowsApp { app_id }) => ActivationPlan::WindowsApp {
+                app_id: app_id.clone(),
+            },
+            Some(ActivationTarget::QuickCommandRun { key }) => {
+                ActivationPlan::QuickCommandRun { key: key.clone() }
+            }
+        }
+    }
+
+    fn insert(&mut self, entry: NotificationEntry, target: Option<ActivationTarget>) -> bool {
         if self.knows(&entry.id) {
             return false;
         }
@@ -202,9 +313,14 @@ impl NotificationStore {
                 })
                 .unwrap_or(self.entries.len() - 1);
             let gone = self.entries.remove(evict);
+            self.targets.remove(&gone.id);
             self.skip_windows(&gone);
         }
-        self.get(&id).is_some()
+        let kept = self.get(&id).is_some();
+        if let (true, Some(target)) = (kept, target) {
+            self.targets.insert(id, target);
+        }
+        kept
     }
 
     /// Listed, or remembered as evicted, dismissed or cleared (the poller must not read or re-list it).
@@ -245,6 +361,7 @@ impl NotificationStore {
             return false;
         };
         let gone = self.entries.remove(at);
+        self.targets.remove(&gone.id);
         self.skip_windows(&gone);
         true
     }
@@ -255,6 +372,7 @@ impl NotificationStore {
         let mut kept = Vec::with_capacity(self.entries.len());
         for entry in std::mem::take(&mut self.entries) {
             if ids.contains(&entry.id) {
+                self.targets.remove(&entry.id);
                 self.skip_windows(&entry);
             } else {
                 kept.push(entry);
@@ -265,6 +383,7 @@ impl NotificationStore {
 
     /// Empties the list; the Windows ids are remembered so a toast still in the Action Center is not listed again.
     pub fn clear(&mut self) {
+        self.targets.clear();
         for entry in std::mem::take(&mut self.entries) {
             self.skip_windows(&entry);
         }
@@ -283,6 +402,9 @@ impl NotificationStore {
             }
             !gone
         });
+        for id in &removed {
+            self.targets.remove(id);
+        }
         removed
     }
 

@@ -10,6 +10,12 @@ export const commands = {
 	/**  Cumulative acknowledgement of every frame up to `(epoch, version)`. */
 	ackState: (topic: StateTopic, owner: SafeU64, epoch: SafeU64, version: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("ack_state", { topic, owner, epoch, version }, options),
 	actOnQuickCommandNotification: (id: string, action: BannerAction, options?: InvokeOptions) => __TAURI_INVOKE<void>("act_on_quick_command_notification", { id, action }, options),
+	/**
+	 *  Clicking a row: opens the source and removes the entry. A Windows toast brings its app forward (an existing
+	 *  window first, else a launch through `shell:AppsFolder`); a Quick Command completion opens the command panel on
+	 *  its run through the top bar. A failed open keeps the entry and the flyout.
+	 */
+	activateNotification: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("activate_notification", { id }, options),
 	activateTaskGalleryWindow: (args: TaskGalleryActivateArgs, options?: InvokeOptions) => __TAURI_INVOKE<void>("activate_task_gallery_window", { args }, options),
 	activateTaskWindow: (hwnd: string, minimizeIfActive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("activate_task_window", { hwnd, minimizeIfActive }, options),
 	allocateTaskPreviewRequestId: (options?: InvokeOptions) => __TAURI_INVOKE<SafeU64>("allocate_task_preview_request_id", undefined, options),
@@ -57,8 +63,18 @@ export const commands = {
 	endStandardHotkeyCapture: (request: StandardHotkeyCaptureRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("end_standard_hotkey_capture", { request }, options),
 	exportDiagnostics: (options?: InvokeOptions) => __TAURI_INVOKE<DiagnosticExport>("export_diagnostics", undefined, options),
 	extractStackArchive: (archivePath: string, destinationMode: ArchiveDestinationMode, extractor: ArchiveExtractor, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("extract_stack_archive", { archivePath, destinationMode, extractor, operationId }, options),
+	/**
+	 *  Sizes the card window to its visible card (the surface measures it): keeps the top-left and the width. Ignored
+	 *  when the card is absent or hidden.
+	 */
+	fitNetworkCard: (request: FitNetworkCardRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("fit_network_card", { request }, options),
 	/**  The calling panel's own backdrop. Window-scoped: each of the nine panels reads only itself. */
 	getBackdropStatus: (options?: InvokeOptions) => __TAURI_INVOKE<BackdropStatus>("get_backdrop_status", undefined, options),
+	/**
+	 *  On-demand details for the top-bar network hover card. Read only while the card is open (plus once per feed
+	 *  network change), so nothing polls this; it never touches the feed state.
+	 */
+	getNetworkDetails: (options?: InvokeOptions) => __TAURI_INVOKE<NetworkDetails>("get_network_details", undefined, options),
 	getProcessManagerContext: (options?: InvokeOptions) => __TAURI_INVOKE<ProcessManagerContext>("get_process_manager_context", undefined, options),
 	/**  The remembered text values for one command, for the panel's pre-run form. Secrets are never stored. */
 	getQuickCommandInputMemory: (request: GetQuickCommandInputMemoryRequest, options?: InvokeOptions) => __TAURI_INVOKE<RememberedValue[]>("get_quick_command_input_memory", { request }, options),
@@ -81,6 +97,8 @@ export const commands = {
 	hideContextMenuOverlay: (request: ContextMenuOverlayHideRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_context_menu_overlay", { request }, options),
 	/**  A panel that was never created is already hidden: still tells the top bar it is closed. */
 	hideIslandPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_island_panel", undefined, options),
+	/**  Hides the card; a card that was never created is already hidden but the top bar is still told it is closed. */
+	hideNetworkCard: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_network_card", undefined, options),
 	/**  A flyout that was never created is already hidden: still tells the top bar it is closed. */
 	hideNotificationCenter: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_notification_center", undefined, options),
 	hideProcessManager: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_process_manager", undefined, options),
@@ -98,7 +116,7 @@ export const commands = {
 	hideTaskGallery: (nonce: string | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_task_gallery", { nonce }, options),
 	hideTaskGalleryOnFocusLoss: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_task_gallery_on_focus_loss", undefined, options),
 	hideTaskGalleryWindowPreview: (nonce: string, hwnd: string, requestId: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_task_gallery_window_preview", { nonce, hwnd, requestId }, options),
-	hideTaskWindowPreview: (requestId: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_task_window_preview", { requestId }, options),
+	hideTaskWindowPreview: (requestId: SafeU64 | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_task_window_preview", { requestId }, options),
 	hideTerminalPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_terminal_panel", undefined, options),
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("hide_tray_panel", undefined, options),
 	importSpeechModel: (options?: InvokeOptions) => __TAURI_INVOKE<ImportModelResponse>("import_speech_model", undefined, options),
@@ -109,6 +127,11 @@ export const commands = {
 	invokeSystemTrayIcon: (request: InvokeSystemTrayIconRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("invoke_system_tray_icon", { request }, options),
 	killProcess: (pid: number, confirmation: ProcessKillConfirmation | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("kill_process", { pid, confirmation }, options),
 	launchAppPath: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("launch_app_path", { path }, options),
+	/**
+	 *  Launches a NEW instance (no arguments) of the application that owns a task window. The renderer
+	 *  never sees a process path: it is resolved here from the window handle.
+	 */
+	launchTaskWindowInstance: (hwnd: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("launch_task_window_instance", { hwnd }, options),
 	listHotkeyActionTargets: (options?: InvokeOptions) => __TAURI_INVOKE<HotkeyActionTargets>("list_hotkey_action_targets", undefined, options),
 	listProcesses: (options?: InvokeOptions) => __TAURI_INVOKE<ProcessInfo[]>("list_processes", undefined, options),
 	/**  The plugin list for Settings: what loaded, what is switched on, and what failed to load. */
@@ -227,6 +250,8 @@ export const commands = {
 	showContextMenuOverlay: (request: ContextMenuOverlayShowRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_context_menu_overlay", { request }, options),
 	/**  Opens (or, with `toggle`, closes) the panel under the pill. */
 	showIslandPanel: (request: ShowIslandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_island_panel", { request }, options),
+	/**  Opens the card under the readout, or updates it when already open. */
+	showNetworkCard: (request: ShowNetworkCardRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_network_card", { request }, options),
 	/**  Opens (or, with `toggle`, closes) the flyout under the bell. */
 	showNotificationCenter: (request: ShowNotificationCenterRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_notification_center", { request }, options),
 	/**
@@ -270,7 +295,7 @@ export const commands = {
 	 *  A late-finishing show therefore cannot resurrect a newer hide: stale ids are
 	 *  dropped under the state mutex, which is never held across a window call.
 	 */
-	showTaskWindowPreview: (request: ShowTaskPreviewRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_task_window_preview", { request }, options),
+	showTaskWindowPreview: (request: ShowTaskPreviewRequest, options?: InvokeOptions) => __TAURI_INVOKE<SafeU64>("show_task_window_preview", { request }, options),
 	/**
 	 *  Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
 	 *  hide overtook the open. Terminal sessions are owned by Rust and outlive the window: a
@@ -376,6 +401,20 @@ focusInputs?: boolean } |
 { kind: "builtinCommand"; commandId: string };
 
 export type ActionRefusalCode = "resultGone" | "staleSequence" | "notOffered" | "identityChanged" | "windowUnavailable" | "elevated" | "hung" | "ownWindow" | "confirmationInvalid" | "shuttingDown" | "failed";
+
+export type AdapterDetails = {
+	kind: NetworkKind,
+	name: string,
+	description: string,
+	linkSpeedBps: number | null,
+	ipv4: string | null,
+	ipv6: string | null,
+	gateway: string | null,
+	dns: string[],
+	wifi: WifiDetails | null,
+};
+
+export type AdapterPresence = "connected" | "disconnected" | "absent";
 
 export type ArchiveDestinationMode = "here" | "folder";
 
@@ -600,6 +639,11 @@ export type ExplorerTaskbarDiagnosticsSnapshot = {
 	recreationFailures: number,
 	hideFailures: number,
 	lastError: string | null,
+};
+
+/**  The card surface reports its measured height so the window hugs the visible card. */
+export type FitNetworkCardRequest = {
+	heightLogical: number | null,
 };
 
 export type FocusAssist = "off" | "quietHours" | "busy" | "presentation" | "fullscreen" | "unknown";
@@ -875,6 +919,46 @@ export type NetworkAdapter = {
 	linkTransmitBitsPerSecond: Sample<number>,
 	receiveBytesPerSecond: Sample<number | null>,
 	transmitBytesPerSecond: Sample<number | null>,
+};
+
+export type NetworkCard = {
+	kind: string,
+	signalBars: number | null,
+	title: string,
+	subtitle: string,
+	chip: NetworkCardChip | null,
+	rows: NetworkCardRow[],
+};
+
+export type NetworkCardChip = {
+	tone: string,
+	text: string,
+	shield: boolean,
+};
+
+export type NetworkCardHoverPayload = {
+	state: NetworkCardHoverState,
+};
+
+/**
+ *  What the network card's pointer is doing, reported to the top bar so the card stays open while the pointer is
+ *  over it (there is no pin mode: a click does nothing).
+ */
+export type NetworkCardHoverState = "enter" | "leave";
+
+export type NetworkCardRow = {
+	label: string,
+	value: string,
+};
+
+export type NetworkConnectivity = "internet" | "constrained" | "local" | "none" | "unknown";
+
+export type NetworkDetails = {
+	connectivity: NetworkConnectivity,
+	metered: boolean | null,
+	primary: AdapterDetails | null,
+	wifi: AdapterPresence,
+	ethernet: AdapterPresence,
 };
 
 export type NetworkKind = "ethernet" | "wifi" | "cellular" | "other";
@@ -1527,7 +1611,7 @@ export type ShellRelayEvent = { event: "context-menu-overlay:open"; payload: Con
 /**  A Ctrl+K action chosen in the panel; the top bar runs it (the panel only lists actions). */
 { event: "search-panel:action"; payload: SearchActionRequest } | 
 /**  The top bar's answer to a `search-panel:action`, delivered to the panel that asked. */
-{ event: "search-panel:action-result"; payload: SearchActionResultPayload } | { event: "search-panel:activate"; payload: SearchRowIdentity } | { event: "search-panel:select"; payload: SearchRowIdentity } | { event: "search-panel:key"; payload: string } | { event: "search-panel:interaction" } | { event: "search-panel:pin-folder"; payload: string } | { event: "search-panel:query"; payload: SearchQueryPayload } | { event: "terminal-panel:activity"; payload: TerminalActivity } | { event: "tray-panel:hover"; payload: TrayHover };
+{ event: "search-panel:action-result"; payload: SearchActionResultPayload } | { event: "search-panel:activate"; payload: SearchRowIdentity } | { event: "search-panel:select"; payload: SearchRowIdentity } | { event: "search-panel:key"; payload: string } | { event: "search-panel:interaction" } | { event: "search-panel:pin-folder"; payload: string } | { event: "search-panel:query"; payload: SearchQueryPayload } | { event: "terminal-panel:activity"; payload: TerminalActivity } | { event: "tray-panel:hover"; payload: TrayHover } | { event: "network-card:hover"; payload: NetworkCardHoverPayload };
 
 export type ShellSettings = {
 	schema: string,
@@ -1594,6 +1678,8 @@ export type ShowCommandPanelRequest = {
 	commandId?: string | null,
 	/**  With `command_id`: the panel opens that command's inputs form (declared inputs need a value). */
 	focusInputs?: boolean,
+	/**  A notification-center entry (its `QuickCommandRun` key) the flyout activated: claims the run Rust parked for it. */
+	centerNotificationId?: string | null,
 };
 
 export type ShowIslandPanelRequest = {
@@ -1602,6 +1688,13 @@ export type ShowIslandPanelRequest = {
 	anchorWidth: number | null,
 	/**  A second click on the pill closes an open panel instead of reopening it. */
 	toggle: boolean,
+};
+
+export type ShowNetworkCardRequest = {
+	/**  The readout's left edge, CSS px relative to the top bar window. */
+	anchorLeft: number | null,
+	anchorWidth: number | null,
+	card: NetworkCard,
 };
 
 export type ShowNotificationCenterRequest = {
@@ -1642,7 +1735,8 @@ export type ShowStackPopupRequest = {
 };
 
 export type ShowTaskPreviewRequest = {
-	requestId: number,
+	/**  Optional (H4): when omitted Rust allocates the next id at command entry. */
+	requestId?: number | null,
 	hwnd: string,
 	title: string,
 	processName: string,
@@ -2308,6 +2402,12 @@ export type TaskbarRuntimeCounters = {
 	listenerPollSuccesses: number,
 	listenerPollFailures: number,
 	deniedRequests: number,
+	/**  Window activations that left the target foreground on the first `SetForegroundWindow`. */
+	activationOk: number,
+	/**  Activations that needed a fallback rung (AttachThreadInput / SwitchToThisWindow) and recovered. */
+	activationFallback: number,
+	/**  Activations that left the target in the background after the whole ladder. */
+	activationFailed: number,
 };
 
 export type TaskbarRuntimeDiagnostics = {
@@ -2481,6 +2581,17 @@ export type VoiceFeedback = { kind: "listening" } | { kind: "ran"; label: string
 
 export type WebSearchEngine = "google" | "duckduckgo" | "bing" | "brave";
 
+export type WifiBand = "2.4 GHz" | "5 GHz" | "6 GHz";
+
+export type WifiDetails = {
+	ssid: string | null,
+	signalQuality: number | null,
+	band: WifiBand | null,
+	channel: number | null,
+	standard: string | null,
+	security: string | null,
+};
+
 export type WindowRectSnapshot = {
 	left: number,
 	top: number,
@@ -2563,6 +2674,7 @@ export const COMMAND_NAMES = {
 	ackStackTerminalOutput: "ack_stack_terminal_output",
 	ackState: "ack_state",
 	actOnQuickCommandNotification: "act_on_quick_command_notification",
+	activateNotification: "activate_notification",
 	activateTaskGalleryWindow: "activate_task_gallery_window",
 	activateTaskWindow: "activate_task_window",
 	allocateTaskPreviewRequestId: "allocate_task_preview_request_id",
@@ -2595,7 +2707,9 @@ export const COMMAND_NAMES = {
 	endStandardHotkeyCapture: "end_standard_hotkey_capture",
 	exportDiagnostics: "export_diagnostics",
 	extractStackArchive: "extract_stack_archive",
+	fitNetworkCard: "fit_network_card",
 	getBackdropStatus: "get_backdrop_status",
+	getNetworkDetails: "get_network_details",
 	getProcessManagerContext: "get_process_manager_context",
 	getQuickCommandInputMemory: "get_quick_command_input_memory",
 	getQuickCommandNotification: "get_quick_command_notification",
@@ -2616,6 +2730,7 @@ export const COMMAND_NAMES = {
 	hideCommandPanel: "hide_command_panel",
 	hideContextMenuOverlay: "hide_context_menu_overlay",
 	hideIslandPanel: "hide_island_panel",
+	hideNetworkCard: "hide_network_card",
 	hideNotificationCenter: "hide_notification_center",
 	hideProcessManager: "hide_process_manager",
 	hideQuickLaunchPanel: "hide_quick_launch_panel",
@@ -2637,6 +2752,7 @@ export const COMMAND_NAMES = {
 	invokeSystemTrayIcon: "invoke_system_tray_icon",
 	killProcess: "kill_process",
 	launchAppPath: "launch_app_path",
+	launchTaskWindowInstance: "launch_task_window_instance",
 	listHotkeyActionTargets: "list_hotkey_action_targets",
 	listProcesses: "list_processes",
 	listSearchPlugins: "list_search_plugins",
@@ -2717,6 +2833,7 @@ export const COMMAND_NAMES = {
 	showCommandPanel: "show_command_panel",
 	showContextMenuOverlay: "show_context_menu_overlay",
 	showIslandPanel: "show_island_panel",
+	showNetworkCard: "show_network_card",
 	showNotificationCenter: "show_notification_center",
 	showProcessManager: "show_process_manager",
 	showQuickLaunchPanel: "show_quick_launch_panel",
@@ -2789,10 +2906,11 @@ export type CommandName = (typeof COMMAND_NAMES)[keyof typeof COMMAND_NAMES];
 /** Window labels (or `prefix*` globs) allowed to call each command. */
 export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"ack_stack_terminal_output": ["terminal-panel"],
-	"ack_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"ack_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "network-card", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"act_on_quick_command_notification": ["quick-command-notification"],
+	"activate_notification": ["notification-center"],
 	"activate_task_gallery_window": ["task-gallery"],
-	"activate_task_window": ["bottom-bar", "secondary-bar-*", "top-bar"],
+	"activate_task_window": ["bottom-bar", "secondary-bar-*", "task-preview", "top-bar"],
 	"allocate_task_preview_request_id": ["bottom-bar"],
 	"attach_stack_terminal_session": ["terminal-panel"],
 	"begin_stack_popup_focus_loss_hold": ["stack-popup", "top-bar"],
@@ -2823,7 +2941,9 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"end_standard_hotkey_capture": ["settings-panel"],
 	"export_diagnostics": [],
 	"extract_stack_archive": ["stack-popup"],
+	"fit_network_card": ["network-card"],
 	"get_backdrop_status": ["audio-panel", "calendar-panel", "command-panel", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
+	"get_network_details": ["top-bar"],
 	"get_process_manager_context": ["process-manager"],
 	"get_quick_command_input_memory": ["command-panel"],
 	"get_quick_command_notification": ["quick-command-notification"],
@@ -2844,6 +2964,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"hide_command_panel": ["command-panel", "top-bar"],
 	"hide_context_menu_overlay": ["context-menu-overlay"],
 	"hide_island_panel": ["island-panel", "top-bar"],
+	"hide_network_card": ["top-bar"],
 	"hide_notification_center": ["notification-center", "top-bar"],
 	"hide_process_manager": ["process-manager"],
 	"hide_quick_launch_panel": ["bottom-bar", "quick-launch-panel"],
@@ -2865,6 +2986,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"invoke_system_tray_icon": ["tray-panel"],
 	"kill_process": ["process-manager"],
 	"launch_app_path": ["top-bar"],
+	"launch_task_window_instance": ["bottom-bar"],
 	"list_hotkey_action_targets": ["settings-panel"],
 	"list_processes": ["process-manager"],
 	"list_search_plugins": ["settings-panel"],
@@ -2901,7 +3023,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"read_stack_folder": ["stack-popup"],
 	"read_terminal_history": ["terminal-panel"],
 	"record_diagnostic": [],
-	"relay_shell_event": ["bottom-bar", "context-menu-overlay", "search-panel", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"relay_shell_event": ["bottom-bar", "context-menu-overlay", "network-card", "search-panel", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"rename_stack_item": ["stack-popup"],
 	"rename_stack_terminal": ["terminal-panel"],
 	"renew_standard_hotkey_capture": ["settings-panel"],
@@ -2945,6 +3067,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"show_command_panel": ["top-bar"],
 	"show_context_menu_overlay": ["bottom-bar", "top-bar"],
 	"show_island_panel": ["top-bar"],
+	"show_network_card": ["top-bar"],
 	"show_notification_center": ["top-bar"],
 	"show_process_manager": ["top-bar"],
 	"show_quick_launch_panel": ["bottom-bar"],
@@ -2997,10 +3120,10 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"stop_stack_folder_watch": ["stack-popup"],
 	"stop_stack_terminal": ["terminal-panel"],
 	"stop_terminal_panel_sessions": [],
-	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "network-card", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"suggest_stack_paths": ["stack-popup"],
 	"surface_closed_ack": ["audio-panel", "calendar-panel", "command-panel", "island-panel", "notification-center", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
-	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "island-panel", "notification-center", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
+	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "island-panel", "network-card", "notification-center", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
 	"sync_task_gallery_thumbnails": ["task-gallery"],
 	"take_quick_command_notification_target": ["command-panel"],
 	"toggle_stack_popup": ["top-bar"],
@@ -3008,7 +3131,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"trust_stack_git_repository": ["stack-popup"],
 	"undo_stack_move": ["stack-popup"],
 	"unpin_stack_folder": ["top-bar"],
-	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
+	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "network-card", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"write_stack_terminal": ["terminal-panel"],
 };
 
@@ -3033,8 +3156,12 @@ export const EVENTS = {
 	calendarPanelClosed: "calendar-panel:closed",
 	notificationCenterOpen: "notification-center:open",
 	notificationCenterClosed: "notification-center:closed",
+	notificationCenterOpenCommandPanel: "notification-center:open-command-panel",
 	islandPanelOpen: "island-panel:open",
 	islandPanelClosed: "island-panel:closed",
+	networkCardOpen: "network-card:open",
+	networkCardClosed: "network-card:closed",
+	networkCardHover: "network-card:hover",
 	commandPanelClosed: "command-panel:closed",
 	terminalPanelOpen: "terminal-panel:open",
 	terminalPanelClosed: "terminal-panel:closed",

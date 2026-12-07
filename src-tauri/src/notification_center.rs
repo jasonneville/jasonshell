@@ -12,8 +12,8 @@
 mod model;
 
 use model::{
-    focus_assist_from_quns, jasonshell_entry_id, sanitize_text, windows_entry_id,
-    NotificationStore, MAX_TITLE_CHARS,
+    focus_assist_from_quns, jasonshell_entry_id, sanitize_text, windows_entry_id, ActivationPlan,
+    ActivationTarget, InFlightIds, NotificationStore, PendingOpens, MAX_TITLE_CHARS,
 };
 pub use model::{
     should_suppress_banner, AccessState, FocusAssist, NotificationCenterSnapshot,
@@ -21,14 +21,15 @@ pub use model::{
 };
 
 use crate::ipc::IpcError;
+use crate::quick_command_notification_queue::RunTarget;
 use crate::surface_hide::{request_hide, Outcome, Reason};
 use crate::sync_ext::LockExt;
-use serde::Deserialize;
-use std::collections::HashSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, WebviewWindow};
 
 use crate::shell_windows::{
     NOTIFICATION_CENTER_LABEL, NOTIFICATION_CENTER_WIDTH_LOGICAL, TOP_BAR_LABEL,
@@ -37,6 +38,9 @@ use crate::shell_windows::{
 pub const NOTIFICATION_CENTER_OPEN_EVENT: &str = "notification-center:open";
 pub const NOTIFICATION_CENTER_CLOSED_EVENT: &str = "notification-center:closed";
 const NOTIFICATION_CENTER_MARGIN_PHYSICAL: i32 = 0;
+/// Activated Quick Command runs waiting for the top bar's `show_command_panel` claim. A claim normally follows within
+/// milliseconds; the bound only keeps a never-claimed one from growing the list.
+const MAX_PENDING_PANEL_OPENS: usize = 8;
 /// Shown for JasonShell's own entries.
 const JASONSHELL_APP_NAME: &str = "JasonShell";
 /// Room kept for the " finished" / " failed" suffix of a Quick Command title.
@@ -47,6 +51,13 @@ struct Center {
     access: AccessState,
     focus: FocusAssist,
     next_seq: u64,
+    /// Run targets of the listed Quick Command completions, keyed by the store's `QuickCommandRun` key. Kept out of
+    /// the pure model (it is not `std`-only) and out of the feed; pruned to the listed entries.
+    run_targets: HashMap<String, RunTarget>,
+    /// Activated runs the top bar has been told to open, claimed once by `claim_panel_open`.
+    pending_opens: PendingOpens<RunTarget>,
+    /// Entry ids whose activation is running (a repeat click is a no-op).
+    in_flight: InFlightIds,
 }
 
 static CENTER: OnceLock<Mutex<Center>> = OnceLock::new();
@@ -61,6 +72,9 @@ fn center() -> &'static Mutex<Center> {
             access: AccessState::Unknown,
             focus: FocusAssist::Unknown,
             next_seq: 1,
+            run_targets: HashMap::new(),
+            pending_opens: PendingOpens::new(MAX_PENDING_PANEL_OPENS),
+            in_flight: InFlightIds::default(),
         })
     })
 }
@@ -174,7 +188,7 @@ pub(crate) fn windows_id(app_id: &str, toast_id: u32) -> String {
 /// Focus Assist state, and republishes the topic only when something changed. The first poll after startup lists what
 /// the Action Center already held as read: only toasts that arrive afterwards raise the unread badge.
 pub(crate) fn apply_windows_poll(
-    new_entries: Vec<NotificationEntry>,
+    new_entries: Vec<(NotificationEntry, String)>,
     present: &HashSet<String>,
     initial: bool,
 ) {
@@ -182,8 +196,11 @@ pub(crate) fn apply_windows_poll(
     let changed = {
         let mut center = center().lock_or_recover();
         let mut changed = false;
-        for entry in new_entries {
-            changed |= center.store.push(entry);
+        // Each toast remembers the full app id (never hashed, never in the feed) so a click can bring the app forward.
+        for (entry, app_id) in new_entries {
+            changed |= center
+                .store
+                .push_with_target(entry, ActivationTarget::WindowsApp { app_id });
         }
         if initial {
             center.store.mark_read(now_ms());
@@ -201,14 +218,26 @@ pub(crate) fn apply_windows_poll(
 }
 
 /// A Quick Command finished: lists "<label> finished" or "<label> failed" whether or not its banner is suppressed.
-pub(crate) fn record_quick_command_completion(app: &AppHandle, label: &str, succeeded: bool) {
+/// The run target stays in Rust; clicking the entry opens the command panel on that run.
+pub(crate) fn record_quick_command_completion(
+    app: &AppHandle,
+    label: &str,
+    succeeded: bool,
+    target: RunTarget,
+) {
     let _ = app;
-    record_completion(label, succeeded);
+    record_completion_with(label, succeeded, Some(target));
     publish();
 }
 
-/// Adds the completion entry and returns its title.
+/// Adds the completion entry (no click target) and returns its title.
+#[cfg(test)]
 fn record_completion(label: &str, succeeded: bool) -> String {
+    record_completion_with(label, succeeded, None)
+}
+
+/// Adds the completion entry and returns its title.
+fn record_completion_with(label: &str, succeeded: bool, target: Option<RunTarget>) -> String {
     let suffix = if succeeded { "finished" } else { "failed" };
     let label = sanitize_text(label, MAX_TITLE_CHARS - COMPLETION_SUFFIX_CHARS);
     let title = format!("{label} {suffix}");
@@ -217,18 +246,56 @@ fn record_completion(label: &str, succeeded: bool) -> String {
     let mut center = center().lock_or_recover();
     let seq = center.next_seq;
     center.next_seq = seq.saturating_add(1);
-    center.store.push(
-        NotificationEntry::sanitized(
-            &jasonshell_entry_id(seq),
-            NotificationSource::Jasonshell,
-            JASONSHELL_APP_NAME,
-            &title,
-            "",
-            now_ms(),
-        )
-        .with_icon_url(&icon_url),
-    );
+    let id = jasonshell_entry_id(seq);
+    let entry = NotificationEntry::sanitized(
+        &id,
+        NotificationSource::Jasonshell,
+        JASONSHELL_APP_NAME,
+        &title,
+        "",
+        now_ms(),
+    )
+    .with_icon_url(&icon_url);
+    match target {
+        Some(target) => {
+            center.run_targets.insert(id.clone(), target);
+            center
+                .store
+                .push_with_target(entry, ActivationTarget::QuickCommandRun { key: id });
+        }
+        None => {
+            center.store.push(entry);
+        }
+    }
+    prune_run_targets(&mut center);
     title
+}
+
+/// Drops the run targets whose entry is no longer listed (dismissed, cleared or evicted).
+fn prune_run_targets(center: &mut Center) {
+    let Center {
+        store, run_targets, ..
+    } = center;
+    run_targets.retain(|key, _| store.get(key).is_some());
+}
+
+/// Claimed once by `show_command_panel { centerNotificationId }`: the run an activated Quick Command entry opens.
+/// Authorized like the saved-command branch (top bar only); an unknown or already claimed id is `notFound`. A
+/// successful claim removes the entry (its id is the key) and republishes: the row leaves when the panel opens.
+pub(crate) fn claim_panel_open(window: &WebviewWindow, key: &str) -> Result<RunTarget, IpcError> {
+    crate::ipc::policy::authorize(window, "show_command_panel")?;
+    let target = {
+        let mut center = center().lock_or_recover();
+        let target = center
+            .pending_opens
+            .claim(key)
+            .ok_or_else(|| IpcError::not_found("Notification no longer available"))?;
+        center.store.remove(key);
+        prune_run_targets(&mut center);
+        target
+    };
+    publish();
+    Ok(target)
 }
 
 /// Key of the shell's own icon in the `Notification` namespace; toast keys are `aumid:<id>`, so it cannot collide.
@@ -405,12 +472,183 @@ pub async fn dismiss_notification(window: WebviewWindow, id: String) -> Result<(
                 .map_err(IpcError::unavailable)?;
         }
     }
-    let removed = center().lock_or_recover().store.remove(&id);
+    let removed = {
+        let mut center = center().lock_or_recover();
+        let removed = center.store.remove(&id);
+        prune_run_targets(&mut center);
+        removed
+    };
     if !removed {
         return Err(IpcError::not_found("Notification not found"));
     }
     publish();
     Ok(())
+}
+
+/// Payload of `notification-center:open-command-panel`: the key the top bar hands back to `show_command_panel`.
+#[derive(Clone, Serialize)]
+struct OpenCommandPanel<'a> {
+    id: &'a str,
+}
+
+/// Clicking a row: opens the source and removes the entry. A Windows toast brings its app forward (an existing
+/// window first, else a launch through `shell:AppsFolder`); a Quick Command completion opens the command panel on
+/// its run through the top bar. A failed open keeps the entry and the flyout.
+#[tauri::command]
+#[specta::specta]
+pub async fn activate_notification(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+    id: String,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "activate_notification")?;
+    // A second click while this one is still opening the source does nothing.
+    if !center().lock_or_recover().in_flight.try_begin(&id) {
+        return Ok(());
+    }
+    let _in_flight = InFlightGuard(id.clone());
+    let (plan, source, access) = {
+        let center = center().lock_or_recover();
+        let plan = center.store.activation_plan(&id);
+        let source = center.store.get(&id).map(|entry| entry.source);
+        (plan, source, center.access)
+    };
+    match plan {
+        ActivationPlan::NotFound => return Err(IpcError::not_found("Notification not found")),
+        ActivationPlan::NoTarget => {}
+        ActivationPlan::WindowsApp { app_id } => {
+            // Window enumeration and ShellExecute never run on the IPC runtime thread.
+            crate::ipc::blocking::run_blocking_ipc("activate_notification", move || {
+                open_windows_app(&app_id).map_err(IpcError::unavailable)
+            })
+            .await?;
+        }
+        ActivationPlan::QuickCommandRun { key } => {
+            // The entry stays until the top bar's claim succeeds (`claim_panel_open`): a panel that never opens
+            // keeps the row. Only the flyout hides now.
+            request_command_panel_open(&app_handle, &key)?;
+            return hide_after_activation(app_handle).await;
+        }
+    }
+    if source == Some(NotificationSource::Windows) && access == AccessState::Granted {
+        if let Some(toast_id) = parse_windows_toast_id(&id) {
+            // Best effort: the app is already in front, so a toast Windows will not drop is not a failed click.
+            let _ = tauri::async_runtime::spawn_blocking(move || remove_windows_toast(toast_id))
+                .await;
+        }
+    }
+    {
+        let mut center = center().lock_or_recover();
+        center.store.remove(&id);
+        prune_run_targets(&mut center);
+    }
+    publish();
+    hide_after_activation(app_handle).await
+}
+
+/// Hides the flyout after a successful open. The source is already open, so a hide failure is logged (never the
+/// notification) and the click still succeeds.
+async fn hide_after_activation(app_handle: AppHandle) -> Result<(), IpcError> {
+    let hidden = crate::ipc::blocking::run_blocking_ipc("activate_notification_hide", move || {
+        hide_notification_center_for(&app_handle, Reason::Activation)
+    })
+    .await;
+    if hidden.is_err() {
+        tracing::warn!("the notification flyout did not hide after an activation");
+    }
+    Ok(())
+}
+
+/// Clears an id from the in-flight set on every exit path.
+struct InFlightGuard(String);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        center().lock_or_recover().in_flight.finish(&self.0);
+    }
+}
+
+/// Parks the run for the top bar's claim, then tells the top bar to open the command panel on it.
+fn request_command_panel_open(app: &AppHandle, key: &str) -> Result<(), IpcError> {
+    {
+        let mut center = center().lock_or_recover();
+        let Some(target) = center.run_targets.get(key).cloned() else {
+            return Err(IpcError::not_found("Notification not found"));
+        };
+        center.pending_opens.park(key, target);
+    }
+    if let Err(error) = app.emit_to(
+        EventTarget::webview_window(TOP_BAR_LABEL),
+        crate::contracts::events::NOTIFICATION_CENTER_OPEN_COMMAND_PANEL,
+        OpenCommandPanel { id: key },
+    ) {
+        center().lock_or_recover().pending_opens.claim(key);
+        return Err(IpcError::unavailable(format!(
+            "Failed to ask the top bar to open the command panel: {error}"
+        )));
+    }
+    Ok(())
+}
+
+/// Brings the app that raised a toast forward: a visible window of the app when there is one, else a launch of its
+/// `shell:AppsFolder` entry (only for an id the shell-safety rule accepts). Blocking.
+fn open_windows_app(app_id: &str) -> Result<(), String> {
+    if focus_existing_app_window(app_id) {
+        return Ok(());
+    }
+    if !crate::icon_store::hicon::is_safe_aumid(app_id) {
+        return Err("The app cannot be opened".to_string());
+    }
+    launch_apps_folder_entry(app_id)
+}
+
+#[cfg(windows)]
+fn focus_existing_app_window(app_id: &str) -> bool {
+    crate::task_windows::focus_notification_app_window(app_id).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn focus_existing_app_window(_app_id: &str) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn launch_apps_folder_entry(app_id: &str) -> Result<(), String> {
+    let target = format!("shell:AppsFolder\\{app_id}");
+    // ShellExecute may show a prompt: it gets its own bounded interactive STA thread.
+    crate::ipc::workers::run_interactive_blocking("open_notification_app", move || {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide: Vec<u16> = std::ffi::OsStr::new(&target)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call; ShellExecuteW does not retain it.
+        let result = unsafe {
+            ShellExecuteW(
+                Some(HWND::default()),
+                None,
+                PCWSTR(wide.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result.0 as isize;
+        if code <= 32 {
+            return Err(format!("ShellExecuteW failed to open the app with code {code}"));
+        }
+        Ok(())
+    })
+}
+
+#[cfg(not(windows))]
+fn launch_apps_folder_entry(_app_id: &str) -> Result<(), String> {
+    Err("Opening apps is only supported on Windows".to_string())
 }
 
 /// Clears the list. With listener access exactly the Windows toasts listed here are removed from the Action Center one
@@ -447,7 +685,11 @@ pub async fn clear_notifications(window: WebviewWindow) -> Result<(), IpcError> 
         for toast_id in toasts {
             let _ = remove_windows_toast(toast_id);
         }
-        center().lock_or_recover().store.remove_many(&ids);
+        {
+            let mut center = center().lock_or_recover();
+            center.store.remove_many(&ids);
+            prune_run_targets(&mut center);
+        }
         publish();
     })
     .await

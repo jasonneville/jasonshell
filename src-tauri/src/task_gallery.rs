@@ -3,6 +3,7 @@ use crate::ipc::IpcError;
 use crate::shell_windows::{BOTTOM_BAR_LABEL, TASK_GALLERY_LABEL, TASK_GALLERY_WIDTH_LOGICAL};
 use crate::sync_ext::LockExt;
 use crate::{task_preview, task_windows};
+pub mod capture_policy;
 pub mod layout;
 pub mod resources;
 pub mod thumbnails;
@@ -216,6 +217,71 @@ fn validate_nonce(args_nonce: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// NAT-08: identity re-verification runs several times per thumbnail frame. The expensive part
+/// (image path query + canonicalisation) is keyed by (pid, process creation time), which is exactly
+/// what makes a pid reuse detectable, so a hit costs one cheap handle open instead of the full probe.
+#[cfg(target_os = "windows")]
+fn cached_window_identity(hwnd: &str) -> Result<task_windows::TaskWindowIdentity, String> {
+    use std::collections::HashMap;
+    static CACHE: OnceLock<Mutex<HashMap<(u32, u64), task_windows::TaskWindowIdentity>>> =
+        OnceLock::new();
+    const CAPACITY: usize = 64;
+    let cache = CACHE.get_or_init(Default::default);
+    let key = window_process_key(hwnd);
+    let cached = key.and_then(|key| cache.lock_or_recover().get(&key).cloned());
+    capture_policy::resolve_identity(
+        cached,
+        || task_windows::task_window_identity(hwnd),
+        |identity| {
+            let mut map = cache.lock_or_recover();
+            if map.len() >= CAPACITY {
+                map.clear();
+            }
+            map.insert(
+                (identity.process_id, identity.creation_time),
+                identity.clone(),
+            );
+        },
+    )
+}
+
+/// (pid, creation time) of the window's process; `None` when it cannot be read (the full probe
+/// then runs and reports the real error).
+#[cfg(target_os = "windows")]
+fn window_process_key(hwnd: &str) -> Option<(u32, u64)> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let hwnd = HWND(hwnd.parse::<isize>().ok()? as *mut _);
+    let mut process_id = 0_u32;
+    unsafe {
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut process_id));
+    }
+    if process_id == 0 {
+        return None;
+    }
+    let handle =
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }.ok()?;
+    let (mut creation, mut exit, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    let times =
+        unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    times.ok()?;
+    Some((
+        process_id,
+        ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64,
+    ))
+}
+
 fn snapshot_window(args_nonce: &str, hwnd: &str) -> Result<TaskGalleryAuthorizedWindow, String> {
     let authorized = {
         let state = state().lock_or_recover();
@@ -223,7 +289,7 @@ fn snapshot_window(args_nonce: &str, hwnd: &str) -> Result<TaskGalleryAuthorized
     };
     #[cfg(target_os = "windows")]
     {
-        let current = task_windows::task_window_identity(hwnd)?;
+        let current = cached_window_identity(hwnd)?;
         if current != authorized.identity {
             return Err("Task gallery window identity changed".to_string());
         }
@@ -289,14 +355,9 @@ fn hide_gallery_and_reset(app_handle: &AppHandle) {
     // The gallery's thumbnails show other apps' window contents: release them with the gallery.
     crate::icon_store::preview::global().clear();
     if nonce.is_some() {
+        // No id: Rust allocates one at entry, so this hide supersedes every earlier show.
         let preview_state = app_handle.state::<Mutex<task_preview::TaskPreviewRuntimeState>>();
-        if let Ok(request_id) = task_preview::next_task_preview_request_id(&preview_state) {
-            let _ = task_preview::hide_task_window_preview(
-                app_handle.clone(),
-                preview_state,
-                crate::ipc::wire::SafeU64(request_id),
-            );
-        }
+        let _ = task_preview::hide_task_window_preview(app_handle.clone(), preview_state, None);
         emit_closed_event(app_handle, nonce);
     }
 }
@@ -412,7 +473,7 @@ fn show_gallery(
     let mut allowed_hwnds = BTreeMap::new();
     for row in &args.windows {
         #[cfg(target_os = "windows")]
-        let identity = task_windows::task_window_identity(&row.hwnd)?;
+        let identity = cached_window_identity(&row.hwnd)?;
         if allowed_hwnds
             .insert(
                 row.hwnd.clone(),
@@ -519,7 +580,9 @@ fn show_gallery(
                     show_task_gallery_window(gallery, focus_gallery)?;
                 }
                 validate_nonce(&job_nonce)?;
-                if focus_gallery && !same_session {
+                // H7: a same-session re-show with `focusGallery` (a click on a capsule whose gallery
+                // was hover-opened) only focuses the existing window: no hide, no re-create.
+                if focus_gallery {
                     gallery.set_focus().map_err(|e| e.to_string())?;
                 }
                 validate_nonce(&job_nonce)?;
@@ -653,7 +716,7 @@ fn sync_thumbnails(window: &WebviewWindow, args: &SyncArgs) -> Result<SyncRespon
         let mut resource = old.remove(&frame.hwnd);
         let work = (|| -> Result<Resource, String> {
             thumbnail_work_is_current(&args)?;
-            snapshot_window(&args.nonce, &frame.hwnd)?;
+            let authorized = snapshot_window(&args.nonce, &frame.hwnd)?;
             if let Some(existing) = resource.take() {
                 if let Some(ref live) = existing.live {
                     if live.update(frame.bounds, scale).is_ok() {
@@ -677,20 +740,30 @@ fn sync_thumbnails(window: &WebviewWindow, args: &SyncArgs) -> Result<SyncRespon
             });
             snapshot_window(&args.nonce, &frame.hwnd)?;
             thumbnail_work_is_current(&args)?;
-            let captured = task_windows::capture_task_window_preview(frame.hwnd.clone());
-            thumbnail_work_is_current(&args)?;
-            snapshot_window(&args.nonce, &frame.hwnd)?;
+            // H8: the GDI capture + PNG encode only runs when the live registration failed or the
+            // source is minimized (DWM thumbnails of minimized windows are blank).
+            let captured =
+                if capture_policy::should_capture(live.is_ok(), authorized.row.is_minimized) {
+                    let captured = task_windows::capture_task_window_preview(frame.hwnd.clone());
+                    thumbnail_work_is_current(&args)?;
+                    snapshot_window(&args.nonce, &frame.hwnd)?;
+                    Some(captured)
+                } else {
+                    None
+                };
             match live {
                 Ok(live) => Ok(Resource {
                     live: Some(live),
                     result: Thumbnail {
                         hwnd: frame.hwnd.clone(),
                         source: "live",
-                        image_url: captured.ok().map(|image| image.image_url),
+                        image_url: captured
+                            .and_then(|captured| captured.ok())
+                            .map(|image| image.image_url),
                         error: None,
                     },
                 }),
-                Err(_) => captured.map(|image| Resource {
+                Err(live_error) => captured.unwrap_or(Err(live_error)).map(|image| Resource {
                     live: None,
                     result: Thumbnail {
                         hwnd: frame.hwnd.clone(),
@@ -857,7 +930,7 @@ pub async fn show_task_gallery_window_preview(
         app_handle,
         gallery,
         task_preview::ShowTaskPreviewRequest {
-            request_id: args.request_id,
+            request_id: Some(args.request_id),
             hwnd: args.hwnd,
             title: args.title,
             process_name: args.process_name,
@@ -868,8 +941,9 @@ pub async fn show_task_gallery_window_preview(
             gallery_nonce: Some(args.nonce),
         },
     )
-    .await)
-        .map_err(IpcError::from)
+    .await
+    .map(|_| ()))
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -940,7 +1014,11 @@ pub fn hide_task_gallery_window_preview(
     }
     let _ = hwnd;
     validate_nonce(&nonce)?;
-    task_preview::hide_task_window_preview(app_handle, state, crate::ipc::wire::SafeU64(request_id))
+    task_preview::hide_task_window_preview(
+        app_handle,
+        state,
+        Some(crate::ipc::wire::SafeU64(request_id)),
+    )
 }
 
 #[cfg(test)]

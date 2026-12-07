@@ -79,6 +79,13 @@ export function topBarListeners(target: TopBarEventTargets): ListenerRegistratio
         void panels.queueTransition(() => panels.openCommand(command(), id));
       }
     }),
+    // The notification-center flyout activated a Quick Command completion: Rust parked its run under `{ id }` and the
+    // command panel claims it, exactly like a banner click.
+    () => listenHere<{ id: string }>(EVENTS.notificationCenterOpenCommandPanel, ({ payload }) => {
+      if (target.isDisposed() || typeof payload?.id !== 'string' || !payload.id) return;
+      const id = payload.id;
+      void panels.queueTransition(() => panels.openCommand(command(), undefined, undefined, false, id));
+    }),
     // Automation (CLI, voice) navigation. None of these activates a search result or writes anything itself:
     // theme selection still goes through the renderer's compare-and-swap and its unsaved-draft guard.
     () => listenHere<ThemeSelectRequest>(IPC_EVENTS.themeSelectRequested, ({ payload }) => {

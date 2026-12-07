@@ -31,7 +31,6 @@
     "docs:check": "node scripts/docs-check.mjs",
     "docs:ledger": "node scripts/generate-text-test-ledger.mjs",
     "test:search": "npm run test:node",
-    "p03:experiment": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/stack-text-editor/launch-p03-experiment.ps1",
     "precargo:check": "node scripts/prepare-rustc-wrapper.mjs && node scripts/prepare-example-dists.mjs",
     "cargo:check": "cargo check --manifest-path src-tauri/Cargo.toml",
     "precargo:test": "node scripts/prepare-rustc-wrapper.mjs && node scripts/prepare-example-dists.mjs",

@@ -94,11 +94,13 @@ it('unavailable payload keeps actions and error/fallback text; native hide clear
   expect(bridge.invoke).not.toHaveBeenCalled();
 });
 
-it.each(['click', 'Enter', ' '] as const)('%s activates exact HWND then refreshes and hides preview', async (gesture) => {
+// C8: the preview body restores/focuses like a tile click on a non-active window; it never maximizes.
+it.each(['click', 'Enter', ' '] as const)('%s activates (restores) the exact HWND without maximizing, then refreshes and hides preview', async (gesture) => {
   await open();
   if (gesture === 'click') await fireEvent.click(activation());
   else await fireEvent.keyDown(activation(), { key: gesture });
-  await waitFor(() => expect(calls('maximize_task_window')).toEqual([['maximize_task_window', { hwnd: base.hwnd }]]));
+  await waitFor(() => expect(calls('activate_task_window')).toEqual([['activate_task_window', { hwnd: base.hwnd, minimizeIfActive: false }]]));
+  expect(calls('maximize_task_window')).toHaveLength(0);
   await waitFor(() => expect(bridge.emit.mock.calls).toEqual([
     [TASK_PREVIEW_HIDE_REQUEST_EVENT, { mode: 'immediate', preserveGallery: false }]
   ]));

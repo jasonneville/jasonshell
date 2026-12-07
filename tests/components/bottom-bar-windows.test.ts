@@ -124,17 +124,7 @@ describe('activate and minimize', () => {
     expect(count('activate_task_window')).toBe(1);
   });
 
-  it('only one activation runs at a time', async () => {
-    let release!: () => void;
-    await mount();
-    env.ipc.on('activate_task_window', () => new Promise<void>((resolve) => { release = resolve; }) as never);
-    await fireEvent.click(tile('Doc A'));
-    await waitFor(() => expect(count('activate_task_window')).toBe(1));
-    await fireEvent.click(tile('Doc B'));
-    expect(count('activate_task_window')).toBe(1);
-    release();
-    await waitFor(() => expect(count('request_taskbar_windows_refresh')).toBe(1));
-  });
+  // Superseded by tests/components/taskbar-click-activation.test.ts (C2): a click during an in-flight activation is no longer dropped.
 
   it('a failed activation asks Rust to republish the real window list instead of pretending it worked', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -146,21 +136,20 @@ describe('activate and minimize', () => {
     errors.mockRestore();
   });
 
-  it('activation hides any hover preview first', async () => {
+  it('activation hides any hover preview without waiting for it', async () => {
     await mount();
+    env.ipc.on('hide_task_window_preview', () => new Promise(() => undefined) as never);
     await fireEvent.click(tile('Doc A'));
     await waitFor(() => expect(count('activate_task_window')).toBe(1));
-    const list = env.commands();
-    expect(list.indexOf('hide_task_window_preview')).toBeGreaterThanOrEqual(0);
-    expect(list.indexOf('hide_task_window_preview')).toBeLessThan(list.indexOf('activate_task_window'));
+    expect(count('hide_task_window_preview')).toBeGreaterThan(0);
   });
 });
 
 describe('hover preview', () => {
   const showRequests = () => env.ipc.argsOf('show_task_window_preview').map((args) => args.request as Record<string, any>);
-  const hideRequests = () => env.ipc.argsOf('hide_task_window_preview').map((args) => args.requestId as number);
+  const hideRequests = () => env.ipc.argsOf('hide_task_window_preview').map((args) => args.requestId as number | undefined);
 
-  it('hovering a window shows its preview after the dwell delay with a freshly allocated request id', async () => {
+  it('hovering a window shows its preview after the dwell delay; Rust allocates the request id (none sent)', async () => {
     await mount();
     await fireEvent.mouseEnter(tile('Doc A'));
     expect(showRequests()).toHaveLength(0);
@@ -168,19 +157,16 @@ describe('hover preview', () => {
     expect(showRequests()[0]).toMatchObject({ hwnd: '1', title: 'Doc A', processName: 'Alpha', isMinimized: false });
     expect(typeof showRequests()[0].anchorLeft).toBe('number');
     expect(typeof showRequests()[0].anchorWidth).toBe('number');
-    expect(Number.isSafeInteger(showRequests()[0].requestId)).toBe(true);
-    expect(showRequests()[0].requestId).toBeGreaterThan(0);
+    expect(showRequests()[0].requestId).toBeUndefined();
+    expect(count('allocate_task_preview_request_id')).toBe(0);
   });
 
-  it('the request id comes from the shared native allocator and is used verbatim for the show', async () => {
-    let next = 41;
+  it('the id show returns marks the connected tile', async () => {
     await mount();
-    env.ipc.on('allocate_task_preview_request_id', () => ++next);
+    env.ipc.on('show_task_window_preview', () => 42 as never);
     await fireEvent.mouseEnter(tile('Doc A'));
-    await waitFor(() => expect(showRequests()).toHaveLength(1));
-    expect(showRequests()[0].requestId).toBe(42);
-    const list = env.commands();
-    expect(list.indexOf('allocate_task_preview_request_id')).toBeLessThan(list.indexOf('show_task_window_preview'));
+    await waitFor(() => expect(tile('Doc A').classList.contains('task-button-preview-connected')).toBe(true));
+    expect(count('allocate_task_preview_request_id')).toBe(0);
   });
 
   it('moving to another window before the delay replaces the pending preview: only the latest is shown', async () => {
@@ -193,17 +179,13 @@ describe('hover preview', () => {
     expect(showRequests().map((request) => request.hwnd)).toEqual(['2']);
   });
 
-  it('request ids strictly increase across successive previews and hides', async () => {
+  it('hides never carry a request id: Rust hides unconditionally under newest-wins', async () => {
     await mount();
     await fireEvent.mouseEnter(tile('Doc A'));
     await waitFor(() => expect(showRequests()).toHaveLength(1));
     await fireEvent.mouseLeave(tile('Doc A'));
     await waitFor(() => expect(hideRequests()).toHaveLength(1));
-    await fireEvent.mouseEnter(tile('Doc B'));
-    await waitFor(() => expect(showRequests()).toHaveLength(2));
-    const ids = [showRequests()[0].requestId, hideRequests()[0], showRequests()[1].requestId];
-    expect(ids[1]).toBeGreaterThan(ids[0]);
-    expect(ids[2]).toBeGreaterThan(ids[1]);
+    expect(hideRequests()[0]).toBeUndefined();
   });
 
   it('leaving a window hides the preview after a short grace period; re-entering the preview cancels the hide', async () => {

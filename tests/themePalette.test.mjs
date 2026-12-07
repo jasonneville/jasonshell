@@ -7,7 +7,7 @@ import { SHELL_THEMES } from '../dist-tests/lib/themes.js';
 // table. Browser tests must additionally compare computed values, because aliases
 // and inherited values cannot be certified by textual equality alone.
 const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
-const paletteToken = /^--js-(?:color-|shadow-|focus-ring$|inset-highlight$|scrollbar-|bg-|stack-editor-selection)/;
+const paletteToken = /^--js-(?:color-|shadow-|focus-ring$|inset-highlight$|scrollbar-|bg-|stack-editor-selection|(?:taskbar|topbar|notification|terminal|gallery)-)/;
 function declarations(body) {
   return Object.fromEntries([...body.matchAll(/(--js-[\w-]+)\s*:\s*([^;]+);/g)]
     .filter(([, name]) => paletteToken.test(name))
@@ -26,7 +26,13 @@ for (const theme of SHELL_THEMES) {
   test(`editable palette preserves every existing ${theme.id} token and alias`, async () => {
     const { getPresetThemePalette } = await import('../dist-tests/lib/themePalette.js');
     assert.equal(typeof getPresetThemePalette, 'function');
-    assert.deepEqual(getPresetThemePalette(theme.id), cssPreset(theme.id));
+    // Status slots alias a light-dark() status color in :root; presets carry the mode-resolved hex by design
+    // (custom palettes accept only hex or palette aliases). componentThemeSlots.test.mjs pins those values.
+    const statusSlots = ['--js-taskbar-attention', '--js-notification-toast-success', '--js-notification-toast-failed'];
+    const without = (palette) => Object.fromEntries(Object.entries(palette).filter(([name]) => !statusSlots.includes(name)));
+    const preset = getPresetThemePalette(theme.id);
+    assert.deepEqual(without(preset), without(cssPreset(theme.id)));
+    for (const token of statusSlots) assert.match(preset[token], /^#[0-9a-f]{6}$/i, token);
   });
 }
 

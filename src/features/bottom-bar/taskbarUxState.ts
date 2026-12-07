@@ -1,4 +1,5 @@
 import type { TaskWindowGroup } from '../../lib/taskbarGroups';
+import type { TaskbarWindow } from '../../lib/taskbarWindows';
 
 export type TaskbarOverflowState = {
   hasOverflow: boolean;
@@ -45,6 +46,18 @@ export function taskGroupStateLabel(group: TaskWindowGroup): string {
   if (group.isMinimized) {
     parts.push('minimized');
   }
+  return parts.join(', ');
+}
+
+/** Accessible name of a direct tile: the full title (the visible one may be truncated) plus its state words. */
+export function taskWindowStateLabel(taskWindow: TaskbarWindow): string {
+  const parts = [taskWindow.title || taskWindow.processName];
+  const hasToast = !taskWindow.isActive && taskWindow.toastCount > 0;
+  if (hasToast) parts.push(taskWindow.toastCount === 1 ? '1 toast' : `${taskWindow.toastCount} toasts`);
+  if (!taskWindow.isActive && (taskWindow.attentionState === 'requested' || hasToast)) parts.push('needs attention');
+  if (taskWindow.isActive) parts.push('active');
+  if (taskWindow.activityState === 'busy') parts.push('activity detected');
+  if (taskWindow.isMinimized) parts.push('minimized');
   return parts.join(', ');
 }
 

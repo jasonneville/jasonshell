@@ -34,6 +34,13 @@
       "core:event:allow-unlisten"
     ]
   },
+  "network-card": {
+    "description": "Network card: click-through hover card that listens to its own open event.",
+    "core": [
+      "core:event:allow-listen",
+      "core:event:allow-unlisten"
+    ]
+  },
   "notification-center": {
     "description": "Notification center flyout: listens to its own open/closed events.",
     "core": [

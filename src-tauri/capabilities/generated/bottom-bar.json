@@ -13,6 +13,7 @@
     "allow-hide-quick-launch-panel",
     "allow-hide-task-gallery",
     "allow-hide-task-window-preview",
+    "allow-launch-task-window-instance",
     "allow-migrate-ui-state-if-absent",
     "allow-relay-shell-event",
     "allow-report-shell-surface-runtime-metrics",

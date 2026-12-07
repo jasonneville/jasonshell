@@ -2,7 +2,8 @@ import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 
 export type ShowTaskPreviewRequest = {
-  requestId: number;
+  /** Omit it: Rust allocates the next id on arrival and returns it from `showTaskWindowPreview`. */
+  requestId?: number;
   hwnd: string;
   title: string;
   processName: string;
@@ -43,16 +44,14 @@ export function isNativeLiveTaskPreviewPayload(payload: TaskPreviewPayload): boo
   );
 }
 
-export function showTaskWindowPreview(request: ShowTaskPreviewRequest): Promise<void> {
+/** Shows the preview and returns the request id Rust used (allocated on arrival when `requestId` is omitted). */
+export function showTaskWindowPreview(request: ShowTaskPreviewRequest): Promise<number> {
   return invoke(IPC_COMMANDS.showTaskWindowPreview, { request });
 }
 
-export function allocateTaskPreviewRequestId(): Promise<number> {
-  return invoke(IPC_COMMANDS.allocateTaskPreviewRequestId);
-}
-
-export function hideTaskWindowPreview(requestId: number): Promise<void> {
-  return invoke(IPC_COMMANDS.hideTaskWindowPreview, { requestId });
+/** Without an id Rust hides unconditionally under its newest-wins rules. */
+export function hideTaskWindowPreview(requestId?: number): Promise<void> {
+  return invoke(IPC_COMMANDS.hideTaskWindowPreview, requestId === undefined ? {} : { requestId });
 }
 
 export function closePreviewedTaskWindow(hwnd: string, galleryNonce?: string | null): Promise<void> {

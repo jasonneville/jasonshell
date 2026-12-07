@@ -225,9 +225,9 @@
     width: 100%;
     height: 100%;
     padding: 4px;
-    border: 1px solid var(--js-color-border-soft);
+    border: 1px solid var(--js-notification-toast-border);
     border-radius: var(--js-radius-sm);
-    background: var(--js-bg-surface);
+    background: var(--js-notification-toast-bg);
     box-shadow: var(--js-elevation-2), var(--js-inset-highlight);
     color: var(--js-color-text);
   }
@@ -272,8 +272,8 @@
   }
   .verdict { flex: 0 0 auto; font-size: var(--js-text-caption); color: var(--js-color-text-muted); }
   strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--js-text-body-strong); color: var(--js-color-text); }
-  .status-icon { flex: 0 0 auto; color: var(--js-status-success); }
-  .status-icon.failed { color: var(--js-status-error); }
+  .status-icon { flex: 0 0 auto; color: var(--js-notification-toast-success); }
+  .status-icon.failed { color: var(--js-notification-toast-failed); }
   .notification-error { color: var(--js-color-error-text); }
   .announcement {
     position: absolute;

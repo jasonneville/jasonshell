@@ -23,6 +23,7 @@ When prose conflicts with source/tests, follow source/tests and update the stale
 
 - Update `master_spec.md` only for durable current behavior, architecture, contracts, validation coverage, limits, or known risks.
 - Keep `master_spec.md` out of per-change ledger format.
+- Keep each `master_spec.md` entry (bullet or paragraph line) at or under 1200 characters, enforced by `npm run docs:check`. Move detail to module docs or `docs/archive/`.
 - Use `CHANGELOG_POLICY.md` for `changelog.md` history rules. Changelog lookup is targeted and is not mandatory for every request.
 - Use `docs/README.md` to choose docs by task type.
 

@@ -1434,3 +1434,446 @@
     flex-wrap: wrap;
   }
 }
+
+/* ---------- Folder view: Auto / Spread / Details toggle ---------- */
+.stack-folder-view {
+  align-items: center;
+  border: 1px solid var(--js-color-border-soft);
+  border-radius: var(--js-radius-md);
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--js-space-0-5);
+  margin: 0 var(--js-space-2);
+  padding: var(--js-space-0-5);
+}
+
+.stack-actions .stack-folder-view button {
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text-muted);
+  font: inherit;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
+  height: var(--js-target-min);
+  line-height: 1;
+  min-width: var(--js-target-min);
+  padding: 0 var(--js-space-2);
+}
+
+.stack-actions .stack-folder-view button:hover {
+  background: var(--js-fill-hover);
+  color: var(--js-color-text-strong);
+}
+
+.stack-actions .stack-folder-view button[aria-pressed='true'] {
+  background: var(--js-color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--js-color-accent-border);
+  color: var(--js-color-text-strong);
+}
+
+.stack-actions .stack-folder-view button:focus-visible {
+  outline: 2px solid var(--js-focus-color);
+  outline-offset: -2px;
+}
+
+/* The body slot: wraps Spread or Details so Auto can measure the space either view gets. */
+.stack-view-host {
+  display: flex;
+  flex-direction: column;
+  grid-row: 3;
+  min-height: 0;
+  min-width: 0;
+}
+
+.stack-view-host > .details-table,
+.stack-view-host > .stack-spread {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ---------- Spread: column-major flow of item cells ---------- */
+.stack-spread {
+  animation: stack-spread-in var(--js-duration-normal) var(--js-ease-decelerate);
+  border: 1px solid var(--js-color-border-soft);
+  border-radius: var(--js-radius-md);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+@keyframes stack-spread-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.stack-spread-body {
+  align-items: flex-start;
+  display: flex;
+  font-size: var(--js-text-body);
+  min-height: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.stack-spread-body:focus-visible {
+  outline: 2px solid var(--js-focus-color);
+  outline-offset: -2px;
+}
+
+.stack-spread-body.marquee-selecting {
+  cursor: crosshair;
+  user-select: none;
+}
+
+.stack-spread-spacer {
+  align-self: stretch;
+}
+
+/* Column width comes from the controller; the 2px inline padding on each side is its 4px column gap. */
+.stack-spread-column {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  padding: 0 var(--js-space-0-5);
+}
+
+.stack-spread-row {
+  display: flex;
+  height: 30px; /* STACK_SPREAD_CELL_HEIGHT_PX: layout, keyboard and marquee math assume it */
+  min-width: 0;
+  padding: 1px 0;
+}
+
+.stack-spread-cell {
+  align-items: center;
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text);
+  cursor: default;
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--js-space-1-5);
+  min-width: 0;
+  padding: 0 var(--js-space-2);
+  position: relative;
+}
+
+.stack-spread-cell:hover {
+  background: var(--js-fill-hover);
+}
+
+/* Folders: warm wash from the folder identity hue and a stronger name, so they read as the leading column. */
+.stack-spread-cell.folder {
+  background: color-mix(in srgb, var(--js-color-kind-folder) 11%, transparent);
+  color: var(--js-color-text-strong);
+  font-weight: var(--js-weight-semibold);
+}
+
+.stack-spread-cell.folder:hover {
+  background: color-mix(in srgb, var(--js-color-kind-folder) 19%, transparent);
+}
+
+.stack-spread-cell.subdued {
+  color: var(--js-color-text-muted);
+}
+
+.stack-spread-cell.folder.subdued {
+  background: color-mix(in srgb, var(--js-color-kind-folder) 5%, transparent);
+  font-weight: var(--js-weight-regular);
+}
+
+.stack-spread-cell.selected,
+.stack-spread-cell.folder.selected {
+  background: var(--js-color-selected);
+  box-shadow: inset 0 0 0 1px var(--js-color-accent-border);
+}
+
+.stack-spread-cell:focus {
+  outline: none;
+}
+
+.stack-spread-cell:focus-visible {
+  outline: 2px solid var(--js-focus-color);
+  outline-offset: -2px;
+}
+
+.stack-spread-cell.readonly::before,
+.stack-spread-cell.linked::before {
+  border-radius: var(--js-radius-full);
+  bottom: var(--js-space-1-5);
+  content: '';
+  left: 0;
+  position: absolute;
+  top: var(--js-space-1-5);
+  width: 2px;
+}
+
+.stack-spread-cell.readonly::before {
+  background: var(--js-color-warning-border);
+}
+
+.stack-spread-cell.linked::before {
+  background: var(--js-color-accent-border);
+}
+
+.stack-spread-cell.local-drop-target {
+  background: var(--js-color-selected);
+  cursor: move;
+  outline: 2px solid var(--js-color-accent-border);
+  outline-offset: -2px;
+}
+
+.stack-spread-cell.retained {
+  cursor: progress;
+}
+
+/* Middle ellipsis: the head truncates, the tail (end of the stem plus the extension) always shows. */
+.stack-spread-name {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.stack-spread-name-head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stack-spread-name-tail {
+  flex: 0 0 auto;
+}
+
+.stack-spread-cell .ext {
+  color: var(--js-color-text-muted);
+  font-weight: var(--js-weight-regular);
+}
+
+.stack-spread-kind-code .ext {
+  color: color-mix(in oklch, var(--js-color-kind-code) 70%, var(--js-color-text-strong));
+}
+
+.stack-spread-kind-image .ext,
+.stack-spread-kind-video .ext {
+  color: color-mix(in oklch, var(--js-color-kind-image) 62%, var(--js-color-text-strong));
+}
+
+.stack-spread-kind-archive .ext {
+  color: color-mix(in oklch, var(--js-color-kind-archive) 70%, var(--js-color-text-strong));
+}
+
+.stack-spread-kind-app .ext {
+  color: color-mix(in oklch, var(--js-color-kind-app) 70%, var(--js-color-text-strong));
+}
+
+.stack-spread-cell mark {
+  background: color-mix(in srgb, var(--js-color-accent) 26%, transparent);
+  border-radius: var(--js-radius-sm);
+  box-shadow: 0 1px 0 var(--js-color-accent);
+  color: var(--js-color-text-strong);
+}
+
+.stack-spread-cell .item-badges,
+.stack-spread-cell .git-status-badge {
+  margin-left: auto;
+}
+
+.stack-spread-cell .item-badges + .git-status-badge {
+  margin-left: var(--js-space-0-5);
+}
+
+.stack-spread-empty {
+  inset: 0 0 var(--js-control-md);
+  pointer-events: none;
+  position: absolute;
+}
+
+/* One-line information strip for the lead item (or the item count). Not a shortcut legend. */
+.stack-spread-inspector {
+  align-items: center;
+  background: var(--js-color-surface-sunken);
+  border-top: 1px solid var(--js-color-border-soft);
+  color: var(--js-color-text-muted);
+  display: flex;
+  font-size: var(--js-text-caption);
+  gap: var(--js-space-2);
+  height: var(--js-control-md);
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 var(--js-space-3);
+  white-space: nowrap;
+}
+
+.stack-spread-inspector-info {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--js-space-2);
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Spread hover card: the .js-tooltip surface with a title line and compact label/value rows. Fixed, so the Spread
+   panel's overflow clip never cuts it; positioned by SpreadHoverCard.place next to (never over) the hovered cell. */
+.stack-spread-hovercard {
+  animation: stack-spread-hovercard-in var(--js-duration-fast) var(--js-ease-decelerate);
+  background: var(--js-surface-flyout);
+  border: 1px solid var(--js-stroke);
+  border-radius: var(--js-radius-sm);
+  box-shadow: var(--js-elevation-2);
+  color: var(--js-fg);
+  font: var(--js-type-caption);
+  left: 0;
+  max-width: min(18rem, calc(100vw - 8px));
+  padding: var(--js-space-1-5) var(--js-space-2);
+  pointer-events: none;
+  position: fixed;
+  top: 0;
+  user-select: none;
+  z-index: var(--js-z-tooltip);
+}
+
+@keyframes stack-spread-hovercard-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.stack-spread-hovercard-name {
+  color: var(--js-color-text-strong);
+  font-weight: var(--js-weight-semibold);
+  margin-bottom: var(--js-space-1);
+  overflow-wrap: anywhere;
+}
+
+.stack-spread-hovercard-rows {
+  column-gap: var(--js-space-3);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 0;
+  row-gap: var(--js-space-0-5);
+}
+
+.stack-spread-hovercard-rows dt {
+  color: var(--js-color-text-muted);
+}
+
+.stack-spread-hovercard-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.stack-spread-hovercard-rows .num {
+  font-variant-numeric: tabular-nums;
+}
+
+.stack-spread-hovercard-git {
+  border-top: 1px solid var(--js-color-border-soft);
+  margin-top: var(--js-space-1);
+  padding-top: var(--js-space-1);
+}
+
+.stack-spread-hovercard-git.git-status-added { color: var(--js-git-added); }
+.stack-spread-hovercard-git.git-status-deleted { color: var(--js-git-deleted); }
+.stack-spread-hovercard-git.git-status-modified { color: var(--js-git-modified); }
+.stack-spread-hovercard-git.git-status-conflict { color: var(--js-git-conflict); }
+.stack-spread-hovercard-git.git-status-untracked { color: var(--js-git-untracked); }
+
+/* Spread "Sort by" bar: the folder-view toggle's pressed look, sized to its 24px targets, borderless so it fits
+   the strip (28px; 24px in the compact density). */
+.stack-spread-sort {
+  align-items: center;
+  border-left: 1px solid var(--js-color-border-soft);
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--js-space-0-5);
+  margin-right: calc(-1 * var(--js-space-2));
+  padding-left: var(--js-space-2);
+}
+
+.stack-spread-sort-label {
+  color: var(--js-color-text-muted);
+  margin-right: var(--js-space-0-5);
+}
+
+.stack-spread-sort-button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text-muted);
+  cursor: default;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--js-text-caption);
+  font-weight: var(--js-weight-semibold);
+  gap: var(--js-space-1);
+  height: var(--js-target-min);
+  justify-content: center;
+  line-height: 1;
+  min-width: var(--js-target-min);
+  padding: 0 var(--js-space-2);
+}
+
+.stack-spread-sort-button:hover {
+  background: var(--js-fill-hover);
+  color: var(--js-color-text-strong);
+}
+
+.stack-spread-sort-button[aria-pressed='true'] {
+  background: var(--js-color-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--js-color-accent-border);
+  color: var(--js-color-text-strong);
+}
+
+.stack-spread-sort-button:focus-visible {
+  outline: 2px solid var(--js-focus-color);
+  outline-offset: -2px;
+}
+
+.stack-spread-inspector-name {
+  color: var(--js-color-text-strong);
+  flex: 0 1 auto;
+  font-size: var(--js-text-body);
+  font-weight: var(--js-weight-semibold);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stack-spread-inspector-sep {
+  background: var(--js-color-border-soft);
+  flex: 0 0 auto;
+  height: 1em;
+  width: 1px;
+}
+
+.stack-spread-inspector-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.stack-spread-inspector-count {
+  color: var(--js-color-text);
+  margin-left: auto;
+}
+
+.stack-spread-inspector-git.git-status-added { color: var(--js-git-added); }
+.stack-spread-inspector-git.git-status-deleted { color: var(--js-git-deleted); }
+.stack-spread-inspector-git.git-status-modified { color: var(--js-git-modified); }
+.stack-spread-inspector-git.git-status-conflict { color: var(--js-git-conflict); }
+.stack-spread-inspector-git.git-status-untracked { color: var(--js-git-untracked); }
+
+.stack-spread-live {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.stack-view-host > .stack-view-pending {
+  flex: 1 1 auto;
+}

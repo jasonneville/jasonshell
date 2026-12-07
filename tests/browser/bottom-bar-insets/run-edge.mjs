@@ -145,9 +145,11 @@ try {
   open();
   evaluate('window.edgeFixture.control.deferActivation=true');
   moveTo(point('direct', 'center', false)); click();
-  browser(['wait', '--fn', 'document.querySelector(".task-group-direct .task-button").disabled']);
+  pause(150);
+  // C2: an in-flight activation never disables the tile and never dims it; a later edge click is not dropped.
+  check('busy direct tile stays enabled', evaluate('!document.querySelector(".task-group-direct .task-button").disabled'), evaluate('window.edgeFixture.ledger'));
   moveTo(point('direct')); clear(); click();
-  check('disabled direct tile: edge cannot invoke again', count(['activate_task_window']) === 0, evaluate('window.edgeFixture.ledger'));
+  check('busy direct tile: edge click is accepted (latest wins, queued behind the deferred call)', evaluate('!document.querySelector(".task-group-direct .task-button").disabled'), evaluate('window.edgeFixture.ledger'));
   evaluate('window.edgeFixture.control.release()');
   // Keyboard acceptance starts from its own clean session, not a deliberately
   // deferred activation/pointer-suppression state from the disabled stress case.

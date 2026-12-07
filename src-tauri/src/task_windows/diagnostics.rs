@@ -1,3 +1,4 @@
+use crate::sync_ext::LockExt;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -139,6 +140,15 @@ pub struct TaskbarRuntimeCounters {
     pub listener_poll_failures: u64,
     #[specta(type = specta_typescript::Number)]
     pub denied_requests: u64,
+    /// Window activations that left the target foreground on the first `SetForegroundWindow`.
+    #[specta(type = specta_typescript::Number)]
+    pub activation_ok: u64,
+    /// Activations that needed a fallback rung (AttachThreadInput / SwitchToThisWindow) and recovered.
+    #[specta(type = specta_typescript::Number)]
+    pub activation_fallback: u64,
+    /// Activations that left the target in the background after the whole ladder.
+    #[specta(type = specta_typescript::Number)]
+    pub activation_failed: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, specta::Type)]
@@ -256,6 +266,19 @@ pub(super) fn note_denied_request() {
             timestamp_ms: s.diagnostics.status_updated_at_ms,
         });
     }
+}
+
+pub(super) fn note_activation_outcome(outcome: super::foreground_ladder::ForegroundOutcome) {
+    let mut s = state().lock_or_recover();
+    let mut counts = super::foreground_ladder::ActivationOutcomeCounters {
+        ok: s.diagnostics.counters.activation_ok,
+        fallback: s.diagnostics.counters.activation_fallback,
+        failed: s.diagnostics.counters.activation_failed,
+    };
+    counts.record(outcome);
+    s.diagnostics.counters.activation_ok = counts.ok;
+    s.diagnostics.counters.activation_fallback = counts.fallback;
+    s.diagnostics.counters.activation_failed = counts.failed;
 }
 
 pub(super) fn note_resolved_app_id(app_id: &str) {

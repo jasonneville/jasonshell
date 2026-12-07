@@ -1,5 +1,7 @@
+use super::scan_policy::WmGetIconCache;
 use crate::icon_store::{self, hicon, IconSource, IconStore};
-use std::collections::HashMap;
+use crate::sync_ext::LockExt;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -111,12 +113,14 @@ pub(super) fn window_icon_url(
         return Ok(fallback);
     }
 
-    let (icon_identity, unresponsive) = taskbar_icon_identity(hwnd);
-    if let Ok(mut backoff) = hung_icon_backoff().lock() {
-        if unresponsive {
-            backoff.record_unresponsive(key.0, key.1, Instant::now());
-        } else {
-            backoff.record_responsive(key.0, key.1);
+    let (icon_identity, resolved_now, unresponsive) = cached_icon_identity(hwnd, process_id);
+    if resolved_now {
+        if let Ok(mut backoff) = hung_icon_backoff().lock() {
+            if unresponsive {
+                backoff.record_unresponsive(key.0, key.1, Instant::now());
+            } else {
+                backoff.record_responsive(key.0, key.1);
+            }
         }
     }
     let result = window_icon_url_with_resolver(
@@ -208,6 +212,63 @@ impl WindowIconIdentity {
             Self::Missing => "icon:none".to_string(),
         }
     }
+}
+
+/// Resolved `WM_GETICON` identity as plain data (`HICON` is not `Send`): the handle address, if any.
+type CachedIconIdentity = Option<isize>;
+
+static WM_GETICON_CACHE: OnceLock<Mutex<WmGetIconCache<CachedIconIdentity>>> = OnceLock::new();
+
+fn wm_geticon_cache() -> &'static Mutex<WmGetIconCache<CachedIconIdentity>> {
+    WM_GETICON_CACHE.get_or_init(|| Mutex::new(WmGetIconCache::new()))
+}
+
+/// NAMECHANGE for this window: its icon may have changed, so the next scan asks again.
+pub(super) fn invalidate_wm_geticon(hwnd: isize) {
+    wm_geticon_cache().lock_or_recover().invalidate_hwnd(hwnd);
+}
+
+/// Drops entries of windows that are gone (called once per scan with the listed windows).
+pub(super) fn prune_wm_geticon_cache(live: &HashSet<isize>) {
+    wm_geticon_cache().lock_or_recover().retain_hwnds(live);
+}
+
+/// `WM_GETICON` identity through the per-(hwnd, pid) cache (refreshed every 10 s or on NAMECHANGE).
+/// Returns `(identity, resolved this call, window failed to answer in time)`. An unresponsive
+/// result is never kept, so the hung-window backoff alone decides when to ask again.
+fn cached_icon_identity(hwnd: HWND, process_id: u32) -> (WindowIconIdentity, bool, bool) {
+    let hwnd_value = hwnd.0 as isize;
+    let to_identity = |handle: CachedIconIdentity| match handle {
+        Some(address) => WindowIconIdentity::Icon(HICON(address as *mut _)),
+        None => WindowIconIdentity::Missing,
+    };
+    // Lock only for the lookup and the store: the `SendMessageTimeout` resolve runs unlocked so the
+    // native-hook thread's NAMECHANGE invalidate never blocks behind a scan.
+    let fresh =
+        wm_geticon_cache()
+            .lock_or_recover()
+            .get_fresh(hwnd_value, process_id, Instant::now());
+    let observed_generation = match fresh {
+        Ok(handle) => return (to_identity(handle), false, false),
+        Err(generation) => generation,
+    };
+    let (identity, unresponsive) = taskbar_icon_identity(hwnd);
+    let handle: CachedIconIdentity = identity.hicon().map(|icon| icon.0 as isize);
+    {
+        let mut cache = wm_geticon_cache().lock_or_recover();
+        if unresponsive {
+            cache.invalidate_hwnd(hwnd_value);
+        } else {
+            cache.insert(
+                hwnd_value,
+                process_id,
+                Instant::now(),
+                handle,
+                observed_generation,
+            );
+        }
+    }
+    (to_identity(handle), true, unresponsive)
 }
 
 /// Returns the identity and whether the window failed to answer `WM_GETICON` in time.

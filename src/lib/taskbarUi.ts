@@ -3,8 +3,12 @@ import type { TaskbarWindow } from './taskbarWindows';
 
 export const TASK_PREVIEW_HOVER_ENTER_EVENT = EVENTS.taskPreviewHoverEnter;
 export const TASK_PREVIEW_HIDE_REQUEST_EVENT = EVENTS.taskPreviewHideRequest;
+/** Hover dwell before a preview/gallery opens from cold. */
 export const TASK_PREVIEW_DELAY_MS = 180;
-export const TASK_PREVIEW_HIDE_DELAY_MS = 140;
+/** Dwell while warm: a preview or gallery is shown, or one was hidden within `TASK_PREVIEW_WARM_WINDOW_MS`. */
+export const TASK_PREVIEW_WARM_DELAY_MS = 30;
+export const TASK_PREVIEW_WARM_WINDOW_MS = 400;
+export const TASK_PREVIEW_HIDE_DELAY_MS = 250;
 
 export type TaskPreviewHideRequestMode = 'schedule' | 'immediate';
 

@@ -8,6 +8,7 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-ack-state",
+    "allow-activate-notification",
     "allow-clear-notifications",
     "allow-dismiss-notification",
     "allow-hide-notification-center",

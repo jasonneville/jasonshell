@@ -4,6 +4,8 @@ import { taskWindowGroupKey, type TaskWindowGroup } from '../../lib/taskbarGroup
 import { runTaskWindowAction } from '../../lib/taskbarMenus';
 import type { TaskbarWindow } from '../../lib/taskbarWindows';
 
+type MenuPoint = { x: number; y: number };
+
 type CapturedWindow = Pick<TaskbarWindow, 'hwnd' | 'processId' | 'isActive'>;
 
 type TaskGroupMenuContext = {
@@ -55,9 +57,35 @@ export class TaskContextMenusController {
     return survivors.find((item) => item.isActive) ?? survivors[0];
   }
 
-  async openTaskMenu(taskWindow: TaskbarWindow, event: MouseEvent) {
+  /** Shift+F10 / the ContextMenu key: the menu a right click opens, anchored on the focused tile. */
+  static isMenuKey(event: KeyboardEvent): boolean {
+    return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+  }
+
+  static #keyboardPoint(event: KeyboardEvent): MenuPoint {
+    const rect = (event.currentTarget as Element | null)?.getBoundingClientRect();
+    return { x: rect ? rect.left + rect.width / 2 : 0, y: rect ? rect.top + rect.height / 2 : 0 };
+  }
+
+  /** A menu key on a tile opens its task-window menu (one overlay: preventDefault stops the native contextmenu). */
+  handleTaskKeydown(taskWindow: TaskbarWindow, event: KeyboardEvent) {
+    if (!TaskContextMenusController.isMenuKey(event)) return;
+    event.preventDefault();
+    void this.openTaskMenu(taskWindow, event, TaskContextMenusController.#keyboardPoint(event));
+  }
+
+  /** A menu key on a capsule opens its group menu. */
+  handleGroupKeydown(group: TaskWindowGroup, event: KeyboardEvent) {
+    if (!TaskContextMenusController.isMenuKey(event)) return;
+    event.preventDefault();
+    void this.openGroupMenu(group, event, TaskContextMenusController.#keyboardPoint(event));
+  }
+
+  async openTaskMenu(taskWindow: TaskbarWindow, event: Event, point?: MenuPoint) {
     event.preventDefault();
     event.stopPropagation();
+    const x = point?.x ?? (event as MouseEvent).clientX;
+    const y = point?.y ?? (event as MouseEvent).clientY;
     const token = this.#reserveToken();
     this.#taskMenu = { taskWindow, token };
     await this.#deps.hidePreview();
@@ -66,8 +94,8 @@ export class TaskContextMenusController {
       source: 'bottom-bar',
       kind: 'task-window',
       token,
-      x: event.clientX,
-      y: event.clientY,
+      x,
+      y,
       isMinimized: taskWindow.isMinimized,
       processId: normalizeTaskGalleryProcessId(taskWindow.processId)
     }, () => this.#latestToken === token).catch((error) => {
@@ -76,9 +104,11 @@ export class TaskContextMenusController {
     });
   }
 
-  async openGroupMenu(group: TaskWindowGroup, event: MouseEvent) {
+  async openGroupMenu(group: TaskWindowGroup, event: Event, point?: MenuPoint) {
     event.preventDefault();
     event.stopPropagation();
+    const x = point?.x ?? (event as MouseEvent).clientX;
+    const y = point?.y ?? (event as MouseEvent).clientY;
     const token = this.#reserveToken();
     const context: TaskGroupMenuContext = {
       token,
@@ -94,7 +124,7 @@ export class TaskContextMenusController {
     const representative = this.#representative(context, true);
     void showContextMenuOverlay({
       source: 'bottom-bar', kind: 'task-group', token,
-      x: event.clientX, y: event.clientY,
+      x, y,
       processId: normalizeTaskGalleryProcessId(representative?.processId)
     }, () => this.#latestToken === token).catch((error) => {
       if (this.#groupMenu?.token === token) this.#groupMenu = null;

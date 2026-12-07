@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { COMPONENT_THEME_SLOTS } from '../../support/componentThemeSlots.mjs';
 import { click, input, press, selectTheme } from '../custom-themes/cdp.mjs';
 import { resultsPath } from '../support/browser.mjs';
 import { legacyCdp, useBrowser, withFixture } from '../support/harness.mjs';
@@ -52,8 +53,9 @@ async function newDraft(p, name, accent) {
       // regression probe fails; final exit status below still fails the suite.
       if (report.equivalence.failures.length) console.error(`FAIL computed clone equivalence: ${report.equivalence.failures.length} mismatches`);
       assert.equal(report.equivalence.presets, 34);
-      assert.equal(report.equivalence.tokens, 38);
-      return report.equivalence.failures.length === 0;
+      const tokensOk = report.equivalence.tokens === 38 + COMPONENT_THEME_SLOTS.length; // core tokens plus every component slot
+      if (!tokensOk) console.error(`FAIL token count ${report.equivalence.tokens} != 38 + ${COMPONENT_THEME_SLOTS.length} component slots`);
+      return report.equivalence.failures.length === 0 && tokensOk;
     });
     const original = await snap(observer);
     await check('valid preview propagates to separate real BroadcastChannel page without persistence', async () => {
@@ -127,6 +129,26 @@ async function newDraft(p, name, accent) {
       await color(owner, 'rgb(19, 87, 155)'); await color(observer, 'rgb(19, 87, 155)');
       assert.equal(JSON.parse((await snap(owner)).saved).customThemes.length, 1);
     });
+    await check('component slot: recoloring the taskbar active tile changes only that slot, saves, and survives reload', async () => {
+      const paint = (p, token) => p.evaluate(`themeFixture.paint(${JSON.stringify(token)})`);
+      const tile = '--js-taskbar-item-active-tint';
+      const accentBefore = await paint(owner, '--js-color-accent');
+      assert.equal(await paint(owner, tile), accentBefore, 'an untouched slot paints exactly like the accent it follows');
+      await click(owner, 'Edit theme');
+      await input(owner, 'Active tile hex', '#2a6f3b');
+      await owner.wait(`themeFixture.paint(${JSON.stringify(tile)}) === 'rgb(42, 111, 59)'`);
+      assert.equal(await paint(owner, '--js-color-accent'), accentBefore, 'accent is not touched by a slot edit');
+      assert.equal(await paint(owner, '--js-terminal-tab-active-tint'), accentBefore, 'sibling slots keep following accent');
+      await owner.wait(`themeFixture.paint(${JSON.stringify(tile)}) === 'rgb(42, 111, 59)'`);
+      await click(owner, 'Save & apply');
+      await owner.wait(`JSON.parse(themeFixture.snapshot().saved).customThemes[0].palette[${JSON.stringify(tile)}].toLowerCase().startsWith('#2a6f3b')`);
+      assert.equal(await paint(observer, tile), 'rgb(42, 111, 59)', 'other windows follow the saved slot');
+      assert.equal(await paint(observer, '--js-color-accent'), accentBefore);
+      await owner.send('Page.reload');
+      await owner.wait('!!window.themeFixture');
+      await owner.wait(`themeFixture.paint(${JSON.stringify(tile)}) === 'rgb(42, 111, 59)'`);
+      assert.equal(await paint(owner, '--js-color-accent'), accentBefore, 'accent survives reload unchanged');
+    });
     await check('a rejected save retains draft/preview, emits truthful error and never changes the confirmed state', async () => {
       const before = (await snap(owner)).saved;
       await click(owner, 'Edit theme');
@@ -153,6 +175,27 @@ async function newDraft(p, name, accent) {
       await color(owner, original.accent);
       const reset = await snap(owner);
       assert.ok(reset.focus.includes('4px')); assert.equal(reset.overlay, reset.control);
+      await click(owner, 'Cancel');
+    });
+    await check('reduced transparency: linked slots follow the live generic role; an overridden slot keeps its color', async () => {
+      const paint = (token) => owner.evaluate(`themeFixture.paint(${JSON.stringify(token)})`);
+      if (await owner.evaluate('document.documentElement.dataset.shellTransparency') !== 'reduced') await click(owner, 'Reduce transparency');
+      await owner.wait('document.documentElement.dataset.shellTransparency === "reduced"');
+      await click(owner, 'Edit theme');
+      // Untouched clone: slots resolve through the generic, which carries the reduced override.
+      assert.equal(await paint('--js-taskbar-bg'), await paint('--js-bg-bar'), 'taskbar bg follows --js-bg-bar under reduced transparency');
+      assert.equal(await paint('--js-taskbar-launcher-bg'), await paint('--js-color-surface-overlay'), 'launcher follows the overlay role under reduced transparency');
+      assert.equal(await paint('--js-topbar-bg'), await paint('--js-bg-bar'));
+      // Editing the core role moves the linked slots with it, and they still equal the generic.
+      await input(owner, 'Raised surface hex', '#223344');
+      await owner.wait(`themeFixture.paint('--js-bg-bar').startsWith('rgba(34, 51, 68')`); // the raised surface keeps its alpha
+      assert.equal(await paint('--js-taskbar-bg'), await paint('--js-bg-bar'), 'linked taskbar bg tracks an edited role');
+      // An explicit slot override survives reduced transparency.
+      await input(owner, 'Launcher hex', '#336699');
+      const overridden = (value) => /^rgba?\(51, 102, 153/.test(value); // alpha of the original overlay is kept
+      for (let attempt = 0; attempt < 50 && !overridden(await paint('--js-taskbar-launcher-bg')); attempt++) await owner.wait('true', 200).catch(() => {});
+      assert.ok(overridden(await paint('--js-taskbar-launcher-bg')), `launcher override lost under reduced transparency: ${await paint('--js-taskbar-launcher-bg')}`);
+      assert.equal(await owner.evaluate('document.documentElement.dataset.shellTransparency'), 'reduced');
       await click(owner, 'Cancel');
     });
     await screenshot(owner, 'custom-theme-settings-saved');

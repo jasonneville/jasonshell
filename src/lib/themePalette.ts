@@ -15,6 +15,10 @@ export interface CustomTheme {
 export const THEME_PALETTE_TOKENS = Object.freeze(Object.keys(BUILTIN_THEME_PALETTES['base-dark']));
 export const MAX_RESOLVED_THEME_COLOR_LENGTH = 4096;
 const allowedTokens = new Set(THEME_PALETTE_TOKENS);
+/** Component slots (taskbar, top bar, notifications, terminal, gallery). Same prefixes the palette generator admits. */
+const COMPONENT_SLOT_PATTERN = /^--js-(?:taskbar|topbar|notification|terminal|gallery)-/;
+const COMPONENT_SLOT_TOKENS = Object.freeze(THEME_PALETTE_TOKENS.filter((name) => COMPONENT_SLOT_PATTERN.test(name)));
+export function isComponentSlotToken(name: string): boolean { return COMPONENT_SLOT_PATTERN.test(name); }
 const compositeToken = /^--js-(?:shadow-|focus-ring$|inset-highlight$)/;
 const hex = /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i;
 
@@ -191,6 +195,15 @@ export function createCustomTheme(source: unknown, label: string, id: `custom:${
     startingPalette: { ...palette }, palette: { ...palette } });
 }
 
+/** Themes saved before component slots existed lack those keys. Fill only the missing slot keys from the base
+ * preset (aliases of generic roles, so the look is unchanged). Core tokens and unknown keys are never touched. */
+function backfillComponentSlots(palette: unknown, preset: ThemePalette): unknown {
+  if (!palette || typeof palette !== 'object' || Array.isArray(palette)) return palette;
+  const filled: Record<string, unknown> = { ...(palette as Record<string, unknown>) };
+  for (const name of COMPONENT_SLOT_TOKENS) if (!Object.hasOwn(filled, name)) filled[name] = preset[name];
+  return filled;
+}
+
 export function validateCustomTheme(input: unknown): CustomTheme {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid custom theme');
   const value = input as Record<string, unknown>;
@@ -199,9 +212,9 @@ export function validateCustomTheme(input: unknown): CustomTheme {
   if (normalizeShellThemeId(value.baseBuiltinId) !== value.baseBuiltinId) throw new Error('Invalid base theme');
   if (value.mode !== 'dark' && value.mode !== 'light') throw new Error('Invalid color scheme');
   if (!Number.isSafeInteger(value.revision) || (value.revision as number) < 0) throw new Error('Invalid theme revision');
-  const startingPalette = validateThemePalette(value.startingPalette);
-  const palette = validateThemePalette(value.palette);
   const builtin = getPresetThemePalette(value.baseBuiltinId);
+  const startingPalette = validateThemePalette(backfillComponentSlots(value.startingPalette, builtin));
+  const palette = validateThemePalette(backfillComponentSlots(value.palette, builtin));
   for (const name of compositeGeometries.keys()) {
     if (compositeGeometry(palette[name]) !== compositeGeometry(startingPalette[name]) || compositeGeometry(startingPalette[name]) !== compositeGeometry(builtin[name])) throw new Error('Theme composite geometry must match its base preset');
   }

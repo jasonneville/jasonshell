@@ -16,7 +16,12 @@ import {
   shouldSuppressTaskbarTileClick,
   shouldSuppressTaskGalleryClick
 } from '../../lib/taskbarTilePointer';
-import type { TaskbarWindow } from '../../lib/taskbarWindows';
+import { runTaskWindowAction } from '../../lib/taskbarMenus';
+import {
+  launchTaskWindowInstance,
+  requestTaskbarWindowsRefresh,
+  type TaskbarWindow
+} from '../../lib/taskbarWindows';
 import type { TaskbarModel } from './taskbarModel.svelte';
 import type { TaskGalleryController } from './taskbarGallery.svelte';
 import type { TaskPreviewController } from './taskbarPreview.svelte';
@@ -43,6 +48,9 @@ export class TaskGroupDragController {
   previewOrder = $derived.by(() => this.drag.previewOrder(this.#deps.model.groupOrder));
   #pendingWindowHwnd: string | null = null;
   #pendingGalleryGroupKey: string | null = null;
+  /** Shift was held at pointerdown: the release launches a new instance instead of activating / opening. */
+  #pendingWindowShift = false;
+  #pendingGalleryShift = false;
   #suppressClickWindowHwnd: string | null = null;
   #suppressClickGalleryGroupKey: string | null = null;
   readonly #deps: TaskGroupDragDeps;
@@ -87,6 +95,23 @@ export class TaskGroupDragController {
     this.dropTargetKey = null;
     this.#pendingWindowHwnd = null;
     this.#pendingGalleryGroupKey = null;
+    this.#pendingWindowShift = false;
+    this.#pendingGalleryShift = false;
+  }
+
+  /** A new instance of the window's app. Rust resolves the executable; a failure is only logged. */
+  async #launchInstance(hwnd: string) {
+    try {
+      await launchTaskWindowInstance(hwnd);
+    } catch (error) {
+      console.warn(`Could not start a new instance for task window ${hwnd}`, error);
+    }
+  }
+
+  /** The group's most recently active member (the active one), else its first. */
+  #launchGroupInstance(group: TaskWindowGroup) {
+    const member = group.windows.find((item) => item.isActive) ?? group.windows[0];
+    if (member) void this.#launchInstance(member.hwnd);
   }
 
   cancel = () => {
@@ -107,8 +132,16 @@ export class TaskGroupDragController {
 
   start(group: TaskWindowGroup, event: PointerEvent) {
     const { model, strip, gallery } = this.#deps;
-    if (event.button !== 0 || model.activatingHwnd) return;
+    if (event.button === 1) {
+      // Middle press: no autoscroll; the auxclick that follows carries the gesture.
+      event.preventDefault();
+      return;
+    }
+    if (event.button !== 0) return;
     gallery.cancelOpen();
+    // A press starts a new gesture: a flag left by the previous one (its click never arrived) must not eat this one.
+    this.#suppressClickWindowHwnd = null;
+    this.#pendingGalleryShift = event.shiftKey;
     const capsule = strip.display(group) === 'capsule';
     this.#suppressClickGalleryGroupKey = clearTaskGalleryClickSuppressionOnPointerDown(
       this.#suppressClickGalleryGroupKey,
@@ -124,6 +157,7 @@ export class TaskGroupDragController {
 
   handleWindowPointerDown(taskWindow: TaskbarWindow, event: PointerEvent) {
     this.#pendingWindowHwnd = pendingTaskbarTilePointer(event.button, taskWindow.hwnd);
+    this.#pendingWindowShift = event.button === 0 && event.shiftKey;
   }
 
   move = (event: PointerEvent) => {
@@ -146,6 +180,8 @@ export class TaskGroupDragController {
     const releaseResult = resolveTaskbarTilePointerRelease(this.#pendingWindowHwnd, didDrag);
     const galleryReleaseResult = resolveTaskGalleryPointerRelease(this.#pendingGalleryGroupKey, didDrag);
     const galleryAnchor = this.drag.element;
+    const windowShift = this.#pendingWindowShift;
+    const galleryShift = this.#pendingGalleryShift;
     if (didDrag && releasedGroupKey) {
       this.#applyPlacement(event.clientX);
       const nextOrder = this.drag.orderAt(event.clientX);
@@ -158,25 +194,56 @@ export class TaskGroupDragController {
       ?? (didDrag ? releasedGroupKey : null);
     if (releaseResult.activateHwnd) {
       const taskWindow = model.openWindows.find((item) => item.hwnd === releaseResult.activateHwnd);
-      if (taskWindow) void model.toggleWindow(taskWindow);
+      if (taskWindow) {
+        if (windowShift) void this.#launchInstance(taskWindow.hwnd);
+        else void model.toggleWindow(taskWindow);
+      }
     }
     if (galleryReleaseResult.openGroupKey) {
       const galleryGroup = gallery.resolveOpenGroup(galleryReleaseResult.openGroupKey);
       if (galleryGroup) {
-        if (gallery.openGroupKey === galleryGroup.key) void gallery.close();
-        else void gallery.open(galleryGroup, galleryAnchor, true);
+        if (galleryShift) this.#launchGroupInstance(galleryGroup);
+        else gallery.clickToggle(galleryGroup, galleryAnchor);
       }
     }
   };
 
   handleWindowClick(taskWindow: TaskbarWindow, event: MouseEvent) {
-    if (shouldSuppressTaskbarTileClick(this.#suppressClickWindowHwnd, taskWindow.hwnd)) {
+    // Only the click of the pointer gesture that set the flag is swallowed: a keyboard click (detail 0) never is.
+    const suppress = event.detail > 0 && shouldSuppressTaskbarTileClick(this.#suppressClickWindowHwnd, taskWindow.hwnd);
+    this.#suppressClickWindowHwnd = null;
+    if (suppress) {
       event.preventDefault();
       event.stopPropagation();
-      this.#suppressClickWindowHwnd = null;
+      return;
+    }
+    if (event.shiftKey) {
+      void this.#launchInstance(taskWindow.hwnd);
       return;
     }
     void this.#deps.model.toggleWindow(taskWindow);
+  }
+
+  /** Middle-click on a direct tile closes that window. */
+  handleWindowAuxClick(taskWindow: TaskbarWindow, event: MouseEvent) {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.#deps.preview.clearShowTimer();
+    void this.#deps.preview.hide();
+    // The same Close action as the context menu (granted to the bottom bar; Rust rejects the shell's own windows).
+    void runTaskWindowAction(taskWindow.hwnd, 'close')
+      .then(() => requestTaskbarWindowsRefresh())
+      .catch((error) => console.warn(`Could not close task window ${taskWindow.hwnd}`, error));
+  }
+
+  /** Middle-click on a capsule starts a new instance of its app (never opens the gallery). */
+  handleGroupAuxClick(group: TaskWindowGroup, event: MouseEvent) {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.#deps.gallery.cancelOpen();
+    this.#launchGroupInstance(group);
   }
 
   handleGalleryClick(group: TaskWindowGroup, event: MouseEvent) {
@@ -190,10 +257,10 @@ export class TaskGroupDragController {
       event.preventDefault();
       return;
     }
-    if (gallery.openGroupKey === group.key) {
-      void gallery.close();
+    if (event.shiftKey) {
+      this.#launchGroupInstance(group);
       return;
     }
-    void gallery.open(group, event.currentTarget as HTMLElement | null, true);
+    gallery.clickToggle(group, event.currentTarget as HTMLElement | null);
   }
 }

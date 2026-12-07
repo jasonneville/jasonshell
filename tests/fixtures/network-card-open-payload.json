@@ -1,0 +1,19 @@
+{
+  "card": {
+    "kind": "wifi",
+    "signalBars": 3,
+    "title": "Home-5G",
+    "subtitle": "Connected · 26 m",
+    "chip": { "tone": "neutral", "text": "WPA3", "shield": true },
+    "rows": [
+      { "label": "Band / ch", "value": "5 GHz · 44" },
+      { "label": "Standard", "value": "Wi-Fi 6" },
+      { "label": "Link speed", "value": "866 Mbps" },
+      { "label": "IPv4", "value": "192.168.1.23/24" },
+      { "label": "IPv6", "value": "2001:db8:85a3:8d3:1319:8a2e:370:7348" },
+      { "label": "Gateway", "value": "192.168.1.1" },
+      { "label": "DNS", "value": "1.1.1.1, 8.8.8.8" },
+      { "label": "Adapter", "value": "Intel(R) Wi-Fi 6 AX201 160MHz" }
+    ]
+  }
+}

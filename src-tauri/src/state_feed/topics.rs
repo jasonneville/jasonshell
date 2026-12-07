@@ -16,6 +16,7 @@ const UI_STATE_WINDOWS: &[&str] = &[
     "command-panel",
     "context-menu-overlay",
     "island-panel",
+    "network-card",
     "notification-center",
     "process-manager",
     "quick-command-notification",

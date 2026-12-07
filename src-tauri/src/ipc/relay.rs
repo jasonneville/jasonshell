@@ -15,7 +15,7 @@
 
 use super::{emit, IpcError};
 use crate::contracts::surfaces::{
-    BOTTOM_BAR, CONTEXT_MENU_OVERLAY, SEARCH_PANEL, TASK_GALLERY, TASK_PREVIEW, TERMINAL_PANEL,
+    BOTTOM_BAR, CONTEXT_MENU_OVERLAY, NETWORK_CARD, SEARCH_PANEL, TASK_GALLERY, TASK_PREVIEW, TERMINAL_PANEL,
     TOP_BAR, TRAY_PANEL,
 };
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,21 @@ pub struct TrayHover {
     pub state: TrayHoverState,
 }
 
+/// What the network card's pointer is doing, reported to the top bar so the card stays open while the pointer is
+/// over it (there is no pin mode: a click does nothing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkCardHoverState {
+    Enter,
+    Leave,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NetworkCardHoverPayload {
+    pub state: NetworkCardHoverState,
+}
+
 /// Every event a renderer may ask Rust to deliver to another window.
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(tag = "event", content = "payload", deny_unknown_fields)]
@@ -206,6 +221,8 @@ pub enum ShellRelayEvent {
     TerminalPanelActivity(TerminalActivity),
     #[serde(rename = "tray-panel:hover")]
     TrayPanelHover(TrayHover),
+    #[serde(rename = "network-card:hover")]
+    NetworkCardHover(NetworkCardHoverPayload),
 }
 
 #[derive(Clone, Debug)]
@@ -514,6 +531,14 @@ pub fn route(
             require_source(caller, &[TRAY_PANEL], names::TRAY_PANEL_HOVER)?;
             Ok(Delivery {
                 event: names::TRAY_PANEL_HOVER,
+                targets: &[TOP_BAR],
+                payload: to_json(&hover)?,
+            })
+        }
+        ShellRelayEvent::NetworkCardHover(hover) => {
+            require_source(caller, &[NETWORK_CARD], names::NETWORK_CARD_HOVER)?;
+            Ok(Delivery {
+                event: names::NETWORK_CARD_HOVER,
                 targets: &[TOP_BAR],
                 payload: to_json(&hover)?,
             })

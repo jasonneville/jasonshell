@@ -12,7 +12,7 @@
    columns size to their content without forcing max-content, so a narrow panel keeps room for the tab strip. */
 .terminal-panel-header {
   align-items: center;
-  background: var(--js-bg-bar);
+  background: var(--js-terminal-header-bg);
   border-bottom: 1px solid var(--js-color-border-soft);
   box-sizing: border-box;
   display: grid;
@@ -62,7 +62,7 @@
   border: 1px solid transparent;
   border-radius: var(--js-radius-md);
   box-sizing: border-box;
-  color: var(--js-color-text-muted);
+  color: var(--js-terminal-tab-text);
   column-gap: var(--js-space-0-5);
   display: grid;
   flex: 0 0 auto;
@@ -84,13 +84,13 @@
 
 .terminal-tab-shell.active {
   background: var(--js-bg-active);
-  background-color: color-mix(in srgb, var(--js-bg-bar) 76%, var(--js-color-accent) 24%);
+  background-color: color-mix(in srgb, var(--js-terminal-header-bg) 76%, var(--js-terminal-tab-active-tint) 24%);
   box-shadow: var(--js-inset-highlight);
-  color: var(--js-color-text-strong);
+  color: var(--js-terminal-tab-active-text);
 }
 
 .terminal-tab-shell.active:hover {
-  background: color-mix(in srgb, var(--js-bg-bar) 72%, var(--js-color-accent) 28%);
+  background: color-mix(in srgb, var(--js-terminal-header-bg) 72%, var(--js-terminal-tab-active-tint) 28%);
 }
 
 /* System colours cannot be mixed: the selected tab uses the Highlight pair, like the taskbar. */
@@ -527,7 +527,7 @@
 }
 
 .terminal-pane.focused {
-  border-color: var(--js-color-accent-border);
+  border-color: var(--js-terminal-pane-focus-border);
 }
 
 .terminal-pane-chrome {

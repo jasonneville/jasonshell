@@ -243,7 +243,11 @@ pub(super) fn start_notification_tracking() {
                 present.insert(crate::notification_center::windows_id(&app_id, id));
                 // A toast already listed is not read again: its text is only extracted once.
                 if !crate::notification_center::has_windows_entry(&app_id, id) {
-                    fresh.push(center_entry(&notification, &app_info, &app_id, id, initial));
+                    // The full app id rides along (never in the feed) so a click can bring the app forward.
+                    fresh.push((
+                        center_entry(&notification, &app_info, &app_id, id, initial),
+                        app_id.clone(),
+                    ));
                 }
             }
             // Adds the new toasts and reconciles away the ones Windows no longer lists. Toasts the Action Center
@@ -296,6 +300,134 @@ pub(super) fn clear_notifications_for_process_path(process_path: &Path) {
             state.counts_by_app_id.remove(&app_id);
         }
     }
+}
+
+/// Focuses a visible top-level window that belongs to the app behind `app_id`. A window belongs when any of these
+/// hold: its process image lies under the packaged app's install path (the match the taskbar toast counts use); its
+/// own `System.AppUserModel.ID` equals the toast AUMID (case-insensitive; covers Win32 apps that set one); or its
+/// process image is the target exe of the app's `shell:AppsFolder` item (Start-menu registered Win32 apps).
+/// `Ok(false)` when no window matches (the caller then launches the app); a window that refuses focus is skipped.
+/// Blocking: may refresh the taskbar snapshot and talks to the shell.
+pub(super) fn focus_app_window(app_id: &str) -> Result<bool, String> {
+    let install_path = app_install_path_cached(app_id);
+    let mut windows = super::windows::list_open_task_windows()?;
+    // The window already in front first, then restored windows before minimized ones.
+    windows.sort_by_key(|window| (!window.is_active, window.is_minimized));
+    let _com = ComScope::enter();
+    let target_exe: std::cell::OnceCell<Option<PathBuf>> = std::cell::OnceCell::new();
+    for window in windows {
+        let process_path = super::task_window_process_path(&window.hwnd).ok();
+        let belongs = process_path
+            .as_ref()
+            .zip(install_path.as_ref())
+            .is_some_and(|(process, install)| process.starts_with(install))
+            || window_aumid(&window.hwnd).is_some_and(|aumid| aumid.eq_ignore_ascii_case(app_id))
+            || process_path.as_ref().is_some_and(|process| {
+                target_exe
+                    .get_or_init(|| apps_folder_target_path(app_id))
+                    .as_ref()
+                    .is_some_and(|target| same_path(target, process))
+            });
+        if belongs
+            && super::perform_task_window_action(window.hwnd, super::TaskWindowAction::Focus)
+                .is_ok()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Balanced COM initialization for the calling worker thread (an apartment of another model is tolerated).
+struct ComScope(bool);
+
+impl ComScope {
+    fn enter() -> Self {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        // SAFETY: balanced by `CoUninitialize` in `drop` only when this call succeeded.
+        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+    }
+}
+
+impl Drop for ComScope {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: matches the successful `CoInitializeEx` in `enter`.
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
+/// `System.AppUserModel.ID` (`{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}`, 5).
+const PKEY_APP_USER_MODEL_ID: windows::Win32::Foundation::PROPERTYKEY =
+    windows::Win32::Foundation::PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+        pid: 5,
+    };
+
+/// `System.Link.TargetParsingPath` (`{B9B4B3FC-2B51-4A42-B5D8-324146AFCF25}`, 2).
+const PKEY_LINK_TARGET_PARSING_PATH: windows::Win32::Foundation::PROPERTYKEY =
+    windows::Win32::Foundation::PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25),
+        pid: 2,
+    };
+
+/// Frees a shell-allocated wide string and returns its text.
+///
+/// # Safety
+/// `value` must be a valid, NUL-terminated string allocated with `CoTaskMemAlloc`, and not used afterwards.
+unsafe fn take_shell_string(value: windows::core::PWSTR) -> Option<String> {
+    if value.0.is_null() {
+        return None;
+    }
+    // SAFETY: per the contract above.
+    let text = unsafe { value.to_string() }.ok();
+    unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(value.0.cast())) };
+    text.filter(|text| !text.is_empty())
+}
+
+/// The window's own `System.AppUserModel.ID`, when it sets one.
+fn window_aumid(hwnd: &str) -> Option<String> {
+    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    let hwnd = super::parse_hwnd(hwnd).ok()?;
+    // SAFETY: plain shell queries on a window handle; a stale handle just fails.
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
+        let mut value = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok()?;
+        let text = PropVariantToStringAlloc(&value)
+            .ok()
+            .and_then(|text| take_shell_string(text));
+        let _ = PropVariantClear(&mut value);
+        text
+    }
+}
+
+/// The exe an app's `shell:AppsFolder\<AUMID>` item points at (`System.Link.TargetParsingPath`). An id failing
+/// `is_safe_aumid`, an unresolvable item and a missing property all give `None`.
+fn apps_folder_target_path(app_id: &str) -> Option<PathBuf> {
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::UI::Shell::{IShellItem, IShellItem2, SHCreateItemFromParsingName};
+    if !crate::icon_store::hicon::is_safe_aumid(app_id) {
+        return None;
+    }
+    let name: Vec<u16> = format!("shell:AppsFolder\\{app_id}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `name` is NUL-terminated and outlives the call; the returned string is freed by `take_shell_string`.
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None).ok()?;
+        let item2: IShellItem2 = item.cast().ok()?;
+        let path = item2.GetString(&PKEY_LINK_TARGET_PARSING_PATH).ok()?;
+        take_shell_string(path).map(PathBuf::from)
+    }
+}
+
+/// Case-insensitive, separator-insensitive path equality.
+fn same_path(left: &Path, right: &Path) -> bool {
+    let normal = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
+    normal(left) == normal(right)
 }
 
 fn app_install_path_cached(app_id: &str) -> Option<PathBuf> {

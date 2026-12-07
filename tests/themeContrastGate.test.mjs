@@ -58,12 +58,14 @@ test('base-dark accent family shares one hue, is chromatic, and selected is dist
   assert.ok(raised.a === 1);
 });
 
+// Status slots alias var(--js-status-*) in :root; generated palettes hold the mode-resolved hex (see componentThemeSlots.test.mjs).
+const STATUS_SLOTS = ['--js-taskbar-attention', '--js-notification-toast-success', '--js-notification-toast-failed'];
 test('app.css :root defaults equal the generated base-dark block for every shared token', () => {
   const css = readRepoFile('src/app.css');
   const root = css.match(/^:root\s*\{([\s\S]*?)^\}/m)?.[1];
   assert.ok(root, 'app.css :root block');
   const declared = Object.fromEntries([...root.matchAll(/(--js-[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
-  const mismatches = Object.entries(palette('base-dark')).filter(([name, value]) => declared[name] !== value).map(([name]) => name);
+  const mismatches = Object.entries(palette('base-dark')).filter(([name, value]) => declared[name] !== value && !STATUS_SLOTS.includes(name)).map(([name]) => name);
   assert.deepEqual(mismatches, []);
 });
 

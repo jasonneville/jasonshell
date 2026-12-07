@@ -23,3 +23,19 @@ test('core fields map to schematic regions and unknown tokens are rejected', () 
   }
   assert.throws(() => getThemeTokenUsage('--js-not-a-token'));
 });
+
+test('--js-bg-active summary no longer claims the active taskbar tile or terminal tab (those follow component slots)', () => {
+  assert.doesNotMatch(getThemeTokenUsage('--js-bg-active').summary, /taskbar (?:item|tile)|terminal tab/i);
+});
+
+test('component slot tokens document themselves and spotlight a real map region', async () => {
+  const { COMPONENT_THEME_SLOT_TOKENS } = await import('./support/componentThemeSlots.mjs');
+  for (const token of COMPONENT_THEME_SLOT_TOKENS) {
+    const usage = getThemeTokenUsage(token);
+    assert.ok(usage.summary.trim().length > 0, token + ' summary');
+    assert.ok(usage.regions.length > 0, token + ' regions');
+  }
+  assert.ok(getThemeTokenUsage('--js-taskbar-item-active-tint').regions.includes('taskbar-active'));
+  assert.ok(getThemeTokenUsage('--js-taskbar-attention').regions.includes('taskbar-attention'));
+  assert.ok(getThemeTokenUsage('--js-notification-badge-bg').regions.includes('notification-badge'));
+});

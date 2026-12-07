@@ -19,6 +19,7 @@ import { ResizeController } from './resizeController.svelte';
 import { RoutingController } from './routingController.svelte';
 import { SelectionController } from './selectionController.svelte';
 import { ShortcutsController } from './shortcutsController.svelte';
+import { SpreadController } from './spreadController.svelte';
 import { defaultStackBrowserApi, type StackBrowserApi } from './stackBrowserApi';
 import { ViewportController } from './viewportController.svelte';
 
@@ -40,6 +41,7 @@ export type StackPopupControllers = {
   panes: LazyPanesController;
   resize: ResizeController;
   shortcuts: ShortcutsController;
+  spread: SpreadController;
 };
 
 export type StackPopup = StackPopupControllers & {
@@ -70,7 +72,8 @@ export function createStackPopup(api: StackBrowserApi = defaultStackBrowserApi):
     menus: new ContextMenuController(core, api),
     panes: new LazyPanesController(core),
     resize: new ResizeController(core, api),
-    shortcuts: new ShortcutsController(core)
+    shortcuts: new ShortcutsController(core),
+    spread: new SpreadController(core)
   };
   core.c = controllers;
 

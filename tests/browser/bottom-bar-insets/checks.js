@@ -51,7 +51,11 @@ window.checkBottomBarInsets = async () => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       check(`${prefix} dragging cue`, css(groups[2]).cursor === 'grabbing' && parseFloat(css(groups[2]).opacity) < 0.6 && css(groups[2]).transitionDuration.split(',').every(v => parseFloat(v) <= (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.001 : 0)), css(groups[2]).opacity);
       groups[2].classList.remove('task-group-dragging');
-      check(`${prefix} disabled cue`, source.nextElementSibling.disabled && parseFloat(css(source.nextElementSibling).opacity) < 1, css(source.nextElementSibling).opacity);
+      // C2: tiles are never disabled and never dimmed while busy; aria-busy is a neutral cue.
+      const idleOpacity = css(source).opacity;
+      source.setAttribute('aria-busy', 'true');
+      check(`${prefix} busy tile keeps opacity, cursor and interactivity`, !source.disabled && !source.nextElementSibling.disabled && css(source).opacity === idleOpacity && css(source).cursor !== 'progress' && css(source).pointerEvents !== 'none', { opacity: css(source).opacity, cursor: css(source).cursor });
+      source.removeAttribute('aria-busy');
       check(`${prefix} minimized cue`, parseFloat(css(groups[2]).opacity) < 1, css(groups[2]).opacity);
       check(`${prefix} count remains within capsule`, rect(document.querySelector('.task-count')).bottom <= rect(groups[1]).bottom, rect(document.querySelector('.task-count')).height);
       // Previous iteration removes attention and theme changes animate token colors.

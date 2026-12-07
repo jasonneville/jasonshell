@@ -29,7 +29,7 @@ test('nativeHook printing and flush are gated without gating signal processing o
 
   const outsideLogging = handler.replace(gate[0], '');
   assert.doesNotMatch(outsideLogging, /println!|io::stdout\(\)\.flush\(\)/);
-  assert.match(outsideLogging, /if taskbar_native_hooks_enabled_from_env\(\) \{\s*process_native_signal\(event\.event, event\.hwnd\);\s*super::windows::request_taskbar_snapshot_refresh_native\(Instant::now\(\)\);\s*\}/);
+  assert.match(outsideLogging, /if taskbar_native_hooks_enabled_from_env\(\) \{\s*process_native_signal\(event\.event, event\.hwnd\);\s*(?:\s*if event\.event == NativeTaskbarLifecycleEvent::NameChange \{[\s\S]*?invalidate_wm_geticon\(event\.hwnd\);\s*\})?\s*super::windows::request_taskbar_snapshot_refresh_native\(\s*Instant::now\(\),\s*scan_event_for\(event\.event\),?\s*\);\s*\}/);
   assert.match(outsideLogging, /guard\.last_signal = Some\(HookSignalSnapshot/);
   assert.match(outsideLogging, /explorer_suppression_v2_enabled_from_env\(\)/);
   assert.match(outsideLogging, /crate::explorer::request_taskbar_reconcile\(\)/);

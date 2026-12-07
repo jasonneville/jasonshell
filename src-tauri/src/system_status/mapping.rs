@@ -89,7 +89,7 @@ const IF_TYPE_TUNNEL: u32 = 131;
 const IF_TYPE_WWAN_GSM: u32 = 243;
 const IF_TYPE_WWAN_CDMA: u32 = 244;
 
-fn kind_of(if_type: u32) -> NetworkKind {
+pub fn kind_of(if_type: u32) -> NetworkKind {
     match if_type {
         IF_TYPE_ETHERNET => NetworkKind::Ethernet,
         IF_TYPE_WIFI => NetworkKind::Wifi,

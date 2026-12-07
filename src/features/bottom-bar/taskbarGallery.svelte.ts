@@ -12,10 +12,11 @@ import {
   shouldDeferTaskGalleryClose,
   type TaskPreviewHoverEnter
 } from '../../lib/taskbarUi';
-
-const OPEN_HOVER_DELAY_MS = 300;
+import type { TaskbarWarmClock } from './taskbarWarmClock';
 
 export type GalleryDeps = {
+  /** Cold/warm hover clock shared with the tile preview (the hover dwell is 180 ms cold, 30 ms warm). */
+  clock: TaskbarWarmClock;
   group(key: string): TaskWindowGroup | undefined;
   /** Whether the group is currently shown as a capsule (only capsules open a gallery). */
   isCapsule(group: TaskWindowGroup): boolean;
@@ -32,6 +33,8 @@ export class TaskGalleryController {
   openLayout = $state.raw<TaskGalleryLayout | null>(null);
   openNonce: string | null = null;
   #clickTransitionNonce: string | null = null;
+  /** The open gallery was asked to take focus (opened by click, or a click on the hover-opened one). */
+  #focusRequested = false;
   #anchor: { left: number; width: number } | null = null;
   #layoutRequest = 0;
   #openTimer: number | null = null;
@@ -76,8 +79,10 @@ export class TaskGalleryController {
     this.openGroupKey = null;
     this.openNonce = null;
     this.#clickTransitionNonce = null;
+    this.#focusRequested = false;
     this.#anchor = null;
     this.openLayout = null;
+    this.#deps.clock.setGalleryActive(false);
   }
 
   close = async () => {
@@ -104,8 +109,10 @@ export class TaskGalleryController {
     this.openGroupKey = group.key;
     this.openNonce = nonce;
     this.#clickTransitionNonce = focusGallery ? nonce : null;
+    this.#focusRequested = focusGallery;
     this.#anchor = rect ? { left: rect.left, width: rect.width } : null;
     this.openLayout = null;
+    this.#deps.clock.setGalleryActive(true);
     const layoutRequest = ++this.#layoutRequest;
     try {
       const nativeLayout = await showTaskGalleryNative({
@@ -129,6 +136,44 @@ export class TaskGalleryController {
     }
   }
 
+  /**
+   * A click on a capsule: open its gallery focused; on a gallery that hover already opened, hand it focus
+   * (same session, no hide, no reopen); on one that already has focus, close it.
+   */
+  clickToggle(group: TaskWindowGroup, anchor: HTMLElement | null) {
+    if (this.openGroupKey !== group.key || !this.openNonce) {
+      void this.open(group, anchor, true);
+      return;
+    }
+    if (this.#focusRequested) {
+      void this.close();
+      return;
+    }
+    this.cancelOpen();
+    this.cancelClose();
+    const nonce = this.openNonce;
+    // Like a click-open: keep it up while the pointer travels from the capsule into the gallery.
+    this.#clickTransitionNonce = nonce;
+    this.#focusRequested = true;
+    const rect = anchor?.getBoundingClientRect();
+    if (rect) this.#anchor = { left: rect.left, width: rect.width };
+    const layoutRequest = ++this.#layoutRequest;
+    void showTaskGalleryNative({
+      nonce,
+      groupKey: group.key,
+      label: group.label,
+      anchorLeft: rect?.left ?? this.#anchor?.left ?? 0,
+      anchorWidth: rect?.width ?? this.#anchor?.width ?? 0,
+      focusGallery: true,
+      refreshExisting: true,
+      windows: taskGroupGalleryItems(group)
+    }).then((nativeLayout) => {
+      if (this.openNonce === nonce && this.#layoutRequest === layoutRequest && nativeLayout) {
+        this.openLayout = nativeLayout;
+      }
+    }).catch((error) => console.error(`Failed to focus task gallery for ${group.key}`, error));
+  }
+
   scheduleClose(groupKey: string) {
     this.cancelOpen();
     this.cancelClose();
@@ -149,7 +194,7 @@ export class TaskGalleryController {
       this.#openTimer = null;
       const next = this.resolveOpenGroup(group.key);
       if (next) void this.open(next, anchor, false);
-    }, OPEN_HOVER_DELAY_MS);
+    }, this.#deps.clock.delay());
   }
 
   /** The window list changed: close a gallery whose group stopped being a capsule, else refresh it in place. */

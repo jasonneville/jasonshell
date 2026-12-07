@@ -32,11 +32,11 @@ const basePayload = {
   isMinimized: false
 };
 
-test('regular task previews allocate freshness ids from shared native state', () => {
-  assert.match(taskbarPreviewSource, /allocateTaskPreviewRequestId/);
-  assert.match(bottomBarSource, /allocateTaskPreviewRequestId/);
+// H4/H7 frontend contracts (no allocate IPC, optional ids, 180/30/250 timing) are behavioural: see
+// tests/components/taskbar-hover-timing.test.ts and taskbar-gallery-hover.test.ts. Types are checked against the bindings.
+test('rust still exposes the compatibility allocator', () => {
   assert.match(taskPreviewRustSource, /pub fn allocate_task_preview_request_id/);
-  assert.match(taskPreviewRustSource, /allocated_request_id/);
+  assert.match(taskPreviewRustSource, /next_task_preview_request_id\(&state\)/);
 });
 
 test('task preview native window has no rectangular shadow behind rounded surface', () => {
@@ -58,7 +58,7 @@ test('taskbar preview identity state stays safe without a visual seam connector'
   assert.match(barMarkup, /--preview-connector-color:/);
   assert.doesNotMatch(bottomBarCssSource, /--preview-connector-(?:left|width|color)/, 'floating preview has no painted seam bridge');
   assert.match(bottomBarCssSource, /(?:height:\s*1px|border-top:\s*1px)/);
-  assert.match(barRule ?? '', /border-top:\s*1px solid var\(--js-color-border-soft\)/);
+  assert.match(barRule ?? '', /border-top:\s*1px solid var\(--js-taskbar-border\)/);
   assert.doesNotMatch(barRule ?? '', /border-top:\s*(?:0|none)|border:\s*(?:0|none)/);
 });
 
@@ -81,7 +81,8 @@ test('floating task preview leaves source tile normal border and bevel untouched
   };
   assert.deepEqual(declared('.bottom-bar .task-button-active'), ['background', 'background-color', 'box-shadow'],
     'active tiles are marked by fill, never an outline');
-  assert.deepEqual(declared('.bottom-bar .task-button:hover:not(:disabled)'), ['background'],
+  // The fill is declared twice on purpose: a color-mix fallback, then the light-dark() step for dark themes.
+  assert.deepEqual([...new Set(declared('.bottom-bar .task-button:hover:not(:disabled)'))], ['background'],
     'hover changes the fill only, never an outline');
   assert.equal(connected, undefined, 'preview state must not override ordinary tile chrome');
   assert.equal(connectedActive, undefined, 'preview state must not override active tile chrome');
@@ -92,7 +93,7 @@ test('preview-connected task tile preserves attention styling', () => {
   const connectedAttention = bottomBarCssSource.match(/\.bottom-bar \.task-button\.task-window-attention\.task-button-preview-connected\s*\{([^}]*)\}/)?.[1];
   assert.match(attention ?? '', /box-shadow:\s*var\(--task-attention-band\)/);
   const band = bottomBarCssSource.match(/--task-attention-band:\s*([^;]+);/)?.[1];
-  assert.equal(band, 'inset 0 4px 0 var(--js-status-warning)', 'attention band token is a 4px inset warning-status stripe');
+  assert.equal(band, 'inset 0 4px 0 var(--js-taskbar-attention)', 'attention band token is a 4px inset stripe reading the taskbar attention slot');
   assert.equal(connectedAttention, undefined, 'preview state inherits normal attention styling');
   const connectedActiveAttention = bottomBarCssSource.match(/\.bottom-bar \.task-button\.task-button-active\.task-window-attention\.task-button-preview-connected\s*\{([^}]*)\}/)?.[1];
   assert.equal(connectedActiveAttention, undefined, 'preview state inherits normal active attention styling');
@@ -154,7 +155,9 @@ test('task preview surface gives native DWM thumbnails an unobstructed frame', (
   assert.match(taskPreviewCssSource, /\.preview-surface-native \.preview-frame-native\s*\{[^}]*background:\s*transparent;[^}]*border-color:\s*color-mix\(in srgb, var\(--js-bg-surface\)[^;]*var\(--js-color-text-muted\)/);
   assert.match(taskPreviewCssSource, /\.preview-surface-native\s*\{[^}]*background:\s*var\(--js-bg-surface\) var\(--preview-chrome\)/);
   assert.match(shellWindowsSource, /TASK_PREVIEW_LABEL[\s\S]*\.transparent\(true\)[\s\S]*\.visible\(false\)/);
-  assert.match(taskPreviewSurfaceSource, /await maximizeTaskWindow\(preview\.hwnd\)/);
+  // C8: the preview body restores/focuses like a tile click; it never maximizes.
+  assert.match(taskPreviewSurfaceSource, /activateTaskWindow\(preview\.hwnd, false\)/);
+  assert.doesNotMatch(taskPreviewSurfaceSource, /maximizeTaskWindow/);
   assert.match(taskbarPreviewSource, /galleryNonce\?: string \| null/);
   assert.match(taskPreviewSurfaceSource, /closePreviewedTaskWindow\(preview\.hwnd, preview\.galleryNonce\)/);
   assert.match(taskPreviewSurfaceSource, /event\.key !== 'Enter' && event\.key !== ' '/);
@@ -167,13 +170,13 @@ test('task preview hide path releases the runtime mutex before touching the wind
   const hideFunction = extractRustFunction(taskPreviewRustSource, 'hide_task_window_preview');
   assert.match(
     hideFunction,
-    /let mut state = state[\s\S]*?begin_task_preview_hide\(&mut state, request_id\)[\s\S]*?\}\s*;\s*if !should_hide[\s\S]*?let preview_window = app_handle/,
+    /let mut state = state[\s\S]*?claim_hide\(&mut state, request_id\.map\(\|id\| id\.0\)\)[\s\S]*?\}\s*;\s*if !should_hide[\s\S]*?let preview_window = app_handle/,
     'hide_task_window_preview should close the runtime state lock scope before reading/using the preview window'
   );
   // The preview is lazy: an absent window has nothing to clear, so the emit is conditional on it existing.
   assert.match(hideFunction, /if !ensure_preview_request_is_current\(&state, request_id\)\? \{[\s\S]*?return Ok\(\(\)\);[\s\S]*?\}\s*if let Some\(preview_window\) = &preview_window \{\s*crate::ipc::emit::to_label\(\s*preview_window/);
   assert.match(hideFunction, /if !ensure_preview_request_is_current\(&state, request_id\)\? \{[\s\S]*?return Ok\(\(\)\);[\s\S]*?\}\s*\}\s*(?:\/\/[^\n]*\s*)*let hidden = crate::lazy_windows::hide_window\(&app_handle, TASK_PREVIEW_LABEL\)/);
-  assert.match(taskPreviewRustSource, /fn begin_task_preview_hide\([\s\S]*?clear_active_live_thumbnail\(state\);/);
+  assert.match(taskPreviewRustSource, /fn claim_hide\([\s\S]*?clear_active_live_thumbnail\(state\);/);
 });
 
 test('task window close path skips preview validator while preview capture still uses it', () => {

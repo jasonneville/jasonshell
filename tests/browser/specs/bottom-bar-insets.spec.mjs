@@ -39,8 +39,8 @@ test('bar text renders at 11px and hovering a tile changes its fill without an o
       const style = getComputedStyle(el);
       return { border: style.borderLeftColor, shadow: style.boxShadow, fill: style.backgroundColor };
     });
-    // The disabled neighbour never takes hover, so it is the neutral border reference.
-    const { border: neutral } = await chrome('.task-button:disabled');
+    // A never-hovered neighbour (the minimized tile) is the neutral border reference.
+    const { border: neutral } = await chrome('.task-button-minimized');
     for (const selector of ['.task-button-active', '.task-capsule']) {
       await page.mouse.move(0, 200);
       const rest = await chrome(selector);

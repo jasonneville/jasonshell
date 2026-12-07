@@ -50,6 +50,8 @@ pub const NEVER_ANIMATED: &[&str] = &[
     "context-menu-overlay",
     // Ordered by the speech state machine at millisecond latency.
     "speech-indicator",
+    // Click-through hover card, no exit motion.
+    "network-card",
     // DWM thumbnails are released on hide; the preview is hover-latency.
     "task-gallery",
     "task-preview",

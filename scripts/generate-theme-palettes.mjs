@@ -6,11 +6,26 @@ import { contrastFailures } from './themeContrast.mjs';
 const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
 const registry = readFileSync(new URL('../src/lib/themes.ts', import.meta.url), 'utf8');
 const ids = [...registry.matchAll(/\{ id: '([^']+)', label:/g)].map((match) => match[1]);
+const modes = Object.fromEntries([...registry.matchAll(/\{ id: '([^']+)', label:[^}]*?mode: '(dark|light)'/g)].map((match) => [match[1], match[2]]));
 if (ids.length !== 34 || new Set(ids).size !== 34) throw new Error('Expected 34 unique builtin themes');
-const token = /^--js-(?:color-|shadow-|focus-ring$|inset-highlight$|scrollbar-|bg-|stack-editor-selection)/;
+const token = /^--js-(?:color-|shadow-|focus-ring$|inset-highlight$|scrollbar-|bg-|stack-editor-selection|(?:taskbar|topbar|notification|terminal|gallery)-)/;
 function declarations(body) {
   return Object.fromEntries([...body.matchAll(/(--js-[\w-]+)\s*:\s*([^;]+);/g)]
     .filter(([, name]) => token.test(name)).map(([, name, value]) => [name, value.trim()]));
+}
+// Fixed identity colours are light-dark() pairs and are not palette tokens. Component slots that alias one
+// get the mode-resolved hex, because custom palettes accept only hex or aliases of palette tokens.
+const statusPairs = Object.fromEntries([...css.matchAll(/(--js-status-[\w-]+)\s*:\s*light-dark\(\s*(#[0-9a-fA-F]{6})\s*,\s*(#[0-9a-fA-F]{6})\s*\)/g)]
+  .map(([, name, light, dark]) => [name, { light: light.toLowerCase(), dark: dark.toLowerCase() }]));
+function resolveStatusAliases(palette, id) {
+  for (const [name, value] of Object.entries(palette)) {
+    const ref = value.match(/^var\((--js-status-[\w-]+)\)$/)?.[1];
+    if (!ref) continue;
+    const hex = statusPairs[ref]?.[modes[id]];
+    if (!hex) throw new Error(`Unresolvable status alias ${ref} for ${name} in ${id}`);
+    palette[name] = hex;
+  }
+  return palette;
 }
 const root = css.match(/^:root\s*\{([\s\S]*?)^\}/m)?.[1];
 if (!root) throw new Error('Missing root defaults');
@@ -29,7 +44,7 @@ for (const name of required) if (!(name in defaults)) throw new Error(`Missing s
 const palettes = Object.fromEntries(ids.map((id) => {
   const body = css.match(new RegExp(`:root\\[data-theme='${id}'\\]\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1];
   if (body === undefined) throw new Error(`Missing exact selector: ${id}`);
-  const palette = { ...defaults, ...declarations(body) };
+  const palette = resolveStatusAliases({ ...defaults, ...declarations(body) }, id);
   const visited = new Set();
   function visit(name, path = new Set()) {
     if (!(name in palette)) throw new Error(`Missing ${name} in ${id}`);

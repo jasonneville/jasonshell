@@ -64,6 +64,28 @@ test('clicking a tile activates exactly that window through the minimal command'
   });
 });
 
+// The secondary strip still disables a tile while its activation runs (it has no optimistic path), and the shared
+// .task-button:disabled busy cue was removed with C2: a secondary-scoped cue must show it (progress cursor or dimming).
+test('an activating secondary tile shows the busy cue until activation resolves', async () => {
+  await withFixture(NAME, 'busy-cue', { contextOptions: { viewport: { width: 1280, height: 120 } } }, async ({ page, base }) => {
+    await open(page, base, '?activateDelay=800');
+    const gamma = page.getByRole('button', { name: /Doc Gamma/ });
+    const look = () => gamma.evaluate((el) => { const style = getComputedStyle(el); return { disabled: el.disabled, cursor: style.cursor, opacity: Number(style.opacity) }; });
+    const gammaDisabled = (value) => page.waitForFunction((expected) => Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Doc Gamma'))?.disabled === expected, value, { timeout: 3000 });
+    const rest = await look();
+    assert.equal(rest.disabled, false);
+    assert.equal(rest.cursor === 'progress' || rest.opacity < 1, false, 'no busy cue at rest');
+    await gamma.click();
+    await page.waitForFunction(() => window.fixture.calls('activate_task_window').length === 1);
+    await gammaDisabled(true);
+    const busy = await look();
+    assert.ok(busy.cursor === 'progress' || busy.opacity < 1, 'busy tile shows a cue (cursor ' + busy.cursor + ', opacity ' + busy.opacity + ')');
+    await gammaDisabled(false);
+    const done = await look();
+    assert.equal(done.cursor === 'progress' || done.opacity < 1, false, 'the cue ends with the activation');
+  });
+});
+
 test('follows snapshots: a window moved onto the monitor appears and one moved away disappears', async () => {
   await withFixture(NAME, 'snapshots', {}, async ({ page, base }) => {
     await open(page, base);
