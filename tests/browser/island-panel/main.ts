@@ -22,6 +22,11 @@ import { LONDON, SEATTLE, TOKYO, forecastFor, geocode, numberedCity, weatherFail
 //   behaviour (switchable at runtime with `fixture.setForecast(mode)`); `?aqi=null` drops the air quality; `?searchDelay=<ms>`.
 //   `fixture.weatherState()` returns the stored section value, `fixture.calls('weather_forecast' | 'weather_search_cities' |
 //   'save_weather_state')` the recorded arguments.
+// Resizable panel: `resize_island_panel { request: { width, height, commit } }` is validated like Rust (whole numbers, 380..760 x
+// 600..900, boolean commit; anything else rejects with `invalid`, which the spec treats as a defect) and recorded in
+// `fixture.resizes()` (accepted requests, in order) / `fixture.resizeRejected()`. Rust would then resize the OS window, so the
+// spec stands in for it: it exposes `window.__rustResize(width, height)` (page.exposeFunction -> page.setViewportSize) and the
+// harness calls it for every accepted request, exactly as the window follows `set_size`.
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'base-dark';
 const metric = (name: string, fallback: number | null) => {
@@ -70,6 +75,8 @@ const { feed, handle } = createBridgeFeed('island-panel', {
 }, {});
 
 const ledger: Array<{ command: string; args: unknown }> = [];
+const resizes: Array<{ width: number; height: number; commit: boolean }> = [];
+const resizeRejected: unknown[] = [];
 mockWindows('island-panel');
 mockIPC((command, args) => {
   const payload = (args ?? {}) as Record<string, any>;
@@ -81,6 +88,18 @@ mockIPC((command, args) => {
       if (params.get('controlFails') === '1') throw { code: 'unavailable', message: 'no session' };
       return undefined;
     case 'hide_island_panel': return undefined;
+    case 'resize_island_panel': {
+      const request = payload.request as { width?: unknown; height?: unknown; commit?: unknown } | undefined;
+      const { width, height, commit } = request ?? {};
+      const whole = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+      if (!whole(width, 380, 760) || !whole(height, 600, 900) || typeof commit !== 'boolean') {
+        resizeRejected.push(structuredClone(payload.request));
+        throw { code: 'invalid', message: 'panel size out of range' };
+      }
+      resizes.push({ width: width as number, height: height as number, commit });
+      void (window as unknown as { __rustResize?: (w: number, h: number) => unknown }).__rustResize?.(width as number, height as number);
+      return undefined;
+    }
     case 'weather_search_cities': {
       const result = geocode(String(payload.query ?? ''));
       return searchDelay > 0 ? new Promise((resolve) => setTimeout(() => resolve(result), searchDelay)) : result;
@@ -106,6 +125,9 @@ host.fixture = {
   publishMedia: (payload: unknown) => feed.publish('media', payload),
   publishStatus: (payload: unknown) => feed.publish('system-status', payload),
   failMedia: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('media', code),
+  /** Accepted `resize_island_panel` requests in order / requests the fake Rust rejected as out of range. */
+  resizes: () => resizes.map((request) => ({ ...request })),
+  resizeRejected: () => structuredClone(resizeRejected),
   /** The `audio-peak` feed: one linear peak per frame (what Rust sends at ~30 Hz while held). */
   publishPeak: (peak: unknown) => feed.publish('audio-peak', { peak }),
   failPeak: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('audio-peak', code),

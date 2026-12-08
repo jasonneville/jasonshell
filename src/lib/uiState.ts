@@ -30,7 +30,7 @@ import type {
 
 export type { UiStateSection, UiStateSectionName, UiStateSnapshot };
 
-export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather'] as const satisfies readonly UiStateSectionName[];
+export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather', 'islandPanel'] as const satisfies readonly UiStateSectionName[];
 
 /** localStorage keys of the first-paint cache (also the migration source). */
 export const FIRST_PAINT_KEYS = {
@@ -346,6 +346,8 @@ export class UiStateClient {
     const offered: MigrateUiStateRequest = { preferences: null, themes: null, launcherOrder: null, controlOrder: null, searchUsage: null, searchPanel: null, weather: null };
     let any = false;
     for (const name of UI_STATE_SECTIONS) {
+      // Rust-written sections (the island panel size) have no localStorage source to migrate.
+      if (name === 'islandPanel') continue;
       const value = request[name];
       if (value == null) continue;
       const known = this.#snapshot?.[name];

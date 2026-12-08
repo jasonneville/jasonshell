@@ -7,7 +7,7 @@ export const NOT_HANDLED = Symbol('not-a-ui-state-command');
 
 const DOC_KEY = '__mock_rust_ui_state_v1';
 const CHANNEL = '__mock_rust_ui_state_events';
-const SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather'] as const;
+const SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather', 'islandPanel'] as const;
 type Section = (typeof SECTIONS)[number];
 type Doc = { revision: number; sections: Record<Section, { revision: number; value: unknown }> };
 type FeedChannel = { onmessage: (message: unknown) => void };

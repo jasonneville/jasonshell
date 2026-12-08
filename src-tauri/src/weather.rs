@@ -28,7 +28,9 @@ const MAX_TEXT_CHARS: usize = 100;
 const MAX_SEARCH_RESULTS: usize = 8;
 const HOURLY_POINTS: usize = 24;
 const MINUTELY_POINTS: usize = 8;
-const DAILY_POINTS: usize = 6;
+const DAILY_POINTS: usize = 7;
+/// Upper bound on hourly air-quality entries read (2 forecast days is 48).
+const MAX_AIR_HOURS: usize = 400;
 const MAX_TIME_CHARS: usize = 32;
 
 // ---- errors -----------------------------------------------------------------------------------
@@ -157,6 +159,17 @@ pub struct HourlyPoint {
     pub temp_c: f64,
     pub weather_code: u32,
     pub precip_prob: u32,
+    pub feels_c: f64,
+    pub is_day: bool,
+    pub precip_mm: f64,
+    pub wind_kmh: f64,
+    pub gust_kmh: f64,
+    pub wind_dir_deg: f64,
+    pub uv: f64,
+    pub humidity: Option<f64>,
+    pub cloud: Option<f64>,
+    /// US AQI for this hour, joined from the air-quality answer; `None` when that is missing.
+    pub aqi: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
@@ -176,6 +189,8 @@ pub struct DailyPoint {
     /// Empty when the sun does not rise or set that day.
     pub sunrise: String,
     pub sunset: String,
+    /// Peak precipitation chance of the day, 0 to 100; `None` when the provider sent none.
+    pub precip_prob_max: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
@@ -253,8 +268,8 @@ pub(crate) fn forecast_url(latitude: f64, longitude: f64) -> String {
     format!(
         "{FORECAST_BASE}?latitude={}&longitude={}&timezone=auto&forecast_days={DAILY_POINTS}\
          &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index\
-         &hourly=temperature_2m,weather_code,precipitation_probability\
-         &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset\
+         &hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,relative_humidity_2m,cloud_cover\
+         &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max\
          &minutely_15=precipitation&forecast_minutely_15={MINUTELY_POINTS}&wind_speed_unit=kmh",
         coordinate(latitude),
         coordinate(longitude)
@@ -263,7 +278,7 @@ pub(crate) fn forecast_url(latitude: f64, longitude: f64) -> String {
 
 pub(crate) fn air_quality_url(latitude: f64, longitude: f64) -> String {
     format!(
-        "{AIR_QUALITY_BASE}?latitude={}&longitude={}&current=us_aqi",
+        "{AIR_QUALITY_BASE}?latitude={}&longitude={}&timezone=auto&forecast_days=2&current=us_aqi&hourly=us_aqi",
         coordinate(latitude),
         coordinate(longitude)
     )
@@ -391,11 +406,7 @@ fn time_text(value: &Value) -> Result<String, WeatherError> {
 }
 
 /// A number inside an array entry; null counts as absent.
-fn entry_number(
-    value: &Value,
-    min: f64,
-    max: f64,
-) -> Result<Option<f64>, WeatherError> {
+fn entry_number(value: &Value, min: f64, max: f64) -> Result<Option<f64>, WeatherError> {
     match value {
         Value::Null => Ok(None),
         Value::Number(n) => n
@@ -434,6 +445,31 @@ fn parse_current(current: &Map<String, Value>) -> Result<CurrentWeather, Weather
     })
 }
 
+/// An optional array: absent or null is `None`; any non-array is a bad response.
+fn optional_array<'a>(
+    object: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a [Value]>, WeatherError> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(values)) => Ok(Some(values.as_slice())),
+        Some(_) => Err(WeatherError::BadResponse),
+    }
+}
+
+/// Entry `index` of an optional array as a number in `min..=max`; an absent array or a null entry is `None`.
+fn optional_at(
+    values: Option<&[Value]>,
+    index: usize,
+    min: f64,
+    max: f64,
+) -> Result<Option<f64>, WeatherError> {
+    match values {
+        Some(values) => entry_number(&values[index], min, max),
+        None => Ok(None),
+    }
+}
+
 fn parse_hourly(
     hourly: &Map<String, Value>,
     current_time: Option<&str>,
@@ -441,13 +477,33 @@ fn parse_hourly(
     let times = array(hourly, "time")?;
     let temps = array(hourly, "temperature_2m")?;
     let codes = array(hourly, "weather_code")?;
-    let probabilities = match hourly.get("precipitation_probability") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(values)) => Some(values.as_slice()),
-        Some(_) => return Err(WeatherError::BadResponse),
-    };
+    let probabilities = optional_array(hourly, "precipitation_probability")?;
+    let feels = optional_array(hourly, "apparent_temperature")?;
+    let is_day = optional_array(hourly, "is_day")?;
+    let precip = optional_array(hourly, "precipitation")?;
+    let wind = optional_array(hourly, "wind_speed_10m")?;
+    let wind_dir = optional_array(hourly, "wind_direction_10m")?;
+    let gusts = optional_array(hourly, "wind_gusts_10m")?;
+    let uv = optional_array(hourly, "uv_index")?;
+    let humidity = optional_array(hourly, "relative_humidity_2m")?;
+    let cloud = optional_array(hourly, "cloud_cover")?;
     let mut lengths = vec![times, temps, codes];
-    lengths.extend(probabilities);
+    lengths.extend(
+        [
+            probabilities,
+            feels,
+            is_day,
+            precip,
+            wind,
+            wind_dir,
+            gusts,
+            uv,
+            humidity,
+            cloud,
+        ]
+        .into_iter()
+        .flatten(),
+    );
     let length = same_length(&lengths)?;
     // Start at the current local hour (ISO strings sort chronologically).
     let from = match current_time.and_then(|time| time.get(..13)) {
@@ -463,16 +519,25 @@ fn parse_hourly(
     let to = (from + HOURLY_POINTS).min(length);
     (from..to)
         .map(|index| {
+            let temp_c = entry_number(&temps[index], TEMP_RANGE.0, TEMP_RANGE.1)?
+                .ok_or(WeatherError::BadResponse)?;
+            let wind_kmh = optional_at(wind, index, 0.0, 500.0)?.unwrap_or(0.0);
             Ok(HourlyPoint {
                 time: time_text(&times[index])?,
-                temp_c: entry_number(&temps[index], TEMP_RANGE.0, TEMP_RANGE.1)?
-                    .ok_or(WeatherError::BadResponse)?,
+                temp_c,
                 weather_code: entry_number(&codes[index], 0.0, 999.0)?
                     .ok_or(WeatherError::BadResponse)? as u32,
-                precip_prob: match probabilities {
-                    Some(values) => entry_number(&values[index], 0.0, 100.0)?.unwrap_or(0.0) as u32,
-                    None => 0,
-                },
+                precip_prob: optional_at(probabilities, index, 0.0, 100.0)?.unwrap_or(0.0) as u32,
+                feels_c: optional_at(feels, index, -200.0, 120.0)?.unwrap_or(temp_c),
+                is_day: optional_at(is_day, index, 0.0, 1.0)?.is_none_or(|flag| flag != 0.0),
+                precip_mm: optional_at(precip, index, 0.0, 500.0)?.unwrap_or(0.0),
+                wind_kmh,
+                gust_kmh: optional_at(gusts, index, 0.0, 600.0)?.unwrap_or(wind_kmh),
+                wind_dir_deg: optional_at(wind_dir, index, 0.0, 360.0)?.unwrap_or(0.0),
+                uv: optional_at(uv, index, 0.0, 30.0)?.unwrap_or(0.0),
+                humidity: optional_at(humidity, index, 0.0, 100.0)?,
+                cloud: optional_at(cloud, index, 0.0, 100.0)?,
+                aqi: None,
             })
         })
         .collect()
@@ -504,7 +569,10 @@ fn parse_daily(daily: &Map<String, Value>) -> Result<Vec<DailyPoint>, WeatherErr
     let min = array(daily, "temperature_2m_min")?;
     let sunrise = array(daily, "sunrise")?;
     let sunset = array(daily, "sunset")?;
-    let length = same_length(&[dates, codes, max, min, sunrise, sunset])?.min(DAILY_POINTS);
+    let chance = optional_array(daily, "precipitation_probability_max")?;
+    let mut lengths = vec![dates, codes, max, min, sunrise, sunset];
+    lengths.extend(chance);
+    let length = same_length(&lengths)?.min(DAILY_POINTS);
     let sun = |value: &Value| match value {
         Value::Null => Ok(String::new()),
         other => time_text(other),
@@ -521,6 +589,7 @@ fn parse_daily(daily: &Map<String, Value>) -> Result<Vec<DailyPoint>, WeatherErr
                     .ok_or(WeatherError::BadResponse)?,
                 sunrise: sun(&sunrise[index])?,
                 sunset: sun(&sunset[index])?,
+                precip_prob_max: optional_at(chance, index, 0.0, 100.0)?.map(|value| value as u32),
             })
         })
         .collect()
@@ -555,15 +624,63 @@ pub(crate) fn parse_forecast(body: &[u8], now_ms: i64) -> Result<WeatherForecast
     })
 }
 
-/// The current US AQI, or `None` for anything unusable: air quality never fails a forecast.
-pub(crate) fn parse_air_quality(body: &[u8]) -> Option<u16> {
-    let root = parse_object(body).ok()?;
-    let aqi = root.get("current")?.get("us_aqi")?;
-    if !aqi.is_number() {
-        return None;
+/// The air-quality answer: the current US AQI and the hourly series keyed by local ISO time.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct AirQuality {
+    pub current: Option<u16>,
+    pub hourly: Vec<(String, Option<u16>)>,
+}
+
+fn aqi_value(value: &Value) -> Option<u16> {
+    let number = value
+        .as_f64()
+        .filter(|n| n.is_finite() && (0.0..=500.0).contains(n))?;
+    Some(number.round() as u16)
+}
+
+/// The US AQI answer. Anything unusable is empty or `None`: air quality never fails a forecast.
+pub(crate) fn parse_air_quality(body: &[u8]) -> AirQuality {
+    let Ok(root) = parse_object(body) else {
+        return AirQuality::default();
+    };
+    let current = root
+        .get("current")
+        .and_then(|current| current.get("us_aqi"))
+        .and_then(aqi_value);
+    let hourly = root
+        .get("hourly")
+        .and_then(Value::as_object)
+        .and_then(|hourly| {
+            let times = hourly.get("time")?.as_array()?;
+            let values = hourly.get("us_aqi")?.as_array()?;
+            (times.len() == values.len() && times.len() <= MAX_AIR_HOURS).then(|| {
+                times
+                    .iter()
+                    .zip(values)
+                    .filter_map(|(time, value)| Some((time_text(time).ok()?, aqi_value(value))))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    AirQuality { current, hourly }
+}
+
+/// Fills each hour's `aqi` from the air-quality series by exact local-time match; no match leaves `None`. Local times
+/// repeat at a DST fall-back, so when both series start at the same time an hour is matched by its offset index
+/// (when that entry has the same time); anything else falls back to the first entry with the same time.
+pub(crate) fn join_hourly_aqi(hourly: &mut [HourlyPoint], air: &AirQuality) {
+    let aligned = matches!(
+        (hourly.first(), air.hourly.first()),
+        (Some(point), Some((time, _))) if *time == point.time
+    );
+    for (index, point) in hourly.iter_mut().enumerate() {
+        let entry = aligned
+            .then(|| air.hourly.get(index))
+            .flatten()
+            .filter(|(time, _)| *time == point.time)
+            .or_else(|| air.hourly.iter().find(|(time, _)| *time == point.time));
+        point.aqi = entry.and_then(|(_, aqi)| *aqi);
     }
-    let aqi = aqi.as_f64().filter(|n| n.is_finite() && (0.0..=500.0).contains(n))?;
-    Some(aqi.round() as u16)
 }
 
 // ---- network ----------------------------------------------------------------------------------
@@ -614,11 +731,7 @@ fn map_request_error(error: reqwest::Error) -> WeatherError {
 }
 
 async fn fetch(url: &str) -> Result<Vec<u8>, WeatherError> {
-    let mut response = client()?
-        .get(url)
-        .send()
-        .await
-        .map_err(map_request_error)?;
+    let mut response = client()?.get(url).send().await.map_err(map_request_error)?;
     if !response.status().is_success()
         || response
             .content_length()
@@ -639,7 +752,9 @@ async fn fetch(url: &str) -> Result<Vec<u8>, WeatherError> {
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 // ---- state write ------------------------------------------------------------------------------
@@ -713,7 +828,9 @@ async fn fetch_forecast(latitude: f64, longitude: f64) -> Result<WeatherForecast
     let air_address = air_quality_url(latitude, longitude);
     let (forecast, air) = tokio::join!(fetch(&forecast_address), fetch(&air_address));
     let mut forecast = parse_forecast(&forecast?, now_ms())?;
-    forecast.aqi = air.ok().and_then(|body| parse_air_quality(&body));
+    let air = air.map(|body| parse_air_quality(&body)).unwrap_or_default();
+    forecast.aqi = air.current;
+    join_hourly_aqi(&mut forecast.hourly, &air);
     Ok(forecast)
 }
 
@@ -798,15 +915,16 @@ pub async fn save_weather_state(
     let value = serde_json::to_value(&value)
         .map_err(|_| IpcError::invalid("The weather settings could not be read"))?;
     let notifier = app_handle.clone();
-    let (revision, changed) = crate::ipc::blocking::run_blocking_ipc("save_weather_state", move || {
-        let _admission = admission;
-        let store = crate::ui_state::store_for_app(&app_handle)?;
-        let section = crate::ui_state::UiStateSectionName::Weather;
-        let before = store.section_revision(section)?;
-        let revision = apply_weather_state(store, value, expected_revision)?;
-        Ok((revision, revision != before))
-    })
-    .await?;
+    let (revision, changed) =
+        crate::ipc::blocking::run_blocking_ipc("save_weather_state", move || {
+            let _admission = admission;
+            let store = crate::ui_state::store_for_app(&app_handle)?;
+            let section = crate::ui_state::UiStateSectionName::Weather;
+            let before = store.section_revision(section)?;
+            let revision = apply_weather_state(store, value, expected_revision)?;
+            Ok((revision, revision != before))
+        })
+        .await?;
     if changed {
         crate::ui_state::notify_changed(&notifier);
     }

@@ -5,6 +5,7 @@ import { createMockEvents, createMockIpc } from '../support/mockIpc';
 import { resetStateFeedsForTests } from '../../src/lib/stateFeed.svelte';
 import { tauriMocks } from './setup';
 import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
+import { installPanelObserver, setWindowSize, useDefaultWindow } from '../support/panelSize';
 
 // Island panel (window `island-panel`, src/components/IslandPanelSurface.svelte). Rust owns the data; the surface follows
 // the `media` and `system-status` feeds only while open.
@@ -33,6 +34,7 @@ let events = createMockEvents();
 let server: FakeStateFeed;
 
 beforeEach(() => {
+  useDefaultWindow(); // jsdom reports 1024x768: pin the default 380x600 flyout as the fallback panel size
   resetStateFeedsForTests();
   server = createFakeStateFeed({ media: media(), 'system-status': status() });
   ipc = createMockIpc({
@@ -337,5 +339,58 @@ describe('lifecycle and keyboard', () => {
     await fireEvent.keyDown(dialog(), { key: 'Escape' });
     await waitFor(() => expect(error).toHaveBeenCalled());
     expect(dialog()).toBeTruthy();
+  });
+});
+
+// Resizable panel: the root (#island-panel, the dialog) exposes the layout tier of its measured CONTENT box (window minus the
+// 2px border) as data-panel-tier = compact (< 518) | medium (518..677) | wide (>= 678); the same literals drive the CSS
+// @container rules (island-source-guard.test.ts). Without a measurement it falls back to window.innerWidth/innerHeight.
+describe('data-panel-tier', () => {
+  const tierOf = () => dialog().getAttribute('data-panel-tier');
+
+  it('is compact in the default 380x600 window (fallback)', async () => {
+    await open();
+    await screen.findByText('Song');
+    expect(tierOf()).toBe('compact');
+  });
+
+  it('follows the observed content box at the 517/518 and 677/678 boundaries, on the Media tab too', async () => {
+    const observer = installPanelObserver();
+    await open();
+    await screen.findByText('Song');
+    expect(observer.observed(), 'the dialog root is observed').toBeGreaterThan(0);
+    for (const [width, expected] of [[378, 'compact'], [517, 'compact'], [518, 'medium'], [677, 'medium'], [678, 'wide'], [758, 'wide'], [517, 'compact']] as const) {
+      observer.fire(width, 698);
+      await waitFor(() => expect(tierOf(), `${width}`).toBe(expected));
+    }
+  });
+
+  it('falls back to the window size (minus nothing exotic) when nothing was measured', async () => {
+    setWindowSize(760, 900);
+    await open();
+    await screen.findByText('Song');
+    expect(tierOf()).toBe('wide');
+  });
+
+  it('keeps the panel box and the media content while the tier changes (no remount, track text stays)', async () => {
+    const observer = installPanelObserver();
+    await open();
+    await screen.findByText('Song');
+    const before = dialog();
+    observer.fire(758, 898);
+    await waitFor(() => expect(tierOf()).toBe('wide'));
+    expect(dialog()).toBe(before);
+    expect(screen.getByText('Song')).toBeTruthy();
+    expect(ring('cpu').textContent).toContain('23%');
+  });
+
+  it('the Media tab stays a single centred column at every size (no weather layout classes leak in)', async () => {
+    const observer = installPanelObserver();
+    await open();
+    await screen.findByText('Song');
+    observer.fire(758, 898);
+    await waitFor(() => expect(tierOf()).toBe('wide'));
+    expect(screen.queryByRole('tablist', { name: 'Graph metric' })).toBeNull();
+    expect(within(mediaPanel()).getByRole('button', { name: 'Next track' })).toBeTruthy();
   });
 });

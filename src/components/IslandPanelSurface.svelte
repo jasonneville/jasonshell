@@ -11,6 +11,8 @@
   import { ISLAND_TABS, createWheelStepper, isEditableTarget, openingTab, requestedTab, slideDirection, stepTab, tabForDigit, type IslandTab } from '../features/island/carousel';
   import { duotonePalette } from '../features/island/duotone';
   import { parseIslandMetrics } from '../features/island/island';
+  import { PANEL_DEFAULT_HEIGHT, PANEL_DEFAULT_WIDTH, panelLayout, type PanelSize } from '../features/island/panelLayout';
+  import type { MetricId } from '../features/island/weatherMetrics';
   import { PANEL_WAVEFORM_BARS, createLevelShaper, parseAudioPeak, pushLevel } from '../features/island/waveform';
   import { conditionFromCode, conditionLabel, formatTemp, resolveUnits } from '../features/island/weatherModel';
   import { parseMediaSnapshot, playPauseLabel, type MediaSession } from '../features/top-bar/media';
@@ -18,11 +20,15 @@
   import IslandCarousel from './island/IslandCarousel.svelte';
   import IslandMediaTab from './island/IslandMediaTab.svelte';
   import IslandWeatherTab from './island/IslandWeatherTab.svelte';
+  import { PanelResizeController } from './island/panelResizeController.svelte';
   import { REFRESH_MS, WeatherController } from './island/weatherController.svelte';
   import { glyphFor } from './island/weatherView';
 
-  // Island panel (window `island-panel`): the fixed 380x600 flyout under the top-bar island pill, a two-tab carousel
-  // (direction G): Media and Weather. Rust places the window and owns every piece of state. The surface follows the
+  // Island panel (window `island-panel`): the flyout under the top-bar island pill (380x600 by default, resizable up to
+  // 760x900 with the bottom-right grip, which asks Rust through `resize_island_panel`), a two-tab carousel (direction G):
+  // Media and Weather. Rust places and sizes the window and owns every piece of state. The panel measures its own box
+  // (ResizeObserver on the root) and lays the tabs out for it (src/features/island/panelLayout.ts, plus @container rules
+  // on the `island` container with the same thresholds). The surface follows the
   // `media` and `system-status` feeds only while open (the open event subscribes afresh, the closed event and unmount
   // release); `audio-peak` is held only while open, on the Media tab, playing and with motion allowed. Weather settings
   // come from the `weather` UI-state section and are written only with `save_weather_state`; forecasts come from the
@@ -57,6 +63,50 @@
   const wheelStep = createWheelStepper(250);
   const weather = new WeatherController();
   let weatherTab: { stepCity: (delta: -1 | 1) => void; closePicker: () => void } | undefined = $state();
+  /** The Weather graph's metric and keyboard cursor: UI state only, reset on every open. */
+  let graphMetric = $state<MetricId>('temp');
+  let graphCursor = $state<number | null>(null);
+
+  // ---------------------------------------------------------------------------------------------- size and layout
+  const BORDER = 2;
+  /** The window size before anything was measured: the window itself, else the default flyout. */
+  const windowFallback = (): PanelSize => {
+    const width = typeof window === 'undefined' ? 0 : window.innerWidth;
+    const height = typeof window === 'undefined' ? 0 : window.innerHeight;
+    return width > BORDER && height > BORDER ? { width, height } : { width: PANEL_DEFAULT_WIDTH, height: PANEL_DEFAULT_HEIGHT };
+  };
+  let measured = false;
+  /** The panel's CONTENT box (the window minus the 2px border), which the layout tiers are defined on. */
+  const initialWindow = windowFallback();
+  let content = $state.raw<PanelSize>({ width: initialWindow.width - BORDER, height: initialWindow.height - BORDER });
+  const layout = $derived(panelLayout(content.width, content.height));
+  const resize = new PanelResizeController();
+  resize.observe(initialWindow);
+  const gripLabel = $derived(`Resize panel, ${resize.size.width} by ${resize.size.height}. Arrow keys resize, Shift for larger steps, Home resets.`);
+
+  function setContent(width: number, height: number) {
+    if (!(width > 0) || !(height > 0)) return;
+    const next = { width: Math.round(width), height: Math.round(height) };
+    if (next.width !== content.width || next.height !== content.height) content = next;
+    resize.observe({ width: next.width + BORDER, height: next.height + BORDER });
+  }
+
+  /** Measure the root: its border box minus the border is the content box (the root's own padding does not count). */
+  function observeSize(node: HTMLElement) {
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      // Old engines report a single object instead of a list.
+      const sizes = entry.borderBoxSize as readonly ResizeObserverSize[] | ResizeObserverSize | undefined;
+      const border = sizes && 'length' in sizes ? sizes[0] : (sizes as ResizeObserverSize | undefined);
+      measured = true;
+      if (border && border.inlineSize > 0) setContent(border.inlineSize - BORDER, border.blockSize - BORDER);
+      else setContent(entry.contentRect.width, entry.contentRect.height);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }
 
   // ------------------------------------------------------------------------------------------------- media state
   const mediaFailed = $derived(media.error !== null || media.status === 'error');
@@ -244,6 +294,12 @@
       releaseSystem();
     };
     panelOpen = true;
+    graphMetric = 'temp';
+    graphCursor = null;
+    if (!measured) {
+      const start = windowFallback();
+      setContent(start.width - BORDER, start.height - BORDER);
+    }
     weather.tick();
     const persisted: IslandTab | null = weather.loaded ? (weather.state.lastTab === 'weather' ? 'weather' : 'media') : null;
     persistedPending = memoryTab === null && persisted === null;
@@ -268,6 +324,7 @@
     managerOpen = false;
     pickerOpen = false;
     mediaCheckUntil = 0;
+    resize.flush();
     releaseFeeds?.();
     releaseFeeds = null;
     // The next open starts from silence.
@@ -341,7 +398,9 @@
   tabindex="-1"
   data-tab={tab}
   data-sky={sky ?? undefined}
+  data-panel-tier={layout.tier}
   bind:this={dialog}
+  {@attach observeSize}
   {@attach panelEnter('top', { fromScale: { x: 0.24, y: 0.3 } })}
   {@attach panelExit()}
 >
@@ -412,11 +471,38 @@
           onsend={send}
         />
       {:else}
-        <IslandWeatherTab bind:this={weatherTab} controller={weather} {units} bind:managerOpen bind:pickerOpen />
+        <IslandWeatherTab
+          bind:this={weatherTab}
+          controller={weather}
+          {units}
+          {layout}
+          bind:managerOpen
+          bind:pickerOpen
+          bind:metric={graphMetric}
+          bind:cursor={graphCursor}
+        />
       {/if}
     </div>
   {/key}
+
+  <span class="island-sr" aria-live="polite" aria-atomic="true">{resize.announcement}</span>
 </div>
+
+<!-- The resize grip is window chrome: pinned to the window corner, outside the dialog's spring-in transform. -->
+<button
+  type="button"
+  class="island-grip"
+  aria-label={gripLabel}
+  data-active={resize.dragging ? '' : undefined}
+  onpointerdown={resize.pointerdown}
+  onpointermove={resize.pointermove}
+  onpointerup={resize.pointerup}
+  onpointercancel={resize.pointerup}
+  onlostpointercapture={resize.pointerup}
+  onkeydown={resize.keydown}
+  ondblclick={resize.reset}
+></button>
+<span class="island-size-tag" data-testid="island-size-tag" aria-hidden="true">{resize.size.width} × {resize.size.height}</span>
 
 <style>
   :global(:root) {
@@ -433,6 +519,8 @@
     box-shadow: var(--js-elevation-3), var(--js-inset-highlight);
     box-sizing: border-box;
     color: var(--js-fg);
+    /* The layout container of every tab: @container island rules use the same tier widths as panelLayout.ts. */
+    container: island / size;
     display: flex;
     flex-direction: column;
     gap: var(--js-space-2);
@@ -463,6 +551,12 @@
     padding-inline: var(--js-space-4);
     position: relative;
     z-index: 1;
+  }
+
+  @container island (min-width: 678px) {
+    .island-tabpanel {
+      padding-inline: var(--js-space-5);
+    }
   }
 
   .island-tabpanel[data-slide='left'] {
@@ -500,6 +594,87 @@
     .island-panel :global(*::after) {
       transition: none !important;
     }
+  }
+
+  /* Resize grip: a 24x24 corner button (drag, arrows, Home / End, double-click), its size tag while engaged, and the
+     visually hidden announcement of the size the user asked for. */
+  .island-grip {
+    background: transparent;
+    border: 0;
+    border-radius: 0 0 var(--js-radius-lg) 0;
+    bottom: 0;
+    cursor: nwse-resize;
+    height: 24px;
+    padding: 0;
+    position: fixed;
+    right: 0;
+    touch-action: none;
+    user-select: none;
+    width: 24px;
+    z-index: 30;
+  }
+
+  .island-grip::after {
+    border-bottom: 2px solid var(--js-fg-subtle);
+    border-right: 2px solid var(--js-fg-subtle);
+    bottom: 6px;
+    content: '';
+    height: 7px;
+    opacity: 0.7;
+    position: absolute;
+    right: 6px;
+    width: 7px;
+  }
+
+  .island-grip:hover::after,
+  .island-grip:focus-visible::after,
+  .island-grip[data-active]::after {
+    opacity: 1;
+  }
+
+  .island-grip:focus-visible {
+    outline: 2px solid var(--js-stroke-focus);
+    outline-offset: -3px;
+  }
+
+  /* Outside the dialog, so it takes the app theme's flyout roles rather than the backdrop's white text roles. */
+  .island-size-tag {
+    background: var(--js-surface-flyout);
+    border: 1px solid var(--js-stroke-soft);
+    border-radius: var(--js-radius-sm);
+    bottom: 28px;
+    box-shadow: var(--js-elevation-2);
+    color: var(--js-fg-strong);
+    font: var(--js-type-caption);
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    padding: 0 var(--js-space-1-5);
+    pointer-events: none;
+    position: fixed;
+    right: 28px;
+    white-space: nowrap;
+    z-index: 30;
+  }
+
+  .island-grip:hover + .island-size-tag,
+  .island-grip:focus + .island-size-tag,
+  .island-grip[data-active] + .island-size-tag {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .island-size-tag {
+      transition: opacity var(--js-duration-fast) var(--js-ease-standard);
+    }
+  }
+
+  .island-sr {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
   }
 
   /* D1 duotone backdrop: the art (or the app stand-in) through a two-stop gradient map, under a light bottom scrim that
@@ -667,6 +842,17 @@
     .island-backdrop,
     .island-sky {
       display: none;
+    }
+
+    .island-grip::after {
+      border-color: ButtonText;
+      opacity: 1;
+    }
+
+    .island-size-tag {
+      background: Canvas;
+      border: 1px solid CanvasText;
+      color: CanvasText;
     }
   }
 </style>

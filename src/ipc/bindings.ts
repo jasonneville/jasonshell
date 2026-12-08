@@ -200,6 +200,12 @@ export const commands = {
 	reportShellSurfaceRuntimeMetrics: (metrics: FrontendSurfaceMetrics, options?: InvokeOptions) => __TAURI_INVOKE<ShellSurfaceRuntimeMetrics>("report_shell_surface_runtime_metrics", { metrics }, options),
 	requestShellExit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("request_shell_exit", undefined, options),
 	requestTaskbarWindowsRefresh: (options?: InvokeOptions) => __TAURI_INVOKE<void>("request_taskbar_windows_refresh", undefined, options),
+	/**
+	 *  Resizes the open panel to `width` x `height` logical px, keeping it centred on the pill and one margin below the
+	 *  bar. A size outside the range is rejected, never clamped. A panel that is not showing has nothing to resize; a
+	 *  `commit` still saves the (valid) size so a flush that lands just after the close is not lost.
+	 */
+	resizeIslandPanel: (request: ResizeIslandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_island_panel", { request }, options),
 	resizeSearchPanel: (request: ResizeSearchPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_search_panel", { request }, options),
 	resizeShellBar: (request: ResizeShellBarRequest, options?: InvokeOptions) => __TAURI_INVOKE<ResizeShellBarResponse>("resize_shell_bar", { request }, options),
 	resizeStackPopup: (width: number | null, height: number | null, persist: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StackPopupLogicalSize>("resize_stack_popup", { width, height, persist }, options),
@@ -630,6 +636,8 @@ export type DailyPoint = {
 	/**  Empty when the sun does not rise or set that day. */
 	sunrise: string,
 	sunset: string,
+	/**  Peak precipitation chance of the day, 0 to 100; `None` when the provider sent none. */
+	precipProbMax: number | null,
 };
 
 export type DiagnosticEntry = {
@@ -769,6 +777,17 @@ export type HourlyPoint = {
 	tempC: number | null,
 	weatherCode: number,
 	precipProb: number,
+	feelsC: number | null,
+	isDay: boolean,
+	precipMm: number | null,
+	windKmh: number | null,
+	gustKmh: number | null,
+	windDirDeg: number | null,
+	uv: number | null,
+	humidity: number | null,
+	cloud: number | null,
+	/**  US AQI for this hour, joined from the air-quality answer; `None` when that is missing. */
+	aqi: number | null,
 };
 
 export type HoverEnter = {
@@ -1332,6 +1351,14 @@ export type RedactedDiagnosticEvent = {
 export type RememberedValue = {
 	name: string,
 	value: string,
+};
+
+/**  A logical size the renderer's resize grip asks for. */
+export type ResizeIslandPanelRequest = {
+	width: number,
+	height: number,
+	/**  The drag or key burst ended: also remember this size for the next open. */
+	commit: boolean,
 };
 
 export type ResizeSearchPanelRequest = {
@@ -2648,7 +2675,7 @@ export type UiStateSection = {
 	value?: unknown | null,
 };
 
-export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel" | "weather";
+export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel" | "weather" | "islandPanel";
 
 /**  What every renderer sees: the sections plus how trustworthy they are. */
 export type UiStateSnapshot = {
@@ -2667,6 +2694,8 @@ export type UiStateSnapshot = {
 	searchPanel: UiStateSection,
 	/**  Saved cities and units of the island weather tab; written only through `save_weather_state`. */
 	weather: UiStateSection,
+	/**  Saved logical size of the island panel; written only by Rust (`resize_island_panel` commit). */
+	islandPanel: UiStateSection,
 };
 
 export type UpdaterStatus = { state: "disabled"; currentVersion: string; reason: DisabledReason; message: string } | { state: "idle"; currentVersion: string } | { state: "checking" } | { state: "upToDate"; currentVersion: string } | { state: "available"; currentVersion: string; version: string; notes: string | null; sizeBytes: number | null } | { state: "downloading"; currentVersion: string; version: string; downloadedBytes: number; totalBytes: number | null } | { state: "readyToInstall"; currentVersion: string; version: string } | { state: "installing"; currentVersion: string; version: string } | { state: "error"; currentVersion: string; code: ErrorCode; message: string };
@@ -2946,6 +2975,7 @@ export const COMMAND_NAMES = {
 	reportShellSurfaceRuntimeMetrics: "report_shell_surface_runtime_metrics",
 	requestShellExit: "request_shell_exit",
 	requestTaskbarWindowsRefresh: "request_taskbar_windows_refresh",
+	resizeIslandPanel: "resize_island_panel",
 	resizeSearchPanel: "resize_search_panel",
 	resizeShellBar: "resize_shell_bar",
 	resizeStackPopup: "resize_stack_popup",
@@ -3185,6 +3215,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"report_shell_surface_runtime_metrics": ["bottom-bar", "top-bar"],
 	"request_shell_exit": ["settings-panel"],
 	"request_taskbar_windows_refresh": ["bottom-bar", "task-gallery", "task-preview"],
+	"resize_island_panel": ["island-panel"],
 	"resize_search_panel": ["search-panel"],
 	"resize_shell_bar": ["bottom-bar", "top-bar"],
 	"resize_stack_popup": ["stack-popup"],

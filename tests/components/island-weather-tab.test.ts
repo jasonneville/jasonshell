@@ -6,6 +6,7 @@ import { setUiStateClientForTests, uiState } from '../../src/lib/uiState';
 import { createWeatherHarness, media, pinDate, stateWith, type WeatherHarness } from '../support/weatherPanelHarness';
 import { LONDON, NOW_MS, SEATTLE, SPRINGFIELD_IL, TOKYO, forecastFor, weatherFailure } from '../support/weatherFixtures';
 import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
+import { installPanelObserver, useDefaultWindow, type PanelObserver } from '../support/panelSize';
 
 // Weather tab of the island panel (window `island-panel`), forecast fixed at 2026-12-07 14:20 Seattle (UTC-8).
 // Test ids the surface must provide (everything else is found by role / accessible name):
@@ -21,6 +22,7 @@ import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
 let h: WeatherHarness;
 
 beforeEach(() => {
+  useDefaultWindow(); // jsdom reports 1024x768: pin the default 380x600 flyout as the fallback panel size
   pinDate(NOW_MS);
   h = createWeatherHarness({ weather: stateWith([SEATTLE], { units: 'metric', lastTab: 'weather' }) });
 });
@@ -71,12 +73,18 @@ describe('forecast rendering', () => {
     expect(screen.getAllByTestId('weather-precip-bar')).toHaveLength(4);
   });
 
-  it('draws the 12 hour curve as a labelled image from the first to the twelfth hour', async () => {
+  it('replaces the 12 hour curve with the interactive 24 hour graph (temperature first, a labelled keyboard group)', async () => {
     await ready();
-    const curve = screen.getByRole('img', { name: /^Temperature next 12 hours/ });
-    expect(curve.getAttribute('aria-label')).toBe('Temperature next 12 hours, from 20° to 13°');
-    expect(curve.tagName.toLowerCase()).toBe('svg');
-    expect(flat(curve.textContent)).toContain('Now');
+    expect(screen.queryAllByRole('img', { name: /^Temperature next 12 hours/ }).length, 'the 12 hour curve is gone').toBe(0);
+    const graph = screen.queryByRole('group', { name: /^Temperature, next 24 hours: / });
+    expect(graph !== null, 'a group named "Temperature, next 24 hours: ..."').toBe(true);
+    if (!graph) return;
+    expect(graph.getAttribute('aria-roledescription')).toBe('interactive chart');
+    expect(graph.getAttribute('aria-label')).toBe('Temperature, next 24 hours: from 20° now, high 21°, low 10°. Left and right arrow keys read each hour; Shift moves 3 hours.');
+    expect(graph.tabIndex).toBe(0);
+    expect(graph.querySelector('svg')).not.toBeNull();
+    expect(flat(graph.textContent)).toContain('Now');
+    expect(screen.getByRole('heading', { level: 3 }).textContent).toContain('Temperature');
   });
 
   it('lists five daily rows with name, low and high, and a now-dot only on today', async () => {
@@ -171,7 +179,7 @@ describe('units', () => {
     expect(text('weather-condition')).toBe('Rain · Feels 64° · H 72° L 54°');
     expect(text('weather-tile-wind')).toContain('9 mph');
     expect(text('weather-tile-wind')).toContain('gusts 15');
-    expect(screen.getByRole('img', { name: /^Temperature next 12 hours/ }).getAttribute('aria-label')).toBe('Temperature next 12 hours, from 68° to 55°');
+    expect(screen.getByRole('group', { name: /^Temperature, next 24 hours/ }).getAttribute('aria-label')).toMatch(/^Temperature, next 24 hours: from 68° now, high 70°, low 50°\./);
   });
 
   it('the group shows the active unit with aria-pressed, and a click saves it through save_weather_state', async () => {
@@ -884,5 +892,180 @@ describe('no cities', () => {
     await screen.findByText('Song');
     expect(within(screen.getByRole('tablist', { name: 'Panel' })).getByRole('tab', { name: /^Media/ }).getAttribute('aria-selected')).toBe('true');
     expect(forecasts()).toHaveLength(0);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ resizable layout
+// The surface measures its root (ResizeObserver, content box) and passes `size` to the tab; panelLayout(contentW, contentH)
+// (src/features/island/panelLayout.ts) decides the tier (data-panel-tier on the dialog), the number of day rows and tiles, the
+// graph box and the hour strip. Accessible names: list "<n>-day forecast", list "Next <8|16> hours" (wide only). Extra test ids:
+// weather-tile-aqi and weather-tile-feels (the 6-tile tiers), weather-summary ("Next 24 h: ...", wide only).
+describe('responsive layout', () => {
+  let ro: PanelObserver;
+  beforeEach(() => { ro = installPanelObserver(); });
+  const sizeTo = async (contentWidth: number, contentHeight: number) => {
+    expect(ro.observed(), 'the panel root (#island-panel) must be observed with a ResizeObserver').toBeGreaterThan(0);
+    ro.fire(contentWidth, contentHeight);
+  };
+  const days = () => screen.getAllByTestId('weather-day');
+  const tileIds = () => ['wind', 'uv', 'sun', 'humidity', 'aqi', 'feels'].filter((id) => screen.queryByTestId(`weather-tile-${id}`));
+  const tier = () => dialog().getAttribute('data-panel-tier');
+
+  it('compact (378x598): 5 day rows with the peak chance, 4 tiles, no hour strip, graph box 346x104', async () => {
+    await ready();
+    await sizeTo(378, 598);
+    await waitFor(() => expect(tier()).toBe('compact'));
+    expect(screen.getByRole('list', { name: '5-day forecast' })).toBeTruthy();
+    expect(days()).toHaveLength(5);
+    expect(tileIds()).toEqual(['wind', 'uv', 'sun', 'humidity']);
+    expect(screen.queryByRole('list', { name: /^Next \d+ hours$/ })).toBeNull();
+    expect(screen.getByRole('group', { name: /^Temperature, next 24 hours/ }).querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 346 104');
+  });
+
+  it('shows the daily peak chance only where it is at least 20% (and never "null" or "NaN")', async () => {
+    await ready();
+    await sizeTo(558, 698);
+    await waitFor(() => expect(days()).toHaveLength(7));
+    const rows = days().map((row) => flat(row.textContent));
+    expect(rows[0]).toContain('90%');
+    expect(rows[1]).toContain('40%');
+    expect(rows[2]).not.toMatch(/%/);
+    expect(rows[3]).not.toMatch(/%/);
+    expect(rows[4]).toContain('80%');
+    expect(rows[5]).toContain('100%');
+    expect(rows[6], 'the last day has no chance (null)').not.toMatch(/%|null|NaN|undefined/);
+    expect(days().filter((row) => row.querySelector('[data-now-dot]'))).toEqual([days()[0]]);
+  });
+
+  it('medium (558x698): 7 days, 6 tiles in one row, no hour strip, graph 526x144', async () => {
+    await ready();
+    await sizeTo(558, 698);
+    await waitFor(() => expect(tier()).toBe('medium'));
+    expect(screen.getByRole('list', { name: '7-day forecast' })).toBeTruthy();
+    expect(days()).toHaveLength(7);
+    expect(tileIds()).toEqual(['wind', 'uv', 'sun', 'humidity', 'aqi', 'feels']);
+    expect(screen.queryByRole('list', { name: /^Next \d+ hours$/ })).toBeNull();
+    expect(screen.getByRole('group', { name: /^Temperature, next 24 hours/ }).querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 526 144');
+  });
+
+  it('wide (758x898): 7 days, 6 tiles, the 24 h summary and a two-row hour strip, graph 373x330', async () => {
+    await ready();
+    await sizeTo(758, 898);
+    await waitFor(() => expect(tier()).toBe('wide'));
+    expect(days()).toHaveLength(7);
+    expect(tileIds()).toEqual(['wind', 'uv', 'sun', 'humidity', 'aqi', 'feels']);
+    expect(text('weather-summary')).toBe('Next 24 h: from 20° now, high 21°, low 10°.');
+    const strip = screen.getByRole('list', { name: 'Next 16 hours' });
+    expect(within(strip).getAllByRole('listitem')).toHaveLength(16);
+    expect(screen.getByRole('group', { name: /^Temperature, next 24 hours/ }).querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 373 330');
+  });
+
+  it('the tier flips exactly at 517/518 and 677/678 content px', async () => {
+    await ready();
+    for (const [width, expected] of [[517, 'compact'], [518, 'medium'], [677, 'medium'], [678, 'wide'], [517, 'compact']] as const) {
+      await sizeTo(width, 598);
+      await waitFor(() => expect(tier(), `${width}`).toBe(expected));
+    }
+  });
+
+  it('day rows follow the height: 5 at 598, 6 at 646, 7 at 694 (boundaries 645/646, 693/694)', async () => {
+    await ready();
+    for (const [height, rows] of [[598, 5], [645, 5], [646, 6], [693, 6], [694, 7], [898, 7]] as const) {
+      await sizeTo(378, height);
+      await waitFor(() => expect(days(), `${height}`).toHaveLength(rows));
+    }
+  });
+
+  it('the wide hour strip is one row of 8 at normal height and two rows of 16 from 798', async () => {
+    await ready();
+    await sizeTo(700, 700);
+    const one = await screen.findByRole('list', { name: 'Next 8 hours' });
+    expect(within(one).getAllByRole('listitem')).toHaveLength(8);
+    await sizeTo(700, 797);
+    await screen.findByRole('list', { name: 'Next 8 hours' });
+    await sizeTo(700, 798);
+    expect(within(await screen.findByRole('list', { name: 'Next 16 hours' })).getAllByRole('listitem')).toHaveLength(16);
+  });
+
+  it('hour strip items: time, condition glyph, temperature and a chance only from 20%', async () => {
+    await ready();
+    await sizeTo(700, 700);
+    const items = within(await screen.findByRole('list', { name: 'Next 8 hours' })).getAllByRole('listitem').map((item) => flat(item.textContent));
+    // The strip starts at the NEXT hour (15:00 local, fixture hour 1): 21°, 70% chance; hour 4 (18:00): 19°, 10% = no chance shown.
+    expect(items[0]).toContain('3PM');
+    expect(items[0]).toContain('21°');
+    expect(items[0]).toContain('70%');
+    expect(items[1]).toContain('4PM');
+    expect(items[3]).toContain('6PM');
+    expect(items[3]).toContain('19°');
+    expect(items[3]).not.toContain('%');
+    expect(items.join(' ')).not.toMatch(/NaN|undefined|null/);
+    const glyphs = within(screen.getByRole('list', { name: 'Next 8 hours' })).getAllByRole('img');
+    expect(glyphs.length).toBeGreaterThanOrEqual(8);
+    expect(glyphs[0].getAttribute('aria-label') ?? '').toMatch(/rain/i);
+  });
+
+  it('the air quality tile shows the value, a category and a colour dot; Feels like explains the difference', async () => {
+    await ready();
+    await sizeTo(558, 698);
+    const aqi = await screen.findByTestId('weather-tile-aqi');
+    expect(flat(aqi.textContent)).toContain('Air quality');
+    expect(flat(aqi.textContent)).toContain('41');
+    expect(flat(aqi.textContent)).toContain('Good');
+    expect(aqi.querySelector('[data-aqi-level]')).not.toBeNull();
+    const feels = flat(tid('weather-tile-feels').textContent);
+    expect(feels).toContain('Feels like');
+    expect(feels).toContain('18°');
+    expect(feels).toContain('Wind chill');
+  });
+
+  it.each([
+    [{ feelsC: 20 }, 'Same as air'],
+    [{ feelsC: 23 }, 'Warmer']
+  ])('Feels like with %o reads "%s"', async (current, label) => {
+    h.onForecast(() => forecastFor({ current }));
+    await ready();
+    await sizeTo(558, 698);
+    expect(flat((await screen.findByTestId('weather-tile-feels')).textContent)).toContain(label);
+  });
+
+  it('without air quality the AQI tile shows a dash (never NaN) and the Air quality graph metric disappears', async () => {
+    h.onForecast(() => forecastFor({ aqi: null }));
+    await ready();
+    await sizeTo(558, 698);
+    const aqi = await screen.findByTestId('weather-tile-aqi');
+    expect(flat(aqi.textContent)).toMatch(/[–-]/);
+    expect(aqi.textContent).not.toMatch(/NaN|undefined|null/);
+    expect(screen.queryByRole('tab', { name: 'Air quality' })).toBeNull();
+    expect(within(screen.getByRole('tablist', { name: 'Graph metric' })).getAllByRole('tab')).toHaveLength(6);
+  });
+
+  it('imperial units re-format the graph, the strip and the day rows without refetching', async () => {
+    h.seed(stateWith([SEATTLE], { units: 'imperial', lastTab: 'weather' }));
+    await ready();
+    await sizeTo(758, 898);
+    expect(text('weather-summary')).toBe('Next 24 h: from 68° now, high 70°, low 50°.');
+    expect(within(screen.getByRole('list', { name: 'Next 16 hours' })).getAllByRole('listitem')[0].textContent).toContain('70°');
+    expect(forecasts()).toHaveLength(1);
+  });
+
+  it('radar is not part of the Weather tab: no pill, tile, metric or text', async () => {
+    await ready();
+    for (const [width, height] of [[378, 598], [558, 698], [758, 898]] as const) {
+      await sizeTo(width, height);
+      await settle(20);
+      expect(dialog().textContent).not.toMatch(/radar/i);
+      expect(screen.queryByRole('button', { name: /radar/i })).toBeNull();
+      expect(screen.queryByRole('tab', { name: /radar/i })).toBeNull();
+    }
+  });
+
+  it('the sizes stay NaN-free through a stress sweep of the whole range', async () => {
+    await ready();
+    for (const [width, height] of [[378, 598], [430, 640], [517, 700], [518, 700], [600, 800], [677, 898], [678, 598], [758, 898]] as const) {
+      await sizeTo(width, height);
+      await settle(10);
+      expect(dialog().textContent).not.toMatch(/NaN|undefined|Infinity/);
+    }
   });
 });

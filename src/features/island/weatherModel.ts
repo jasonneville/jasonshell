@@ -93,6 +93,29 @@ export function uvLabel(uv: number): string {
   return 'Extreme';
 }
 
+/** Dew point in °C from the air temperature and relative humidity (Magnus formula); null for unusable input. */
+export function dewPointC(tempC: number, humidity: number): number | null {
+  if (!Number.isFinite(tempC) || !Number.isFinite(humidity) || humidity <= 0 || humidity > 100) return null;
+  const gamma = Math.log(humidity / 100) + (17.62 * tempC) / (243.12 + tempC);
+  const dew = (243.12 * gamma) / (17.62 - gamma);
+  return Number.isFinite(dew) ? dew : null;
+}
+
+/** Feels-like relative to the air, in whole display degrees: "Wind chill" when colder, "Warmer" when warmer. */
+export function feelsLabel(tempC: number, feelsC: number, u: Units): string {
+  if (!Number.isFinite(tempC) || !Number.isFinite(feelsC)) return '';
+  const difference = tempValue(feelsC, u) - tempValue(tempC, u);
+  if (difference < 0) return 'Wind chill';
+  return difference > 0 ? 'Warmer' : 'Same as air';
+}
+
+/** US AQI level key for the coloured dot (always shown next to its category text). */
+export function aqiLevel(aqi: number): 'good' | 'moderate' | 'sensitive' | 'unhealthy' {
+  if (!Number.isFinite(aqi) || aqi <= 50) return 'good';
+  if (aqi <= 100) return 'moderate';
+  return aqi <= 150 ? 'sensitive' : 'unhealthy';
+}
+
 /** US AQI categories. */
 export function aqiLabel(aqi: number): string {
   if (!Number.isFinite(aqi)) return '';

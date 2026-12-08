@@ -1196,6 +1196,15 @@
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
+    "name": "resize_island_panel",
+    "path": "island_panel::resize_island_panel",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: sizes and moves a native surface; window calls belong on the UI thread"
+  },
+  {
     "name": "resize_search_panel",
     "path": "search_panel::resize_search_panel",
     "windows": [

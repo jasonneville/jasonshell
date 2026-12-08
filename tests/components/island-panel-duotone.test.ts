@@ -7,6 +7,7 @@ import { resetIconFailures } from '../../src/lib/iconFailures.svelte';
 import { PANEL_WAVEFORM_BARS } from '../../src/features/island/waveform';
 import { tauriMocks } from './setup';
 import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
+import { useDefaultWindow } from '../support/panelSize';
 
 // D1 duotone island panel (src/components/IslandPanelSurface.svelte). Contract (tests/../d1-contract.md "Frontend 4"):
 //  * `data-testid="island-backdrop"` with `data-art="image"` (valid artUrl) or `"app"` (no / invalid art); only while a session
@@ -40,6 +41,7 @@ let events = createMockEvents();
 let server: FakeStateFeed;
 
 beforeEach(() => {
+  useDefaultWindow(); // jsdom reports 1024x768: pin the default 380x600 flyout as the fallback panel size
   resetStateFeedsForTests();
   resetIconFailures();
   server = createFakeStateFeed({ media: media(), 'system-status': status() });

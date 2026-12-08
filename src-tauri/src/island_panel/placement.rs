@@ -17,6 +17,17 @@ pub struct PxRect {
 pub const PANEL_WIDTH_LOGICAL: f64 = 380.0;
 pub const PANEL_HEIGHT_LOGICAL: f64 = 600.0;
 pub const PANEL_MARGIN_LOGICAL: f64 = 8.0;
+/// The resizable range (logical px): the defaults are the minimums.
+pub const PANEL_MIN_WIDTH_LOGICAL: f64 = 380.0;
+pub const PANEL_MAX_WIDTH_LOGICAL: f64 = 760.0;
+pub const PANEL_MIN_HEIGHT_LOGICAL: f64 = 600.0;
+pub const PANEL_MAX_HEIGHT_LOGICAL: f64 = 900.0;
+
+/// Whether a requested logical size lies inside the resizable range (inclusive). Callers reject, never clamp.
+pub fn panel_size_in_range(width: u32, height: u32) -> bool {
+    (PANEL_MIN_WIDTH_LOGICAL as u32..=PANEL_MAX_WIDTH_LOGICAL as u32).contains(&width)
+        && (PANEL_MIN_HEIGHT_LOGICAL as u32..=PANEL_MAX_HEIGHT_LOGICAL as u32).contains(&height)
+}
 
 fn to_i32(value: i64) -> i32 {
     i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
@@ -36,7 +47,7 @@ pub fn panel_rect(
     anchor_width_logical: f64,
     scale: f64,
 ) -> PxRect {
-    anchored_rect(
+    panel_rect_sized(
         top_bar,
         work_area,
         anchor_left_logical,
@@ -44,6 +55,28 @@ pub fn panel_rect(
         scale,
         PANEL_WIDTH_LOGICAL,
         PANEL_HEIGHT_LOGICAL,
+    )
+}
+
+/// [`panel_rect`] for a user-chosen logical size: same centring on the pill, clamping and shrink rules, so growth is
+/// symmetric about the pill and the top stays one margin below the bar.
+pub fn panel_rect_sized(
+    top_bar: PxRect,
+    work_area: PxRect,
+    anchor_left_logical: f64,
+    anchor_width_logical: f64,
+    scale: f64,
+    width_logical: f64,
+    height_logical: f64,
+) -> PxRect {
+    anchored_rect(
+        top_bar,
+        work_area,
+        anchor_left_logical,
+        anchor_width_logical,
+        scale,
+        width_logical,
+        height_logical,
         PANEL_MARGIN_LOGICAL,
     )
 }

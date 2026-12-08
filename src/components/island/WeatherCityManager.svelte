@@ -302,10 +302,14 @@
     flex-direction: column;
     gap: var(--js-space-2);
     left: 0;
+    /* Capped in a large panel and centred under the pill. */
+    margin-inline: auto;
+    max-width: 480px;
     padding: var(--js-space-3) var(--js-space-4) var(--js-space-3);
     position: absolute;
     right: 0;
     top: var(--js-space-8);
+    transform-origin: 50% 100%;
     animation: weather-sheet-in var(--js-duration-spring-enter) var(--js-ease-decelerate);
   }
 
@@ -313,10 +317,11 @@
     outline: none;
   }
 
+  /* Grows up from the panel's bottom edge: the sheet never leaves the panel, even in its first frame. */
   @keyframes weather-sheet-in {
     from {
       opacity: 0;
-      transform: translateY(var(--js-space-6));
+      transform: scale(0.97);
     }
   }
 

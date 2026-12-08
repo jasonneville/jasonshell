@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { readRepoFile } from './support/repoSource.mjs';
 import { COMMAND_NAMES, COMMAND_WINDOWS, EVENTS } from '../dist-tests/ipc/bindings.js';
+import { UI_STATE_SECTIONS } from '../dist-tests/lib/uiState.js';
 import { resolveSurfaceFromLabel, shellSurfaceMetadata } from '../dist-tests/lib/shellSurface.js';
 
 // Island pill panel wiring contracts built from structured data (JSON, compiled modules, generated bindings). The
@@ -63,6 +64,27 @@ test('the generated bindings list the commands per window and both events', () =
   assert.equal(COMMAND_NAMES.hideIslandPanel, 'hide_island_panel');
   assert.equal(EVENTS.islandPanelOpen, 'island-panel:open');
   assert.equal(EVENTS.islandPanelClosed, 'island-panel:closed');
+});
+
+test('resize_island_panel is granted to the island panel only, on the main thread', () => {
+  const entry = commandList().find((command) => command.name === 'resize_island_panel');
+  assert.ok(entry, 'resize_island_panel missing from commands.json');
+  assert.deepEqual(entry.windows, ['island-panel']);
+  assert.equal(entry.path, 'island_panel::resize_island_panel');
+  assert.equal(entry.thread, 'main');
+  assert.deepEqual([...COMMAND_WINDOWS.resize_island_panel], ['island-panel']);
+  assert.equal(COMMAND_NAMES.resizeIslandPanel, 'resize_island_panel');
+});
+
+test('the island panel capability holds the resize permission and the top bar does not', () => {
+  const panel = JSON.parse(readRepoFile('src-tauri/capabilities/generated/island-panel.json'));
+  const bar = JSON.parse(readRepoFile('src-tauri/capabilities/generated/top-bar.json'));
+  assert.ok(panel.permissions.includes('allow-resize-island-panel'));
+  assert.ok(!bar.permissions.includes('allow-resize-island-panel'));
+});
+
+test('islandPanel is a persisted UI-state section', () => {
+  assert.ok(UI_STATE_SECTIONS.includes('islandPanel'));
 });
 
 test('the panel may follow the feeds from its own window', () => {

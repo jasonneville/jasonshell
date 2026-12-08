@@ -14,9 +14,13 @@ export interface ForecastCurrent {
   gustKmh: number;
   uv: number;
 }
-export interface ForecastHour { time: string; tempC: number; weatherCode: number; precipProb: number }
+export interface ForecastHour {
+  time: string; tempC: number; weatherCode: number; precipProb: number;
+  feelsC: number; isDay: boolean; precipMm: number; windKmh: number; gustKmh: number; windDirDeg: number; uv: number;
+  humidity: number | null; cloud: number | null; aqi: number | null;
+}
 export interface ForecastQuarter { time: string; precipMm: number }
-export interface ForecastDay { date: string; weatherCode: number; minC: number; maxC: number; sunrise: string; sunset: string }
+export interface ForecastDay { date: string; weatherCode: number; minC: number; maxC: number; sunrise: string; sunset: string; precipProbMax: number | null }
 export interface Forecast {
   fetchedAtMs: number;
   timezone: string;
@@ -31,6 +35,9 @@ export interface Forecast {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const num = (value: unknown) => (typeof value === 'number' ? value : Number.NaN);
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
+/** A finite number or the fallback (never rejects a forecast over optional data). */
+const numOr = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
+const numOrNull = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 /** The forecast, or null when the shape is not one (a malformed answer is an error, never a crash). */
 export function readForecast(value: unknown): Forecast | null {
@@ -40,12 +47,26 @@ export function readForecast(value: unknown): Forecast | null {
   const tempC = num(current.tempC);
   if (!Number.isFinite(tempC)) return null;
   const daily = value.daily.filter(isRecord).map((day) => ({
-    date: str(day.date), weatherCode: num(day.weatherCode), minC: num(day.minC), maxC: num(day.maxC), sunrise: str(day.sunrise), sunset: str(day.sunset)
+    date: str(day.date), weatherCode: num(day.weatherCode), minC: num(day.minC), maxC: num(day.maxC), sunrise: str(day.sunrise), sunset: str(day.sunset), precipProbMax: numOrNull(day.precipProbMax)
   })).filter((day) => /^\d{4}-\d{2}-\d{2}/.test(day.date) && Number.isFinite(day.minC) && Number.isFinite(day.maxC));
   if (daily.length === 0) return null;
-  const hourly = value.hourly.filter(isRecord).map((hour) => ({
-    time: str(hour.time), tempC: num(hour.tempC), weatherCode: num(hour.weatherCode), precipProb: num(hour.precipProb)
-  })).filter((hour) => hour.time.length >= 16 && Number.isFinite(hour.tempC));
+  const hourly = value.hourly.filter(isRecord).map((hour): ForecastHour => {
+    const tempC = num(hour.tempC);
+    const windKmh = numOr(hour.windKmh, 0);
+    return {
+      time: str(hour.time), tempC, weatherCode: num(hour.weatherCode), precipProb: num(hour.precipProb),
+      feelsC: numOr(hour.feelsC, tempC),
+      isDay: hour.isDay !== false,
+      precipMm: numOr(hour.precipMm, 0),
+      windKmh,
+      gustKmh: numOr(hour.gustKmh, windKmh),
+      windDirDeg: numOr(hour.windDirDeg, 0),
+      uv: numOr(hour.uv, 0),
+      humidity: numOrNull(hour.humidity),
+      cloud: numOrNull(hour.cloud),
+      aqi: numOrNull(hour.aqi)
+    };
+  }).filter((hour) => hour.time.length >= 16 && Number.isFinite(hour.tempC));
   const minutely = (Array.isArray(value.minutely) ? value.minutely : []).filter(isRecord).map((slot) => ({
     time: str(slot.time), precipMm: num(slot.precipMm)
   })).filter((slot) => slot.time.length >= 16 && Number.isFinite(slot.precipMm));
@@ -100,25 +121,6 @@ export function dayLabel(date: string, index: number): string {
   const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
   return WEEKDAYS[weekday] ?? '';
 }
-
-export interface CurvePoint { x: number; y: number; temp: number; label: string; marked: boolean }
-
-/** Geometry of the 12-hour temperature line inside a `width` x `height` box (labels every two hours). */
-export function curvePoints(temps: number[], times: string[], width: number, top: number, bottom: number, inset = 14): CurvePoint[] {
-  if (temps.length === 0) return [];
-  const low = Math.min(...temps) - 1;
-  const high = Math.max(...temps) + 1;
-  const step = temps.length > 1 ? (width - inset * 2) / (temps.length - 1) : 0;
-  return temps.map((temp, index) => ({
-    x: inset + index * step,
-    y: bottom - ((temp - low) / (high - low)) * (bottom - top),
-    temp,
-    label: index === 0 ? 'Now' : hourLabel(times[index] ?? ''),
-    marked: index % 2 === 0
-  }));
-}
-
-export const linePath = (points: CurvePoint[]) => points.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ');
 
 /** Percent offsets of a day's range inside the week's span (at least a sliver wide). */
 export function rangeBar(min: number, max: number, weekMin: number, weekMax: number) {

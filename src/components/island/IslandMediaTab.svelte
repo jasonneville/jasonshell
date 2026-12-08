@@ -7,8 +7,9 @@
   import { IconButton, InlineStatus, Skeleton } from '../../ui';
   import StatusGlyph from '../icons/StatusGlyph.svelte';
 
-  // Tall Media tab of the island panel (fixed 380x600 window): a large cover tile, the track text and app source, the
-  // 32-bar live strip and the transport, centred in the room above the CPU/RAM rings, which sit pinned to the bottom.
+  // Tall Media tab of the island panel: a large cover tile, the track text and app source, the 32-bar live strip and the
+  // transport, centred in the room above the CPU/RAM rings, which sit pinned to the bottom. In a resized panel it stays one
+  // centred column (at most 26rem wide) and the cover grows with the panel height (112px at 600, capped at 176px).
   // Presentation only: the surface owns the feeds, the waveform history and the commands.
   interface Ring { id: 'cpu' | 'ram'; label: string; detail: string; value: number | null }
   interface Props {
@@ -118,7 +119,10 @@
     flex-direction: column;
     gap: var(--js-space-3);
     height: 100%;
+    margin-inline: auto;
+    max-inline-size: 26rem;
     min-height: 0;
+    width: 100%;
   }
 
   /* The hero block takes the room the rings leave and sits centred in it. */
@@ -150,11 +154,12 @@
     display: flex;
     flex: 0 0 auto;
     font: var(--js-type-display);
-    height: calc(var(--js-space-8) * 3.5);
+    /* 112px in the default window, growing a quarter of the extra panel height (cqh of the `island` container). */
+    height: clamp(112px, calc(112px + (100cqh - 574px) * 0.25), 176px);
     justify-content: center;
     margin-block-end: var(--js-space-1);
     overflow: hidden;
-    width: calc(var(--js-space-8) * 3.5);
+    width: clamp(112px, calc(112px + (100cqh - 574px) * 0.25), 176px);
   }
 
   .island-art img {
@@ -286,6 +291,13 @@
     height: 20px;
     transition: opacity var(--js-duration-fast) linear;
     width: min(100%, 16rem);
+  }
+
+  /* From the medium tier on the strip spans the (capped) column. */
+  @container island (min-width: 518px) {
+    .island-waveform {
+      width: 100%;
+    }
   }
 
   .island-waveform i {

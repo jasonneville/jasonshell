@@ -62,22 +62,38 @@ export function forecastFor(options: ForecastOptions = {}) {
   const sunset = options.sunset ?? '16:18';
   const week = [
     { weatherCode: 61, minC: 12, maxC: 22 }, { weatherCode: 3, minC: 9, maxC: 15 }, { weatherCode: 0, minC: 5, maxC: 19 },
-    { weatherCode: 2, minC: 8, maxC: 17 }, { weatherCode: 63, minC: 10, maxC: 14 }, { weatherCode: 71, minC: -2, maxC: 3 }
+    { weatherCode: 2, minC: 8, maxC: 17 }, { weatherCode: 63, minC: 10, maxC: 14 }, { weatherCode: 71, minC: -2, maxC: 3 },
+    { weatherCode: 45, minC: 0, maxC: 5 }
   ];
+  const precipProbMax = [90, 40, 0, 10, 80, 100, null];
+  const localHour = (index: number) => new Date(hourStart + index * 3_600_000).getUTCHours();
+  const aqiNow = options.aqi === undefined ? 41 : options.aqi;
   return {
     fetchedAtMs: nowMs - (options.ageMs ?? 0),
     timezone: options.timezone ?? 'America/Los_Angeles',
     utcOffsetSeconds: offsetSeconds,
     current: { tempC: 20, feelsC: 18, humidity: 55, weatherCode: 61, isDay: true, windKmh: 14, windDirDeg: 225, gustKmh: 24, uv: 4, ...options.current },
     hourly: temps.map((tempC, index) => ({
-      time: `${localIso(hourStart + index * 3_600_000)}`, tempC, weatherCode: index < 3 ? 61 : 3, precipProb: index < 3 ? 70 : 10
+      time: `${localIso(hourStart + index * 3_600_000)}`, tempC, weatherCode: index < 3 ? 61 : 3, precipProb: index < 3 ? 70 : 10,
+      feelsC: tempC - 2,
+      isDay: localHour(index) >= 8 && localHour(index) < 17,
+      // Hour 1 is the wet hour; the rest are dry.
+      precipMm: index === 1 ? 2.4 : index === 0 ? 0.8 : 0,
+      windKmh: 14 + (index % 6),
+      gustKmh: 24 + (index % 6),
+      windDirDeg: (225 + index * 10) % 360,
+      uv: Math.max(0, 4 - Math.abs(index - 2)),
+      // Hour 5 has no humidity reading (null on the wire).
+      humidity: index === 5 ? null : 55 + (index % 10),
+      cloud: index === 5 ? null : (index * 4) % 101,
+      aqi: aqiNow === null ? null : aqiNow + index
     })),
     minutely: minutely.map((precipMm, index) => ({ time: localIso(quarterStart + index * 900_000), precipMm })),
     daily: week.map((day, index) => {
       const date = new Date(dayStart + index * 86_400_000).toISOString().slice(0, 10);
-      return { date, ...day, sunrise: `${date}T${sunrise}`, sunset: `${date}T${sunset}` };
+      return { date, ...day, precipProbMax: precipProbMax[index], sunrise: `${date}T${sunrise}`, sunset: `${date}T${sunset}` };
     }),
-    aqi: options.aqi === undefined ? 41 : options.aqi
+    aqi: aqiNow
   };
 }
 

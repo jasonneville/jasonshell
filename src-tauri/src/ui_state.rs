@@ -53,6 +53,10 @@ const SEARCH_PANEL_MIN_WIDTH: u64 = 420;
 const SEARCH_PANEL_MAX_WIDTH: u64 = 1_200;
 const SEARCH_PANEL_MIN_HEIGHT: u64 = 320;
 const SEARCH_PANEL_MAX_HEIGHT: u64 = 900;
+const ISLAND_PANEL_MIN_WIDTH: u64 = 380;
+const ISLAND_PANEL_MAX_WIDTH: u64 = 760;
+const ISLAND_PANEL_MIN_HEIGHT: u64 = 600;
+const ISLAND_PANEL_MAX_HEIGHT: u64 = 900;
 const MAX_WEATHER_BYTES: usize = 16 * 1024;
 const MAX_WEATHER_CITIES: usize = 10;
 const MAX_WEATHER_TEXT_CHARS: usize = 100;
@@ -67,6 +71,7 @@ pub enum UiStateSectionName {
     SearchUsage,
     SearchPanel,
     Weather,
+    IslandPanel,
 }
 
 impl UiStateSectionName {
@@ -79,6 +84,7 @@ impl UiStateSectionName {
             Self::SearchUsage => "search usage",
             Self::SearchPanel => "search panel",
             Self::Weather => "weather",
+            Self::IslandPanel => "island panel",
         }
     }
 }
@@ -112,6 +118,8 @@ struct Document {
     search_panel: UiStateSection,
     #[serde(default)]
     weather: UiStateSection,
+    #[serde(default)]
+    island_panel: UiStateSection,
 }
 
 impl Document {
@@ -124,6 +132,7 @@ impl Document {
             UiStateSectionName::SearchUsage => &self.search_usage,
             UiStateSectionName::SearchPanel => &self.search_panel,
             UiStateSectionName::Weather => &self.weather,
+            UiStateSectionName::IslandPanel => &self.island_panel,
         }
     }
 
@@ -136,6 +145,7 @@ impl Document {
             UiStateSectionName::SearchUsage => &mut self.search_usage,
             UiStateSectionName::SearchPanel => &mut self.search_panel,
             UiStateSectionName::Weather => &mut self.weather,
+            UiStateSectionName::IslandPanel => &mut self.island_panel,
         }
     }
 }
@@ -159,6 +169,8 @@ pub struct UiStateSnapshot {
     pub search_panel: UiStateSection,
     /// Saved cities and units of the island weather tab; written only through `save_weather_state`.
     pub weather: UiStateSection,
+    /// Saved logical size of the island panel; written only by Rust (`resize_island_panel` commit).
+    pub island_panel: UiStateSection,
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -379,6 +391,7 @@ fn snapshot_of(inner: &Inner) -> UiStateSnapshot {
         search_usage: document.search_usage.clone(),
         search_panel: document.search_panel.clone(),
         weather: document.weather.clone(),
+        island_panel: document.island_panel.clone(),
     }
 }
 
@@ -538,6 +551,38 @@ fn validate_search_panel(value: &Value) -> Result<(), IpcError> {
     Ok(())
 }
 
+fn validate_island_panel(value: &Value) -> Result<(), IpcError> {
+    let Some(object) = value.as_object() else {
+        return Err(IpcError::invalid("Island panel size must be an object"));
+    };
+    if object.len() != 3 || object.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(IpcError::invalid("Unsupported island panel schema"));
+    }
+    let within = |key: &str, min: u64, max: u64| {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .is_some_and(|size| (min..=max).contains(&size))
+    };
+    if !within("width", ISLAND_PANEL_MIN_WIDTH, ISLAND_PANEL_MAX_WIDTH)
+        || !within("height", ISLAND_PANEL_MIN_HEIGHT, ISLAND_PANEL_MAX_HEIGHT)
+    {
+        return Err(IpcError::invalid(
+            "Island panel size is outside the supported range",
+        ));
+    }
+    Ok(())
+}
+
+/// The saved island panel size (logical px), or `None` when absent or not a valid shape (never clamped).
+pub(crate) fn saved_island_panel_size(snapshot: &UiStateSnapshot) -> Option<(u32, u32)> {
+    let value = snapshot.island_panel.value.as_ref()?;
+    validate_island_panel(value).ok()?;
+    let width = u32::try_from(value.get("width")?.as_u64()?).ok()?;
+    let height = u32::try_from(value.get("height")?.as_u64()?).ok()?;
+    Some((width, height))
+}
+
 /// Text of a saved city: at most 100 characters, no control characters.
 fn weather_text(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| {
@@ -641,6 +686,19 @@ pub(crate) fn commit_search_panel_size(
     })
 }
 
+/// Commits the island panel size (logical px) from Rust, so the panel window needs no save grant.
+/// Saving the stored size again is a no-op; a lost compare-and-swap race is retried.
+pub(crate) fn commit_island_panel_size(
+    app_handle: &tauri::AppHandle,
+    width: u32,
+    height: u32,
+) -> Result<(), IpcError> {
+    let value = serde_json::json!({ "version": 1, "width": width, "height": height });
+    update_section_with_retry(app_handle, UiStateSectionName::IslandPanel, |current| {
+        (current.value.as_ref() != Some(&value)).then(|| value.clone())
+    })
+}
+
 /// Read-modify-write of one section with compare-and-swap. `next` sees the freshly read section and
 /// returns the replacement, or `None` when nothing needs writing. A lost race is retried against
 /// the newer revision.
@@ -682,6 +740,7 @@ fn validate_section(name: UiStateSectionName, value: &Value) -> Result<(), IpcEr
         UiStateSectionName::SearchUsage => validate_search_usage(value),
         UiStateSectionName::SearchPanel => validate_search_panel(value),
         UiStateSectionName::Weather => validate_weather(value),
+        UiStateSectionName::IslandPanel => validate_island_panel(value),
         UiStateSectionName::Preferences => {
             if !value.is_object() {
                 return Err(IpcError::invalid("UI preferences must be an object"));
@@ -1314,3 +1373,7 @@ mod atomic_tests;
 #[cfg(test)]
 #[path = "ui_state_weather_tests.rs"]
 mod weather_tests;
+
+#[cfg(test)]
+#[path = "ui_state_island_panel_tests.rs"]
+mod island_panel_tests;

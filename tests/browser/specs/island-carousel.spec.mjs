@@ -196,7 +196,7 @@ test('media tab at 600px: the CPU and RAM rings sit at the bottom edge of the pa
 
 // ------------------------------------------------------------------------------------------------ weather content
 
-test('weather: renders hero, precipitation line, curve, five days and four tiles from the mocked forecast inside 380x600', async () => {
+test('weather: renders hero, precipitation line, 24 h graph, five days and four tiles from the mocked forecast inside 380x600', async () => {
   await withFixture(PANEL, 'weather-render', VIEWPORT, async ({ page, base }) => {
     await open(page, base, `${CITIES}&tab=weather`);
     await page.getByTestId('weather-temp').waitFor();
@@ -205,7 +205,16 @@ test('weather: renders hero, precipitation line, curve, five days and four tiles
     assert.match(await page.getByTestId('weather-city').innerText(), /Seattle/);
     assert.match(await page.getByTestId('weather-precip').innerText(), /Rain (stops in|starting in) ~\d+ min|Rain continuing|No rain expected/);
     assert.equal(await page.getByTestId('weather-precip-bar').count(), 4);
-    assert.equal(await page.getByRole('img', { name: 'Temperature next 12 hours, from 20° to 13°' }).count(), 1);
+    assert.equal(await page.getByRole('img', { name: /Temperature next 12 hours/ }).count(), 0, 'the 12 hour curve is replaced by the graph');
+    const graphGroup = page.getByRole('group', { name: /^Temperature, next 24 hours: from 20° now, high 21°, low 10°\./ });
+    assert.equal(await graphGroup.count(), 1);
+    assert.equal(await graphGroup.getAttribute('aria-roledescription'), 'interactive chart');
+    assert.equal(await page.getByRole('tablist', { name: 'Graph metric' }).getByRole('tab').count(), 7);
+    assert.equal(await page.getByTestId('weather-graph-readout').innerText().then((value) => value.replace(/\s+/g, ' ').trim()), 'Now 20° · Feels 18° · Rain');
+    assert.equal(await page.getByRole('list', { name: '5-day forecast' }).count(), 1);
+    assert.equal(await page.getByRole('list', { name: /^Next \d+ hours$/ }).count(), 0, 'no hour strip in the compact tier');
+    assert.equal(await page.getByRole('dialog', { name: 'Media and weather' }).getAttribute('data-panel-tier'), 'compact');
+    assert.doesNotMatch(await page.getByRole('dialog', { name: 'Media and weather' }).innerText(), /radar/i);
     assert.equal(await page.getByTestId('weather-day').count(), 5);
     for (const [id, label] of [['wind', /Wind/], ['uv', /UV/], ['sun', /Sun(set|rise)/], ['humidity', /Humidity/]]) {
       assert.match(await page.getByTestId(`weather-tile-${id}`).innerText(), label, id);
@@ -225,7 +234,10 @@ test('weather: renders hero, precipitation line, curve, five days and four tiles
         const r = element.getBoundingClientRect();
         if (r.bottom > 600.5 || r.right > 380.5 || r.left < -0.5 || r.top < -0.5) outside.push([name, Math.round(r.top), Math.round(r.bottom), Math.round(r.left), Math.round(r.right)]);
       };
-      for (const id of ['weather-city', 'weather-temp', 'weather-condition', 'weather-precip', 'weather-tile-wind', 'weather-tile-uv', 'weather-tile-sun', 'weather-tile-humidity', 'weather-updated']) check(id, document.querySelector(`[data-testid="${id}"]`));
+      for (const id of ['weather-city', 'weather-temp', 'weather-condition', 'weather-precip', 'weather-tile-wind', 'weather-tile-uv', 'weather-tile-sun', 'weather-tile-humidity', 'weather-updated', 'weather-graph-readout']) check(id, document.querySelector(`[data-testid="${id}"]`));
+      check('graph', document.querySelector('[aria-roledescription="interactive chart"]'));
+      check('metric tablist', document.querySelector('[role="tablist"][aria-label="Graph metric"]'));
+      check('grip', document.querySelector('button[aria-label^="Resize panel"]'));
       document.querySelectorAll('[data-testid="weather-day"]').forEach((row) => check('weather-day', row));
       check('city button', [...document.querySelectorAll('button')].find((button) => /Change city/.test(button.getAttribute('aria-label') ?? '')));
       if ([...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Cities')) outside.push(['footer Cities button still present']);

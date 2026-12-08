@@ -2,7 +2,8 @@
   export type GlyphName =
     | 'clear' | 'night' | 'partly' | 'partly-night' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm'
     | 'media' | 'weather' | 'chevron-left' | 'chevron-right' | 'star' | 'star-outline' | 'up' | 'down' | 'close'
-    | 'search' | 'offline' | 'plus';
+    | 'search' | 'offline' | 'plus' | 'drop'
+    | 'm-temp' | 'm-precip' | 'm-wind' | 'm-uv' | 'm-hum' | 'm-aqi' | 'm-cloud';
 </script>
 
 <script lang="ts">
@@ -83,6 +84,24 @@
     <path class="stroke" d="M10.5 10.5L14 14" />
   {:else if name === 'offline'}
     <path class="stroke" d="M2 2l12 12M5 9.5a4 4 0 0 1 3-1M2.5 6.5A8 8 0 0 1 6 4.6M10 4.8a8 8 0 0 1 3.5 1.7M8 12.5h.01" />
+  {:else if name === 'drop'}
+    <path class="drop" d="M8 2.5C8 2.5 4 7 4 9.8a4 4 0 0 0 8 0C12 7 8 2.5 8 2.5z" />
+  {:else if name === 'm-temp'}
+    <path class="stroke" d="M6.5 9.4V3.5a1.5 1.5 0 0 1 3 0v5.9a3 3 0 1 1-3 0z" />
+  {:else if name === 'm-precip'}
+    <path class="stroke" d="M8 2.5S4 7 4 9.8a4 4 0 0 0 8 0C12 7 8 2.5 8 2.5z" />
+  {:else if name === 'm-wind'}
+    <path class="stroke" d="M2 6h8a2 2 0 1 0-2-2M2 10h10a2 2 0 1 1-2 2" />
+  {:else if name === 'm-uv'}
+    <circle class="stroke" cx="8" cy="8" r="3" />
+    <path class="stroke" d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" />
+  {:else if name === 'm-hum'}
+    <path class="stroke" d="M8 2.5S4 7 4 9.8a4 4 0 0 0 8 0C12 7 8 2.5 8 2.5z" />
+    <path class="stroke" d="M6.6 11.2l2.8-2.8" />
+  {:else if name === 'm-aqi'}
+    <path class="stroke" d="M3 13c0-6 4-9.5 10-10-.5 6-4 10-10 10zM3 13l5-5" />
+  {:else if name === 'm-cloud'}
+    <path class="stroke" d="M4.5 13h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.4 7.6 2.7 2.7 0 0 0 4.5 13z" />
   {:else if name === 'star' || name === 'star-outline'}
     <path class={name === 'star' ? 'star' : 'stroke'} d="M8 2.2l1.75 3.6 3.95.55-2.86 2.77.68 3.93L8 11.2l-3.52 1.85.68-3.93L2.3 6.35l3.95-.55z" />
   {/if}
@@ -137,7 +156,8 @@
     stroke-width: 1.7;
   }
 
-  .dots {
+  .dots,
+  .drop {
     fill: var(--island-glyph-rain, #8aa7ff);
   }
 
@@ -150,7 +170,8 @@
     .bolt,
     .star,
     .moon,
-    .dots {
+    .dots,
+    .drop {
       fill: CanvasText;
     }
 

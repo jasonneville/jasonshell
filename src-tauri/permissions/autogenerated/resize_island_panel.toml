@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-resize-island-panel"
+description = "Enables the resize_island_panel command without any pre-configured scope."
+commands.allow = ["resize_island_panel"]
+
+[[permission]]
+identifier = "deny-resize-island-panel"
+description = "Denies the resize_island_panel command without any pre-configured scope."
+commands.deny = ["resize_island_panel"]

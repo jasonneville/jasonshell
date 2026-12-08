@@ -10,6 +10,7 @@
     "allow-ack-state",
     "allow-hide-island-panel",
     "allow-media-control",
+    "allow-resize-island-panel",
     "allow-save-weather-state",
     "allow-subscribe-state",
     "allow-surface-closed-ack",

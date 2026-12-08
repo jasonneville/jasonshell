@@ -1,28 +1,44 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import type { PanelLayout } from '../../features/island/panelLayout';
   import {
-    aqiLabel, cityLabel, compassPoint, conditionFromCode, conditionLabel, formatLocalTime, formatTemp, formatUpdated, formatWind,
-    precipHeadline, sunTile, tempValue, uvLabel, type Units
+    aqiLabel, aqiLevel, cityLabel, compassPoint, conditionFromCode, conditionLabel, dewPointC, feelsLabel, formatLocalTime,
+    formatTemp, formatUpdated, formatWind, precipHeadline, sunTile, uvLabel, type Units
   } from '../../features/island/weatherModel';
+  import { availableMetrics, metricSummary, type MetricId } from '../../features/island/weatherMetrics';
   import { Button, Skeleton } from '../../ui';
   import WeatherCityManager from './WeatherCityManager.svelte';
   import WeatherCityPicker from './WeatherCityPicker.svelte';
   import WeatherGlyph from './WeatherGlyph.svelte';
+  import WeatherGraph from './WeatherGraph.svelte';
+  import WeatherHourStrip from './WeatherHourStrip.svelte';
+  import WeatherMetricCarousel from './WeatherMetricCarousel.svelte';
   import type { WeatherCity, WeatherController } from './weatherController.svelte';
-  import { curvePoints, dayLabel, glyphFor, linePath, localIsoAt, percentIn, precipScale, rangeBar, userClock } from './weatherView';
+  import { dayLabel, glyphFor, localIsoAt, percentIn, precipScale, rangeBar, userClock } from './weatherView';
 
-  // Weather tab of the island panel ("ambient sky"): the city line (a button that opens the "Saved cities" slide-over,
-  // with the local time), the hero (temperature, condition line), the next-hour precipitation line, a 12-hour curve, five
-  // day ranges and four tiles, with "Updated" and the unit toggle in the footer. Everything fits the fixed 380x600 window without scrolling. The sky
-  // behind it is painted by the surface. Data comes from the controller (Rust-owned state and forecasts).
+  // Weather tab of the island panel ("ambient sky", V3 layout). The panel measures itself and passes `layout`
+  // (src/features/island/panelLayout.ts): compact and medium are one column (city button and local time, hero, next-hour
+  // precipitation, the metric carousel over the interactive 24 hour graph, 5 to 7 day rows, 4 or 6 tiles); wide is two
+  // columns (hero, day rows and 3x2 tiles | metric carousel, graph, "Next 24 h" summary and the hour strip). The same
+  // elements are reused across tiers (CSS moves them), so a resize never remounts the graph. Everything fits the window at
+  // every size without scrolling; "Updated" and the unit toggle sit in the footer. Data comes from the controller.
   interface Props {
     controller: WeatherController;
     units: Units;
+    layout: PanelLayout;
     managerOpen: boolean;
     pickerOpen?: boolean;
+    /** The graph metric and the graph's keyboard cursor: UI state the panel resets on every open. */
+    metric?: MetricId;
+    cursor?: number | null;
   }
-  let { controller, units, managerOpen = $bindable(false), pickerOpen = $bindable(false) }: Props = $props();
+  let {
+    controller, units, layout, managerOpen = $bindable(false), pickerOpen = $bindable(false), metric = $bindable('temp'),
+    cursor = $bindable(null)
+  }: Props = $props();
 
+  const uid = $props.id();
+  const graphId = `${uid}-graph`;
   let cityButton: HTMLButtonElement | null | undefined = $state();
   let citiesButton: HTMLButtonElement | null | undefined = $state();
   let addButton: HTMLButtonElement | null | undefined = $state();
@@ -32,6 +48,12 @@
   const entry = $derived(controller.activeEntry);
   const forecast = $derived(entry?.forecast ?? null);
   const cityIndex = $derived(city ? weather.cities.findIndex((saved) => saved.id === city.id) : -1);
+  const wide = $derived(layout.tier === 'wide');
+
+  const hours = $derived(forecast?.hourly.slice(0, 24) ?? []);
+  const metrics = $derived(availableMetrics(hours));
+  /** The chosen metric, or Temperature when this forecast cannot draw it (no air quality). */
+  const shownMetric = $derived<MetricId>(metrics.includes(metric) ? metric : 'temp');
 
   const t = (celsius: number) => (Number.isFinite(celsius) ? formatTemp(celsius, units) : '');
   const view = $derived.by(() => {
@@ -46,12 +68,7 @@
       `H ${t(today.maxC)} L ${t(today.minC)}`
     ].filter(Boolean).join(' · ');
 
-    const hours = forecast.hourly.slice(0, 12);
-    const temps = hours.map((hour) => tempValue(hour.tempC, units));
-    const points = hours.length >= 2 ? curvePoints(temps, hours.map((hour) => hour.time), CURVE_WIDTH, 18, 50) : [];
-    const curveLabel = hours.length >= 2 ? `Temperature next 12 hours, from ${t(hours[0].tempC)} to ${t(hours[hours.length - 1].tempC)}` : '';
-
-    const days = forecast.daily.slice(0, 5);
+    const days = forecast.daily.slice(0, layout.dayRows);
     const weekMin = Math.min(...days.map((day) => day.minC));
     const weekMax = Math.max(...days.map((day) => day.maxC));
 
@@ -60,6 +77,8 @@
     const sun = sunTile(localNow, today.sunrise, today.sunset);
     const uv = Number.isFinite(current.uv) ? Math.round(current.uv) : null;
     const humidity = Number.isFinite(current.humidity) ? Math.round(current.humidity) : null;
+    const dew = dewPointC(current.tempC, current.humidity);
+    const aqi = forecast.aqi;
 
     return {
       localTime: formatLocalTime(localNow),
@@ -68,32 +87,42 @@
       precip: precipHeadline(forecast.minutely, localNow) || 'No precipitation data for the next hour',
       wet: forecast.minutely.slice(0, 4).some((slot) => slot.precipMm >= 0.1),
       bars: Array.from({ length: 4 }, (_, index) => precipScale(forecast.minutely[index]?.precipMm ?? 0)),
-      points,
-      path: linePath(points),
-      curveLabel,
       days: days.map((day, index) => ({
         key: day.date,
         name: dayLabel(day.date, index),
         glyph: glyphFor(conditionFromCode(day.weatherCode), true),
         condition: conditionLabel(conditionFromCode(day.weatherCode), true),
+        chance: day.precipProbMax !== null && Number.isFinite(day.precipProbMax) && day.precipProbMax >= 20 ? `${Math.round(day.precipProbMax)}%` : '',
         low: t(day.minC),
         high: t(day.maxC),
         bar: rangeBar(day.minC, day.maxC, weekMin, weekMax),
         now: index === 0 ? percentIn(current.tempC, weekMin, weekMax) : null
       })),
       wind: Number.isFinite(current.windKmh) ? formatWind(current.windKmh, units) : '–',
-      direction,
-      gust,
+      windDetail: [direction, gust ? `gusts ${gust}` : ''].filter(Boolean).join(' · '),
       uv: uv === null ? '–' : String(uv),
       uvDetail: uv === null ? '' : uvLabel(uv),
       sun,
       humidity: humidity === null ? '–' : `${humidity}%`,
-      aqi: forecast.aqi === null ? '' : `AQI ${forecast.aqi} ${aqiLabel(forecast.aqi)}`,
+      humidityDetail: layout.tiles === 4
+        ? (aqi === null ? '' : `AQI ${aqi} ${aqiLabel(aqi)}`)
+        : (dew === null ? '' : `Dew point ${t(dew)}`),
+      aqi: aqi === null ? '–' : String(Math.round(aqi)),
+      aqiDetail: aqi === null ? '' : aqiLabel(aqi),
+      aqiLevel: aqi === null ? null : aqiLevel(aqi),
+      feels: Number.isFinite(current.feelsC) ? t(current.feelsC) : '–',
+      feelsDetail: feelsLabel(current.tempC, current.feelsC, units),
       updated: formatUpdated(entry?.receivedAt ?? forecast.fetchedAtMs, controller.now)
     };
   });
 
-  const CURVE_WIDTH = 348;
+  const summary = $derived(hours.length ? `Next 24 h: ${metricSummary(shownMetric, hours, units)}.` : '');
+  const stripHours = $derived(hours.slice(1, 1 + 8 * layout.hourStripRows));
+  const tileColumns = $derived(layout.tileColumns === 4
+    // Uneven columns: UV is short; wind ("SW · gusts 24") and the sun ("Sunset 4:18 PM") carry the longest lines.
+    ? 'minmax(0, 1.08fr) minmax(0, 0.8fr) minmax(0, 1.04fr) minmax(0, 1.08fr)'
+    : `repeat(${layout.tileColumns}, minmax(0, 1fr))`);
+
   const banner = $derived(entry?.error && forecast
     ? `${entry.error === 'offline' ? 'Offline' : "Couldn't refresh"} · showing data from ${userClock(entry.receivedAt)}`
     : '');
@@ -159,6 +188,27 @@
   </div>
 {/snippet}
 
+{#snippet cityLine()}
+  <p class="weather-city" data-testid="weather-city">
+    {#if city && city.id === weather.defaultCityId}<span class="weather-star" aria-hidden="true">★</span><span class="weather-sr">Default city: </span>{/if}<button
+      type="button"
+      class="weather-city-button"
+      aria-haspopup="dialog"
+      aria-expanded={pickerOpen}
+      aria-label={`${city ? cityLabel(city) : ''}. Change city`}
+      bind:this={cityButton}
+      onclick={() => { pickerOpen = true; }}
+    ><span class="weather-city-name">{city ? cityLabel(city) : ''}</span><WeatherGlyph name="down" size={12} /></button>
+    {#if view?.localTime}<span class="weather-city-time">· {view.localTime}</span>{/if}
+  </p>
+{/snippet}
+
+{#snippet tile(id: string, key: string, value: string, detail: string, level: string | null = null)}
+  <div class="weather-tile" data-testid={`weather-tile-${id}`}>
+    <span class="weather-tile-key">{key}</span><b>{value}</b><span class="weather-tile-detail">{#if level}<span class="weather-aqi-dot" data-aqi-level={level} aria-hidden="true"></span>{/if}{detail}</span>
+  </div>
+{/snippet}
+
 <div class="weather-tab">
   {#if weather.cities.length === 0}
     <div class="weather-empty" data-testid="weather-empty">
@@ -174,19 +224,6 @@
     </div>
   {:else}
     <div class="weather-main" inert={pickerOpen}>
-      <p class="weather-city" data-testid="weather-city">
-        {#if city && city.id === weather.defaultCityId}<span class="weather-star" aria-hidden="true">★</span><span class="weather-sr">Default city: </span>{/if}<button
-          type="button"
-          class="weather-city-button"
-          aria-haspopup="dialog"
-          aria-expanded={pickerOpen}
-          aria-label={`${city ? cityLabel(city) : ''}. Change city`}
-          bind:this={cityButton}
-          onclick={() => { pickerOpen = true; }}
-        ><span class="weather-city-name">{city ? cityLabel(city) : ''}</span><WeatherGlyph name="down" size={12} /></button>
-        {#if view?.localTime}<span class="weather-city-time">· {view.localTime}</span>{/if}
-      </p>
-
       {#if view}
         {#if banner}
           <div class="weather-banner" data-testid="weather-banner" role="status">
@@ -194,80 +231,94 @@
             <Button size="sm" onclick={retry}>Retry</Button>
           </div>
         {/if}
-        <div class="weather-data">
-          <div class="weather-hero">
-            <p class="weather-temp" data-testid="weather-temp">{view.temp}</p>
-            <p class="weather-condition" data-testid="weather-condition">{view.conditionText}</p>
-          </div>
+        <div class="weather-data" style:--weather-hero-width={layout.heroWidth === null ? undefined : `${layout.heroWidth}px`}>
+          <div class="weather-col weather-col-main">
+            <div class="weather-hero">
+              {@render cityLine()}
+              <p class="weather-temp" data-testid="weather-temp">{view.temp}</p>
+              <p class="weather-condition" data-testid="weather-condition">{view.conditionText}</p>
+            </div>
 
-          <div class="weather-precip" data-testid="weather-precip">
-            <span class={['weather-precip-dot', view.wet && 'is-wet']} aria-hidden="true"></span>
-            <span class="weather-precip-text">{view.precip}</span>
-            <span class="weather-precip-bars" aria-hidden="true">
-              {#each view.bars as scale, index (index)}
-                <i data-testid="weather-precip-bar" class={[scale === 0 && 'is-dry']} style:transform={`scaleY(${Math.max(scale, 0.12).toFixed(3)})`}></i>
-              {/each}
-            </span>
-          </div>
-
-          {#if view.points.length}
-            <svg class="weather-curve" viewBox={`0 0 ${CURVE_WIDTH} 70`} role="img" aria-label={view.curveLabel}>
-              <path class="weather-curve-area" d={`${view.path} L${view.points.at(-1)?.x.toFixed(1)} 56 L${view.points[0].x.toFixed(1)} 56 Z`} />
-              <path class="weather-curve-line" d={view.path} vector-effect="non-scaling-stroke" />
-              {#each view.points as point, index (index)}
-                {#if point.marked}
-                  <circle class="weather-curve-dot" cx={point.x} cy={point.y} r="2.5" />
-                  <text class="weather-curve-temp" x={point.x} y={point.y - 7} text-anchor="middle">{Math.round(point.temp)}°</text>
-                  <text class="weather-curve-hour" x={point.x} y="68" text-anchor="middle">{point.label}</text>
-                {/if}
-              {/each}
-            </svg>
-          {/if}
-
-          <ul class="weather-days" aria-label="5-day forecast">
-            {#each view.days as day (day.key)}
-              <li class="weather-day" data-testid="weather-day">
-                <span class="weather-day-name">{day.name}</span>
-                <WeatherGlyph name={day.glyph} size={18} label={day.condition} />
-                <span class="weather-day-low">{day.low}</span>
-                <span class="weather-day-range" aria-hidden="true">
-                  <i style:left={`${day.bar.left}%`} style:width={`${day.bar.width}%`}></i>
-                  {#if day.now !== null}<em data-now-dot style:left={`${day.now}%`}></em>{/if}
+            {#if !wide}
+              <div class="weather-precip" data-testid="weather-precip">
+                <span class={['weather-precip-dot', view.wet && 'is-wet']} aria-hidden="true"></span>
+                <span class="weather-precip-text">{view.precip}</span>
+                <span class="weather-precip-bars" aria-hidden="true">
+                  {#each view.bars as scale, index (index)}
+                    <i data-testid="weather-precip-bar" class={[scale === 0 && 'is-dry']} style:transform={`scaleY(${Math.max(scale, 0.12).toFixed(3)})`}></i>
+                  {/each}
                 </span>
-                <span class="weather-day-high">{day.high}</span>
-              </li>
-            {/each}
-          </ul>
+              </div>
+            {/if}
 
-          <div class="weather-tiles">
-            <div class="weather-tile" data-testid="weather-tile-wind">
-              <span class="weather-tile-key">Wind</span><b>{view.wind}</b><span class="weather-tile-detail">{[view.direction, view.gust ? `gusts ${view.gust}` : ''].filter(Boolean).join(' · ')}</span>
-            </div>
-            <div class="weather-tile" data-testid="weather-tile-uv">
-              <span class="weather-tile-key">UV</span><b>{view.uv}</b><span class="weather-tile-detail">{view.uvDetail}</span>
-            </div>
-            <div class="weather-tile" data-testid="weather-tile-sun">
-              <span class="weather-tile-key">{view.sun.label}</span><b>{view.sun.time || '–'}</b><span class="weather-tile-detail">{view.sun.detail}</span>
-            </div>
-            <div class="weather-tile" data-testid="weather-tile-humidity">
-              <span class="weather-tile-key">Humidity</span><b>{view.humidity}</b><span class="weather-tile-detail">{view.aqi}</span>
+            <ul class="weather-days" aria-label={`${view.days.length}-day forecast`}>
+              {#each view.days as day (day.key)}
+                <li class="weather-day" data-testid="weather-day">
+                  <span class="weather-day-name">{day.name}</span>
+                  <WeatherGlyph name={day.glyph} size={18} label={day.condition} />
+                  <span class="weather-day-chance">{#if day.chance}<WeatherGlyph name="drop" size={10} />{day.chance}{/if}</span>
+                  <span class="weather-day-low">{day.low}</span>
+                  <span class="weather-day-range" aria-hidden="true">
+                    <i style:left={`${day.bar.left}%`} style:width={`${day.bar.width}%`}></i>
+                    {#if day.now !== null}<em data-now-dot style:left={`${day.now}%`}></em>{/if}
+                  </span>
+                  <span class="weather-day-high">{day.high}</span>
+                </li>
+              {/each}
+            </ul>
+
+            <div class="weather-tiles" style:grid-template-columns={tileColumns}>
+              {@render tile('wind', 'Wind', view.wind, view.windDetail)}
+              {@render tile('uv', 'UV', view.uv, view.uvDetail)}
+              {@render tile('sun', view.sun.label, view.sun.time || '–', view.sun.detail)}
+              {@render tile('humidity', 'Humidity', view.humidity, view.humidityDetail)}
+              {#if layout.tiles === 6}
+                {@render tile('aqi', 'Air quality', view.aqi, view.aqiDetail, view.aqiLevel)}
+                {@render tile('feels', 'Feels like', view.feels, view.feelsDetail)}
+              {/if}
             </div>
           </div>
-        </div>
-      {:else if entry?.error}
-        <div class="weather-error" data-testid="weather-error" role="alert">
-          <WeatherGlyph name="offline" size={20} />
-          <p class="weather-error-title">Weather unavailable</p>
-          <p class="weather-error-text">{entry.error === 'offline' ? 'The weather service could not be reached.' : 'The weather service did not answer properly.'} Your cities are kept.</p>
-          <Button size="sm" onclick={retry}>Retry</Button>
+
+          <div class="weather-col weather-col-graph">
+            {#if hours.length}
+              <div class="weather-graph-stack">
+                <WeatherMetricCarousel {metrics} bind:metric={() => shownMetric, (next) => { metric = next; }} controls={graphId} idPrefix={uid} />
+                <WeatherGraph
+                  id={graphId}
+                  {hours}
+                  metric={shownMetric}
+                  {units}
+                  width={layout.graphWidth}
+                  height={layout.graphHeight}
+                  axisEvery={layout.axisEvery}
+                  tickEvery={layout.tickEvery}
+                  bind:cursor
+                />
+              </div>
+              {#if wide}
+                <p class="weather-summary" data-testid="weather-summary">{summary}</p>
+                {#if stripHours.length}<WeatherHourStrip hours={stripHours} {units} />{/if}
+              {/if}
+            {/if}
+          </div>
         </div>
       {:else}
-        <div class="weather-loading" data-testid="weather-loading">
-          <span class="weather-sr" role="status">Loading the forecast</span>
-          <Skeleton class="weather-loading-hero" lines={2} height="16px" />
-          <Skeleton class="weather-loading-block" lines={1} height="72px" />
-          <Skeleton class="weather-loading-rows" lines={5} height="14px" />
-        </div>
+        {@render cityLine()}
+        {#if entry?.error}
+          <div class="weather-error" data-testid="weather-error" role="alert">
+            <WeatherGlyph name="offline" size={20} />
+            <p class="weather-error-title">Weather unavailable</p>
+            <p class="weather-error-text">{entry.error === 'offline' ? 'The weather service could not be reached.' : 'The weather service did not answer properly.'} Your cities are kept.</p>
+            <Button size="sm" onclick={retry}>Retry</Button>
+          </div>
+        {:else}
+          <div class="weather-loading" data-testid="weather-loading">
+            <span class="weather-sr" role="status">Loading the forecast</span>
+            <Skeleton class="weather-loading-hero" lines={2} height="16px" />
+            <Skeleton class="weather-loading-block" lines={1} height="72px" />
+            <Skeleton class="weather-loading-rows" lines={5} height="14px" />
+          </div>
+        {/if}
       {/if}
 
       <div class="weather-footer">
@@ -353,13 +404,64 @@
     flex: 0 0 auto;
   }
 
-  /* ---- hero */
+  /* ---- layout: one column below the wide tier (the two column wrappers dissolve and `order` interleaves their
+     children: hero, next hour, graph, days, tiles); two columns from the wide tier on (V3 mockup). */
   .weather-data {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
+    gap: var(--js-space-1-5);
     justify-content: space-between;
     min-height: 0;
+  }
+
+  .weather-col {
+    display: contents;
+  }
+
+  .weather-hero { order: 1; }
+  .weather-precip { order: 2; }
+  .weather-col-graph > :global(*) { order: 3; }
+  .weather-days { order: 4; }
+  .weather-tiles { order: 5; }
+
+  @container island (min-width: 678px) {
+    .weather-data {
+      column-gap: 14px;
+      display: grid;
+      grid-template-columns: var(--weather-hero-width, 44%) minmax(0, 1fr);
+    }
+
+    .weather-col {
+      display: flex;
+      flex-direction: column;
+      gap: var(--js-space-2);
+      min-height: 0;
+      min-width: 0;
+    }
+
+    .weather-col-main {
+      justify-content: space-between;
+    }
+
+    .weather-col-graph {
+      border-left: 1px solid var(--js-stroke-soft);
+      justify-content: flex-start;
+      padding-left: 14px;
+    }
+  }
+
+  .weather-graph-stack {
+    display: grid;
+    gap: var(--js-space-1);
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .weather-summary {
+    color: var(--js-fg-muted);
+    font: var(--js-type-caption);
+    margin: 0;
   }
 
   .weather-hero {
@@ -455,46 +557,7 @@
     background: var(--js-fill-control);
   }
 
-  /* ---- 12 hour curve */
-  .weather-curve {
-    display: block;
-    flex: 0 0 auto;
-    height: auto;
-    overflow: visible;
-    width: 100%;
-  }
-
-  .weather-curve-area {
-    fill: var(--island-curve);
-    opacity: 0.12;
-  }
-
-  .weather-curve-line {
-    fill: none;
-    stroke: var(--island-curve);
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    stroke-width: 2;
-  }
-
-  .weather-curve-dot {
-    fill: var(--js-fg-strong);
-  }
-
-  .weather-curve-temp,
-  .weather-curve-hour {
-    font: var(--js-type-caption);
-  }
-
-  .weather-curve-temp {
-    fill: var(--js-fg);
-  }
-
-  .weather-curve-hour {
-    fill: var(--js-fg-subtle);
-  }
-
-  /* ---- five days */
+  /* ---- day rows: name, condition, peak chance (20% or more), low, range bar (with now on today), high */
   .weather-days {
     display: grid;
     list-style: none;
@@ -508,7 +571,7 @@
     column-gap: var(--js-space-2);
     display: grid;
     font: var(--js-type-caption);
-    grid-template-columns: 3rem 1.25rem 2rem minmax(0, 1fr) 2rem;
+    grid-template-columns: 2.6rem 1.125rem 2.4rem 2rem minmax(0, 1fr) 2rem;
     height: var(--js-space-6);
   }
 
@@ -518,6 +581,15 @@
 
   .weather-day-name {
     color: var(--js-fg);
+  }
+
+  .weather-day-chance {
+    align-items: center;
+    color: var(--js-fg-muted);
+    display: inline-flex;
+    font-variant-numeric: tabular-nums;
+    gap: var(--js-space-0-5);
+    min-width: 0;
   }
 
   .weather-day-low {
@@ -564,8 +636,6 @@
   .weather-tiles {
     display: grid;
     gap: var(--js-space-1);
-    /* Uneven columns: UV is short; wind ("SW · gusts 24") and the sun ("Sunset 4:18 PM") carry the longest lines. */
-    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.8fr) minmax(0, 1.04fr) minmax(0, 1.08fr);
   }
 
   .weather-tile {
@@ -600,15 +670,36 @@
   }
 
   .weather-tile-detail {
+    align-items: center;
     color: var(--js-fg-muted);
+    display: flex;
+    gap: var(--js-space-1);
     min-height: var(--js-leading-caption);
   }
 
+  /* AQI level dot: always beside the category text, never colour alone. */
+  /* The status tokens are light-dark() pairs; the sky behind the tiles is always dark, so the dot resolves the dark ones. */
+  .weather-aqi-dot {
+    border-radius: var(--js-radius-full);
+    color-scheme: dark;
+    flex: 0 0 auto;
+    height: 7px;
+    width: 7px;
+  }
+
+  .weather-aqi-dot[data-aqi-level='good'] { background: var(--js-status-success); }
+  .weather-aqi-dot[data-aqi-level='moderate'] { background: var(--js-status-warning); }
+  .weather-aqi-dot[data-aqi-level='sensitive'] { background: color-mix(in oklch, var(--js-status-warning), var(--js-status-error)); }
+  .weather-aqi-dot[data-aqi-level='unhealthy'] { background: var(--js-status-error); }
+
   /* ---- footer */
+  /* The right padding keeps the unit toggle clear of the panel's resize grip in the bottom-right corner. */
   .weather-footer {
     align-items: center;
     display: flex;
+    flex: 0 0 auto;
     gap: var(--js-space-2);
+    padding-inline-end: 18px;
   }
 
   .weather-updated {
@@ -737,23 +828,14 @@
       color: CanvasText;
     }
 
-    .weather-curve-line {
-      stroke: CanvasText;
-    }
-
-    .weather-curve-area {
-      display: none;
-    }
-
-    .weather-curve-temp,
-    .weather-curve-hour,
-    .weather-curve-dot {
-      fill: CanvasText;
+    .weather-col-graph {
+      border-color: CanvasText;
     }
 
     .weather-day-range i,
     .weather-precip-bars i,
-    .weather-precip-dot.is-wet {
+    .weather-precip-dot.is-wet,
+    .weather-aqi-dot {
       background: CanvasText;
       forced-color-adjust: none;
     }

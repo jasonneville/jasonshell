@@ -5,6 +5,7 @@ import { setUiStateClientForTests, uiState } from '../../src/lib/uiState';
 import { createWeatherHarness, media, pinDate, stateWith, type WeatherHarness } from '../support/weatherPanelHarness';
 import { NOW_MS, SEATTLE, TOKYO } from '../support/weatherFixtures';
 import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
+import { useDefaultWindow } from '../support/panelSize';
 
 // Island panel carousel (direction G): Media + Weather tabs in the fixed 380x600 `island-panel` window.
 //  * role="dialog" aria-label="Media and weather". Header row (`data-testid="island-carousel-header"`): neighbour button
@@ -24,6 +25,7 @@ import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
 let h: WeatherHarness;
 
 beforeEach(() => {
+  useDefaultWindow(); // jsdom reports 1024x768: pin the default 380x600 flyout as the fallback panel size
   pinDate(NOW_MS);
   h = createWeatherHarness({ weather: stateWith([SEATTLE], { units: 'metric' }) });
 });

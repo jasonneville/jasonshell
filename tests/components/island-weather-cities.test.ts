@@ -5,6 +5,7 @@ import { setUiStateClientForTests, uiState } from '../../src/lib/uiState';
 import { createWeatherHarness, pinDate, stateWith, type WeatherHarness } from '../support/weatherPanelHarness';
 import { LONDON, NOW_MS, SEATTLE, SPRINGFIELD_IL, SPRINGFIELD_MO, SPRINGFIELD_OR, TOKYO, numberedCity } from '../support/weatherFixtures';
 import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
+import { useDefaultWindow } from '../support/panelSize';
 
 // City manager sheet of the Weather tab. While cities exist it is reached through the city picker: the hero city button ("<city>.
 // Change city") opens the "Saved cities" slide-over whose "Manage cities…" button closes it and opens `role="dialog"
@@ -22,6 +23,7 @@ import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
 let h: WeatherHarness;
 
 beforeEach(() => {
+  useDefaultWindow(); // jsdom reports 1024x768: pin the default 380x600 flyout as the fallback panel size
   pinDate(NOW_MS);
   h = createWeatherHarness({ weather: stateWith([SEATTLE, TOKYO], { units: 'metric', lastTab: 'weather' }) });
 });

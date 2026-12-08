@@ -21,7 +21,8 @@
 //!     `fn air_quality_url(latitude: f64, longitude: f64) -> String` (fixed hosts, percent-encoded values).
 //!   * `fn parse_geocoding(body: &[u8]) -> Result<Vec<WeatherCity>, WeatherError>`
 //!   * `fn parse_forecast(body: &[u8], now_ms: i64) -> Result<WeatherForecast, WeatherError>` (`aqi` is `None` here)
-//!   * `fn parse_air_quality(body: &[u8]) -> Option<u16>` (never fails the forecast)
+//!   * `fn parse_air_quality(body: &[u8]) -> AirQuality` (never fails the forecast) and
+//!     `fn join_hourly_aqi(&mut [HourlyPoint], &AirQuality)` (exact local-time match, else `None`)
 //!   * `fn apply_weather_state(store: &crate::ui_state::UiStateStore, value: serde_json::Value,
 //!     expected_revision: Option<u64>) -> Result<u64, IpcError>`: what `save_weather_state` does inside
 //!     `run_blocking_ipc`: validates, writes ONLY the `weather` section, returns the new section revision. `Some(rev)` is
@@ -53,9 +54,9 @@ fn pad(n: usize) -> String {
     format!("{n:02}")
 }
 
-/// A valid Open-Meteo forecast: 6 days of hourly data from midnight, `current.time` 14:15 on 2026-12-07 (Seattle, UTC-8).
+/// A valid Open-Meteo forecast: 7 days of hourly data from midnight, `current.time` 14:15 on 2026-12-07 (Seattle, UTC-8).
 fn forecast_json() -> Value {
-    let hours = 6 * 24;
+    let hours = 7 * 24;
     let day = |index: usize| format!("2026-12-{}", pad(7 + index));
     let hourly_time: Vec<String> = (0..hours)
         .map(|h| format!("{}T{}:00", day(h / 24), pad(h % 24)))
@@ -74,14 +75,26 @@ fn forecast_json() -> Value {
             "weather_code": 61, "is_day": 1, "wind_speed_10m": 14.2, "wind_direction_10m": 225,
             "wind_gusts_10m": 24.4, "uv_index": 4.1
         },
-        "hourly": { "time": hourly_time, "temperature_2m": temps, "weather_code": codes, "precipitation_probability": probs },
+        "hourly": {
+            "time": hourly_time, "temperature_2m": temps, "weather_code": codes, "precipitation_probability": probs,
+            "apparent_temperature": (0..hours).map(|h| 9.0 + h as f64 * 0.5).collect::<Vec<_>>(),
+            "is_day": (0..hours).map(|h| if (8..17).contains(&(h % 24)) { 1 } else { 0 }).collect::<Vec<_>>(),
+            "precipitation": (0..hours).map(|h| if h % 24 == 15 { 1.3 } else { 0.0 }).collect::<Vec<_>>(),
+            "wind_speed_10m": (0..hours).map(|h| 10.0 + (h % 24) as f64).collect::<Vec<_>>(),
+            "wind_direction_10m": (0..hours).map(|h| ((h % 24) * 15) as u32).collect::<Vec<_>>(),
+            "wind_gusts_10m": (0..hours).map(|h| 20.0 + (h % 24) as f64).collect::<Vec<_>>(),
+            "uv_index": (0..hours).map(|h| (h % 12) as f64 * 0.5).collect::<Vec<_>>(),
+            "relative_humidity_2m": (0..hours).map(|h| 40 + (h % 24) as u32).collect::<Vec<_>>(),
+            "cloud_cover": (0..hours).map(|h| (h % 101) as u32).collect::<Vec<_>>()
+        },
         "daily": {
-            "time": (0..6).map(day).collect::<Vec<_>>(),
-            "weather_code": [61, 3, 0, 2, 63, 71],
-            "temperature_2m_max": [22.0, 15.0, 19.0, 17.0, 14.0, 3.0],
-            "temperature_2m_min": [12.0, 9.0, 5.0, 8.0, 10.0, -2.0],
-            "sunrise": (0..6).map(|i| format!("{}T07:46", day(i))).collect::<Vec<_>>(),
-            "sunset": (0..6).map(|i| format!("{}T16:18", day(i))).collect::<Vec<_>>()
+            "time": (0..7).map(day).collect::<Vec<_>>(),
+            "weather_code": [61, 3, 0, 2, 63, 71, 45],
+            "temperature_2m_max": [22.0, 15.0, 19.0, 17.0, 14.0, 3.0, 5.0],
+            "temperature_2m_min": [12.0, 9.0, 5.0, 8.0, 10.0, -2.0, 0.0],
+            "sunrise": (0..7).map(|i| format!("{}T07:46", day(i))).collect::<Vec<_>>(),
+            "sunset": (0..7).map(|i| format!("{}T16:18", day(i))).collect::<Vec<_>>(),
+            "precipitation_probability_max": [90, 40, 0, 10, 80, 100, 55]
         },
         "minutely_15": {
             "time": (0..8).map(|i| format!("2026-12-07T{}:{}", pad(14 + (i * 15 + 15) / 60), pad((i * 15 + 15) % 60))).collect::<Vec<_>>(),
@@ -231,10 +244,10 @@ fn the_forecast_url_asks_for_exactly_the_contract_fields() {
         "latitude=47.6062",
         "longitude=-122.3321",
         "timezone=auto",
-        "forecast_days=6",
+        "forecast_days=7",
         "current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index",
-        "hourly=temperature_2m,weather_code,precipitation_probability",
-        "daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset",
+        "hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,relative_humidity_2m,cloud_cover",
+        "daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max",
         "minutely_15=precipitation",
         "forecast_minutely_15=8",
         "wind_speed_unit=kmh",
@@ -256,7 +269,14 @@ fn the_air_quality_url_is_fixed_and_optional_fields_only() {
         url.contains("latitude=47.6062") && url.contains("longitude=-122.3321"),
         "{url}"
     );
-    assert!(url.contains("current=us_aqi"), "{url}");
+    for part in [
+        "timezone=auto",
+        "forecast_days=2",
+        "current=us_aqi",
+        "hourly=us_aqi",
+    ] {
+        assert!(url.contains(part), "missing `{part}` in {url}");
+    }
 }
 
 // ---- geocoding parse --------------------------------------------------------------------------
@@ -465,18 +485,200 @@ fn minutely_keeps_the_eight_quarter_hour_slots() {
 }
 
 #[test]
-fn daily_has_six_days_with_ranges_and_sun_times() {
+fn hourly_carries_the_graph_fields() {
+    let value = parsed();
+    let hour = &value["hourly"][0];
+    assert_eq!(hour["feelsC"].as_f64(), Some(16.0));
+    assert_eq!(hour["isDay"], true);
+    assert_eq!(hour["precipMm"].as_f64(), Some(0.0));
+    assert_eq!(hour["windKmh"].as_f64(), Some(24.0));
+    assert_eq!(hour["windDirDeg"].as_f64(), Some(210.0));
+    assert_eq!(hour["gustKmh"].as_f64(), Some(34.0));
+    assert_eq!(hour["uv"].as_f64(), Some(1.0));
+    assert_eq!(hour["humidity"].as_f64(), Some(54.0));
+    assert_eq!(hour["cloud"].as_f64(), Some(14.0));
+    assert!(hour["aqi"].is_null(), "aqi only comes from the join");
+    assert_eq!(value["hourly"][1]["precipMm"].as_f64(), Some(1.3));
+    assert_eq!(value["hourly"][12]["isDay"], false, "02:00 next day");
+}
+
+#[test]
+fn hourly_wire_keys_are_exact() {
+    let value = parsed();
+    let mut keys: Vec<&str> = value["hourly"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "aqi",
+            "cloud",
+            "feelsC",
+            "gustKmh",
+            "humidity",
+            "isDay",
+            "precipMm",
+            "precipProb",
+            "tempC",
+            "time",
+            "uv",
+            "weatherCode",
+            "windDirDeg",
+            "windKmh"
+        ]
+    );
+}
+
+#[test]
+fn null_or_missing_optional_hourly_fields_take_their_defaults() {
+    let mut body = forecast_json();
+    for key in [
+        "apparent_temperature",
+        "is_day",
+        "precipitation",
+        "wind_speed_10m",
+        "wind_direction_10m",
+        "wind_gusts_10m",
+        "uv_index",
+        "relative_humidity_2m",
+        "cloud_cover",
+    ] {
+        body["hourly"][key][14] = Value::Null;
+    }
+    let value = serde_json::to_value(parse_forecast(&bytes(&body), NOW).unwrap()).unwrap();
+    let hour = &value["hourly"][0];
+    assert_eq!(hour["feelsC"], hour["tempC"], "feels falls back to temp");
+    assert_eq!(hour["isDay"], true);
+    assert_eq!(hour["precipMm"].as_f64(), Some(0.0));
+    assert_eq!(hour["windKmh"].as_f64(), Some(0.0));
+    assert_eq!(
+        hour["gustKmh"].as_f64(),
+        Some(0.0),
+        "gust falls back to wind"
+    );
+    assert_eq!(hour["windDirDeg"].as_f64(), Some(0.0));
+    assert_eq!(hour["uv"].as_f64(), Some(0.0));
+    assert!(hour["humidity"].is_null());
+    assert!(hour["cloud"].is_null());
+    // wholly missing optional arrays: every hour defaults, the forecast still parses
+    let mut body = forecast_json();
+    for key in [
+        "apparent_temperature",
+        "is_day",
+        "precipitation",
+        "wind_speed_10m",
+        "wind_direction_10m",
+        "wind_gusts_10m",
+        "uv_index",
+        "relative_humidity_2m",
+        "cloud_cover",
+    ] {
+        body["hourly"].as_object_mut().unwrap().remove(key);
+    }
+    let value = serde_json::to_value(parse_forecast(&bytes(&body), NOW).unwrap()).unwrap();
+    assert_eq!(value["hourly"].as_array().unwrap().len(), 24);
+    assert_eq!(value["hourly"][5]["isDay"], true);
+    assert!(value["hourly"][5]["humidity"].is_null());
+    assert!(value["hourly"][5]["cloud"].is_null());
+}
+
+#[test]
+fn implausible_or_mistyped_hourly_fields_are_a_bad_response() {
+    for (key, bad) in [
+        ("precipitation", json!(501)),
+        ("precipitation", json!(-1)),
+        ("wind_speed_10m", json!(501)),
+        ("wind_gusts_10m", json!(601)),
+        ("wind_direction_10m", json!(361)),
+        ("uv_index", json!(31)),
+        ("relative_humidity_2m", json!(101)),
+        ("cloud_cover", json!(-1)),
+        ("apparent_temperature", json!(500)),
+        ("is_day", json!(2)),
+        ("is_day", json!("1")),
+        ("cloud_cover", json!("50")),
+        ("uv_index", json!(true)),
+    ] {
+        let mut body = forecast_json();
+        body["hourly"][key][14] = bad;
+        assert_eq!(
+            parse_forecast(&bytes(&body), NOW).map(|_| ()),
+            Err(WeatherError::BadResponse),
+            "{key}"
+        );
+    }
+    // an optional array of the wrong length or type is bad too
+    let mut body = forecast_json();
+    body["hourly"]["cloud_cover"].as_array_mut().unwrap().pop();
+    assert_eq!(
+        parse_forecast(&bytes(&body), NOW).map(|_| ()),
+        Err(WeatherError::BadResponse)
+    );
+    let mut body = forecast_json();
+    body["hourly"]["uv_index"] = json!("nope");
+    assert_eq!(
+        parse_forecast(&bytes(&body), NOW).map(|_| ()),
+        Err(WeatherError::BadResponse)
+    );
+}
+
+#[test]
+fn daily_has_seven_days_with_ranges_sun_times_and_peak_chance() {
     let value = parsed();
     let daily = value["daily"].as_array().unwrap();
-    assert_eq!(daily.len(), 6);
+    assert_eq!(daily.len(), 7);
     assert_eq!(daily[0]["date"], "2026-12-07");
     assert_eq!(daily[0]["weatherCode"].as_f64(), Some(61.0));
     assert_eq!(daily[0]["maxC"].as_f64(), Some(22.0));
     assert_eq!(daily[0]["minC"].as_f64(), Some(12.0));
     assert_eq!(daily[0]["sunrise"], "2026-12-07T07:46");
     assert_eq!(daily[0]["sunset"], "2026-12-07T16:18");
+    assert_eq!(daily[0]["precipProbMax"].as_u64(), Some(90));
     assert_eq!(daily[5]["minC"].as_f64(), Some(-2.0));
     assert_eq!(daily[5]["date"], "2026-12-12");
+    assert_eq!(daily[6]["date"], "2026-12-13");
+    assert_eq!(daily[6]["precipProbMax"].as_u64(), Some(55));
+}
+
+#[test]
+fn daily_peak_chance_is_optional_and_range_checked() {
+    let mut body = forecast_json();
+    body["daily"]["precipitation_probability_max"][1] = Value::Null;
+    let value = serde_json::to_value(parse_forecast(&bytes(&body), NOW).unwrap()).unwrap();
+    assert!(value["daily"][1]["precipProbMax"].is_null());
+    assert_eq!(value["daily"][0]["precipProbMax"].as_u64(), Some(90));
+    let mut body = forecast_json();
+    body["daily"]
+        .as_object_mut()
+        .unwrap()
+        .remove("precipitation_probability_max");
+    let value = serde_json::to_value(parse_forecast(&bytes(&body), NOW).unwrap()).unwrap();
+    assert!(value["daily"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|d| d["precipProbMax"].is_null()));
+    for bad in [json!(101), json!(-1), json!("90")] {
+        let mut body = forecast_json();
+        body["daily"]["precipitation_probability_max"][2] = bad;
+        assert_eq!(
+            parse_forecast(&bytes(&body), NOW).map(|_| ()),
+            Err(WeatherError::BadResponse)
+        );
+    }
+    let mut body = forecast_json();
+    body["daily"]["precipitation_probability_max"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert_eq!(
+        parse_forecast(&bytes(&body), NOW).map(|_| ()),
+        Err(WeatherError::BadResponse)
+    );
 }
 
 #[test]
@@ -650,27 +852,40 @@ fn the_forecast_wire_shape_has_no_extra_provider_fields() {
 
 // ---- air quality ------------------------------------------------------------------------------
 
-#[test]
-fn air_quality_reads_the_current_us_aqi() {
-    assert_eq!(
-        parse_air_quality(
-            br#"{"current":{"time":"2026-12-07T14:00","interval":3600,"us_aqi":41}}"#
-        ),
-        Some(41)
-    );
-    assert_eq!(parse_air_quality(br#"{"current":{"us_aqi":0}}"#), Some(0));
-    assert_eq!(
-        parse_air_quality(br#"{"current":{"us_aqi":41.4}}"#),
-        Some(41)
-    );
-    assert_eq!(
-        parse_air_quality(br#"{"current":{"us_aqi":160}}"#),
-        Some(160)
-    );
+fn air_body() -> Vec<u8> {
+    bytes(&json!({
+        "current": { "time": "2026-12-07T14:00", "interval": 3600, "us_aqi": 41 },
+        "hourly": {
+            "time": ["2026-12-07T13:00", "2026-12-07T14:00", "2026-12-07T15:00", "2026-12-07T16:00"],
+            "us_aqi": [38, 41.4, null, 160]
+        }
+    }))
 }
 
 #[test]
-fn air_quality_problems_become_none_and_never_an_error() {
+fn air_quality_reads_the_current_and_hourly_us_aqi() {
+    let air = parse_air_quality(&air_body());
+    assert_eq!(air.current, Some(41));
+    assert_eq!(
+        air.hourly,
+        vec![
+            ("2026-12-07T13:00".to_string(), Some(38)),
+            ("2026-12-07T14:00".to_string(), Some(41)),
+            ("2026-12-07T15:00".to_string(), None),
+            ("2026-12-07T16:00".to_string(), Some(160)),
+        ]
+    );
+    assert_eq!(
+        parse_air_quality(br#"{"current":{"us_aqi":0}}"#).current,
+        Some(0)
+    );
+    assert!(parse_air_quality(br#"{"current":{"us_aqi":0}}"#)
+        .hourly
+        .is_empty());
+}
+
+#[test]
+fn air_quality_problems_become_empty_and_never_an_error() {
     for body in [
         &b""[..],
         b"garbage",
@@ -683,22 +898,89 @@ fn air_quality_problems_become_none_and_never_an_error() {
         br#"{"current":{"us_aqi":"41"}}"#,
         br#"{"current":{"us_aqi":-1}}"#,
         br#"{"current":{"us_aqi":1e99}}"#,
+        br#"{"hourly":{"time":["a"],"us_aqi":[1,2]}}"#,
+        br#"{"hourly":{"time":"x","us_aqi":"y"}}"#,
         &[0xff, 0xfe],
     ] {
-        assert_eq!(
-            parse_air_quality(body),
-            None,
-            "{:?}",
-            String::from_utf8_lossy(body)
-        );
+        let air = parse_air_quality(body);
+        assert_eq!(air.current, None, "{:?}", String::from_utf8_lossy(body));
+        assert!(air.hourly.is_empty(), "{:?}", String::from_utf8_lossy(body));
     }
+    let air = parse_air_quality(
+        br#"{"current":{"us_aqi":10},"hourly":{"time":["t1","t2","t3"],"us_aqi":[10,"x",501]}}"#,
+    );
+    assert_eq!(air.current, Some(10));
+    assert_eq!(
+        air.hourly,
+        vec![
+            ("t1".to_string(), Some(10)),
+            ("t2".to_string(), None),
+            ("t3".to_string(), None)
+        ],
+        "bad entries become None, never an error"
+    );
     let mut huge = br#"{"current":{"us_aqi":41}}"#.to_vec();
     huge.extend(std::iter::repeat(b' ').take(MAX_RESPONSE_BYTES));
     assert_eq!(
-        parse_air_quality(&huge),
+        parse_air_quality(&huge).current,
         None,
         "oversized bodies are not parsed"
     );
+}
+
+#[test]
+fn hourly_aqi_joins_on_exact_time_only() {
+    let mut forecast = parse_forecast(&bytes(&forecast_json()), NOW).unwrap();
+    assert!(forecast.hourly.iter().all(|h| h.aqi.is_none()));
+    join_hourly_aqi(&mut forecast.hourly, &parse_air_quality(&air_body()));
+    let aqi = |i: usize| forecast.hourly[i].aqi;
+    assert_eq!(aqi(0), Some(41), "14:00");
+    assert_eq!(aqi(1), None, "15:00 is null upstream");
+    assert_eq!(aqi(2), Some(160), "16:00");
+    assert_eq!(aqi(3), None, "no 17:00 upstream");
+    assert!(forecast.hourly[4..].iter().all(|h| h.aqi.is_none()));
+    // an empty answer leaves everything None
+    let mut forecast = parse_forecast(&bytes(&forecast_json()), NOW).unwrap();
+    join_hourly_aqi(&mut forecast.hourly, &parse_air_quality(b"garbage"));
+    assert!(forecast.hourly.iter().all(|h| h.aqi.is_none()));
+}
+
+#[test]
+fn hourly_aqi_join_keeps_a_repeated_dst_hour_apart_by_offset_index() {
+    let mut forecast = parse_forecast(&bytes(&forecast_json()), NOW).unwrap();
+    for (point, time) in
+        forecast
+            .hourly
+            .iter_mut()
+            .zip(["2026-11-01T01:00", "2026-11-01T01:00", "2026-11-01T02:00"])
+    {
+        point.time = time.to_string();
+    }
+    let air = AirQuality {
+        current: None,
+        hourly: vec![
+            ("2026-11-01T01:00".to_string(), Some(10)),
+            ("2026-11-01T01:00".to_string(), Some(20)),
+            ("2026-11-01T02:00".to_string(), Some(30)),
+        ],
+    };
+    join_hourly_aqi(&mut forecast.hourly, &air);
+    assert_eq!(forecast.hourly[0].aqi, Some(10), "first 01:00");
+    assert_eq!(forecast.hourly[1].aqi, Some(20), "second 01:00");
+    assert_eq!(forecast.hourly[2].aqi, Some(30));
+}
+
+#[test]
+fn hourly_aqi_join_falls_back_to_time_match_when_the_series_start_differently() {
+    let mut forecast = parse_forecast(&bytes(&forecast_json()), NOW).unwrap();
+    let first = forecast.hourly[1].time.clone();
+    let air = AirQuality {
+        current: None,
+        hourly: vec![("2000-01-01T00:00".to_string(), Some(1)), (first, Some(77))],
+    };
+    join_hourly_aqi(&mut forecast.hourly, &air);
+    assert_eq!(forecast.hourly[0].aqi, None);
+    assert_eq!(forecast.hourly[1].aqi, Some(77));
 }
 
 // ---- errors -----------------------------------------------------------------------------------
