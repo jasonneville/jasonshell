@@ -15,7 +15,10 @@ fn admin_launch_refuses_any_apps_folder_target() {
         r"SHELL:APPSFOLDER\Foo.exe",
         r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
     ] {
-        assert!(validate_admin_launch_target(bad).is_err(), "{bad} must be refused");
+        assert!(
+            validate_admin_launch_target(bad).is_err(),
+            "{bad} must be refused"
+        );
     }
 }
 

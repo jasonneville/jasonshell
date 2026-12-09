@@ -146,7 +146,11 @@ fn sb04_two_shortcuts_to_same_exe_with_different_args_stay_two_rows() {
     let entries = build_app_index(vec![root_for(dir.clone())], 100);
 
     fs::remove_dir_all(&dir).ok();
-    assert_eq!(entries.len(), 2, "same exe, different args must not collapse: {entries:?}");
+    assert_eq!(
+        entries.len(),
+        2,
+        "same exe, different args must not collapse: {entries:?}"
+    );
     let mut args = entries
         .iter()
         .map(|entry| entry.arguments.trim().to_string())
@@ -183,18 +187,30 @@ fn sb04_indexed_entry_keeps_lnk_path_and_target_as_hint_and_row_launches_lnk() {
     );
     let row = results.first().expect("row");
     assert_eq!(open_app_path(row), lnk.display().to_string());
-    assert_eq!(row.path.as_deref(), Some(lnk.display().to_string().as_str()));
+    assert_eq!(
+        row.path.as_deref(),
+        Some(lnk.display().to_string().as_str())
+    );
 }
 
 #[test]
 fn sb04_pure_app_row_action_path_is_entry_path_not_target() {
-    let mut item = entry("Discord", r"C:\Users\me\Start Menu\Discord.lnk", "--processStart Discord.exe");
-    item.target = Some(PathBuf::from(r"C:\Users\me\AppData\Local\Discord\Update.exe"));
+    let mut item = entry(
+        "Discord",
+        r"C:\Users\me\Start Menu\Discord.lnk",
+        "--processStart Discord.exe",
+    );
+    item.target = Some(PathBuf::from(
+        r"C:\Users\me\AppData\Local\Discord\Update.exe",
+    ));
 
     let row = rank_apps(&[item], "discord", 1).pop().unwrap();
 
     assert_eq!(open_app_path(&row), r"C:\Users\me\Start Menu\Discord.lnk");
-    assert_ne!(open_app_path(&row), r"C:\Users\me\AppData\Local\Discord\Update.exe");
+    assert_ne!(
+        open_app_path(&row),
+        r"C:\Users\me\AppData\Local\Discord\Update.exe"
+    );
 }
 
 #[test]
@@ -214,15 +230,26 @@ fn sb04_dedupe_key_includes_arguments() {
     );
     assert_eq!(
         app_dedupe_key(path, "--processStart Slack.exe"),
-        app_dedupe_key(Path::new(r"c:\apps\UPDATE.exe"), "  --processStart Slack.exe ")
+        app_dedupe_key(
+            Path::new(r"c:\apps\UPDATE.exe"),
+            "  --processStart Slack.exe "
+        )
     );
     assert_ne!(app_dedupe_key(path, ""), app_dedupe_key(path, "--x"));
 }
 
 #[test]
 fn sb04_identity_collapse_keeps_same_title_with_different_args() {
-    let a = entry("Chrome", r"C:\SM1\Chrome.lnk", "--profile-directory=Default");
-    let b = entry("Chrome", r"C:\SM2\Chrome.lnk", "--profile-directory=\"Profile 1\"");
+    let a = entry(
+        "Chrome",
+        r"C:\SM1\Chrome.lnk",
+        "--profile-directory=Default",
+    );
+    let b = entry(
+        "Chrome",
+        r"C:\SM2\Chrome.lnk",
+        "--profile-directory=\"Profile 1\"",
+    );
 
     let collapsed = collapse_duplicate_app_identities(vec![a, b]);
 
@@ -349,7 +376,10 @@ fn sb05_apps_folder_item_duplicating_indexed_lnk_by_title_is_skipped() {
     assert_eq!(merged.len(), 2, "{titles:?}");
     assert!(titles.contains(&"Windows Terminal"));
     assert!(titles.contains(&"Calculator"));
-    let terminal = merged.iter().find(|e| e.title == "Windows Terminal").unwrap();
+    let terminal = merged
+        .iter()
+        .find(|e| e.title == "Windows Terminal")
+        .unwrap();
     assert_eq!(terminal.path, PathBuf::from(r"C:\SM\Windows Terminal.lnk"));
 }
 
@@ -474,9 +504,15 @@ fn sb09_tracker_coalesces_event_burst_into_one_refresh() {
         tracker.note_change(1_000 + i * 100); // last event at 1_900
     }
 
-    assert!(!tracker.take_refresh(2_300), "burst keeps extending the window");
+    assert!(
+        !tracker.take_refresh(2_300),
+        "burst keeps extending the window"
+    );
     assert!(tracker.take_refresh(2_400));
-    assert!(!tracker.take_refresh(9_999), "burst yields exactly one refresh");
+    assert!(
+        !tracker.take_refresh(9_999),
+        "burst yields exactly one refresh"
+    );
     assert!(!tracker.is_dirty());
 }
 
@@ -578,15 +614,23 @@ fn old_v2_persisted_index_without_new_fields_still_loads() {
     )
     .unwrap();
 
-    let loaded = read_persisted_app_index(&path).unwrap().expect("old cache loads");
+    let loaded = read_persisted_app_index(&path)
+        .unwrap()
+        .expect("old cache loads");
 
     fs::remove_dir_all(&dir).ok();
-    assert_eq!(loaded.indexed_at_epoch_secs, 0, "v2 stamp is discarded so the first search refreshes");
+    assert_eq!(
+        loaded.indexed_at_epoch_secs, 0,
+        "v2 stamp is discarded so the first search refreshes"
+    );
     assert_eq!(loaded.entries.len(), 1);
     assert_eq!(loaded.entries[0].arguments, "");
     assert_eq!(loaded.entries[0].aumid, None);
     assert_eq!(loaded.entries[0].target, None);
-    assert_eq!(loaded.entries[0].path, PathBuf::from(r"C:\Apps\Spotify.exe"));
+    assert_eq!(
+        loaded.entries[0].path,
+        PathBuf::from(r"C:\Apps\Spotify.exe")
+    );
 }
 
 #[test]
@@ -594,7 +638,11 @@ fn persisted_index_round_trips_new_identity_fields() {
     let dir = unique_dir("round-trip");
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join(APP_INDEX_CACHE_FILE);
-    let mut item = entry("Discord", r"C:\SM\Discord.lnk", "--processStart Discord.exe");
+    let mut item = entry(
+        "Discord",
+        r"C:\SM\Discord.lnk",
+        "--processStart Discord.exe",
+    );
     item.target = Some(PathBuf::from(r"C:\Apps\Update.exe"));
     let store = app_entry_from_apps_folder_item("Calculator", AUMID_CALC).unwrap();
     write_persisted_app_index(&path, &cache_of(vec![item, store], 5)).unwrap();
@@ -615,7 +663,11 @@ fn unknown_future_persisted_version_is_still_rejected() {
     let dir = unique_dir("future-format");
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join(APP_INDEX_CACHE_FILE);
-    fs::write(&path, br#"{"version":99,"indexedAtEpochSecs":1,"entries":[]}"#).unwrap();
+    fs::write(
+        &path,
+        br#"{"version":99,"indexedAtEpochSecs":1,"entries":[]}"#,
+    )
+    .unwrap();
 
     let read = read_persisted_app_index(&path);
 
@@ -639,7 +691,11 @@ fn watch_backoff_is_capped_exponential_and_never_gives_up() {
     assert_eq!(next_watch_backoff(3), Duration::from_secs(40));
     assert_eq!(next_watch_backoff(6), Duration::from_secs(300));
     assert_eq!(next_watch_backoff(50), Duration::from_secs(300));
-    assert_eq!(next_watch_backoff(u32::MAX), Duration::from_secs(300), "no overflow");
+    assert_eq!(
+        next_watch_backoff(u32::MAX),
+        Duration::from_secs(300),
+        "no overflow"
+    );
 }
 
 #[test]
@@ -712,8 +768,14 @@ fn windows_apps_target_behind_lnk_is_deprioritised_in_should_replace_entry() {
     let via_wa = windows_apps_lnk("Spotify", r"C:\SM1", Some(wa_target), 1_600);
     let native = windows_apps_lnk("Spotify", r"C:\SM2", Some(r"C:\Apps\Spotify.exe"), 1_500);
 
-    assert!(should_replace_entry(&via_wa, &native), "native replaces WindowsApps-backed lnk");
-    assert!(!should_replace_entry(&native, &via_wa), "WindowsApps-backed lnk never replaces native");
+    assert!(
+        should_replace_entry(&via_wa, &native),
+        "native replaces WindowsApps-backed lnk"
+    );
+    assert!(
+        !should_replace_entry(&native, &via_wa),
+        "WindowsApps-backed lnk never replaces native"
+    );
 }
 
 #[test]
@@ -757,5 +819,8 @@ fn change_noted_after_debounce_loop_decided_to_exit_is_not_lost() {
     // saw pending=true and did not spawn a new timer).
     t.note_change(10);
 
-    assert!(debounce_needs_restart(&t), "exit path must re-check and re-arm");
+    assert!(
+        debounce_needs_restart(&t),
+        "exit path must re-check and re-arm"
+    );
 }

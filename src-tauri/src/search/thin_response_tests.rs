@@ -41,10 +41,17 @@ fn complete_progress_emitted_empties_results_and_flags_delivery() {
         .iter()
         .find(|payload| payload.phase == SearchProgressPhase::Complete)
         .expect("a Complete progress payload is emitted");
-    assert_eq!(complete.results.len(), full.results.len(), "Complete carries every final row");
+    assert_eq!(
+        complete.results.len(),
+        full.results.len(),
+        "Complete carries every final row"
+    );
 
     let thin = thin_final_response(full.clone(), true);
-    assert!(thin.results.is_empty(), "rows live only in the Complete progress payload");
+    assert!(
+        thin.results.is_empty(),
+        "rows live only in the Complete progress payload"
+    );
     assert_eq!(json(&thin)["resultsDelivered"], Value::Bool(true));
     assert_eq!(thin.sequence, full.sequence);
     assert_eq!(thin.query, full.query);
@@ -59,10 +66,15 @@ fn complete_progress_emitted_empties_results_and_flags_delivery() {
 fn no_complete_progress_keeps_full_rows_and_does_not_claim_delivery() {
     let (full, _) = run("display settings", 43);
     let unchanged = thin_final_response(full.clone(), false);
-    assert_eq!(unchanged.results, full.results, "response-only path keeps its rows");
+    assert_eq!(
+        unchanged.results, full.results,
+        "response-only path keeps its rows"
+    );
     let value = json(&unchanged);
     assert!(
-        value.get("resultsDelivered").map_or(true, |flag| flag == &Value::Bool(false)),
+        value
+            .get("resultsDelivered")
+            .map_or(true, |flag| flag == &Value::Bool(false)),
         "flag absent or false when rows travel in the response"
     );
 }
@@ -70,12 +82,18 @@ fn no_complete_progress_keeps_full_rows_and_does_not_claim_delivery() {
 #[test]
 fn superseded_response_is_never_flagged_delivered_and_stays_superseded() {
     let (full, _) = run("display settings", 44);
-    let superseded = SearchEngineResponse { superseded: true, results: Vec::new(), ..full };
+    let superseded = SearchEngineResponse {
+        superseded: true,
+        results: Vec::new(),
+        ..full
+    };
     let thin = thin_final_response(superseded.clone(), true);
     assert!(thin.superseded);
     assert!(thin.results.is_empty());
     assert!(
-        json(&thin).get("resultsDelivered").map_or(true, |flag| flag == &Value::Bool(false)),
+        json(&thin)
+            .get("resultsDelivered")
+            .map_or(true, |flag| flag == &Value::Bool(false)),
         "a superseded request delivered nothing"
     );
 }
@@ -83,12 +101,19 @@ fn superseded_response_is_never_flagged_delivered_and_stays_superseded() {
 #[test]
 fn genuinely_empty_search_with_complete_event_is_still_delivered_not_ambiguous() {
     let (full, progress) = run("zzzzqqqq-no-such-thing-9137", 45);
-    if !progress.iter().any(|payload| payload.phase == SearchProgressPhase::Complete) {
+    if !progress
+        .iter()
+        .any(|payload| payload.phase == SearchProgressPhase::Complete)
+    {
         return;
     }
     let thin = thin_final_response(full, true);
     assert!(thin.results.is_empty());
-    assert_eq!(json(&thin)["resultsDelivered"], Value::Bool(true), "empty is delivered via Complete too");
+    assert_eq!(
+        json(&thin)["resultsDelivered"],
+        Value::Bool(true),
+        "empty is delivered via Complete too"
+    );
 }
 
 #[test]

@@ -84,6 +84,8 @@ export class TerminalPanelController implements TerminalKeyActions {
   private startPromise: Promise<void> | null = null;
   private idleTimer: number | null = null;
   private fitTimer: number | null = null;
+  /** A rail drag of the panel window is running (see setSizeGesture). */
+  private sizeGestureActive = false;
   private releaseListeners: (() => void) | null = null;
   private releaseKeybindings: (() => void) | null = null;
 
@@ -119,7 +121,8 @@ export class TerminalPanelController implements TerminalKeyActions {
       },
       patchSession: (sessionId, patch) => this.registry.patchSession(sessionId, patch),
       sessionEnded: (sessionId) => this.store.patchSession(sessionId, { running: false }),
-      report: reportTerminalError
+      report: reportTerminalError,
+      fitDeferred: () => this.sizeGestureActive
     };
     this.registry.bind(hooks);
   }
@@ -428,6 +431,18 @@ export class TerminalPanelController implements TerminalKeyActions {
     void tick().then(() => {
       if (!this.disposedFlag) this.activeRuntime?.focus();
     });
+  }
+
+  /**
+   * The panel's rail drag started (`true`) or ended (`false`). While it runs every refit and PTY resize waits; at the
+   * end each live pane forgets its last reported size and the visible panes refit and report once.
+   */
+  setSizeGesture(active: boolean): void {
+    if (this.sizeGestureActive === active) return;
+    this.sizeGestureActive = active;
+    if (active || this.disposedFlag) return;
+    for (const runtime of this.registry.live()) runtime.invalidateSize();
+    void this.resizeAllVisible();
   }
 
   private resizeAllVisible(): Promise<unknown> {

@@ -1,4 +1,5 @@
-//! Lazy window registry: twelve surfaces are created on first use, not at startup.
+//! Lazy window registry: every surface except the two bars and the search panel is created on
+//! first use, not at startup.
 //!
 //! `policy.rs` is the pure state machine (single flight, instance ids, pending open,
 //! idle clock, exit admission). This file is the glue that owns Tauri, the UI-thread hop,
@@ -30,18 +31,18 @@
 //!
 //! # Teardown
 //!
-//! Stateless flyouts ([`policy::IDLE_TEARDOWN_LABELS`]) are destroyed after ten minutes
-//! hidden. The one timer thread sleeps until the earliest deadline (it has none while
+//! Stateless surfaces ([`policy::IDLE_TEARDOWN_LABELS`]) are destroyed after ten minutes
+//! hidden. Before that, the same timer drops a hidden window's WebView2 residency
+//! ([`policy::INVISIBLE_LABELS`], [`policy::LOW_MEMORY_LABELS`]): the controller goes invisible
+//! two seconds after the hide and the memory target LOW after a minute; every open restores both
+//! on the UI thread before its payload is replayed. All of it is best effort. The one timer thread sleeps until the earliest deadline (it has none while
 //! everything is shown, ready or absent), re-checks on the UI thread that the window is
 //! hidden and no surface-specific hold is active, and stops when graceful exit begins.
 //!
-//! # Prewarm
-//!
-//! [`schedule_prewarm`] (called once, last in setup, after every state the create path needs is managed) builds the kept-alive windows the
-//! user opens from the bar ([`policy::PREWARM_LABELS`]) hidden, after an idle delay and staggered, so
-//! the first click finds a ready renderer. It goes through [`prepare`], so it shares single flight with
-//! user opens; a label that exists or is being created is skipped, an error is logged and the next
-//! label still runs, and nothing is built once exit began. Stateless flyouts are never prewarmed.
+//! Nothing is prewarmed: a surface the user never opens costs no renderer, and the first open
+//! pays one cold build (about 150-250 ms). [`prepare`] builds a window without opening it for
+//! the callers that must not stretch a lock with the build, and for state that is only
+//! consumed once a renderer has registered (the Quick Command banner).
 //!
 //! # Locks
 //!
@@ -54,7 +55,9 @@ mod policy;
 mod glue_tests;
 
 use crate::ipc::{main_thread::run_on_main, IpcError};
-use policy::{EnsureStep, InstanceId, Millis, OpenStep, ReadyStep, Refusal, Registry};
+use policy::{
+    EnsureStep, InstanceId, Millis, OpenStep, ReadyStep, Refusal, Registry, Restore, Stage,
+};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
@@ -73,6 +76,8 @@ const OPEN_ATTEMPTS: usize = 3;
 const DESTROY_WAIT: Duration = Duration::from_secs(2);
 /// Slack on top of the ready fallback for [`prepare`], so the fallback fires first.
 const READY_GRACE: Duration = Duration::from_millis(500);
+/// How often the timer re-checks while every due teardown is still in flight on the UI thread.
+const IN_FLIGHT_POLL: Duration = Duration::from_millis(50);
 
 /// A pending open: runs once with the live window, or is dropped (cancelled).
 type Job<R> = Box<dyn FnOnce(&WebviewWindow<R>) + Send + 'static>;
@@ -89,6 +94,36 @@ pub(crate) struct Hooks<R: Runtime> {
     pub after_create: fn(&WebviewWindow<R>) -> Result<(), String>,
     /// Runs on the UI thread before an idle teardown; true keeps the window.
     pub teardown_blocked: fn(&AppHandle<R>, &str) -> bool,
+    /// Runs when a lazy window's document starts (re)loading, with the window's label. `None`
+    /// installs no page-load handler at all.
+    pub page_started: Option<fn(&AppHandle<R>, &str)>,
+    /// What the registry does to a hidden window's WebView2 controller (best effort, UI thread).
+    pub residency: Residency<R>,
+}
+
+/// Seams for the WebView2 controller calls of a hidden window: `IsVisible` and the memory target.
+/// Every setter is best effort: an `Err` is logged and never blocks an open or a hide.
+pub(crate) struct Residency<R: Runtime> {
+    /// The window is still on screen (an exit motion in flight): its controller is left alone.
+    pub is_shown: fn(&WebviewWindow<R>) -> bool,
+    /// Controller `SetIsVisible`.
+    pub set_visible: fn(&WebviewWindow<R>, bool) -> Result<(), String>,
+    /// `SetMemoryUsageTargetLevel`: `true` is LOW, `false` is NORMAL.
+    pub set_memory_low: fn(&WebviewWindow<R>, bool) -> Result<(), String>,
+}
+
+impl<R: Runtime> Residency<R> {
+    /// No controller access (the mock runtime, a non-Windows build): the setters do nothing. `is_shown`
+    /// follows the real window state, so idle teardown still works where there is a real window; a
+    /// runtime that reports every window visible (the mock) never stages or tears down.
+    #[cfg(any(not(windows), test))]
+    pub(crate) const fn inert() -> Self {
+        Residency {
+            is_shown: |window| window.is_visible().unwrap_or(true),
+            set_visible: |_, _| Ok(()),
+            set_memory_low: |_, _| Ok(()),
+        }
+    }
 }
 
 struct Shared<R: Runtime> {
@@ -99,6 +134,8 @@ struct Shared<R: Runtime> {
     settled: Condvar,
     origin: Instant,
     hooks: Hooks<R>,
+    /// Teardowns handed to the UI thread and not finished: the timer does not dispatch them twice.
+    teardowns: Mutex<Vec<(&'static str, InstanceId)>>,
 }
 
 /// Managed state. Cheap to clone out of the app (`Arc`).
@@ -110,6 +147,27 @@ impl<R: Runtime> Shared<R> {
         self.registry
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Claims a due teardown for dispatch. False while an earlier dispatch is still in flight.
+    fn claim_teardown(&self, label: &'static str, instance: InstanceId) -> bool {
+        let mut inflight = self
+            .teardowns
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if inflight.contains(&(label, instance)) {
+            return false;
+        }
+        inflight.push((label, instance));
+        true
+    }
+
+    fn release_teardown(&self, label: &'static str, instance: InstanceId) {
+        self.teardowns
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .retain(|claim| *claim != (label, instance));
+        self.timer.notify_all();
     }
 
     fn now(&self) -> Millis {
@@ -149,6 +207,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>, hooks: Hooks<R>) -> Result
         settled: Condvar::new(),
         origin: Instant::now(),
         hooks,
+        teardowns: Mutex::new(Vec::new()),
     });
     let timer_app = app.clone();
     let timer_shared = shared.clone();
@@ -222,6 +281,9 @@ where
                 if !shared.lock().open_is_current(label, generation) {
                     return; // dropping `done` completes the open as cancelled
                 }
+                // A window made invisible or LOW while hidden is brought back before anything is
+                // replayed or shown, so the first paint is never blank.
+                restore_residency(&shared, window);
                 let result = catch_unwind(AssertUnwindSafe(|| run(window)))
                     .unwrap_or_else(|_| Err(IpcError::internal("window open panicked")));
                 if result.is_err() {
@@ -341,6 +403,7 @@ const ORDERED_SHOWS: &[(&str, &str)] = &[
     ("show_audio_panel", "audio-panel"),
     ("show_calendar_panel", "calendar-panel"),
     ("show_command_panel", "command-panel"),
+    ("show_context_menu_overlay", "context-menu-overlay"),
     ("show_island_panel", "island-panel"),
     ("show_network_card", "network-card"),
     ("show_notification_center", "notification-center"),
@@ -500,6 +563,10 @@ async fn create<R: Runtime>(
         // A window that may sit on a system backdrop is built transparent-capable; every other window
         // is built exactly as before.
         let effect = crate::backdrop::decision_for(&ui, label);
+        let page_started = ui_shared.hooks.page_started.map(|hook| {
+            let page_app = ui.clone();
+            Arc::new(move || hook(&page_app, label)) as Arc<dyn Fn() + Send + Sync>
+        });
         let window = crate::shell_windows::build_lazy_window(
             &ui,
             label,
@@ -507,6 +574,7 @@ async fn create<R: Runtime>(
             crate::shell_windows::LazyBuild {
                 background,
                 backdrop: crate::backdrop::panel_build(effect),
+                page_started,
             },
         )
         .map_err(|error| format!("{label} could not be created: {error}"))?;
@@ -516,7 +584,13 @@ async fn create<R: Runtime>(
         }
         let watch = ui_shared.clone();
         let feed_app = ui.clone();
+        let focus_shared = ui_shared.clone();
+        let focus_window = window.clone();
         window.on_window_event(move |event| {
+            // A window shown by anything but an open (focus is the proof) must not stay invisible.
+            if matches!(event, WindowEvent::Focused(true)) {
+                post_restore_if_needed(&focus_shared, &focus_window);
+            }
             if matches!(event, WindowEvent::Destroyed) {
                 // Its state-feed subscriptions go with it, and only this instance's.
                 crate::state_feed::drop_window(&feed_app, label, instance);
@@ -593,64 +667,6 @@ pub(crate) async fn prepare<R: Runtime>(
     )))
 }
 
-/// Builds each of `labels` hidden, in order, without opening anything. A label that exists or is being
-/// created is skipped without waiting; an error is logged and the next label still runs; after a window
-/// this call built, it sleeps `stagger` (off the async threads) before the next. Never fails.
-pub(crate) async fn prewarm<R: Runtime>(
-    app: &AppHandle<R>,
-    labels: &[&'static str],
-    stagger: Duration,
-) {
-    let Ok(shared) = shared(app) else {
-        return;
-    };
-    for (index, label) in labels.iter().copied().enumerate() {
-        let skip = {
-            let registry = shared.lock();
-            if registry.is_exiting() {
-                return;
-            }
-            registry.query(label).exists || registry.is_creating(label)
-        };
-        if skip {
-            continue;
-        }
-        let started = Instant::now();
-        match prepare(app, label).await {
-            Ok(()) => tracing::debug!(
-                label,
-                prewarm_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                "lazy window prewarmed"
-            ),
-            Err(error) => tracing::warn!(label, "lazy window prewarm failed: {error:?}"),
-        }
-        if !stagger.is_zero() && index + 1 < labels.len() {
-            let _ = crate::ipc::blocking::run_blocking_value("prewarm_stagger", move || {
-                std::thread::sleep(stagger);
-            })
-            .await;
-        }
-    }
-}
-
-/// Starts the idle prewarm of [`policy::PREWARM_LABELS`]. Creates nothing synchronously: the task waits
-/// [`policy::PREWARM_DELAY_MS`] first.
-pub(crate) fn schedule_prewarm<R: Runtime>(app: &AppHandle<R>) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = crate::ipc::blocking::run_blocking_value("prewarm_delay", || {
-            std::thread::sleep(Duration::from_millis(policy::PREWARM_DELAY_MS));
-        })
-        .await;
-        prewarm(
-            &app,
-            policy::PREWARM_LABELS,
-            Duration::from_millis(policy::PREWARM_STAGGER_MS),
-        )
-        .await;
-    });
-}
-
 /// Waits (off the async threads) until `label` is no longer being destroyed.
 async fn wait_for_teardown<R: Runtime>(shared: &Arc<Shared<R>>, label: &'static str) {
     let shared = shared.clone();
@@ -717,7 +733,7 @@ async fn rebuild_if_stale<R: Runtime>(
 /// when graceful exit begins. With no deadline it waits for a wake-up indefinitely.
 fn timer_loop<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared<R>>) {
     loop {
-        let (fallbacks, idle) = {
+        let (fallbacks, idle, stages) = {
             let mut registry = shared.lock();
             loop {
                 if registry.is_exiting() {
@@ -725,11 +741,39 @@ fn timer_loop<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared<R>>) {
                 }
                 let now = shared.now();
                 let fallbacks = registry.fallback_due_open(now);
-                let idle = registry.idle_due(now);
-                if !fallbacks.is_empty() || !idle.is_empty() {
-                    break (fallbacks, idle);
+                let due_idle = registry.idle_due(now);
+                // A teardown already handed to the UI thread is not dispatched again before it ran.
+                let idle: Vec<_> = due_idle
+                    .iter()
+                    .copied()
+                    .filter(|(label, instance)| shared.claim_teardown(label, *instance))
+                    .collect();
+                // A stage is claimed (recorded as applied) here, so it is never due twice; the UI-thread
+                // step gives the claim back when it cannot apply it.
+                let stages: Vec<_> = registry
+                    .stage_due(now)
+                    .into_iter()
+                    .filter(|(label, instance, stage)| {
+                        registry.begin_stage(label, *instance, *stage, now)
+                    })
+                    .collect();
+                if !fallbacks.is_empty() || !idle.is_empty() || !stages.is_empty() {
+                    break (fallbacks, idle, stages);
                 }
-                registry = match registry.next_deadline() {
+                if !due_idle.is_empty() {
+                    // Everything due is in flight on the UI thread: poll, never spin.
+                    registry = shared
+                        .timer
+                        .wait_timeout(registry, IN_FLIGHT_POLL)
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .0;
+                    continue;
+                }
+                let deadline = [registry.next_deadline(), registry.next_stage_deadline()]
+                    .into_iter()
+                    .flatten()
+                    .min();
+                registry = match deadline {
                     None => shared
                         .timer
                         .wait(registry)
@@ -751,10 +795,128 @@ fn timer_loop<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared<R>>) {
                 dispatch(app, fallback.label, job);
             }
         }
+        // Residency before teardown: a window that is both due keeps its order (invisible, LOW, gone).
+        for (label, instance, stage) in stages {
+            apply_stage(app, shared, label, instance, stage);
+        }
         for (label, instance) in idle {
             teardown(app, shared, label, instance);
         }
     }
+}
+
+/// Applies one claimed residency step to a hidden window on the UI thread, after re-checking that the
+/// window is still hidden, the claim still stands (an open that ran first restored it) and no surface
+/// veto holds. A window still on screen (an exit motion), vetoed or gone is not idle after all: the
+/// claim is given back and its clock restarts, exactly like a vetoed teardown.
+fn apply_stage<R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &Arc<Shared<R>>,
+    label: &'static str,
+    instance: InstanceId,
+    stage: Stage,
+) {
+    let ui = app.clone();
+    let step_shared = shared.clone();
+    let queued = app.run_on_main_thread(move || {
+        stage_step(&ui, &step_shared, label, instance, stage);
+    });
+    if queued.is_err() {
+        shared.update(|registry, _| registry.abort_stage(label, instance, stage));
+    }
+}
+
+/// The UI-thread half of [`apply_stage`].
+fn stage_step<R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &Arc<Shared<R>>,
+    label: &'static str,
+    instance: InstanceId,
+    stage: Stage,
+) {
+    let give_back = || {
+        shared.update(|registry, now| {
+            registry.abort_stage(label, instance, stage);
+            registry.touch(label, now);
+        });
+    };
+    let Some(window) = app.get_webview_window(label) else {
+        give_back();
+        return;
+    };
+    let residency = &shared.hooks.residency;
+    if (residency.is_shown)(&window) || (shared.hooks.teardown_blocked)(app, label) {
+        give_back();
+        return;
+    }
+    // An open that ran before this step already restored (and cleared) the claim.
+    if !shared.lock().stage_pending(label, instance, stage) {
+        // Visible again (an open is about to run), or restored already: nothing was applied, so no claim
+        // may linger and keep a later hide from being staged.
+        shared.update(|registry, _| registry.abort_stage(label, instance, stage));
+        return;
+    }
+    let applied = match stage {
+        Stage::Invisible => (residency.set_visible)(&window, false),
+        Stage::LowMemory => (residency.set_memory_low)(&window, true),
+    };
+    if let Err(error) = applied {
+        // Nothing changed: forget the claim (the clock is left alone; the window stays as it was).
+        tracing::warn!(label, ?stage, %error, "hidden window residency step failed");
+        // Back off for one stage delay: a setter that keeps failing is retried at the idle cadence,
+        // never in a loop.
+        shared.update(|registry, now| {
+            registry.abort_stage(label, instance, stage);
+            registry.touch(label, now);
+        });
+    }
+}
+
+/// Undoes what [`apply_stage`] did, on the UI thread, before an open replays its payload. Memory goes
+/// back to NORMAL after the controller is visible again. Each setter is tried twice; a step that still
+/// fails is re-armed, so the next open (or focus) retries it instead of leaving the window invisible.
+fn restore_residency<R: Runtime>(shared: &Arc<Shared<R>>, window: &WebviewWindow<R>) {
+    let label = window.label();
+    let restore: Restore = shared.update(|registry, _| registry.take_restore(label));
+    if restore.is_empty() {
+        return;
+    }
+    let residency = &shared.hooks.residency;
+    let mut failed = Restore::default();
+    if restore.visible {
+        let attempt = || (residency.set_visible)(window, true);
+        if let Err(error) = attempt().or_else(|_| attempt()) {
+            tracing::warn!(label, %error, "window controller could not be made visible again");
+            failed.visible = true;
+        }
+    }
+    if restore.memory {
+        let attempt = || (residency.set_memory_low)(window, false);
+        if let Err(error) = attempt().or_else(|_| attempt()) {
+            tracing::warn!(label, %error, "window memory target could not be restored");
+            failed.memory = true;
+        }
+    }
+    if !failed.is_empty() {
+        shared.update(|registry, _| registry.rearm_restore(label, failed));
+    }
+}
+
+/// A window shown by something other than an open (focus is the proof) must not stay invisible. The
+/// restore is posted to the UI loop instead of running inside the window-event handler, where
+/// `with_webview` would re-enter the runtime.
+fn post_restore_if_needed<R: Runtime>(shared: &Arc<Shared<R>>, window: &WebviewWindow<R>) {
+    let label = window.label().to_owned();
+    if !shared.lock().has_restore(&label) {
+        return;
+    }
+    let app = window.app_handle().clone();
+    let shared = shared.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Some(window) = app.get_webview_window(&label) {
+            restore_residency(&shared, &window);
+        }
+    });
 }
 
 /// Destroys one idle window on the UI thread, after re-checking that nothing holds it.
@@ -766,13 +928,19 @@ fn teardown<R: Runtime>(
 ) {
     let ui = app.clone();
     let shared = shared.clone();
-    let _ = app.run_on_main_thread(move || {
+    let queued_shared = shared.clone();
+    let queued = app.run_on_main_thread(move || {
+        let _release = TeardownRelease {
+            shared: &shared,
+            label,
+            instance,
+        };
         let Some(window) = ui.get_webview_window(label) else {
             shared.update(|registry, _| registry.destroyed(label, instance));
             return;
         };
-        let busy =
-            window.is_visible().unwrap_or(true) || (shared.hooks.teardown_blocked)(&ui, label);
+        let busy = (shared.hooks.residency.is_shown)(&window)
+            || (shared.hooks.teardown_blocked)(&ui, label);
         if busy {
             // Restart the idle clock only: the window is not idle after all, and this is not a hide
             // (it must not cancel an open that arrived meanwhile or clear show tickets).
@@ -787,6 +955,22 @@ fn teardown<R: Runtime>(
             }
         }
     });
+    if queued.is_err() {
+        queued_shared.release_teardown(label, instance);
+    }
+}
+
+/// Gives the in-flight teardown claim back when the UI-thread step ends, whatever way it ends.
+struct TeardownRelease<'a, R: Runtime> {
+    shared: &'a Arc<Shared<R>>,
+    label: &'static str,
+    instance: InstanceId,
+}
+
+impl<R: Runtime> Drop for TeardownRelease<'_, R> {
+    fn drop(&mut self) {
+        self.shared.release_teardown(self.label, self.instance);
+    }
 }
 
 // ------------------------------------------------------------------ the shell's concrete hooks
@@ -797,15 +981,113 @@ impl Hooks<Wry> {
         Hooks {
             after_create: shell_after_create,
             teardown_blocked: shell_teardown_blocked,
+            page_started: Some(shell_page_started),
+            residency: shell_residency(),
         }
     }
+}
+
+/// Controller calls through the vendored wry wrapper (`with_webview`). Windows only; elsewhere inert.
+fn shell_residency() -> Residency<Wry> {
+    #[cfg(windows)]
+    {
+        Residency {
+            is_shown: |window| window.is_visible().unwrap_or(true),
+            set_visible: shell_set_visible,
+            set_memory_low: shell_set_memory_low,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Residency::inert()
+    }
+}
+
+/// `ICoreWebView2Controller::SetIsVisible`. Every caller is on the UI thread, where `with_webview` runs
+/// its closure inline, so the HRESULT is reported back; a closure that was queued instead (another
+/// thread) reports success and logs a failure.
+#[cfg(windows)]
+fn shell_set_visible(window: &WebviewWindow<Wry>, visible: bool) -> Result<(), String> {
+    on_controller(window, move |platform| {
+        // SAFETY: the controller belongs to this live window and the closure runs on its UI thread.
+        unsafe { platform.controller().SetIsVisible(visible) }.map_err(|error| error.to_string())
+    })
+}
+
+/// Set once `ICoreWebView2_19` is found missing (an old runtime): LOW is then never staged again.
+#[cfg(windows)]
+static MEMORY_TARGET_UNSUPPORTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// `ICoreWebView2_19::SetMemoryUsageTargetLevel` (the call the vendored wry wraps in
+/// `set_memory_usage_level`; tauri's `with_webview` hands out the controller, not the wry view).
+#[cfg(windows)]
+fn shell_set_memory_low(window: &WebviewWindow<Wry>, low: bool) -> Result<(), String> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL,
+    };
+    use windows_core::Interface;
+    if MEMORY_TARGET_UNSUPPORTED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    on_controller(window, move |platform| {
+        // 0 = NORMAL, 1 = LOW (`COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL`).
+        let level = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL(i32::from(low));
+        // SAFETY: the controller and its web view belong to this live window; UI thread.
+        let core =
+            unsafe { platform.controller().CoreWebView2() }.map_err(|error| error.to_string())?;
+        let Ok(core) = core.cast::<ICoreWebView2_19>() else {
+            MEMORY_TARGET_UNSUPPORTED.store(true, Ordering::Relaxed);
+            return Ok(());
+        };
+        // SAFETY: as above.
+        unsafe { core.SetMemoryUsageTargetLevel(level) }.map_err(|error| error.to_string())
+    })
+}
+
+/// Runs `call` against the window's controller and returns its result when it ran inline.
+#[cfg(windows)]
+fn on_controller(
+    window: &WebviewWindow<Wry>,
+    call: impl FnOnce(tauri::webview::PlatformWebview) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+    let slot = outcome.clone();
+    window
+        .with_webview(move |platform| {
+            let result = call(platform);
+            if let Err(error) = &result {
+                tracing::warn!(%error, "web view controller call failed");
+            }
+            *slot.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(result);
+        })
+        .map_err(|error| error.to_string())?;
+    let result = outcome
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take();
+    result.unwrap_or(Ok(()))
+}
+
+/// A lazy window's document started loading. Only the Quick Command banner cares: a reload
+/// fences the old document's registration and hides the banner.
+fn shell_page_started(app: &AppHandle<Wry>, label: &str) {
+    #[cfg(windows)]
+    if label == crate::shell_windows::QUICK_COMMAND_NOTIFICATION_LABEL {
+        crate::quick_command_notification::renderer_navigating(app);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, label);
 }
 
 /// Everything startup used to do to these windows once they existed.
 fn shell_after_create(window: &WebviewWindow<Wry>) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use crate::shell_windows::{COMMAND_PANEL_LABEL, SETTINGS_PANEL_LABEL};
+        use crate::shell_windows::{
+            COMMAND_PANEL_LABEL, QUICK_COMMAND_NOTIFICATION_LABEL, SETTINGS_PANEL_LABEL,
+            SPEECH_INDICATOR_LABEL,
+        };
         // Authorization registry: bind this exact window instance (HWND property) so
         // instance-checked commands accept it, like windows built before the runtime.
         let app = window.app_handle();
@@ -826,6 +1108,19 @@ fn shell_after_create(window: &WebviewWindow<Wry>) -> Result<(), String> {
         match window.label() {
             SETTINGS_PANEL_LABEL => crate::settings_panel::install_capture_lifecycle(window),
             COMMAND_PANEL_LABEL => crate::quick_command_notification::panel_created(window),
+            // Click-through, non-activating overlays: a failure destroys the window and fails the open,
+            // never leaves a speech meter or banner that steals focus or swallows clicks.
+            SPEECH_INDICATOR_LABEL => {
+                window
+                    .set_ignore_cursor_events(true)
+                    .map_err(|error| format!("speech indicator click-through: {error}"))?;
+                crate::shell_windows::apply_nonactivating_indicator_style(window)
+                    .map_err(|error| format!("speech indicator style: {error}"))?;
+            }
+            QUICK_COMMAND_NOTIFICATION_LABEL => {
+                crate::shell_windows::apply_nonactivating_indicator_style(window)
+                    .map_err(|error| format!("quick command notification style: {error}"))?;
+            }
             _ => {}
         }
     }
@@ -840,7 +1135,17 @@ fn shell_teardown_blocked(app: &AppHandle<Wry>, label: &str) -> bool {
     match label {
         TASK_PREVIEW_LABEL => crate::task_preview::has_live_thumbnail(app),
         TASK_GALLERY_LABEL => crate::task_gallery::is_open(),
+        // Live telemetry (the process list or System Info scheduler) runs for a shown manager only.
+        #[cfg(windows)]
+        crate::shell_windows::PROCESS_MANAGER_LABEL => {
+            crate::process_manager::telemetry_active(app)
+        }
         QUICK_LAUNCH_PANEL_LABEL => crate::quick_launch_panel::session_active(),
+        // A banner queued, offered or on screen needs this renderer to present it.
+        #[cfg(windows)]
+        crate::shell_windows::QUICK_COMMAND_NOTIFICATION_LABEL => {
+            crate::quick_command_notification::has_pending_banner(app)
+        }
         _ => false,
     }
 }
@@ -863,6 +1168,8 @@ mod tests {
             Hooks {
                 after_create: |_| Ok(()),
                 teardown_blocked: |_, _| false,
+                page_started: None,
+                residency: Residency::inert(),
             },
         )
         .expect("install registry");
@@ -1099,6 +1406,7 @@ mod tests {
         let mut registry: Registry<()> = Registry::new(policy::Config {
             ready_fallback_ms: 100,
             idle_teardown_ms: 50,
+            ..policy::Config::DEFAULT
         });
         let policy::EnsureStep::Create { instance } = registry.ensure(AUDIO, 0) else {
             panic!("create");

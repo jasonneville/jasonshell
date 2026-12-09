@@ -384,3 +384,26 @@ fn a_suppressed_banner_is_dropped_not_queued_and_the_next_one_proceeds() {
     // Nothing queued behind it: the dropped banner is gone for good.
     assert!(!queue.settle_show(&first, true, base));
 }
+
+/// The notification window is lazy and idle-torn-down: `has_work` is what its teardown veto reads, so it
+/// must hold from the moment a completion is admitted until the queue is truly empty.
+#[test]
+fn has_work_holds_while_any_banner_is_queued_or_shown_and_ends_when_the_queue_is_empty() {
+    let t0 = Instant::now();
+    let mut queue = Queue::default();
+    assert!(
+        !queue.has_work(),
+        "an empty queue lets the window be torn down"
+    );
+    assert!(queue.enqueue(target(1), "Build 1".into(), BannerStatus::Success, true));
+    assert!(queue.has_work(), "admitted but not yet offered");
+    let id = queue.offer(t0, true).expect("offered").id.clone();
+    assert!(queue.has_work(), "offered to the renderer");
+    assert!(queue.acknowledge(&id, t0));
+    assert!(queue.settle_show(&id, true, t0));
+    assert!(queue.has_work(), "on screen");
+    assert!(queue.enqueue(target(2), "Build 2".into(), BannerStatus::Failure, true));
+    assert!(queue.has_work(), "one shown and one waiting");
+    queue.clear();
+    assert!(!queue.has_work(), "cleared: nothing left to present");
+}

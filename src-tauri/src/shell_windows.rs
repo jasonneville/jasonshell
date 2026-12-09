@@ -2,6 +2,7 @@ use crate::layout::build_shell_preview_rects;
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::error::Error;
+use std::sync::atomic::{AtomicI32, Ordering};
 use tauri::{
     App, AppHandle, Manager, PhysicalPosition, Runtime, Theme, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Wry,
@@ -27,7 +28,6 @@ pub const SETTINGS_PANEL_LABEL: &str = "settings-panel";
 pub const TRAY_PANEL_LABEL: &str = "tray-panel";
 pub const TERMINAL_PANEL_LABEL: &str = "terminal-panel";
 pub const COMMAND_PANEL_LABEL: &str = "command-panel";
-#[cfg(any(windows, test))]
 pub const QUICK_COMMAND_NOTIFICATION_LABEL: &str =
     crate::contracts::surfaces::QUICK_COMMAND_NOTIFICATION;
 pub const AUDIO_PANEL_LABEL: &str = "audio-panel";
@@ -86,9 +86,7 @@ pub const TERMINAL_PANEL_WIDTH_LOGICAL: f64 = 860.0;
 pub const TERMINAL_PANEL_HEIGHT_LOGICAL: f64 = 520.0;
 pub const COMMAND_PANEL_WIDTH_LOGICAL: f64 = 460.0;
 pub const COMMAND_PANEL_HEIGHT_LOGICAL: f64 = 420.0;
-#[cfg(windows)]
 pub(crate) const QUICK_COMMAND_NOTIFICATION_WIDTH: f64 = 327.0;
-#[cfg(windows)]
 pub(crate) const QUICK_COMMAND_NOTIFICATION_HEIGHT: f64 = 57.0;
 /// Transparent top/left space for the renderer's corner badge.
 #[cfg(windows)]
@@ -120,9 +118,9 @@ pub struct CreatedShellWindows<R: Runtime = Wry> {
     pub bottom: WebviewWindow<R>,
 }
 
-/// Creates the eager windows: both bars, plus the search panel (hotkey latency), the
-/// context-menu overlay and the speech indicator. Every other surface is lazy and
-/// created on first use by `lazy_windows` from [`LAZY_SPECS`].
+/// Creates the eager windows: both bars, plus the search panel (hotkey latency). Every other
+/// surface (the context-menu overlay, the speech indicator and the Quick Command banner included)
+/// is lazy and created on first use by `lazy_windows` from [`LAZY_SPECS`].
 pub fn create_shell_windows<R: Runtime>(app: &mut App<R>) -> AppResult<CreatedShellWindows<R>> {
     let primary_monitor = app
         .primary_monitor()?
@@ -158,93 +156,51 @@ pub fn create_shell_windows<R: Runtime>(app: &mut App<R>) -> AppResult<CreatedSh
     )?;
 
     let _search = build_search_panel_window(app)?;
-    let _context_menu_overlay = build_context_menu_overlay_window(app)?;
-    let _speech_indicator = build_speech_indicator_window(app)?;
 
     Ok(CreatedShellWindows { top, bottom })
 }
 
-fn build_speech_indicator_window<R: Runtime>(app: &mut App<R>) -> AppResult<WebviewWindow<R>> {
-    let primary_monitor = app
-        .primary_monitor()?
-        .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
-    let scale_factor = primary_monitor.scale_factor();
-    let logical_width = f64::from(primary_monitor.size().width) / scale_factor;
-    let logical_x = f64::from(primary_monitor.position().x) / scale_factor + logical_width / 2.0
-        - SPEECH_INDICATOR_WIDTH_LOGICAL / 2.0;
-    let logical_y =
-        (f64::from(primary_monitor.position().y + primary_monitor.size().height as i32)
-            / scale_factor)
-            - BOTTOM_BAR_HEIGHT_LOGICAL
-            - SPEECH_INDICATOR_HEIGHT_LOGICAL;
-    let window = WebviewWindowBuilder::new(
-        app,
-        SPEECH_INDICATOR_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .decorations(false)
-    .focused(false)
-    .inner_size(
-        SPEECH_INDICATOR_WIDTH_LOGICAL,
-        SPEECH_INDICATOR_HEIGHT_LOGICAL,
-    )
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(false)
-    .skip_taskbar(true)
-    .transparent(true)
-    .visible(false)
-    .position(logical_x, logical_y)
-    .title("JasonShell Speech Indicator")
-    .build()?;
-    window.set_ignore_cursor_events(true)?;
-    apply_nonactivating_indicator_style(&window)?;
-    Ok(window)
-}
+/// The bottom AppBar's top edge (physical px) the AppBar last reported, `i32::MIN` until it did.
+/// The speech indicator is lazy: a report that arrives while it does not exist is kept here so the
+/// window is placed correctly the next time it is built.
+static SPEECH_INDICATOR_BOTTOM_TOP: AtomicI32 = AtomicI32::new(i32::MIN);
 
-/// Keeps the noninteractive speech meter directly above the current bottom AppBar.
+/// Keeps the noninteractive speech meter directly above the current bottom AppBar. Records the edge
+/// even when the (lazy) indicator does not exist, so its next build is placed from it.
 pub(crate) fn reposition_speech_indicator(app: &AppHandle, bottom_top: i32) -> AppResult<()> {
+    SPEECH_INDICATOR_BOTTOM_TOP.store(bottom_top, Ordering::Release);
     let Some(indicator) = app.get_webview_window(SPEECH_INDICATOR_LABEL) else {
         return Ok(());
     };
-    let monitor = app
+    place_speech_indicator(&indicator)
+}
+
+/// Places the speech indicator centered on the primary monitor, directly above the bottom bar. The
+/// edge is the AppBar's last report, else the bottom bar window's own top, else the monitor bottom
+/// less the nominal bar height. Never changes visibility.
+pub(crate) fn place_speech_indicator<R: Runtime>(indicator: &WebviewWindow<R>) -> AppResult<()> {
+    let monitor = indicator
         .primary_monitor()?
         .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
     let scale = monitor.scale_factor();
     let width = (SPEECH_INDICATOR_WIDTH_LOGICAL * scale).round() as i32;
     let height = (SPEECH_INDICATOR_HEIGHT_LOGICAL * scale).round() as i32;
+    let recorded = SPEECH_INDICATOR_BOTTOM_TOP.load(Ordering::Acquire);
+    let bottom_top = if recorded != i32::MIN {
+        recorded
+    } else if let Some(bar) = indicator
+        .app_handle()
+        .get_webview_window(BOTTOM_BAR_LABEL)
+        .and_then(|bar| bar.outer_position().ok())
+    {
+        bar.y
+    } else {
+        monitor.position().y + monitor.size().height as i32
+            - (BOTTOM_BAR_HEIGHT_LOGICAL * scale).round() as i32
+    };
     let x = monitor.position().x + (monitor.size().width as i32 - width) / 2;
     indicator.set_position(PhysicalPosition::new(x, bottom_top - height))?;
     Ok(())
-}
-
-fn build_context_menu_overlay_window<R: Runtime>(app: &mut App<R>) -> AppResult<WebviewWindow<R>> {
-    Ok(WebviewWindowBuilder::new(
-        app,
-        CONTEXT_MENU_OVERLAY_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .always_on_top(true)
-    .devtools(false)
-    .decorations(false)
-    .focused(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(
-        CONTEXT_MENU_OVERLAY_WIDTH_LOGICAL,
-        CONTEXT_MENU_OVERLAY_HEIGHT_LOGICAL,
-    )
-    .maximizable(false)
-    .minimizable(false)
-    .resizable(false)
-    .shadow(false)
-    .skip_taskbar(true)
-    .theme(Some(Theme::Dark))
-    .title("JasonShell Context Menu")
-    .transparent(true)
-    .visible(false)
-    .build()?)
 }
 
 /// One lazy window's builder settings. Every lazy window is an always-on-top, undecorated,
@@ -253,22 +209,20 @@ fn build_context_menu_overlay_window<R: Runtime>(app: &mut App<R>) -> AppResult<
 pub(crate) struct LazySpec {
     pub label: &'static str,
     title: &'static str,
-    width: f64,
-    height: f64,
-    resizable: bool,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
     shadow: bool,
     transparent: bool,
 }
 
-/// The fifteen lazy windows, with exactly the settings the first twelve had when they were built eagerly.
+/// The eighteen lazy windows, with exactly the settings they had when they were built eagerly.
 /// `lazy_windows::policy::LAZY_LABELS` is the same set (a unit test pins it).
-pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
+pub(crate) const LAZY_SPECS: [LazySpec; 18] = [
     LazySpec {
         label: TASK_PREVIEW_LABEL,
         title: "JasonShell Task Preview",
         width: TASK_PREVIEW_WIDTH_LOGICAL,
         height: TASK_PREVIEW_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: false,
         transparent: true,
     },
@@ -279,7 +233,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Stack",
         width: STACK_POPUP_WIDTH_LOGICAL,
         height: STACK_POPUP_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: false,
         transparent: true,
     },
@@ -288,7 +241,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Process Manager",
         width: PROCESS_MANAGER_WIDTH_LOGICAL,
         height: PROCESS_MANAGER_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -297,7 +249,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Quick Launch",
         width: QUICK_LAUNCH_PANEL_WIDTH_LOGICAL,
         height: QUICK_LAUNCH_PANEL_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -307,7 +258,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Task Gallery",
         width: TASK_GALLERY_WIDTH_LOGICAL,
         height: TASK_GALLERY_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: false,
         transparent: true,
     },
@@ -316,7 +266,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Settings",
         width: SETTINGS_PANEL_WIDTH_LOGICAL,
         height: SETTINGS_PANEL_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -325,7 +274,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Tray",
         width: TRAY_PANEL_WIDTH_LOGICAL,
         height: TRAY_PANEL_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -334,7 +282,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Terminal",
         width: TERMINAL_PANEL_WIDTH_LOGICAL,
         height: TERMINAL_PANEL_HEIGHT_LOGICAL,
-        resizable: true,
         shadow: true,
         transparent: false,
     },
@@ -343,7 +290,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Commands",
         width: COMMAND_PANEL_WIDTH_LOGICAL,
         height: COMMAND_PANEL_HEIGHT_LOGICAL,
-        resizable: true,
         shadow: true,
         transparent: false,
     },
@@ -352,7 +298,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Sound",
         width: AUDIO_PANEL_WIDTH_LOGICAL,
         height: AUDIO_PANEL_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -361,7 +306,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Speech History",
         width: SPEECH_HISTORY_PANEL_WIDTH_LOGICAL,
         height: SPEECH_HISTORY_PANEL_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -370,7 +314,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Calendar",
         width: CALENDAR_PANEL_WIDTH_LOGICAL,
         height: CALENDAR_PANEL_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -379,7 +322,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Notifications",
         width: NOTIFICATION_CENTER_WIDTH_LOGICAL,
         height: NOTIFICATION_CENTER_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -388,7 +330,6 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Island",
         width: ISLAND_PANEL_WIDTH_LOGICAL,
         height: ISLAND_PANEL_HEIGHT_LOGICAL,
-        resizable: false,
         shadow: true,
         transparent: false,
     },
@@ -397,7 +338,33 @@ pub(crate) const LAZY_SPECS: [LazySpec; 15] = [
         title: "JasonShell Network",
         width: NETWORK_CARD_WIDTH_LOGICAL,
         height: NETWORK_CARD_HEIGHT_LOGICAL,
-        resizable: false,
+        shadow: false,
+        transparent: true,
+    },
+    // The three overlays below were eager. Each needs more than its spec: the click-through and
+    // non-activating styles are applied by `lazy_windows::shell_after_create`, the banner's page-load
+    // fence by `LazyBuild::page_started`, and each caller places and shows the window itself.
+    LazySpec {
+        label: CONTEXT_MENU_OVERLAY_LABEL,
+        title: "JasonShell Context Menu",
+        width: CONTEXT_MENU_OVERLAY_WIDTH_LOGICAL,
+        height: CONTEXT_MENU_OVERLAY_HEIGHT_LOGICAL,
+        shadow: false,
+        transparent: true,
+    },
+    LazySpec {
+        label: SPEECH_INDICATOR_LABEL,
+        title: "JasonShell Speech Indicator",
+        width: SPEECH_INDICATOR_WIDTH_LOGICAL,
+        height: SPEECH_INDICATOR_HEIGHT_LOGICAL,
+        shadow: false,
+        transparent: true,
+    },
+    LazySpec {
+        label: QUICK_COMMAND_NOTIFICATION_LABEL,
+        title: "Quick Command completion",
+        width: QUICK_COMMAND_NOTIFICATION_WIDTH,
+        height: QUICK_COMMAND_NOTIFICATION_HEIGHT,
         shadow: false,
         transparent: true,
     },
@@ -430,6 +397,9 @@ pub(crate) struct SearchPanelBackdrop(pub PanelBackdrop);
 pub(crate) struct LazyBuild {
     pub background: Option<tauri::window::Color>,
     pub backdrop: PanelBackdrop,
+    /// Called each time the window's document starts loading (a reload included); `None` installs
+    /// no page-load handler.
+    pub page_started: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl From<Option<tauri::window::Color>> for LazyBuild {
@@ -437,6 +407,7 @@ impl From<Option<tauri::window::Color>> for LazyBuild {
         Self {
             background,
             backdrop: PanelBackdrop::OPAQUE,
+            page_started: None,
         }
     }
 }
@@ -457,6 +428,7 @@ pub(crate) fn build_lazy_window<R: Runtime, M: Manager<R>>(
     let LazyBuild {
         background,
         backdrop,
+        page_started,
     } = build.into();
     let spec = LAZY_SPECS
         .iter()
@@ -479,7 +451,8 @@ pub(crate) fn build_lazy_window<R: Runtime, M: Manager<R>>(
             .inner_size(spec.width, spec.height)
             .maximizable(false)
             .minimizable(false)
-            .resizable(spec.resizable)
+            // Every lazy window is fixed-size to the OS: the movable panels resize through `panel_geometry`.
+            .resizable(false)
             .shadow(spec.shadow)
             .skip_taskbar(true)
             .theme(Some(Theme::Dark))
@@ -488,6 +461,13 @@ pub(crate) fn build_lazy_window<R: Runtime, M: Manager<R>>(
             .visible(false);
     if let Some(script) = &backdrop.init_script {
         builder = builder.initialization_script(script);
+    }
+    if let Some(started) = page_started {
+        builder = builder.on_page_load(move |_webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                started();
+            }
+        });
     }
     // Opaque windows only: a transparent window must stay transparent.
     let builder = match background {
@@ -606,43 +586,6 @@ fn build_search_panel_window<R: Runtime>(app: &App<R>) -> AppResult<WebviewWindo
     Ok(builder.build()?)
 }
 
-#[cfg(windows)]
-pub(crate) fn build_quick_command_notification_window(app: &AppHandle) -> AppResult<WebviewWindow> {
-    let window = WebviewWindowBuilder::new(
-        app,
-        QUICK_COMMAND_NOTIFICATION_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .title("Quick Command completion")
-    .on_page_load(|window, payload| {
-        if payload.event() == tauri::webview::PageLoadEvent::Started {
-            crate::quick_command_notification::renderer_navigating(window.app_handle());
-        }
-    })
-    .visible(false)
-    .focused(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .shadow(false)
-    .transparent(true)
-    .resizable(false)
-    .maximizable(false)
-    .minimizable(false)
-    .devtools(false)
-    .initialization_script(DISABLE_NATIVE_CONTEXT_MENU_SCRIPT)
-    .inner_size(
-        QUICK_COMMAND_NOTIFICATION_WIDTH,
-        QUICK_COMMAND_NOTIFICATION_HEIGHT,
-    )
-    .build()?;
-    if let Err(error) = apply_nonactivating_indicator_style(&window) {
-        let _ = window.destroy();
-        return Err(error);
-    }
-    Ok(window)
-}
-
 pub fn to_physical_height(logical_height: f64, scale_factor: f64) -> i32 {
     (logical_height * scale_factor).round() as i32
 }
@@ -696,7 +639,9 @@ const CLICK_THROUGH_EX_STYLE: u32 = WS_EX_TRANSPARENT.0;
 /// Non-activating, taskbar-less, pointer-receiving style of the hoverable network card. Idempotent, works on a
 /// visible or hidden window, and clears the click-through flag a previous build or call may have left on a kept window.
 #[cfg(windows)]
-pub(crate) fn apply_nonactivating_card_style<R: Runtime>(window: &WebviewWindow<R>) -> AppResult<()> {
+pub(crate) fn apply_nonactivating_card_style<R: Runtime>(
+    window: &WebviewWindow<R>,
+) -> AppResult<()> {
     let hwnd = hwnd_from_tauri_window(window)?;
     // SAFETY: HWND is owned by the supplied window.
     let current_style = unsafe {
@@ -735,7 +680,9 @@ pub(crate) fn apply_nonactivating_card_style<R: Runtime>(window: &WebviewWindow<
 }
 
 #[cfg(not(windows))]
-pub(crate) fn apply_nonactivating_card_style<R: Runtime>(_window: &WebviewWindow<R>) -> AppResult<()> {
+pub(crate) fn apply_nonactivating_card_style<R: Runtime>(
+    _window: &WebviewWindow<R>,
+) -> AppResult<()> {
     Ok(())
 }
 

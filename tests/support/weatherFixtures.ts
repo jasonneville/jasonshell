@@ -22,6 +22,8 @@ export const numberedCity = (n: number): WeatherCityWire => ({
 export interface WeatherStateWire {
   version: 1; cities: WeatherCityWire[]; defaultCityId: string | null; activeCityId: string | null;
   units: 'auto' | 'metric' | 'imperial'; lastTab: 'media' | 'weather';
+  /** The radar / graph split: the graph's share of the room they share (0 < x < 1); absent = default. */
+  radarSplit?: number;
 }
 export const weatherState = (over: Partial<WeatherStateWire> = {}): WeatherStateWire => ({
   version: 1, cities: [], defaultCityId: null, activeCityId: null, units: 'metric', lastTab: 'media', ...over

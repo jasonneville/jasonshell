@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
-use super::apps_folder::{apps_folder_launch_string, enumerate_apps_folder, is_apps_folder_path};
 #[cfg(test)]
 use super::apps_folder::is_valid_aumid;
+use super::apps_folder::{apps_folder_launch_string, enumerate_apps_folder, is_apps_folder_path};
 #[cfg(target_os = "windows")]
 use super::apps_folder::{link_aumid, ComScope};
 
@@ -277,7 +277,9 @@ fn monotonic_ms() -> u64 {
 
 /// Watcher callback: marks the index dirty and makes sure one debounce timer is running.
 fn note_app_index_change() {
-    APP_INDEX_DIRTY.lock_or_recover().note_change(monotonic_ms());
+    APP_INDEX_DIRTY
+        .lock_or_recover()
+        .note_change(monotonic_ms());
     if APP_INDEX_DEBOUNCE_PENDING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -846,11 +848,7 @@ fn app_identity_key(entry: &AppIndexEntry) -> String {
 
 /// WindowsApps alias either as the row path or behind a shortcut's resolved target.
 fn entry_is_windows_apps(entry: &AppIndexEntry) -> bool {
-    is_windows_apps_path(&entry.path)
-        || entry
-            .target
-            .as_deref()
-            .is_some_and(is_windows_apps_path)
+    is_windows_apps_path(&entry.path) || entry.target.as_deref().is_some_and(is_windows_apps_path)
 }
 
 fn is_windows_apps_path(path: &Path) -> bool {
@@ -1194,7 +1192,10 @@ fn read_persisted_app_index(path: &Path) -> Result<Option<CachedAppIndex>, Strin
     }
     let older_format = persisted.version < APP_INDEX_CACHE_VERSION;
     let mut persisted = persisted;
-    persisted.entries.iter_mut().for_each(AppIndexEntry::prefold);
+    persisted
+        .entries
+        .iter_mut()
+        .for_each(AppIndexEntry::prefold);
     let mut cache: CachedAppIndex = persisted.into();
     if older_format {
         // Rows are kept, but stamping them as ancient makes the first search rebuild the new fields.

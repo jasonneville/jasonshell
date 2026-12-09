@@ -73,6 +73,26 @@ describe('forecast rendering', () => {
     expect(screen.getAllByTestId('weather-precip-bar')).toHaveLength(4);
   });
 
+  it('a light drizzle (code 51, 0.05 mm per slot) is wet: "Drizzle continuing for the next hour", never "No rain expected"', async () => {
+    h.onForecast(() => forecastFor({ current: { weatherCode: 51 }, minutely: [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05] }));
+    await ready();
+    expect(text('weather-precip')).toContain('Drizzle continuing for the next hour');
+    expect(text('weather-precip')).not.toContain('No rain expected');
+    expect(dialog().textContent).not.toContain('No rain expected');
+  });
+
+  it('a dry forecast still says "No rain expected in the next hour"', async () => {
+    h.onForecast(() => forecastFor({ current: { weatherCode: 0 }, minutely: [0, 0, 0, 0, 0, 0, 0, 0] }));
+    await ready();
+    expect(text('weather-precip')).toContain('No rain expected in the next hour');
+  });
+
+  it('snow now with snowfall for the hour says "Snow continuing for the next hour"', async () => {
+    h.onForecast(() => forecastFor({ current: { weatherCode: 71 }, minutely: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2] }));
+    await ready();
+    expect(text('weather-precip')).toContain('Snow continuing for the next hour');
+  });
+
   it('replaces the 12 hour curve with the interactive 24 hour graph (temperature first, a labelled keyboard group)', async () => {
     await ready();
     expect(screen.queryAllByRole('img', { name: /^Temperature next 12 hours/ }).length, 'the 12 hour curve is gone').toBe(0);
@@ -948,7 +968,7 @@ describe('responsive layout', () => {
     expect(screen.getByRole('group', { name: /^Temperature, next 24 hours/ }).querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 526 144');
   });
 
-  it('wide (758x898): 7 days, 6 tiles, the 24 h summary and a two-row hour strip, graph 373x330', async () => {
+  it('wide (758x898): 7 days, 6 tiles, the 24 h summary and a two-row hour strip, graph 373x281 (0.85 of the layout 330, the rest goes to the radar)', async () => {
     await ready();
     await sizeTo(758, 898);
     await waitFor(() => expect(tier()).toBe('wide'));
@@ -957,7 +977,7 @@ describe('responsive layout', () => {
     expect(text('weather-summary')).toBe('Next 24 h: from 20° now, high 21°, low 10°.');
     const strip = screen.getByRole('list', { name: 'Next 16 hours' });
     expect(within(strip).getAllByRole('listitem')).toHaveLength(16);
-    expect(screen.getByRole('group', { name: /^Temperature, next 24 hours/ }).querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 373 330');
+    expect(screen.getByRole('group', { name: /^Temperature, next 24 hours/ }).querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 373 281');
   });
 
   it('the tier flips exactly at 517/518 and 677/678 content px', async () => {
@@ -1037,7 +1057,7 @@ describe('responsive layout', () => {
     expect(flat(aqi.textContent)).toMatch(/[–-]/);
     expect(aqi.textContent).not.toMatch(/NaN|undefined|null/);
     expect(screen.queryByRole('tab', { name: 'Air quality' })).toBeNull();
-    expect(within(screen.getByRole('tablist', { name: 'Graph metric' })).getAllByRole('tab')).toHaveLength(6);
+    expect(within(screen.getByRole('tablist', { name: 'Graph metric' })).getAllByRole('tab')).toHaveLength(7);
   });
 
   it('imperial units re-format the graph, the strip and the day rows without refetching', async () => {
@@ -1049,14 +1069,17 @@ describe('responsive layout', () => {
     expect(forecasts()).toHaveLength(1);
   });
 
-  it('radar is not part of the Weather tab: no pill, tile, metric or text', async () => {
+  it('radar is a card (wide / xwide) or the last metric tab (compact / medium), never a pill or tile', async () => {
     await ready();
     for (const [width, height] of [[378, 598], [558, 698], [758, 898]] as const) {
       await sizeTo(width, height);
       await settle(20);
-      expect(dialog().textContent).not.toMatch(/radar/i);
-      expect(screen.queryByRole('button', { name: /radar/i })).toBeNull();
-      expect(screen.queryByRole('tab', { name: /radar/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^radar$/i }), 'no radar pill').toBeNull();
+      expect(dialog().querySelector('[data-testid^="weather-tile-radar"]'), 'no radar tile').toBeNull();
+      const tabs = [...dialog().querySelectorAll('[role="tablist"][aria-label="Graph metric"] [role="tab"]')];
+      const radarTabs = tabs.filter((tab) => /radar/i.test(tab.getAttribute('aria-label') ?? tab.textContent ?? ''));
+      if (width < 678) expect(radarTabs.at(-1) ?? null, `the Radar tab is the last metric tab at ${width}`).toBe(tabs.at(-1) ?? null);
+      expect(radarTabs.length).toBeLessThanOrEqual(1);
     }
   });
 

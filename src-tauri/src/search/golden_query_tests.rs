@@ -1152,7 +1152,9 @@ fn assert_phase3_top(query: &str, rows: Vec<SearchResult>, expect_top: &str) {
     assert!(
         rows.iter().any(|row| row.title == expect_top),
         "the provider pre-filter rejected `{expect_top}` for `{query}`; candidates: {:?}",
-        rows.iter().map(|row| row.title.as_str()).collect::<Vec<_>>()
+        rows.iter()
+            .map(|row| row.title.as_str())
+            .collect::<Vec<_>>()
     );
     let out = rank_visible_results(query, rows, 50);
     assert_eq!(
@@ -1267,7 +1269,11 @@ fn golden_phase3_resume_finds_accented_resume_pdf_above_substring_hit() {
 fn golden_phase3_typo_does_not_surface_path_only_rows() {
     // `chorme` must not pull in an app merely because `chrome` is in its install path.
     let q = "chorme";
-    let rows = some_rows([app("Notepad", r"C:\Program Files\Chrome Tools\notepad.exe", q)]);
+    let rows = some_rows([app(
+        "Notepad",
+        r"C:\Program Files\Chrome Tools\notepad.exe",
+        q,
+    )]);
     assert!(rows.is_empty(), "path-only typo hit leaked: {rows:?}");
 }
 
@@ -1301,7 +1307,9 @@ fn legacy_exact_spotify_app_beats_high_priority_everything_folder_named_spotify(
     .concat();
     let ranked = rank_visible_results(q, rows, 50);
     assert_eq!(
-        ranked.first().map(|row| (row.title.as_str(), row.provider_id)),
+        ranked
+            .first()
+            .map(|row| (row.title.as_str(), row.provider_id)),
         Some(("Spotify", SearchProviderId::Apps)),
         "exact Spotify app must lead; ranking:\n    {}",
         describe(&ranked)
@@ -1312,9 +1320,18 @@ fn legacy_exact_spotify_app_beats_high_priority_everything_folder_named_spotify(
 fn legacy_sptfy_finds_spotify() {
     let q = "sptfy";
     let rows = some_rows([app("Spotify", SPOTIFY, q)]);
-    assert_eq!(rows.len(), 1, "the Apps provider must return Spotify for `sptfy`");
+    assert_eq!(
+        rows.len(),
+        1,
+        "the Apps provider must return Spotify for `sptfy`"
+    );
     let ranked = rank_visible_results(q, rows, 50);
-    assert_eq!(ranked.first().map(|row| row.title.as_str()), Some("Spotify"), "{}", describe(&ranked));
+    assert_eq!(
+        ranked.first().map(|row| row.title.as_str()),
+        Some("Spotify"),
+        "{}",
+        describe(&ranked)
+    );
 }
 
 #[test]
@@ -1328,14 +1345,29 @@ fn legacy_control_panel_setting_above_everything_file_control_panel_notes() {
     );
     let rows = [
         settings,
-        everything(q, vec![file(r"C:\Users\jason\Documents\Control Panel Notes.txt", None)]),
+        everything(
+            q,
+            vec![file(
+                r"C:\Users\jason\Documents\Control Panel Notes.txt",
+                None,
+            )],
+        ),
     ]
     .concat();
     let ranked = rank_visible_results(q, rows, 50);
     let panel = position(&ranked, "Control Panel").expect("Control Panel row");
     let notes = position(&ranked, "Control Panel Notes").expect("notes file row");
-    assert!(panel < notes, "Control Panel (#{panel}) must outrank the notes file (#{notes}):\n    {}", describe(&ranked));
-    assert_eq!(ranked[0].provider_id, SearchProviderId::Settings, "{}", describe(&ranked));
+    assert!(
+        panel < notes,
+        "Control Panel (#{panel}) must outrank the notes file (#{notes}):\n    {}",
+        describe(&ranked)
+    );
+    assert_eq!(
+        ranked[0].provider_id,
+        SearchProviderId::Settings,
+        "{}",
+        describe(&ranked)
+    );
 }
 
 #[test]
@@ -1396,14 +1428,24 @@ fn acc14_jasonshell_named_folder_ranks_by_normal_rules_against_the_exact_app() {
     // Path-like query => folder intent. The exact app row keeps its normal tier; the folder gets no +900.
     let q = r"dev jasonshell";
     let rows = [
-        some_rows([app("jasonshell dev", r"C:\Program Files\jasonshell\jasonshell.exe", q)]),
+        some_rows([app(
+            "jasonshell dev",
+            r"C:\Program Files\jasonshell\jasonshell.exe",
+            q,
+        )]),
         everything(q, vec![folder(r"C:\dev\jasonshell dev")]),
     ]
     .concat();
     let ranked = rank_visible_results(q, rows, 50);
     let app_at = position(&ranked, "jasonshell dev").expect("rows present");
-    let folders: Vec<&SearchResult> = ranked.iter().filter(|r| r.kind == SearchResultKind::Folder).collect();
-    let app_row = ranked.iter().find(|r| r.kind == SearchResultKind::App).expect("app row");
+    let folders: Vec<&SearchResult> = ranked
+        .iter()
+        .filter(|r| r.kind == SearchResultKind::Folder)
+        .collect();
+    let app_row = ranked
+        .iter()
+        .find(|r| r.kind == SearchResultKind::App)
+        .expect("app row");
     for folder in folders {
         assert!(
             app_row.score >= folder.score,
@@ -1418,8 +1460,16 @@ fn acc14_jasonshell_named_folder_ranks_by_normal_rules_against_the_exact_app() {
 #[test]
 fn acc14_scoring_source_has_no_personal_hard_coded_boosts() {
     let source = include_str!("scoring.rs");
-    let production = source.split("#[cfg(test)]").next().expect("production part");
-    for banned in ["\"jasonshell\"", "\"c dev\"", "\"repo\"", "important_folder_boost"] {
+    let production = source
+        .split("#[cfg(test)]")
+        .next()
+        .expect("production part");
+    for banned in [
+        "\"jasonshell\"",
+        "\"c dev\"",
+        "\"repo\"",
+        "important_folder_boost",
+    ] {
         assert!(
             !production.contains(banned),
             "scoring.rs production code still hard-codes {banned}"

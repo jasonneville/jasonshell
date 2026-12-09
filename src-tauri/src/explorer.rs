@@ -1501,10 +1501,7 @@ mod tests {
             p
         ));
         assert!(
-            !is_legacy_suppression_target(
-                &suppression_taskbar(4, Secondary, SUPPRESS_DISPLAY2),
-                p
-            ),
+            !is_legacy_suppression_target(&suppression_taskbar(4, Secondary, SUPPRESS_DISPLAY2), p),
             "secondary-class taskbars on other monitors are never hidden by JasonShell"
         );
     }
@@ -1527,7 +1524,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(hides, vec![10, 11], "third-monitor secondary stays untouched");
+        assert_eq!(
+            hides,
+            vec![10, 11],
+            "third-monitor secondary stays untouched"
+        );
         assert_eq!(failures, 0);
         assert_eq!(
             next,
@@ -1588,16 +1589,17 @@ mod tests {
         };
         let moved = ExplorerTaskbarSnapshot {
             edge: TaskbarEdge::Top,
-            taskbar_rect: RECT { left: 0, top: 0, right: 2048, bottom: 40 },
+            taskbar_rect: RECT {
+                left: 0,
+                top: 0,
+                right: 2048,
+                bottom: 40,
+            },
             ..suppression_taskbar(30, Primary, p)
         };
-        let (next, _, failures) = reconcile_primary_taskbar_ownership_core(
-            vec![dead],
-            vec![moved],
-            p,
-            &mut |_| Ok(true),
-        )
-        .unwrap();
+        let (next, _, failures) =
+            reconcile_primary_taskbar_ownership_core(vec![dead], vec![moved], p, &mut |_| Ok(true))
+                .unwrap();
         assert_eq!(failures, 0);
         let hwnds: Vec<isize> = next.iter().map(|s| s.identity.hwnd).collect();
         assert_eq!(hwnds, vec![30], "dead hwnd 10 must be pruned/replaced");
@@ -1616,20 +1618,21 @@ mod tests {
         let live = ExplorerTaskbarSnapshot {
             originally_visible: false,
             edge: TaskbarEdge::Top,
-            taskbar_rect: RECT { left: 0, top: 0, right: 2048, bottom: 40 },
+            taskbar_rect: RECT {
+                left: 0,
+                top: 0,
+                right: 2048,
+                bottom: 40,
+            },
             ..suppression_taskbar(10, Primary, p)
         };
         let mut hides = Vec::new();
-        let (next, _, _) = reconcile_primary_taskbar_ownership_core(
-            vec![owned],
-            vec![live],
-            p,
-            &mut |s| {
+        let (next, _, _) =
+            reconcile_primary_taskbar_ownership_core(vec![owned], vec![live], p, &mut |s| {
                 hides.push(s.identity.hwnd);
                 Ok(true)
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert!(hides.is_empty(), "already hidden: no hide call");
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].monitor_rect, live.monitor_rect);
@@ -1645,13 +1648,11 @@ mod tests {
         let target = suppression_taskbar(10, Primary, SUPPRESS_DISPLAY2);
         let mut owned = Vec::new();
         for pass in 0..5 {
-            let (next, _, failures) = reconcile_primary_taskbar_ownership_core(
-                owned,
-                vec![target],
-                p,
-                &mut |_| Ok(false),
-            )
-            .unwrap();
+            let (next, _, failures) =
+                reconcile_primary_taskbar_ownership_core(owned, vec![target], p, &mut |_| {
+                    Ok(false)
+                })
+                .unwrap();
             assert_eq!(failures, 1, "pass {pass}");
             assert!(next.len() <= 1, "pass {pass}: owned grew to {}", next.len());
             owned = next;
@@ -1695,16 +1696,12 @@ mod tests {
         let monitor = SUPPRESS_PRIMARY_MONITOR;
         let other = suppression_taskbar(63, ExplorerTaskbarClass::Primary, SUPPRESS_DISPLAY2);
         let mut hides = Vec::new();
-        let (next, _, _) = reconcile_primary_taskbar_ownership_core(
-            Vec::new(),
-            vec![other],
-            monitor,
-            &mut |s| {
+        let (next, _, _) =
+            reconcile_primary_taskbar_ownership_core(Vec::new(), vec![other], monitor, &mut |s| {
                 hides.push(s.identity.hwnd);
                 Ok(true)
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert_eq!(hides, vec![63]);
         assert_eq!(next.len(), 1);
         assert!(next[0].hidden_by_jasonshell);
@@ -1722,21 +1719,20 @@ mod tests {
         };
         let fresh = suppression_taskbar(40, Secondary, p);
         let mut hides = Vec::new();
-        let (next, _, failures) = reconcile_primary_taskbar_ownership_core(
-            vec![kept],
-            vec![fresh],
-            p,
-            &mut |s| {
+        let (next, _, failures) =
+            reconcile_primary_taskbar_ownership_core(vec![kept], vec![fresh], p, &mut |s| {
                 hides.push(s.identity.hwnd);
                 Ok(true)
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert_eq!(failures, 0);
         assert_eq!(hides, vec![40]);
         let hwnds: Vec<isize> = next.iter().map(|s| s.identity.hwnd).collect();
         assert!(hwnds.contains(&40), "fresh target owned: {hwnds:?}");
-        assert!(hwnds.contains(&11), "live hidden secondary must stay owned: {hwnds:?}");
+        assert!(
+            hwnds.contains(&11),
+            "live hidden secondary must stay owned: {hwnds:?}"
+        );
         assert!(next.iter().all(|s| s.hidden_by_jasonshell));
     }
 

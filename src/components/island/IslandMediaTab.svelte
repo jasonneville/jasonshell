@@ -2,13 +2,15 @@
   import type { MediaAction } from '../../ipc/bindings';
   import { markIconFailed } from '../../lib/iconFailures.svelte';
   import { ISLAND_ALERT_THRESHOLD, ringFraction, ringPercentText } from '../../features/island/island';
-  import { MIN_BAR_SCALE, PANEL_WAVEFORM_BARS } from '../../features/island/waveform';
   import type { MediaSession } from '../../features/top-bar/media';
   import { IconButton, InlineStatus, Skeleton } from '../../ui';
   import StatusGlyph from '../icons/StatusGlyph.svelte';
+  import IslandMediaScrubber from './IslandMediaScrubber.svelte';
+  import IslandVolumeRow from './IslandVolumeRow.svelte';
 
-  // Tall Media tab of the island panel: a large cover tile, the track text and app source, the 32-bar live strip and the
-  // transport, centred in the room above the CPU/RAM rings, which sit pinned to the bottom. In a resized panel it stays one
+  // Tall Media tab of the island panel (mockup A2 "Scrub Preview"): a large cover tile, the track text and app source,
+  // then the seek bar with the ambient wave rising from it and the times under its ends, the transport and the volume
+  // row, centred in the room above the CPU/RAM rings, which sit pinned to the bottom. In a resized panel it stays one
   // centred column (at most 26rem wide) and the cover grows with the panel height (112px at 600, capped at 176px).
   // Presentation only: the surface owns the feeds, the waveform history and the commands.
   interface Ring { id: 'cpu' | 'ram'; label: string; detail: string; value: number | null }
@@ -28,14 +30,16 @@
     accent: string | undefined;
     rings: readonly Ring[];
     onsend: (action: MediaAction) => void;
+    onseek?: (positionMs: number) => void;
+    onvolume?: (percent: number) => void;
+    onmute?: (muted: boolean) => void;
+    /** A seek drag started or ended (the surface holds the wave still while it lasts). */
+    onscrubchange?: (active: boolean) => void;
   }
-  let { session, loading, failed, title, subtitle, initial, artSrc, appIconSrc, toggleLabel, playing, history, waveform, accent, rings, onsend }: Props = $props();
-
-  const fade = (index: number) => (0.3 + (0.7 * index) / (PANEL_WAVEFORM_BARS - 1)).toFixed(3);
-  const barScale = (level: number) => {
-    const clamped = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
-    return `scaleY(${Math.max(clamped, MIN_BAR_SCALE).toFixed(3)})`;
-  };
+  let {
+    session, loading, failed, title, subtitle, initial, artSrc, appIconSrc, toggleLabel, playing, history, waveform, accent, rings,
+    onsend, onseek, onvolume, onmute, onscrubchange
+  }: Props = $props();
 </script>
 
 <div class="island-media-tab">
@@ -64,13 +68,12 @@
           <p class="island-media-app">
             <span class="island-media-app-name">{session.appName}</span>
             {#if session.status === 'paused'}<span class="island-media-state">Paused</span>{/if}
+            {#if session.isLive}<span class="island-media-state island-media-live">Live</span>{/if}
           </p>
         </div>
       </div>
       </div>
-      <div class="island-waveform" data-testid="island-waveform" aria-hidden="true" data-state={playing ? 'playing' : 'paused'} data-waveform={waveform} style:--island-wave={accent}>
-        {#each history as level, index}<i style:opacity={fade(index)} style:transform={barScale(level)}></i>{/each}
-      </div>
+      <IslandMediaScrubber {session} {history} {waveform} {accent} {onseek} {onscrubchange} />
       <div class="island-transport">
         <IconButton class="island-transport-button" size="lg" label="Previous track" tooltip="" disabled={!session.canPrevious} onclick={() => onsend('previous')}>
           <StatusGlyph name="skip_previous" />
@@ -82,6 +85,9 @@
           <StatusGlyph name="skip_next" />
         </IconButton>
       </div>
+      {#if session.volume}
+        <IslandVolumeRow volume={session.volume} {onvolume} {onmute} />
+      {/if}
     {:else}
       <div class="island-art island-art-placeholder" aria-hidden="true"><StatusGlyph name="play" /></div>
       <div class="island-media-meta">
@@ -125,15 +131,18 @@
     width: 100%;
   }
 
-  /* The hero block takes the room the rings leave and sits centred in it. */
+  /* The hero block takes the room the rings leave and sits centred in it. Its own stacking context keeps the ambient
+     wave (z-index -1, in the seek block) above the backdrop and behind the hero's text and controls. */
   .island-media {
     align-content: center;
     display: grid;
     flex: 1 1 auto;
     gap: var(--js-space-3);
+    isolation: isolate;
     justify-items: center;
     min-height: 0;
     min-width: 0;
+    position: relative;
     text-align: center;
   }
 
@@ -277,46 +286,22 @@
     margin-inline-end: var(--js-space-1);
   }
 
+  /* A live stream (no duration). Uppercased in CSS so "LIVE" text stays the seek row's badge alone. */
+  .island-media-live {
+    color: #ffd6b0;
+    font-weight: var(--js-weight-semibold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .island-media-live::before {
+    color: var(--js-fg-subtle);
+    font-weight: var(--js-weight-regular);
+  }
+
   .island-media-hint {
     color: var(--js-fg-muted);
     font: var(--js-type-caption);
-  }
-
-  /* The live strip: its own row, centred on the transport axis. Bars grow from the bottom; older (left) bars fade. */
-  .island-waveform {
-    align-items: flex-end;
-    color: var(--island-wave, var(--js-color-accent));
-    display: flex;
-    gap: 2px;
-    height: 20px;
-    transition: opacity var(--js-duration-fast) linear;
-    width: min(100%, 16rem);
-  }
-
-  /* From the medium tier on the strip spans the (capped) column. */
-  @container island (min-width: 518px) {
-    .island-waveform {
-      width: 100%;
-    }
-  }
-
-  .island-waveform i {
-    background: currentColor;
-    border-radius: var(--js-radius-full);
-    flex: 1 1 0;
-    height: 100%;
-    min-width: 1px;
-    transform: scaleY(0.16);
-    transform-origin: 50% 100%;
-  }
-
-  /* About one and a half feed steps, linear: consecutive frames blend instead of snapping. */
-  .island-waveform[data-waveform='live'] i {
-    transition: transform var(--js-duration-press) /* 50ms */ linear;
-  }
-
-  .island-waveform[data-state='paused'] {
-    opacity: 0.42;
   }
 
   .island-transport {
@@ -443,11 +428,6 @@
 
     .island-media-title {
       color: CanvasText;
-    }
-
-    .island-waveform i {
-      background: CanvasText;
-      forced-color-adjust: none;
     }
   }
 </style>

@@ -43,7 +43,12 @@ impl Root {
         Self(path)
     }
     fn profile(&self, profile: &str, url: &str) {
-        let dir = self.0.join("Google").join("Chrome").join("User Data").join(profile);
+        let dir = self
+            .0
+            .join("Google")
+            .join("Chrome")
+            .join("User Data")
+            .join(profile);
         fs::create_dir_all(&dir).unwrap();
         let doc = format!(
             r#"{{"roots":{{"bookmark_bar":{{"type":"folder","children":[{{"type":"url","name":"t","url":"{url}"}}]}}}}}}"#
@@ -74,7 +79,11 @@ struct GatedReader {
 impl BookmarkFileReader for GatedReader {
     fn read(&self, path: &Path, _max: u64) -> io::Result<String> {
         self.entered.fetch_add(1, Ordering::SeqCst);
-        let _ = self.gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        let _ = self
+            .gate
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
         fs::read_to_string(path)
     }
 }
@@ -130,7 +139,11 @@ fn rapid_refresh_requests_spawn_one_worker_and_coalesce_into_one_read() {
         started.elapsed() < Duration::from_secs(1),
         "callers must never wait on the worker"
     );
-    assert_eq!(cache.refresh_workers_spawned(), 1, "one worker, not one per request");
+    assert_eq!(
+        cache.refresh_workers_spawned(),
+        1,
+        "one worker, not one per request"
+    );
     drop(release);
     wait_for("blocked pass to land", || cache.refresh_passes() >= 1);
     assert!(
@@ -139,7 +152,10 @@ fn rapid_refresh_requests_spawn_one_worker_and_coalesce_into_one_read() {
         cache.refresh_passes()
     );
     assert_eq!(cache.refresh_workers_spawned(), 1);
-    assert_eq!(urls(&cache, &root.0), vec!["https://a.example/".to_string()]);
+    assert_eq!(
+        urls(&cache, &root.0),
+        vec!["https://a.example/".to_string()]
+    );
 }
 
 #[test]
@@ -191,14 +207,21 @@ fn profile_discovery_runs_once_per_sixty_seconds_while_file_stamps_refresh_every
     // A bookmark edit in a known profile is seen at the next 2 s refresh ...
     root.profile("Default", "https://changed-after-two-seconds.example/");
     let s = cache.snapshot_at(&root.0, t0 + Duration::from_secs(3));
-    assert_eq!(s.entries[0].url, "https://changed-after-two-seconds.example/");
+    assert_eq!(
+        s.entries[0].url,
+        "https://changed-after-two-seconds.example/"
+    );
     assert_eq!(cache.discovery_scans(), 1, "no directory rescan at +3 s");
 
     // ... a brand-new profile directory is not, until the discovery interval has passed.
     root.profile("Profile 1", "https://new-profile.example/");
     let edge = t0 + BOOKMARK_PROFILE_SCAN_INTERVAL - Duration::from_millis(1);
     assert_eq!(cache.snapshot_at(&root.0, edge).entries.len(), 1);
-    assert_eq!(cache.discovery_scans(), 1, "still reused one tick before 60 s");
+    assert_eq!(
+        cache.discovery_scans(),
+        1,
+        "still reused one tick before 60 s"
+    );
     let later = cache.snapshot_at(&root.0, t0 + BOOKMARK_PROFILE_SCAN_INTERVAL);
     assert_eq!(cache.discovery_scans(), 2);
     assert_eq!(later.entries.len(), 2);
@@ -212,7 +235,12 @@ fn background_refreshes_every_few_seconds_do_not_rescan_profile_directories() {
     let t0 = Instant::now();
     pass(&cache, &root.0, t0, 1);
     for k in 1..=15usize {
-        pass(&cache, &root.0, t0 + Duration::from_secs(3 * k as u64), k + 1);
+        pass(
+            &cache,
+            &root.0,
+            t0 + Duration::from_secs(3 * k as u64),
+            k + 1,
+        );
     }
     assert_eq!(
         cache.discovery_scans(),
@@ -220,7 +248,12 @@ fn background_refreshes_every_few_seconds_do_not_rescan_profile_directories() {
         "16 refreshes over 45 s must scan the profile directories once"
     );
     root.profile("Profile 1", "https://late.example/");
-    pass(&cache, &root.0, t0 + BOOKMARK_PROFILE_SCAN_INTERVAL + Duration::from_secs(1), 17);
+    pass(
+        &cache,
+        &root.0,
+        t0 + BOOKMARK_PROFILE_SCAN_INTERVAL + Duration::from_secs(1),
+        17,
+    );
     assert_eq!(cache.discovery_scans(), 2);
     assert_eq!(urls(&cache, &root.0).len(), 2);
     assert_eq!(cache.refresh_workers_spawned(), 1);
@@ -234,7 +267,11 @@ fn rediscovery_runs_on_the_two_second_cadence_while_no_candidates_exist_then_slo
     assert!(cache.snapshot_at(&root.0, t0).entries.is_empty());
     assert_eq!(cache.discovery_scans(), 1);
     let _ = cache.snapshot_at(&root.0, t0 + Duration::from_secs(1));
-    assert_eq!(cache.discovery_scans(), 1, "empty discovery still reused inside 2 s");
+    assert_eq!(
+        cache.discovery_scans(),
+        1,
+        "empty discovery still reused inside 2 s"
+    );
 
     // A browser profile appears; an empty result must not be pinned for 60 s.
     root.profile("Default", "https://first.example/");
@@ -248,6 +285,12 @@ fn rediscovery_runs_on_the_two_second_cadence_while_no_candidates_exist_then_slo
     assert_eq!(cache.discovery_scans(), 2);
     let edge = t1 + BOOKMARK_PROFILE_SCAN_INTERVAL - Duration::from_millis(1);
     assert_eq!(cache.snapshot_at(&root.0, edge).entries.len(), 1);
-    assert_eq!(cache.snapshot_at(&root.0, t1 + BOOKMARK_PROFILE_SCAN_INTERVAL).entries.len(), 2);
+    assert_eq!(
+        cache
+            .snapshot_at(&root.0, t1 + BOOKMARK_PROFILE_SCAN_INTERVAL)
+            .entries
+            .len(),
+        2
+    );
     assert_eq!(cache.discovery_scans(), 3);
 }

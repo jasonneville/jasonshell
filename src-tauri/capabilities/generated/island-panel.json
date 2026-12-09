@@ -10,13 +10,18 @@
     "allow-ack-state",
     "allow-hide-island-panel",
     "allow-media-control",
-    "allow-resize-island-panel",
+    "allow-media-seek",
+    "allow-media-set-mute",
+    "allow-media-set-volume",
     "allow-save-weather-state",
+    "allow-set-panel-geometry",
     "allow-subscribe-state",
     "allow-surface-closed-ack",
     "allow-surface-ready",
     "allow-unsubscribe-state",
     "allow-weather-forecast",
+    "allow-weather-map-resource",
+    "allow-weather-radar-frames",
     "allow-weather-search-cities"
   ]
 }

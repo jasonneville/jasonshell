@@ -52,6 +52,8 @@ export interface TerminalPaneHooks {
   patchSession(sessionId: string, patch: Partial<StackTerminalSession>): void;
   sessionEnded(sessionId: string): void;
   report(context: string, error: unknown): void;
+  /** True while the panel window is being resized by its rails: refits (and PTY resizes) wait for the end. */
+  fitDeferred?(): boolean;
 }
 
 const STARTUP_STILL_WAITING_MS = 1200;
@@ -440,7 +442,8 @@ export class TerminalPaneRuntime {
 
   scheduleFit(): void {
     if (this.resizeFrame !== null) window.cancelAnimationFrame(this.resizeFrame);
-    if (!this.live()) {
+    // A rail drag resizes the window every frame; the controller refits once when the gesture ends.
+    if (!this.live() || this.hooks.fitDeferred?.()) {
       this.resizeFrame = null;
       return;
     }
@@ -456,7 +459,8 @@ export class TerminalPaneRuntime {
   }
 
   async resizeToFit(): Promise<void> {
-    if (!this.live() || !this.terminal || !this.fitAddon) return;
+    // Also covers a fit already queued (frame, open retry, pre-input) when a rail drag starts.
+    if (!this.live() || !this.terminal || !this.fitAddon || this.hooks.fitDeferred?.()) return;
     try {
       this.fitAddon.fit();
       const width = this.host?.clientWidth ?? 0;

@@ -295,19 +295,15 @@ impl BookmarkCache {
     ) -> (SharedIndex, SearchProviderCacheState) {
         let mut roots = lock(&self.roots);
         let state = roots.entry(local_app_data.to_path_buf()).or_default();
-        let candidates = match state
-            .discovered
-            .take()
-            .filter(|(at, files)| {
-                let reuse_for = if files.is_empty() {
-                    // Nothing found yet: look again at the refresh cadence.
-                    BOOKMARK_DISCOVERY_INTERVAL
-                } else {
-                    BOOKMARK_PROFILE_SCAN_INTERVAL
-                };
-                now.saturating_duration_since(*at) < reuse_for
-            })
-        {
+        let candidates = match state.discovered.take().filter(|(at, files)| {
+            let reuse_for = if files.is_empty() {
+                // Nothing found yet: look again at the refresh cadence.
+                BOOKMARK_DISCOVERY_INTERVAL
+            } else {
+                BOOKMARK_PROFILE_SCAN_INTERVAL
+            };
+            now.saturating_duration_since(*at) < reuse_for
+        }) {
             Some(discovered) => discovered,
             None => {
                 self.discovery_scans.fetch_add(1, Ordering::SeqCst);

@@ -3,8 +3,8 @@
 /** Number of bars in the pill waveform. */
 export const WAVEFORM_BARS = 9;
 
-/** Number of bars in the island panel's centred waveform strip (same one-scalar history, a longer window). */
-export const PANEL_WAVEFORM_BARS = 32;
+/** Number of bars in the island panel's ambient wave behind the seek bar (same one-scalar history, a longer window). */
+export const PANEL_WAVEFORM_BARS = 48;
 
 /** Smallest drawn bar scale, so silence still reads as a row of short bars rather than an empty gap. */
 export const MIN_BAR_SCALE = 0.16;

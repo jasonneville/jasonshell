@@ -73,7 +73,10 @@ fn both_commands_are_callable_from_exactly_the_nine_panels() {
     // The notification-center flyout plays the closing motion but stays opaque (no system backdrop), so it holds
     // `surface_closed_ack` and not `get_backdrop_status`.
     for (name, extra) in [
-        ("surface_closed_ack", vec![NOTIFICATION_CENTER, ISLAND_PANEL]),
+        (
+            "surface_closed_ack",
+            vec![NOTIFICATION_CENTER, ISLAND_PANEL],
+        ),
         ("get_backdrop_status", vec![]),
     ] {
         let windows: BTreeSet<String> = entry(name).windows.into_iter().collect();

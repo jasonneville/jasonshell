@@ -19,6 +19,7 @@ Status: current index. Use it to choose what to read. Do not treat every file in
 - `performance/2026-11-24-tier3-windows.md`: lazy-window memory and first-open latency measurements (isolated harness; evidence, not a certification).
 - `adding-svg-icons.md`: icon addition workflow.
 - `terminal-panel-prewarm-idle-policy.md`: terminal prewarm/idle policy.
+- `architecture/movable-panels.md`: movable/resizable top-bar panels (geometry command, bounds, `panelGeometry` persistence, gestures, keyboard, coverage, risks).
 - `architecture/phase-9-multi-monitor-architecture.md`: planning reference for multi-monitor work. Current runtime remains primary-monitor unless source/tests show otherwise.
 - `plans/performance-regression/`: active plan set for performance hardening when the task touches those specific areas.
 - `remediation-plans/`: ordered audit remediation plans. Read a plan only when doing that plan or touching its named issue.

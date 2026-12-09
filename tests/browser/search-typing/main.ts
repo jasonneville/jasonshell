@@ -62,7 +62,6 @@ const ipc = installPageMockIpc({
   },
   hide_search_panel: () => { ledger.push({ kind: 'native', name: 'hide_search_panel' }); },
   show_centered_search_panel: () => undefined,
-  resize_search_panel: () => undefined,
   open_shell_path: ({ path }: { path?: unknown }) => { ledger.push({ kind: 'native', name: 'open_shell_path', payload: path }); },
   search_engine: ({ request }: { request?: { query: string; sequence: number } }) => new Promise((resolve) => {
     const { query = '', sequence = 0 } = request ?? {};

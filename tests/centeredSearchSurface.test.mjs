@@ -10,7 +10,7 @@ import {
 
 test('centered search command is registered in the frontend IPC map', () => {
   assert.equal(IPC_COMMANDS.showCenteredSearchPanel, 'show_centered_search_panel');
-  assert.equal(IPC_COMMANDS.resizeSearchPanel, 'resize_search_panel');
+  assert.equal(IPC_COMMANDS.resizeSearchPanel, undefined, 'the live-resize command is replaced by set_panel_geometry');
 });
 
 test('top bar opens configured centered search from focus and typing without Ctrl+K reliance', () => {
@@ -58,14 +58,13 @@ test('centered search surface contract accepts screen-center combobox payloads',
   }), true);
 });
 
-test('search panel surface owns centered input and resize grip wiring', () => {
+test('search panel surface owns centered input and movable-panel wiring (no private resize grip)', () => {
   const source = readFileSync(new URL('../src/components/SearchPanelSurface.svelte', import.meta.url), 'utf8');
   assert.match(source, /emitToTopBar\.query\(/);
   assert.match(source, /emitToTopBar\.key\(/);
   assert.match(source, /class="search-panel-query"/);
-  assert.match(source, /class="search-resize-grip"/);
-  assert.match(source, /resizeSearchPanel\(size\)/);
-  assert.match(source, /writeCenteredSearchPanelSize/);
+  assert.doesNotMatch(source, /search-resize-grip|resizeSearchPanel|writeCenteredSearchPanelSize/);
+  assert.match(source, /MovablePanelChrome/);
 });
 
 test('centered search surface input owns combobox popup and status description', () => {

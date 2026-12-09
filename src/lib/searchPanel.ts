@@ -3,7 +3,6 @@ import { invoke } from '../ipc/invoke.js';
 import { IPC_COMMANDS } from '../ipc/commands.js';
 import { isEverythingSetupConsentAllowed } from './searchSettings.js';
 import type { SearchHideReason, SearchScopeHint } from '../ipc/bindings.js';
-import { FIRST_PAINT_KEYS, uiState, type UiStateClient } from './uiState.js';
 import type { EverythingSetupConsentRequest, EverythingSetupResult } from './searchSettings';
 
 export const SEARCH_PANEL_LABEL = 'search-panel';
@@ -188,12 +187,8 @@ export type ShowSearchPanelRequest = {
   anchorWidth: number;
 };
 
-export type CenteredSearchPanelSize = {
-  width: number;
-  height: number;
-};
-
-export type ShowCenteredSearchPanelRequest = CenteredSearchPanelSize;
+/** Rust places the centered panel itself (remembered geometry or the default size at screen center): nothing to send. */
+export type ShowCenteredSearchPanelRequest = Record<string, never>;
 
 export function showSearchPanel(request: ShowSearchPanelRequest): Promise<void> {
   return invoke(IPC_COMMANDS.showSearchPanel, { request });
@@ -201,11 +196,6 @@ export function showSearchPanel(request: ShowSearchPanelRequest): Promise<void> 
 
 export function showCenteredSearchPanel(request: ShowCenteredSearchPanelRequest): Promise<void> {
   return invoke(IPC_COMMANDS.showCenteredSearchPanel, { request });
-}
-
-/** `commit: true` is sent once, with the final size, when a drag ends: Rust then remembers it. */
-export function resizeSearchPanel(request: CenteredSearchPanelSize & { commit?: boolean }): Promise<void> {
-  return invoke(IPC_COMMANDS.resizeSearchPanel, { request });
 }
 
 /** `activation`: a result or action ran and the program it starts needs the foreground, so no exit motion. */
@@ -359,48 +349,6 @@ export function isSearchPanelQueryPayload(value: unknown): value is SearchPanelQ
 
 export { isEverythingSetupConsentAllowed };
 
-export const DEFAULT_CENTERED_SEARCH_PANEL_SIZE: CenteredSearchPanelSize = {
-  width: 720,
-  height: 560
-};
-const CENTERED_SEARCH_PANEL_MIN_WIDTH = 420;
-const CENTERED_SEARCH_PANEL_MIN_HEIGHT = 320;
-const CENTERED_SEARCH_PANEL_MAX_WIDTH = 1_200;
-const CENTERED_SEARCH_PANEL_MAX_HEIGHT = 900;
-
-export function clampCenteredSearchPanelSize(size: CenteredSearchPanelSize): CenteredSearchPanelSize {
-  return {
-    width: clampInteger(size.width, CENTERED_SEARCH_PANEL_MIN_WIDTH, CENTERED_SEARCH_PANEL_MAX_WIDTH),
-    height: clampInteger(size.height, CENTERED_SEARCH_PANEL_MIN_HEIGHT, CENTERED_SEARCH_PANEL_MAX_HEIGHT)
-  };
-}
-
-/** Rust's confirmed size, else the first-paint cache (legacy `{width, height}`), else the default. Always clamped. */
-export function readCenteredSearchPanelSize(client: UiStateClient = uiState()): CenteredSearchPanelSize {
-  const confirmed = asRecord(client.section('searchPanel')?.value);
-  let record = confirmed;
-  if (!record) {
-    try {
-      const raw = client.firstPaintStorage()?.getItem(FIRST_PAINT_KEYS.searchPanel);
-      record = raw ? asRecord(JSON.parse(raw)) : null;
-    } catch {
-      record = null;
-    }
-  }
-  if (typeof record?.width !== 'number' || typeof record?.height !== 'number') {
-    return DEFAULT_CENTERED_SEARCH_PANEL_SIZE;
-  }
-  return clampCenteredSearchPanelSize({ width: record.width, height: record.height });
-}
-
-/**
- * The size to apply and later commit. Persistence is Rust's (`resizeSearchPanel({ commit: true })`): this window
- * has no UI-state save grant, so nothing is written here.
- */
-export function writeCenteredSearchPanelSize(size: CenteredSearchPanelSize): CenteredSearchPanelSize {
-  return clampCenteredSearchPanelSize(size);
-}
-
 function enumValue<const T extends readonly string[]>(values: T, value: unknown): value is T[number] {
   return typeof value === 'string' && values.includes(value);
 }
@@ -419,8 +367,4 @@ function isActivationPayload(value: unknown): value is Record<string, string | n
         (item) => typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
       )
   );
-}
-
-function clampInteger(value: number, min: number, max: number): number {
-  return Number.isFinite(value) ? Math.round(Math.max(min, Math.min(value, max))) : min;
 }

@@ -18,6 +18,7 @@
     "allow-run-quick-command",
     "allow-save-quick-commands-settings",
     "allow-send-quick-command-input",
+    "allow-set-panel-geometry",
     "allow-stop-quick-command",
     "allow-subscribe-state",
     "allow-surface-closed-ack",

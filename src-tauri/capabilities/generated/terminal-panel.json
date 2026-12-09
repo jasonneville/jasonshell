@@ -21,6 +21,7 @@
     "allow-rename-stack-terminal",
     "allow-resize-stack-terminal",
     "allow-reveal-stack-item",
+    "allow-set-panel-geometry",
     "allow-start-persistent-terminal",
     "allow-start-stack-terminal",
     "allow-stop-stack-terminal",

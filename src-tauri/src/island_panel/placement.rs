@@ -1,9 +1,9 @@
-//! Island panel placement: the pure, Win32-free geometry layer. `std` only, so `tests/island_panel_placement.rs`
-//! includes it by path.
+//! Anchored placement: the pure, Win32-free geometry layer the network card window uses. `std` only, so
+//! `tests/network_card_placement.rs` includes it by path.
 //!
-//! The panel is centred on the pill, clamped into the monitor work area, and always sits one margin BELOW the top
-//! bar's outer bottom edge: it never overlaps the bar. A work area too short for the window shrinks its height so
-//! the bottom stays one margin inside the work area.
+//! A window is centred on its anchor, clamped into the monitor work area, and always sits one margin BELOW the top
+//! bar's outer bottom edge: it never overlaps the bar. A work area too short for the window shrinks its height so the
+//! bottom stays one margin inside the work area. (The movable panels use `panel_geometry` instead.)
 
 /// A physical-pixel rectangle; `right` and `bottom` are exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,21 +12,6 @@ pub struct PxRect {
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
-}
-
-pub const PANEL_WIDTH_LOGICAL: f64 = 380.0;
-pub const PANEL_HEIGHT_LOGICAL: f64 = 600.0;
-pub const PANEL_MARGIN_LOGICAL: f64 = 8.0;
-/// The resizable range (logical px): the defaults are the minimums.
-pub const PANEL_MIN_WIDTH_LOGICAL: f64 = 380.0;
-pub const PANEL_MAX_WIDTH_LOGICAL: f64 = 760.0;
-pub const PANEL_MIN_HEIGHT_LOGICAL: f64 = 600.0;
-pub const PANEL_MAX_HEIGHT_LOGICAL: f64 = 900.0;
-
-/// Whether a requested logical size lies inside the resizable range (inclusive). Callers reject, never clamp.
-pub fn panel_size_in_range(width: u32, height: u32) -> bool {
-    (PANEL_MIN_WIDTH_LOGICAL as u32..=PANEL_MAX_WIDTH_LOGICAL as u32).contains(&width)
-        && (PANEL_MIN_HEIGHT_LOGICAL as u32..=PANEL_MAX_HEIGHT_LOGICAL as u32).contains(&height)
 }
 
 fn to_i32(value: i64) -> i32 {
@@ -38,50 +23,8 @@ fn px(logical: f64, scale: f64) -> i64 {
     (logical * scale).round() as i64
 }
 
-/// The panel rectangle for a pill at `anchor_left_logical`/`anchor_width_logical` (CSS px relative to the top bar's
-/// left edge). `top_bar` is the bar's OUTER physical rect, `work_area` its monitor's physical work area.
-pub fn panel_rect(
-    top_bar: PxRect,
-    work_area: PxRect,
-    anchor_left_logical: f64,
-    anchor_width_logical: f64,
-    scale: f64,
-) -> PxRect {
-    panel_rect_sized(
-        top_bar,
-        work_area,
-        anchor_left_logical,
-        anchor_width_logical,
-        scale,
-        PANEL_WIDTH_LOGICAL,
-        PANEL_HEIGHT_LOGICAL,
-    )
-}
-
-/// [`panel_rect`] for a user-chosen logical size: same centring on the pill, clamping and shrink rules, so growth is
-/// symmetric about the pill and the top stays one margin below the bar.
-pub fn panel_rect_sized(
-    top_bar: PxRect,
-    work_area: PxRect,
-    anchor_left_logical: f64,
-    anchor_width_logical: f64,
-    scale: f64,
-    width_logical: f64,
-    height_logical: f64,
-) -> PxRect {
-    anchored_rect(
-        top_bar,
-        work_area,
-        anchor_left_logical,
-        anchor_width_logical,
-        scale,
-        width_logical,
-        height_logical,
-        PANEL_MARGIN_LOGICAL,
-    )
-}
-
-/// [`panel_rect`] with the size and margin as parameters (the network card window reuses the same rules).
+/// The window rectangle for an anchor at `anchor_left_logical`/`anchor_width_logical` (CSS px relative to the top
+/// bar's left edge). `top_bar` is the bar's OUTER physical rect, `work_area` its monitor's physical work area.
 /// `height = min(round(height_logical * scale), work.bottom - top - margin)` (at least 1) with
 /// `top = top_bar.bottom + margin`, so the window never extends past the work area unless it is too short to hold
 /// even one pixel.

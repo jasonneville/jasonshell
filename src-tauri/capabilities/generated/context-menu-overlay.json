@@ -11,6 +11,7 @@
     "allow-hide-context-menu-overlay",
     "allow-relay-shell-event",
     "allow-subscribe-state",
+    "allow-surface-ready",
     "allow-unsubscribe-state"
   ]
 }

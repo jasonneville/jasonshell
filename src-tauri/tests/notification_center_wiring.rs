@@ -397,7 +397,10 @@ fn every_entry_source_attaches_an_icon_url_from_the_icon_store() {
         "the Windows poller interns the toast app logo in the icon store and hands the url to the center"
     );
     let model = compact(&read("src/notification_center/model.rs"));
-    assert!(model.contains("pubicon_url:String"), "the wire model carries icon_url");
+    assert!(
+        model.contains("pubicon_url:String"),
+        "the wire model carries icon_url"
+    );
     assert!(
         model.contains("MAX_ICON_URL_CHARS"),
         "the icon url is bounded like every other text field"

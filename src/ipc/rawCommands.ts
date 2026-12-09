@@ -10,6 +10,11 @@ export interface SnipImageArgs {
   monitorId: string;
 }
 
+/** Bytes of one `jsmap://` radar map resource (vector tile, TileJSON, glyphs or radar PNG); an empty body is a missing tile. */
+export function weatherMapResource(url: string): Promise<ArrayBuffer | Uint8Array> {
+  return invoke<ArrayBuffer | Uint8Array>(COMMAND_NAMES.weatherMapResource, { url });
+}
+
 /** PNG bytes of one frozen monitor for the calling snip window. */
 export function getSnipImage(args: SnipImageArgs): Promise<Uint8Array | ArrayBuffer> {
   return invoke<Uint8Array | ArrayBuffer>(COMMAND_NAMES.getSnipImage, { ...args });

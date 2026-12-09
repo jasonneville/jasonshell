@@ -6,6 +6,8 @@
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { Button, EmptyState, IconButton, InlineStatus, panelEnter, panelExit, Skeleton, Tabs } from '../ui';
   import MeltProgress from './melt/MeltProgress.svelte';
+  import { MovablePanelChrome, MovablePanelController, PanelGrabDots, PanelStateChip } from '../ui/movablePanel';
+  import { listenPanelGeometryPlaced } from '../lib/panelGeometryIpc';
   import SystemInfoView from './SystemInfoView.svelte';
   import { getSystemInfoSnapshot, type SystemInfoSnapshot } from '../lib/systemInfo';
   import {
@@ -56,6 +58,8 @@
 
   const REFRESH_INTERVAL_MS = 1_000;
 
+  // The header is the move handle; Rust places the window and remembers the committed spot.
+  const movable = new MovablePanelController();
   let processes = $state.raw<ProcessInfo[]>([]);
   let sortState = $state<ProcessSortState>({ column: 'cpuPercent', direction: 'desc' });
   let statusMessage = $state('Waiting for process snapshot…');
@@ -327,6 +331,8 @@
   }
 
   function closeSurface() {
+    // A pending keyboard move or resize is saved before the window goes away.
+    movable.flush();
     isOpen = false;
     releaseHiddenProcessPayload();
     inFlightRequest += 1;
@@ -427,6 +433,8 @@
         if (event.payload?.context && !event.payload.context.visible) reconcile(event.payload.context);
       }))
     ], () => undefined);
+    // Not tracked: context recovery does not wait for placement.
+    const unsubscribePlaced = subscribeAll([() => listenPanelGeometryPlaced((geometry) => movable.applyPlaced(geometry))]);
     // Queued after subscribeAll's own registration microtasks, so both promises are collected by now.
     void Promise.resolve()
       .then(() => Promise.all(registrations))
@@ -439,6 +447,7 @@
       disposed = true;
       closeSurface();
       unsubscribe();
+      unsubscribePlaced();
     };
   });
 </script>
@@ -458,12 +467,13 @@
   }}
 />
 
-<main class="process-manager-surface" {@attach panelEnter()} {@attach panelExit()} aria-label="Process manager">
-  <header class="process-manager-header">
+<main class="process-manager-surface" {@attach panelEnter()} {@attach panelExit()} {@attach movable.root} aria-label="Process manager">
+  <header class="process-manager-header" {@attach movable.handle}>
+    <PanelGrabDots />
     <strong class="process-manager-title">Process Manager</strong>
     {#if activeTab === 'processes'}
     <div class="process-manager-actions">
-      <label class="process-filter">
+      <label class="process-filter" data-no-drag>
         <span>Filter</span>
         <input
           bind:value={processFilter}
@@ -480,6 +490,7 @@
       />
     </div>
     {/if}
+    <PanelStateChip controller={movable} />
     <IconButton
       label="Close process manager"
       icon="close"
@@ -682,3 +693,4 @@
     {/if}
   </div>
 </main>
+<MovablePanelChrome controller={movable} />

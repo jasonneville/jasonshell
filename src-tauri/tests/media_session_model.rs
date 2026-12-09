@@ -49,7 +49,188 @@ fn session() -> MediaSession {
         can_play_pause: true,
         can_next: true,
         can_previous: false,
+        position_ms: None,
+        duration_ms: None,
+        position_updated_at_ms: None,
+        can_seek: false,
+        is_live: false,
+        volume: None,
     }
+}
+
+const MS: i64 = 10_000;
+const EPOCH: i64 = WINRT_TO_UNIX_EPOCH_TICKS;
+
+#[test]
+fn timeline_maps_ticks_to_ms_relative_to_start() {
+    let t = timeline_from_ticks(
+        5_000 * MS,
+        215_000 * MS,
+        65_000 * MS,
+        EPOCH + 1_000 * MS,
+        true,
+    );
+    assert_eq!(t.duration_ms, Some(210_000));
+    assert_eq!(t.position_ms, Some(60_000));
+    assert_eq!(t.position_updated_at_ms, Some(1_000.0));
+    assert!(t.can_seek);
+}
+
+#[test]
+fn timeline_unknown_or_live_has_no_duration_position_or_seek() {
+    for (start, end) in [(0, 0), (10 * MS, 10 * MS), (100 * MS, 50 * MS), (0, 5_000)] {
+        let t = timeline_from_ticks(start, end, 3 * MS, EPOCH + MS, true);
+        assert_eq!(t.duration_ms, None, "{start}..{end}");
+        assert_eq!(t.position_ms, None);
+        assert_eq!(t.position_updated_at_ms, None);
+        assert!(!t.can_seek, "no seek without a duration");
+    }
+}
+
+#[test]
+fn live_needs_no_range_and_a_running_position() {
+    // No range + position past start: live.
+    assert!(timeline_from_ticks(0, 0, 3 * MS, EPOCH + MS, false).is_live);
+    assert!(timeline_from_ticks(10 * MS, 10 * MS, 11 * MS, 0, false).is_live);
+    assert!(timeline_from_ticks(100 * MS, 50 * MS, 200 * MS, 0, true).is_live);
+    // An app that never reports a timeline (0/0/0), or sits at start: not live.
+    assert!(!timeline_from_ticks(0, 0, 0, 0, false).is_live);
+    assert!(!timeline_from_ticks(10 * MS, 10 * MS, 10 * MS, 0, false).is_live);
+    assert!(!timeline_from_ticks(10 * MS, 10 * MS, 5 * MS, 0, false).is_live);
+    // A real range is never live, whatever the position.
+    assert!(!timeline_from_ticks(0, 1_000 * MS, 500 * MS, EPOCH + MS, true).is_live);
+    assert!(!timeline_from_ticks(0, 1_000 * MS, 0, EPOCH + MS, true).is_live);
+    assert!(is_live_timeline(0, 0, 1) && !is_live_timeline(0, 1, 5));
+}
+
+#[test]
+fn timeline_clamps_position_into_the_track() {
+    let before = timeline_from_ticks(100 * MS, 1_100 * MS, 0, EPOCH + MS, true);
+    assert_eq!(before.position_ms, Some(0));
+    let after = timeline_from_ticks(0, 1_000 * MS, 9_999 * MS, EPOCH + MS, true);
+    assert_eq!(after.position_ms, Some(1_000));
+    let huge = timeline_from_ticks(0, i64::MAX, i64::MAX, EPOCH + MS, true);
+    assert_eq!(huge.duration_ms, Some(u32::MAX));
+    assert!(huge.position_ms.is_some());
+}
+
+#[test]
+fn timeline_seek_flag_follows_the_app_and_unset_update_time_is_null() {
+    let t = timeline_from_ticks(0, 1_000 * MS, 0, 0, false);
+    assert!(!t.can_seek);
+    assert_eq!(t.position_updated_at_ms, None, "a 1601 DateTime is unset");
+    assert_eq!(t.duration_ms, Some(1_000));
+}
+
+#[test]
+fn seek_target_clamps_and_rejects_bad_input() {
+    assert_eq!(
+        seek_target_ticks(7 * MS, Some(1_000), 250.0),
+        Some(257 * MS)
+    );
+    assert_eq!(seek_target_ticks(0, Some(1_000), -5.0), Some(0));
+    assert_eq!(seek_target_ticks(0, Some(1_000), 5_000.0), Some(1_000 * MS));
+    assert_eq!(seek_target_ticks(0, None, 10.0), None);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(seek_target_ticks(0, Some(1_000), bad), None);
+    }
+}
+
+#[test]
+fn volume_percent_validation_and_clamping() {
+    assert_eq!(percent_to_scalar(50.0), Some(0.5));
+    assert_eq!(percent_to_scalar(-3.0), Some(0.0));
+    assert_eq!(percent_to_scalar(250.0), Some(1.0));
+    assert_eq!(percent_to_scalar(f64::NAN), None);
+    assert_eq!(percent_to_scalar(f64::INFINITY), None);
+    assert_eq!(scalar_to_percent(0.0), 0);
+    assert_eq!(scalar_to_percent(0.555), 56);
+    assert_eq!(scalar_to_percent(1.0), 100);
+    assert_eq!(scalar_to_percent(7.0), 100);
+    assert_eq!(scalar_to_percent(-1.0), 0);
+    assert_eq!(scalar_to_percent(f32::NAN), 0);
+}
+
+#[test]
+fn bare_and_short_ids_match_the_process_exe_stem_case_insensitively() {
+    assert!(audio_session_matches("Spotify.exe", Some("spotify"), &[]));
+    assert!(audio_session_matches("Chrome", Some("chrome"), &[]));
+    assert!(audio_session_matches("msedge", Some("MSEdge"), &[]));
+    assert!(audio_session_matches(
+        "com.squirrel.Teams.Teams",
+        Some("teams"),
+        &[]
+    ));
+    assert!(!audio_session_matches("Spotify.exe", Some("chrome"), &[]));
+    assert!(!audio_session_matches("Spotify.exe", None, &["spotify"]));
+    assert!(!audio_session_matches("", Some("x"), &[]));
+    assert!(!audio_session_matches(".exe", Some(""), &[]));
+}
+
+#[test]
+fn packaged_ids_match_the_package_family_in_a_session_identifier() {
+    let id = r"{0.0.0.00000000}.{guid}|\Device\HarddiskVolume3\Program Files\WindowsApps\SpotifyAB.SpotifyMusic_zpdnekdrzrea0\Spotify.exe%b{0}";
+    let aumid = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify";
+    assert!(audio_session_matches(aumid, None, &["other", id]));
+    assert!(audio_session_matches(&aumid.to_uppercase(), None, &[id]));
+    assert!(!audio_session_matches(
+        aumid,
+        Some("spotify"),
+        &["unrelated"]
+    ));
+    assert!(!audio_session_matches("!App", Some("app"), &["anything"]));
+}
+
+#[test]
+fn multiple_matches_report_the_first_active_else_the_first() {
+    let v = |percent, active| VolumeReading {
+        volume: MediaVolume {
+            percent,
+            muted: false,
+        },
+        active,
+    };
+    assert_eq!(
+        pick_volume(&[v(10, false), v(20, true), v(30, true)])
+            .unwrap()
+            .percent,
+        20
+    );
+    assert_eq!(
+        pick_volume(&[v(10, false), v(20, false)]).unwrap().percent,
+        10
+    );
+    assert_eq!(pick_volume(&[]), None);
+}
+
+#[test]
+fn timeline_and_volume_serialise_camel_case_and_stay_far_under_the_cap() {
+    let mut s = session();
+    s.position_ms = Some(60_000);
+    s.duration_ms = Some(210_000);
+    s.position_updated_at_ms = Some(1_700_000_000_123.0);
+    s.can_seek = true;
+    s.volume = Some(MediaVolume {
+        percent: 42,
+        muted: true,
+    });
+    let value = serde_json::to_value(MediaSnapshot { session: Some(s) }).unwrap();
+    let s = &value["session"];
+    assert_eq!(s["positionMs"], json!(60_000));
+    assert_eq!(s["durationMs"], json!(210_000));
+    assert_eq!(s["positionUpdatedAtMs"], json!(1_700_000_000_123.0));
+    assert_eq!(s["canSeek"], json!(true));
+    assert_eq!(s["isLive"], json!(false));
+    assert_eq!(s["volume"], json!({"percent": 42, "muted": true}));
+    let empty = serde_json::to_value(MediaSnapshot {
+        session: Some(session()),
+    })
+    .unwrap();
+    for key in ["positionMs", "durationMs", "positionUpdatedAtMs", "volume"] {
+        assert!(empty["session"][key].is_null(), "{key} is present and null");
+        assert!(empty["session"].as_object().unwrap().contains_key(key));
+    }
+    assert!(serde_json::to_string(&value).unwrap().len() < 16 * 1024);
 }
 
 #[test]
@@ -95,7 +276,8 @@ fn snapshot_wire_shape_is_camel_case_with_a_null_album_key() {
         value,
         json!({"session": {
             "appName": "Spotify", "appIconUrl": "", "artUrl": "", "artPalette": null, "title": "Song", "artist": "Artist", "album": "Album",
-            "status": "playing", "canPlayPause": true, "canNext": true, "canPrevious": false
+            "status": "playing", "canPlayPause": true, "canNext": true, "canPrevious": false,
+            "positionMs": null, "durationMs": null, "positionUpdatedAtMs": null, "canSeek": false, "isLive": false, "volume": null
         }})
     );
     let mut no_album = session();
@@ -147,7 +329,10 @@ fn a_missing_palette_serialises_as_null_not_an_absent_key() {
     })
     .unwrap();
     assert!(value["session"]["artPalette"].is_null());
-    assert!(value["session"].as_object().unwrap().contains_key("artPalette"));
+    assert!(value["session"]
+        .as_object()
+        .unwrap()
+        .contains_key("artPalette"));
 }
 
 #[test]

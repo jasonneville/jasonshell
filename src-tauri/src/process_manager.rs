@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 mod command_line;
 #[cfg(target_os = "windows")]
 mod native_runtime;
@@ -92,6 +92,25 @@ pub fn retire_system_info(app: &AppHandle) -> Result<ProcessManagerContext, Stri
     }
     Ok(context)
 }
+
+/// The manager is open as far as telemetry is concerned (its scheduler samples for a shown window).
+/// The idle teardown veto: a window with live telemetry is never destroyed under it. Runs on the UI
+/// thread, so it never waits for the runtime lock: contention counts as busy.
+#[cfg(target_os = "windows")]
+pub fn telemetry_active(app: &AppHandle) -> bool {
+    use std::sync::TryLockError;
+    let Some(runtime) = app.try_state::<SystemInfoRuntime>() else {
+        return false;
+    };
+    // The binding keeps the lock guard's temporary from outliving `runtime`.
+    #[allow(clippy::let_and_return)]
+    let active = match runtime.inner.try_lock() {
+        Ok(state) => state.coordinator.context().visible,
+        Err(TryLockError::Poisoned(poison)) => poison.into_inner().coordinator.context().visible,
+        Err(TryLockError::WouldBlock) => true,
+    };
+    active
+}
 #[cfg(target_os = "windows")]
 pub fn volume_helper(args: &[String]) -> i32 {
     volume_probe::helper(args)
@@ -173,12 +192,9 @@ pub fn get_system_info_snapshot(
         .map_err(IpcError::from)
 }
 
-use crate::shell_windows::{
-    PROCESS_MANAGER_HEIGHT_LOGICAL, PROCESS_MANAGER_LABEL, PROCESS_MANAGER_WIDTH_LOGICAL,
-    TOP_BAR_LABEL,
-};
+use crate::panel_geometry::{self, Anchor};
+use crate::shell_windows::{PROCESS_MANAGER_LABEL, TOP_BAR_LABEL};
 
-const PROCESS_MANAGER_EDGE_PADDING_PHYSICAL: i32 = 8;
 const PROCESS_MANAGER_OPEN_EVENT: &str = "process-manager:open";
 pub const PROCESS_MANAGER_CLOSED_EVENT: &str = "process-manager:closed";
 
@@ -363,57 +379,16 @@ fn place_and_show(
     request: &ShowProcessManagerRequest,
 ) -> Result<(), IpcError> {
     let app_handle = popup.app_handle();
-    let top_bar = app_handle
-        .get_webview_window(TOP_BAR_LABEL)
-        .ok_or_else(|| "Top bar window is unavailable".to_string())?;
-    let monitor = top_bar
-        .current_monitor()
-        .map_err(|error| format!("Failed to inspect top-bar monitor: {error}"))?
-        .or_else(|| app_handle.primary_monitor().ok().flatten())
-        .ok_or_else(|| "Primary monitor is unavailable".to_string())?;
-    let scale_factor = monitor.scale_factor();
-    let monitor_position = monitor.position();
-    let monitor_size = monitor.size();
-    let top_position = top_bar
-        .outer_position()
-        .map_err(|error| format!("Failed to read top-bar position: {error}"))?;
-    let top_size = top_bar
-        .outer_size()
-        .map_err(|error| format!("Failed to read top-bar size: {error}"))?;
-
-    let width = ((PROCESS_MANAGER_WIDTH_LOGICAL * scale_factor).round() as u32).min(
-        monitor_size
-            .width
-            .saturating_sub((PROCESS_MANAGER_EDGE_PADDING_PHYSICAL * 2) as u32),
-    );
-    let height = ((PROCESS_MANAGER_HEIGHT_LOGICAL * scale_factor).round() as u32).min(
-        monitor_size
-            .height
-            .saturating_sub((PROCESS_MANAGER_EDGE_PADDING_PHYSICAL * 2) as u32),
-    );
-    let anchor_right = top_position.x
-        + ((request.anchor_left + request.anchor_width) * scale_factor).round() as i32;
-    let min_x = monitor_position.x + PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
-    let max_x = monitor_position.x + monitor_size.width as i32
-        - width as i32
-        - PROCESS_MANAGER_EDGE_PADDING_PHYSICAL;
-    // Native callers (the taskbar menu's "Open in Process Manager") have no anchor button and send 0/0:
-    // the launcher sits at the right end of the top bar, so park the window at the right monitor edge
-    // instead of letting the zero anchor pull it to the left edge.
-    let x = if request.anchor_width > 0.0 {
-        (anchor_right - width as i32).clamp(min_x, max_x.max(min_x))
-    } else {
-        max_x.max(min_x)
-    };
-    // Directly under the top bar, flush with its bottom edge.
-    let y = top_position.y + top_size.height as i32;
-
-    popup
-        .set_size(PhysicalSize::new(width, height))
-        .map_err(|error| format!("Failed to size the process manager: {error}"))?;
-    popup
-        .set_position(PhysicalPosition::new(x, y))
-        .map_err(|error| format!("Failed to position the process manager: {error}"))?;
+    // Native callers (the taskbar menu's "Open in Process Manager") have no anchor button and send 0/0: the
+    // launcher sits at the right end of the top bar, so a zero-width anchor parks the dock at the work-area right
+    // edge instead of letting the zero anchor pull it to the left edge. Flush under the top bar's bottom edge.
+    let geometry = panel_geometry::place(
+        popup,
+        Anchor::BarItem {
+            left: request.anchor_left,
+            width: request.anchor_width,
+        },
+    )?;
     let was_visible = popup.is_visible().unwrap_or(false);
     popup
         .show()
@@ -456,7 +431,8 @@ fn place_and_show(
         },
     )
     .map_err(|error| format!("Failed to publish process manager open event: {error}"))
-    .map_err(IpcError::from)
+    .map_err(IpcError::from)?;
+    panel_geometry::emit_placed(popup, &geometry)
 }
 
 #[tauri::command]

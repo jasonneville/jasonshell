@@ -1,9 +1,9 @@
-//! `islandPanel` UI-state section: exact-shape validation (reject, never clamp), range 380..=760 x 600..=900,
+//! `islandPanel` UI-state section: exact-shape validation (reject, never clamp), range 380..=1600 x 600..=1200,
 //! idempotent saves, independence from the weather section, and the cached-snapshot reader.
 //!
 //! Wired inside `ui_state.rs` (it needs the module's private items):
 //!   `#[cfg(test)] #[path = "ui_state_island_panel_tests.rs"] mod island_panel_tests;`
-//! Accepted shape: `{ version: 1, width: integer 380..=760, height: integer 600..=900 }`, no extra, no missing key.
+//! Accepted shape: `{ version: 1, width: integer 380..=1600, height: integer 600..=1200 }`, no extra, no missing key.
 
 use super::*;
 use serde_json::json;
@@ -92,7 +92,15 @@ fn the_section_name_is_island_panel_on_the_wire_and_a_fresh_store_has_it_absent(
 
 #[test]
 fn every_range_boundary_is_accepted() {
-    for (width, height) in [(380, 600), (760, 900), (380, 900), (760, 600), (555, 733)] {
+    for (width, height) in [
+        (380, 600),
+        (1600, 1200),
+        (380, 1200),
+        (1600, 600),
+        (760, 900),
+        (1000, 1100),
+        (555, 733),
+    ] {
         accepted(size(width, height));
     }
 }
@@ -101,9 +109,9 @@ fn every_range_boundary_is_accepted() {
 fn every_value_just_outside_the_range_is_rejected_never_clamped() {
     for (width, height) in [
         (379, 600),
-        (761, 600),
+        (1601, 600),
         (380, 599),
-        (380, 901),
+        (380, 1201),
         (0, 0),
         (u64::from(u32::MAX), 600),
         (380, u64::from(u32::MAX)),
@@ -190,7 +198,7 @@ fn the_reader_is_none_when_absent_or_invalid_and_never_clamps() {
         json!(null),
         json!("big"),
         json!({ "version": 1, "width": 379, "height": 600 }),
-        json!({ "version": 1, "width": 380, "height": 901 }),
+        json!({ "version": 1, "width": 380, "height": 1201 }),
         json!({ "version": 1, "width": 380 }),
         json!({ "version": 2, "width": 380, "height": 600 }),
         json!({ "version": 1, "width": 380, "height": 600, "extra": 1 }),
@@ -201,8 +209,8 @@ fn the_reader_is_none_when_absent_or_invalid_and_never_clamps() {
     }
     snapshot.island_panel.value = Some(size(380, 600));
     assert_eq!(saved_island_panel_size(&snapshot), Some((380, 600)));
-    snapshot.island_panel.value = Some(size(760, 900));
-    assert_eq!(saved_island_panel_size(&snapshot), Some((760, 900)));
+    snapshot.island_panel.value = Some(size(1600, 1200));
+    assert_eq!(saved_island_panel_size(&snapshot), Some((1600, 1200)));
 }
 
 #[test]

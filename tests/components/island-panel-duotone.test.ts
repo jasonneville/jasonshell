@@ -85,10 +85,10 @@ async function open(frame?: unknown) {
 }
 
 describe('PANEL_WAVEFORM_BARS', () => {
-  it('is 32 and the strip renders exactly that many bars', async () => {
-    expect(PANEL_WAVEFORM_BARS).toBe(32);
+  it('is 48 and the strip renders exactly that many bars', async () => {
+    expect(PANEL_WAVEFORM_BARS).toBe(48);
     await open();
-    await waitFor(() => expect(bars()).toHaveLength(32));
+    await waitFor(() => expect(bars()).toHaveLength(PANEL_WAVEFORM_BARS));
   });
 });
 
@@ -243,12 +243,12 @@ describe('art tile and source line', () => {
 });
 
 describe('waveform strip structure and state', () => {
-  it('is an aria-hidden row of exactly 32 bars, outside the meta row, between the art row and the transport', async () => {
+  it('is an aria-hidden wave of exactly PANEL_WAVEFORM_BARS bars, outside the meta row', async () => {
     await open(rich());
     await screen.findByText('Song');
     await waitFor(() => expect(strip()).toBeTruthy());
     expect(strip()!.getAttribute('aria-hidden')).toBe('true');
-    expect(bars()).toHaveLength(32);
+    expect(bars()).toHaveLength(PANEL_WAVEFORM_BARS);
     expect(strip()!.textContent?.trim()).toBe('');
     expect(strip()!.closest('.island-media-meta')).toBeNull();
     const art = screen.getByTestId('island-art');
@@ -322,20 +322,19 @@ describe('waveform strip structure and state', () => {
     await waitFor(() => expect(strip()!.getAttribute('data-state')).toBe('paused'));
     expect(strip()!.getAttribute('data-waveform')).toBe('static');
     await waitFor(() => expect(peakSubs()).toEqual([]));
-    const frozen = scales();
-    expect(frozen).toHaveLength(32);
+    // A2: a paused wave settles toward the floor (sinks, not frozen); later peaks are ignored.
     server.publish('audio-peak', { peak: 0.05 });
-    await settle(60);
-    expect(scales()).toEqual(frozen);
-    expect(bars()).toHaveLength(32);
+    await waitFor(() => expect(scaleOf(bars().at(-1)!)!).toBeLessThan(0.25), { timeout: 4000 });
+    expect(scaleOf(bars().at(-1)!)!).toBeGreaterThanOrEqual(0.16 - 1e-9);
+    expect(bars()).toHaveLength(PANEL_WAVEFORM_BARS);
   });
 
-  it('paused from the first frame: strip is present, static, 32 bars, and the feed is never subscribed', async () => {
+  it('paused from the first frame: strip is present, static, 48 bars, and the feed is never subscribed', async () => {
     await open(rich({ status: 'paused' }));
     await waitFor(() => expect(strip()).toBeTruthy());
     expect(strip()!.getAttribute('data-state')).toBe('paused');
     expect(strip()!.getAttribute('data-waveform')).toBe('static');
-    expect(bars()).toHaveLength(32);
+    expect(bars()).toHaveLength(PANEL_WAVEFORM_BARS);
     await settle(80);
     expect(peakSubscribeCalls()).toEqual([]);
   });
@@ -440,7 +439,7 @@ describe('audio-peak subscription lifecycle', () => {
     await settle(80);
     expect(peakSubscribeCalls()).toEqual([]);
     expect(strip()!.getAttribute('data-waveform')).toBe('static');
-    expect(bars()).toHaveLength(32);
+    expect(bars()).toHaveLength(PANEL_WAVEFORM_BARS);
     expect(scales().every((value) => value === null || Math.abs(value - 0.16) < 1e-9)).toBe(true);
   });
 

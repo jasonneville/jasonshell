@@ -1,4 +1,5 @@
 use crate::ipc::IpcError;
+use crate::panel_geometry::{self, Anchor, SEARCH_CENTERED};
 use crate::shell_windows::{
     search_panel_shadow, SearchPanelBackdrop, SEARCH_PANEL_HEIGHT_LOGICAL, SEARCH_PANEL_LABEL,
     SEARCH_PANEL_WIDTH_LOGICAL, TOP_BAR_LABEL,
@@ -7,6 +8,7 @@ use crate::surface_hide::{request_hide, Outcome, Reason};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
@@ -16,12 +18,6 @@ pub const SEARCH_PANEL_INTERACTION_EVENT: &str = "search-panel:interaction";
 pub const SEARCH_PANEL_CLOSED_EVENT: &str = "search-panel:closed";
 const SEARCH_PANEL_MARGIN_PHYSICAL: i32 = 0;
 const SEARCH_PANEL_EDGE_PADDING_PHYSICAL: i32 = 8;
-const CENTERED_SEARCH_WIDTH_LOGICAL: f64 = 720.0;
-const CENTERED_SEARCH_HEIGHT_LOGICAL: f64 = 560.0;
-const CENTERED_SEARCH_MIN_WIDTH_LOGICAL: f64 = 420.0;
-const CENTERED_SEARCH_MIN_HEIGHT_LOGICAL: f64 = 320.0;
-const CENTERED_SEARCH_MAX_WIDTH_LOGICAL: f64 = 1_200.0;
-const CENTERED_SEARCH_MAX_HEIGHT_LOGICAL: f64 = 900.0;
 
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -30,23 +26,11 @@ pub struct ShowSearchPanelRequest {
     pub anchor_width: f64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, specta::Type)]
+/// The centered panel's size and place come from `panel_geometry` (its remembered geometry or the default), so the
+/// request carries nothing; an older renderer's `width`/`height` fields are ignored.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct CenteredSearchPanelRequest {
-    pub width: f64,
-    pub height: f64,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ResizeSearchPanelRequest {
-    pub width: f64,
-    pub height: f64,
-    /// True once, at pointer up, with the final size: Rust then saves it as the remembered panel size.
-    /// Intermediate drag sizes resize the window only.
-    #[serde(default)]
-    pub commit: bool,
-}
+pub struct CenteredSearchPanelRequest {}
 
 /// The panel is gone (hidden or focus lost): the rows, the pending confirmation and the remembered
 /// previous window all end with it, so nothing can be resolved against a closed panel. Clipboard rows do
@@ -316,6 +300,8 @@ pub fn show_search_panel(
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
     // A newer show supersedes an exit that is still playing.
     crate::surface_hide::cancel(&app_handle, SEARCH_PANEL_LABEL);
+    // The docked panel is fixed (420x320, no chrome): `set_panel_geometry` refuses it until a centered show.
+    SEARCH_CENTERED.store(false, Ordering::SeqCst);
     let top_bar = app_handle
         .get_webview_window(TOP_BAR_LABEL)
         .ok_or_else(|| "Top bar window is unavailable".to_string())?;
@@ -363,43 +349,18 @@ pub fn show_centered_search_panel(
     app_handle: AppHandle,
     request: CenteredSearchPanelRequest,
 ) -> Result<(), IpcError> {
+    let CenteredSearchPanelRequest {} = request;
     let panel = app_handle
         .get_webview_window(SEARCH_PANEL_LABEL)
         .ok_or_else(|| "Search panel window is unavailable".to_string())?;
     // A newer show supersedes an exit that is still playing.
     crate::surface_hide::cancel(&app_handle, SEARCH_PANEL_LABEL);
-    let top_bar = app_handle
-        .get_webview_window(TOP_BAR_LABEL)
-        .ok_or_else(|| "Top bar window is unavailable".to_string())?;
-    let monitor = top_bar
-        .current_monitor()
-        .map_err(|error| format!("Failed to read search monitor: {error}"))?
-        .ok_or_else(|| "Search monitor is unavailable".to_string())?;
-    let scale_factor = top_bar
-        .scale_factor()
-        .map_err(|error| format!("Failed to read the top bar scale factor: {error}"))?;
-    let logical_size = bounded_centered_search_size(request);
-    let width = (logical_size.width * scale_factor).round() as u32;
-    let height = (logical_size.height * scale_factor).round() as u32;
-    let monitor_position = monitor.position();
-    let monitor_size = monitor.size();
-    let (x, y) = centered_search_panel_position(
-        monitor_position.x,
-        monitor_position.y,
-        monitor_size.width,
-        monitor_size.height,
-        width,
-        height,
-    );
+    SEARCH_CENTERED.store(true, Ordering::SeqCst);
 
     remember_previous_window(&panel);
     sync_search_panel_shadow(&app_handle, &panel, false);
-    panel
-        .set_size(PhysicalSize::new(width, height))
-        .map_err(|error| format!("Failed to size centered search panel: {error}"))?;
-    panel
-        .set_position(PhysicalPosition::new(x, y))
-        .map_err(|error| format!("Failed to position centered search panel: {error}"))?;
+    // Centered on the top bar's work area with its top on the eye line, at its remembered or default size.
+    let geometry = panel_geometry::place(&panel, Anchor::WorkAreaCenter)?;
     let was_visible = panel.is_visible().unwrap_or(false);
     panel
         .show()
@@ -408,55 +369,8 @@ pub fn show_centered_search_panel(
     (panel
         .set_focus()
         .map_err(|error| format!("Failed to focus centered search panel: {error}")))
-    .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn resize_search_panel(
-    app_handle: AppHandle,
-    request: ResizeSearchPanelRequest,
-) -> Result<(), IpcError> {
-    let panel = app_handle
-        .get_webview_window(SEARCH_PANEL_LABEL)
-        .ok_or_else(|| "Search panel window is unavailable".to_string())?;
-    let scale_factor = panel
-        .scale_factor()
-        .map_err(|error| format!("Failed to read the search panel scale factor: {error}"))?;
-    let commit = request.commit;
-    let request = CenteredSearchPanelRequest {
-        width: request.width,
-        height: request.height,
-    };
-    let logical_size = bounded_centered_search_size(request);
-    panel
-        .set_size(PhysicalSize::new(
-            (logical_size.width * scale_factor).round() as u32,
-            (logical_size.height * scale_factor).round() as u32,
-        ))
-        .map_err(|error| format!("Failed to resize search panel: {error}"))?;
-    if commit {
-        commit_panel_size(&app_handle, logical_size)?;
-    }
-    Ok(())
-}
-
-/// The panel cannot save UI state itself (no grant), so Rust saves the final size: off the UI thread,
-/// admitted like any mutation, and compare-and-swap retried by the store helper.
-fn commit_panel_size(
-    app_handle: &AppHandle,
-    size: CenteredSearchPanelRequest,
-) -> Result<(), IpcError> {
-    let admission = crate::graceful_exit::admit_mutation(app_handle)?;
-    let app = app_handle.clone();
-    // `bounded_centered_search_size` already limited both to the saved range.
-    let (width, height) = (size.width.round() as u32, size.height.round() as u32);
-    tauri::async_runtime::spawn_blocking(move || {
-        let _admission = admission;
-        // A failed save only means the next open uses the previous remembered size.
-        let _ = crate::ui_state::commit_search_panel_size(&app, width, height);
-    });
-    Ok(())
+    .map_err(IpcError::from)?;
+    panel_geometry::emit_placed(&panel, &geometry)
 }
 
 #[tauri::command]
@@ -794,50 +708,6 @@ fn search_panel_payload_phase_rank(payload: &Value) -> u8 {
     }
 }
 
-fn centered_search_panel_position(
-    monitor_x: i32,
-    monitor_y: i32,
-    monitor_width: u32,
-    monitor_height: u32,
-    panel_width: u32,
-    panel_height: u32,
-) -> (i32, i32) {
-    let x_offset = monitor_width.saturating_sub(panel_width) / 2;
-    // Anchor the query region, not the full panel's center, near the eye line.
-    let y_offset = ((u64::from(monitor_height) * 25) / 100)
-        .min(u64::from(monitor_height.saturating_sub(panel_height)));
-    let x = (i64::from(monitor_x) + i64::from(x_offset))
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    let y = (i64::from(monitor_y) + y_offset as i64).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-        as i32;
-    (x, y)
-}
-
-fn bounded_centered_search_size(request: CenteredSearchPanelRequest) -> CenteredSearchPanelRequest {
-    CenteredSearchPanelRequest {
-        width: bounded_centered_dimension(
-            request.width,
-            CENTERED_SEARCH_MIN_WIDTH_LOGICAL,
-            CENTERED_SEARCH_MAX_WIDTH_LOGICAL,
-            CENTERED_SEARCH_WIDTH_LOGICAL,
-        ),
-        height: bounded_centered_dimension(
-            request.height,
-            CENTERED_SEARCH_MIN_HEIGHT_LOGICAL,
-            CENTERED_SEARCH_MAX_HEIGHT_LOGICAL,
-            CENTERED_SEARCH_HEIGHT_LOGICAL,
-        ),
-    }
-}
-
-fn bounded_centered_dimension(value: f64, min: f64, max: f64, default: f64) -> f64 {
-    if value.is_finite() {
-        value.clamp(min, max)
-    } else {
-        default
-    }
-}
-
 /// Docked search drops the native shadow; centered search keeps it (see [`search_panel_shadow`]).
 /// Cosmetic, so a failure leaves the previous shadow rather than failing the show.
 fn sync_search_panel_shadow(app_handle: &AppHandle, panel: &WebviewWindow, docked: bool) {
@@ -862,117 +732,11 @@ fn anchored_panel_x(
 }
 
 #[cfg(test)]
-mod centered_placement_tests {
-    use super::centered_search_panel_position;
-
-    #[test]
-    fn default_query_region_starts_near_eye_line_not_at_panel_center() {
-        let position = centered_search_panel_position(0, 0, 1_920, 1_080, 720, 560);
-        assert_eq!(position, (600, 270));
-        assert_eq!(position.1 + 560, 830);
-    }
-
-    #[test]
-    fn varied_monitor_sizes_keep_query_near_25_percent_or_clamp_bottom() {
-        for (width, height, expected) in [
-            (1_366, 768, (323, 192)),
-            (2_560, 1_440, (920, 360)),
-            (3_840, 2_160, (1_560, 540)),
-            (1_001, 1_001, (140, 250)),
-        ] {
-            assert_eq!(
-                centered_search_panel_position(0, 0, width, height, 720, 560),
-                expected,
-                "monitor {width}x{height}"
-            );
-        }
-    }
-
-    #[test]
-    fn monitor_origin_translates_position_including_negative_coordinates() {
-        assert_eq!(
-            centered_search_panel_position(-1_920, -1_080, 1_920, 1_080, 720, 560),
-            (-1_320, -810)
-        );
-        assert_eq!(
-            centered_search_panel_position(120, 80, 1_920, 1_080, 720, 560),
-            (720, 350)
-        );
-    }
-
-    #[test]
-    fn placement_uses_dpi_scaled_physical_panel_dimensions() {
-        // The command converts logical 720x560 before calling this helper.
-        assert_eq!(
-            centered_search_panel_position(0, 0, 1_920, 1_080, 900, 700),
-            (510, 270)
-        );
-        assert_eq!(
-            centered_search_panel_position(0, 0, 3_840, 2_160, 1_080, 840),
-            (1_380, 540)
-        );
-    }
-
-    #[test]
-    fn reopened_resized_panel_keeps_query_anchor_unless_bottom_clamped() {
-        assert_eq!(
-            centered_search_panel_position(0, 0, 1_920, 1_080, 420, 320),
-            (750, 270)
-        );
-        assert_eq!(
-            centered_search_panel_position(0, 0, 1_920, 1_080, 1_000, 900),
-            (460, 180)
-        );
-        assert_eq!(
-            centered_search_panel_position(0, 0, 1_001, 1_001, 420, 320),
-            (290, 250)
-        );
-    }
-
-    #[test]
-    fn equal_or_oversized_panel_anchors_to_monitor_origin_without_resizing() {
-        for (panel_width, panel_height) in [(800, 600), (1_200, 900)] {
-            assert_eq!(
-                centered_search_panel_position(-800, 40, 800, 600, panel_width, panel_height),
-                (-800, 40)
-            );
-        }
-        assert_eq!(centered_search_panel_position(0, 0, 0, 0, 720, 560), (0, 0));
-    }
-
-    #[test]
-    fn fitting_panel_stays_inside_monitor_and_horizontal_center_is_unchanged() {
-        for monitor_height in [600, 768, 1_080, 1_440, 2_160] {
-            for panel_height in [320, 560, 900] {
-                let (x, y) = centered_search_panel_position(
-                    -1_920,
-                    -100,
-                    1_920,
-                    monitor_height,
-                    720,
-                    panel_height,
-                );
-                assert_eq!(x, -1_320);
-                assert!(y >= -100);
-                if panel_height <= monitor_height {
-                    assert!(
-                        i64::from(y) + i64::from(panel_height) <= -100 + i64::from(monitor_height)
-                    );
-                } else {
-                    assert_eq!(y, -100);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::SearchPanelPayload;
     use super::{
-        anchored_panel_x, bounded_centered_search_size, latest_search_panel_payload,
-        store_search_panel_payload, CenteredSearchPanelRequest, SearchPanelRuntimeState,
-        CENTERED_SEARCH_HEIGHT_LOGICAL, CENTERED_SEARCH_WIDTH_LOGICAL,
+        anchored_panel_x, latest_search_panel_payload, store_search_panel_payload,
+        SearchPanelRuntimeState,
     };
     use crate::shell_windows::{SEARCH_PANEL_HEIGHT_LOGICAL, SEARCH_PANEL_WIDTH_LOGICAL};
     use serde_json::json;
@@ -1004,40 +768,13 @@ mod tests {
     }
 
     #[test]
-    fn centered_search_uses_larger_keyboard_launcher_size() {
+    fn centered_search_default_is_the_larger_keyboard_launcher_size() {
         assert_eq!(SEARCH_PANEL_WIDTH_LOGICAL, 420.0);
         assert_eq!(SEARCH_PANEL_HEIGHT_LOGICAL, 320.0);
-        assert_eq!(CENTERED_SEARCH_WIDTH_LOGICAL, 720.0);
-        assert_eq!(CENTERED_SEARCH_HEIGHT_LOGICAL, 560.0);
-    }
-
-    #[test]
-    fn centered_search_resize_clamps_to_supported_bounds() {
+        let centered = crate::panel_geometry::bounds::bounds_for("search-panel").unwrap();
         assert_eq!(
-            bounded_centered_search_size(CenteredSearchPanelRequest {
-                width: 12.0,
-                height: 9_999.0,
-            })
-            .width,
-            420.0
-        );
-        assert_eq!(
-            bounded_centered_search_size(CenteredSearchPanelRequest {
-                width: 12.0,
-                height: 9_999.0,
-            })
-            .height,
-            900.0
-        );
-        assert_eq!(
-            bounded_centered_search_size(CenteredSearchPanelRequest {
-                width: f64::NAN,
-                height: f64::INFINITY,
-            }),
-            CenteredSearchPanelRequest {
-                width: CENTERED_SEARCH_WIDTH_LOGICAL,
-                height: CENTERED_SEARCH_HEIGHT_LOGICAL,
-            }
+            (centered.default_width, centered.default_height),
+            (720, 560)
         );
     }
 

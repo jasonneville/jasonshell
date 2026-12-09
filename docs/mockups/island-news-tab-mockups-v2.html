@@ -1,0 +1,1205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island: News tab v2 (story-first feeds + in-island reader)</title>
+<style>
+  /* Dark only. Round 2. Panel values mirror the v1 file and the island media mockups (380x600, 16px tab padding,
+     carousel header, --js-* has-backdrop roles). No network: art is generated SVG per topic, outlets/headlines/article
+     copy are placeholders. */
+  :root {
+    color-scheme: dark;
+    --bg: #090c13; --text: #eef3ff; --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7); --subtle: rgba(222, 230, 248, 0.5);
+    --overlay: rgba(255, 255, 255, 0.055); --border: rgba(227, 235, 255, 0.14); --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #f2a65e; --on-accent: #23140a; --ok: #5cd695; --err: #ff7789; --warn: #ffc66b; --x: #c9d6ff;
+    --r-md: 8px; --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --display: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --serif: 'Iowan Old Style', 'Charter', 'Georgia', serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --js-fg-strong: #ffffff; --js-fg: rgb(255 255 255 / 0.94); --js-fg-muted: rgb(255 255 255 / 0.88); --js-fg-subtle: rgb(255 255 255 / 0.72); --js-fg-faint: rgb(255 255 255 / 0.56);
+    --js-fill-control: rgb(255 255 255 / 0.14); --js-fill-subtle: rgb(255 255 255 / 0.06); --js-fill-hover: rgb(255 255 255 / 0.12); --js-stroke-soft: rgb(255 255 255 / 0.12);
+    --js-surface-flyout: #12151e; --js-color-border: rgba(227, 235, 255, 0.16);
+    --ink: #0f1420; --dur: 220ms; --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  @media (prefers-reduced-motion: reduce) { :root { --dur: 1ms; } }
+  html.rm { --dur: 1ms; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  svg { stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  .page { max-width: 1480px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page p.lead { margin: 0 0 6px; color: var(--muted); max-width: 1080px; }
+  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; max-width: 1180px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .notes kbd, .spec kbd { font: 11px var(--mono); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--text); }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent); }
+  .toc a.rec { color: var(--accent); border-color: rgba(242, 166, 94, .5); }
+  .controls { position: sticky; top: 0; z-index: 40; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 16px -24px 0; padding: 10px 24px; background: rgba(9, 12, 19, .94); border-bottom: 1px solid var(--border-soft); backdrop-filter: blur(8px); }
+  .controls .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); }
+  .cbtn { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 3px 11px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .cbtn:hover { color: var(--text); border-color: var(--accent); }
+  .cbtn[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+  .readout { font: 11px var(--mono); color: var(--subtle); }
+  h2.part { margin: 64px 0 4px; font-size: 20px; color: var(--strong); font-weight: 600; scroll-margin-top: 64px; }
+  h2.part span { color: var(--accent); font-family: var(--mono); font-size: 14px; margin-right: 8px; }
+  section.concept { margin-top: 44px; scroll-margin-top: 64px; }
+  .concept-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .concept-head .num { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+  .concept-head h3 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag.rec { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .why { margin: 0 0 14px; color: var(--muted); max-width: 1080px; }
+  .layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .spec { display: grid; gap: 10px; flex: 1 1 300px; max-width: 480px; }
+  .spec div { border-left: 2px solid var(--border); padding-left: 10px; font-size: 12px; color: var(--muted); }
+  .spec h4 { margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; }
+  .spec .r { border-color: rgba(92, 214, 149, .5); }
+  .spec .w { border-color: rgba(255, 119, 137, .5); }
+  .cell { display: grid; gap: 6px; align-content: start; }
+  .cell-note { margin: 0 0 0 2px; font: 11px var(--mono); color: var(--subtle); }
+  .cell-ctl { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .cell-ctl .cbtn { font-size: 11px; padding: 2px 9px; }
+  .wide-row { margin-top: 20px; overflow-x: auto; padding-bottom: 6px; }
+
+  /* ===================== island panel ===================== */
+  .panel { position: relative; width: 380px; height: 600px; border-radius: var(--r-lg); overflow: hidden; isolation: isolate; flex: none;
+           background: var(--js-surface-flyout); border: 1px solid var(--js-color-border); box-shadow: 0 18px 48px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.065);
+           color: var(--js-fg); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 0; }
+  .panel.wide { width: 760px; }
+  .panel.xwide { width: 1000px; height: 640px; }
+  .backdrop { position: absolute; inset: 0; z-index: 0; pointer-events: none; background: radial-gradient(120% 60% at 15% -10%, rgba(242,166,94,.08), transparent 60%), radial-gradient(90% 50% at 100% 0%, rgba(120,150,255,.09), transparent 60%), var(--ink); }
+  .backdrop .tint { position: absolute; inset: 0; opacity: .55; transition: background var(--dur); }
+  .car { position: relative; z-index: 1; display: grid; gap: 2px; padding-inline: 12px; }
+  .car-h { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto minmax(0, 1fr) 10px; align-items: center; column-gap: 6px; min-height: 28px; padding-inline: 4px; }
+  .grab { width: 2px; height: 2px; margin: 0 0 6px 2px; border-radius: 50%; background: rgba(255,255,255,.5); box-shadow: 4px 0 rgba(255,255,255,.5), 0 4px rgba(255,255,255,.5), 4px 4px rgba(255,255,255,.5), 0 8px rgba(255,255,255,.5), 4px 8px rgba(255,255,255,.5); }
+  .nb { color: var(--js-fg-subtle); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: 6px; }
+  .car h3 { margin: 0; color: var(--js-fg-strong); font-size: 16px; line-height: 22px; font-weight: 600; }
+  .dots { display: flex; gap: 4px; justify-content: center; }
+  .dot { width: 24px; height: 18px; border-radius: 999px; display: grid; place-items: center; color: var(--js-fg-subtle); }
+  .dot.on { width: 40px; background: var(--js-fill-control); color: var(--js-fg-strong); }
+  .tabpanel { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 16px 12px; container: island / inline-size; }
+  .tab { position: relative; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; }
+
+  /* atoms */
+  .row { display: flex; align-items: center; gap: 6px; min-height: 28px; flex: none; }
+  .sp { flex: 1; }
+  .ib { width: 28px; height: 28px; border-radius: 8px; border: 0; background: transparent; display: inline-grid; place-items: center; color: var(--js-fg-subtle); cursor: pointer; flex: none; padding: 0; }
+  .ib:hover { background: var(--js-fill-hover); color: var(--js-fg-strong); }
+  .ib[aria-pressed='true'] { background: var(--js-fill-control); color: #fff; }
+  .ib:disabled { opacity: .35; cursor: default; background: transparent; }
+  .ib.round { border-radius: 50%; width: 36px; height: 36px; background: rgb(10 12 20 / .45); color: #fff; backdrop-filter: blur(6px); border: 1px solid rgb(255 255 255 / .14); }
+  .pb { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); color: var(--js-fg-muted); font-size: 12px; cursor: pointer; }
+  .pb:hover { background: var(--js-fill-hover); color: #fff; }
+  .pb.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+  .pb.ghost { background: transparent; }
+  .count { font-size: 12px; color: var(--js-fg-subtle); }
+  .count b { color: #fff; font-weight: 600; }
+  .pips { display: flex; gap: 3px; align-items: center; justify-content: center; }
+  .pips i { width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / .22); transition: width var(--dur); }
+  .pips i.on { width: 16px; border-radius: 99px; background: #fff; }
+  .pips i.x { background: rgba(160, 185, 255, .7); }
+  .pips.v { flex-direction: column; }
+  .pips.v i.on { width: 6px; height: 16px; }
+  .hint { font-size: 10.5px; color: var(--js-fg-faint); text-align: center; flex: none; }
+  .hint kbd { font: 10px var(--mono); border: 1px solid rgb(255 255 255 / .2); border-radius: 3px; padding: 0 3px; }
+
+  /* story art + cards */
+  .art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .wash { position: absolute; inset: 0; background: linear-gradient(180deg, rgb(8 10 16 / .15) 0%, transparent 28%, rgb(8 10 16 / .5) 55%, rgb(8 10 16 / .94) 100%); }
+  .card { position: relative; border-radius: 16px; overflow: hidden; background: #111622; border: 1px solid var(--js-stroke-soft); box-shadow: 0 14px 34px rgb(0 0 0 / .45); isolation: isolate; }
+  .card .hit { all: unset; position: absolute; inset: 0; z-index: 2; cursor: pointer; border-radius: inherit; }
+  .card .hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .card.ring { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .ov { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 16px; display: grid; gap: 6px; pointer-events: none; }
+  .ov > * { pointer-events: none; }
+  .ov .fz, .ov .fz * { pointer-events: auto; }
+  .kick { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--js-fg-muted); white-space: nowrap; min-width: 0; text-shadow: 0 1px 2px rgb(0 0 0 / .5); }
+  .kick .o { font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; }
+  .kick .s::before { content: '·'; }
+  .fav { width: 18px; height: 18px; border-radius: 5px; display: inline-grid; place-items: center; font: 700 8px/1 var(--mono); color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .25); flex: none; }
+  .favb { all: unset; position: relative; z-index: 3; width: 28px; height: 28px; margin: -5px -5px -5px -5px; display: inline-grid; place-items: center; cursor: pointer; border-radius: 8px; }
+  .favb:hover { background: rgb(255 255 255 / .14); }
+  .favb:focus-visible { outline: 2px solid var(--accent); }
+  .hl { margin: 0; color: #fff; font-family: var(--display); font-weight: 650; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; text-wrap: balance; text-shadow: 0 1px 3px rgb(0 0 0 / .45); }
+  .hl.xl { font-size: 22px; line-height: 27px; -webkit-line-clamp: 4; }
+  .hl.l { font-size: 18px; line-height: 23px; -webkit-line-clamp: 3; }
+  .hl.m { font-size: 14px; line-height: 19px; -webkit-line-clamp: 3; }
+  .hl.s { font-size: 12.5px; line-height: 17px; -webkit-line-clamp: 2; }
+  .dek { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--js-fg-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .whisper { display: flex; align-items: center; gap: 5px; font-size: 11px; color: rgb(255 255 255 / .68); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .whisper svg { color: var(--accent); }
+  .xb { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--x); border: 1px dashed rgba(160, 185, 255, .6); background: rgb(10 14 30 / .5); border-radius: 999px; padding: 0 7px; line-height: 17px; white-space: nowrap; justify-self: start; }
+  .whisper .xb { margin-right: 2px; }
+  /* outlet popover */
+  .opop { position: absolute; z-index: 9; min-width: 190px; padding: 6px; border-radius: 12px; background: #1a2030; border: 1px solid var(--js-color-border); box-shadow: 0 12px 30px rgb(0 0 0 / .55); display: grid; gap: 2px; }
+  .opop button { all: unset; cursor: pointer; padding: 7px 10px; border-radius: 8px; font-size: 12px; color: var(--js-fg-muted); display: flex; gap: 8px; align-items: center; }
+  .opop button:hover, .opop button:focus-visible { background: var(--js-fill-hover); color: #fff; outline: none; }
+  .opop .t { font-size: 11px; color: var(--js-fg-faint); padding: 4px 10px 2px; }
+  /* toast */
+  .toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 14px; border-radius: 999px; background: #232a3b; border: 1px solid var(--js-color-border); box-shadow: 0 10px 26px rgb(0 0 0 / .5); font-size: 12px; white-space: nowrap; animation: tin var(--dur) var(--ease); }
+  .toast button { all: unset; cursor: pointer; color: var(--accent); font-weight: 600; padding: 2px 8px; border-radius: 99px; }
+  .toast button:focus-visible { outline: 2px solid var(--accent); }
+  @keyframes tin { from { opacity: 0; transform: translate(-50%, 8px); } }
+  /* tune sheet */
+  .scrim { position: absolute; inset: 0; z-index: 14; background: rgb(4 6 10 / .55); }
+  .tune { position: absolute; left: 0; right: 0; bottom: 0; z-index: 15; display: grid; gap: 10px; padding: 10px 16px 16px; background: #171c28; border-top: 1px solid var(--js-color-border); border-radius: 16px 16px 0 0; box-shadow: 0 -16px 40px rgb(0 0 0 / .5); animation: up var(--dur) var(--ease); }
+  @keyframes up { from { transform: translateY(40px); opacity: 0; } }
+  .tune h4 { margin: 0; font-size: 14px; color: #fff; }
+  .tune .note { margin: 0; font-size: 11.5px; color: var(--js-fg-subtle); }
+  .tune .lab { font-size: 11px; color: var(--js-fg-faint); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 11px; border-radius: 999px; cursor: pointer; border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); color: var(--js-fg-muted); font-size: 12px; }
+  .chip:hover { background: var(--js-fill-hover); color: #fff; }
+  .chip.pin { background: var(--js-fill-control); color: #fff; border-color: rgba(242,166,94,.6); }
+  .chip.mute { color: var(--js-fg-faint); text-decoration: line-through; }
+  .chip.sug { border-style: dashed; border-color: rgba(242,166,94,.65); color: #ffd6b0; }
+  .chip.off { color: var(--js-fg-faint); text-decoration: line-through; }
+  .chip .w { width: 18px; height: 3px; border-radius: 2px; background: rgb(255 255 255 / .15); position: relative; overflow: hidden; }
+  .chip .w i { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+  .sg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 999px; background: var(--js-fill-subtle); border: 1px solid var(--js-stroke-soft); }
+  .sg button { border: 0; background: transparent; border-radius: 999px; min-height: 24px; padding: 0 10px; font-size: 12px; color: var(--js-fg-subtle); cursor: pointer; }
+  .sg button[aria-checked='true'] { background: var(--js-fill-control); color: #fff; font-weight: 600; }
+
+  /* ---------- F1 deck with depth ---------- */
+  .deck { position: relative; flex: 1 1 auto; min-height: 0; margin-top: 24px; touch-action: none; }
+  .deck .card { position: absolute; inset: 0; transition: transform var(--dur) var(--ease), opacity var(--dur); display: flex; flex-direction: column; }
+  .deck .card.b1, .deck .card.b2 { transform-origin: 50% 0; pointer-events: none; }
+  .deck .card.b1 { transform: translateY(-12px) scale(.94); opacity: .8; filter: brightness(.65); }
+  .deck .card.b2 { transform: translateY(-23px) scale(.88); opacity: .55; filter: brightness(.5); }
+  .deck .media { position: relative; flex: 1 1 58%; min-height: 0; }
+  .deck .body { position: relative; flex: 0 0 auto; padding: 12px 16px 14px; display: grid; gap: 6px; background: linear-gradient(180deg, #121827, #0f1420); }
+  .deck .body .hl { text-shadow: none; }
+  .deck .media .xb, .reel .xb.top, .bleed .xb.top { position: absolute; left: 12px; top: 12px; z-index: 1; }
+  .fly-less { transform: translateY(70px) rotate(-4deg) !important; opacity: 0 !important; }
+  .fly-more { transform: translateY(-50px) scale(1.03) !important; opacity: 0 !important; }
+  .fly-next { transform: translateX(-90px) rotate(-5deg) !important; opacity: 0 !important; }
+  .fly-prev { transform: translateX(90px) rotate(5deg) !important; opacity: 0 !important; }
+  .ctl { display: grid; grid-template-columns: auto auto 1fr auto auto; align-items: center; gap: 6px; flex: none; }
+  @container island (min-width: 678px) {
+    .deck { margin: 4px 24px 0 0; }
+    .deck .card { flex-direction: row; }
+    .deck .media { flex: 1 1 58%; }
+    .deck .body { flex: 0 0 42%; align-content: center; padding: 20px 22px; }
+    .deck .body .hl.l { font-size: 24px; line-height: 30px; -webkit-line-clamp: 5; }
+    .deck .body .dek { -webkit-line-clamp: 4; font-size: 13px; line-height: 19px; }
+    .deck .card.b1, .deck .card.b2 { transform-origin: 100% 50%; }
+    .deck .card.b1 { transform: translateX(12px) scale(.94); }
+    .deck .card.b2 { transform: translateX(23px) scale(.88); }
+  }
+
+  /* ---------- F2 full-bleed duotone hero ---------- */
+  .bleed { position: relative; flex: 1 1 auto; min-height: 0; margin: 0 -16px -12px; overflow: hidden; touch-action: none; border-top: 1px solid var(--js-stroke-soft); }
+  .bleed .card { position: absolute; inset: 0; border-radius: 0; border: 0; box-shadow: none; transition: opacity var(--dur), transform var(--dur) var(--ease); }
+  .bleed .ov { padding: 18px 46px 22px 18px; }
+  .bleed .vp { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 3; }
+  .bleed .tl { position: absolute; right: 10px; top: 10px; z-index: 4; }
+  .bleed .acts { display: flex; gap: 6px; margin-top: 4px; }
+  .bleed .acts .pb { min-height: 28px; background: rgb(10 12 20 / .45); border-color: rgb(255 255 255 / .2); backdrop-filter: blur(6px); }
+  .edge { all: unset; position: absolute; top: 0; bottom: 45%; width: 44px; z-index: 3; display: grid; place-items: center; color: #fff; opacity: 0; cursor: pointer; transition: opacity var(--dur); }
+  .edge.l { left: 0; } .edge.r { right: 30px; }
+  .bleed:hover .edge, .edge:focus-visible { opacity: .85; }
+  .edge:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+  .edge svg { filter: drop-shadow(0 1px 3px rgb(0 0 0 / .7)); }
+  @container island (min-width: 678px) {
+    .bleed .ov { right: auto; width: 54%; padding: 28px 28px 32px; }
+    .bleed .hl.xl { font-size: 30px; line-height: 36px; -webkit-line-clamp: 4; }
+    .bleed .dek { -webkit-line-clamp: 3; font-size: 13.5px; line-height: 20px; }
+    .bleed .wash { background: linear-gradient(90deg, rgb(8 10 16 / .92) 0%, rgb(8 10 16 / .65) 40%, transparent 70%), linear-gradient(180deg, transparent 60%, rgb(8 10 16 / .6)); }
+  }
+
+  /* ---------- F3 vertical reel ---------- */
+  .reel { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; scroll-snap-type: y mandatory; border-radius: 16px; scrollbar-width: none; overscroll-behavior: contain; }
+  .reel::-webkit-scrollbar { display: none; }
+  .reel .card { height: 100%; scroll-snap-align: start; scroll-snap-stop: always; border-radius: 16px; margin-bottom: 8px; }
+  .reel .ov { padding-right: 60px; }
+  .reel .side { position: absolute; right: 10px; bottom: 18px; z-index: 3; display: grid; gap: 10px; justify-items: center; }
+  .reel .side .lab { font-size: 10px; color: rgb(255 255 255 / .75); text-align: center; margin-top: -6px; text-shadow: 0 1px 2px #000; }
+  .reel-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+  .reel-wrap .pips.v { position: absolute; right: -10px; top: 50%; transform: translateY(-50%); z-index: 4; }
+
+  /* ---------- F4 magazine cover ---------- */
+  .mast { display: flex; align-items: baseline; gap: 8px; flex: none; }
+  .mast b { font-family: var(--serif); font-size: 19px; font-weight: 700; color: #fff; letter-spacing: -.01em; }
+  .mast span { font-size: 11px; color: var(--js-fg-faint); }
+  .cover { flex: 1 1 auto; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-columns: 1fr 1fr; gap: 8px; transition: opacity var(--dur); }
+  .cover .hero { grid-column: 1 / 3; }
+  .cover .tease { display: flex; flex-direction: column; }
+  .cover .tease .media { position: relative; flex: 1 1 auto; min-height: 0; }
+  .cover .tease .body { padding: 8px 10px 10px; display: grid; gap: 4px; background: #121827; }
+  .cover .tease .hl { text-shadow: none; }
+  .cover .tease .kick { font-size: 10.5px; }
+  @container island (min-width: 678px) {
+    .cover { grid-template-columns: 1.6fr 1fr; grid-template-rows: 1fr 1fr; }
+    .cover .hero { grid-column: 1; grid-row: 1 / 3; }
+    .cover .hero .hl.xl { font-size: 28px; line-height: 34px; }
+    .cover .tease .hl.s { font-size: 14px; line-height: 19px; -webkit-line-clamp: 3; }
+  }
+
+  /* ---------- F5 filmstrip ---------- */
+  .film { flex: 1 1 auto; min-height: 0; display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 6px 10%; margin: 0 -16px; scrollbar-width: none; overscroll-behavior: contain; }
+  .film::-webkit-scrollbar { display: none; }
+  .film .card { flex: 0 0 80%; scroll-snap-align: center; display: flex; flex-direction: column; transform: scale(.9); opacity: .55; transition: transform var(--dur) var(--ease), opacity var(--dur); }
+  .film .card.cur { transform: none; opacity: 1; }
+  .film .media { position: relative; flex: 1 1 auto; min-height: 0; }
+  .film .body { padding: 12px 14px 14px; display: grid; gap: 6px; background: #121827; }
+  .film .body .hl { text-shadow: none; }
+  @container island (min-width: 678px) { .film { padding: 6px 25%; } .film .card { flex-basis: 50%; } }
+
+  /* ---------- F6 now / next ---------- */
+  .nn { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  .nn .now { flex: 1 1 auto; min-height: 0; transition: transform var(--dur) var(--ease), opacity var(--dur); }
+  .nn .next { flex: 0 0 92px; display: grid; grid-template-columns: 92px minmax(0, 1fr); transition: transform var(--dur) var(--ease); }
+  .nn .next .media { position: relative; }
+  .nn .next .body { padding: 10px 12px; display: grid; gap: 3px; align-content: center; background: #121827; }
+  .nn .next .hl { text-shadow: none; }
+  .nn .lbl { position: absolute; left: 12px; top: 12px; z-index: 1; font: 600 10px var(--mono); letter-spacing: .1em; color: #fff; background: rgb(0 0 0 / .45); border-radius: 4px; padding: 2px 6px; }
+  .nn .later { font-size: 11.5px; color: var(--js-fg-faint); flex: none; display: flex; gap: 6px; align-items: center; }
+  .nn.adv .now { transform: translateY(-30px); opacity: 0; }
+  .nn.adv .next { transform: translateY(-40px); }
+
+  /* ---------- F7 timeline of big cards ---------- */
+  .tl { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; scroll-snap-type: y proximity; padding: 2px 4px 2px 0; }
+  .tl-it { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 8px; scroll-snap-align: start; }
+  .tl-t { position: relative; font: 10.5px var(--mono); color: var(--js-fg-faint); text-align: right; padding-top: 10px; }
+  .tl-t::after { content: ''; position: absolute; right: -13px; top: 13px; width: 7px; height: 7px; border-radius: 50%; background: rgb(255 255 255 / .35); box-shadow: 0 0 0 3px var(--ink); }
+  .tl-it.cur .tl-t { color: #fff; } .tl-it.cur .tl-t::after { background: var(--accent); }
+  .tl-it .card { height: 200px; margin-bottom: 10px; }
+  .tl-it.x .card { border: 1px dashed rgba(160, 185, 255, .6); }
+  .tl-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .tl-wrap::before { content: ''; position: absolute; left: 42px; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / .12); }
+
+  /* ===================== reader ===================== */
+  .reader { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: #0d121c; --fs: 15px; --mw: 36rem; }
+  .reader.fs0 { --fs: 13.5px; } .reader.fs2 { --fs: 17px; } .reader.fs3 { --fs: 19px; }
+  .reader.wn { --mw: 30rem; } .reader.ww { --mw: 46rem; }
+  .rd-bar { position: absolute; left: 0; right: 0; top: 0; z-index: 4; height: 48px; display: flex; align-items: center; gap: 2px; padding: 0 8px; transition: background var(--dur), border-color var(--dur); border-bottom: 1px solid transparent; }
+  .rd-bar .ib { color: #fff; background: rgb(10 12 20 / .4); backdrop-filter: blur(6px); }
+  .rd-bar .ib:hover { background: rgb(255 255 255 / .2); }
+  .rd-bar .back { width: auto; padding: 0 10px 0 6px; gap: 2px; display: inline-flex; font-size: 12px; border-radius: 999px; }
+  .rd-bar .bt { flex: 1; min-width: 0; padding: 0 6px; font-size: 12.5px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity var(--dur); }
+  .reader.scrolled .rd-bar, .reader.solid .rd-bar { background: rgb(13 18 28 / .94); border-bottom-color: var(--js-stroke-soft); backdrop-filter: blur(10px); }
+  .reader.scrolled .rd-bar .bt { opacity: 1; }
+  .reader.scrolled .rd-bar .ib, .reader.solid .rd-bar .ib { background: transparent; }
+  .prog { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: transparent; }
+  .prog i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent); transition: width 80ms linear; }
+  .rd-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; overscroll-behavior: contain; }
+  .rd-hero { position: relative; height: 240px; overflow: hidden; }
+  .rd-hero .ov { padding: 16px 18px 18px; }
+  .rd-hero .hl { -webkit-line-clamp: 5; }
+  .rd-body { padding: 14px 18px 8px; max-width: var(--mw); margin: 0 auto; font-size: var(--fs); line-height: 1.62; color: rgb(255 255 255 / .9); font-family: var(--serif); }
+  .rd-body p { margin: 0 0 .9em; }
+  .rd-body h2 { font-family: var(--display); font-size: 1.12em; color: #fff; margin: 1.2em 0 .4em; font-weight: 650; }
+  .rd-body blockquote { margin: 1em 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--accent); color: #fff; font-style: italic; font-size: 1.06em; }
+  .rd-body figure { margin: 1em -18px; }
+  .rd-body figure .fig { position: relative; height: 170px; overflow: hidden; }
+  .rd-body figcaption { font: 11.5px/1.4 var(--font); color: var(--js-fg-faint); padding: 6px 18px 0; }
+  .rd-body ul { padding-left: 1.2em; margin: 0 0 .9em; }
+  .rd-body a { color: #ffd6b0; text-decoration: underline; text-underline-offset: 2px; }
+  .rd-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font: 12px var(--font); color: var(--js-fg-subtle); margin-bottom: 12px; }
+  .rd-meta .o { color: #fff; font-weight: 600; }
+  .rd-meta .s::before { content: '·'; margin-right: 6px; }
+  .rd-end { max-width: var(--mw); margin: 0 auto; padding: 8px 18px 22px; display: grid; gap: 12px; font-family: var(--font); }
+  .rd-end .fb { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--js-fg-subtle); }
+  .rd-end .fb span { margin-right: auto; }
+  .peek { position: relative; height: 128px; }
+  .peek .lblx { position: absolute; left: 12px; top: 10px; z-index: 1; font: 600 10px var(--mono); letter-spacing: .1em; color: #fff; background: rgb(0 0 0 / .45); border-radius: 4px; padding: 2px 6px; }
+  .peek .ov { padding: 12px 14px; }
+  .src-note { font: 11px/1.4 var(--font); color: var(--js-fg-faint); display: flex; gap: 6px; align-items: center; }
+  .rd-meta .tt { display: inline-flex; align-items: center; gap: 4px; }
+  /* Aa popover */
+  .aa { position: absolute; right: 8px; top: 50px; z-index: 6; padding: 10px; border-radius: 12px; background: #1a2030; border: 1px solid var(--js-color-border); box-shadow: 0 12px 30px rgb(0 0 0 / .55); display: grid; gap: 8px; font-size: 12px; animation: tin2 var(--dur) var(--ease); }
+  @keyframes tin2 { from { opacity: 0; transform: translateY(-6px); } }
+  .aa .r { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  /* skeleton */
+  .sk { background: linear-gradient(90deg, rgb(255 255 255 / .06) 0%, rgb(255 255 255 / .12) 40%, rgb(255 255 255 / .06) 80%); background-size: 300% 100%; animation: shim 1.3s linear infinite; border-radius: 6px; }
+  @keyframes shim { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+  @media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+  html.rm .sk { animation: none; }
+  .sk-wrap { padding: 14px 18px; display: grid; gap: 10px; max-width: var(--mw); margin: 0 auto; }
+  /* fallback */
+  .fbk { margin: 14px 16px; padding: 16px; border-radius: 14px; background: #151b28; border: 1px solid var(--js-stroke-soft); display: grid; gap: 10px; font-family: var(--font); }
+  .fbk h4 { margin: 0; font-size: 14px; color: #fff; display: flex; align-items: center; gap: 8px; }
+  .fbk p { margin: 0; font-size: 12.5px; color: var(--js-fg-subtle); line-height: 1.5; }
+  .fbk .sum { padding: 10px 12px; border-radius: 10px; background: rgb(255 255 255 / .04); color: var(--js-fg-muted); font-size: 13px; line-height: 1.55; }
+  .fbk .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .fbk .cap { font-size: 11px; color: var(--js-fg-faint); }
+
+  /* R2 duotone reader */
+  .reader.duo .rd-hero { height: 330px; }
+  .reader.duo .rd-hero .hl { font-size: 24px; line-height: 30px; }
+  .reader.duo { background: var(--duo-bg, #0d121c); }
+  .reader.duo .rd-body { color: rgb(255 255 255 / .9); }
+  .ringp { width: 28px; height: 28px; position: relative; display: grid; place-items: center; }
+  .ringp svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ringp .trk { fill: none; stroke: rgb(255 255 255 / .18); stroke-width: 3; }
+  .ringp .fl { fill: none; stroke: var(--accent); stroke-width: 3; }
+  .ringp b { font: 600 8px var(--mono); color: #fff; }
+  /* R3 slide-over */
+  .reader.slide { left: 18px; border-left: 1px solid var(--js-color-border); box-shadow: -18px 0 40px rgb(0 0 0 / .55); border-radius: 12px 0 0 12px; overflow: hidden; }
+  .slide-dim { position: absolute; inset: 0; z-index: 9; background: rgb(4 6 10 / .55); border: 0; padding: 0; cursor: pointer; }
+  .slide-dim:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+  /* R4 summary-first sheet */
+  .sheetr { position: absolute; left: 0; right: 0; bottom: 0; top: 34%; z-index: 10; display: flex; flex-direction: column; background: #121826; border-top: 1px solid var(--js-color-border); border-radius: 18px 18px 0 0; box-shadow: 0 -20px 40px rgb(0 0 0 / .55); transition: top var(--dur) var(--ease); --fs: 15px; --mw: 36rem; }
+  .sheetr.full { top: 0; border-radius: 12px; }
+  .sheetr .grab2 { width: 36px; height: 4px; border-radius: 99px; background: rgb(255 255 255 / .3); margin: 8px auto 2px; flex: none; }
+  .sheetr .rd-bar { position: relative; background: transparent; height: 40px; }
+  .sheetr .rd-bar .ib { background: transparent; }
+  .tldr { padding: 4px 18px 10px; display: grid; gap: 10px; font-family: var(--font); }
+  .tldr .hl { text-shadow: none; -webkit-line-clamp: 4; }
+  .tldr ol { margin: 0; padding: 12px 14px 12px 32px; border-radius: 12px; background: rgb(255 255 255 / .045); border: 1px solid var(--js-stroke-soft); display: grid; gap: 7px; font-size: 13px; line-height: 1.5; color: var(--js-fg-muted); }
+  .tldr ol li::marker { color: var(--accent); font-weight: 700; }
+  .tldr .lab { font: 600 10.5px var(--mono); letter-spacing: .1em; color: var(--accent); }
+  .tldr .btns { display: flex; gap: 6px; }
+  .tldr .btns .primary { flex: 1; }
+  .behind { transform: scale(.94); filter: brightness(.55); transition: transform var(--dur) var(--ease), filter var(--dur); transform-origin: 50% 0; }
+  /* R5 focus */
+  .reader.focus .rd-bar { position: relative; background: transparent; }
+  .reader.focus .rd-bar .ib { background: transparent; }
+  .reader.focus .prog { top: 0; bottom: auto; height: 3px; }
+  .reader.focus .rd-body h1 { font-family: var(--display); font-size: 1.55em; line-height: 1.2; color: #fff; margin: 4px 0 10px; font-weight: 700; }
+  .reader.focus .rd-body .standfirst { font-size: 1.05em; color: var(--js-fg-muted); font-style: italic; }
+  .focus-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 5; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgb(26 32 48 / .92); border: 1px solid var(--js-color-border); box-shadow: 0 8px 22px rgb(0 0 0 / .5); backdrop-filter: blur(8px); transition: opacity var(--dur), transform var(--dur); }
+  .focus-bar .ib { width: 32px; height: 32px; border-radius: 999px; }
+  .focus-bar .ib.txt { width: auto; padding: 0 9px; font-size: 12px; }
+  .focus-bar .sepv { width: 1px; background: var(--js-stroke-soft); margin: 6px 2px; }
+  .reader.focus.reading .focus-bar { opacity: .25; transform: translate(-50%, 6px); }
+  .reader.focus.reading .focus-bar:hover, .reader.focus.reading .focus-bar:focus-within { opacity: 1; transform: translateX(-50%); }
+  /* R6 split */
+  .split { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 14px; height: 100%; min-height: 0; }
+  .split.closed { grid-template-columns: 1fr; }
+  .sp-list { overflow-y: auto; min-height: 0; display: grid; gap: 8px; align-content: start; padding: 2px 6px 2px 2px; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; }
+  .split.closed .sp-list { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  .sp-list .card { height: 128px; flex: none; }
+  .sp-list .card.sel { outline: 2px solid #fff; outline-offset: -2px; }
+  .sp-list .card .ov { padding: 10px 12px; gap: 4px; }
+  .sp-pane { position: relative; min-height: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--js-stroke-soft); }
+  .sp-pane .reader { position: absolute; }
+  .sp-pane .rd-hero { height: 200px; }
+  /* R7 paged columns */
+  .reader.pages .rd-bar { position: relative; background: rgb(13 18 28 / .94); border-bottom-color: var(--js-stroke-soft); }
+  .reader.pages .rd-bar .ib { background: transparent; }
+  .pg-wrap { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 18px 24px 8px; }
+  .pg-cols { height: 100%; column-count: 2; column-gap: 40px; column-fill: auto; font-family: var(--serif); font-size: var(--fs); line-height: 1.6; color: rgb(255 255 255 / .9); transition: transform 260ms var(--ease); }
+  html.rm .pg-cols { transition: none; }
+  .pg-cols p { margin: 0 0 .85em; }
+  .pg-cols h1 { font-family: var(--display); font-size: 1.7em; line-height: 1.15; color: #fff; margin: 0 0 .4em; font-weight: 700; }
+  .pg-cols h2 { font-family: var(--display); font-size: 1.1em; color: #fff; margin: 1em 0 .3em; }
+  .pg-cols blockquote { margin: .8em 0; padding-left: 12px; border-left: 3px solid var(--accent); color: #fff; font-style: italic; }
+  .pg-cols .fig { position: relative; height: 150px; border-radius: 10px; overflow: hidden; margin: 0 0 .8em; break-inside: avoid; }
+  .pg-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px 10px; font-size: 11.5px; color: var(--js-fg-subtle); }
+  .pg-foot .pips { flex: 1; }
+  .pg-turn { all: unset; position: absolute; top: 0; bottom: 0; width: 22px; cursor: pointer; z-index: 2; display: grid; place-items: center; color: var(--js-fg-faint); }
+  .pg-turn:hover { color: #fff; background: rgb(255 255 255 / .04); }
+  .pg-turn:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .pg-turn.l { left: 0; } .pg-turn.r { right: 0; }
+
+  /* recap/arch boxes, tables */
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; }
+  .box { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); padding: 12px 14px; font-size: 12px; color: var(--muted); }
+  .box h4 { margin: 0 0 6px; font-size: 12px; color: var(--strong); text-transform: uppercase; letter-spacing: .06em; }
+  .box ul, .box ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+  .box b { color: var(--text); }
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+  table.cmp th { color: var(--text); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  table.cmp td:first-child { color: var(--strong); font-weight: 600; white-space: nowrap; }
+  table.cmp tr.rec td { background: rgba(242, 166, 94, .07); }
+  .score { font-family: var(--mono); color: var(--text); white-space: nowrap; }
+
+  @media (forced-colors: active) {
+    .art, .wash, .backdrop { forced-color-adjust: none; display: none; }
+    .card, .chip, .pb, .tune, .fbk, .opop, .toast, .reader, .sheetr { border: 1px solid CanvasText; }
+    .xb, .tl-it.x .card { border-style: dashed; }
+    .pips i.on, .prog i, .ringp .fl { background: Highlight; stroke: Highlight; }
+    .card .hit:focus-visible, :focus-visible { outline-color: Highlight; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>Island panel: News tab, round 2</h1>
+  <p class="lead">Story-first. You see one big story at a time, and articles open <b style="color:var(--text)">inside the island</b>. Part 1 has seven feed directions: three push the v1 Story stack further, and four are new formats where the story still fills the panel. Part 2 has seven in-island reader directions, each with its loading, fallback, back and Esc states. Every panel is live and shares one ranking model, so feedback in one panel shows up in the others.</p>
+  <div class="grid2">
+    <div class="box"><h4>Quiet controls (all feed directions)</h4><ul>
+      <li><b>Browse:</b> <kbd>←</kbd>/<kbd>→</kbd>, plus <kbd>↑</kbd>/<kbd>↓</kbd> in vertical feeds. You can also swipe or use the edge chevrons. <kbd>Enter</kbd> opens the story in the island.</li>
+      <li><b>More / less like this:</b> in horizontal feeds, swipe up or press <kbd>↑</kbd> for more, and swipe down or press <kbd>↓</kbd> for less. <kbd>+</kbd> / <kbd>−</kbd> work everywhere. Each one shows a short "Less Sports · Undo" toast.</li>
+      <li><b>Outlet filter:</b> tap the small outlet icon for Fewer from / Hide / Only this outlet today.</li>
+      <li><b>Why:</b> a one-line whisper on the card ("Because you read Space"), and a dashed "New for you" badge on exploration cards.</li>
+      <li><b>Tune:</b> one ⚙ entry opens a compact sheet with interest chips (tap to pin, × to mute), outlet chips, exploration Focused / Balanced / Wander, and Pause / Forget.</li>
+    </ul></div>
+    <div class="box"><h4>Model recap (unchanged from v1)</h4><ul>
+      <li>score = recency × popularity × (1 + learned boost). The boost is clamped to −0.6…+1.0, so it lifts stories and never removes them.</li>
+      <li>About 1 card in 5 is exploration from a low-weight topic. An outlet's 3rd+ card is cut to half weight, and repeat cards from one topic fade (×0.7, ×0.5…), so a big stack never shows three stories on the same subject in a row.</li>
+      <li>Weights halve every ~2 weeks. Opening a story, reading time, and more/less all count. Everything stays on this PC.</li>
+      <li>Feedback re-ranks only the cards <i>after</i> the current one, so nothing jumps out from under your finger.</li>
+    </ul></div>
+  </div>
+  <nav class="toc" aria-label="Sections">
+    <a href="#feed">1 · Feed directions</a><a href="#F1" class="rec">F1 Deck with depth</a><a href="#F2" class="rec">F2 Full-bleed duotone</a><a href="#F3">F3 Reel</a><a href="#F4">F4 Cover</a><a href="#F5">F5 Filmstrip</a><a href="#F6">F6 Now / Next</a><a href="#F7">F7 Timeline</a>
+    <a href="#reader">2 · Reader directions</a><a href="#R1" class="rec">R1 Morph + collapsing hero</a><a href="#R2">R2 Duotone</a><a href="#R3">R3 Slide-over</a><a href="#R4">R4 Summary-first sheet</a><a href="#R5">R5 Focus</a><a href="#R6">R6 Split</a><a href="#R7">R7 Paged</a><a href="#states">Shared states</a><a href="#cmp">Comparison</a>
+  </nav>
+</header>
+
+<div class="controls" role="region" aria-label="Simulation controls">
+  <span class="lbl">Shared model</span>
+  <button class="cbtn" data-g="decay">Simulate 2 weeks (decay)</button>
+  <button class="cbtn" data-g="pause" aria-pressed="false">Pause learning</button>
+  <button class="cbtn" data-g="reset">Forget everything</button>
+  <button class="cbtn" data-g="rm" aria-pressed="false">Reduced motion</button>
+  <span class="readout" id="readout"></span>
+</div>
+<div id="live" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></div>
+
+<h2 class="part" id="feed"><span>1</span>Feed directions</h2>
+<p class="why">Each panel works like the real thing: click or press Enter on a card to open it in the island reader (R1 style). Arrow keys, swipe, <kbd style="font:11px var(--mono)">+</kbd>/<kbd style="font:11px var(--mono)">−</kbd>, the outlet icon and ⚙ all work.</p>
+
+<section class="concept" id="F1">
+  <div class="concept-head"><span class="num">F1</span><h3>Deck with depth</h3><span class="tag rec">Recommended feed</span><span class="tag">stack variant</span></div>
+  <p class="why">The v1 Story stack with physical depth: the next two cards peek out behind. Swiping down (or <kbd style="font:11px var(--mono)">↓</kbd>) tosses the card away as "less like this", and swiping up keeps it as "more". Moving with ←/→ slides the deck. The deck always shows how much is left, so it feels finite and calm.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="deck" data-id="F1a"></div><p class="cell-note">380 × 600 · default</p></div>
+    <div class="spec">
+      <div><h4>Card</h4>The art takes the top 58%, with outlet icon · outlet · age · read time underneath. The headline is 18px over 3 lines, then a 2-line standfirst and the whisper. A dashed "New for you" badge marks exploration cards.</div>
+      <div><h4>Learning</h4>The toss direction is the signal: down is −0.30 and up is +0.30. Skipping with → counts for nothing. A topic only takes a weak −0.05 after 3 skips in a row.</div>
+      <div class="r"><h4>Strengths</h4>It is what the user picked, with more physicality. Gestures double as feedback, and it keeps the island's single-hero rhythm from the Media tab.</div>
+      <div class="w"><h4>Risks</h4>Up and down mean feedback here, not scrolling, so a one-time hint on first use is needed. Wheel input pages the stack instead of tossing it, to avoid accidental feedback.</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-feed="deck" data-id="F1w" data-size="wide"></div><p class="cell-note">760 × 600 · wide: landscape card, deck peeks to the right</p></div></div>
+</section>
+
+<section class="concept" id="F2">
+  <div class="concept-head"><span class="num">F2</span><h3>Full-bleed duotone hero</h3><span class="tag rec">Recommended card face</span><span class="tag">stack variant</span></div>
+  <p class="why">The story <i>is</i> the panel. Art runs edge to edge under a duotone wash in the Media tab's style, with the headline set large over it. The panel backdrop takes on the story's tint, just as Media takes it from album art. Vertical pips on the right; the edges become chevrons on hover or focus.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="bleed" data-id="F2a"></div><p class="cell-note">380 × 600 · default</p></div>
+    <div class="spec">
+      <div><h4>Contrast</h4>The headline sits on the darkest 40% of the wash, which ends at 94% ink, so white text stays ≥ 7:1 whatever the art. This reuses the D1 duotone clamp rule from the Media tab.</div>
+      <div><h4>Learning</h4>Small Less / More pills sit under the headline, alongside the same swipe and keys as F1.</div>
+      <div class="r"><h4>Strengths</h4>The most immersive option, consistent with Media, and it looks great wide.</div>
+      <div class="w"><h4>Risks</h4>With no fetched images, the art is generated per topic, so cards in one topic look alike. Rust-proxied lead images would fix that (see the reader notes).</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-feed="bleed" data-id="F2w" data-size="wide"></div><p class="cell-note">760 × 600 · wide: left-weighted wash, headline column</p></div></div>
+</section>
+
+<section class="concept" id="F3">
+  <div class="concept-head"><span class="num">F3</span><h3>Vertical reel</h3><span class="tag">stack variant</span></div>
+  <p class="why">One story per screen with snap paging in a native scroll region: wheel, trackpad, <kbd style="font:11px var(--mono)">↑</kbd>/<kbd style="font:11px var(--mono)">↓</kbd> or PageUp/PageDown. A right-hand action column holds More, Less, the outlet and Copy link. It is the most "flick through" option. Because ↑/↓ page here, feedback uses <kbd style="font:11px var(--mono)">+</kbd>/<kbd style="font:11px var(--mono)">−</kbd> or the buttons.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="reel" data-id="F3a"></div><p class="cell-note">380 × 600 · scroll or ↑/↓ inside</p></div>
+    <div class="spec">
+      <div class="r"><h4>Strengths</h4>Native scroll snapping is cheap, smooth and accessible, and it suits the tall 380 × 600 panel well.</div>
+      <div class="w"><h4>Risks</h4>Feels like a social app, and the endless-scroll pattern clashes with "calm". Cap it at 12 with an "All caught up" end card.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="F4">
+  <div class="concept-head"><span class="num">F4</span><h3>Magazine cover</h3><span class="tag">new</span></div>
+  <p class="why">One hero and two teasers under a small serif masthead ("Midday edition"). ←/→ flips to the next cover of three stories. Still big and visual, but you see three stories at once, which suits people who want a little choice.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="cover" data-id="F4a"></div><p class="cell-note">380 × 600 · cover 1 of 4</p></div>
+    <div class="spec">
+      <div><h4>Layout</h4>The hero gets 60% of the height. The teasers keep a 2-line headline. The exploration story is always a teaser, never the hero.</div>
+      <div class="r"><h4>Strengths</h4>Editorial and distinctive; three stories per view; you choose the story without leaving the visual mode.</div>
+      <div class="w"><h4>Risks</h4>The teasers are small at 380px, and feedback gestures only apply to the hero (teasers use the outlet icon or their reader).</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-feed="cover" data-id="F4w" data-size="wide"></div><p class="cell-note">760 × 600 · wide: hero left, teasers stacked right</p></div></div>
+</section>
+
+<section class="concept" id="F5">
+  <div class="concept-head"><span class="num">F5</span><h3>Filmstrip</h3><span class="tag">new</span></div>
+  <p class="why">A horizontal snap carousel. The centre card is full size and its neighbours peek out at either side, scaled down and dimmed, so you always see what comes next. Native horizontal scrolling means trackpads and touch work for free.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="film" data-id="F5a"></div><p class="cell-note">380 × 600</p></div>
+    <div class="spec">
+      <div class="r"><h4>Strengths</h4>Shows that more exists without breaking focus; very tactile.</div>
+      <div class="w"><h4>Risks</h4>Horizontal scroll inside a carousel tab: wheel paging of the island carousel must only listen on the header, as the existing carousel already does.</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-feed="film" data-id="F5w" data-size="wide"></div><p class="cell-note">760 × 600 · wide: neighbours more visible</p></div></div>
+</section>
+
+<section class="concept" id="F6">
+  <div class="concept-head"><span class="num">F6</span><h3>Now / Next</h3><span class="tag">new</span></div>
+  <p class="why">A large "Now" card with a compact "Next" card docked below. Advancing pulls Next up into Now. It borrows the Media tab's "now playing / up next" mental model, so the news tab reads like a playlist of stories.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="nownext" data-id="F6a"></div><p class="cell-note">380 × 600</p></div>
+    <div class="spec">
+      <div class="r"><h4>Strengths</h4>Familiar from Media; you always know what comes next; easy to scan.</div>
+      <div class="w"><h4>Risks</h4>The Now card is shorter than in F1/F2; it is close to F1 without the depth.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="F7">
+  <div class="concept-head"><span class="num">F7</span><h3>Timeline of big cards</h3><span class="tag">new</span></div>
+  <p class="why">Big image cards hung on a time spine ("1h", "3h"…), with proximity snapping. It answers "what happened today" in order while keeping each story large. Exploration cards hang slightly off the spine with a dashed border.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="timeline" data-id="F7a"></div><p class="cell-note">380 × 600 · scrolls inside</p></div>
+    <div class="spec">
+      <div class="r"><h4>Strengths</h4>Gives a sense of chronology; suits breaking news; big cards still.</div>
+      <div class="w"><h4>Risks</h4>Closest to a list, which the user disliked. Ordering by time weakens personalisation (the boost only decides what makes the cut).</div>
+    </div>
+  </div>
+</section>
+
+<h2 class="part" id="reader"><span>2</span>In-island article reader</h2>
+<div class="grid2">
+  <div class="box"><h4>Architecture (annotated)</h4><ul>
+    <li>The renderer cannot fetch, and the CSP forbids remote iframes, so a site cannot be "loaded" into the panel.</li>
+    <li>Instead, <b>Rust</b> fetches the article over HTTPS from the outlet's allowlisted host and runs a readability-style extraction. It then <b>sanitises</b> the result down to <code>p, h2, h3, blockquote, ul, ol, li, figure, img, figcaption, a</code>: no scripts, styles, attributes beyond <code>href</code>/<code>src</code>/<code>alt</code>, or embeds.</li>
+    <li>Images are <b>proxied through Rust</b> with size and byte caps and served under a custom scheme, as with the weather radar's <code>jsmap://</code> tiles (e.g. <code>jsnews://img/&lt;hash&gt;</code>). Links inside the article open through Rust's host check.</li>
+    <li>The extracted article is cached on disk for the session. Failure modes map to UI states: timeout → retry, no readable body → "couldn't extract", subscription wall detected → "paywall".</li>
+    <li><b>Reading time</b> (visible scroll time, capped at 2× the estimate) is a learning signal and stays local.</li>
+  </ul></div>
+  <div class="box"><h4>Shared reader rules</h4><ul>
+    <li><b>Opening:</b> the card morphs into the reader (R1, R2, R5), a panel slides over (R3), or a sheet rises (R4). Use <i>Replay open</i> under those panels. Under reduced motion every transition becomes a short cross-fade.</li>
+    <li><b>Back</b> returns to the same card with focus on it and a "Back to story 3 of 10" toast. The stack position is never lost.</li>
+    <li><b>Esc</b> goes innermost-first: Aa popover → Tune sheet → reader → island panel.</li>
+    <li><b>Controls:</b> text size (Aa), reading progress, More / Less like this, Copy link, read time. <b>Open in browser</b> appears only on the fallback card. It is the single explicit way out.</li>
+    <li>Use the state switcher under each reader: Article · Loading · Can't extract · Paywall.</li>
+  </ul></div>
+</div>
+
+<section class="concept" id="R1">
+  <div class="concept-head"><span class="num">R1</span><h3>Morph + collapsing hero</h3><span class="tag rec">Recommended reader</span></div>
+  <p class="why">The tapped card expands into the article (a shared-element clip morph from the card's exact rect), so the art becomes the header. Scrolling collapses the hero under a solid bar that shows the title and a progress line. The type is a calm serif for reading. The article ends with More / Less, a source note and a peek at the next story, so the stack continues from the reader.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="deck" data-reader="hero" data-open="3" data-id="R1a"></div><div class="cell-ctl" data-ctl="R1a"></div><p class="cell-note">380 × 600 · scroll inside to collapse the hero</p></div>
+    <div class="cell"><div class="mount" data-feed="deck" data-reader="hero" data-open="1" data-scroll="end" data-id="R1b"></div><p class="cell-note">380 × 600 · end of article: feedback + next-story peek</p></div>
+    <div class="spec">
+      <div><h4>Bar</h4>‹ Stories · title (after collapse) · Aa · − · + · Copy link. Progress is a 2px accent line on the bar's bottom edge.</div>
+      <div class="r"><h4>Strengths</h4>Smooth continuity from card to article, best readability, and the next-story peek keeps the stack alive.</div>
+      <div class="w"><h4>Risks</h4>The morph needs care when the card is half off-screen (it falls back to a fade). The hero art is generated unless Rust proxies the lead image.</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-feed="deck" data-reader="hero" data-open="6" data-size="wide" data-id="R1w"></div><div class="cell-ctl" data-ctl="R1w"></div><p class="cell-note">760 × 600 · wide: measure capped at 36rem, centred · this outlet simulates a paywall on open</p></div></div>
+</section>
+
+<section class="concept" id="R2">
+  <div class="concept-head"><span class="num">R2</span><h3>Duotone reader</h3><span class="tag">pairs with F2</span></div>
+  <p class="why">The whole reader is tinted from the story's palette. A tall duotone hero fades into a page background of the same hue, like a Media-tab wash carried through the article. A progress ring replaces the line.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="bleed" data-reader="duo" data-open="3" data-id="R2a"></div><div class="cell-ctl" data-ctl="R2a"></div><p class="cell-note">380 × 600</p></div>
+    <div class="spec">
+      <div><h4>Colour</h4>The page background is hsl(hue, 35%, 8%) with a 4% lighter text plate, keeping body text ≥ 12:1.</div>
+      <div class="r"><h4>Strengths</h4>Every article feels distinct and the panel stays branded; beautiful with F2.</div>
+      <div class="w"><h4>Risks</h4>Long reads on tinted backgrounds can tire some readers; offer "plain background" in Aa.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="R3">
+  <div class="concept-head"><span class="num">R3</span><h3>Slide-over</h3></div>
+  <p class="why">The article slides in from the right over the stack, leaving an 18px strip of the dimmed stack visible on the left. Click the strip (or Back, or Esc) to slide it away. This is the clearest spatial model: the stack is still "there".</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="film" data-reader="slide" data-open="10" data-id="R3a"></div><div class="cell-ctl" data-ctl="R3a"></div><p class="cell-note">380 × 600 · use Replay open</p></div>
+    <div class="spec">
+      <div class="r"><h4>Strengths</h4>Obvious way back; cheap transition; works with any feed.</div>
+      <div class="w"><h4>Risks</h4>Less magical than the morph; the strip costs 18px of reading width at 380px.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="R4">
+  <div class="concept-head"><span class="num">R4</span><h3>Summary-first sheet</h3></div>
+  <p class="why">Opening a card raises a sheet over it with a 3-bullet TL;DR, read time and two actions: <b>Read full article</b> (the sheet grows to full height and the body loads under the summary) or back to the stack. Ideal for glancing, and it degrades gracefully when extraction fails, since the summary is already there.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="deck" data-reader="tldr" data-open="3" data-id="R4a"></div><div class="cell-ctl" data-ctl="R4a"></div><p class="cell-note">380 × 600 · sheet at 66%</p></div>
+    <div class="spec">
+      <div><h4>Where the TL;DR comes from</h4>Rust picks three lead sentences from the extracted text with a simple local extractive heuristic (no remote AI). If extraction fails, it uses the feed summary as one bullet.</div>
+      <div class="r"><h4>Strengths</h4>Fast; honest; the paywall state is barely a downgrade.</div>
+      <div class="w"><h4>Risks</h4>An extra step before the full article; extractive bullets can read choppy.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="R5">
+  <div class="concept-head"><span class="num">R5</span><h3>Focus reader</h3></div>
+  <p class="why">No image header, just type. There is a 3px progress line at the very top and a floating control pill at the bottom (A− A+, width, − +, copy) that fades while you scroll and returns on hover or focus. The end of the article is a big next-story card: press Enter to keep reading the stack.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="nownext" data-reader="focus" data-open="1" data-id="R5a"></div><div class="cell-ctl" data-ctl="R5a"></div><p class="cell-note">380 × 600</p></div>
+    <div class="spec">
+      <div class="r"><h4>Strengths</h4>Best for long reads; text size and measure are directly adjustable; minimal chrome.</div>
+      <div class="w"><h4>Risks</h4>Loses the visual richness the user liked; better as an Aa option inside R1.</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-feed="nownext" data-reader="focus" data-open="12" data-size="wide" data-id="R5w"></div><p class="cell-note">760 × 600 · wide: measure toggle Narrow / Wide</p></div></div>
+</section>
+
+<section class="concept" id="R6">
+  <div class="concept-head"><span class="num">R6</span><h3>Split view (wide panels)</h3></div>
+  <p class="why">From the wide tier up, the stack becomes a column of image cards on the left and the article reads on the right. ↑/↓ in the column swaps the article in place. Esc closes the article pane and the cards reflow into a grid.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="split" data-reader="split" data-open="3" data-size="xwide" data-id="R6a"></div><div class="cell-ctl" data-ctl="R6a"></div><p class="cell-note">1000 × 640</p></div>
+  </div>
+  <div class="layout" style="margin-top:14px"><div class="spec" style="max-width:900px">
+      <div class="r"><h4>Strengths</h4>Uses big panels properly; no navigation cost between stories.</div>
+      <div class="w"><h4>Risks</h4>Only for ≥ 678px content; below that it falls back to R1. The left column is list-like (kept visual with image cards).</div>
+  </div></div>
+</section>
+
+<section class="concept" id="R7">
+  <div class="concept-head"><span class="num">R7</span><h3>Paged columns (wide panels)</h3></div>
+  <p class="why">A two-column, book-like reader that turns pages horizontally (←/→, edge zones, or wheel) instead of scrolling. A page counter and pips show where you are, and after the last page → turns to the next story. It turns a big island into a calm reading surface.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="cover" data-reader="pages" data-open="3" data-size="wide" data-id="R7a"></div><div class="cell-ctl" data-ctl="R7a"></div><p class="cell-note">760 × 600 · ←/→ turn pages</p></div>
+    <div class="spec">
+      <div class="r"><h4>Strengths</h4>Distinctive; no scroll fatigue; great at large sizes.</div>
+      <div class="w"><h4>Risks</h4>Arrow keys mean page turns here, not story paging (stated in the hint). CSS column pagination needs measuring after fonts load.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="states">
+  <div class="concept-head"><span class="num">S</span><h3>Shared states</h3><span class="tag">apply to every reader</span></div>
+  <p class="why">Shown here in R1 styling. Loading starts at once with the card's art and headline already in place, because the feed has them; only the body shows a skeleton. Fallbacks keep the summary and make "Open in browser" an explicit secondary action.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-feed="deck" data-reader="hero" data-open="3" data-state="loading" data-id="S1"></div><p class="cell-note">Loading (skeleton under real header)</p></div>
+    <div class="cell"><div class="mount" data-feed="deck" data-reader="hero" data-open="14" data-state="noextract" data-id="S2"></div><p class="cell-note">Couldn't extract</p></div>
+    <div class="cell"><div class="mount" data-feed="deck" data-reader="hero" data-open="6" data-state="paywall" data-id="S3"></div><p class="cell-note">Paywall</p></div>
+    <div class="cell"><div class="mount" data-feed="deck" data-back="2" data-id="S4"></div><p class="cell-note">Back to the stack, position and focus kept</p></div>
+  </div>
+  <div class="box" style="margin-top:14px;max-width:900px"><h4>Esc ladder (innermost first)</h4><ol>
+    <li>Aa popover or outlet menu open → close it, focus returns to its button.</li>
+    <li>Tune sheet open → close it, focus returns to ⚙.</li>
+    <li>Reader open → close it, focus returns to the card that opened it; toast "Back to story n of N".</li>
+    <li>Nothing open → the island panel closes, as today. In this mockup a toast says "Esc again closes the island".</li>
+  </ol></div>
+</section>
+
+<section class="concept" id="cmp">
+  <div class="concept-head"><span class="num">≡</span><h3>Comparison and recommendation</h3></div>
+  <table class="cmp">
+    <thead><tr><th>Feed</th><th>Feel</th><th>Risk</th><th>380px</th><th>Wide</th></tr></thead>
+    <tbody>
+      <tr class="rec"><td>F1 Deck with depth</td><td>Tactile, finite, gestures = feedback</td><td>Up/down gesture discoverability</td><td class="score">●●●●●</td><td class="score">●●●●○</td></tr>
+      <tr class="rec"><td>F2 Full-bleed duotone</td><td>Most immersive, matches Media</td><td>Generated art repeats per topic</td><td class="score">●●●●●</td><td class="score">●●●●●</td></tr>
+      <tr><td>F3 Reel</td><td>Fast flicking</td><td>Social-app vibe, endless feel</td><td class="score">●●●●○</td><td class="score">●●○○○</td></tr>
+      <tr><td>F4 Cover</td><td>Editorial, 3 at once</td><td>Small teasers</td><td class="score">●●●○○</td><td class="score">●●●●●</td></tr>
+      <tr><td>F5 Filmstrip</td><td>See what's next</td><td>Nested horizontal scroll</td><td class="score">●●●●○</td><td class="score">●●●●○</td></tr>
+      <tr><td>F6 Now / Next</td><td>Playlist, like Media</td><td>Close to F1, less depth</td><td class="score">●●●●○</td><td class="score">●●●○○</td></tr>
+      <tr><td>F7 Timeline</td><td>Chronology</td><td>Closest to a list</td><td class="score">●●●○○</td><td class="score">●●●○○</td></tr>
+    </tbody>
+  </table>
+  <table class="cmp">
+    <thead><tr><th>Reader</th><th>Feel</th><th>Risk</th><th>380px</th><th>Wide</th></tr></thead>
+    <tbody>
+      <tr class="rec"><td>R1 Morph + collapsing hero</td><td>Continuous, readable, stack continues</td><td>Morph edge cases</td><td class="score">●●●●●</td><td class="score">●●●●○</td></tr>
+      <tr><td>R2 Duotone</td><td>Branded, distinctive</td><td>Tinted long reads</td><td class="score">●●●●○</td><td class="score">●●●●○</td></tr>
+      <tr><td>R3 Slide-over</td><td>Clear spatial model</td><td>Plain; loses 18px</td><td class="score">●●●●○</td><td class="score">●●●○○</td></tr>
+      <tr><td>R4 Summary-first</td><td>Glanceable, honest fallbacks</td><td>Extra step</td><td class="score">●●●●●</td><td class="score">●●●○○</td></tr>
+      <tr><td>R5 Focus</td><td>Pure reading</td><td>Drops visuals</td><td class="score">●●●●○</td><td class="score">●●●●○</td></tr>
+      <tr class="rec"><td>R6 Split</td><td>Uses big panels</td><td>Wide only</td><td class="score">n/a</td><td class="score">●●●●●</td></tr>
+      <tr><td>R7 Paged</td><td>Book-like, calm</td><td>Key meaning changes</td><td class="score">n/a</td><td class="score">●●●●○</td></tr>
+    </tbody>
+  </table>
+  <div class="box" style="margin-top:14px;max-width:1100px"><b>Recommendation: the F1 deck with an F2 card face, plus the R1 reader.</b> Use the deck with depth as the feed, but give its front card F2's full-bleed duotone face once the panel is tall enough (≥ 640px) or wide; the default 380 × 600 keeps F1's art-over-text split so the standfirst fits. Open stories with R1's card morph into the collapsing-hero reader, which ends with the next-story peek, so reading and browsing are one stack. Fold in R4's TL;DR as a collapsible "In short" block at the top of R1 (it makes the paywall fallback barely a downgrade), and R5's measure and size controls into R1's Aa popover. From the wide tier up (≥ 678px content), switch the reader to R6 split. Keep R7 as a later "book mode" toggle.</div>
+</section>
+</div>
+
+<script>
+(() => {
+  const I = {
+    note: '<path d="M6 12.5V3.5l7-1.5v9" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4.5" cy="12.5" r="1.8" fill="currentColor"/><circle cx="11.5" cy="11" r="1.8" fill="currentColor"/>',
+    cloud: '<path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.3 7.6a2.5 2.5 0 0 0 .2 4.9z" fill="currentColor"/>',
+    news: '<rect x="2" y="3" width="10" height="10.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M12 6h2v6a1.5 1.5 0 0 1-3 0M4.5 6h5M4.5 8.5h5M4.5 11h3" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+    gear: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3"/><circle cx="5.5" cy="4.5" r="1.7" fill="#1a2030" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="8" r="1.7" fill="#1a2030" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="11.5" r="1.7" fill="#1a2030" stroke="currentColor" stroke-width="1.3"/>',
+    plus: '<path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6"/>',
+    minus: '<path d="M3.5 8h9" stroke="currentColor" stroke-width="1.6"/>',
+    left: '<path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+    right: '<path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+    up: '<path d="M3.5 10L8 5.5l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+    down: '<path d="M3.5 6L8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+    link: '<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.7.7M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.7-.7" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+    ext: '<path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+    spark: '<path d="M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z" fill="currentColor"/>',
+    compass: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5l-1.6 3.4-3.4 1.6 1.6-3.4z" fill="currentColor"/>',
+    x: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5"/>',
+    clock: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.8V8l2 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+    warn: '<path d="M8 2.5l6 10.5H2z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5v3" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="11.3" r=".8" fill="currentColor"/>',
+    lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5.5a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+    eyeoff: '<path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.4"/>',
+  };
+  const svg = (n, s = 16) => `<svg viewBox="0 0 16 16" width="${s}" height="${s}" aria-hidden="true" focusable="false">${I[n]}</svg>`;
+  const Aa = '<span style="font:600 12px var(--display)">A<span style="font-size:9px">a</span></span>';
+
+  /* ---------- data (placeholders) ---------- */
+  const TOPICS = { tech: ['Tech', 212], space: ['Space', 255], science: ['Science', 165], business: ['Business', 38], world: ['World', 8], climate: ['Climate', 135], health: ['Health', 185], sports: ['Sports', 290], culture: ['Culture', 330], games: ['Games', 305] };
+  const OUT = { wire: ['Wire One', 'W1', 200], ledger: ['The Ledger', 'TL', 30], north: ['Northline', 'NL', 160], signal: ['Signal Tech', 'ST', 220], civic: ['Civic Post', 'CP', 0], orbit: ['Field & Orbit', 'FO', 260], pitch: ['Pitchside', 'PS', 290] };
+  const PAYWALL = new Set(['ledger']), NOEXTRACT = new Set([14]);
+  const S = [
+    { id: 1, k: 'tech', o: 'signal', age: 1.2, pop: .8, m: 4, t: 'Chipmaker details 2nm laptop parts arriving next spring', s: 'Early numbers point to longer battery life rather than raw speed, with the first machines due in March.' },
+    { id: 2, k: 'tech', o: 'north', age: 3, pop: .55, m: 5, t: 'Open-source browser engine ships its first stable release', s: 'After six years in development the project says it now passes the main web compatibility suites.' },
+    { id: 3, k: 'space', o: 'orbit', age: 2, pop: .7, m: 6, t: 'Telescope team reports water vapour around a nearby rocky planet', s: 'The signal is faint and still needs confirming, but would be the first of its kind for a planet this small.' },
+    { id: 4, k: 'space', o: 'wire', age: 2.5, pop: .75, m: 3, t: 'Rocky exoplanet shows signs of a thin, wet atmosphere', s: 'Astronomers caution that activity on the host star could mimic the reading.' },
+    { id: 6, k: 'business', o: 'ledger', age: 1, pop: .9, m: 4, t: 'Central bank holds rates and signals one cut next year', s: 'Officials pointed to cooling prices but said the labour market remains tight.' },
+    { id: 8, k: 'climate', o: 'civic', age: 5, pop: .6, m: 5, t: 'Coastal cities agree a shared flood-defence fund', s: 'Twelve councils will pool money for barriers and early-warning sensors.' },
+    { id: 9, k: 'climate', o: 'north', age: 6, pop: .5, m: 4, t: 'Record solar output kept the grid stable through the cold snap', s: 'Clear skies and new battery storage helped cover the evening peak.' },
+    { id: 10, k: 'sports', o: 'pitch', age: 2, pop: .8, m: 3, t: 'Underdogs reach the cup final after an extra-time winner', s: 'A 118th-minute header settled a tense semi-final in front of a sold-out crowd.' },
+    { id: 12, k: 'science', o: 'orbit', age: 8, pop: .45, m: 6, t: 'Gene-edited rice cuts water use by a third in field trials', s: 'Two seasons of trials across three regions showed similar yields with far less irrigation.' },
+    { id: 13, k: 'health', o: 'civic', age: 7, pop: .6, m: 4, t: 'Short walks after meals linked to steadier blood sugar', s: 'Even two to five minutes made a measurable difference, the review found.' },
+    { id: 14, k: 'games', o: 'signal', age: 9, pop: .4, m: 3, t: 'Indie studio’s hand-drawn adventure tops the winter charts', s: 'The four-person team spent five years drawing every frame by hand.' },
+    { id: 15, k: 'culture', o: 'north', age: 10, pop: .35, m: 5, t: 'Museum reopens with a gallery built to be touched', s: 'Replicas and tactile maps aim to welcome blind and partially sighted visitors.' },
+    { id: 16, k: 'world', o: 'wire', age: 4, pop: .7, m: 4, t: 'Election officials publish full audit of last month’s vote', s: 'The review found no discrepancies beyond routine clerical errors.' },
+    { id: 17, k: 'tech', o: 'signal', age: 5, pop: .6, m: 3, t: 'Messaging app turns on encrypted backups by default', s: 'Existing users will be prompted to set a recovery key the next time they open the app.' },
+  ];
+  const byId = Object.fromEntries(S.map(s => [s.id, s]));
+  const BODY = {
+    3: { tldr: ['A team using a space telescope reports a faint water-vapour signal around a rocky planet 40 light-years away.', 'If confirmed, it would be the smallest planet with a detected atmosphere containing water.', 'Other groups caution that starspots on the host star can produce a similar signal; follow-up observations are booked for spring.'],
+      blocks: [['p', 'Astronomers say they have found the faint fingerprint of water vapour in the atmosphere of a rocky planet only slightly larger than Earth, a result that would push the search for habitable worlds into new territory if it holds up.'], ['p', 'The planet orbits a small, cool star roughly 40 light-years away. Each time it passes in front of the star, a sliver of starlight filters through its atmosphere, and the team measured how much light was absorbed at different wavelengths.'], ['fig', 'The planet passes in front of its star every 3.2 days, which allowed the team to stack 11 transits.'], ['h2', 'A faint but persistent signal'], ['p', 'Across eleven transits, the same dip appeared at the wavelengths where water absorbs. “It is small, but it does not go away when we change how we process the data,” the lead author said.'], ['q', 'It is small, but it does not go away when we change how we process the data.'], ['p', 'Not everyone is convinced. Small stars are often covered in cool spots, and those spots can contain water vapour of their own, imprinting a similar signal on the light that reaches the telescope.'], ['h2', 'What happens next'], ['p', 'The team has been awarded more observing time in the spring, when they will watch the star at a wider range of wavelengths to separate the planet’s signal from the star’s.'], ['p', 'Even a confirmed detection would say little about life. Water vapour is common, and the planet is likely far too hot at the surface for liquid water. But it would show that small rocky worlds around small stars can hold on to an atmosphere at all, which many researchers doubted.']] },
+    1: { tldr: ['The chipmaker shared early specs for its first 2nm laptop processors.', 'Gains focus on efficiency: up to 30% less power at the same speed.', 'First laptops are expected in March; pricing was not announced.'],
+      blocks: [['p', 'The company gave the first detailed look at its 2nm laptop processors on Tuesday, and the headline number was not speed but stamina.'], ['p', 'At the same clock speeds as this year’s parts, the new chips use up to 30 percent less power, which the company says translates into several extra hours of battery life in thin laptops.'], ['fig', 'Engineering samples shown at the briefing. Final clock speeds are not yet set.'], ['h2', 'Efficiency over raw speed'], ['p', 'Peak performance rises more modestly, by around 10 to 15 percent depending on the workload. Analysts said the trade-off reflects where laptop buyers have been spending: on battery life and quieter machines.'], ['q', 'People stopped asking how fast. They ask how long it lasts on a flight.'], ['p', 'The first laptops using the chips are expected in March. The company did not discuss pricing, and said desktop parts would follow later in the year.']] },
+  };
+  function bodyFor(s) {
+    if (BODY[s.id]) return BODY[s.id];
+    return { tldr: [s.s, `${OUT[s.o][0]} reported the story ${ageTxt(s.age)} ago; more detail is expected later today.`, `The piece is about a ${s.m}-minute read.`],
+      blocks: [['p', `The details emerged on Tuesday and were confirmed by several people familiar with the plans, according to ${OUT[s.o][0]}’s reporting.`], ['p', 'Placeholder article copy stands in here for the sanitised text that Rust extracts from the outlet’s page. Paragraphs, subheads, quotes, lists and figures are all supported in the reader.'], ['fig', 'Images are proxied and size-capped by JasonShell.'], ['h2', 'What it means'], ['p', 'Observers said the move had been expected for some time, though its scale surprised some. Officials said they would publish further information over the coming weeks.'], ['q', 'We wanted to get this right rather than get it out first.'], ['p', 'A fuller picture is expected once the remaining figures are released. Until then, most of those involved said they would wait and see how the first months go.']] };
+  }
+
+  /* ---------- shared model (v1) ---------- */
+  const INIT = () => ({ w: { tech: .55, space: .42, science: .18, business: .1, world: .12, climate: .05, health: 0, sports: -.25, culture: -.05, games: .08 }, ow: { wire: .1, ledger: .05, north: .15, signal: .3, civic: 0, orbit: .2, pitch: -.1 }, pinned: new Set(['tech']), muted: new Set(), off: new Set(), paused: false, explore: .2, opens: { tech: 9, space: 4 } });
+  let M = INIT();
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const tl = k => TOPICS[k][0];
+  const ageTxt = h => h < 1 ? `${Math.round(h * 60)}m` : `${Math.round(h)}h`;
+  function rank(ids) {
+    const pool = (ids ? ids.map(i => byId[i]) : S).filter(s => !M.muted.has(s.k) && !M.off.has(s.o));
+    const base = s => Math.pow(.5, s.age / 12) * (.4 + s.pop);
+    let r = pool.map(s => ({ s, b: base(s), score: base(s) * (1 + clamp(.8 * (M.w[s.k] + (M.pinned.has(s.k) ? .4 : 0)) + .3 * (M.ow[s.o] || 0), -.6, 1)) })).sort((a, b) => b.score - a.score);
+    const cnt = {}, tc = {}; r.forEach(x => { cnt[x.s.o] = (cnt[x.s.o] || 0) + 1; if (cnt[x.s.o] > 2) x.score *= .5; tc[x.s.k] = (tc[x.s.k] || 0) + 1; x.score *= [1, .7, .5, .4][Math.min(tc[x.s.k], 4) - 1]; }); r.sort((a, b) => b.score - a.score);
+    const every = M.explore <= .02 ? Infinity : Math.max(2, Math.round(1 / M.explore));
+    const ex = r.filter(x => M.w[x.s.k] < .15 && !M.pinned.has(x.s.k)).sort((a, b) => b.b - a.b);
+    const used = new Set(), out = []; let i = 0, e = 0;
+    while (out.length < r.length) {
+      if ((out.length + 1) % every === 0) { while (e < ex.length && used.has(ex[e].s.id)) e++; if (e < ex.length) { used.add(ex[e].s.id); out.push({ ...ex[e++], x: true }); continue; } }
+      while (i < r.length && used.has(r[i].s.id)) i++; if (i >= r.length) break; used.add(r[i].s.id); out.push(r[i++]);
+    }
+    return out;
+  }
+  const XSET = new Set();
+  function why(s) {
+    if (XSET.has(s.id)) return `<span class="xb">${svg('compass', 10)} New for you</span>Outside your usual mix`;
+    if (M.pinned.has(s.k)) return `${svg('spark', 10)} You follow ${tl(s.k)}`;
+    if (M.w[s.k] >= .3) return `${svg('spark', 10)} Because you read ${tl(s.k)}`;
+    if ((M.ow[s.o] || 0) >= .2) return `${svg('spark', 10)} You often read ${OUT[s.o][0]}`;
+    return `${svg('spark', 10)} Top story right now`;
+  }
+  function signal(s, kind) {
+    if (kind === 'open') M.opens[s.k] = (M.opens[s.k] || 0) + 1;
+    if (M.paused) return;
+    const d = { open: .12, more: .3, less: -.3, read: .05 }[kind];
+    M.w[s.k] = clamp(M.w[s.k] + d, -1, 1); M.ow[s.o] = clamp((M.ow[s.o] || 0) + d * .3, -1, 1);
+  }
+  const announce = t => { const l = document.getElementById('live'); l.textContent = ''; setTimeout(() => l.textContent = t, 30); };
+
+  /* ---------- generated duotone art per topic ---------- */
+  let AID = 0;
+  function rnd(seed) { let x = seed * 9301 + 49297; return () => (x = (x * 9301 + 49297) % 233280) / 233280; }
+  function art(s, cls = 'art') {
+    const h = TOPICS[s.k][1], R = rnd(s.id * 7 + 3), u = 'a' + (AID++);
+    const dk = `hsl(${h} 45% 9%)`, md = `hsl(${h} 48% 30%)`, lt = `hsl(${(h + 22) % 360} 80% 74%)`, ac = `hsl(${(h + 40) % 360} 85% 62%)`;
+    let g = '';
+    const defs = `<defs><linearGradient id="${u}b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${md}"/><stop offset="1" stop-color="${dk}"/></linearGradient><radialGradient id="${u}r" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="${lt}"/><stop offset=".45" stop-color="${md}"/><stop offset="1" stop-color="${dk}"/></radialGradient><radialGradient id="${u}g" cx=".7" cy=".2" r=".7"><stop offset="0" stop-color="${lt}" stop-opacity=".45"/><stop offset="1" stop-color="${lt}" stop-opacity="0"/></radialGradient></defs>`;
+    const bg = `<rect width="400" height="300" fill="url(#${u}b)"/><rect width="400" height="300" fill="url(#${u}g)"/>`;
+    switch (s.k) {
+      case 'space': for (let i = 0; i < 40; i++) g += `<circle cx="${R() * 400}" cy="${R() * 300}" r="${R() * 1.4 + .3}" fill="${lt}" opacity="${R() * .8 + .2}"/>`;
+        g += `<circle cx="${230 + R() * 40}" cy="150" r="92" fill="url(#${u}r)"/><ellipse cx="250" cy="152" rx="160" ry="26" fill="none" stroke="${lt}" stroke-opacity=".55" stroke-width="3" transform="rotate(-14 250 152)"/>`; break;
+      case 'tech': for (let x = 0; x <= 400; x += 25) g += `<path d="M${x} 0V300" stroke="${lt}" stroke-opacity=".07"/>`; for (let y = 0; y <= 300; y += 25) g += `<path d="M0 ${y}H400" stroke="${lt}" stroke-opacity=".07"/>`;
+        g += `<rect x="135" y="80" width="140" height="140" rx="16" fill="${md}" stroke="${lt}" stroke-opacity=".7" stroke-width="2"/><rect x="165" y="110" width="80" height="80" rx="8" fill="url(#${u}r)"/>`;
+        for (let i = 0; i < 6; i++) { const p = 95 + i * 22; g += `<path d="M${p + 40} 80V58M${p + 40} 220V242M135 ${p}H113M275 ${p}H297" stroke="${lt}" stroke-opacity=".6" stroke-width="3"/>`; } break;
+      case 'business': for (let i = 0; i < 9; i++) { const hh = 40 + i * 18 + R() * 30; g += `<rect x="${40 + i * 38}" y="${260 - hh}" width="24" height="${hh}" rx="4" fill="${i === 8 ? lt : md}" opacity="${.5 + i * .05}"/>`; }
+        g += `<polyline points="40,200 100,180 160,190 220,140 280,120 340,80" fill="none" stroke="${ac}" stroke-width="4"/><circle cx="340" cy="80" r="7" fill="${ac}"/>`; break;
+      case 'sports': g += `<g fill="none" stroke="${lt}" stroke-opacity=".45" stroke-width="3"><rect x="30" y="40" width="340" height="220" rx="4"/><path d="M200 40V260"/><circle cx="200" cy="150" r="46"/><rect x="30" y="100" width="50" height="100"/><rect x="320" y="100" width="50" height="100"/></g><circle cx="${250 + R() * 60}" cy="${120 + R() * 40}" r="16" fill="${lt}"/>`; break;
+      case 'climate': g += `<circle cx="310" cy="80" r="46" fill="url(#${u}r)"/>`; for (let i = 0; i < 6; i++) g += `<path d="M0 ${170 + i * 22} q50 -18 100 0 t100 0 t100 0 t100 0" fill="none" stroke="${lt}" stroke-opacity="${.6 - i * .08}" stroke-width="3"/>`; break;
+      case 'science': for (let i = 0; i < 14; i++) g += `<circle cx="${R() * 400}" cy="${R() * 300}" r="${10 + R() * 50}" fill="none" stroke="${lt}" stroke-opacity="${.2 + R() * .4}" stroke-width="2"/>`;
+        for (let i = 0; i < 7; i++) g += `<path d="M${60 + i * 45} 300 C ${70 + i * 45} 220 ${40 + i * 45} 160 ${80 + i * 45} ${90 + R() * 30}" fill="none" stroke="${ac}" stroke-width="3" opacity=".8"/>`; break;
+      case 'health': g += `<path d="M-10 230 C 80 120 160 260 250 150 S 380 80 420 120" fill="none" stroke="${lt}" stroke-width="5" stroke-dasharray="2 14"/>`; for (let i = 0; i < 5; i++) g += `<circle cx="${50 + i * 80}" cy="${200 - i * 20 + R() * 40}" r="${8 + R() * 8}" fill="${ac}" opacity=".8"/>`; g += `<circle cx="320" cy="70" r="34" fill="url(#${u}r)"/>`; break;
+      case 'world': g += `<circle cx="300" cy="70" r="26" fill="${lt}" opacity=".85"/>`; let x = 0; while (x < 400) { const w = 24 + R() * 40, hh = 60 + R() * 140; g += `<rect x="${x}" y="${300 - hh}" width="${w}" height="${hh}" fill="${md}" stroke="${dk}"/>`; for (let wy = 300 - hh + 10; wy < 290; wy += 16) if (R() > .55) g += `<rect x="${x + 6}" y="${wy}" width="5" height="6" fill="${lt}" opacity=".7"/>`; x += w + 2; } break;
+      default: for (let i = 0; i < 7; i++) { const cx = R() * 400, cy = R() * 300, r = 30 + R() * 70; g += R() > .5 ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${i % 2 ? md : lt}" opacity="${.25 + R() * .4}"/>` : `<path d="M${cx} ${cy - r} L${cx + r} ${cy + r} L${cx - r} ${cy + r}z" fill="${i % 2 ? ac : md}" opacity="${.25 + R() * .4}"/>`; }
+    }
+    return `<svg class="${cls}" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">${defs}${bg}${g}</svg>`;
+  }
+  const fav = (o, btn) => { const [n, ab, h] = OUT[o]; const f = `<span class="fav" style="background:hsl(${h} 50% 36%)">${ab}</span>`; return btn ? `<button class="favb" data-act="opop" data-o="${o}" aria-haspopup="menu" aria-label="${n} options">${f}</button>` : f; };
+  const kick = (s, favBtn = true, extra = '') => `<div class="kick ${favBtn ? 'fz' : ''}">${fav(s.o, favBtn)}<span class="o">${OUT[s.o][0]}</span><span class="s"></span><span>${ageTxt(s.age)}</span><span class="s"></span><span>${s.m} min</span>${extra}</div>`;
+  const hit = (s, mid, label) => `<button class="hit" data-act="open" data-id="${s.id}" data-fk="card${s.id}" aria-label="${label || ''}${s.t}. ${OUT[s.o][0]}, ${ageTxt(s.age)} ago, ${s.m} minute read. Press Enter to read."></button>`;
+
+  /* ---------- per-mount state ---------- */
+  const UI = {};
+  const queue = u => u.q.map(id => byId[id]).filter(s => !M.muted.has(s.k) && !M.off.has(s.o));
+  function rerankRest(u) { const keep = u.q.slice(0, u.i + 1); const rest = rank(u.q.slice(u.i + 1)).map(x => x.s.id); u.q = keep.concat(rest); }
+
+  /* ---------- feed renderers ---------- */
+  const F = {};
+  const ctlRow = (mid, q, u) => `<div class="ctl"><button class="ib" data-act="less" data-fk="less" aria-label="Less like this (down arrow)">${svg('down')}</button><button class="ib" data-act="prev" data-fk="prev" aria-label="Previous story" ${u.i === 0 ? 'disabled' : ''}>${svg('left')}</button><span class="pips" aria-hidden="true">${q.map((s, j) => `<i class="${j === u.i ? 'on' : ''} ${XSET.has(s.id) ? 'x' : ''}"></i>`).join('')}</span><button class="ib" data-act="next" data-fk="next" aria-label="Next story" ${u.i >= q.length - 1 ? 'disabled' : ''}>${svg('right')}</button><button class="ib" data-act="more" data-fk="more" aria-label="More like this (up arrow)">${svg('up')}</button></div>`;
+  const topRow = (q, u, label = 'For you') => `<div class="row"><span class="count">${label} · <b>${Math.min(u.i + 1, q.length)}</b> of ${q.length}</span><span class="sp"></span><button class="ib" data-act="tune" data-fk="tune" aria-label="Tune news" aria-haspopup="dialog">${svg('gear')}</button></div>`;
+  F.deck = (mid, u) => {
+    const q = queue(u); if (!q.length) return emptyFeed();
+    const cards = [2, 1, 0].map(o => { const s = q[u.i + o]; if (!s) return ''; const cls = o === 0 ? 'front' : 'b' + o;
+      return `<article class="card ${cls} ${o === 0 && u.ring ? 'ring' : ''}" data-cid="${s.id}" ${o ? 'aria-hidden="true"' : ''}>
+        <div class="media">${art(s)}${XSET.has(s.id) ? `<span class="xb">${svg('compass', 10)} New for you</span>` : ''}</div>
+        <div class="body">${kick(s, o === 0)}<h4 class="hl l">${s.t}</h4><p class="dek">${s.s}</p><div class="whisper">${why(s)}</div></div>${o === 0 ? hit(s, mid) : ''}</article>`; }).join('');
+    return `<div class="tab">${topRow(q, u)}<div class="deck" data-swipe="h">${cards}</div>${ctlRow(mid, q, u)}<p class="hint"><kbd>←</kbd><kbd>→</kbd> browse · <kbd>↑</kbd> more · <kbd>↓</kbd> less · <kbd>Enter</kbd> read</p></div>`;
+  };
+  F.bleed = (mid, u) => {
+    const q = queue(u); if (!q.length) return emptyFeed(); const s = q[u.i];
+    return `<div class="tab"><div class="bleed" data-swipe="h"><article class="card front ${u.ring ? 'ring' : ''}" data-cid="${s.id}">${art(s)}<div class="wash"></div>${XSET.has(s.id) ? `<span class="xb top">${svg('compass', 10)} New for you</span>` : ''}
+      <div class="ov">${kick(s)}<h4 class="hl xl">${s.t}</h4><p class="dek">${s.s}</p><div class="whisper">${why(s)}</div><div class="acts fz"><button class="pb" data-act="less" data-fk="less">${svg('minus', 12)} Less</button><button class="pb" data-act="more" data-fk="more">${svg('plus', 12)} More</button></div></div>${hit(s, mid)}</article>
+      <button class="edge l" data-act="prev" data-fk="prev" aria-label="Previous story" ${u.i === 0 ? 'hidden' : ''}>${svg('left', 22)}</button><button class="edge r" data-act="next" data-fk="next" aria-label="Next story">${svg('right', 22)}</button>
+      <span class="tl"><button class="ib round" data-act="tune" data-fk="tune" aria-label="Tune news">${svg('gear')}</button></span>
+      <span class="vp"><span class="pips v" aria-hidden="true">${q.map((x, j) => `<i class="${j === u.i ? 'on' : ''} ${XSET.has(x.id) ? 'x' : ''}"></i>`).join('')}</span></span></div></div>`;
+  };
+  F.reel = (mid, u) => {
+    const q = queue(u); if (!q.length) return emptyFeed();
+    return `<div class="tab">${topRow(q, u)}<div class="reel-wrap"><div class="reel" data-scroller="v" tabindex="-1">${q.map((s, j) => `<article class="card" data-cid="${s.id}" data-j="${j}" aria-label="Story ${j + 1} of ${q.length}">${art(s)}<div class="wash"></div>${XSET.has(s.id) ? `<span class="xb top" style="position:absolute;left:12px;top:12px;z-index:1">${svg('compass', 10)} New for you</span>` : ''}
+      <div class="ov">${kick(s)}<h4 class="hl xl" style="font-size:20px;line-height:25px">${s.t}</h4><div class="whisper">${why(s)}</div></div>${hit(s, mid)}
+      <div class="side"><button class="ib round" data-act="more" data-sid="${s.id}" aria-label="More like this">${svg('plus')}</button><button class="ib round" data-act="less" data-sid="${s.id}" aria-label="Less like this">${svg('minus')}</button><button class="ib round" data-act="opop" data-o="${s.o}" aria-label="${OUT[s.o][0]} options" style="padding:0">${fav(s.o)}</button><button class="ib round" data-act="copy" data-sid="${s.id}" aria-label="Copy link">${svg('link')}</button></div></article>`).join('')}
+      <article class="card" style="display:grid;place-items:center;text-align:center;padding:20px"><div><p style="font:600 16px var(--display);color:#fff;margin:0 0 6px">All caught up</p><p style="margin:0;color:var(--js-fg-subtle);font-size:12px">New stories arrive at the next refresh. Nothing endless here.</p></div></article></div>
+      <span class="pips v" aria-hidden="true">${q.map((x, j) => `<i class="${j === u.i ? 'on' : ''} ${XSET.has(x.id) ? 'x' : ''}"></i>`).join('')}</span></div><p class="hint"><kbd>↑</kbd><kbd>↓</kbd> or scroll · <kbd>+</kbd>/<kbd>−</kbd> more/less · <kbd>Enter</kbd> read</p></div>`;
+  };
+  F.cover = (mid, u) => {
+    const q = queue(u); if (!q.length) return emptyFeed();
+    const pages = Math.ceil(q.length / 3); u.i = clamp(u.i, 0, pages - 1);
+    let set = q.slice(u.i * 3, u.i * 3 + 3);
+    const xi = set.findIndex(s => XSET.has(s.id)); if (xi === 0 && set.length > 1) set = [set[1], set[0], ...set.slice(2)];
+    const [h, ...t] = set;
+    return `<div class="tab"><div class="mast"><b>News</b><span>Midday edition · Tue 8 Dec · cover ${u.i + 1} of ${pages}</span><span class="sp"></span><button class="ib" data-act="tune" data-fk="tune" aria-label="Tune news">${svg('gear')}</button></div>
+      <div class="cover"><article class="card hero ${u.ring ? 'ring' : ''}" data-cid="${h.id}">${art(h)}<div class="wash"></div><div class="ov">${kick(h)}<h4 class="hl xl">${h.t}</h4><div class="whisper">${why(h)}</div></div>${hit(h, mid)}</article>
+      ${t.map(s => `<article class="card tease" data-cid="${s.id}"><div class="media">${art(s)}${XSET.has(s.id) ? `<span class="xb" style="position:absolute;left:8px;top:8px">${svg('compass', 10)} New</span>` : ''}</div><div class="body">${kick(s, false)}<h4 class="hl s">${s.t}</h4></div>${hit(s, mid)}</article>`).join('')}</div>
+      <div class="ctl" style="grid-template-columns:auto 1fr auto"><button class="ib" data-act="prev" data-fk="prev" aria-label="Previous cover" ${u.i === 0 ? 'disabled' : ''}>${svg('left')}</button><span class="pips" aria-hidden="true">${Array.from({ length: pages }, (_, j) => `<i class="${j === u.i ? 'on' : ''}"></i>`).join('')}</span><button class="ib" data-act="next" data-fk="next" aria-label="Next cover" ${u.i >= pages - 1 ? 'disabled' : ''}>${svg('right')}</button></div></div>`;
+  };
+  F.film = (mid, u) => {
+    const q = queue(u); if (!q.length) return emptyFeed();
+    return `<div class="tab">${topRow(q, u)}<div class="film" data-scroller="h">${q.map((s, j) => `<article class="card ${j === u.i ? 'cur' : ''}" data-cid="${s.id}" data-j="${j}"><div class="media">${art(s)}${XSET.has(s.id) ? `<span class="xb" style="position:absolute;left:10px;top:10px">${svg('compass', 10)} New for you</span>` : ''}</div><div class="body">${kick(s)}<h4 class="hl l">${s.t}</h4><div class="whisper">${why(s)}</div></div>${hit(s, mid)}</article>`).join('')}</div>${ctlRow(mid, q, u)}</div>`;
+  };
+  F.nownext = (mid, u) => {
+    const q = queue(u); if (!q.length) return emptyFeed(); const s = q[u.i], n = q[u.i + 1];
+    return `<div class="tab">${topRow(q, u)}<div class="nn"><article class="card now ${u.ring ? 'ring' : ''}" data-cid="${s.id}">${art(s)}<div class="wash"></div><span class="lbl">NOW</span>${XSET.has(s.id) ? `<span class="xb" style="position:absolute;right:12px;top:12px;z-index:1">${svg('compass', 10)} New for you</span>` : ''}<div class="ov">${kick(s)}<h4 class="hl l">${s.t}</h4><div class="whisper">${why(s)}</div></div>${hit(s, mid)}</article>
+      ${n ? `<article class="card next" data-cid="${n.id}"><div class="media">${art(n)}<span class="lbl" style="font-size:9px">NEXT</span></div><div class="body">${kick(n, false)}<h4 class="hl s">${n.t}</h4></div><button class="hit" data-act="next" data-fk="next" aria-label="Go to next story: ${n.t}"></button></article>` : ''}
+      <div class="later">${svg('clock', 12)} Later: ${Math.max(0, q.length - u.i - 2)} more for you</div></div>${ctlRow(mid, q, u)}</div>`;
+  };
+  F.timeline = (mid, u) => {
+    const q = queue(u).slice().sort((a, b) => a.age - b.age);
+    return `<div class="tab"><div class="row"><span class="count">Today · newest first</span><span class="sp"></span><button class="ib" data-act="tune" data-fk="tune" aria-label="Tune news">${svg('gear')}</button></div><div class="tl-wrap"><div class="tl" data-scroller="v">${q.map((s, j) => `<div class="tl-it ${j === u.i ? 'cur' : ''} ${XSET.has(s.id) ? 'x' : ''}" data-j="${j}"><span class="tl-t">${ageTxt(s.age)}</span><article class="card" data-cid="${s.id}">${art(s)}<div class="wash"></div><div class="ov">${kick(s)}<h4 class="hl m" style="font-size:15.5px;line-height:20px">${s.t}</h4><div class="whisper">${why(s)}</div></div>${hit(s, mid)}</article></div>`).join('')}</div></div><p class="hint"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>+</kbd>/<kbd>−</kbd> more/less · <kbd>Enter</kbd> read</p></div>`;
+  };
+  F.split = (mid, u) => {
+    const q = queue(u); const open = u.rd && u.rd.id;
+    return `<div class="tab"><div class="split ${open ? '' : 'closed'}"><div class="sp-list" role="list" aria-label="Stories">${q.map((s, j) => `<article role="listitem" class="card ${s.id === open ? 'sel' : ''}" data-cid="${s.id}" data-j="${j}">${art(s)}<div class="wash"></div><div class="ov">${kick(s, false)}<h4 class="hl s" style="font-size:13.5px;line-height:18px">${s.t}</h4></div>${hit(s, mid)}</article>`).join('')}</div>${open ? `<div class="sp-pane">${readerHTML(mid, u)}</div>` : ''}</div></div>`;
+  };
+  const emptyFeed = () => `<div class="tab" style="display:grid;place-items:center;text-align:center;color:var(--js-fg-subtle)"><div><p style="font:600 15px var(--display);color:#fff">Nothing left with these filters</p><button class="pb" data-act="tune" data-fk="tune">${svg('gear', 14)} Tune</button></div></div>`;
+
+  /* ---------- reader ---------- */
+  function blocksHTML(b, s) {
+    return b.blocks.map(([t, v]) => t === 'p' ? `<p>${v}</p>` : t === 'h2' ? `<h2>${v}</h2>` : t === 'q' ? `<blockquote>${v}</blockquote>` : `<figure><div class="fig">${art({ ...s, id: s.id + 50 })}</div><figcaption>${v}</figcaption></figure>`).join('');
+  }
+  const skeleton = () => `<div class="sk-wrap" aria-busy="true" aria-label="Loading article">${[96, 100, 88, 100, 72, 0, 100, 94, 60].map(w => w ? `<div class="sk" style="height:12px;width:${w}%"></div>` : '<div class="sk" style="height:120px;border-radius:10px;margin:6px 0"></div>').join('')}</div>`;
+  function fallback(s, kind) {
+    const pw = kind === 'paywall';
+    return `<div class="fbk" role="status"><h4>${svg(pw ? 'lock' : 'warn')} ${pw ? `${OUT[s.o][0]} asks for a subscription` : 'Couldn’t load this article here'}</h4><p>${pw ? 'The full text is behind the outlet’s paywall, so JasonShell can’t show it in the island.' : 'The page didn’t give us readable text (it may be a live page, video or gallery).'} Here’s the summary from the feed:</p><div class="sum">${s.s}</div>
+      <div class="btns"><button class="pb primary" data-act="close" data-fk="fbback">${svg('left', 12)} Back to stories</button><button class="pb" data-act="extopen" data-fk="ext">${svg('ext', 12)} Open in browser</button></div><span class="cap">Opens ${OUT[s.o][0]} in your default browser. This is the only way out of the island.</span></div>`;
+  }
+  function endBlock(mid, u, s) {
+    const q = queue(u); const ix = q.findIndex(x => x.id === s.id); const n = q[ix + 1];
+    return `<div class="rd-end"><div class="src-note">${fav(s.o)} Text extracted from ${OUT[s.o][0]} by JasonShell. Images proxied and size-capped.</div>
+      <div class="fb"><span>More stories like this?</span><button class="pb" data-act="less" data-fk="rless">${svg('minus', 12)} Less</button><button class="pb" data-act="more" data-fk="rmore">${svg('plus', 12)} More</button></div>
+      ${n ? `<article class="card peek" data-cid="${n.id}">${art(n)}<div class="wash"></div><span class="lblx">UP NEXT</span><div class="ov">${kick(n, false)}<h4 class="hl s" style="font-size:14px;line-height:19px">${n.t}</h4></div><button class="hit" data-act="opennext" data-id="${n.id}" data-fk="peek" aria-label="Read next story: ${n.t}"></button></article>` : ''}
+      <button class="pb ghost" data-act="close" data-fk="endback">${svg('left', 12)} Back to stories</button></div>`;
+  }
+  function barHTML(u, s, opts = {}) {
+    const back = `<button class="ib back" data-act="close" data-fk="back" aria-label="Back to stories">${svg('left')}<span>Stories</span></button>`;
+    const prog = opts.ring ? `<span class="ringp" role="progressbar" aria-label="Reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><svg viewBox="0 0 28 28"><circle class="trk" cx="14" cy="14" r="11"/><circle class="fl" cx="14" cy="14" r="11" pathLength="100" stroke-dasharray="0 100"/></svg><b>${s.m}m</b></span>` : '';
+    return `<div class="rd-bar">${back}<span class="bt">${s.t}</span>${prog}<button class="ib" data-act="aa" data-fk="aa" aria-label="Text size" aria-expanded="${!!u.aa}">${Aa}</button><button class="ib" data-act="less" data-fk="bless" aria-label="Less like this">${svg('minus')}</button><button class="ib" data-act="more" data-fk="bmore" aria-label="More like this">${svg('plus')}</button><button class="ib" data-act="copy" data-fk="copy" aria-label="Copy link">${svg('link')}</button>${opts.ring ? '' : '<span class="prog" role="progressbar" aria-label="Reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></span>'}</div>`;
+  }
+  const aaPop = u => u.aa ? `<div class="aa" role="dialog" aria-label="Text options"><div class="r"><span>Size</span><span class="sg" role="radiogroup" aria-label="Text size">${['S', 'M', 'L', 'XL'].map((l, j) => `<button role="radio" aria-checked="${u.rd.fs === j}" data-act="fs" data-v="${j}" data-fk="fs${j}">${l}</button>`).join('')}</span></div><div class="r"><span>Width</span><span class="sg" role="radiogroup" aria-label="Line width">${[['n', 'Narrow'], ['m', 'Normal'], ['w', 'Wide']].map(([v, l]) => `<button role="radio" aria-checked="${(u.rd.wd || 'm') === v}" data-act="wd" data-v="${v}" data-fk="wd${v}">${l}</button>`).join('')}</span></div></div>` : '';
+  function readerHTML(mid, u) {
+    const rd = u.rd, s = byId[rd.id], b = bodyFor(s), st = rd.state, style = u.readerStyle;
+    const cls = `reader ${style === 'split' ? 'rsplit' : style} fs${rd.fs} w${rd.wd || 'm'}`;
+    const content = st === 'loading' ? skeleton() : st === 'ok' ? '' : fallback(s, st);
+    const meta = `<div class="rd-meta">${fav(s.o)}<span class="o">${OUT[s.o][0]}</span><span class="s">${ageTxt(s.age)} ago</span><span class="s tt">${svg('clock', 12)} ${s.m} min read</span></div>`;
+    if (style === 'tldr') {
+      return `<div class="sheetr ${rd.full ? 'full' : ''} fs${rd.fs}" role="dialog" aria-label="${s.t}"><div class="grab2"></div><div class="rd-bar"><button class="ib back" data-act="close" data-fk="back" aria-label="Back to stories">${svg('down')}<span>Close</span></button><span class="sp"></span><button class="ib" data-act="less" data-fk="bless" aria-label="Less like this">${svg('minus')}</button><button class="ib" data-act="more" data-fk="bmore" aria-label="More like this">${svg('plus')}</button><button class="ib" data-act="copy" data-fk="copy" aria-label="Copy link">${svg('link')}</button><span class="prog"><i></i></span></div>
+        <div class="rd-scroll"><div class="tldr">${kick(s, false)}<h4 class="hl l">${s.t}</h4><span class="lab">IN SHORT</span><ol>${(st === 'ok' || st === 'loading' ? b.tldr : [s.s]).map(t => `<li>${t}</li>`).join('')}</ol>
+        ${rd.full ? '' : `<div class="btns"><button class="pb primary" data-act="full" data-fk="full">Read full article · ${s.m} min</button><button class="pb" data-act="close" data-fk="later">Not now</button></div>`}</div>
+        ${rd.full ? (st === 'ok' ? `<div class="rd-body">${blocksHTML(b, s)}</div>${endBlock(mid, u, s)}` : content) : (st !== 'ok' && st !== 'loading' ? content : '')}</div></div>`;
+    }
+    if (style === 'focus') {
+      return `<div class="${cls}" role="dialog" aria-label="${s.t}"><div class="rd-bar"><button class="ib back" data-act="close" data-fk="back" aria-label="Back to stories">${svg('left')}<span>Stories</span></button><span class="sp"></span><span class="count">${s.m} min read</span><span class="prog" role="progressbar" aria-label="Reading progress" aria-valuenow="0"><i></i></span></div>
+        <div class="rd-scroll">${st === 'ok' ? `<div class="rd-body">${meta}<h1>${s.t}</h1><p class="standfirst">${s.s}</p>${blocksHTML(b, s)}</div>${endBlock(mid, u, s)}<div style="height:56px"></div>` : `<div class="rd-body"><h1>${s.t}</h1></div>` + content}</div>
+        <div class="focus-bar" role="toolbar" aria-label="Reading controls"><button class="ib txt" data-act="fsd" data-fk="fsd" aria-label="Smaller text">A−</button><button class="ib txt" data-act="fsu" data-fk="fsu" aria-label="Larger text">A+</button><button class="ib txt" data-act="wdt" data-fk="wdt" aria-label="Line width: ${({ n: 'narrow', m: 'normal', w: 'wide' })[rd.wd || 'm']}">${({ n: 'Narrow', m: 'Width', w: 'Wide' })[rd.wd || 'm']}</button><span class="sepv"></span><button class="ib" data-act="less" data-fk="bless" aria-label="Less like this">${svg('minus')}</button><button class="ib" data-act="more" data-fk="bmore" aria-label="More like this">${svg('plus')}</button><button class="ib" data-act="copy" data-fk="copy" aria-label="Copy link">${svg('link')}</button></div></div>`;
+    }
+    if (style === 'pages') {
+      return `<div class="${cls}" role="dialog" aria-label="${s.t}">${barHTML(u, s).replace('<span class="prog"', '<span class="prog" style="display:none"')}${aaPop(u)}
+        ${st === 'ok' ? `<div class="pg-wrap"><button class="pg-turn l" data-act="pgprev" data-fk="pgl" aria-label="Previous page">${svg('left')}</button><div class="pg-cols" style="transform:translateX(0)"><h1>${s.t}</h1>${meta.replace('rd-meta', 'rd-meta" style="font-family:var(--font)')}<div class="fig">${art(s)}</div>${b.blocks.map(([t, v]) => t === 'p' ? `<p>${v}</p>` : t === 'h2' ? `<h2>${v}</h2>` : t === 'q' ? `<blockquote>${v}</blockquote>` : '').join('')}<p style="font-family:var(--font);font-size:12px;color:var(--js-fg-faint)">End of article · → for the next story</p></div><button class="pg-turn r" data-act="pgnext" data-fk="pgr" aria-label="Next page">${svg('right')}</button></div><div class="pg-foot"><span class="pgn">Page 1</span><span class="pips" aria-hidden="true"></span><span>${s.m} min read · <kbd style="font:10px var(--mono)">←</kbd><kbd style="font:10px var(--mono)">→</kbd> turn</span></div>` : `<div class="rd-scroll">${content}</div>`}</div>`;
+    }
+    const isDuo = style === 'duo', h = TOPICS[s.k][1];
+    return `<div class="${cls}" role="dialog" aria-label="${s.t}" ${isDuo ? `style="--duo-bg:hsl(${h} 35% 8%)"` : ''}>${barHTML(u, s, { ring: isDuo })}${aaPop(u)}
+      <div class="rd-scroll"><div class="rd-hero">${art(s)}<div class="wash" ${isDuo ? `style="background:linear-gradient(180deg, transparent 20%, hsl(${h} 35% 8% / .6) 60%, hsl(${h} 35% 8%) 100%)"` : ''}></div><div class="ov">${kick(s, false)}<h4 class="hl ${isDuo ? 'xl' : 'l'}">${s.t}</h4></div></div>
+      ${st === 'ok' ? `<div class="rd-body"><div class="rd-meta"><span>Published ${ageTxt(s.age)} ago</span><span class="s tt">${svg('clock', 12)} ${s.m} min read</span></div><p style="font-family:var(--font);color:var(--js-fg-muted);font-size:.95em">${s.s}</p>${blocksHTML(b, s)}</div>${endBlock(mid, u, s)}` : content}</div></div>`;
+  }
+
+  /* ---------- tune sheet, popovers, toast ---------- */
+  function tuneHTML() {
+    const ks = Object.keys(TOPICS).sort((a, b) => M.w[b] - M.w[a]);
+    return `<div class="scrim" data-act="tune"></div><div class="tune" role="dialog" aria-modal="true" aria-label="Tune news"><div class="row"><h4>Tune</h4><span class="sp"></span><button class="ib" data-act="tune" data-fk="tclose" aria-label="Close">${svg('x')}</button></div>
+      <p class="note">Learned from what you read on this PC; fades over ~2 weeks. Tap an interest to follow it, again to mute, again to reset.</p>
+      <span class="lab">Interests</span><div class="chips">${ks.map(k => { const st = M.muted.has(k) ? 'mute' : M.pinned.has(k) ? 'pin' : M.w[k] >= .35 ? 'sug' : ''; return `<button class="chip ${st}" data-act="pin" data-k="${k}" data-fk="c${k}" aria-pressed="${M.pinned.has(k)}">${M.pinned.has(k) ? '• ' : st === 'sug' ? '+ ' : ''}${tl(k)}<span class="w" aria-hidden="true"><i style="width:${Math.max(0, M.w[k]) * 100}%"></i></span></button>`; }).join('')}</div>
+      <span class="lab">Outlets</span><div class="chips">${Object.entries(OUT).map(([o, [n]]) => `<button class="chip ${M.off.has(o) ? 'off' : ''}" data-act="otog" data-o="${o}" data-fk="o${o}" aria-pressed="${!M.off.has(o)}">${fav(o)} ${n}</button>`).join('')}</div>
+      <div class="row"><span style="font-size:12px">Surprise me</span><span class="sp"></span><span class="sg" role="radiogroup" aria-label="Exploration">${[['Focused', .1], ['Balanced', .2], ['Wander', .35]].map(([l, v]) => `<button role="radio" aria-checked="${Math.abs(M.explore - v) < .03}" data-act="explore" data-v="${v}" data-fk="e${v}">${l}</button>`).join('')}</span></div>
+      <div class="row"><button class="pb" data-act="pause" data-fk="pause">${M.paused ? 'Resume learning' : 'Pause learning'}</button><button class="pb" data-act="reset" data-fk="reset" style="color:#ffd2d8">Forget all</button></div></div>`;
+  }
+  const oPop = u => u.op ? `<div class="opop" role="menu" aria-label="${OUT[u.op.o][0]}" style="left:${u.op.x}px;top:${u.op.y}px"><span class="t">${OUT[u.op.o][0]}</span><button role="menuitem" data-act="ofewer" data-o="${u.op.o}" data-fk="m1">${svg('minus', 12)} Fewer from ${OUT[u.op.o][0]}</button><button role="menuitem" data-act="ohide" data-o="${u.op.o}" data-fk="m2">${svg('eyeoff', 12)} Hide ${OUT[u.op.o][0]}</button><button role="menuitem" data-act="oonly" data-o="${u.op.o}" data-fk="m3">${svg('spark', 12)} Only ${OUT[u.op.o][0]} today</button></div>` : '';
+  const toastHTML = u => u.toast ? `<div class="toast" role="status">${u.toast.t}${u.toast.undo ? `<button data-act="undo" data-fk="undo">Undo</button>` : ''}</div>` : '';
+  function toast(u, t, undo) { u.toast = { t, undo }; clearTimeout(u.tt); u.tt = setTimeout(() => { u.toast = null; render(u.id); }, 4200); announce(t); }
+
+  /* ---------- shell + render ---------- */
+  const dotsHTML = `<div class="dots" role="tablist" aria-label="Island tabs"><span class="dot" role="tab" aria-selected="false" aria-label="Media (1)">${svg('note', 12)}</span><span class="dot" role="tab" aria-selected="false" aria-label="Weather (2)">${svg('cloud', 12)}</span><span class="dot on" role="tab" aria-selected="true" aria-label="News (3)">${svg('news', 12)}</span></div>`;
+  function render(mid, fk) {
+    const u = UI[mid], el = u.el;
+    const prevScroll = el.querySelector('.rd-scroll')?.scrollTop;
+    const q = queue(u); const cur = q[u.i] || q[0];
+    const tint = cur ? `radial-gradient(110% 70% at 30% 0%, hsl(${TOPICS[cur.k][1]} 55% 30% / .55), transparent 70%)` : 'none';
+    const showReader = u.rd && u.feed !== 'split';
+    const body = F[u.feed](mid, u);
+    let readerLayer = '';
+    if (showReader) readerLayer = (u.readerStyle === 'slide' ? `<button class="slide-dim" data-act="close" aria-label="Back to stories"></button>` : '') + readerHTML(mid, u);
+    el.innerHTML = `<div class="panel ${u.size}" role="dialog" aria-label="Island" data-mid="${mid}"><div class="backdrop" aria-hidden="true"><div class="tint" style="background:${tint}"></div></div>
+      <header class="car"><div class="car-h"><span class="grab" aria-hidden="true"></span><span class="nb">‹ Previous: Weather</span><h3>News</h3><span></span><span></span></div>${dotsHTML}</header>
+      <div class="tabpanel ${showReader && u.readerStyle === 'tldr' ? 'behind' : ''}" role="tabpanel" aria-label="News" ${showReader && u.readerStyle !== 'tldr' && u.readerStyle !== 'slide' ? 'inert' : ''}>${body}</div>${readerLayer}${u.tune ? tuneHTML() : ''}${oPop(u)}${toastHTML(u)}</div>`;
+    // reel/film/timeline scroll position
+    const sc = el.querySelector('[data-scroller]');
+    if (sc) { const t = sc.querySelector(`[data-j="${u.i}"]`); if (t) { if (sc.dataset.scroller === 'h') sc.scrollLeft = t.offsetLeft - (sc.clientWidth - t.clientWidth) / 2; else sc.scrollTop = t.offsetTop - (u.feed === 'timeline' ? 0 : 0); } }
+    const rs = el.querySelector('.rd-scroll'); if (rs && prevScroll && !u.resetScroll) rs.scrollTop = prevScroll; u.resetScroll = false;
+    if (u.scrollEnd && rs) { rs.scrollTop = rs.scrollHeight; u.scrollEnd = false; }
+    if (rs) onReaderScroll(rs);
+    if (u.rd && u.readerStyle === 'pages') setupPages(el, u);
+    if (fk) { const t = el.querySelector(`[data-fk="${fk}"]`); if (t) t.focus({ preventScroll: true }); }
+    if (u.anim) { runAnim(el, u); u.anim = null; }
+    if (u.fly) { u.fly = null; }
+    updateReadout();
+  }
+  function onReaderScroll(rs) {
+    const r = rs.closest('.reader, .sheetr'); if (!r) return;
+    const p = rs.scrollHeight - rs.clientHeight > 0 ? rs.scrollTop / (rs.scrollHeight - rs.clientHeight) : 0;
+    r.classList.toggle('scrolled', rs.scrollTop > 150);
+    if (r.classList.contains('focus')) r.classList.toggle('reading', rs.scrollTop > 40);
+    const bar = r.querySelector('.prog i'); if (bar) bar.style.width = (p * 100).toFixed(1) + '%';
+    const pb = r.querySelector('[role=progressbar]'); if (pb) pb.setAttribute('aria-valuenow', Math.round(p * 100));
+    const ring = r.querySelector('.ringp .fl'); if (ring) ring.setAttribute('stroke-dasharray', `${(p * 100).toFixed(1)} 100`);
+  }
+  document.addEventListener('scroll', e => {
+    const t = e.target; if (!(t instanceof Element)) return;
+    if (t.classList.contains('rd-scroll')) onReaderScroll(t);
+    if (t.dataset && t.dataset.scroller) {
+      const mel = t.closest('.mount'); const u = UI[mel.dataset.id];
+      clearTimeout(t._st); t._st = setTimeout(() => {
+        const items = [...t.querySelectorAll('[data-j]')]; let best = 0, bd = 1e9;
+        items.forEach((n, j) => { const d = t.dataset.scroller === 'h' ? Math.abs(n.offsetLeft + n.clientWidth / 2 - t.scrollLeft - t.clientWidth / 2) : Math.abs(n.offsetTop - t.scrollTop); if (d < bd) { bd = d; best = j; } });
+        if (best !== u.i) { u.i = best; items.forEach((n, j) => n.classList.toggle(t.dataset.scroller === 'h' ? 'cur' : 'cur', j === best)); mel.querySelectorAll('.pips i').forEach((p, j) => p.classList.toggle('on', j === best)); const c = mel.querySelector('.count b'); if (c) c.textContent = best + 1; }
+      }, 90);
+    }
+  }, true);
+  function setupPages(el, u) {
+    const wrap = el.querySelector('.pg-wrap'), cols = el.querySelector('.pg-cols'); if (!wrap) return;
+    const W = cols.clientWidth + 40; const cr = cols.getBoundingClientRect(); const last = cols.lastElementChild.getBoundingClientRect();
+    const n = Math.max(1, Math.floor((last.right - cr.left - 1) / W) + 1);
+    u.rd.pages = n; u.rd.page = clamp(u.rd.page || 0, 0, n - 1);
+    cols.style.transform = `translateX(${-u.rd.page * W}px)`;
+    el.querySelector('.pgn').textContent = `Page ${u.rd.page + 1} of ${n}`;
+    el.querySelector('.pg-foot .pips').innerHTML = Array.from({ length: n }, (_, j) => `<i class="${j === u.rd.page ? 'on' : ''}"></i>`).join('');
+  }
+  const reduced = () => document.documentElement.classList.contains('rm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function runAnim(el, u) {
+    const panel = el.querySelector('.panel'), r = el.querySelector('.reader, .sheetr'); if (!r) return;
+    if (reduced()) { r.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 }); return; }
+    const pr = panel.getBoundingClientRect();
+    if (u.anim.kind === 'morph' && u.anim.rect) {
+      const a = u.anim.rect, rr = r.getBoundingClientRect();
+      const t = a.top - rr.top, l = a.left - rr.left, b = rr.bottom - a.bottom, ri = rr.right - a.right;
+      r.animate([{ clipPath: `inset(${t}px ${ri}px ${b}px ${l}px round 16px)` }, { clipPath: 'inset(0px 0px 0px 0px round 12px)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      const hero = r.querySelector('.rd-hero'); if (hero) hero.animate([{ transform: `translateY(${Math.max(0, t - 48)}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      const body = r.querySelector('.rd-body, .sk-wrap, .fbk'); if (body) body.animate([{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 0, offset: .45 }, { opacity: 1, transform: 'none' }], { duration: 460 });
+    } else if (u.anim.kind === 'slide') {
+      r.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      el.querySelector('.slide-dim')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+    } else if (u.anim.kind === 'sheet') {
+      r.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      el.querySelector('.tabpanel')?.animate([{ transform: 'none', filter: 'none' }, { transform: 'scale(.94)', filter: 'brightness(.55)' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    } else r.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+  }
+
+  /* ---------- actions ---------- */
+  function openReader(u, id, srcEl, opts = {}) {
+    const s = byId[id];
+    const st = u.forceState || (NOEXTRACT.has(id) ? 'noextract' : PAYWALL.has(s.o) ? 'paywall' : 'ok');
+    const qq = queue(u); const ix = qq.findIndex(x => x.id === id); if (ix >= 0 && u.feed !== 'cover') u.i = ix;
+    u.rd = { id, state: opts.instant ? st : 'loading', fs: u.rd ? u.rd.fs : 1, wd: u.rd ? u.rd.wd : 'm', page: 0 };
+    u.aa = false; u.resetScroll = true;
+    const kind = u.readerStyle === 'slide' ? 'slide' : u.readerStyle === 'tldr' ? 'sheet' : (u.feed === 'split' ? 'fade' : 'morph');
+    if (!opts.instant) u.anim = { kind, rect: srcEl ? srcEl.getBoundingClientRect() : null };
+    if (!opts.instant) signal(s, 'open');
+    render(u.id, opts.instant ? null : 'back');
+    if (!opts.instant) setTimeout(() => { if (u.rd && u.rd.id === id && u.rd.state === 'loading' && !u.holdLoading) { u.rd.state = st; render(u.id, document.activeElement?.dataset?.fk); } }, 650);
+  }
+  function closeReader(u) {
+    if (!u.rd) return; const id = u.rd.id; u.rd = null; u.aa = false;
+    const q = queue(u); const ix = q.findIndex(x => x.id === id);
+    if (ix >= 0 && u.feed !== 'cover') u.i = ix;
+    u.ring = true; setTimeout(() => { u.ring = false; }, 50);
+    toast(u, `Back to story ${(u.feed === 'cover' ? ix : u.i) + 1} of ${q.length}`);
+    render(u.id, 'card' + id);
+    if (u.feed === 'split') render(u.id, 'card' + id);
+  }
+  function feedback(u, kind, s) {
+    const prev = { w: { ...M.w }, ow: { ...M.ow }, q: u.q.slice(), i: u.i };
+    signal(s, kind);
+    const t = M.paused ? 'Learning paused, nothing recorded' : `${kind === 'more' ? 'More' : 'Less'} ${tl(s.k)}`;
+    u.undo = () => { M.w = prev.w; M.ow = prev.ow; u.q = prev.q; u.i = prev.i; };
+    if (!u.rd && ['deck', 'bleed', 'nownext', 'film', 'reel', 'timeline'].includes(u.feed)) {
+      const front = u.el.querySelector('.card.front, .nn .now');
+      const go = () => { rerankRest(u); if (kind === 'less' || u.feed !== 'reel') u.i = Math.min(u.i + 1, queue(u).length - 1); toast(u, t, true); render(u.id, u.feed === 'deck' || u.feed === 'bleed' ? 'card' + (queue(u)[u.i] || {}).id : (kind === 'more' ? 'more' : 'less')); };
+      if (front && !reduced()) { front.classList.add(kind === 'less' ? 'fly-less' : 'fly-more'); setTimeout(go, 200); } else go();
+    } else { rerankRest(u); toast(u, t, true); render(u.id, document.activeElement?.dataset?.fk); }
+  }
+  function page(u, d) {
+    const q = queue(u); const max = u.feed === 'cover' ? Math.ceil(q.length / 3) - 1 : q.length - 1;
+    const ni = clamp(u.i + d, 0, max); if (ni === u.i) return;
+    const sc = u.el.querySelector('[data-scroller]');
+    if (sc) { u.i = ni; const t = sc.querySelector(`[data-j="${ni}"]`); if (t) { t.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'nearest', inline: 'center' }); if (sc.dataset.scroller === 'v' && u.feed === 'reel') sc.scrollTo({ top: t.offsetTop, behavior: reduced() ? 'auto' : 'smooth' }); } u.el.querySelectorAll('[data-j]').forEach((n, j) => n.classList.toggle('cur', j === ni)); u.el.querySelectorAll('.pips i').forEach((p, j) => p.classList.toggle('on', j === ni)); const c = u.el.querySelector('.count b'); if (c) c.textContent = ni + 1; const h = t && t.querySelector('.hit'); if (h) h.focus({ preventScroll: true }); return; }
+    const front = u.el.querySelector('.card.front, .nn, .cover');
+    const go = () => { u.i = ni; render(u.id, u.feed === 'cover' ? (d > 0 ? 'next' : 'prev') : 'card' + (queue(u)[ni] || {}).id); };
+    if (front && !reduced() && u.feed !== 'cover') { if (u.feed === 'nownext' && d > 0) front.classList.add('adv'); else front.classList.add(d > 0 ? 'fly-next' : 'fly-prev'); setTimeout(go, 180); }
+    else if (u.feed === 'cover' && !reduced()) { front.style.opacity = 0; setTimeout(go, 150); } else go();
+  }
+  const curStory = u => u.rd ? byId[u.rd.id] : queue(u)[u.i];
+
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-g]');
+    if (g) {
+      const a = g.dataset.g;
+      if (a === 'decay') { for (const k in M.w) M.w[k] *= .5; for (const o in M.ow) M.ow[o] *= .5; announce('Two weeks passed: weights halved.'); }
+      if (a === 'pause') M.paused = !M.paused;
+      if (a === 'reset') { const p = M.paused; M = INIT(); for (const k in M.w) M.w[k] = 0; for (const o in M.ow) M.ow[o] = 0; M.pinned.clear(); M.paused = p; }
+      if (a === 'rm') { const on = document.documentElement.classList.toggle('rm'); g.setAttribute('aria-pressed', on); }
+      g.setAttribute && a === 'pause' && g.setAttribute('aria-pressed', M.paused);
+      if (a !== 'rm') rebuildQueues(); renderAll(); return;
+    }
+    const cc = e.target.closest('[data-cact]');
+    if (cc) { const u = UI[cc.dataset.mid]; const a = cc.dataset.cact;
+      if (a === 'replay') { const id = u.rd ? u.rd.id : +u.el.dataset.open; u.rd = null; u.forceState = null; render(u.id); setTimeout(() => { const src = u.el.querySelector(`[data-cid="${id}"]`) || u.el.querySelector('.card.front, .card.hero, .card.now, .card.cur'); openReader(u, id, src); }, 380); }
+      else { u.forceState = a === 'ok' ? null : a; u.holdLoading = a === 'loading'; if (!u.rd) openReader(u, +u.el.dataset.open, null, { instant: true }); u.rd.state = a === 'ok' ? (NOEXTRACT.has(u.rd.id) ? 'noextract' : PAYWALL.has(byId[u.rd.id].o) ? 'ok' : 'ok') : a; u.resetScroll = true; render(u.id); }
+      cc.parentElement.querySelectorAll('[data-cact]').forEach(b => b.getAttribute('data-cact') !== 'replay' && b.setAttribute('aria-pressed', b === cc));
+      return; }
+    const t = e.target.closest('[data-act]'); if (!t) { closeOps(e); return; }
+    const mel = t.closest('.mount'); if (!mel) return;
+    const u = UI[mel.dataset.id], a = t.dataset.act;
+    if (a !== 'opop' && u.op && !t.closest('.opop')) u.op = null;
+    switch (a) {
+      case 'open': { const card = t.closest('.card'); openReader(u, +t.dataset.id, card); return; }
+      case 'opennext': { u.rd = null; openReader(u, +t.dataset.id, t.closest('.card')); return; }
+      case 'close': closeReader(u); return;
+      case 'next': page(u, 1); return;
+      case 'prev': page(u, -1); return;
+      case 'more': case 'less': { const s = t.dataset.sid ? byId[t.dataset.sid] : curStory(u); feedback(u, a, s); return; }
+      case 'tune': u.tune = !u.tune; render(u.id, u.tune ? 'tclose' : 'tune'); return;
+      case 'pin': { const k = t.dataset.k; if (M.pinned.has(k)) { M.pinned.delete(k); M.muted.add(k); } else if (M.muted.has(k)) M.muted.delete(k); else M.pinned.add(k); rebuildQueues(); renderAll(u.id, t.dataset.fk); return; }
+      case 'otog': { const o = t.dataset.o; M.off.has(o) ? M.off.delete(o) : M.off.add(o); rebuildQueues(); renderAll(u.id, t.dataset.fk); return; }
+      case 'explore': M.explore = +t.dataset.v; rebuildQueues(); renderAll(u.id, t.dataset.fk); return;
+      case 'pause': M.paused = !M.paused; renderAll(u.id, 'pause'); return;
+      case 'reset': document.querySelector('[data-g="reset"]').click(); return;
+      case 'opop': { const pr = u.el.querySelector('.panel').getBoundingClientRect(), r = t.getBoundingClientRect(); u.op = { o: t.dataset.o, x: Math.min(r.left - pr.left, pr.width - 210), y: Math.max(8, r.top - pr.top - 132) }; u.opFrom = t.dataset.fk || null; render(u.id, 'm1'); return; }
+      case 'ofewer': M.ow[t.dataset.o] = clamp((M.ow[t.dataset.o] || 0) - .3, -1, 1); u.op = null; rerankRest(u); toast(u, `Fewer from ${OUT[t.dataset.o][0]}`); render(u.id); return;
+      case 'ohide': { const o = t.dataset.o; M.off.add(o); u.op = null; u.undo = () => { M.off.delete(o); rebuildQueues(); }; u.i = clamp(u.i, 0, queue(u).length - 1); toast(u, `${OUT[o][0]} hidden`, true); render(u.id, 'undo'); return; }
+      case 'oonly': { const o = t.dataset.o; const prevOff = new Set(M.off); Object.keys(OUT).forEach(x => x !== o && M.off.add(x)); u.op = null; u.i = 0; u.undo = () => { M.off = prevOff; }; toast(u, `Only ${OUT[o][0]} for today`, true); render(u.id, 'undo'); return; }
+      case 'undo': if (u.undo) { u.undo(); u.undo = null; } u.toast = null; render(u.id); return;
+      case 'copy': toast(u, 'Link copied'); render(u.id, t.dataset.fk); return;
+      case 'extopen': toast(u, `Opening ${OUT[byId[u.rd.id].o][0]} in your browser (simulated)`); render(u.id, 'ext'); return;
+      case 'aa': u.aa = !u.aa; render(u.id, u.aa ? 'fs' + u.rd.fs : 'aa'); return;
+      case 'fs': u.rd.fs = +t.dataset.v; render(u.id, t.dataset.fk); return;
+      case 'wd': u.rd.wd = t.dataset.v; render(u.id, t.dataset.fk); return;
+      case 'fsu': u.rd.fs = Math.min(3, u.rd.fs + 1); render(u.id, 'fsu'); return;
+      case 'fsd': u.rd.fs = Math.max(0, u.rd.fs - 1); render(u.id, 'fsd'); return;
+      case 'wdt': u.rd.wd = ({ n: 'm', m: 'w', w: 'n' })[u.rd.wd || 'm']; render(u.id, 'wdt'); return;
+      case 'full': u.rd.full = true; if (!reduced()) { const sh = u.el.querySelector('.sheetr'); if (sh) sh.classList.add('full'); setTimeout(() => render(u.id, 'back'), 200); } else render(u.id, 'back'); return;
+      case 'pgnext': turn(u, 1); return;
+      case 'pgprev': turn(u, -1); return;
+    }
+  });
+  function closeOps(e) { Object.values(UI).forEach(u => { if (u.op && !e.target.closest('.opop')) { u.op = null; render(u.id); } }); }
+  function turn(u, d) { const n = u.rd.pages || 1; const np = u.rd.page + d; if (np >= n) { const q = queue(u); const ix = q.findIndex(x => x.id === u.rd.id); const nx = q[ix + 1]; if (nx) { toast(u, 'Next story'); u.rd = null; openReader(u, nx.id, null); } return; } u.rd.page = clamp(np, 0, n - 1); render(u.id, d > 0 ? 'pgr' : 'pgl'); }
+
+  document.addEventListener('keydown', e => {
+    const mel = e.target.closest && e.target.closest('.mount'); if (!mel) return;
+    const u = UI[mel.dataset.id], k = e.key;
+    if (k === 'Escape') {
+      e.preventDefault();
+      if (u.op) { u.op = null; render(u.id); return; }
+      if (u.aa) { u.aa = false; render(u.id, 'aa'); return; }
+      if (u.tune) { u.tune = false; render(u.id, 'tune'); return; }
+      if (u.rd) { closeReader(u); return; }
+      toast(u, 'Esc again closes the island'); render(u.id, document.activeElement?.dataset?.fk); return;
+    }
+    if (e.target.matches('input, textarea')) return;
+    if (u.tune || u.op) return;
+    if (u.rd && u.feed !== 'split') {
+      if (u.readerStyle === 'pages' && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); turn(u, k === 'ArrowRight' ? 1 : -1); return; }
+      if (k === '+' || k === '=') { feedback(u, 'more', curStory(u)); return; }
+      if (k === '-' || k === '_') { feedback(u, 'less', curStory(u)); return; }
+      return;
+    }
+    const vertical = ['reel', 'timeline', 'split'].includes(u.feed);
+    const nextK = vertical ? ['ArrowDown', 'PageDown'] : ['ArrowRight'], prevK = vertical ? ['ArrowUp', 'PageUp'] : ['ArrowLeft'];
+    if (u.feed === 'split') { if (nextK.includes(k) || prevK.includes(k)) { e.preventDefault(); const q = queue(u); const ix = q.findIndex(x => x.id === (u.rd ? u.rd.id : q[u.i].id)); const ni = clamp(ix + (nextK.includes(k) ? 1 : -1), 0, q.length - 1); u.i = ni; if (u.rd) { u.rd = { ...u.rd, id: q[ni].id, state: 'loading' }; u.resetScroll = true; render(u.id, 'card' + q[ni].id); setTimeout(() => { if (u.rd) { u.rd.state = PAYWALL.has(q[ni].o) ? 'paywall' : 'ok'; render(u.id, 'card' + q[ni].id); } }, 450); } else render(u.id, 'card' + q[ni].id); } return; }
+    if (nextK.includes(k)) { e.preventDefault(); page(u, 1); return; }
+    if (prevK.includes(k)) { e.preventDefault(); page(u, -1); return; }
+    if (!vertical && u.feed !== 'cover' && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); feedback(u, k === 'ArrowUp' ? 'more' : 'less', curStory(u)); return; }
+    if (k === '+' || k === '=') { feedback(u, 'more', curStory(u)); return; }
+    if (k === '-' || k === '_') { feedback(u, 'less', curStory(u)); return; }
+  });
+  // swipe on deck / bleed
+  let drag = null;
+  document.addEventListener('pointerdown', e => { const z = e.target.closest('[data-swipe]'); if (!z || e.target.closest('.favb, .pb, .ib, .edge')) return; drag = { z, x: e.clientX, y: e.clientY, card: z.querySelector('.card.front') }; });
+  document.addEventListener('pointermove', e => { if (!drag || !drag.card) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 6) { drag.moved = true; drag.card.style.transition = 'none'; drag.card.style.transform = `translate(${dx * .6}px, ${dy * .6}px) rotate(${dx * .03}deg)`; } });
+  document.addEventListener('pointerup', e => { if (!drag) return; const d = drag; drag = null; if (!d.moved) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; const u = UI[d.z.closest('.mount').dataset.id]; d.card.style.transition = ''; d.card.style.transform = '';
+    const sup = ev => { ev.stopPropagation(); ev.preventDefault(); }; window.addEventListener('click', sup, { capture: true, once: true }); setTimeout(() => window.removeEventListener('click', sup, true), 50);
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) page(u, dx < 0 ? 1 : -1); else if (Math.abs(dy) > 60) feedback(u, dy < 0 ? 'more' : 'less', curStory(u)); });
+
+  /* ---------- boot ---------- */
+  const mounts = [...document.querySelectorAll('.mount')];
+  function rebuildQueues() { XSET.clear(); const r = rank(); r.forEach(x => x.x && XSET.add(x.s.id)); Object.values(UI).forEach(u => { const cur = curStory(u); u.q = r.map(x => x.s.id).slice(0, 12); if (cur && !u.q.includes(cur.id) && u.rd) u.q.push(cur.id); const ix = cur ? queue(u).findIndex(x => x.id === cur.id) : -1; u.i = u.feed === 'cover' ? clamp(u.i, 0, Math.ceil(queue(u).length / 3) - 1) : clamp(ix >= 0 ? ix : u.i, 0, Math.max(0, queue(u).length - 1)); }); }
+  mounts.forEach(el => {
+    const id = el.dataset.id;
+    UI[id] = { id, el, feed: el.dataset.feed, size: el.dataset.size || '', readerStyle: el.dataset.reader || 'hero', i: 0, q: [], rd: null, tune: false };
+  });
+  rebuildQueues();
+  mounts.forEach(el => {
+    const u = UI[el.dataset.id];
+    if (el.dataset.back) { u.i = +el.dataset.back; u.ring = true; u.toast = { t: `Back to story ${u.i + 1} of ${queue(u).length}` }; }
+    if (el.dataset.open) { const id = +el.dataset.open; if (el.dataset.state) { u.forceState = el.dataset.state; u.holdLoading = el.dataset.state === 'loading'; } openReader(u, id, null, { instant: true }); if (el.dataset.state) u.rd.state = el.dataset.state; if (el.dataset.scroll === 'end') u.scrollEnd = true; }
+  });
+  document.querySelectorAll('[data-ctl]').forEach(c => {
+    const mid = c.dataset.ctl, u = UI[mid];
+    const anim = ['hero', 'duo', 'slide', 'tldr', 'focus'].includes(u.readerStyle);
+    c.innerHTML = (anim ? `<button class="cbtn" data-cact="replay" data-mid="${mid}">Replay open</button>` : '') + [['ok', 'Article'], ['loading', 'Loading'], ['noextract', 'Can’t extract'], ['paywall', 'Paywall']].map(([v, l]) => `<button class="cbtn" data-cact="${v}" data-mid="${mid}" aria-pressed="${(u.rd && u.rd.state === v) || (!u.rd && v === 'ok')}">${l}</button>`).join('');
+  });
+  function updateReadout() { const top = Object.keys(TOPICS).sort((a, b) => M.w[b] - M.w[a]).slice(0, 3).map(k => `${tl(k)} ${M.w[k].toFixed(2)}`).join(' · '); document.getElementById('readout').textContent = `top: ${top} · explore ${Math.round(M.explore * 100)}%${M.paused ? ' · PAUSED' : ''}`; }
+  function renderAll(focusMid, fk) { mounts.forEach(el => render(el.dataset.id, el.dataset.id === focusMid ? fk : null)); }
+  renderAll();
+  mounts.forEach(el => { const u = UI[el.dataset.id]; if (u.toast && el.dataset.back) { u.tt = setTimeout(() => {}, 0); } });
+})();
+</script>
+</body>
+</html>

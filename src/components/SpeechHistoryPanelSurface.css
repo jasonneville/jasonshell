@@ -16,11 +16,13 @@
   align-items: center;
   border-bottom: 1px solid var(--js-color-border-soft);
   display: flex;
+  gap: var(--js-space-2);
   justify-content: space-between;
   padding: var(--js-space-3) var(--js-space-3) var(--js-space-2);
 }
 
-.speech-history-heading-copy { display: grid; gap: var(--js-space-0-5); }
+/* Move handle: grab dots, the title block takes the blank space, then the state chip and Close. */
+.speech-history-heading-copy { display: grid; flex: 1 1 auto; gap: var(--js-space-0-5); min-width: 0; }
 .speech-history-kicker { color: var(--js-color-text-muted); font-size: var(--js-text-caption); font-weight: var(--js-weight-semibold); }
 .speech-history-header h1 { font: var(--js-type-subtitle); margin: 0; }
 
@@ -41,3 +43,6 @@
   .speech-history-content li span.copied { color: LinkText; }
   .speech-history-copy:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
 }
+
+/* The chrome overlay follows the panel's rounded corners. */
+.speech-history-panel ~ .movable-chrome { --movable-panel-radius: var(--js-radius-md); }

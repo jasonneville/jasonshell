@@ -24,7 +24,7 @@
     "src/components/SettingsPanelSurface.svelte": 0,
     "src/components/ThemeEditor.svelte": 0,
     "src/components/ThemeColorField.svelte": 0,
-    "src/components/SearchPanelSurface.svelte": 1,
+    "src/components/SearchPanelSurface.svelte": 0,
     "src/components/AudioPanelSurface.svelte": 0,
     "src/components/CalendarPanelSurface.svelte": 0,
     "src/components/TrayPanelSurface.svelte": 0,

@@ -99,7 +99,10 @@ pub(crate) fn rank_visible_results_with_usage(
             .then(|| indexed_identities.get(&normalize(&row.title)))
             .flatten();
         if let Some(identities) = same_title_as_indexed {
-            if app_identities(&row).iter().any(|id| identities.contains(id)) {
+            if app_identities(&row)
+                .iter()
+                .any(|id| identities.contains(id))
+            {
                 continue;
             }
         }
@@ -185,7 +188,10 @@ fn is_helper_executable(row: &SearchResult, query_text: &str) -> bool {
     {
         return false;
     }
-    let Some(stem) = path.file_stem().map(|stem| stem.to_string_lossy().to_lowercase()) else {
+    let Some(stem) = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_lowercase())
+    else {
         return false;
     };
     let helper = matches!(
@@ -210,7 +216,9 @@ fn app_identities(row: &SearchResult) -> Vec<String> {
     let mut identities = Vec::new();
     if let Some(path) = row.path.as_deref().filter(|path| !path.trim().is_empty()) {
         identities.push(path_identity(path));
-        if let Some(target) = crate::search::providers::apps::cached_shortcut_target(std::path::Path::new(path)) {
+        if let Some(target) =
+            crate::search::providers::apps::cached_shortcut_target(std::path::Path::new(path))
+        {
             identities.push(path_identity(&target.display().to_string()));
         }
     }
@@ -235,7 +243,10 @@ fn indexed_app_identities(rows: &[SearchResult]) -> HashMap<String, HashSet<Stri
         }
         let title = normalize(&row.title);
         if everything_titles.contains(&title) {
-            identities.entry(title).or_default().extend(app_identities(row));
+            identities
+                .entry(title)
+                .or_default()
+                .extend(app_identities(row));
         }
     }
     identities

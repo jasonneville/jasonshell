@@ -36,12 +36,18 @@ const approvedGradientDeclarations = {
   'src/components/TaskPreviewSurface.css': { selector: '.preview-surface', property: '--preview-chrome', value:
     'linear-gradient( color-mix(in srgb, var(--js-bg-surface) 88%, var(--js-color-accent)), var(--js-bg-surface) )' },
   'src/components/SpeechIndicatorSurface.svelte': { selector: '.mic-glyph', property: 'background', value:
-    'linear-gradient(to bottom, var(--js-speech-orb-navy) 0%, #335371 calc((1 - var(--mic-level)) * (1 - 0.2 * var(--mic-level)) * 100%), #a3c2e0 calc((1 - var(--mic-level)) * (1 + 0.08 * var(--mic-level)) * 100%), #d7ebfa 100%)' }
+    'linear-gradient(to bottom, var(--js-speech-orb-navy) 0%, #335371 calc((1 - var(--mic-level)) * (1 - 0.2 * var(--mic-level)) * 100%), #a3c2e0 calc((1 - var(--mic-level)) * (1 + 0.08 * var(--mic-level)) * 100%), #d7ebfa 100%)' },
+  // Movable panels (mockup concept #1): the header hover tint is a flat colour layered OVER whatever colour the header already
+  // has (background-image, so the header's own background survives), and the grab dots are a 5x4 dot pattern. One file may
+  // list several declarations; each must match exactly.
+  'src/ui/movablePanel/movablePanel.css': [
+    { selector: '.grab-header .ph:hover', property: 'background-image', value: 'linear-gradient(var(--js-color-control-hover), var(--js-color-control-hover))' },
+    { selector: '.grab-dots', property: 'background', value: 'radial-gradient(circle, var(--js-fg-subtle) 1px, transparent 1.3px) 0 0 / 5px 4px' }
+  ]
 };
 const normalizedWhitespace = value => value.replace(/\s+/g, ' ').trim();
 function assertGradientPolicy(path, text) {
-  const approved = approvedGradientDeclarations[path];
-  if (approved) {
+  for (const approved of [].concat(approvedGradientDeclarations[path] ?? [])) {
     const escaped = approved.selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     let removed = 0;
     text = text.replace(new RegExp(`(^|\\n)(\\s*${escaped}\\s*\\{)([^{}]*)(\\})`), (whole, prefix, open, body, close) => {
@@ -75,8 +81,9 @@ test('approved gradient selectors do not allow unknown extra gradients or altere
     assertGradientPolicy(path, original);
     assert.throws(() => assertGradientPolicy(path, original + '\n.unapproved { background: linear-gradient(red, blue); }'));
     assert.throws(() => assertGradientPolicy(path, original.replace('linear-gradient(', 'radial-gradient(')));
-    const selector = approvedGradientDeclarations[path].selector;
-    assert.throws(() => assertGradientPolicy(path, original.replace(`${selector} {`, `${selector} { background-image: linear-gradient(red, blue);`)));
+    for (const { selector } of [].concat(approvedGradientDeclarations[path])) {
+      assert.throws(() => assertGradientPolicy(path, original.replace(`${selector} {`, `${selector} { background-image: linear-gradient(red, blue);`)));
+    }
   }
   assert.throws(() => assertGradientPolicy('src/components/Unapproved.svelte', '.test { background: linear-gradient(red, blue); }'));
 });

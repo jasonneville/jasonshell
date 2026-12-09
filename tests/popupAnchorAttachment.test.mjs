@@ -17,17 +17,21 @@ function assertEdge(source, expression, marginName, label) {
   assert.doesNotMatch(normalized, new RegExp(`${marginName}\\s*:\\s*i32\\s*=\\s*[1-9]`));
 }
 
-for (const name of [
-  'audio_panel.rs', 'calendar_panel.rs', 'command_panel.rs', 'search_panel.rs',
-  'settings_panel.rs', 'speech_history_panel.rs', 'terminal_panel.rs', 'tray_panel.rs',
-]) {
+// The movable panels place through `panel_geometry::place` (pinned below); the rest keep their own flush edge.
+const MOVABLE_RS = ['command_panel.rs', 'settings_panel.rs', 'speech_history_panel.rs', 'terminal_panel.rs'];
+
+for (const name of ['audio_panel.rs', 'calendar_panel.rs', 'search_panel.rs', 'tray_panel.rs']) {
   test(`${name} opens flush below top bar`, () => {
     const source = rust(name);
     const margin = name === 'speech_history_panel.rs' ? 'PANEL_MARGIN_PHYSICAL' :
       `${name.replace('.rs', '').toUpperCase()}_MARGIN_PHYSICAL`;
-    // The Settings flyout computes its rect in the pure `settings_panel_rect`: bar bottom = top_y + top_height, no spacer.
-    const edge = name === 'settings_panel.rs' ? 'let bar_bottom = top_y + top_height;' : 'top_position.y + top_size.height as i32';
-    assertEdge(source, edge, margin, name);
+    assertEdge(source, 'top_position.y + top_size.height as i32', margin, name);
+  });
+}
+
+for (const name of [...MOVABLE_RS, 'process_manager.rs', 'island_panel.rs']) {
+  test(`${name} opens flush below top bar through panel_geometry (gap 0, docked under its bar item)`, () => {
+    assert.match(compact(rust(name)), /panel_geometry::place\([^;]*Anchor::BarItem/, `${name} places through panel_geometry, docked under a bar item`);
   });
 }
 
@@ -42,12 +46,6 @@ test('task preview floats eight logical pixels above host or below fallback at s
   assert.match(normalized, /let margin = \(TASK_PREVIEW_MARGIN_LOGICAL \* scale_factor\)\.round\(\) as i32;/);
   assert.match(normalized, /let above_y = host_position\.y - preview_height - margin;/);
   assert.match(normalized, /let below_y = host_position\.y \+ host_size\.height as i32 \+ margin;/);
-});
-
-test('process manager opens flush below top bar', () => {
-  const source = rust('process_manager.rs');
-  // Anchored under the top bar like the other top-bar panels; the bottom bar is no longer its host.
-  assertEdge(source, 'top_position.y + top_size.height as i32', 'PROCESS_MANAGER_MARGIN_PHYSICAL', 'process manager');
 });
 
 test('quick_launch_panel.rs touches bottom bar above', () => {

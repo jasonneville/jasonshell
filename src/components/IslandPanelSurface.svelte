@@ -11,22 +11,27 @@
   import { ISLAND_TABS, createWheelStepper, isEditableTarget, openingTab, requestedTab, slideDirection, stepTab, tabForDigit, type IslandTab } from '../features/island/carousel';
   import { duotonePalette } from '../features/island/duotone';
   import { parseIslandMetrics } from '../features/island/island';
-  import { PANEL_DEFAULT_HEIGHT, PANEL_DEFAULT_WIDTH, panelLayout, type PanelSize } from '../features/island/panelLayout';
-  import type { MetricId } from '../features/island/weatherMetrics';
-  import { PANEL_WAVEFORM_BARS, createLevelShaper, parseAudioPeak, pushLevel } from '../features/island/waveform';
+  import { PANEL_DEFAULT_HEIGHT, PANEL_DEFAULT_WIDTH, panelLayout, radarPlacement, type PanelSize } from '../features/island/panelLayout';
+  import { hideIslandPanel } from '../lib/islandPanel';
+  import { listenPanelGeometryPlaced } from '../lib/panelGeometryIpc';
+  import { MovablePanelChrome, MovablePanelController, PanelGrabDots } from '../ui/movablePanel';
+    import { PANEL_WAVEFORM_BARS, createLevelShaper, parseAudioPeak, pushLevel } from '../features/island/waveform';
+  import { SETTLE_TICK_MS, clampPercent, settleLevels } from '../features/island/mediaTimeline';
   import { conditionFromCode, conditionLabel, formatTemp, resolveUnits } from '../features/island/weatherModel';
   import { parseMediaSnapshot, playPauseLabel, type MediaSession } from '../features/top-bar/media';
   import { panelEnter, panelExit } from '../ui';
   import IslandCarousel from './island/IslandCarousel.svelte';
   import IslandMediaTab from './island/IslandMediaTab.svelte';
   import IslandWeatherTab from './island/IslandWeatherTab.svelte';
-  import { PanelResizeController } from './island/panelResizeController.svelte';
+  import type { GraphView } from './island/WeatherMetricCarousel.svelte';
+  import { RadarController } from './island/radarController.svelte';
   import { REFRESH_MS, WeatherController } from './island/weatherController.svelte';
   import { glyphFor } from './island/weatherView';
 
-  // Island panel (window `island-panel`): the flyout under the top-bar island pill (380x600 by default, resizable up to
-  // 760x900 with the bottom-right grip, which asks Rust through `resize_island_panel`), a two-tab carousel (direction G):
-  // Media and Weather. Rust places and sizes the window and owns every piece of state. The panel measures its own box
+  // Island panel (window `island-panel`): the flyout under the top-bar island pill (380x600 by default, up to 760x900), a
+  // two-tab carousel (direction G): Media and Weather. Rust places and sizes the window and owns every piece of state. The
+  // panel moves and resizes like the other top-bar panels (src/ui/movablePanel: the carousel header is the move handle, five
+  // symmetric rails resize, every step asks Rust through `set_panel_geometry`). The panel measures its own box
   // (ResizeObserver on the root) and lays the tabs out for it (src/features/island/panelLayout.ts, plus @container rules
   // on the `island` container with the same thresholds). The surface follows the
   // `media` and `system-status` feeds only while open (the open event subscribes afresh, the closed event and unmount
@@ -62,9 +67,10 @@
   let persistedPending = false;
   const wheelStep = createWheelStepper(250);
   const weather = new WeatherController();
+  const radar = new RadarController();
   let weatherTab: { stepCity: (delta: -1 | 1) => void; closePicker: () => void } | undefined = $state();
   /** The Weather graph's metric and keyboard cursor: UI state only, reset on every open. */
-  let graphMetric = $state<MetricId>('temp');
+  let graphMetric = $state<GraphView>('temp');
   let graphCursor = $state<number | null>(null);
 
   // ---------------------------------------------------------------------------------------------- size and layout
@@ -80,15 +86,16 @@
   const initialWindow = windowFallback();
   let content = $state.raw<PanelSize>({ width: initialWindow.width - BORDER, height: initialWindow.height - BORDER });
   const layout = $derived(panelLayout(content.width, content.height));
-  const resize = new PanelResizeController();
-  resize.observe(initialWindow);
-  const gripLabel = $derived(`Resize panel, ${resize.size.width} by ${resize.size.height}. Arrow keys resize, Shift for larger steps, Home resets.`);
+  /** Whole hour-strip rows the active forecast can fill (Rust sends the coming hours from now). */
+  const forecastStripRows = $derived(Math.floor(Math.max(0, (weather.activeEntry?.forecast?.hourly.length ?? 0) - 1) / 8));
+  const radarPlace = $derived(radarPlacement(content.width, content.height, forecastStripRows));
+  /** Move and symmetric resize (Rust applies every step to the window; the ResizeObserver below re-lays the tabs out). */
+  const movable = new MovablePanelController();
 
   function setContent(width: number, height: number) {
     if (!(width > 0) || !(height > 0)) return;
     const next = { width: Math.round(width), height: Math.round(height) };
     if (next.width !== content.width || next.height !== content.height) content = next;
-    resize.observe({ width: next.width + BORDER, height: next.height + BORDER });
   }
 
   /** Measure the root: its border box minus the border is the content box (the root's own padding does not count). */
@@ -167,9 +174,12 @@
   const isNewer = (key: StateFeedKey, last: StateFeedKey | null) =>
     !last || key.epoch > last.epoch || (key.epoch === last.epoch && key.version > last.version);
 
+  /** A seek drag is in progress: the wave holds still (frames are dropped, not queued) until it ends. */
+  let scrubbing = false;
+
   // One applied snapshot steps the history once (no local timer). Frames that land after the strip froze are ignored.
   function stepWaveform(value: unknown) {
-    if (!waveActive) return;
+    if (!waveActive || scrubbing) return;
     const key = audioPeak.key;
     if (key && !isNewer(key, lastDrawn)) return;
     const peak = parseAudioPeak(value);
@@ -196,6 +206,18 @@
         peakLive = false;
       };
     });
+  });
+
+  // Paused "settle" (mockup A2): while open on Media with a session that is not playing, the bars sink toward a low tide
+  // line one 62ms step at a time instead of freezing. Each step re-arms the next through `history`; once the bars sit on
+  // the line nothing is scheduled, and a new history (open, peaks, a reset) re-arms it. Reduced motion: no step at all.
+  const settleActive = $derived(panelOpen && tab === 'media' && session !== null && !playing && !reducedMotion());
+  $effect(() => {
+    if (!settleActive) return;
+    const next = settleLevels(history);
+    if (next === history) return;
+    const timer = setTimeout(() => (history = next as number[]), SETTLE_TICK_MS);
+    return () => clearTimeout(timer);
   });
 
   const rings = $derived([
@@ -314,8 +336,9 @@
       // The resubscribe answers with the current media snapshot; it decides whether a new track brings Media forward.
       mediaCheckUntil = performance.now() + 1500;
     }
-    // Focus lands on the dialog itself so it announces "Media and weather, dialog"; Tab then reaches the controls.
-    dialog?.focus({ preventScroll: true });
+    // Focus lands on the dialog itself so it announces "Media and weather, dialog"; Tab then reaches the controls. A pill
+    // click opens it, so the movable-panel keyboard ring stays off until the user actually uses the keyboard here.
+    dialog?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
   }
 
   function stopFollowing() {
@@ -324,11 +347,13 @@
     managerOpen = false;
     pickerOpen = false;
     mediaCheckUntil = 0;
-    resize.flush();
+    movable.flush();
+    radar.release();
     releaseFeeds?.();
     releaseFeeds = null;
     // The next open starts from silence.
     history = silence();
+    scrubbing = false;
   }
 
   const CAPABILITY = { previous: 'canPrevious', playPause: 'canPlayPause', next: 'canNext' } as const;
@@ -337,6 +362,25 @@
     // A disabled button sends nothing, even if a synthetic click reaches it.
     if (!session?.[CAPABILITY[action]]) return;
     void invoke(IPC_COMMANDS.mediaControl, { action }).catch((error) => console.error(`Island panel: media ${action} failed`, error));
+  }
+
+  // Seek, volume and mute return once issued; the confirmed values arrive with the `media` feed (the tab holds its own
+  // optimistic value meanwhile). Like `send`, a source that cannot do it gets nothing.
+  function seek(positionMs: number) {
+    const duration = session?.durationMs ?? null;
+    if (!session?.canSeek || duration === null || !Number.isFinite(positionMs)) return;
+    const value = Math.round(Math.min(duration, Math.max(0, positionMs)));
+    void invoke(IPC_COMMANDS.mediaSeek, { positionMs: value }).catch((error) => console.error('Island panel: media seek failed', error));
+  }
+
+  function setVolume(percent: number) {
+    if (!session?.volume || !Number.isFinite(percent)) return;
+    void invoke(IPC_COMMANDS.mediaSetVolume, { percent: clampPercent(percent) }).catch((error) => console.error('Island panel: media volume failed', error));
+  }
+
+  function setMute(muted: boolean) {
+    if (!session?.volume) return;
+    void invoke(IPC_COMMANDS.mediaSetMute, { muted: muted === true }).catch((error) => console.error('Island panel: media mute failed', error));
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -352,7 +396,7 @@
         managerOpen = false;
         return;
       }
-      void invoke(IPC_COMMANDS.hideIslandPanel).catch((error) => console.error('Island panel: hide failed', error));
+      void hideIslandPanel().catch((error) => console.error('Island panel: hide failed', error));
       return;
     }
     if (managerOpen || pickerOpen || isEditableTarget(event.target)) return;
@@ -373,7 +417,8 @@
   onMount(() => {
     const unsubscribe = subscribeAll([
       () => listenHere(EVENTS.islandPanelOpen, follow),
-      () => listenHere(EVENTS.islandPanelClosed, stopFollowing)
+      () => listenHere(EVENTS.islandPanelClosed, stopFollowing),
+      () => listenPanelGeometryPlaced((geometry) => movable.applyPlaced(geometry))
     ]);
     const stopMediaFrames = media.onSnapshot((value) => {
       // A vanished session clears the strip, so the next track never shows the last one's bars.
@@ -401,6 +446,7 @@
   data-panel-tier={layout.tier}
   bind:this={dialog}
   {@attach observeSize}
+  {@attach movable.root}
   {@attach panelEnter('top', { fromScale: { x: 0.24, y: 0.3 } })}
   {@attach panelExit()}
 >
@@ -448,7 +494,10 @@
     onselect={(next, focus) => selectTab(next, { focus })}
     onstep={step}
     onwheel={handleWheel}
-  />
+    {@attach movable.handle}
+  >
+    {#snippet lead()}<PanelGrabDots />{/snippet}
+  </IslandCarousel>
 
   {#key tab}
     <div class="island-tabpanel" role="tabpanel" id={panelId} aria-labelledby={titleId} data-slide={slide ?? undefined}>
@@ -469,6 +518,10 @@
           accent={tone?.accent}
           {rings}
           onsend={send}
+          onseek={seek}
+          onvolume={setVolume}
+          onmute={setMute}
+          onscrubchange={(active) => (scrubbing = active)}
         />
       {:else}
         <IslandWeatherTab
@@ -476,6 +529,9 @@
           controller={weather}
           {units}
           {layout}
+          {radar}
+          {radarPlace}
+          open={panelOpen}
           bind:managerOpen
           bind:pickerOpen
           bind:metric={graphMetric}
@@ -485,24 +541,10 @@
     </div>
   {/key}
 
-  <span class="island-sr" aria-live="polite" aria-atomic="true">{resize.announcement}</span>
 </div>
 
-<!-- The resize grip is window chrome: pinned to the window corner, outside the dialog's spring-in transform. -->
-<button
-  type="button"
-  class="island-grip"
-  aria-label={gripLabel}
-  data-active={resize.dragging ? '' : undefined}
-  onpointerdown={resize.pointerdown}
-  onpointermove={resize.pointermove}
-  onpointerup={resize.pointerup}
-  onpointercancel={resize.pointerup}
-  onlostpointercapture={resize.pointerup}
-  onkeydown={resize.keydown}
-  ondblclick={resize.reset}
-></button>
-<span class="island-size-tag" data-testid="island-size-tag" aria-hidden="true">{resize.size.width} × {resize.size.height}</span>
+<!-- Window chrome (rails, readout, announcement): fixed to the window, outside the dialog's spring-in transform. -->
+<MovablePanelChrome controller={movable} />
 
 <style>
   :global(:root) {
@@ -594,87 +636,6 @@
     .island-panel :global(*::after) {
       transition: none !important;
     }
-  }
-
-  /* Resize grip: a 24x24 corner button (drag, arrows, Home / End, double-click), its size tag while engaged, and the
-     visually hidden announcement of the size the user asked for. */
-  .island-grip {
-    background: transparent;
-    border: 0;
-    border-radius: 0 0 var(--js-radius-lg) 0;
-    bottom: 0;
-    cursor: nwse-resize;
-    height: 24px;
-    padding: 0;
-    position: fixed;
-    right: 0;
-    touch-action: none;
-    user-select: none;
-    width: 24px;
-    z-index: 30;
-  }
-
-  .island-grip::after {
-    border-bottom: 2px solid var(--js-fg-subtle);
-    border-right: 2px solid var(--js-fg-subtle);
-    bottom: 6px;
-    content: '';
-    height: 7px;
-    opacity: 0.7;
-    position: absolute;
-    right: 6px;
-    width: 7px;
-  }
-
-  .island-grip:hover::after,
-  .island-grip:focus-visible::after,
-  .island-grip[data-active]::after {
-    opacity: 1;
-  }
-
-  .island-grip:focus-visible {
-    outline: 2px solid var(--js-stroke-focus);
-    outline-offset: -3px;
-  }
-
-  /* Outside the dialog, so it takes the app theme's flyout roles rather than the backdrop's white text roles. */
-  .island-size-tag {
-    background: var(--js-surface-flyout);
-    border: 1px solid var(--js-stroke-soft);
-    border-radius: var(--js-radius-sm);
-    bottom: 28px;
-    box-shadow: var(--js-elevation-2);
-    color: var(--js-fg-strong);
-    font: var(--js-type-caption);
-    font-variant-numeric: tabular-nums;
-    opacity: 0;
-    padding: 0 var(--js-space-1-5);
-    pointer-events: none;
-    position: fixed;
-    right: 28px;
-    white-space: nowrap;
-    z-index: 30;
-  }
-
-  .island-grip:hover + .island-size-tag,
-  .island-grip:focus + .island-size-tag,
-  .island-grip[data-active] + .island-size-tag {
-    opacity: 1;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .island-size-tag {
-      transition: opacity var(--js-duration-fast) var(--js-ease-standard);
-    }
-  }
-
-  .island-sr {
-    clip-path: inset(50%);
-    height: 1px;
-    overflow: hidden;
-    position: absolute;
-    white-space: nowrap;
-    width: 1px;
   }
 
   /* D1 duotone backdrop: the art (or the app stand-in) through a two-stop gradient map, under a light bottom scrim that
@@ -842,17 +803,6 @@
     .island-backdrop,
     .island-sky {
       display: none;
-    }
-
-    .island-grip::after {
-      border-color: ButtonText;
-      opacity: 1;
-    }
-
-    .island-size-tag {
-      background: Canvas;
-      border: 1px solid CanvasText;
-      color: CanvasText;
     }
   }
 </style>

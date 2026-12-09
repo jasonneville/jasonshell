@@ -13,7 +13,9 @@
 //   formatWind(kmh, u)             '14 km/h' | '9 mph' (whole numbers).
 //   compassPoint(deg)              8 points N NE E SE S SW W NW, wraps, tolerates negatives and > 360.
 //   uvLabel(uv) / aqiLabel(aqi)    boundaries below.
-//   precipHeadline(minutely, nowIso)  minutely = [{ time: local ISO 'YYYY-MM-DDTHH:mm', precipMm }]; wet = precipMm >= 0.1.
+//   precipHeadline(minutely, nowIso)  minutely = [{ time: local ISO 'YYYY-MM-DDTHH:mm', precipMm }]; wet = isWetMm(precipMm) = finite && > 0.
+//                                  optional kind 'drizzle'|'rain'|'snow'|'sleet'|null names the precipitation (default Rain).
+//   isWetMm(mm)                    true for any finite mm > 0.
 //   sunTile(nowLocalIso, sunriseIso, sunsetIso) -> { label, time, detail }
 //   formatLocalTime(iso)           '3:05 PM' (no timezone math, minutes always shown); invalid input -> ''.
 //   formatUpdated(fetchedAtMs, nowMs)
@@ -32,12 +34,15 @@ import {
   formatTemp,
   formatUpdated,
   formatWind,
+  isWetMm,
+  parseRadarSplit,
   parseWeatherState,
   precipHeadline,
   resolveUnits,
   sunTile,
   tempValue,
-  uvLabel
+  uvLabel,
+  withRadarSplit
 } from '../dist-tests/features/island/weatherModel.js';
 
 const CONDITIONS = ['clear', 'partly', 'cloudy', 'fog', 'drizzle', 'rain', 'snow', 'storm'];
@@ -153,7 +158,54 @@ const NOW = '2026-12-07T14:15';
 
 test('precipHeadline: dry hour', () => {
   assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0, 0]), NOW), 'No rain expected in the next hour');
-  assert.equal(precipHeadline(slots(at(14, 15), [0.09, 0.05, 0, 0.099]), NOW), 'No rain expected in the next hour', 'below 0.1 mm is dry');
+  assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0, 0]), NOW, null), 'No rain expected in the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0, 0]), NOW, 'rain'), 'No rain expected in the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0, 0]), NOW, 'snow'), 'No snow expected in the next hour');
+});
+
+test('isWetMm: any measurable precipitation is wet; zero, negative and non-finite are not', () => {
+  assert.equal(isWetMm(0.01), true);
+  assert.equal(isWetMm(0.05), true);
+  assert.equal(isWetMm(0.099), true, 'no 0.1 mm threshold any more');
+  assert.equal(isWetMm(0.1), true);
+  assert.equal(isWetMm(5), true);
+  assert.equal(isWetMm(0), false);
+  assert.equal(isWetMm(-0.5), false);
+  assert.equal(isWetMm(Number.NaN), false);
+  assert.equal(isWetMm(Number.POSITIVE_INFINITY), false);
+  assert.equal(isWetMm(undefined), false);
+});
+
+test('precipHeadline: light drizzle (Tokyo, 0.05 mm x8) is wet, not "No rain expected"', () => {
+  const tokyo = slots(at(14, 15), [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05]);
+  assert.equal(precipHeadline(tokyo, NOW, 'drizzle'), 'Drizzle continuing for the next hour');
+  assert.equal(precipHeadline(tokyo, NOW), 'Rain continuing for the next hour', 'kind defaults to rain');
+  assert.equal(precipHeadline(tokyo, NOW, null), 'Rain continuing for the next hour');
+  assert.equal(precipHeadline(tokyo, NOW, undefined), 'Rain continuing for the next hour');
+});
+
+test('precipHeadline: 0 vs 0.01 mm boundary', () => {
+  assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0, 0]), NOW), 'No rain expected in the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.01, 0.01, 0.01, 0.01]), NOW), 'Rain continuing for the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0.01, 0]), NOW), 'Rain starting in ~30 min');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.01, 0, 0, 0]), NOW), 'Rain stops in ~15 min');
+});
+
+test('precipHeadline: NaN or negative slots count as dry', () => {
+  assert.equal(precipHeadline(slots(at(14, 15), [Number.NaN, Number.NaN, 0, 0]), NOW), 'No rain expected in the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [-1, -1, -1, -1]), NOW), 'No rain expected in the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.05, Number.NaN, 0.05, 0.05]), NOW, 'drizzle'), 'Drizzle stops in ~15 min');
+});
+
+test('precipHeadline: kind names the precipitation in stops / starting / continuing', () => {
+  assert.equal(precipHeadline(slots(at(14, 15), [0.05, 0.05, 0, 0]), NOW, 'drizzle'), 'Drizzle stops in ~30 min');
+  assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0.05, 0.05]), NOW, 'drizzle'), 'Drizzle starting in ~30 min');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.3, 0.3, 0.3, 0.3]), NOW, 'snow'), 'Snow continuing for the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.3, 0, 0, 0]), NOW, 'snow'), 'Snow stops in ~15 min');
+  assert.equal(precipHeadline(slots(at(14, 15), [0, 0, 0, 0.3]), NOW, 'snow'), 'Snow starting in ~45 min');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.3, 0, 0, 0]), NOW, 'sleet'), 'Sleet stops in ~15 min');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.3, 0.3, 0.3, 0.3]), NOW, 'rain'), 'Rain continuing for the next hour');
+  assert.equal(precipHeadline(slots(at(14, 15), [0.8, 0.5, 0, 0]), NOW, 'rain'), 'Rain stops in ~30 min');
 });
 
 test('precipHeadline: raining now and it stops within the hour', () => {
@@ -330,6 +382,35 @@ test('parseWeatherState does not mutate its input', () => {
   const copy = structuredClone(input);
   parseWeatherState(input);
   assert.deepEqual(input, copy);
+});
+
+test('parseWeatherState keeps a valid radarSplit and omits the key when unset or invalid', () => {
+  assert.equal(parseWeatherState(state({ radarSplit: 0.4 })).radarSplit, 0.4);
+  assert.deepEqual(parseWeatherState(state({ radarSplit: 0.4, units: 'metric' })), state({ radarSplit: 0.4, units: 'metric' }));
+  for (const bad of [undefined, null, 0, 1, -0.2, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '0.5', true, [0.5], {}]) {
+    const parsed = parseWeatherState(state({ radarSplit: bad }));
+    assert.equal('radarSplit' in parsed, false, `${String(bad)} is dropped, not nulled`);
+    assert.deepEqual(parsed, state(), 'the rest of the settings is untouched');
+  }
+  assert.equal('radarSplit' in parseWeatherState(state()), false, 'a legacy six-key state has no radarSplit');
+});
+
+test('radarSplit is validated by parseRadarSplit and set or cleared by withRadarSplit without touching other fields', () => {
+  assert.equal(parseRadarSplit(0.25), 0.25);
+  assert.equal(parseRadarSplit(0), null);
+  assert.equal(parseRadarSplit(1), null);
+  assert.equal(parseRadarSplit('0.5'), null);
+  const base = state({ cities: [city(1)], activeCityId: 'om:1001', units: 'imperial', lastTab: 'weather' });
+  const set = withRadarSplit(base, 0.6);
+  assert.deepEqual(set, { ...base, radarSplit: 0.6 });
+  assert.deepEqual(parseWeatherState(JSON.parse(JSON.stringify(set))), set, 'serialize/parse round trip');
+  assert.deepEqual(withRadarSplit(set, null), base, 'clearing drops the key');
+  assert.deepEqual(withRadarSplit(set, 1.2), base, 'an invalid share clears rather than stores');
+  assert.equal('radarSplit' in base, false, 'the input is not mutated');
+  // Writers spread the state, so the share survives city, unit and tab changes.
+  const afterUnits = parseWeatherState({ ...set, units: 'metric' });
+  assert.equal(afterUnits.radarSplit, 0.6);
+  assert.equal(parseWeatherState({ ...set, lastTab: 'media', activeCityId: null }).radarSplit, 0.6);
 });
 
 test('cityLabel joins name, region and country and skips blanks', () => {

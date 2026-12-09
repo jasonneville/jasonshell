@@ -223,6 +223,22 @@ or external-window close as substitutes for the safe checks below.
 | Search scope and guarded panels | Tab/click-away destination, nested Escape origin if still valid, retained unsaved Settings theme, Stack close-only while hidden and dirty-editor preservation using a disposable fixture. |
 | Visual and nonactivating surfaces | Keyboard focus paint, menu fit at screen edges, composed translucent legibility, and foreground ownership while approved nonactivating previews are visible. Mark unavailable routes blocked. |
 
+## Move and resize (2026-12-08)
+
+Movable panels share one controller (`src/ui/movablePanel/`); contract in
+`docs/architecture/movable-panels.md`. Native OS resize is off everywhere.
+
+| Loader label | Move / resize | Handle | Dock |
+|---|---|---|---|
+| `terminal-panel` | Movable, symmetric resize 480x240..1600x1000 | header / tab-strip blank space | Terminal anchor center |
+| `command-panel` | Movable, 416x320..1200x900 | header | Commands anchor center |
+| `settings-panel` | Movable, 560x400..1400x900 | title bar | Settings anchor center |
+| `process-manager` | Movable, 520x360..1400x1000 | header | Processes anchor (parks right when width 0) |
+| `speech-history-panel` | Movable, 320x280..720x900 | header | Mic anchor center |
+| `island-panel` (surface label, not a loader row) | Movable, 380x600..760x900 | `.island-carousel-header` | pill center |
+| `search-panel` | Centered only, 420x320..1200x900; anchored fixed 420x320 | header strip | work-area center, eye line Y |
+| `tray-panel`, `audio-panel`, `calendar-panel`, notification center, network card | Fixed | none | unchanged |
+
 ## Link and inventory check
 
 - Verified repository links: `src/lib/surfaceLoader.ts`, `src/lib/shellSurface.ts`,

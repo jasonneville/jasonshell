@@ -35,21 +35,50 @@ test('the weather and carousel modules and the new surfaces exist', () => {
   assert.ok(files('src/components/island', '.svelte').length >= 2, 'the carousel and the weather tab live under src/components/island');
 });
 
-test('the three weather commands are generated for the island-panel window only', () => {
-  for (const [key, name] of [['weatherSearchCities', 'weather_search_cities'], ['weatherForecast', 'weather_forecast'], ['saveWeatherState', 'save_weather_state']]) {
+test('the weather and radar-map commands are generated for the island-panel window only', () => {
+  for (const [key, name] of [['weatherSearchCities', 'weather_search_cities'], ['weatherForecast', 'weather_forecast'], ['saveWeatherState', 'save_weather_state'], ['weatherRadarFrames', 'weather_radar_frames'], ['weatherMapResource', 'weather_map_resource']]) {
     assert.equal(COMMAND_NAMES[key], name);
     assert.deepEqual([...COMMAND_WINDOWS[name]], ['island-panel']);
   }
+});
+
+test('the radar commands are never generated for the top bar or any other window, and weather_radar is gone', () => {
+  for (const name of ['weather_radar_frames', 'weather_map_resource']) {
+    assert.deepEqual([...COMMAND_WINDOWS[name]], ['island-panel']);
+    assert.ok(!COMMAND_WINDOWS[name].includes('top-bar'));
+  }
+  assert.equal(COMMAND_NAMES.weatherRadar, undefined);
+  assert.equal(COMMAND_WINDOWS.weather_radar, undefined);
+});
+
+test('the Tauri CSP allows no remote https origin: map traffic goes through the jsmap:// Rust proxy', () => {
+  const csp = JSON.parse(readRepoFile('src-tauri/tauri.conf.json')).app.security;
+  for (const key of ['csp', 'devCsp']) {
+    assert.ok(typeof csp[key] === 'string', key);
+    assert.ok(!csp[key].includes('https:'), `${key} has no https: host: ${csp[key]}`);
+    assert.ok(!/openfreemap|rainviewer|openstreetmap/i.test(csp[key]), `${key} names no tile host`);
+  }
+});
+
+test('weather_map_resource is the raw-bytes command and weather_radar_frames is typed JSON', () => {
+  const list = commands();
+  assert.ok(typeof list.find((c) => c.name === 'weather_map_resource').raw_response === 'string');
+  assert.equal(list.find((c) => c.name === 'weather_radar_frames').raw_response, undefined);
 });
 
 test('the island panel never gets the generic UI-state writer', () => {
   assert.ok(!COMMAND_WINDOWS.save_ui_state.includes('island-panel'));
 });
 
-test('the commands.json notes document the privacy and failure rules', () => {
+const commands = () => {
   const parsed = JSON.parse(readRepoFile('src-tauri/ipc/commands.json'));
-  const list = Array.isArray(parsed) ? parsed : parsed.commands;
-  for (const name of ['weather_search_cities', 'weather_forecast', 'save_weather_state']) {
+  return Array.isArray(parsed) ? parsed : parsed.commands;
+};
+
+test('the commands.json notes document the privacy and failure rules', () => {
+  assert.ok(!commands().some((c) => c.name === 'weather_radar'), 'weather_radar is removed');
+  const list = commands();
+  for (const name of ['weather_search_cities', 'weather_forecast', 'save_weather_state', 'weather_radar_frames', 'weather_map_resource']) {
     const entry = list.find((command) => command.name === name);
     assert.ok(entry, name);
     assert.ok(typeof entry.note === 'string' && entry.note.length > 20, `${name} carries a note`);

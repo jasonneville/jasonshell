@@ -1,3 +1,10 @@
 * Add font size to theming settings for top bar, and bottom bar. Also allow ctrl+/- to increase/reduce font size in the stack editor browser. Also ctrl+mouse scroll should work too.
 * Fix issue with clicking quick launch or sound settings takes too long. This might be the case with other menus.
 * ~Audit the closing/dismissal behavior of all menus. It should be consistent and intuitive.
+* Add a 10 second hide to the top right box after taking a screenshot. It should be an x with a circle showing the indicator of how long is left until it goes away just like the notification popups.
+* Add a volume and playback scrubber for the media tab. Ensure it goes from 0 seconds to the end of the media and moving it to a position will move the video/song to that part. The volume part is self explanatory. Put them under the play/pause stuff
+* Pressing a notification in its panel should bring you to the exact notification source, not just the application. For example, If I click an outlook notification it will take me just to the outlook app instead of the specific email notification I clicked on.
+* Dont play radar in weather by default, only when played.
+* Ensure graphs in weather tab have labels on axises and that they are seen clearly and dont collide with the bars inside the graphs
+* Change media pill to have left/right like the mockup did. I want to be able to change the pill without opening the menu and switching to the correct tab and then closing
+* Remove right side weird icon from the island pill on the top bar

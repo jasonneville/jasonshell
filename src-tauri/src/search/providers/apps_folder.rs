@@ -51,8 +51,8 @@ mod windows_impl {
     };
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{
-        FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, SHGetKnownFolderItem,
-        BHID_EnumItems, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY,
+        BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2,
+        SHGetKnownFolderItem, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY,
     };
 
     const MAX_APPS_FOLDER_ITEMS: usize = 4_000;
@@ -114,11 +114,9 @@ mod windows_impl {
         let mut found = Vec::new();
         // SAFETY: standard shell item enumeration; every returned PWSTR is freed by `take_pwstr`.
         unsafe {
-            let Ok(folder) = SHGetKnownFolderItem::<IShellItem>(
-                &FOLDERID_AppsFolder,
-                KF_FLAG_DEFAULT,
-                None,
-            ) else {
+            let Ok(folder) =
+                SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)
+            else {
                 return found;
             };
             let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems)

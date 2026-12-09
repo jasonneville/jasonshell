@@ -3,9 +3,9 @@ pub(crate) mod apps_folder;
 mod apps_watch;
 pub(crate) mod bookmarks;
 #[cfg(test)]
-mod bookmarks_tier1_tests;
-#[cfg(test)]
 mod bookmarks_refresh_tests;
+#[cfg(test)]
+mod bookmarks_tier1_tests;
 pub(crate) mod calculator;
 #[cfg(test)]
 mod calculator_tier1_tests;

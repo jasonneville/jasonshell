@@ -8,8 +8,9 @@
   width: 100vw;
 }
 
-/* Header: [tabs, +, split caret], the toolbar icons, a divider, then Close terminal. The trailing
-   columns size to their content without forcing max-content, so a narrow panel keeps room for the tab strip. */
+/* Header (the move handle): grab dots, [tabs, +, split caret], the toolbar icons, a divider, the state chip, then
+   Close terminal. The trailing columns size to their content without forcing max-content, so a narrow panel keeps
+   room for the tab strip. */
 .terminal-panel-header {
   align-items: center;
   background: var(--js-terminal-header-bg);
@@ -17,7 +18,7 @@
   box-sizing: border-box;
   display: grid;
   gap: var(--js-space-1-5);
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
   min-height: 2.5rem;
   overflow: visible;
   padding: var(--js-space-1) var(--js-space-1-5) var(--js-space-1) var(--js-space-2);
@@ -871,3 +872,6 @@
     color: HighlightText;
   }
 }
+
+/* The chrome overlay follows the panel's square corners. */
+.terminal-panel ~ .movable-chrome { --movable-panel-radius: 0; }

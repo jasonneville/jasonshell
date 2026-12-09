@@ -9,7 +9,8 @@ trait WordChar {
 
 impl WordChar for char {
     fn is_word_char(self) -> bool {
-        self.is_ascii_alphanumeric() || (!self.is_ascii() && (self.is_alphanumeric() || is_combining_mark(self)))
+        self.is_ascii_alphanumeric()
+            || (!self.is_ascii() && (self.is_alphanumeric() || is_combining_mark(self)))
     }
 }
 
@@ -121,7 +122,10 @@ pub(crate) fn fold_with_map(value: &str) -> (Vec<char>, Vec<usize>) {
         let decomposed = std::iter::once(ch).nfkd().collect::<Vec<_>>();
         if decomposed.first().copied().is_some_and(is_latin_or_greek) {
             strip_marks = true;
-            for part in decomposed.into_iter().filter(|part| !is_combining_mark(*part)) {
+            for part in decomposed
+                .into_iter()
+                .filter(|part| !is_combining_mark(*part))
+            {
                 chars.push(part);
                 map.push(index);
             }
@@ -403,7 +407,9 @@ pub(crate) fn best_match_prefolded(
             }
         };
         for &tier in tiers {
-            if let Some((highlight_data, refined)) = match_display_tier(&field, &query, tokens, tier) {
+            if let Some((highlight_data, refined)) =
+                match_display_tier(&field, &query, tokens, tier)
+            {
                 let score = tier.score() + refined;
                 consider(
                     &mut best,
@@ -423,7 +429,8 @@ pub(crate) fn best_match_prefolded(
     if let Some(subtitle) = subtitle.filter(|value| !value.is_empty()) {
         let field = FoldedField::new(subtitle);
         for tier in CLASSIC_TIERS {
-            if let Some((highlight_data, refined)) = match_display_tier(&field, &query, tokens, tier)
+            if let Some((highlight_data, refined)) =
+                match_display_tier(&field, &query, tokens, tier)
             {
                 let score = secondary_score(tier) + refined;
                 consider(
@@ -590,12 +597,12 @@ fn refinement(value: &str, words: &[WordPart], highlight: &[usize]) -> i32 {
         2 => 2,
         _ => 0,
     };
-    let word_start_points =
-        if first == chunk_start || words.iter().any(|word| word.start == first) {
-            4
-        } else {
-            0
-        };
+    let word_start_points = if first == chunk_start || words.iter().any(|word| word.start == first)
+    {
+        4
+    } else {
+        0
+    };
     coverage_points + position_points + contiguity_points + word_start_points
 }
 
@@ -653,9 +660,7 @@ fn match_folded_tier(
         MatchTier::AnyOrder => any_order_positions(field.words(), tokens),
         MatchTier::Substring => substring_positions(value, query),
         MatchTier::Subsequence => subsequence_positions(value, query),
-        MatchTier::EditDistance => {
-            edit_distance_positions(field, query, tokens)
-        }
+        MatchTier::EditDistance => edit_distance_positions(field, query, tokens),
     }
 }
 
@@ -963,7 +968,9 @@ fn edit_distance_positions(
         return None;
     }
     let budget = max_edit_distance(right.len());
-    if budget > 0 && left.len().abs_diff(right.len()) <= budget && osa_distance(&left, &right) <= budget
+    if budget > 0
+        && left.len().abs_diff(right.len()) <= budget
+        && osa_distance(&left, &right) <= budget
     {
         Some(vec![0, field.text.chars().count()])
     } else {
@@ -1067,9 +1074,7 @@ fn word_parts_of_folded(value: &str) -> Vec<WordPart> {
         }
         let start = index;
         index += 1;
-        while index < chars.len()
-            && chars[index].is_word_char()
-            && !is_word_boundary(&chars, index)
+        while index < chars.len() && chars[index].is_word_char() && !is_word_boundary(&chars, index)
         {
             index += 1;
         }

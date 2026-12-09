@@ -359,7 +359,7 @@ describe('data-panel-tier', () => {
     await open();
     await screen.findByText('Song');
     expect(observer.observed(), 'the dialog root is observed').toBeGreaterThan(0);
-    for (const [width, expected] of [[378, 'compact'], [517, 'compact'], [518, 'medium'], [677, 'medium'], [678, 'wide'], [758, 'wide'], [517, 'compact']] as const) {
+    for (const [width, expected] of [[378, 'compact'], [517, 'compact'], [518, 'medium'], [677, 'medium'], [678, 'wide'], [758, 'wide'], [1037, 'wide'], [1038, 'xwide'], [1598, 'xwide'], [517, 'compact']] as const) {
       observer.fire(width, 698);
       await waitFor(() => expect(tierOf(), `${width}`).toBe(expected));
     }

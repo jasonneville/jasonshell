@@ -77,12 +77,19 @@ pub(crate) struct CompletionSample {
     panel_epoch: u64,
 }
 
+/// The notification window is lazy: nothing is built here. It is created (`prepare`) when the first
+/// completion is admitted and torn down again after it has been idle, so admission is always
+/// available and only the completion cue worker starts at startup.
 pub(crate) fn install(app: &AppHandle) {
     let runtime = app.state::<Runtime>();
-    if crate::shell_windows::build_quick_command_notification_window(app).is_ok() {
-        runtime.overlay_available.store(true, Ordering::Release);
-        *runtime.audio.lock_or_recover() = start_audio_worker(app);
-    }
+    runtime.overlay_available.store(true, Ordering::Release);
+    *runtime.audio.lock_or_recover() = start_audio_worker(app);
+}
+
+/// A banner is queued, offered or on screen: the window that presents it must not be torn down.
+pub(crate) fn has_pending_banner(app: &AppHandle) -> bool {
+    app.try_state::<Runtime>()
+        .is_some_and(|runtime| runtime.queue.lock_or_recover().has_work())
 }
 
 /// The command panel is lazy: it is created on first open, so its HWND is recorded here at
@@ -100,10 +107,15 @@ pub(crate) fn panel_created(panel: &WebviewWindow) {
 pub(crate) fn retire_window(app: &AppHandle, label: &str) {
     let runtime = app.state::<Runtime>();
     if label == QUICK_COMMAND_NOTIFICATION_LABEL {
-        runtime.overlay_available.store(false, Ordering::Release);
-    } else {
-        runtime.panel_hwnd.store(PANEL_RETIRED, Ordering::Release);
+        // The banner window is lazy and idle-torn-down: its destruction is routine and the next
+        // admitted completion builds a new one. Only the dead document's registration goes, never the
+        // queue (a completion admitted while the teardown ran is still presented by the new window)
+        // and never the cue worker.
+        let previous = runtime.renderer.lock_or_recover().take();
+        drop(previous);
+        return;
     }
+    runtime.panel_hwnd.store(PANEL_RETIRED, Ordering::Release);
     shutdown(app);
 }
 
@@ -170,8 +182,22 @@ pub fn complete(
     })
     .unwrap_or(false);
     if accepted {
-        schedule_drive(app);
+        present_when_window_ready(app);
     }
+}
+
+/// The notification window is lazy, so an admitted banner first needs one. Builds it (hidden) and
+/// waits for its renderer, then drives the queue; the renderer's own registration drives it again.
+/// A window that cannot be built (or exit began) drops the admitted banners: a missed banner is
+/// not worth a stuck queue, and the completion is already listed in the notification center.
+fn present_when_window_ready(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match crate::lazy_windows::prepare(&app, QUICK_COMMAND_NOTIFICATION_LABEL).await {
+            Ok(()) => schedule_drive(&app),
+            Err(_) => clear_queue(&app.state::<Runtime>()),
+        }
+    });
 }
 
 fn schedule_drive(app: &AppHandle) {
@@ -268,9 +294,23 @@ fn forget_renderer(runtime: &Runtime) {
     drop(previous);
 }
 
+/// A lazy window's document started (re)loading. The first start of a fresh window has no registered
+/// renderer yet: the banner admitted before the window was built must survive it. Only a reload after
+/// a registration fences the old document and drops the queue.
 pub(crate) fn renderer_navigating(app: &AppHandle) {
-    forget_renderer(&app.state::<Runtime>());
+    forget_registered_renderer(&app.state::<Runtime>());
     hide(app);
+}
+
+/// Drops the queue only when a renderer had registered. Returns whether it did.
+fn forget_registered_renderer(runtime: &Runtime) -> bool {
+    let previous = runtime.renderer.lock_or_recover().take();
+    let registered = previous.is_some();
+    if registered {
+        clear_queue(runtime);
+    }
+    drop(previous);
+    registered
 }
 
 fn drive(app: &AppHandle) {
@@ -379,8 +419,8 @@ fn show_candidate(app: &AppHandle, runtime: &Runtime, id: &str) -> bool {
 }
 
 fn hide(app: &AppHandle) {
-    if let Some(hwnd) = app
-        .get_webview_window(QUICK_COMMAND_NOTIFICATION_LABEL)
+    // Through the registry so the idle clock restarts; an absent window is already hidden.
+    if let Some(hwnd) = crate::lazy_windows::hide(app, QUICK_COMMAND_NOTIFICATION_LABEL)
         .and_then(|window| window.hwnd().ok())
     {
         // SAFETY: HWND comes from the managed overlay; hiding never activates it.
@@ -714,5 +754,57 @@ pub(crate) fn shutdown(app: &AppHandle) {
     *runtime.audio.lock_or_recover() = None;
     panel_hidden_clear_target(app);
     let dispatch = app.clone();
-    let _ = app.run_on_main_thread(move || renderer_navigating(&dispatch));
+    // Shutdown always drops the queue, registered renderer or not.
+    let _ = app.run_on_main_thread(move || {
+        forget_renderer(&dispatch.state::<Runtime>());
+        hide(&dispatch);
+    });
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+
+    fn admit(runtime: &Runtime) {
+        assert!(runtime.queue.lock_or_recover().enqueue(
+            RunTarget {
+                command_id: "build".into(),
+                run_id: "1".into(),
+                focus_inputs: false,
+            },
+            "Build".into(),
+            BannerStatus::Success,
+            true,
+        ));
+    }
+
+    fn register(runtime: &Runtime) {
+        *runtime.renderer.lock_or_recover() = Some(Renderer {
+            channel: Channel::new(|_| Ok(())),
+            last_pull: None,
+            wake_pending: false,
+        });
+    }
+
+    #[test]
+    fn the_first_page_start_of_a_fresh_window_keeps_the_admitted_banner() {
+        let runtime = Runtime::default();
+        admit(&runtime);
+        assert!(!forget_registered_renderer(&runtime));
+        assert!(runtime.queue.lock_or_recover().has_work());
+    }
+
+    #[test]
+    fn a_reload_after_registration_fences_the_old_document_and_clears_the_queue() {
+        let runtime = Runtime::default();
+        admit(&runtime);
+        register(&runtime);
+        assert!(forget_registered_renderer(&runtime));
+        assert!(!runtime.queue.lock_or_recover().has_work());
+        assert!(runtime.renderer.lock_or_recover().is_none());
+        // A second start finds nothing registered and nothing to clear.
+        admit(&runtime);
+        assert!(!forget_registered_renderer(&runtime));
+        assert!(runtime.queue.lock_or_recover().has_work());
+    }
 }

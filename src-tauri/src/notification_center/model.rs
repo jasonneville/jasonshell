@@ -229,7 +229,10 @@ impl<T> PendingOpens<T> {
 
     /// One-shot: the value leaves with the claim.
     pub fn claim(&mut self, key: &str) -> Option<T> {
-        let at = self.items.iter().position(|(existing, _)| existing == key)?;
+        let at = self
+            .items
+            .iter()
+            .position(|(existing, _)| existing == key)?;
         self.items.remove(at).map(|(_, value)| value)
     }
 

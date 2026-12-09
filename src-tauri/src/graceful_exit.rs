@@ -298,11 +298,6 @@ fn cleanup_native_resources(app: AppHandle, deadline: Instant) {
         ("stack-popup-terminal", |app: &AppHandle| {
             stop_terminal(app, crate::shell_windows::STACK_POPUP_LABEL)
         }),
-        // Bounded (1 s) flush of the debounced command panel size; the 3 s
-        // watchdog is independent of this lane.
-        ("command-panel-size", |_: &AppHandle| {
-            crate::command_panel::shutdown_command_panel_size_saver()
-        }),
         // Long-lived COM workers finish queued jobs, uninitialize COM and exit.
         ("com-workers", |_: &AppHandle| {
             crate::ipc::workers::shutdown_all()

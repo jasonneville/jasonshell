@@ -405,8 +405,11 @@ pub struct ShellUiSettings {
     pub top_bar_height_logical: f64,
     #[serde(default = "default_bottom_bar_height_logical")]
     pub bottom_bar_height_logical: f64,
+    /// Deprecated: the command panel's size now lives in the `panelGeometry` UI-state section. Kept only so older
+    /// files still load; read once by the `panel_geometry::store` migration and never written by the panel again.
     #[serde(default = "default_command_panel_width_logical")]
     pub command_panel_width_logical: f64,
+    /// Deprecated: see `command_panel_width_logical`.
     #[serde(default = "default_command_panel_height_logical")]
     pub command_panel_height_logical: f64,
     /// Opt-in bottom task strips on every non-primary monitor (PRD-25 / WIN-23). Off by default; files written

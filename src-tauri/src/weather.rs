@@ -121,6 +121,10 @@ pub struct WeatherState {
     pub active_city_id: Option<String>,
     pub units: WeatherUnits,
     pub last_tab: WeatherTab,
+    /// The graph's share of the Weather tab's radar/graph room (0 < x < 1); absent until the user moves the splitter.
+    /// Absent keys keep legacy six-key files byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radar_split: Option<f64>,
 }
 
 impl Default for WeatherState {
@@ -133,6 +137,7 @@ impl Default for WeatherState {
             active_city_id: None,
             units: WeatherUnits::Auto,
             last_tab: WeatherTab::Media,
+            radar_split: None,
         }
     }
 }
@@ -685,7 +690,7 @@ pub(crate) fn join_hourly_aqi(hourly: &mut [HourlyPoint], air: &AirQuality) {
 
 // ---- network ----------------------------------------------------------------------------------
 
-fn client() -> Result<&'static reqwest::Client, WeatherError> {
+pub(crate) fn client() -> Result<&'static reqwest::Client, WeatherError> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
         return Ok(client);
@@ -719,7 +724,7 @@ fn client() -> Result<&'static reqwest::Client, WeatherError> {
 }
 
 /// The error kind of a failed request. The URL carries the query or coordinates, so it is dropped first.
-fn map_request_error(error: reqwest::Error) -> WeatherError {
+pub(crate) fn map_request_error(error: reqwest::Error) -> WeatherError {
     let error = error.without_url();
     if error.is_timeout() {
         WeatherError::Timeout

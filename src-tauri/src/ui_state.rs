@@ -54,9 +54,9 @@ const SEARCH_PANEL_MAX_WIDTH: u64 = 1_200;
 const SEARCH_PANEL_MIN_HEIGHT: u64 = 320;
 const SEARCH_PANEL_MAX_HEIGHT: u64 = 900;
 const ISLAND_PANEL_MIN_WIDTH: u64 = 380;
-const ISLAND_PANEL_MAX_WIDTH: u64 = 760;
+const ISLAND_PANEL_MAX_WIDTH: u64 = 1_600;
 const ISLAND_PANEL_MIN_HEIGHT: u64 = 600;
-const ISLAND_PANEL_MAX_HEIGHT: u64 = 900;
+const ISLAND_PANEL_MAX_HEIGHT: u64 = 1_200;
 const MAX_WEATHER_BYTES: usize = 16 * 1024;
 const MAX_WEATHER_CITIES: usize = 10;
 const MAX_WEATHER_TEXT_CHARS: usize = 100;
@@ -72,6 +72,7 @@ pub enum UiStateSectionName {
     SearchPanel,
     Weather,
     IslandPanel,
+    PanelGeometry,
 }
 
 impl UiStateSectionName {
@@ -85,6 +86,7 @@ impl UiStateSectionName {
             Self::SearchPanel => "search panel",
             Self::Weather => "weather",
             Self::IslandPanel => "island panel",
+            Self::PanelGeometry => "panel geometry",
         }
     }
 }
@@ -120,6 +122,8 @@ struct Document {
     weather: UiStateSection,
     #[serde(default)]
     island_panel: UiStateSection,
+    #[serde(default)]
+    panel_geometry: UiStateSection,
 }
 
 impl Document {
@@ -133,6 +137,7 @@ impl Document {
             UiStateSectionName::SearchPanel => &self.search_panel,
             UiStateSectionName::Weather => &self.weather,
             UiStateSectionName::IslandPanel => &self.island_panel,
+            UiStateSectionName::PanelGeometry => &self.panel_geometry,
         }
     }
 
@@ -146,6 +151,7 @@ impl Document {
             UiStateSectionName::SearchPanel => &mut self.search_panel,
             UiStateSectionName::Weather => &mut self.weather,
             UiStateSectionName::IslandPanel => &mut self.island_panel,
+            UiStateSectionName::PanelGeometry => &mut self.panel_geometry,
         }
     }
 }
@@ -169,8 +175,11 @@ pub struct UiStateSnapshot {
     pub search_panel: UiStateSection,
     /// Saved cities and units of the island weather tab; written only through `save_weather_state`.
     pub weather: UiStateSection,
-    /// Saved logical size of the island panel; written only by Rust (`resize_island_panel` commit).
+    /// Saved logical size of the island panel from before movable panels; read only by the one-time migration
+    /// into `panel_geometry` and never written again.
     pub island_panel: UiStateSection,
+    /// Remembered size and place of the movable panels; written only by Rust (`set_panel_geometry` commits).
+    pub panel_geometry: UiStateSection,
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -392,6 +401,7 @@ fn snapshot_of(inner: &Inner) -> UiStateSnapshot {
         search_panel: document.search_panel.clone(),
         weather: document.weather.clone(),
         island_panel: document.island_panel.clone(),
+        panel_geometry: document.panel_geometry.clone(),
     }
 }
 
@@ -574,7 +584,18 @@ fn validate_island_panel(value: &Value) -> Result<(), IpcError> {
     Ok(())
 }
 
-/// The saved island panel size (logical px), or `None` when absent or not a valid shape (never clamped).
+/// The saved centered-search size (logical px) of earlier versions, or `None` when absent or not a valid shape.
+/// Read only by the `panel_geometry` migration.
+pub(crate) fn saved_search_panel_size(snapshot: &UiStateSnapshot) -> Option<(u32, u32)> {
+    let value = snapshot.search_panel.value.as_ref()?;
+    validate_search_panel(value).ok()?;
+    let width = u32::try_from(value.get("width")?.as_u64()?).ok()?;
+    let height = u32::try_from(value.get("height")?.as_u64()?).ok()?;
+    Some((width, height))
+}
+
+/// The saved island panel size (logical px) of earlier versions, or `None` when absent or not a valid shape (never
+/// clamped). Read only by the `panel_geometry` migration.
 pub(crate) fn saved_island_panel_size(snapshot: &UiStateSnapshot) -> Option<(u32, u32)> {
     let value = snapshot.island_panel.value.as_ref()?;
     validate_island_panel(value).ok()?;
@@ -597,9 +618,9 @@ fn validate_weather_city(city: &Value) -> Result<&str, IpcError> {
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| {
-            id.strip_prefix("om:")
-                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-                && id.len() <= MAX_WEATHER_TEXT_CHARS
+            id.strip_prefix("om:").is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+            }) && id.len() <= MAX_WEATHER_TEXT_CHARS
         })
         .ok_or_else(bad)?;
     let name_ok = object
@@ -632,10 +653,25 @@ fn validate_weather(value: &Value) -> Result<(), IpcError> {
     if serialized_len(value) > MAX_WEATHER_BYTES {
         return Err(bad("Weather settings exceed 16KiB"));
     }
+    // Six required keys, plus the optional `radarSplit` (the graph's share of the radar/graph room).
     let object = value
         .as_object()
-        .filter(|o| o.len() == 6 && o.get("version").and_then(Value::as_u64) == Some(1))
+        .filter(|o| {
+            o.len() == 6 + usize::from(o.contains_key("radarSplit"))
+                && o.get("version").and_then(Value::as_u64) == Some(1)
+        })
         .ok_or_else(|| bad("Unsupported weather settings schema"))?;
+    match object.get("radarSplit") {
+        None | Some(Value::Null) => {}
+        Some(share) => {
+            let in_range = share
+                .as_f64()
+                .is_some_and(|n| n.is_finite() && n > 0.0 && n < 1.0);
+            if !in_range {
+                return Err(bad("Weather radar split must be null or between 0 and 1"));
+            }
+        }
+    }
     let cities = object
         .get("cities")
         .and_then(Value::as_array)
@@ -671,32 +707,6 @@ fn validate_weather(value: &Value) -> Result<(), IpcError> {
     } else {
         Err(bad("Weather units or tab are not supported"))
     }
-}
-
-/// Commits the centered search panel size from Rust, so the panel window needs no save grant.
-/// A lost compare-and-swap race is retried against the freshly read revision.
-pub(crate) fn commit_search_panel_size(
-    app_handle: &tauri::AppHandle,
-    width: u32,
-    height: u32,
-) -> Result<(), IpcError> {
-    let value = serde_json::json!({ "version": 1, "width": width, "height": height });
-    update_section_with_retry(app_handle, UiStateSectionName::SearchPanel, |current| {
-        (current.value.as_ref() != Some(&value)).then(|| value.clone())
-    })
-}
-
-/// Commits the island panel size (logical px) from Rust, so the panel window needs no save grant.
-/// Saving the stored size again is a no-op; a lost compare-and-swap race is retried.
-pub(crate) fn commit_island_panel_size(
-    app_handle: &tauri::AppHandle,
-    width: u32,
-    height: u32,
-) -> Result<(), IpcError> {
-    let value = serde_json::json!({ "version": 1, "width": width, "height": height });
-    update_section_with_retry(app_handle, UiStateSectionName::IslandPanel, |current| {
-        (current.value.as_ref() != Some(&value)).then(|| value.clone())
-    })
 }
 
 /// Read-modify-write of one section with compare-and-swap. `next` sees the freshly read section and
@@ -741,6 +751,7 @@ fn validate_section(name: UiStateSectionName, value: &Value) -> Result<(), IpcEr
         UiStateSectionName::SearchPanel => validate_search_panel(value),
         UiStateSectionName::Weather => validate_weather(value),
         UiStateSectionName::IslandPanel => validate_island_panel(value),
+        UiStateSectionName::PanelGeometry => crate::panel_geometry::store::validate(value),
         UiStateSectionName::Preferences => {
             if !value.is_object() {
                 return Err(IpcError::invalid("UI preferences must be an object"));
@@ -891,6 +902,17 @@ pub(crate) fn notify_changed(app_handle: &tauri::AppHandle) {
     crate::island_glance::ui_state_changed(app_handle);
 }
 
+/// Sections only Rust writes (`update_section_with_retry`, the panel geometry commit and migration): a renderer
+/// holding the generic save grant is refused for them. `migrate_if_absent` cannot name them (no request field).
+pub(crate) fn refuse_rust_owned_section(section: UiStateSectionName) -> Result<(), IpcError> {
+    match section {
+        UiStateSectionName::PanelGeometry => Err(IpcError::unauthorized(
+            "Panel geometry is written by the shell only",
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn save_ui_state(
@@ -899,6 +921,7 @@ pub async fn save_ui_state(
     request: SaveUiStateRequest,
 ) -> Result<UiStateSnapshot, IpcError> {
     crate::ipc::policy::authorize(&window, "save_ui_state")?;
+    refuse_rust_owned_section(request.section)?;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let notifier = app_handle.clone();
     let (snapshot, changed) = crate::ipc::blocking::run_blocking_ipc("save_ui_state", move || {

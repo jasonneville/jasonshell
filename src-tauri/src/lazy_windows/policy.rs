@@ -27,16 +27,9 @@ pub const IDLE_TEARDOWN_MS: Millis = 600_000;
 /// Built at startup and never governed by the registry. Pinned by the partition tests; the
 /// startup builders in `shell_windows` are the production owner of this set.
 #[allow(dead_code)]
-pub const EAGER_LABELS: &[&str] = &[
-    "top-bar",
-    "bottom-bar",
-    "search-panel",
-    "context-menu-overlay",
-    "speech-indicator",
-    "quick-command-notification",
-];
+pub const EAGER_LABELS: &[&str] = &["top-bar", "bottom-bar", "search-panel"];
 
-/// Created on first use through the registry.
+/// Created on first use through the registry. Nothing is built ahead of use: there is no prewarm.
 pub const LAZY_LABELS: &[&str] = &[
     "task-preview",
     "stack-popup",
@@ -53,12 +46,113 @@ pub const LAZY_LABELS: &[&str] = &[
     "notification-center",
     "island-panel",
     "network-card",
+    "context-menu-overlay",
+    "speech-indicator",
+    "quick-command-notification",
 ];
 
-/// Stateless subset of [`LAZY_LABELS`]: nothing in these windows outlives a close.
-/// Terminal sessions, the stack browser, Settings drafts, command runs and the process
-/// manager's telemetry all live in (or are keyed to) their window, so they are excluded.
+/// A hidden kept-alive or stateless window keeps its WebView2 controller "visible" until this long
+/// after it was hidden; then `IsVisible(false)` is applied (see [`INVISIBLE_LABELS`]). The delay lets
+/// an exit motion finish on screen and keeps a quick close-and-reopen free of any controller churn.
+pub const HIDDEN_INVISIBLE_MS: Millis = 2_000;
+/// A window hidden this long gets `MemoryUsageTargetLevel = LOW` (see [`LOW_MEMORY_LABELS`]).
+pub const HIDDEN_LOW_MEMORY_MS: Millis = 60_000;
+
+/// Windows whose WebView2 controller is set invisible while hidden. A hidden renderer here has no
+/// animation, timer or paint duty: everything shown is replayed by Rust on the next open. Left out on
+/// purpose:
+/// * the bars and the search panel (not lazy; the blank-on-hide defect of
+///   `docs/archive/root-plans-2026/fullscreen-blank-scout.md`);
+/// * `terminal-panel` (hidden PTY output must keep being parsed and written; an invisible page
+///   throttles its timers and animation frames) and `stack-popup` (its embedded terminal);
+/// * `command-panel` (a running command streams its output into the renderer while hidden);
+/// * `quick-command-notification` and `speech-indicator` (overlays Rust presents on a timer or an
+///   audio meter without the user opening them; they must repaint at once).
+pub const INVISIBLE_LABELS: &[&str] = &[
+    "task-preview",
+    "process-manager",
+    "quick-launch-panel",
+    "task-gallery",
+    "settings-panel",
+    "tray-panel",
+    "audio-panel",
+    "speech-history-panel",
+    "calendar-panel",
+    "notification-center",
+    "island-panel",
+    "network-card",
+    "context-menu-overlay",
+];
+
+/// Windows whose memory target drops to LOW once they stayed hidden for [`HIDDEN_LOW_MEMORY_MS`]. LOW
+/// only trims caches; it does not suspend scripts, so the kept-alive terminal, stack and command
+/// windows qualify. The two overlays that must paint at once on every use stay at NORMAL.
+pub const LOW_MEMORY_LABELS: &[&str] = &[
+    "task-preview",
+    "stack-popup",
+    "process-manager",
+    "quick-launch-panel",
+    "task-gallery",
+    "settings-panel",
+    "tray-panel",
+    "terminal-panel",
+    "command-panel",
+    "audio-panel",
+    "speech-history-panel",
+    "calendar-panel",
+    "notification-center",
+    "island-panel",
+    "network-card",
+    "context-menu-overlay",
+];
+
+/// Whether `label`'s controller is made invisible while it is hidden.
+pub fn hides_controller(label: &str) -> bool {
+    INVISIBLE_LABELS.contains(&label)
+}
+
+/// Whether `label` drops to the LOW memory target while it is hidden.
+pub fn lowers_memory(label: &str) -> bool {
+    LOW_MEMORY_LABELS.contains(&label)
+}
+
+/// A residency step the glue applies to a window that stayed hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// `IsVisible(false)` on the controller.
+    Invisible,
+    /// `MemoryUsageTargetLevel = LOW`.
+    LowMemory,
+}
+
+/// What an open must undo before it replays anything: cleared by [`Registry::take_restore`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Restore {
+    /// Controller `IsVisible(true)`.
+    pub visible: bool,
+    /// Memory target back to NORMAL.
+    pub memory: bool,
+}
+
+impl Restore {
+    pub fn is_empty(&self) -> bool {
+        !self.visible && !self.memory
+    }
+}
+
+/// Stateless subset of [`LAZY_LABELS`]: nothing in these windows outlives a close, so they are
+/// destroyed after [`IDLE_TEARDOWN_MS`] hidden and rebuilt on the next open. Surfaces whose window
+/// owns something that dies with it (a live DWM thumbnail, a banner in flight, live telemetry) are
+/// guarded by a teardown veto (`shell_teardown_blocked`), not by being left out.
+///
+/// Left out because the renderer holds state Rust cannot see or replay: `terminal-panel` (PTY
+/// sessions), `stack-popup` (dirty editor, embedded terminal, browse location), `command-panel`
+/// (unsaved command draft, run-form values, pending input prompt) and `settings-panel` (unsaved
+/// shortcut and theme drafts that only the renderer knows about; no persisted copy and no Rust-side
+/// dirty signal exist yet). `process-manager` is in: its tab lives in Rust, its rows, filter and sort
+/// reset on every open by design, and its telemetry is vetoed while it runs.
 pub const IDLE_TEARDOWN_LABELS: &[&str] = &[
+    "process-manager",
     "audio-panel",
     "calendar-panel",
     "notification-center",
@@ -66,24 +160,13 @@ pub const IDLE_TEARDOWN_LABELS: &[&str] = &[
     "tray-panel",
     "speech-history-panel",
     "quick-launch-panel",
-];
-
-/// Kept-alive windows (not in [`IDLE_TEARDOWN_LABELS`]) that the user opens from the bar and that
-/// are built shortly after startup, hidden, so the first click finds a ready renderer. This restores
-/// the pre-lazy first-click latency for roughly 50 MiB each. Never a stateless flyout: an idle
-/// teardown would destroy the prewarmed window again.
-/// H3: the hover surfaces (`task-preview`, `task-gallery`) are prewarmed too so the first hover
-/// does not pay a WebView2 boot.
-pub const PREWARM_LABELS: &[&str] = &[
-    "stack-popup",
-    "command-panel",
     "task-preview",
     "task-gallery",
+    "network-card",
+    "context-menu-overlay",
+    "speech-indicator",
+    "quick-command-notification",
 ];
-/// Quiet period after startup before the first prewarm, so it never competes with the eager windows.
-pub const PREWARM_DELAY_MS: Millis = 4_000;
-/// Pause after each window a prewarm actually built, so two WebView2 boots never overlap.
-pub const PREWARM_STAGGER_MS: Millis = 1_500;
 
 /// Whether `label` is a stateless flyout (nothing in it outlives a close), so it may be torn down
 /// and rebuilt without losing anything.
@@ -95,12 +178,16 @@ pub fn is_stateless(label: &str) -> bool {
 pub struct Config {
     pub ready_fallback_ms: Millis,
     pub idle_teardown_ms: Millis,
+    pub invisible_ms: Millis,
+    pub low_memory_ms: Millis,
 }
 
 impl Config {
     pub const DEFAULT: Config = Config {
         ready_fallback_ms: READY_FALLBACK_MS,
         idle_teardown_ms: IDLE_TEARDOWN_MS,
+        invisible_ms: HIDDEN_INVISIBLE_MS,
+        low_memory_ms: HIDDEN_LOW_MEMORY_MS,
     };
 }
 
@@ -203,6 +290,10 @@ struct Slot<P> {
     tickets: u32,
     /// When the pending open was stored (its fallback wait starts no earlier).
     pending_since: Millis,
+    /// The controller was set invisible and an open must make it visible again.
+    invisible: bool,
+    /// The memory target was lowered and an open must set it back to NORMAL.
+    low_memory: bool,
 }
 
 impl<P> Slot<P> {
@@ -217,6 +308,8 @@ impl<P> Slot<P> {
             generation: 0,
             tickets: 0,
             pending_since: 0,
+            invisible: false,
+            low_memory: false,
         }
     }
 
@@ -229,6 +322,34 @@ impl<P> Slot<P> {
         self.pending = None;
         self.visible = false;
         self.hidden_since = 0;
+        self.invisible = false;
+        self.low_memory = false;
+    }
+
+    /// A live, ready, hidden window with nothing waiting to open: the only state in which its
+    /// controller or memory target may be changed.
+    fn stage_candidate(&self) -> bool {
+        matches!(self.phase, Phase::Ready) && !self.visible && self.pending.is_none()
+    }
+
+    /// The next residency step not yet applied, with its due time.
+    fn stage_deadlines(&self, config: &Config) -> [Option<(Stage, Millis)>; 2] {
+        if !self.stage_candidate() {
+            return [None, None];
+        }
+        let invisible = (hides_controller(self.label) && !self.invisible).then(|| {
+            (
+                Stage::Invisible,
+                self.hidden_since.saturating_add(config.invisible_ms),
+            )
+        });
+        let low = (lowers_memory(self.label) && !self.low_memory).then(|| {
+            (
+                Stage::LowMemory,
+                self.hidden_since.saturating_add(config.low_memory_ms),
+            )
+        });
+        [invisible, low]
     }
 
     /// Eligible for idle teardown, ignoring the clock.
@@ -498,12 +619,6 @@ impl<P> Registry<P> {
         self.exiting
     }
 
-    /// True while `label`'s window is being built (`Creating`), before it is registered as created.
-    pub fn is_creating(&self, label: &str) -> bool {
-        self.slot(label)
-            .is_some_and(|slot| matches!(slot.phase, Phase::Creating))
-    }
-
     /// True while `label`'s window is being torn down (creation must wait for `destroyed`).
     pub fn is_destroying(&self, label: &str) -> bool {
         self.slot(label)
@@ -550,6 +665,111 @@ impl<P> Registry<P> {
                     .then(|| slot.hidden_since.saturating_add(idle))
             })
             .min()
+    }
+
+    /// Residency steps due at `now`: a hidden, ready window whose hidden time passed a stage's delay.
+    pub fn stage_due(&self, now: Millis) -> Vec<(&'static str, InstanceId, Stage)> {
+        self.slots
+            .iter()
+            .flat_map(|slot| {
+                slot.stage_deadlines(&self.config)
+                    .into_iter()
+                    .flatten()
+                    .filter(move |(_, due)| now >= *due)
+                    .map(move |(stage, _)| (slot.label, slot.instance, stage))
+            })
+            .collect()
+    }
+
+    /// The earliest moment [`Self::stage_due`] can next produce work (`None`: nothing pending).
+    pub fn next_stage_deadline(&self) -> Option<Millis> {
+        self.slots
+            .iter()
+            .flat_map(|slot| slot.stage_deadlines(&self.config).into_iter().flatten())
+            .map(|(_, due)| due)
+            .min()
+    }
+
+    /// Revalidates that `stage` is still due for `label`/`instance` and records it as applied. False
+    /// (apply nothing) for a stale instance, a window that was opened again, or an applied stage.
+    pub fn begin_stage(
+        &mut self,
+        label: &str,
+        instance: InstanceId,
+        stage: Stage,
+        now: Millis,
+    ) -> bool {
+        let config = self.config;
+        let Some(slot) = self.slot_mut(label) else {
+            return false;
+        };
+        if slot.instance != instance {
+            return false;
+        }
+        let due = slot
+            .stage_deadlines(&config)
+            .into_iter()
+            .flatten()
+            .any(|(candidate, due)| candidate == stage && now >= due);
+        if due {
+            match stage {
+                Stage::Invisible => slot.invisible = true,
+                Stage::LowMemory => slot.low_memory = true,
+            }
+        }
+        due
+    }
+
+    /// What an open of `label` must undo before it replays anything. Clears the record, so the
+    /// restore happens once; an open that never needed one gets an empty answer.
+    pub fn take_restore(&mut self, label: &str) -> Restore {
+        self.slot_mut(label)
+            .map_or_else(Restore::default, |slot| Restore {
+                visible: std::mem::take(&mut slot.invisible),
+                memory: std::mem::take(&mut slot.low_memory),
+            })
+    }
+
+    /// An earlier restore failed: the window still has `restore` to undo, so the next open retries.
+    pub fn rearm_restore(&mut self, label: &str, restore: Restore) {
+        if let Some(slot) = self.slot_mut(label) {
+            if slot.exists() {
+                slot.invisible |= restore.visible;
+                slot.low_memory |= restore.memory;
+            }
+        }
+    }
+
+    /// Whether an open (or a focus) of `label` still has residency to undo.
+    pub fn has_restore(&self, label: &str) -> bool {
+        self.slot(label)
+            .is_some_and(|slot| slot.invisible || slot.low_memory)
+    }
+
+    /// The stage is still recorded as applied for this instance of a hidden window (nothing restored
+    /// it since): the UI-thread step may go ahead.
+    pub fn stage_pending(&self, label: &str, instance: InstanceId, stage: Stage) -> bool {
+        self.slot(label).is_some_and(|slot| {
+            slot.instance == instance
+                && !slot.visible
+                && match stage {
+                    Stage::Invisible => slot.invisible,
+                    Stage::LowMemory => slot.low_memory,
+                }
+        })
+    }
+
+    /// A stage that was claimed (`begin_stage`) but could not be applied (window on screen, vetoed,
+    /// or gone): forget the claim so it is due again after the next idle clock restart.
+    pub fn abort_stage(&mut self, label: &str, instance: InstanceId, stage: Stage) {
+        if let Some(slot) = self.slot_mut(label) {
+            if slot.instance == instance {
+                match stage {
+                    Stage::Invisible => slot.invisible = false,
+                    Stage::LowMemory => slot.low_memory = false,
+                }
+            }
+        }
     }
 
     /// A show command arrived (IPC order). Its body claims the ticket when it starts.

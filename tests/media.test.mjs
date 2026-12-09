@@ -25,15 +25,22 @@ const session = (over = {}) => ({
   appIconUrl: '',
   artUrl: '',
   artPalette: null,
+  positionMs: null,
+  durationMs: null,
+  positionUpdatedAtMs: null,
+  canSeek: false,
+  isLive: false,
+  volume: null,
   ...over
 });
 const ICON = `http://icon.localhost/${'a'.repeat(32)}`;
 const ART = `http://icon.localhost/${'0123456789abcdef'.repeat(2)}`;
 // What Rust sent before D1: no icon / art fields at all.
 const legacy = (over = {}) => {
-  const { appIconUrl, artUrl, artPalette, ...rest } = session(over);
+  const { appIconUrl, artUrl, artPalette, positionMs, durationMs, positionUpdatedAtMs, canSeek, isLive, volume, ...rest } = session(over);
   return rest;
 };
+const TIMED = { positionMs: 60000, durationMs: 210000, positionUpdatedAtMs: 1700000000000, canSeek: true };
 
 test('parseMediaSnapshot accepts the Rust wire shape, including a null session and a null album', () => {
   assert.deepEqual(parseMediaSnapshot({ session: session() }), { session: session() });
@@ -165,4 +172,77 @@ test('the new fields do not change the labels', () => {
   const rich = session({ appIconUrl: ICON, artUrl: ART, artPalette: { dominant: '#aabbcc', secondary: '#112233' } });
   assert.equal(mediaLabel(rich), 'Song — Artist');
   assert.equal(mediaAriaLabel(rich), 'Now playing: Song by Artist in Spotify');
+});
+
+test('parseMediaSnapshot keeps a valid timeline and volume', () => {
+  const volume = { percent: 42, muted: true };
+  const out = parseMediaSnapshot({ session: session({ ...TIMED, volume }) });
+  assert.deepEqual({ ...out.session }, { ...session({ ...TIMED, volume }) });
+});
+
+test('the timeline and volume fields default to null/false when missing (older payloads)', () => {
+  const out = parseMediaSnapshot({ session: legacy() });
+  assert.notEqual(out, null);
+  assert.deepEqual(
+    [out.session.positionMs, out.session.durationMs, out.session.positionUpdatedAtMs, out.session.canSeek, out.session.volume],
+    [null, null, null, false, null]
+  );
+});
+
+test('invalid timeline fields degrade to null without rejecting the session', () => {
+  const bad = ['x', -1, NaN, Infinity, null, undefined, {}, [], true];
+  for (const field of ['positionMs', 'durationMs', 'positionUpdatedAtMs']) {
+    for (const value of bad) {
+      const out = parseMediaSnapshot({ session: session({ ...TIMED, [field]: value }) });
+      assert.notEqual(out, null, `${field}=${String(value)}`);
+      assert.equal(out.session[field], null, `${field}=${String(value)}`);
+      assert.equal(out.session.title, 'Song');
+    }
+  }
+  for (const value of ['yes', 1, 0, null, undefined, {}]) {
+    const out = parseMediaSnapshot({ session: session({ ...TIMED, canSeek: value }) });
+    assert.equal(out.session.canSeek, false, String(value));
+  }
+});
+
+test('without a duration there is no position and no seeking; position never exceeds the duration', () => {
+  const none = parseMediaSnapshot({ session: session({ ...TIMED, durationMs: null }) }).session;
+  assert.deepEqual([none.positionMs, none.positionUpdatedAtMs, none.canSeek], [null, null, false]);
+  const late = parseMediaSnapshot({ session: session({ ...TIMED, positionMs: 999999 }) }).session;
+  assert.equal(late.positionMs, 210000);
+});
+
+test('invalid volume degrades to null; a valid percent is rounded and clamped to 0..100', () => {
+  const bad = [
+    null, undefined, 5, 'x', [], {}, { percent: 50 }, { muted: false }, { percent: '50', muted: false },
+    { percent: 50, muted: 'no' }, { percent: NaN, muted: false }, { percent: Infinity, muted: false }, { percent: null, muted: false }
+  ];
+  for (const volume of bad) {
+    const out = parseMediaSnapshot({ session: session({ volume }) });
+    assert.notEqual(out, null, JSON.stringify(volume));
+    assert.equal(out.session.volume, null, JSON.stringify(volume));
+  }
+  const v = (percent) => parseMediaSnapshot({ session: session({ volume: { percent, muted: false } }) }).session.volume.percent;
+  assert.deepEqual([v(33.6), v(-4), v(250), v(0), v(100)], [34, 0, 100, 0, 100]);
+});
+
+test('the volume does not alias the input', () => {
+  const input = { session: session({ volume: { percent: 10, muted: false } }) };
+  const out = parseMediaSnapshot(input);
+  out.session.volume.percent = 99;
+  assert.equal(input.session.volume.percent, 10);
+});
+
+test('isLive is true only for an explicit true with no duration; everything else is false without rejecting', () => {
+  const live = parseMediaSnapshot({ session: session({ isLive: true, positionMs: 5000 }) }).session;
+  assert.equal(live.isLive, true);
+  assert.equal(live.durationMs, null);
+  for (const value of ['true', 1, 0, null, undefined, {}, [], 'yes']) {
+    const out = parseMediaSnapshot({ session: session({ isLive: value }) });
+    assert.notEqual(out, null, String(value));
+    assert.equal(out.session.isLive, false, String(value));
+  }
+  assert.equal(parseMediaSnapshot({ session: legacy() }).session.isLive, false, 'missing defaults to false');
+  const contradictory = parseMediaSnapshot({ session: session({ ...TIMED, isLive: true }) }).session;
+  assert.equal(contradictory.isLive, false, 'a known duration is never live');
 });

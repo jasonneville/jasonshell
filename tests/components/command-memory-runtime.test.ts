@@ -37,7 +37,7 @@ async function fixture() {
   const feed = createFakeStateFeed({ [HISTORY]: [] });
   feed.project(HISTORY, () => history);
   const tauri = tauriMocks();
-  tauri.listen.mockImplementation(async (_name, callback) => { deliver = callback; return vi.fn(); });
+  tauri.listen.mockImplementation(async (name: string, callback) => { if (name === 'quick-command:run-updated') deliver = callback; return vi.fn(); });
   tauri.invoke.mockImplementation(feed.wrap(async (command: string) => {
     if (command === 'load_shell_settings') return { quickCommands: { orderVersion: 1, listWidth: 180, history: [],
       entries: ['stream', 'interactive'].map(id => ({ id, label: id, mode: 'direct', targetPath: 'fixture.exe', args: [], commands: [], cwd: null })) } };

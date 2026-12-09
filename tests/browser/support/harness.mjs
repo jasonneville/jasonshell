@@ -8,9 +8,12 @@ import { closeFixtureServers, fixtureServer } from './servers.mjs';
 
 let browser;
 
-/** Register once per spec file: launches the browser before the tests and tears everything down after. */
-export function useBrowser() {
-  before(async () => { browser = await launchBrowser(); });
+/**
+ * Register once per spec file: launches the browser before the tests and tears everything down after. `options` are Playwright
+ * launch options (e.g. `{ args: [...] }` so a spec can force software WebGL).
+ */
+export function useBrowser(options = {}) {
+  before(async () => { browser = await launchBrowser(options); });
   after(async () => {
     await browser?.close();
     await closeFixtureServers();

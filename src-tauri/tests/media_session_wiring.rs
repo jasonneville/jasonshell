@@ -190,6 +190,33 @@ fn media_control_authorizes_first_and_the_action_is_validated_by_serde() {
 }
 
 #[test]
+fn seek_volume_and_mute_authorize_first_refuse_after_exit_and_validate_input() {
+    let src = read("src/media_session.rs");
+    for name in ["media_seek", "media_set_volume", "media_set_mute"] {
+        let at = src
+            .find(&format!("pub async fn {name}"))
+            .unwrap_or_else(|| panic!("{name} handler"));
+        assert!(
+            src[..at].ends_with("#[tauri::command]\n#[specta::specta]\n"),
+            "{name} is a specta command"
+        );
+        let body = &src[at..];
+        let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+        let auth = body.find("authorize(&window, \"").expect("authorizes");
+        let exit = body.find("while_running").expect("refused after exit");
+        assert!(auth < exit, "{name}: authorize before the exit check");
+        assert!(body.contains(&format!("authorize(&window, \"{name}\")")));
+    }
+    let c = compact(&src);
+    assert!(
+        c.contains("percent_to_scalar(percent)"),
+        "volume is validated"
+    );
+    assert!(c.contains("position_ms.is_finite()"), "seek is validated");
+    assert!(c.contains("VOLUME_LATEST.claim"), "volume is latest-wins");
+}
+
+#[test]
 fn media_payload_types_are_exported_to_the_bindings() {
     let src = compact(&read("src/ipc/bindings.rs"));
     assert!(

@@ -40,7 +40,7 @@
     },
     {
       "name": "native panel show/reposition",
-      "patterns": ["showSearchPanel\\(", "showCenteredSearchPanel\\(", "readCenteredSearchPanelSize\\("]
+      "patterns": ["showSearchPanel\\(", "showCenteredSearchPanel\\("]
     },
     {
       "name": "sync storage/filesystem/icon work",

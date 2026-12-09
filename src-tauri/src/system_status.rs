@@ -617,7 +617,12 @@ mod windows_reads {
         }
         let _memory = WlanMemory(list.cast_const().cast());
         // SAFETY: the OS returned a WLAN_BSS_LIST header that stays allocated until `_memory` drops.
-        let (total, items) = unsafe { ((*list).dwTotalSize as usize, (*list).dwNumberOfItems as usize) };
+        let (total, items) = unsafe {
+            (
+                (*list).dwTotalSize as usize,
+                (*list).dwNumberOfItems as usize,
+            )
+        };
         let header = std::mem::offset_of!(WLAN_BSS_LIST, wlanBssEntries);
         let fit = total.saturating_sub(header) / std::mem::size_of::<WLAN_BSS_ENTRY>();
         let count = items.min(fit).min(MAX_BSS_ENTRIES);

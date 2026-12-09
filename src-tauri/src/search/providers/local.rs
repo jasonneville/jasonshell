@@ -170,11 +170,7 @@ impl LocalFolderCache {
     }
 
     /// Cached rows for the query path (never probes) and whether a re-probe is needed.
-    fn rows_for(
-        self: &Arc<Self>,
-        context: &SearchQueryContext,
-        now: Instant,
-    ) -> Vec<LocalRow> {
+    fn rows_for(self: &Arc<Self>, context: &SearchQueryContext, now: Instant) -> Vec<LocalRow> {
         let roots = context.workspace_roots.clone().unwrap_or_default();
         let mut state = lock(&self.state);
         let generation = state.generation;

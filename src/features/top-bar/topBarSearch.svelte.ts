@@ -5,7 +5,6 @@ import {
   isSearchPanelQueryPayload,
   publishSearchPanel,
   publishSearchPanelSelection,
-  readCenteredSearchPanelSize,
   showCenteredSearchPanel,
   showSearchPanel,
   type SearchPanelPayload,
@@ -300,7 +299,7 @@ export class SearchController implements SearchEngineHost {
     await this.#deps.closeOtherPanels();
     if (options.publishCurrentPayload ?? true) this.queuePublish();
     if (needsNativeShow) {
-      await showCenteredSearchPanel(readCenteredSearchPanelSize()).catch((error) => {
+      await showCenteredSearchPanel({}).catch((error) => {
         console.error('Failed to show centered search panel', error);
       });
     }

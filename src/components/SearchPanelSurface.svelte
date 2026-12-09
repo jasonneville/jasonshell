@@ -11,12 +11,8 @@
   import {
     getSearchPanelPayload,
     hideSearchPanel,
-    readCenteredSearchPanelSize,
-    resizeSearchPanel,
     SEARCH_PANEL_SELECTION_EVENT,
     SEARCH_PANEL_UPDATE_EVENT,
-    writeCenteredSearchPanelSize,
-    type CenteredSearchPanelSize,
     type SearchPanelPayload,
     type SearchPanelResult,
     type SearchPanelSelection
@@ -33,6 +29,8 @@
   import SearchResultGlyph from '../features/search/SearchResultGlyph.svelte';
   import { createSearchPanelEmitter } from '../features/search/searchPanelEmits';
   import { setFolderDragPayload } from '../lib/folderDrag';
+  import { listenPanelGeometryPlaced } from '../lib/panelGeometryIpc';
+  import { MovablePanelChrome, MovablePanelController, PanelHeaderStrip } from '../ui/movablePanel';
   import {
     buildVisibleSearchRows,
     implicitSearchSelectionIndex,
@@ -69,14 +67,6 @@
   const fallbackPolls = createLatest();
   let fallbackToken = fallbackPolls.begin();
   let queryInputSequence = 0;
-  let resizeDrag: {
-    pointerId: number;
-    startX: number;
-    startY: number;
-    startWidth: number;
-    startHeight: number;
-    last: CenteredSearchPanelSize | null;
-  } | null = null;
   let actionTarget = $state.raw<ActionPanelTarget | null>(null);
   // An interim payload may omit the bound row for a moment; nothing runs until it is back.
   let actionTargetPresent = $state(true);
@@ -92,6 +82,10 @@
   const selectedIndex = $derived(panelState.selectedIndex);
   const statusMessage = $derived(panelState.statusMessage);
   const presentation = $derived(panelState.presentation);
+  // Centered search moves and resizes like the other top-bar panels (whole header strip is the handle, five symmetric
+  // rails; Rust applies every step through `set_panel_geometry`). Anchored search stays fixed under the bar: no chrome.
+  const movable = new MovablePanelController();
+  const centeredOnly = $derived({ root: presentation === 'centered' ? movable.root : undefined });
   // Filter after building so activation retains the supplied result index and record key.
   // Reserve rows (beyond the top-N cut) appear only in a specific scope of the centered panel.
   const scopedPanel = $derived(presentation === 'centered' && searchScope !== 'all');
@@ -145,6 +139,8 @@
 
   onMount(() => {
     const unsubscribe = subscribeAll([
+      // Centered only: native placed and showed the panel (anchored search gets no such event).
+      () => listenPanelGeometryPlaced((geometry) => movable.applyPlaced(geometry)),
       () => listenHere<{ requestId: string; response: RunSearchResultActionResponse }>(EVENTS.searchPanelActionResult, ({ payload }) => {
         const pending = pendingActions.get(payload.requestId);
         if (!pending) return;
@@ -184,6 +180,7 @@
     scheduleFallbackPoll(0);
     // The shell hides this window the moment it loses focus: clipboard previews do not stay in memory.
     const dropClipboardRows = () => {
+      movable.flush();
       panelState = withoutClipboardRows(panelState);
       // The shell hides this window on blur: a failed query relay awaiting its retry must not reopen search.
       emitToTopBar.cancelPendingQueryRetry();
@@ -192,6 +189,7 @@
     window.addEventListener('blur', dropClipboardRows);
 
     return () => {
+      movable.flush();
       window.removeEventListener('blur', dropClipboardRows);
       dropPendingActions();
       fallbackPolls.retire();
@@ -529,6 +527,7 @@
   }
 
   function hideCenteredPanelImmediately() {
+    movable.flush();
     optimisticQueryDraft = null;
     queryInput?.blur();
     emitToTopBar.cancelQuery();
@@ -557,45 +556,6 @@
     if (requery) queueQueryEmit(displayedQuery);
   }
 
-  function beginResize(event: PointerEvent) {
-    if (presentation !== 'centered') {
-      return;
-    }
-    event.preventDefault();
-    const size = readCenteredSearchPanelSize();
-    resizeDrag = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startWidth: size.width,
-      startHeight: size.height,
-      last: null
-    };
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  }
-
-  function updateResize(event: PointerEvent) {
-    if (!resizeDrag || resizeDrag.pointerId !== event.pointerId) {
-      return;
-    }
-    const size = writeCenteredSearchPanelSize({
-      width: resizeDrag.startWidth + event.clientX - resizeDrag.startX,
-      height: resizeDrag.startHeight + event.clientY - resizeDrag.startY
-    });
-    resizeDrag.last = size;
-    void resizeSearchPanel(size).catch(() => undefined);
-  }
-
-  /** Rust owns the stored size: commit what the user last saw, once, and only if the drag moved. */
-  function endResize(event: PointerEvent) {
-    if (!resizeDrag || resizeDrag.pointerId !== event.pointerId) {
-      return;
-    }
-    const size = resizeDrag.last;
-    resizeDrag = null;
-    if (size) void resizeSearchPanel({ ...size, commit: true }).catch(() => undefined);
-  }
-
   function searchPanelStatusMessage(message: string, resultCount: number) {
     const trimmed = message.trim();
     if (!trimmed) {
@@ -614,11 +574,17 @@
 <section
   class="search-panel"
   class:search-panel-docked={presentation === 'anchored'}
+  class:js-movable-panel={presentation === 'centered'}
+  class:grab-header={presentation === 'centered'}
+  {@attach centeredOnly.root}
   {@attach panelEnter()}
   {@attach panelExit()}
   aria-label="Search results"
   tabindex="-1"
 >
+  {#if presentation === 'centered'}
+    <PanelHeaderStrip controller={movable} title="Search" closeLabel="Close search" onclose={hideCenteredPanelImmediately} />
+  {/if}
   <header class="search-panel-header" class:search-panel-header-centered={presentation === 'centered'}>
     {#if presentation === 'centered'}
       <div class="search-panel-scope-capsule">
@@ -784,15 +750,8 @@
       </Button>
     </footer>
   {/if}
-  {#if presentation === 'centered'}
-    <button
-      type="button"
-      class="search-resize-grip"
-      aria-label="Resize search panel"
-      onpointerdown={beginResize}
-      onpointermove={updateResize}
-      onpointerup={endResize}
-      onpointercancel={endResize}
-    ></button>
-  {/if}
 </section>
+{#if presentation === 'centered'}
+  <!-- Window chrome (rails, readout, announcement): a sibling, outside the section's panel-enter transform. -->
+  <MovablePanelChrome controller={movable} />
+{/if}

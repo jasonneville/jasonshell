@@ -32,6 +32,7 @@ pub const EVENT_PAYLOADS: &[(&str, &str)] = &[
     (events::SEARCH_PREFILL_REQUESTED, "SearchPrefillRequest"),
     (events::THEME_SELECT_REQUESTED, "ThemeSelectRequest"),
     (events::STACK_BROWSER_OPEN_PATH, "StackOpenPathRequest"),
+    (events::PANEL_GEOMETRY_PLACED, "PanelGeometry"),
 ];
 
 /// The one registration builder: commands plus the shared error and event payload types.
@@ -50,6 +51,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::shell_executor::SearchPrefillRequest>()
         .typ::<crate::shell_executor::ThemeSelectRequest>()
         .typ::<crate::shell_executor::StackOpenPathRequest>()
+        .typ::<crate::panel_geometry::PanelGeometry>()
         .typ::<crate::voice_command::VoiceFeedback>()
         // Payloads of the state-feed topics (`src/lib/stateFeedTopics.ts` types each topic from these).
         .typ::<crate::state_feed::StateFrame>()
@@ -57,6 +59,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::weather::WeatherCity>()
         .typ::<crate::weather::WeatherState>()
         .typ::<crate::weather::WeatherForecast>()
+        .typ::<crate::weather_radar::RadarFrameRef>()
         .typ::<crate::task_windows::TaskbarWindowsSnapshot>()
         .typ::<crate::launchers::PinnedTaskbarLauncher>()
         .typ::<crate::audio::AudioState>()

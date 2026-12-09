@@ -11,11 +11,35 @@
   import CommandRunList from '../features/command-panel/CommandRunList.svelte';
   import UnsavedChangesDialog from '../features/command-panel/UnsavedChangesDialog.svelte';
   import { CommandPanelController, type CommandPanelTab } from '../features/command-panel/commandPanelController.svelte';
+  import { MovablePanelChrome, MovablePanelController, PanelGrabDots, PanelStateChip } from '../ui/movablePanel';
+  import { listenPanelGeometryPlaced } from '../lib/panelGeometryIpc';
+  import { subscribeAll } from '../ipc/subscriptions';
 
   // Composition only: state and behaviour live in the controllers under src/features/command-panel.
   const panel = new CommandPanelController();
   const { reorder, history } = panel;
-  onMount(() => panel.mount());
+  // The header is the move handle; Rust places the window and remembers the committed spot.
+  const movable = new MovablePanelController();
+  onMount(() => {
+    const unmount = panel.mount();
+    const unlisten = subscribeAll([() => listenPanelGeometryPlaced((geometry) => movable.applyPlaced(geometry))]);
+    return () => {
+      unlisten();
+      movable.flush();
+      unmount();
+    };
+  });
+
+  function closePanel() {
+    movable.flush();
+    panel.closePanel();
+  }
+
+  function handleVisibilityChange() {
+    // Hidden by Rust (toggle, blur): send a pending keyboard commit now.
+    if (document.hidden) movable.flush();
+    panel.handleVisibilityChange();
+  }
 
   const paneTabs = [
     { id: 'output', label: 'Output' },
@@ -29,13 +53,14 @@
 </script>
 
 <svelte:window onclick={panel.menu.dismiss} onkeydown={panel.handleKeydown} />
-<svelte:document onvisibilitychange={panel.handleVisibilityChange} />
+<svelte:document onvisibilitychange={handleVisibilityChange} />
 
 <div
   bind:this={panel.panelElement}
   class="command-panel"
   {@attach panelEnter()}
   {@attach panelExit()}
+  {@attach movable.root}
   id="command-panel"
   role="dialog"
   tabindex="-1"
@@ -51,9 +76,12 @@
   onpointerup={panel.resize.stop}
   onpointercancel={panel.resize.cancel}
 >
-  <header class="command-panel-header">
+  <header class="command-panel-header" {@attach movable.handle}>
+    <PanelGrabDots />
     <h1 id="command-panel-title">Quick Commands</h1>
-    <IconButton label="Close quick commands" icon="close" class="command-panel-close-button" onclick={panel.closePanel} />
+    <span class="command-panel-header-spacer" aria-hidden="true"></span>
+    <PanelStateChip controller={movable} />
+    <IconButton label="Close quick commands" icon="close" class="command-panel-close-button" onclick={closePanel} />
   </header>
   {#if panel.panelError}<InlineStatus tone="error">{panel.panelError}</InlineStatus>{/if}
   {#if history.pendingError}<InlineStatus tone="error">{history.pendingError}</InlineStatus>{/if}
@@ -61,7 +89,8 @@
   <p class="command-order-live-region" aria-live="polite" aria-atomic="true">{reorder.liveMessage || panel.announcement}</p>
   <section class="command-panel-layout">
     <CommandList {panel} />
-    <button class="command-list-resize-grip" type="button" aria-label="Resize saved commands pane" onpointerdown={panel.resize.start}></button>
+    <!-- The in-panel list divider (not a window resize): named by its text, so it never reads as a window grip. -->
+    <button class="command-list-resize-grip" type="button" onpointerdown={panel.resize.start}><span class="command-list-resize-grip-label">Resize saved commands pane</span></button>
     <section class="command-editor" aria-label="Command console">
       <div class="command-pane-header" inert={panel.runForm.isOpen}>
         <Tabs class="command-pane-tabs" label="Quick command panels" tabs={paneTabs} value={panel.activeTab} activation="manual" tabId={(id) => `command-tab-${id}`} panelId={(id) => `command-panel-${id}`} onchange={panel.selectPaneTab} />
@@ -128,3 +157,4 @@
     </div>
   {/if}
 </div>
+<MovablePanelChrome controller={movable} />

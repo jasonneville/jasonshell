@@ -162,6 +162,11 @@ impl Queue {
         true
     }
 
+    /// Anything queued, offered, opening or on screen: the notification window must stay alive.
+    pub(crate) fn has_work(&self) -> bool {
+        self.entries().next().is_some()
+    }
+
     fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.current
             .iter()

@@ -9,7 +9,7 @@ export async function publish(payload: SearchPanelPayload) { current = payload; 
 export async function emitTo(_target: unknown, name: string, payload?: unknown) { ledger.push({ name, payload }); }
 export async function invoke(name: string) {
   if (name === 'get_search_panel_payload') return current;
-  if (name === 'hide_search_panel' || name === 'resize_search_panel') { ledger.push({ name }); return null; }
+  if (name === 'hide_search_panel') { ledger.push({ name }); return null; }
   throw new Error(`Search fixture refuses native command ${name}`);
 }
 export const getCurrentWebviewWindow = getCurrentWindow;

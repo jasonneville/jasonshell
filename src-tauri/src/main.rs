@@ -7,8 +7,8 @@ mod atomic_file;
 #[path = "atomic_file_tests.rs"]
 mod atomic_file_tests;
 mod audio;
-mod audio_peak;
 mod audio_panel;
+mod audio_peak;
 mod automation;
 #[cfg(test)]
 #[path = "automation_tier3_tests.rs"]
@@ -59,12 +59,13 @@ mod layout;
 mod lazy_windows;
 mod media_session;
 mod native_release;
-mod network_card;
 #[cfg(test)]
 #[path = "native_release_tests.rs"]
 mod native_release_tests;
+mod network_card;
 mod notification_center;
 mod observability;
+mod panel_geometry;
 mod process_flags;
 mod process_manager;
 #[cfg(windows)]
@@ -136,10 +137,11 @@ mod updater_machine;
 mod updater_stage;
 mod virtual_desktop;
 mod voice_command;
-mod weather;
 #[cfg(test)]
 #[path = "voice_command_tier3_tests.rs"]
 mod voice_command_tier3_tests;
+mod weather;
+mod weather_radar;
 mod webview_recovery;
 mod window_snap;
 #[cfg(test)]
@@ -666,20 +668,6 @@ fn main() {
                 return;
             }
 
-            if window.label() == shell_windows::COMMAND_PANEL_LABEL {
-                match event {
-                    WindowEvent::Resized(size) => command_panel::record_command_panel_resize(
-                        size.width,
-                        size.height,
-                        window.scale_factor().unwrap_or(1.0),
-                    ),
-                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
-                        command_panel::request_command_panel_size_flush();
-                    }
-                    _ => {}
-                }
-            }
-
             if matches!(
                 window.label(),
                 shell_windows::TOP_BAR_LABEL | shell_windows::BOTTOM_BAR_LABEL
@@ -700,6 +688,11 @@ fn main() {
                         settings.search.clipboard_history,
                     );
                 }
+            });
+            // Panel sizes saved before panels became movable move into the `panelGeometry` section, once.
+            let geometry_app = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                panel_geometry::store::migrate_once(&geometry_app);
             });
             // Fonts saved before they were stored locally: restore them in the background.
             custom_fonts::spawn_startup_install(app.handle());
@@ -734,7 +727,7 @@ fn main() {
             // Before any window can subscribe: the state feed hub and its (initially idle) workers.
             state_feed::install(app);
             speech_runtime::bind_feed(app.handle());
-            // Before any window exists: twelve surfaces are created on first use from here.
+            // Before any window exists: every surface but the bars and search is created on first use from here.
             lazy_windows::install(app.handle(), lazy_windows::Hooks::shell())?;
             let theme_app = app.handle().clone();
             app.manage(lazy_windows::Background(Box::new(move || {
@@ -811,8 +804,6 @@ fn main() {
                 windows.bottom.show()?;
             }
 
-            // Last: every state the lazy create path needs (snip runtime, quick-command notification) is managed by now.
-            lazy_windows::schedule_prewarm(app.handle());
             Ok(())
         });
 

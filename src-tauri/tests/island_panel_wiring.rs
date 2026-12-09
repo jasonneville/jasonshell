@@ -162,6 +162,18 @@ fn the_panel_has_no_backdrop_so_it_may_not_query_it() {
 }
 
 #[test]
+fn media_seek_and_volume_commands_are_island_panel_only() {
+    for (name, path) in [
+        ("media_seek", "media_session::media_seek"),
+        ("media_set_volume", "media_session::media_set_volume"),
+        ("media_set_mute", "media_session::media_set_mute"),
+    ] {
+        assert_eq!(windows_of(name), set(&["island-panel"]), "{name}");
+        assert_eq!(command(name).path, path);
+    }
+}
+
+#[test]
 fn media_control_is_callable_from_the_bar_middle_click_and_the_panel_transport_buttons() {
     assert_eq!(
         windows_of("media_control"),
@@ -314,8 +326,8 @@ fn the_window_is_a_lazy_idle_teardown_closing_motion_participant() {
         "IDLE_TEARDOWN_LABELS"
     );
     assert!(
-        !const_list(&lazy, "PREWARM_LABELS").contains(LABEL),
-        "stateless flyouts are never prewarmed"
+        !lazy.contains("PREWARM_LABELS"),
+        "nothing is prewarmed: a stateless flyout is built on its first open"
     );
     let hide = read("src/surface_hide/policy.rs");
     assert!(
@@ -367,13 +379,14 @@ fn every_handler_is_an_async_specta_command_that_authorizes_its_caller() {
 
 #[test]
 fn placement_goes_through_the_pure_function_not_inline_arithmetic() {
-    let source = read("src/island_panel.rs");
+    let source = compact(&read("src/island_panel.rs"));
     assert!(
-        source.contains("mod placement;") && source.contains("placement::panel_rect"),
-        "the glue calls placement::panel_rect with the top bar's outer rect"
+        source.contains("panel_geometry::place(") && source.contains("Anchor::BarItem"),
+        "the glue places through panel_geometry::place with the pill as a bar item anchor"
     );
+    let geometry = read("src/panel_geometry.rs");
     assert!(
-        source.contains("outer_position") && source.contains("outer_size"),
+        geometry.contains("outer_position") && geometry.contains("outer_size"),
         "the top bar's OUTER rect (not the inner client rect) positions the panel"
     );
 }
@@ -431,10 +444,10 @@ fn the_shell_window_height_and_the_placement_height_agree_at_600() {
         shell.contains("pub const ISLAND_PANEL_WIDTH_LOGICAL: f64 = 380.0;"),
         "shell_windows.rs ISLAND_PANEL_WIDTH_LOGICAL stays 380.0"
     );
-    let placement = read("src/island_panel/placement.rs");
+    let bounds = compact(&read("src/panel_geometry/bounds.rs"));
     assert!(
-        placement.contains("pub const PANEL_HEIGHT_LOGICAL: f64 = 600.0;"),
-        "placement.rs PANEL_HEIGHT_LOGICAL must be 600.0"
+        bounds.contains("label:ISLAND_PANEL_LABEL,anchor_label:\"Island\",bounds:bounds((380,600),(380,600),(1600,1200))"),
+        "bounds.rs carries the island default 380x600 (panel_geometry_wiring.rs pins the whole table)"
     );
 }
 
@@ -665,136 +678,40 @@ fn the_generated_bindings_carry_the_tab_the_command_and_the_glance_type() {
     }
 }
 
-// ---- resize_island_panel ---------------------------------------------------------------------------------------
+// ---- movable panel: the island no longer owns resizing or size persistence ------------------------------------------
+// Geometry, bounds, persistence and the single `set_panel_geometry` command live in `panel_geometry*`; see
+// `panel_geometry_wiring.rs` and `panel_geometry_math.rs`.
 
 #[test]
-fn resize_island_panel_is_an_island_panel_only_main_thread_command_with_a_geometry_reason() {
-    let resize = command("resize_island_panel");
-    assert_eq!(
-        resize.windows,
-        vec![LABEL.to_owned()],
-        "only the panel itself"
-    );
-    assert_eq!(resize.path, "island_panel::resize_island_panel");
-    assert_eq!(resize.thread.as_deref(), Some("main"));
-    let raw: serde_json::Value = serde_json::from_str(&read("ipc/commands.json")).unwrap();
-    let entry = raw
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["name"] == "resize_island_panel")
-        .unwrap();
+fn the_island_panel_has_no_native_resize_border_and_no_resize_command_of_its_own() {
+    let shell = read("src/shell_windows.rs");
     assert!(
-        entry["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.starts_with("window-geometry:")),
-        "a main-thread command carries a window-geometry reason"
+        !compact(&shell).contains("resizable:true"),
+        "no lazy window opts in to the OS resize border"
     );
-}
-
-#[test]
-fn resize_island_panel_is_granted_to_the_panel_capability_and_not_the_top_bar() {
+    let island = read("src/island_panel.rs");
+    for gone in [
+        "fn resize_island_panel",
+        "ResizeIslandPanelRequest",
+        "LAST_ANCHOR",
+        "fn queue_size",
+        "fn save_latest",
+    ] {
+        assert!(
+            !island.contains(gone),
+            "island_panel.rs must no longer contain {gone}"
+        );
+    }
+    assert!(
+        windows_of("set_panel_geometry").contains(LABEL),
+        "the island panel resizes and moves through set_panel_geometry"
+    );
     assert!(
         permissions(LABEL)
             .iter()
-            .any(|p| p == "allow-resize-island-panel"),
-        "island-panel capability allows allow-resize-island-panel"
+            .any(|p| p == "allow-set-panel-geometry"),
+        "island-panel capability allows allow-set-panel-geometry"
     );
-    assert!(
-        !permissions("top-bar")
-            .iter()
-            .any(|p| p.contains("resize-island-panel")),
-        "the top bar cannot resize the island panel"
-    );
-    let generated = read("permissions/autogenerated/resize_island_panel.toml");
-    assert!(generated.contains("allow-resize-island-panel"));
-    assert!(generated.contains("commands.allow = [\"resize_island_panel\"]"));
-}
-
-#[test]
-fn resize_island_panel_is_a_sync_specta_command_that_authorizes_first_and_rejects_instead_of_clamping(
-) {
-    let source = read("src/island_panel.rs");
-    let at = source
-        .find("fn resize_island_panel")
-        .expect("fn resize_island_panel");
-    let before = &source[at.saturating_sub(160)..at];
-    assert!(
-        before.contains("#[tauri::command]") && before.contains("specta::specta"),
-        "resize_island_panel attributes"
-    );
-    assert!(
-        !source[at.saturating_sub(40)..at].contains("async"),
-        "a main-thread command is a sync fn"
-    );
-    let body = fn_body(&source[at..], "fn resize_island_panel");
-    let authorize = body.find("authorize").expect("authorizes the caller");
-    assert!(
-        body[..authorize].matches(';').count() <= 1,
-        "authorize is among the first statements"
-    );
-    assert!(
-        body.find("panel_size_in_range").is_some() && body.contains("IpcError::invalid"),
-        "an out-of-range size is rejected with an invalid error"
-    );
-    assert!(
-        compact(&body).contains("authorize(&window,\"resize_island_panel\")"),
-        "authorizes under its own command name"
-    );
-}
-
-#[test]
-fn the_resize_request_is_camel_case_width_height_commit_and_the_commit_goes_through_admission() {
-    let source = read("src/island_panel.rs");
-    let compacted = compact(&source);
-    assert!(compacted.contains("structResizeIslandPanelRequest{"));
-    for field in ["width:u32", "height:u32", "commit:bool"] {
-        assert!(compacted.contains(field), "{field}");
-    }
-    assert!(
-        compacted.contains("graceful_exit::admit_mutation")
-            && compacted.contains("commit_island_panel_size"),
-        "the commit is admitted and saved by Rust"
-    );
-    assert!(
-        compacted.contains("spawn_blocking"),
-        "the save is off the UI thread"
-    );
-}
-
-#[test]
-fn the_commit_is_serialised_latest_wins_and_independent_of_the_geometry_step() {
-    let source = read("src/island_panel.rs");
-    let compacted = compact(&source);
-    assert!(
-        compacted.contains("fnqueue_size(") && compacted.contains("fnsave_latest("),
-        "a latest-wins cell plus a save-lock guarded flush"
-    );
-    assert!(
-        compacted.contains("island_panel_tests.rs"),
-        "the queue has unit tests"
-    );
-    let body = compact(&fn_body(&source, "pub fn resize_island_panel"));
-    assert!(
-        !body.contains("bar_geometry(&app_handle)?") && !body.contains("apply_rect(&panel,rect)?"),
-        "a geometry failure must not return before the commit"
-    );
-    let commit = body.find("commit_panel_size(").expect("commits");
-    let returns_applied = body.rfind("applied").expect("returns the geometry result");
-    assert!(
-        commit < returns_applied,
-        "commit runs before the geometry result is returned"
-    );
-}
-
-#[test]
-fn the_lazy_spec_stays_non_resizable_so_the_window_has_no_os_border() {
-    let shell = read("src/shell_windows.rs");
-    let at = shell
-        .find("label: ISLAND_PANEL_LABEL")
-        .expect("island spec");
-    let spec = &shell[at..shell[at..].find('}').map_or(shell.len(), |end| at + end)];
-    assert!(spec.contains("resizable: false"), "{spec}");
 }
 
 #[test]
@@ -803,16 +720,18 @@ fn the_island_panel_ui_state_section_is_declared_with_its_range_and_reader() {
     for needle in [
         "IslandPanel",
         "fn validate_island_panel",
-        "fn commit_island_panel_size",
         "fn saved_island_panel_size",
-        "ui_state_island_panel_tests.rs",
     ] {
         assert!(source.contains(needle), "ui_state.rs must contain {needle}");
     }
-    let shown = read("src/island_panel.rs");
+    // The legacy section stays readable for the one-time migration into `panelGeometry`, but nothing writes it again.
     assert!(
-        shown.contains("saved_island_panel_size") && shown.contains("cached_snapshot"),
-        "show reads the saved size from the cached snapshot, never the disk"
+        read("src/panel_geometry/store.rs").contains("saved_island_panel_size"),
+        "the migration reads the legacy island size"
+    );
+    assert!(
+        !read("src/island_panel.rs").contains("commit_island_panel_size"),
+        "the island no longer commits its size into the legacy section"
     );
 }
 

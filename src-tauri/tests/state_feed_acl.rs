@@ -438,7 +438,11 @@ fn slice11_topic_island_glance_exists_for_the_top_bar_and_the_island_panel_only(
 fn slice11_generated_capabilities_grant_the_feed_commands_to_both_island_windows() {
     for label in ["island-panel", "top-bar"] {
         let held = capability(label).permissions;
-        for permission in ["allow-subscribe-state", "allow-ack-state", "allow-unsubscribe-state"] {
+        for permission in [
+            "allow-subscribe-state",
+            "allow-ack-state",
+            "allow-unsubscribe-state",
+        ] {
             assert!(
                 held.iter().any(|p| p.contains(permission)),
                 "{label} must hold {permission} to follow island-glance"

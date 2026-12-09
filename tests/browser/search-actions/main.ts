@@ -50,7 +50,6 @@ function run(request: ActionRequest) {
 const handlers = {
   get_search_panel_payload: () => payload,
   hide_search_panel: () => { ledger.push({ kind: 'native', name: 'hide_search_panel' }); },
-  resize_search_panel: () => undefined,
   list_search_result_actions: async (args: { request: { resultId: string; recordKey: string; sequence: number } }) => {
     if (listLatencyMs) await new Promise((resolve) => setTimeout(resolve, listLatencyMs));
     const { resultId, recordKey, sequence } = args.request;
@@ -76,7 +75,7 @@ const handlers = {
 // Commands the generated bindings must know before this fixture can run (Tier 3 item 3).
 const REQUIRED = ['list_search_result_actions', 'run_search_result_action'];
 const missingCommands: string[] = [];
-const ipc = installPageMockIpc({ get_search_panel_payload: handlers.get_search_panel_payload, hide_search_panel: handlers.hide_search_panel, resize_search_panel: handlers.resize_search_panel, relay_shell_event: handlers.relay_shell_event } as never, { label: 'search-panel', strict: false });
+const ipc = installPageMockIpc({ get_search_panel_payload: handlers.get_search_panel_payload, hide_search_panel: handlers.hide_search_panel, relay_shell_event: handlers.relay_shell_event } as never, { label: 'search-panel', strict: false });
 for (const command of REQUIRED) {
   try {
     if (command === 'list_search_result_actions') (ipc.on as (name: string, handler: unknown) => void)(command, handlers.list_search_result_actions);

@@ -62,7 +62,10 @@ fn card() -> NetworkCard {
             text: "WPA3".to_string(),
             shield: true,
         }),
-        rows: vec![row("Band / ch", "5 GHz · 44"), row("DNS", "1.1.1.1, 8.8.8.8")],
+        rows: vec![
+            row("Band / ch", "5 GHz · 44"),
+            row("DNS", "1.1.1.1, 8.8.8.8"),
+        ],
     }
 }
 
@@ -110,7 +113,10 @@ fn a_complete_request_is_valid_and_the_wire_shape_is_camel_case_with_explicit_nu
     let back = serde_json::to_value(&request(card())).unwrap();
     assert_eq!(back["anchorLeft"], json!(1180.0));
     assert_eq!(back["card"]["signalBars"], json!(4));
-    assert_eq!(back["card"]["chip"], json!({ "tone": "neutral", "text": "WPA3", "shield": true }));
+    assert_eq!(
+        back["card"]["chip"],
+        json!({ "tone": "neutral", "text": "WPA3", "shield": true })
+    );
 }
 
 #[test]
@@ -136,7 +142,9 @@ fn unknown_keys_and_missing_keys_are_rejected_at_deserialisation() {
 
 #[test]
 fn every_kind_in_the_set_is_accepted_and_anything_else_is_rejected() {
-    for kind in ["wifi", "ethernet", "cellular", "other", "offline", "unknown"] {
+    for kind in [
+        "wifi", "ethernet", "cellular", "other", "offline", "unknown",
+    ] {
         let mut c = card();
         c.kind = kind.to_string();
         assert_eq!(request(c).validate(), Ok(()), "{kind}");
@@ -166,7 +174,11 @@ fn signal_bars_are_none_or_one_to_four() {
 fn title_and_subtitle_are_bounded_in_chars_and_the_title_is_required() {
     let mut c = card();
     c.title = "é".repeat(MAX_TITLE_CHARS);
-    assert_eq!(request(c).validate(), Ok(()), "96 multibyte chars is fine: the limit counts chars, not bytes");
+    assert_eq!(
+        request(c).validate(),
+        Ok(()),
+        "96 multibyte chars is fine: the limit counts chars, not bytes"
+    );
     let mut c = card();
     c.title = "a".repeat(MAX_TITLE_CHARS + 1);
     assert!(err_of(c).contains("title"));
@@ -188,22 +200,42 @@ fn the_chip_is_optional_with_a_known_tone_and_bounded_text() {
     assert_eq!(request(c).validate(), Ok(()));
     for tone in ["ok", "warn", "neutral"] {
         let mut c = card();
-        c.chip = Some(NetworkCardChip { tone: tone.to_string(), text: "Online".to_string(), shield: false });
+        c.chip = Some(NetworkCardChip {
+            tone: tone.to_string(),
+            text: "Online".to_string(),
+            shield: false,
+        });
         assert_eq!(request(c).validate(), Ok(()), "{tone}");
     }
     for tone in ["", "err", "OK", "danger"] {
         let mut c = card();
-        c.chip = Some(NetworkCardChip { tone: tone.to_string(), text: "Online".to_string(), shield: false });
+        c.chip = Some(NetworkCardChip {
+            tone: tone.to_string(),
+            text: "Online".to_string(),
+            shield: false,
+        });
         assert!(err_of(c).contains("chip"), "{tone:?}");
     }
     let mut c = card();
-    c.chip = Some(NetworkCardChip { tone: "ok".to_string(), text: "x".repeat(MAX_CHIP_CHARS), shield: false });
+    c.chip = Some(NetworkCardChip {
+        tone: "ok".to_string(),
+        text: "x".repeat(MAX_CHIP_CHARS),
+        shield: false,
+    });
     assert_eq!(request(c).validate(), Ok(()));
     let mut c = card();
-    c.chip = Some(NetworkCardChip { tone: "ok".to_string(), text: "x".repeat(MAX_CHIP_CHARS + 1), shield: false });
+    c.chip = Some(NetworkCardChip {
+        tone: "ok".to_string(),
+        text: "x".repeat(MAX_CHIP_CHARS + 1),
+        shield: false,
+    });
     assert!(err_of(c).contains("chip"));
     let mut c = card();
-    c.chip = Some(NetworkCardChip { tone: "ok".to_string(), text: String::new(), shield: false });
+    c.chip = Some(NetworkCardChip {
+        tone: "ok".to_string(),
+        text: String::new(),
+        shield: false,
+    });
     assert!(err_of(c).contains("chip"));
 }
 
@@ -219,7 +251,10 @@ fn rows_are_capped_at_eight_with_bounded_non_empty_label_and_value() {
     c.rows = vec![];
     assert_eq!(request(c).validate(), Ok(()), "header-only card");
     let mut c = card();
-    c.rows = vec![row(&"l".repeat(MAX_LABEL_CHARS), &"v".repeat(MAX_VALUE_CHARS))];
+    c.rows = vec![row(
+        &"l".repeat(MAX_LABEL_CHARS),
+        &"v".repeat(MAX_VALUE_CHARS),
+    )];
     assert_eq!(request(c).validate(), Ok(()));
     let mut c = card();
     c.rows = vec![row(&"l".repeat(MAX_LABEL_CHARS + 1), "v")];
@@ -237,7 +272,14 @@ fn rows_are_capped_at_eight_with_bounded_non_empty_label_and_value() {
 
 #[test]
 fn control_characters_are_rejected_in_every_string_but_ordinary_unicode_is_fine() {
-    for bad in ["a\nb", "a\tb", "a\u{0}b", "a\u{7f}b", "a\u{1b}[31mb", "a\rb"] {
+    for bad in [
+        "a\nb",
+        "a\tb",
+        "a\u{0}b",
+        "a\u{7f}b",
+        "a\u{1b}[31mb",
+        "a\rb",
+    ] {
         let mut c = card();
         c.title = bad.to_string();
         assert!(err_of(c).contains("title"), "title {bad:?}");
@@ -245,7 +287,11 @@ fn control_characters_are_rejected_in_every_string_but_ordinary_unicode_is_fine(
         c.subtitle = bad.to_string();
         assert!(err_of(c).contains("subtitle"), "subtitle {bad:?}");
         let mut c = card();
-        c.chip = Some(NetworkCardChip { tone: "ok".to_string(), text: bad.to_string(), shield: false });
+        c.chip = Some(NetworkCardChip {
+            tone: "ok".to_string(),
+            text: bad.to_string(),
+            shield: false,
+        });
         assert!(err_of(c).contains("chip"), "chip {bad:?}");
         let mut c = card();
         c.rows = vec![row(bad, "v")];
@@ -294,23 +340,37 @@ fn the_open_event_payload_wraps_the_card_under_a_single_card_key() {
     let payload = NetworkCardOpenPayload { card: card() };
     let value = serde_json::to_value(&payload).unwrap();
     let object = value.as_object().expect("an object");
-    assert_eq!(object.keys().collect::<Vec<_>>(), ["card"], "exactly one top-level key");
+    assert_eq!(
+        object.keys().collect::<Vec<_>>(),
+        ["card"],
+        "exactly one top-level key"
+    );
     assert_eq!(value["card"], serde_json::to_value(card()).unwrap());
     assert_eq!(value["card"]["title"], json!("Home-5G"));
     assert_eq!(value["card"]["signalBars"], json!(4));
-    assert!(value.get("title").is_none(), "the card fields are not at the top level");
+    assert!(
+        value.get("title").is_none(),
+        "the card fields are not at the top level"
+    );
 }
 
 #[test]
 fn the_open_event_payload_serialises_to_the_shared_fixture_the_renderer_consumes() {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/network-card-open-payload.json");
-    let fixture: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("shared fixture exists")).expect("fixture parses");
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures/network-card-open-payload.json");
+    let fixture: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("shared fixture exists"))
+            .expect("fixture parses");
     let card = NetworkCard {
         kind: "wifi".to_string(),
         signal_bars: Some(3),
         title: "Home-5G".to_string(),
         subtitle: "Connected · 26 m".to_string(),
-        chip: Some(NetworkCardChip { tone: "neutral".to_string(), text: "WPA3".to_string(), shield: true }),
+        chip: Some(NetworkCardChip {
+            tone: "neutral".to_string(),
+            text: "WPA3".to_string(),
+            shield: true,
+        }),
         rows: vec![
             row("Band / ch", "5 GHz · 44"),
             row("Standard", "Wi-Fi 6"),
@@ -322,11 +382,21 @@ fn the_open_event_payload_serialises_to_the_shared_fixture_the_renderer_consumes
             row("Adapter", "Intel(R) Wi-Fi 6 AX201 160MHz"),
         ],
     };
-    assert_eq!(serde_json::to_value(NetworkCardOpenPayload { card: card.clone() }).unwrap(), fixture);
+    assert_eq!(
+        serde_json::to_value(NetworkCardOpenPayload { card: card.clone() }).unwrap(),
+        fixture
+    );
     // The fixture is also a card Rust accepts end to end (same values the top bar would send).
-    let request = ShowNetworkCardRequest { anchor_left: 0.0, anchor_width: 0.0, card };
+    let request = ShowNetworkCardRequest {
+        anchor_left: 0.0,
+        anchor_width: 0.0,
+        card,
+    };
     assert_eq!(request.validate(), Ok(()));
-    assert!(fixture.get("card").is_some() && fixture.get("kind").is_none(), "wrapped in {{ card }}, never the bare card");
+    assert!(
+        fixture.get("card").is_some() && fixture.get("kind").is_none(),
+        "wrapped in {{ card }}, never the bare card"
+    );
 }
 
 #[test]
@@ -341,24 +411,50 @@ fn fit_height_is_finite_checked_and_clamped_to_the_card_bounds() {
     assert_eq!(clamp_fit_height(361.0), Ok(360.0));
     assert_eq!(clamp_fit_height(1.0e9), Ok(360.0));
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(clamp_fit_height(bad).unwrap_err().contains("heightLogical"), "{bad}");
+        assert!(
+            clamp_fit_height(bad).unwrap_err().contains("heightLogical"),
+            "{bad}"
+        );
     }
 }
 
 #[test]
 fn the_fit_request_wire_shape_is_strict() {
-    let ok: FitNetworkCardRequest = serde_json::from_value(json!({ "heightLogical": 143.0 })).unwrap();
+    let ok: FitNetworkCardRequest =
+        serde_json::from_value(json!({ "heightLogical": 143.0 })).unwrap();
     assert_eq!(ok.height_logical, 143.0);
-    assert!(serde_json::from_value::<FitNetworkCardRequest>(json!({ "heightLogical": 1.0, "width": 2 })).is_err());
+    assert!(serde_json::from_value::<FitNetworkCardRequest>(
+        json!({ "heightLogical": 1.0, "width": 2 })
+    )
+    .is_err());
     assert!(serde_json::from_value::<FitNetworkCardRequest>(json!({})).is_err());
-    assert!(serde_json::from_value::<FitNetworkCardRequest>(json!({ "heightLogical": "tall" })).is_err());
+    assert!(
+        serde_json::from_value::<FitNetworkCardRequest>(json!({ "heightLogical": "tall" }))
+            .is_err()
+    );
 }
 
 #[test]
 fn a_show_never_resizes_a_visible_card_and_a_fresh_show_reuses_the_last_fit() {
-    assert_eq!(show_height_physical(true, 180, Some(220), 360), 180, "visible: keep the current fitted height");
+    assert_eq!(
+        show_height_physical(true, 180, Some(220), 360),
+        180,
+        "visible: keep the current fitted height"
+    );
     assert_eq!(show_height_physical(true, 180, None, 360), 180);
-    assert_eq!(show_height_physical(false, 360, Some(220), 360), 220, "hidden + remembered fit");
-    assert_eq!(show_height_physical(false, 90, Some(220), 360), 220, "the stale window height is ignored");
-    assert_eq!(show_height_physical(false, 90, None, 360), 360, "hidden + nothing remembered: the default");
+    assert_eq!(
+        show_height_physical(false, 360, Some(220), 360),
+        220,
+        "hidden + remembered fit"
+    );
+    assert_eq!(
+        show_height_physical(false, 90, Some(220), 360),
+        220,
+        "the stale window height is ignored"
+    );
+    assert_eq!(
+        show_height_physical(false, 90, None, 360),
+        360,
+        "hidden + nothing remembered: the default"
+    );
 }

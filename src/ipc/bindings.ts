@@ -146,6 +146,15 @@ export const commands = {
 	maximizeTaskWindow: (hwnd: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("maximize_task_window", { hwnd }, options),
 	/**  Plays, pauses or skips the chosen media session. Top bar and island panel only; refused once the exit is accepted. */
 	mediaControl: (action: MediaAction, options?: InvokeOptions) => __TAURI_INVOKE<void>("media_control", { action }, options),
+	/**  Seeks the chosen media session to `position_ms` (clamped to its duration). Island panel only. */
+	mediaSeek: (positionMs: number | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("media_seek", { positionMs }, options),
+	/**  Mutes or unmutes the media app's mixer volume. Island panel only. */
+	mediaSetMute: (muted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("media_set_mute", { muted }, options),
+	/**
+	 *  Sets the media app's mixer volume (0..=100, clamped) and unmutes it. Island panel only; superseded values of a
+	 *  fast drag are skipped.
+	 */
+	mediaSetVolume: (percent: number | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("media_set_volume", { percent }, options),
 	migrateUiStateIfAbsent: (request: MigrateUiStateRequest, options?: InvokeOptions) => __TAURI_INVOKE<MigrateUiStateResponse>("migrate_ui_state_if_absent", { request }, options),
 	newStackFolder: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_folder", { parent, name }, options),
 	newStackTextFile: (parent: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_text_file", { parent }, options),
@@ -200,13 +209,6 @@ export const commands = {
 	reportShellSurfaceRuntimeMetrics: (metrics: FrontendSurfaceMetrics, options?: InvokeOptions) => __TAURI_INVOKE<ShellSurfaceRuntimeMetrics>("report_shell_surface_runtime_metrics", { metrics }, options),
 	requestShellExit: (options?: InvokeOptions) => __TAURI_INVOKE<void>("request_shell_exit", undefined, options),
 	requestTaskbarWindowsRefresh: (options?: InvokeOptions) => __TAURI_INVOKE<void>("request_taskbar_windows_refresh", undefined, options),
-	/**
-	 *  Resizes the open panel to `width` x `height` logical px, keeping it centred on the pill and one margin below the
-	 *  bar. A size outside the range is rejected, never clamped. A panel that is not showing has nothing to resize; a
-	 *  `commit` still saves the (valid) size so a flush that lands just after the close is not lost.
-	 */
-	resizeIslandPanel: (request: ResizeIslandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_island_panel", { request }, options),
-	resizeSearchPanel: (request: ResizeSearchPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_search_panel", { request }, options),
 	resizeShellBar: (request: ResizeShellBarRequest, options?: InvokeOptions) => __TAURI_INVOKE<ResizeShellBarResponse>("resize_shell_bar", { request }, options),
 	resizeStackPopup: (width: number | null, height: number | null, persist: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StackPopupLogicalSize>("resize_stack_popup", { width, height, persist }, options),
 	resizeStackTerminal: (sessionId: string, cols: number, rows: number, pixelWidth: number | null, pixelHeight: number | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("resize_stack_terminal", { sessionId, cols, rows, pixelWidth, pixelHeight }, options),
@@ -219,7 +221,6 @@ export const commands = {
 	runSearchQuickCommand: (request: RunSearchQuickCommandRequest, options?: InvokeOptions) => __TAURI_INVOKE<SearchQuickCommandRunResult>("run_search_quick_command", { request }, options),
 	runSearchResultAction: (request: SearchActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<RunSearchResultActionResponse>("run_search_result_action", { request }, options),
 	runTaskWindowAction: (request: RunTaskWindowActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("run_task_window_action", { request }, options),
-	saveCommandPanelSize: (widthPhysical: number, heightPhysical: number, options?: InvokeOptions) => __TAURI_INVOKE<ShellSettings>("save_command_panel_size", { widthPhysical, heightPhysical }, options),
 	saveQuickCommandsSettings: (quickCommands: QuickCommandsSettings, options?: InvokeOptions) => __TAURI_INVOKE<QuickCommandsSettings>("save_quick_commands_settings", { quickCommands }, options),
 	saveShellBarHeight: (request: SaveShellBarHeightRequest, options?: InvokeOptions) => __TAURI_INVOKE<ShellBarSettingsResponse>("save_shell_bar_height", { request }, options),
 	saveShellBarLock: (request: SaveShellBarLockRequest, options?: InvokeOptions) => __TAURI_INVOKE<ShellBarSettingsResponse>("save_shell_bar_lock", { request }, options),
@@ -247,6 +248,13 @@ export const commands = {
 	 */
 	setIslandPage: (page: WeatherTab, options?: InvokeOptions) => __TAURI_INVOKE<number>("set_island_page", { page }, options),
 	setMasterVolume: (request: SetAudioVolumeRequest, options?: InvokeOptions) => __TAURI_INVOKE<AudioState>("set_master_volume", { request }, options),
+	/**
+	 *  Moves and resizes the calling panel. The label is the window's own (never the payload) and must be one of the
+	 *  movable panels; the search panel only while it is centered. Sizes and the centre are clamped, never rejected; a
+	 *  non-finite centre is. A panel that is not showing has nothing to move, but a `commit` still saves, so a flush that
+	 *  lands just after the close is not lost.
+	 */
+	setPanelGeometry: (request: SetPanelGeometryRequest, options?: InvokeOptions) => __TAURI_INVOKE<PanelGeometry>("set_panel_geometry", { request }, options),
 	setProcessManagerTab: (openGeneration: SafeU64, tabRevision: SafeU64, tab: ProcessManagerTab, options?: InvokeOptions) => __TAURI_INVOKE<ProcessManagerContext>("set_process_manager_tab", { openGeneration, tabRevision, tab }, options),
 	/**
 	 *  Creates the panel on first use. Resolves once it is shown (`Ok`), or immediately when a
@@ -265,6 +273,10 @@ export const commands = {
 	 *  when a hide overtook the open (the banner queue is then released again).
 	 */
 	showCommandPanel: (request: ShowCommandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_command_panel", { request }, options),
+	/**
+	 *  Creates the overlay on first use, then places and shows it next to the calling bar's click. A
+	 *  hide that arrived after this show (IPC order) means it must not open anything.
+	 */
 	showContextMenuOverlay: (request: ContextMenuOverlayShowRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_context_menu_overlay", { request }, options),
 	/**  Opens (or, with `toggle`, closes) the panel under the pill. */
 	showIslandPanel: (request: ShowIslandPanelRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("show_island_panel", { request }, options),
@@ -395,6 +407,8 @@ export const commands = {
 	unsubscribeState: (topic: StateTopic, owner: SafeU64, options?: InvokeOptions) => __TAURI_INVOKE<void>("unsubscribe_state", { topic, owner }, options),
 	/**  Fetches the forecast for coordinates. Island panel only; air quality is best effort. */
 	weatherForecast: (latitude: number | null, longitude: number | null, options?: InvokeOptions) => __TAURI_INVOKE<WeatherForecast>("weather_forecast", { latitude, longitude }, options),
+	/**  The newest radar frames (oldest first) as `{ time, id }`. Island panel only; no arguments, no coordinates. */
+	weatherRadarFrames: (options?: InvokeOptions) => __TAURI_INVOKE<RadarFrameRef[]>("weather_radar_frames", undefined, options),
 	/**  Searches cities by name. Island panel only; the query goes to the geocoding host and is never kept. */
 	weatherSearchCities: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<WeatherCity[]>("weather_search_cities", { query }, options),
 	writeStackTerminal: (sessionId: string, input: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("write_stack_terminal", { sessionId, input }, options),
@@ -539,10 +553,11 @@ export type Bounds = {
 
 export type CanonicalHotkeyBinding = string;
 
-export type CenteredSearchPanelRequest = {
-	width: number | null,
-	height: number | null,
-};
+/**
+ *  The centered panel's size and place come from `panel_geometry` (its remembered geometry or the default), so the
+ *  request carries nothing; an older renderer's `width`/`height` fields are ignored.
+ */
+export type CenteredSearchPanelRequest = Record<string, never>;
 
 export type CommandSnapshot = {
 	command: string,
@@ -937,6 +952,21 @@ export type MediaSession = {
 	canPlayPause: boolean,
 	canNext: boolean,
 	canPrevious: boolean,
+	/**  Elapsed time at `position_updated_at_ms`; `null` for an unknown or live timeline. */
+	positionMs: number | null,
+	/**  Track length; `null` when the app reports no usable range (live stream, nothing loaded). */
+	durationMs: number | null,
+	/**  Wall-clock Unix epoch ms of the timeline's last update, so the renderer can extrapolate while playing. */
+	positionUpdatedAtMs: number | null,
+	/**  The app accepts seeks and the duration is known. */
+	canSeek: boolean,
+	/**
+	 *  A live stream: no timeline range but a running position (see [`is_live_timeline`]). `false` for an app that
+	 *  reports no timeline at all.
+	 */
+	isLive: boolean,
+	/**  The media app's own mixer volume; `null` when no audio session matches the app. */
+	volume: MediaVolume | null,
 };
 
 export type MediaSnapshot = {
@@ -945,6 +975,12 @@ export type MediaSnapshot = {
 
 /**  GSMTC `PlaybackStatus`, lowercase on the wire. */
 export type MediaStatus = "closed" | "opened" | "changing" | "stopped" | "playing" | "paused" | "unknown";
+
+/**  The source app's Windows per-app mixer state: `percent` is an integer in `0..=100`. */
+export type MediaVolume = {
+	percent: number,
+	muted: boolean,
+};
 
 export type Memory = {
 	totalBytes: Sample<number>,
@@ -1117,6 +1153,37 @@ export type PackageIdentityStatus = {
 export type PackageIdentitySummary = {
 	available: boolean,
 	summary: string | null,
+};
+
+/**  Size range and default of one panel (logical px). `min <= default <= max`. */
+export type PanelBounds = {
+	minWidth: number,
+	minHeight: number,
+	maxWidth: number,
+	maxHeight: number,
+	defaultWidth: number,
+	defaultHeight: number,
+};
+
+/**  The geometry a panel has (after clamping), with the facts the renderer needs to draw its chrome. */
+export type PanelGeometry = {
+	centerX: number | null,
+	width: number,
+	height: number,
+	/**  The centre of the bar item the panel docks under. */
+	anchorCenterX: number | null,
+	/**  Where the panel sits when docked: the anchor centre clamped for the current width. */
+	dockCenterX: number | null,
+	workLeft: number | null,
+	workRight: number | null,
+	/**  The widest and tallest the panel can be right now (its maximum or the room the work area leaves). */
+	maxWidth: number,
+	maxHeight: number,
+	bounds: PanelBounds,
+	anchorLabel: string,
+	docked: boolean,
+	/**  A remembered centre had to move to fit the work area (only ever set by `place`). */
+	adjusted: boolean,
 };
 
 export type PayloadSnapshot = {
@@ -1335,6 +1402,13 @@ export type QuickLaunchPanelShowArgs = {
 	rows: QuickLaunchPanelRow[],
 };
 
+/**  One radar frame the renderer can request as `jsmap://rv/<id>/{z}/{x}/{y}`. */
+export type RadarFrameRef = {
+	/**  Unix seconds of the radar frame. */
+	time: number,
+	id: string,
+};
+
 export type Rect = {
 	x: number | null,
 	y: number | null,
@@ -1351,24 +1425,6 @@ export type RedactedDiagnosticEvent = {
 export type RememberedValue = {
 	name: string,
 	value: string,
-};
-
-/**  A logical size the renderer's resize grip asks for. */
-export type ResizeIslandPanelRequest = {
-	width: number,
-	height: number,
-	/**  The drag or key burst ended: also remember this size for the next open. */
-	commit: boolean,
-};
-
-export type ResizeSearchPanelRequest = {
-	width: number | null,
-	height: number | null,
-	/**
-	 *  True once, at pointer up, with the final size: Rust then saves it as the remembered panel size.
-	 *  Intermediate drag sizes resize the window only.
-	 */
-	commit?: boolean,
 };
 
 export type ResizeShellBarRequest = {
@@ -1729,6 +1785,15 @@ export type SetAudioVolumeRequest = {
 	volumePercent: number | null,
 };
 
+/**  What the renderer asks for (logical px; `center_x` relative to the top-bar monitor's left edge). */
+export type SetPanelGeometryRequest = {
+	centerX: number | null,
+	width: number,
+	height: number,
+	/**  The gesture ended: also remember this geometry for the next open. */
+	commit: boolean,
+};
+
 export type ShellActionKind = "status" | "listQuickCommands" | "listThemes" | "providers" | "showSearch" | "toggleTerminal" | "toggleStackBrowser" | "toggleQuickCommands" | 
 /**
  *  Opens the Settings window. The wire name avoids the word "settings" on purpose: no registry
@@ -1785,7 +1850,12 @@ export type ShellUiSettings = {
 	lockBottomBarHeight?: boolean,
 	topBarHeightLogical?: number | null,
 	bottomBarHeightLogical?: number | null,
+	/**
+	 *  Deprecated: the command panel's size now lives in the `panelGeometry` UI-state section. Kept only so older
+	 *  files still load; read once by the `panel_geometry::store` migration and never written by the panel again.
+	 */
 	commandPanelWidthLogical?: number | null,
+	/**  Deprecated: see `command_panel_width_logical`. */
 	commandPanelHeightLogical?: number | null,
 	/**
 	 *  Opt-in bottom task strips on every non-primary monitor (PRD-25 / WIN-23). Off by default; files written
@@ -2675,7 +2745,7 @@ export type UiStateSection = {
 	value?: unknown | null,
 };
 
-export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel" | "weather" | "islandPanel";
+export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel" | "weather" | "islandPanel" | "panelGeometry";
 
 /**  What every renderer sees: the sections plus how trustworthy they are. */
 export type UiStateSnapshot = {
@@ -2694,8 +2764,13 @@ export type UiStateSnapshot = {
 	searchPanel: UiStateSection,
 	/**  Saved cities and units of the island weather tab; written only through `save_weather_state`. */
 	weather: UiStateSection,
-	/**  Saved logical size of the island panel; written only by Rust (`resize_island_panel` commit). */
+	/**
+	 *  Saved logical size of the island panel from before movable panels; read only by the one-time migration
+	 *  into `panel_geometry` and never written again.
+	 */
 	islandPanel: UiStateSection,
+	/**  Remembered size and place of the movable panels; written only by Rust (`set_panel_geometry` commits). */
+	panelGeometry: UiStateSection,
 };
 
 export type UpdaterStatus = { state: "disabled"; currentVersion: string; reason: DisabledReason; message: string } | { state: "idle"; currentVersion: string } | { state: "checking" } | { state: "upToDate"; currentVersion: string } | { state: "available"; currentVersion: string; version: string; notes: string | null; sizeBytes: number | null } | { state: "downloading"; currentVersion: string; version: string; downloadedBytes: number; totalBytes: number | null } | { state: "readyToInstall"; currentVersion: string; version: string } | { state: "installing"; currentVersion: string; version: string } | { state: "error"; currentVersion: string; code: ErrorCode; message: string };
@@ -2750,6 +2825,11 @@ export type WeatherState = {
 	activeCityId: string | null,
 	units: WeatherUnits,
 	lastTab: WeatherTab,
+	/**
+	 *  The graph's share of the Weather tab's radar/graph room (0 < x < 1); absent until the user moves the splitter.
+	 *  Absent keys keep legacy six-key files byte-identical.
+	 */
+	radarSplit?: number | null,
 };
 
 export type WeatherTab = "media" | "weather";
@@ -2941,6 +3021,9 @@ export const COMMAND_NAMES = {
 	markNotificationsRead: "mark_notifications_read",
 	maximizeTaskWindow: "maximize_task_window",
 	mediaControl: "media_control",
+	mediaSeek: "media_seek",
+	mediaSetMute: "media_set_mute",
+	mediaSetVolume: "media_set_volume",
 	migrateUiStateIfAbsent: "migrate_ui_state_if_absent",
 	newStackFolder: "new_stack_folder",
 	newStackTextFile: "new_stack_text_file",
@@ -2975,8 +3058,6 @@ export const COMMAND_NAMES = {
 	reportShellSurfaceRuntimeMetrics: "report_shell_surface_runtime_metrics",
 	requestShellExit: "request_shell_exit",
 	requestTaskbarWindowsRefresh: "request_taskbar_windows_refresh",
-	resizeIslandPanel: "resize_island_panel",
-	resizeSearchPanel: "resize_search_panel",
 	resizeShellBar: "resize_shell_bar",
 	resizeStackPopup: "resize_stack_popup",
 	resizeStackTerminal: "resize_stack_terminal",
@@ -2988,7 +3069,6 @@ export const COMMAND_NAMES = {
 	runSearchQuickCommand: "run_search_quick_command",
 	runSearchResultAction: "run_search_result_action",
 	runTaskWindowAction: "run_task_window_action",
-	saveCommandPanelSize: "save_command_panel_size",
 	saveQuickCommandsSettings: "save_quick_commands_settings",
 	saveShellBarHeight: "save_shell_bar_height",
 	saveShellBarLock: "save_shell_bar_lock",
@@ -3007,6 +3087,7 @@ export const COMMAND_NAMES = {
 	setDoNotDisturb: "set_do_not_disturb",
 	setIslandPage: "set_island_page",
 	setMasterVolume: "set_master_volume",
+	setPanelGeometry: "set_panel_geometry",
 	setProcessManagerTab: "set_process_manager_tab",
 	showAudioPanel: "show_audio_panel",
 	showCalendarPanel: "show_calendar_panel",
@@ -3080,6 +3161,8 @@ export const COMMAND_NAMES = {
 	unpinStackFolder: "unpin_stack_folder",
 	unsubscribeState: "unsubscribe_state",
 	weatherForecast: "weather_forecast",
+	weatherMapResource: "weather_map_resource",
+	weatherRadarFrames: "weather_radar_frames",
 	weatherSearchCities: "weather_search_cities",
 	writeStackTerminal: "write_stack_terminal",
 } as const;
@@ -3181,6 +3264,9 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"mark_notifications_read": ["notification-center"],
 	"maximize_task_window": ["task-preview"],
 	"media_control": ["island-panel", "top-bar"],
+	"media_seek": ["island-panel"],
+	"media_set_mute": ["island-panel"],
+	"media_set_volume": ["island-panel"],
 	"migrate_ui_state_if_absent": ["bottom-bar", "settings-panel", "top-bar"],
 	"new_stack_folder": ["stack-popup"],
 	"new_stack_text_file": ["stack-popup"],
@@ -3215,8 +3301,6 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"report_shell_surface_runtime_metrics": ["bottom-bar", "top-bar"],
 	"request_shell_exit": ["settings-panel"],
 	"request_taskbar_windows_refresh": ["bottom-bar", "task-gallery", "task-preview"],
-	"resize_island_panel": ["island-panel"],
-	"resize_search_panel": ["search-panel"],
 	"resize_shell_bar": ["bottom-bar", "top-bar"],
 	"resize_stack_popup": ["stack-popup"],
 	"resize_stack_terminal": ["terminal-panel"],
@@ -3228,7 +3312,6 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"run_search_quick_command": ["top-bar"],
 	"run_search_result_action": ["top-bar"],
 	"run_task_window_action": ["bottom-bar"],
-	"save_command_panel_size": [],
 	"save_quick_commands_settings": ["command-panel"],
 	"save_shell_bar_height": ["bottom-bar", "top-bar"],
 	"save_shell_bar_lock": ["settings-panel"],
@@ -3247,6 +3330,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"set_do_not_disturb": ["notification-center"],
 	"set_island_page": ["top-bar"],
 	"set_master_volume": ["audio-panel"],
+	"set_panel_geometry": ["command-panel", "island-panel", "process-manager", "search-panel", "settings-panel", "speech-history-panel", "terminal-panel"],
 	"set_process_manager_tab": ["process-manager"],
 	"show_audio_panel": ["top-bar"],
 	"show_calendar_panel": ["top-bar"],
@@ -3310,7 +3394,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"subscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "network-card", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"suggest_stack_paths": ["stack-popup"],
 	"surface_closed_ack": ["audio-panel", "calendar-panel", "command-panel", "island-panel", "notification-center", "process-manager", "quick-launch-panel", "search-panel", "settings-panel", "speech-history-panel", "tray-panel"],
-	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "island-panel", "network-card", "notification-center", "process-manager", "quick-launch-panel", "settings-panel", "speech-history-panel", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
+	"surface_ready": ["audio-panel", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "network-card", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "tray-panel"],
 	"sync_task_gallery_thumbnails": ["task-gallery"],
 	"take_quick_command_notification_target": ["command-panel"],
 	"toggle_stack_popup": ["top-bar"],
@@ -3320,6 +3404,8 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"unpin_stack_folder": ["top-bar"],
 	"unsubscribe_state": ["audio-panel", "bottom-bar", "calendar-panel", "command-panel", "context-menu-overlay", "island-panel", "network-card", "notification-center", "process-manager", "quick-command-notification", "quick-launch-panel", "search-panel", "secondary-bar-*", "settings-panel", "speech-history-panel", "speech-indicator", "stack-popup", "task-gallery", "task-preview", "terminal-panel", "top-bar", "tray-panel"],
 	"weather_forecast": ["island-panel"],
+	"weather_map_resource": ["island-panel"],
+	"weather_radar_frames": ["island-panel"],
 	"weather_search_cities": ["island-panel"],
 	"write_stack_terminal": ["terminal-panel"],
 };
@@ -3348,6 +3434,7 @@ export const EVENTS = {
 	notificationCenterOpenCommandPanel: "notification-center:open-command-panel",
 	islandPanelOpen: "island-panel:open",
 	islandPanelClosed: "island-panel:closed",
+	panelGeometryPlaced: "panel-geometry:placed",
 	networkCardOpen: "network-card:open",
 	networkCardClosed: "network-card:closed",
 	networkCardHover: "network-card:hover",
@@ -3420,4 +3507,5 @@ export interface EventPayloads {
 	"search:prefill-requested": SearchPrefillRequest;
 	"theme:select-requested": ThemeSelectRequest;
 	"stack-browser:open-path": StackOpenPathRequest;
+	"panel-geometry:placed": PanelGeometry;
 }

@@ -9,11 +9,14 @@ param(
   [int]$StaleDays = 2,
   # Scratch dirs (leaked per-test temp roots) older than this are always removed.
   [int]$ScratchMaxAgeHours = 24,
+  # Total time per run to wait for in-progress builds before giving up (shared across all checks).
+  [int]$BusyWaitMinutes = 40,
   [switch]$DryRun
 )
 
 # pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\clean-target.ps1 [-DryRun] [-MaxSizeGB 40]
-# Registered daily by scripts\register-target-cleanup-task.ps1.
+# Registered every 4 h by scripts\register-target-cleanup-task.ps1. Over the cap the whole target
+# is wiped, so a full Blaze build above the cap is wiped again at the next cycle (by design).
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $logDir = Join-Path $env:LOCALAPPDATA 'JasonShell'
@@ -65,6 +68,8 @@ function Remove-StaleArtifactSets {
   param([string]$ProfileDir)
   $deps = Join-Path $ProfileDir 'deps'
   if (-not (Test-Path -LiteralPath $deps)) { return }
+  # Wait for idle BEFORE scanning: a set rebuilt during the wait must not be judged by old mtimes.
+  if (Assert-NotBusy 'before stale prune') { return 0L }
   $cutoff = (Get-Date).AddDays(-$StaleDays)
   # Key on the 16-hex unit hash alone: it is unique per unit and sidesteps `lib` prefixes
   # (deps files are `lib<crate>-<hash>.rlib`, dirs are `<crate>-<hash>`).
@@ -103,7 +108,6 @@ function Remove-StaleArtifactSets {
 
   $stale = @($newest.Keys | Where-Object { $workspace.Contains($_) -and $newest[$_] -lt $cutoff })
   if (-not $stale) { return 0L }
-  if (Assert-NotBusy 'before stale prune') { return 0L }
   $staleSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$stale)
   $bytes = 0L
   foreach ($key in $stale) {
@@ -134,15 +138,38 @@ function Remove-StaleArtifactSets {
   return $bytes
 }
 
-# Never delete under an active build or a running dev app (`jason-shell` package, `snip-*` helper
-# bins). rust-analyzer is deliberately not listed: it runs whenever an editor is open.
-# Returns $true (and logs) when busy. Dry runs never count as busy.
+# Never delete under an active build. Busy = a compiler/linker process, or a cargo process whose
+# command line is a build-type subcommand. An idle `cargo run` / `tauri dev` and the running
+# `jason-shell` app stay up for days and do NOT count (blocking on them meant the cleanup never
+# ran); their open files (the app exe) are locked, so deletes just skip them.
+# rust-analyzer is deliberately not listed: it runs whenever an editor is open.
+function Get-BuildProcesses {
+  $tools = @(Get-Process -Name rustc, 'ra-jit-rustc', 'clippy-driver', rustdoc, 'build-script-*', link, 'lld-link', 'rust-lld' -ErrorAction SilentlyContinue)
+  # Only cargo.exe itself, and only its first subcommand (args after `cargo run --` are ignored;
+  # long-lived helpers like cargo-watch are not matched — their child cargo.exe is).
+  $cargo = @(Get-CimInstance Win32_Process -Filter "Name='cargo.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match '^"?[^"]*?cargo(\.exe)?"?\s+(\+\S+\s+)?(build|b|check|c|test|t|clippy|doc|bench|install|rustc|nextest)(\s|$)' })
+  @($tools.Name) + @($cargo.Name)
+}
+
+# One wait budget for the whole run ($BusyWaitMinutes total), so waits plus the wipe fit inside
+# the task's 2h limit. Idle = two clean polls 10 s apart (cargo has short gaps between rustc
+# invocations). Returns $true (and logs) if still busy. Dry runs never count as busy.
+$script:busyDeadline = (Get-Date).AddMinutes($BusyWaitMinutes)
 function Assert-NotBusy {
   param([string]$Stage)
   if ($DryRun) { return $false }
-  $busy = Get-Process -Name cargo, rustc, 'cargo-*', 'ra-jit-rustc', 'jason-shell', 'snip-*' -ErrorAction SilentlyContinue
-  if (-not $busy) { return $false }
-  Write-CleanupLog ("SKIP {0}: build/app running ({1})" -f $Stage, (($busy.Name | Sort-Object -Unique) -join ', '))
+  while ($true) {
+    $busy = Get-BuildProcesses
+    if (-not $busy) {
+      Start-Sleep -Seconds 10
+      $busy = Get-BuildProcesses
+      if (-not $busy) { return $false }
+    }
+    if ((Get-Date) -ge $script:busyDeadline) { break }
+    Start-Sleep -Seconds 60
+  }
+  Write-CleanupLog ("SKIP {0}: still building after the {1} min wait budget ({2})" -f $Stage, $BusyWaitMinutes, (($busy | Sort-Object -Unique) -join ', '))
   return $true
 }
 

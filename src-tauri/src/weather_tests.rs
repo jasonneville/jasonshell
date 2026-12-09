@@ -1064,6 +1064,18 @@ fn the_state_type_rejects_unknown_keys_missing_keys_and_bad_enums() {
     }
 }
 
+#[test]
+fn the_state_type_keeps_the_optional_radar_split_and_omits_it_when_absent() {
+    let with_split = json!({ "version": 1, "cities": [], "defaultCityId": null, "activeCityId": null, "units": "auto", "lastTab": "media", "radarSplit": 0.4 });
+    let state: WeatherState = serde_json::from_value(with_split.clone()).unwrap();
+    assert_eq!(state.radar_split, Some(0.4));
+    assert_eq!(serde_json::to_value(&state).unwrap(), with_split);
+    let legacy = json!({ "version": 1, "cities": [], "defaultCityId": null, "activeCityId": null, "units": "auto", "lastTab": "media" });
+    let state: WeatherState = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(state.radar_split, None);
+    assert_eq!(serde_json::to_value(&state).unwrap(), legacy);
+}
+
 // ---- state write seam -------------------------------------------------------------------------
 
 struct TempFile(std::path::PathBuf);

@@ -3,7 +3,7 @@
     | 'clear' | 'night' | 'partly' | 'partly-night' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm'
     | 'media' | 'weather' | 'chevron-left' | 'chevron-right' | 'star' | 'star-outline' | 'up' | 'down' | 'close'
     | 'search' | 'offline' | 'plus' | 'drop'
-    | 'm-temp' | 'm-precip' | 'm-wind' | 'm-uv' | 'm-hum' | 'm-aqi' | 'm-cloud';
+    | 'm-temp' | 'm-precip' | 'm-wind' | 'm-uv' | 'm-hum' | 'm-aqi' | 'm-cloud' | 'm-radar';
 </script>
 
 <script lang="ts">
@@ -102,6 +102,9 @@
     <path class="stroke" d="M3 13c0-6 4-9.5 10-10-.5 6-4 10-10 10zM3 13l5-5" />
   {:else if name === 'm-cloud'}
     <path class="stroke" d="M4.5 13h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.4 7.6 2.7 2.7 0 0 0 4.5 13z" />
+  {:else if name === 'm-radar'}
+    <circle class="stroke" cx="8" cy="8" r="6" />
+    <path class="stroke" d="M8 8l4.2-4.2M8 4.5a3.5 3.5 0 1 0 3.5 3.5" />
   {:else if name === 'star' || name === 'star-outline'}
     <path class={name === 'star' ? 'star' : 'stroke'} d="M8 2.2l1.75 3.6 3.95.55-2.86 2.77.68 3.93L8 11.2l-3.52 1.85.68-3.93L2.3 6.35l3.95-.55z" />
   {/if}

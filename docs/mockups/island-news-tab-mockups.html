@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island: News tab directions</title>
+<style>
+  /* Dark only. Page chrome follows docs/mockups conventions; panel values mirror src/ui/tokens.css stand-ins used in
+     island-media-scrubber-volume-mockups.html (380x600 window, 16px tab padding, carousel header, --js-* has-backdrop roles).
+     No network requests: outlets, headlines and thumbnails are placeholders (topic-hued gradients). */
+  :root {
+    color-scheme: dark;
+    --bg: #090c13; --text: #eef3ff; --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7); --subtle: rgba(222, 230, 248, 0.5);
+    --overlay: rgba(255, 255, 255, 0.055); --border: rgba(227, 235, 255, 0.14); --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #f2a65e; --on-accent: #23140a; --ok: #5cd695; --err: #ff7789; --warn: #ffc66b;
+    --r-md: 8px; --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --js-space-0-5: 2px; --js-space-1: 4px; --js-space-1-5: 6px; --js-space-2: 8px; --js-space-3: 12px; --js-space-4: 16px; --js-space-5: 20px;
+    --js-radius-sm: 4px; --js-radius-md: 8px; --js-radius-lg: 12px; --js-radius-full: 999px;
+    --js-duration-fast: 120ms; --js-duration-normal: 160ms; --js-duration-slow: 200ms;
+    --js-fg-strong: #ffffff; --js-fg: rgb(255 255 255 / 0.94); --js-fg-muted: rgb(255 255 255 / 0.9); --js-fg-subtle: rgb(255 255 255 / 0.72);
+    --js-fg-faint: rgb(255 255 255 / 0.56);
+    --js-fill-control: rgb(255 255 255 / 0.14); --js-fill-subtle: rgb(255 255 255 / 0.06); --js-fill-hover: rgb(255 255 255 / 0.11);
+    --js-fill-pressed: rgb(255 255 255 / 0.22); --js-stroke-soft: rgb(255 255 255 / 0.12);
+    --js-surface-flyout: #12151e; --js-color-border: rgba(227, 235, 255, 0.16);
+    --news-ink: #0f1420; --news-glow: rgba(242, 166, 94, .10); --news-glow2: rgba(120, 150, 255, .10);
+    --sheet-bg: #171c28;
+  }
+  @media (prefers-reduced-motion: reduce) { :root { --js-duration-fast: 1ms; --js-duration-normal: 1ms; --js-duration-slow: 1ms; } }
+  html.rm { --js-duration-fast: 1ms; --js-duration-normal: 1ms; --js-duration-slow: 1ms; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+  svg { stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  .page { max-width: 1440px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 1040px; }
+  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; max-width: 1180px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent); }
+  .toc a.rec { color: var(--accent); border-color: rgba(242, 166, 94, .5); }
+
+  .controls { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 16px -24px 0; padding: 10px 24px;
+              background: rgba(9, 12, 19, .94); border-bottom: 1px solid var(--border-soft); backdrop-filter: blur(8px); }
+  .controls .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin-right: 4px; }
+  .cbtn { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 3px 11px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .cbtn:hover { color: var(--text); border-color: var(--accent); }
+  .cbtn[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+  .readout { font: 11px var(--mono); color: var(--subtle); }
+
+  section.concept { margin-top: 56px; scroll-margin-top: 64px; }
+  .concept-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .concept-head .num { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+  .concept-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag.rec { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .why { margin: 0 0 14px; color: var(--muted); max-width: 1080px; }
+  .layout { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  .spec { display: grid; gap: 10px; flex: 1 1 320px; max-width: 520px; }
+  .spec div { border-left: 2px solid var(--border); padding-left: 10px; font-size: 12px; color: var(--muted); }
+  .spec h4 { margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; }
+  .spec .r { border-color: rgba(92, 214, 149, .5); }
+  .spec .w { border-color: rgba(255, 119, 137, .5); }
+  .cell { display: grid; gap: 6px; }
+  .cell-note { margin: 0 0 0 2px; font: 11px var(--mono); color: var(--subtle); }
+  .wide-row { margin-top: 22px; overflow-x: auto; padding-bottom: 6px; }
+
+  /* ===================== island panel ===================== */
+  .panel { position: relative; width: 380px; height: 600px; border-radius: var(--r-lg); overflow: hidden; isolation: isolate; flex: none;
+           background: var(--js-surface-flyout); border: 1px solid var(--js-color-border);
+           box-shadow: 0 18px 48px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .065);
+           color: var(--js-fg); display: flex; flex-direction: column; gap: var(--js-space-2); padding: var(--js-space-3) 0 0; }
+  .panel.wide { width: 760px; }
+  .panel.xwide { width: 1100px; height: 640px; }
+  .backdrop { position: absolute; inset: 0; z-index: 0; pointer-events: none;
+              background: radial-gradient(120% 60% at 15% -10%, var(--news-glow), transparent 60%),
+                          radial-gradient(90% 50% at 100% 0%, var(--news-glow2), transparent 60%), var(--news-ink); }
+  .car { position: relative; z-index: 1; display: grid; gap: var(--js-space-0-5); padding-inline: var(--js-space-3); }
+  .car-h { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto minmax(0, 1fr) 10px; align-items: center; column-gap: 6px; min-height: 28px; padding-inline: 4px; }
+  .grab { width: 2px; height: 2px; margin: 0 0 6px 2px; border-radius: 50%; background: rgba(255,255,255,.5); box-shadow: 4px 0 rgba(255,255,255,.5), 0 4px rgba(255,255,255,.5), 4px 4px rgba(255,255,255,.5), 0 8px rgba(255,255,255,.5), 4px 8px rgba(255,255,255,.5); }
+  .nb { color: var(--js-fg-subtle); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: 6px; }
+  .nb.nx { justify-self: end; color: var(--js-fg-faint); }
+  .car h3 { margin: 0; color: var(--js-fg-strong); font-size: 16px; line-height: 22px; font-weight: 600; }
+  .dots { display: flex; gap: 4px; justify-content: center; }
+  .dot { width: 24px; height: 18px; border-radius: 999px; display: grid; place-items: center; color: var(--js-fg-subtle); }
+  .dot.on { width: 40px; background: var(--js-fill-control); color: var(--js-fg-strong); }
+  .tabpanel { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 var(--js-space-4) var(--js-space-3);
+              container: island / inline-size; }
+  .tab { display: flex; flex-direction: column; gap: var(--js-space-2); height: 100%; min-height: 0; width: 100%; max-inline-size: 26rem; margin-inline: auto; }
+  @container island (min-width: 518px) { .tab { max-inline-size: none; } }
+
+  /* shared atoms */
+  .row-h { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+  .spacer { flex: 1; }
+  .sg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 999px; background: var(--js-fill-subtle); border: 1px solid var(--js-stroke-soft); }
+  .sg button { border: 0; background: transparent; border-radius: 999px; min-height: 24px; padding: 0 10px; font-size: 12px; color: var(--js-fg-subtle); cursor: pointer; }
+  .sg button[aria-selected='true'], .sg button[aria-pressed='true'] { background: var(--js-fill-control); color: var(--js-fg-strong); font-weight: 600; }
+  .sg button:hover { color: var(--js-fg-strong); }
+  .ib { width: 28px; height: 28px; border-radius: 8px; border: 0; background: transparent; display: inline-grid; place-items: center; color: var(--js-fg-subtle); cursor: pointer; }
+  .ib:hover { background: var(--js-fill-hover); color: var(--js-fg-strong); }
+  .ib[aria-pressed='true'] { background: var(--js-fill-control); color: var(--js-fg-strong); }
+  .rail { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; flex: none;
+          mask-image: linear-gradient(90deg, #000 88%, transparent); }
+  .rail::-webkit-scrollbar { display: none; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 11px; border-radius: 999px; cursor: pointer;
+          border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); color: var(--js-fg-muted); font-size: 12px; white-space: nowrap; }
+  .chip:hover { background: var(--js-fill-hover); color: var(--js-fg-strong); }
+  .chip[aria-pressed='true'] { background: var(--js-fill-control); border-color: rgb(255 255 255 / .3); color: var(--js-fg-strong); font-weight: 600; }
+  .chip.sug { border-style: dashed; border-color: rgba(242, 166, 94, .65); color: #ffd6b0; background: rgba(242, 166, 94, .08); }
+  .chip.off { color: var(--js-fg-faint); text-decoration: line-through; }
+  .chip .k { font-size: 10.5px; color: var(--js-fg-faint); font-weight: 400; }
+  .chip .pinmark { color: var(--accent); }
+  .lbl-sm { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--js-fg-faint); font-weight: 600; }
+  .feed { list-style: none; margin: 0; padding: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 2px;
+          scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; }
+  .story { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 4px 6px; align-items: start; padding: 8px 6px 8px 8px; border-radius: 10px; }
+  .story:hover { background: var(--js-fill-subtle); }
+  .story .open { all: unset; cursor: pointer; display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; border-radius: 6px; }
+  .story .open.nt { grid-template-columns: minmax(0, 1fr); }
+  .story .open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .thumb { width: 48px; height: 48px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); display: grid; place-items: center; color: rgb(255 255 255 / .55); }
+  .meta-l { display: flex; align-items: center; gap: 5px; font-size: 11px; line-height: 15px; color: var(--js-fg-subtle); min-width: 0; white-space: nowrap; }
+  .meta-l .o { color: var(--js-fg-muted); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .meta-l .sep::before { content: '·'; }
+  .hl { margin: 1px 0 0; font-size: 13px; line-height: 18px; color: var(--js-fg-strong); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sum { margin: 2px 0 0; font-size: 12px; line-height: 17px; color: var(--js-fg-subtle); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .xbadge { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: #c9d6ff; border: 1px solid rgba(160, 185, 255, .45); border-radius: 999px; padding: 0 6px; line-height: 15px; }
+  .pbadge { font-size: 10.5px; color: #ffd6b0; }
+  .acts { grid-column: 1 / 3; padding-left: 58px; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .act { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--js-stroke-soft); background: rgb(0 0 0 / .18); color: var(--js-fg-muted); font-size: 11.5px; cursor: pointer; }
+  .act:hover { background: var(--js-fill-hover); color: var(--js-fg-strong); }
+  .act.neg { color: #ffd2d8; }
+  .whyline { grid-column: 1 / 3; padding-left: 58px; margin: 0; font-size: 11.5px; color: #c9d6ff; display: flex; gap: 6px; align-items: flex-start; }
+  .foot { flex: none; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--js-fg-faint); border-top: 1px solid var(--js-stroke-soft); padding-top: 8px; }
+  .foot .lk { all: unset; cursor: pointer; color: var(--js-fg-subtle); text-decoration: underline; text-underline-offset: 2px; }
+  .foot .lk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .live-dot.paused { background: var(--warn); }
+  .bar { height: 4px; border-radius: 99px; background: rgb(255 255 255 / .1); position: relative; overflow: hidden; }
+  .bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--accent); }
+  .bar.neg i { background: #8aa0d6; }
+  .sw { position: relative; width: 32px; height: 18px; border-radius: 99px; border: 1px solid rgb(255 255 255 / .3); background: rgb(255 255 255 / .08); cursor: pointer; flex: none; padding: 0; }
+  .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--js-fg-subtle); transition: transform var(--js-duration-fast); }
+  .sw[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
+  .sw[aria-checked='true']::after { transform: translateX(14px); background: var(--on-accent); }
+  .empty { padding: 24px 12px; text-align: center; color: var(--js-fg-subtle); font-size: 12px; }
+
+  /* bottom sheet (transparency / tune / outlets) */
+  .scrim { position: absolute; inset: 0; z-index: 4; background: rgb(4 6 10 / .5); }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; max-height: 82%; display: flex; flex-direction: column; gap: 10px;
+           background: var(--sheet-bg); border-top: 1px solid var(--js-color-border); border-radius: 14px 14px 0 0; padding: 12px 16px 14px;
+           box-shadow: 0 -16px 40px rgb(0 0 0 / .5); }
+  .sheet h4 { margin: 0; font-size: 14px; color: var(--js-fg-strong); font-weight: 600; }
+  .sheet .scroll { overflow-y: auto; min-height: 0; display: grid; gap: 10px; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; padding-right: 2px; }
+  .sheet p.note { margin: 0; font-size: 11.5px; color: var(--js-fg-subtle); }
+  .wrow { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12px; min-height: 28px; }
+  .wrow .nm { color: var(--js-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wrow .btns { display: flex; gap: 2px; }
+  .wrow .btns .ib { width: 26px; height: 26px; }
+  .sheet .btnrow { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pbtn { min-height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); color: var(--js-fg-muted); font-size: 12px; cursor: pointer; }
+  .pbtn:hover { background: var(--js-fill-hover); color: var(--js-fg-strong); }
+  .pbtn.danger { color: #ffd2d8; border-color: rgba(255, 119, 137, .35); }
+  .pbtn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+
+  /* ===== A: chip rail + ranked feed ===== */
+  .a-side { display: none; }
+  @container island (min-width: 678px) {
+    .a { display: grid; grid-template-columns: 210px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 18px; }
+    .a > .a-top { grid-column: 2; }
+    .a > .rail { display: none; }
+    .a > .feed { grid-column: 2; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+    .a > .foot { grid-column: 1 / 3; }
+    .a-side { display: flex; flex-direction: column; gap: 10px; grid-row: 1 / 3; grid-column: 1; overflow-y: auto; min-height: 0; padding-right: 4px; border-right: 1px solid var(--js-stroke-soft); scrollbar-width: thin; }
+    .a > .feed .story { background: var(--js-fill-subtle); }
+    .a > .feed .story.lead { grid-column: 1 / -1; }
+    .a > .feed .story.lead .open { grid-template-columns: 120px minmax(0, 1fr); }
+    .a > .feed .story.lead .acts, .a > .feed .story.lead .whyline { padding-left: 130px; }
+    .a > .feed .story.lead .thumb { width: 120px; height: 84px; }
+    .a > .feed .story.lead .hl { font-size: 15px; line-height: 21px; }
+  }
+  .a-side .it { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; align-items: center; font-size: 12px; min-height: 26px; padding: 0 6px; border-radius: 6px; cursor: pointer; border: 0; background: transparent; text-align: left; color: var(--js-fg-muted); }
+  .a-side .it:hover { background: var(--js-fill-hover); }
+  .a-side .it[aria-pressed='true'] { background: var(--js-fill-control); color: var(--js-fg-strong); font-weight: 600; }
+  .a-side .ol { display: flex; align-items: center; gap: 8px; font-size: 12px; min-height: 26px; color: var(--js-fg-muted); padding: 0 6px; }
+  .a-side .ol .nm { flex: 1; }
+
+  /* ===== B: sub-tabs ===== */
+  .b-top { display: flex; }
+  .b-top .sg { width: 100%; }
+  .b-top .sg button { flex: 1; }
+  .rank { font: 600 15px/18px var(--mono); color: var(--js-fg-faint); width: 48px; text-align: center; padding-top: 6px; }
+  .ocard { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 10px; border-radius: 10px; background: var(--js-fill-subtle); border: 1px solid var(--js-stroke-soft); }
+  .ocard .av { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; font: 700 11px var(--mono); color: #fff; }
+  .ocard .nm { font-weight: 600; color: var(--js-fg-strong); font-size: 13px; }
+  .ocard .sub { font-size: 11px; color: var(--js-fg-subtle); }
+  .ocard .latest { grid-column: 2 / 4; font-size: 12px; color: var(--js-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ocard.dis { opacity: .55; }
+  .addo { border: 1px dashed var(--js-stroke-soft); background: transparent; border-radius: 10px; min-height: 36px; color: var(--js-fg-subtle); cursor: pointer; font-size: 12px; }
+  @container island (min-width: 678px) { .b .feed.ogrid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; } }
+
+  /* ===== C: constellation ===== */
+  .c-map { position: relative; flex: none; height: 196px; border-radius: 12px; background: radial-gradient(circle at 50% 55%, rgb(255 255 255 / .05), transparent 70%); border: 1px solid var(--js-stroke-soft); overflow: hidden; }
+  .c-map .ring-g { position: absolute; left: 50%; top: 52%; border: 1px dashed rgb(255 255 255 / .08); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+  .bub { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; border: 1px solid rgb(255 255 255 / .18); display: grid; place-items: center; cursor: pointer;
+         font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / .5); padding: 0; transition: width var(--js-duration-slow), height var(--js-duration-slow); }
+  .bub.pin { box-shadow: 0 0 0 2px var(--accent); }
+  .bub.sug { border: 2px dashed var(--accent); }
+  .bub.mut { filter: grayscale(1) brightness(.6); text-decoration: line-through; }
+  .bub[aria-pressed='true'] { box-shadow: 0 0 0 2px #fff, 0 0 18px rgb(255 255 255 / .35); }
+  .bub .pl { position: absolute; top: -4px; right: -4px; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 16px; text-shadow: none; }
+  .c-leg { position: absolute; left: 8px; bottom: 6px; font-size: 10.5px; color: var(--js-fg-faint); }
+  .c-sel { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: none; min-height: 28px; font-size: 12px; color: var(--js-fg-subtle); }
+  @container island (min-width: 678px) {
+    .c { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 18px; }
+    .c .c-map { grid-row: 1 / 3; height: auto; }
+    .c .c-sel { grid-column: 2; }
+    .c .feed { grid-column: 2; }
+    .c .foot { grid-column: 1 / 3; }
+  }
+
+  /* ===== D: story stack ===== */
+  .d-card { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: rgb(0 0 0 / .22); border: 1px solid var(--js-stroke-soft); }
+  .d-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .d-img { flex: 0 1 132px; min-height: 64px; position: relative; }
+  .d-img .xbadge, .d-img .pbadge2 { position: absolute; left: 10px; top: 10px; background: rgb(0 0 0 / .45); }
+  .d-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
+  .d-body .hl { font-size: 17px; line-height: 23px; -webkit-line-clamp: 2; flex: none; }
+  .d-body .sum { -webkit-line-clamp: 2; font-size: 12.5px; line-height: 18px; flex: none; }
+  .d-acts { display: flex; gap: 6px; margin-top: 4px; }
+  .d-acts .pbtn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .d-nav { display: flex; align-items: center; gap: 6px; flex: none; }
+  .d-pips { display: flex; gap: 3px; flex: 1; justify-content: center; }
+  .d-pips i { width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / .22); }
+  .d-pips i.on { width: 16px; border-radius: 99px; background: #fff; }
+  .d-pips i.x { background: rgba(160, 185, 255, .6); }
+  .d-next { flex: none; display: grid; gap: 2px; }
+  .d-next .story { padding: 5px 6px; }
+  .d-next .open { grid-template-columns: 36px minmax(0, 1fr) !important; }
+  .d-next .thumb { width: 36px; height: 36px; }
+  .d-next .hl { -webkit-line-clamp: 1; font-size: 12.5px; }
+  @container island (min-width: 678px) {
+    .d { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 18px; }
+    .d .d-card { grid-row: 2; }
+    .d .d-nav { grid-row: 3; grid-column: 1; }
+    .d .d-next { grid-row: 1 / 4; grid-column: 2; align-content: start; overflow-y: auto; }
+    .d .d-next .hl { -webkit-line-clamp: 2; }
+    .d .d-img { flex: 1 1 220px; }
+    .d .d-body .hl { -webkit-line-clamp: 3; }
+    .d .d-body .sum { -webkit-line-clamp: 3; }
+  }
+
+  /* ===== E: briefing ===== */
+  .e-head { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 12px; align-items: center; flex: none; padding: 4px 2px; }
+  .e-ring { width: 56px; height: 56px; position: relative; }
+  .e-ring svg { width: 56px; height: 56px; transform: rotate(-90deg); }
+  .e-ring .trk { fill: none; stroke: rgb(255 255 255 / .12); stroke-width: 3.4; }
+  .e-ring .fl { fill: none; stroke: var(--accent); stroke-width: 3.4; transition: stroke-dasharray var(--js-duration-slow); }
+  .e-ring b { position: absolute; inset: 0; display: grid; place-items: center; font: 600 13px var(--mono); color: #fff; }
+  .e-head h4 { margin: 0; font-size: 15px; color: var(--js-fg-strong); }
+  .e-head p { margin: 0; font-size: 11.5px; color: var(--js-fg-subtle); }
+  .e-list { list-style: none; margin: 0; padding: 2px; display: grid; gap: 5px; overflow-y: auto; flex: 1 1 auto; min-height: 0; align-content: start; counter-reset: b; scrollbar-width: thin; }
+  .e-item { display: grid; grid-template-columns: 22px minmax(0, 1fr) 28px; gap: 1px 8px; padding: 7px 6px 7px 10px; border-radius: 10px; background: var(--js-fill-subtle); border: 1px solid var(--js-stroke-soft); }
+  .e-item .n { font: 600 13px/18px var(--mono); color: var(--js-fg-faint); }
+  .e-item.done .n { color: var(--ok); }
+  .e-item.done .hl { color: var(--js-fg-subtle); }
+  .e-item.wild { border-color: rgba(160, 185, 255, .35); border-style: dashed; }
+  .e-item .open { all: unset; cursor: pointer; display: grid; gap: 2px; grid-column: 2; }
+  .e-item .open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .e-item .whyc { grid-column: 2 / 4; font-size: 11px; color: var(--js-fg-faint); }
+  @container island (min-width: 678px) { .e .e-list { grid-template-columns: 1fr 1fr; } .e .e-item:first-child { grid-column: 1 / -1; } }
+
+  /* ===== F: mixer ===== */
+  .f-mix { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 4px; align-content: start; padding: 2px 4px 2px 2px; scrollbar-width: thin; }
+  .mrow { display: grid; grid-template-columns: 70px minmax(0, 1fr) 30px; gap: 8px; align-items: center; min-height: 30px; font-size: 12px; }
+  .mrow .nm { color: var(--js-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mrow .nm.man::after { content: ' •'; color: var(--accent); }
+  .trackw { position: relative; height: 24px; display: grid; align-items: center; }
+  .trackw .mid { position: absolute; left: 50%; top: 7px; bottom: 7px; width: 1px; background: rgb(255 255 255 / .25); pointer-events: none; }
+  .trackw .lt { position: absolute; top: 3px; bottom: 3px; width: 2px; background: #c9d6ff; border-radius: 1px; pointer-events: none; transform: translateX(-1px); }
+  input[type=range].rng { -webkit-appearance: none; appearance: none; width: 100%; height: 24px; background: transparent; margin: 0; cursor: pointer; }
+  input[type=range].rng::-webkit-slider-runnable-track { height: 4px; border-radius: 99px; background: linear-gradient(90deg, rgba(138,160,214,.6), rgb(255 255 255 / .1) 50%, rgba(242,166,94,.7)); }
+  input[type=range].rng::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #fff; margin-top: -5px; box-shadow: 0 1px 4px rgb(0 0 0 / .5); }
+  input[type=range].rng::-moz-range-track { height: 4px; border-radius: 99px; background: rgb(255 255 255 / .14); }
+  input[type=range].rng::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 0; }
+  input[type=range].rng.xp::-webkit-slider-runnable-track { background: linear-gradient(90deg, rgb(255 255 255 / .12), rgba(160,185,255,.7)); }
+  .f-ex { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 11.5px; color: var(--js-fg-subtle); padding: 6px 8px; border-radius: 10px; background: rgba(160, 185, 255, .07); border: 1px solid rgba(160, 185, 255, .2); }
+  .f-ex label { grid-column: 1 / 4; font-size: 12px; color: var(--js-fg-muted); display: flex; justify-content: space-between; }
+  .f-prev { flex: none; display: grid; gap: 2px; border-top: 1px solid var(--js-stroke-soft); padding-top: 6px; list-style: none; margin: 0; padding-left: 0; }
+  .f-prev .story { grid-template-columns: 36px minmax(0, 1fr) auto; padding: 4px 6px; }
+  .f-prev .thumb { width: 36px; height: 36px; }
+  .f-prev .hl { -webkit-line-clamp: 1; font-size: 12.5px; }
+  .f-prev .sc { font: 10.5px var(--mono); color: var(--js-fg-faint); padding-top: 4px; }
+  @container island (min-width: 678px) {
+    .f { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-template-rows: auto auto minmax(0, 1fr); column-gap: 18px; row-gap: 8px; }
+    .f > .row-h { grid-column: 1; }
+    .f .f-ex { grid-column: 1; }
+    .f .f-mix { grid-column: 1; }
+    .f .rail { grid-column: 2; grid-row: 1; }
+    .f .f-prev { grid-column: 2; grid-row: 2 / 4; border-top: 0; padding-top: 0; overflow-y: auto; align-content: start; }
+    .f .f-prev .hl { -webkit-line-clamp: 2; }
+  }
+
+  /* ===== G: coverage clusters ===== */
+  .g-card { border-radius: 12px; background: var(--js-fill-subtle); border: 1px solid var(--js-stroke-soft); padding: 10px 10px 8px; display: grid; gap: 6px; }
+  .g-card .hl { font-size: 14px; line-height: 19px; }
+  .g-top { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 8px; }
+  .g-cov { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11px; color: var(--js-fg-subtle); white-space: nowrap; }
+  .xbadge { white-space: nowrap; }
+  .avs { display: flex; }
+  .avs span { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font: 700 7.5px var(--mono); color: #fff; box-shadow: 0 0 0 2px #141a26; margin-left: -4px; }
+  .avs span:first-child { margin-left: 0; }
+  .g-ang { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .g-ang button { all: unset; cursor: pointer; display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; font-size: 12px; padding: 4px 6px; border-radius: 6px; color: var(--js-fg-muted); }
+  .g-ang button:hover { background: var(--js-fill-hover); }
+  .g-ang button:focus-visible { outline: 2px solid var(--accent); }
+  .g-ang .on { color: var(--js-fg-subtle); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .g-ang .pref { color: #ffd6b0; }
+  .g-tog { all: unset; cursor: pointer; font-size: 11.5px; color: var(--js-fg-subtle); justify-self: start; padding: 2px 4px; border-radius: 4px; }
+  .g-tog:focus-visible { outline: 2px solid var(--accent); }
+  .divm { display: flex; gap: 2px; height: 6px; flex: 1; max-width: 90px; }
+  .divm i { flex: 1; border-radius: 2px; }
+  @container island (min-width: 678px) { .g .feed { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; } }
+
+  /* ===== H: headline ticker list ===== */
+  .h-sec { display: grid; gap: 0; }
+  .h-sh { all: unset; cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px; border-radius: 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: var(--js-fg-subtle); position: sticky; top: 0; background: #121826; z-index: 1; }
+  .h-sh:focus-visible { outline: 2px solid var(--accent); }
+  .h-sh .cnt { font-family: var(--mono); color: var(--js-fg-faint); font-weight: 400; }
+  .h-sh .sw8 { width: 8px; height: 8px; border-radius: 2px; }
+  .h-sh > svg:last-child { margin-left: auto; transition: transform var(--js-duration-fast); }
+  .h-sh[aria-expanded='false'] > svg:last-child { transform: rotate(-90deg); }
+  .h-ln { all: unset; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 28px; padding: 0 6px 0 20px; border-radius: 6px; font-size: 12.5px; color: var(--js-fg); }
+  .h-ln:hover { background: var(--js-fill-hover); }
+  .h-ln:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .h-ln .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .h-ln .r { font: 10.5px var(--mono); color: var(--js-fg-faint); }
+  .h-ln.read { color: var(--js-fg-faint); }
+  @container island (min-width: 678px) { .h .feed { grid-template-columns: 1fr 1fr; column-gap: 14px; } }
+
+  /* ===== top-bar pill glance ===== */
+  .tb { width: 560px; height: 40px; border-radius: 10px; background: #0b0e15; border: 1px solid var(--border-soft); display: grid; place-items: center; position: relative; }
+  .tb::before { content: ''; position: absolute; left: 12px; width: 80px; height: 8px; border-radius: 4px; background: rgb(255 255 255 / .06); box-shadow: 380px 0 rgb(255 255 255 / .06); }
+  .cap { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px 0 8px; border-radius: 999px; max-width: 12rem; font-size: 12px; color: #fff;
+         background: linear-gradient(90deg, #3a2a1c, #151a28); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); overflow: hidden; }
+  .cap .pips { display: flex; gap: 2px; }
+  .cap .pips i { width: 4px; height: 4px; border-radius: 50%; background: rgb(255 255 255 / .35); }
+  .cap .pips i.on { width: 8px; border-radius: 9px; background: #fff; }
+  .cap .gt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 6.25rem; }
+  .cap .mq { overflow: hidden; max-width: 6.25rem; mask-image: linear-gradient(90deg, transparent, #000 10%, #000 88%, transparent); }
+  .cap .mq span { display: inline-block; white-space: nowrap; animation: mq 14s linear infinite; padding-left: 100%; }
+  @keyframes mq { to { transform: translateX(-100%); } }
+  @media (prefers-reduced-motion: reduce) { .cap .mq span { animation: none; padding-left: 0; } }
+  html.rm .cap .mq span { animation: none; padding-left: 0; }
+  .cap .nb2 { font: 600 10px var(--mono); background: var(--accent); color: var(--on-accent); border-radius: 99px; padding: 0 5px; }
+  .pill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 16px; }
+  .pill-grid .card { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); padding: 12px; display: grid; gap: 8px; font-size: 12px; color: var(--muted); }
+  .pill-grid .card b { color: var(--strong); }
+
+  /* algorithm + table */
+  .algo { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px; }
+  @media (max-width: 980px) { .algo { grid-template-columns: 1fr; } }
+  .algo ol { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; }
+  .algo ol b { color: var(--text); }
+  pre.formula { margin: 10px 0 0; padding: 12px; border-radius: var(--r-md); background: #0d111a; border: 1px solid var(--border-soft); font: 12px/1.6 var(--mono); color: #dfe7ff; white-space: pre-wrap; }
+  .wtable { border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); padding: 12px; display: grid; gap: 6px; font-size: 12px; }
+  .wtable .wr { display: grid; grid-template-columns: 80px minmax(0, 1fr) 48px 74px; gap: 8px; align-items: center; }
+  .wtable .bi { position: relative; height: 8px; background: rgb(255 255 255 / .06); border-radius: 4px; }
+  .wtable .bi::before { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: rgb(255 255 255 / .3); }
+  .wtable .bi i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .wtable .st { font: 10.5px var(--mono); color: var(--subtle); }
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--muted); }
+  table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+  table.cmp th { color: var(--text); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  table.cmp td:first-child { color: var(--strong); font-weight: 600; white-space: nowrap; }
+  table.cmp tr.rec td { background: rgba(242, 166, 94, .06); }
+  .score { font-family: var(--mono); color: var(--text); }
+
+  @media (forced-colors: active) {
+    .backdrop, .thumb, .d-img { forced-color-adjust: none; background: Canvas !important; }
+    .chip, .act, .pbtn, .sg, .ocard, .g-card, .e-item, .sheet, .bub { border: 1px solid ButtonText; }
+    .chip[aria-pressed='true'], .sg button[aria-selected='true'], .sg button[aria-pressed='true'], .bub[aria-pressed='true'] { outline: 2px solid Highlight; }
+    .chip.sug, .bub.sug, .e-item.wild { border-style: dashed; }
+    .sw[aria-checked='true'] { background: Highlight; }
+    .bar i, .wtable .bi i { background: Highlight !important; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>Island panel: News tab (8 directions)</h1>
+  <p>A third island tab for top stories that the user can filter by outlet and by interest, with on-device interest learning that <b style="color:var(--text)">boosts but never walls off</b>. Every panel below is rendered from one shared ranking model, so feedback in any direction (open a story, More / Less like this, pin, mute, outlet toggles) moves the learned weights and reorders every panel. Use the bar below to simulate decay or reset.</p>
+  <div class="notes">
+    <b>Placement:</b> News becomes tab 3, after Media and Weather. Media leads when playback starts and Weather is the steady ambient glance; news is the least time-critical, and appending keeps existing tab indices and the persisted <code>lastTab</code> values valid (widen it to <code>media|weather|news</code>). The dialog name "Media and weather" becomes <b>"Island"</b> (short, stable as more tabs arrive); the carousel header reads <code>‹ Weather</code> · <b>News</b> with no Next (clamped, no wrap).
+    <ul>
+      <li><b>Data path:</b> the renderer has no fetch and no localStorage. Rust fetches RSS/Atom from a <b>curated outlet allowlist</b> (fixed hosts, HTTPS only), parses and sanitises items (title, summary text, link, published time, outlet id), maps them to topics from feed categories plus a local keyword table, and pushes a feed to <code>island-panel</code>. User-added outlets are a separate decision: they widen the host allowlist and need per-feed validation, so the mockups show "Add outlet" as a curated picker first.</li>
+      <li><b>Thumbnails:</b> none fetched. Topic-hued gradients stand in, which also avoids remote image tracking. Rust-proxied images are possible later but are not assumed.</li>
+      <li><b>Opening a story:</b> the renderer asks Rust to open the link in the default browser; Rust checks the URL host matches the item's outlet. "Open" is also the main learning signal.</li>
+      <li><b>Privacy:</b> the interest model lives in Rust-side UI state on this PC. Nothing about reading is sent anywhere; feed requests are the same for every user and carry no history. Every direction has a "why this" line, pause learning, and forget.</li>
+      <li><b>A11y baseline (all directions):</b> chip rails and lists use roving tabindex (arrows move, Home/End jump, Tab leaves the group); feedback buttons have text labels; changes announce through one polite live region ("Showing more Space"); motion is a 160ms fade that drops to none under reduced motion; forced-colors keeps dashed borders for suggested and exploratory items so they never depend on colour.</li>
+      <li><b>Content:</b> outlets ("Wire One", "Northline"...) and headlines are placeholders, not real publications.</li>
+    </ul>
+  </div>
+  <nav class="toc" aria-label="Directions">
+    <a href="#A" class="rec">A · Chip rail + ranked feed (recommended)</a><a href="#B">B · For you / Top / Outlets</a><a href="#C">C · Interest constellation</a><a href="#D">D · Story stack</a><a href="#E">E · Briefing</a><a href="#F">F · Interest mixer</a><a href="#G">G · Coverage clusters</a><a href="#H">H · Headline ticker</a><a href="#pill">Pill glance</a><a href="#algo">Algorithm sketch</a><a href="#cmp">Comparison</a>
+  </nav>
+</header>
+
+<div class="controls" role="region" aria-label="Simulation controls">
+  <span class="lbl">Shared model</span>
+  <button class="cbtn" data-g="decay">Simulate 2 weeks (half-life decay)</button>
+  <button class="cbtn" data-g="binge">Simulate reading 4 Space stories</button>
+  <button class="cbtn" data-g="pause" aria-pressed="false">Pause learning</button>
+  <button class="cbtn" data-g="reset">Forget everything</button>
+  <button class="cbtn" data-g="rm" aria-pressed="false">Reduced motion</button>
+  <span class="readout" id="readout"></span>
+</div>
+<div id="live" class="sr" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></div>
+
+<section class="concept" id="A">
+  <div class="concept-head"><span class="num">A</span><h2>Chip rail + ranked feed</h2><span class="tag rec">Recommended</span><span class="tag">compact list · wide sidebar</span></div>
+  <p class="why">The familiar pattern, done carefully. A "For you / Latest" switch, a single chip rail mixing pinned interests (solid), learned suggestions (dashed, "+"), and an Outlets chip. Each row has a ⋯ button that opens an inline strip: More like this, Less like this, Mute topic, Hide outlet, and a plain-language "why". At wide sizes the rail becomes a sidebar with learned-weight bars and outlet switches.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="A" data-id="A1"></div><p class="cell-note">380 × 600 · default · row 2 expanded</p></div>
+    <div class="cell"><div class="mount" data-dir="A" data-id="A2" data-sheet="tune"></div><p class="cell-note">380 × 600 · Tune sheet (transparency surface)</p></div>
+    <div class="spec">
+      <div><h4>Feed</h4>Ranked by recency × popularity × (1 + learned boost). Row: outlet · age · topic, two-line headline. The list region scrolls inside the tab; header, rail and footer stay fixed, so the panel never scrolls.</div>
+      <div><h4>Outlet filter</h4>Outlets chip opens a sheet of switches. Off means "not fetched / not shown". Hide outlet in a row does the same.</div>
+      <div><h4>Interest filter</h4>Tapping a topic chip narrows to that topic (explicit and user-chosen, so strict is fine). "All" is always first.</div>
+      <div><h4>Learning</h4>Suggested chips appear when a topic's weight crosses 0.35 and fade after ~4 weeks unused. Exploration rows carry an "Outside your usual" badge. The Tune sheet lists learned weights with Pin / Mute per topic, exploration level, pause and forget.</div>
+      <div class="r"><h4>Strengths</h4>Fastest scan at 380px; every control is one tap; patterns users already know; degrades well to keyboard.</div>
+      <div class="w"><h4>Risks</h4>Can look generic; the chip rail overflows with many interests (mitigated by ordering by weight and fading unused).</div>
+      <div><h4>Keyboard</h4>Rail = toolbar with roving arrows. Feed rows: ↑/↓ roving, Enter opens, <code>Shift+F10</code> or the ⋯ button opens actions, Esc closes and returns focus to ⋯.</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-dir="A" data-id="A3" data-size="wide"></div><p class="cell-note">760 × 600 · wide tier (content ≥ 678px): sidebar + 2-col cards, lead story spans</p></div></div>
+</section>
+
+<section class="concept" id="B">
+  <div class="concept-head"><span class="num">B</span><h2>For you / Top / Outlets sub-tabs</h2><span class="tag">segmented</span></div>
+  <p class="why">Separates the three mental models. <b>For you</b> is personalised, <b>Top</b> is the same for everyone (the honest "not personalised" escape hatch), and <b>Outlets</b> is a management view where each outlet card shows the latest headline, how often you open it, and a switch. Good when users distrust personalisation: they can always flip to Top.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="B" data-id="B1"></div><p class="cell-note">380 × 600 · For you</p></div>
+    <div class="cell"><div class="mount" data-dir="B" data-id="B2" data-sub="outlets"></div><p class="cell-note">380 × 600 · Outlets</p></div>
+    <div class="spec">
+      <div><h4>Feed / filters</h4>For you has a compact interest rail. Top shows a numbered list, unpersonalised but still respecting outlet switches and mutes. Outlets lists switches plus affinity.</div>
+      <div><h4>Learning</h4>Same model as A. Footer link "Why am I seeing this?" opens the transparency sheet.</div>
+      <div class="r"><h4>Strengths</h4>Clear trust story; outlet management has a real home; Top gives a baseline to compare against.</div>
+      <div class="w"><h4>Risks</h4>Three sub-tabs inside a carousel tab means two levels of tabs; users may park on Top and never benefit from learning.</div>
+      <div><h4>Keyboard</h4>Sub-tabs are a real tablist (←/→ with automatic activation). Switches are <code>role="switch"</code> with the outlet name as label.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="C">
+  <div class="concept-head"><span class="num">C</span><h2>Interest constellation</h2><span class="tag">visual model</span></div>
+  <p class="why">The learned model made visible. Each topic is a bubble whose size is its learned weight; pinned bubbles have an accent ring, suggestions a dashed ring with "+", muted ones go grey. Selecting a bubble <b>leans</b> the feed toward it (a strong boost, not a filter), and shows Pin / Mute / Less actions. Users see the algorithm change as they read.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="C" data-id="C1" data-sel="space"></div><p class="cell-note">380 × 600 · Space selected (lean, not filter)</p></div>
+    <div class="spec">
+      <div><h4>Feed</h4>Compact feed below the map (scrolls internally). Selected topic items rise; others still appear.</div>
+      <div><h4>Outlet filter</h4>Outlets chip in the selection row opens the shared outlets sheet.</div>
+      <div class="r"><h4>Strengths</h4>Most transparent; the "not too strict" promise is visible (small bubbles remain); delightful.</div>
+      <div class="w"><h4>Risks</h4>Map eats ~200px of a 600px panel; bubble labels get cramped past ~10 topics; spatial layout is weak for screen readers (bubbles are a toolbar of buttons with weight in the label, e.g. "Space, learned high, suggested").</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-dir="C" data-id="C2" data-size="wide" data-sel="tech"></div><p class="cell-note">760 × 600 · wide: map left, feed right</p></div></div>
+</section>
+
+<section class="concept" id="D">
+  <div class="concept-head"><span class="num">D</span><h2>Story stack</h2><span class="tag">one at a time</span></div>
+  <p class="why">One big story card at a time, flicked with ‹ › (or ←/→, wheel, swipe), with Less like this / Open / More like this right on the card. Mirrors the Media tab's single-hero layout so the island feels consistent. Every judgement is a learning signal, so the model trains quickly, and skipping without judging counts as a weak negative only after 3 skips of a topic.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="D" data-id="D1"></div><p class="cell-note">380 × 600 · card 1 of 12</p></div>
+    <div class="spec">
+      <div><h4>Feed</h4>Ranked queue of 12; pips show position, blue pips are exploration slots. "Up next" previews two.</div>
+      <div><h4>Filters</h4>"Mix" button opens the Tune sheet (interests + outlets + exploration).</div>
+      <div class="r"><h4>Strengths</h4>Beautiful at 380px; summary visible without opening; matches Media hero; strong signals.</div>
+      <div class="w"><h4>Risks</h4>Slow to scan 12 stories; Rust must supply summaries (RSS descriptions vary); swipe gestures conflict with carousel paging, so card paging must be buttons/keys only inside the card.</div>
+      <div><h4>Keyboard</h4>Card is a <code>group</code> with <code>aria-roledescription="story"</code>; ←/→ on the focused card pages stories (carousel uses the header controls, not arrows, while the card has focus).</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-dir="D" data-id="D2" data-size="wide"></div><p class="cell-note">760 × 600 · wide: card + full queue</p></div></div>
+</section>
+
+<section class="concept" id="E">
+  <div class="concept-head"><span class="num">E</span><h2>Briefing</h2><span class="tag">finite digest</span></div>
+  <p class="why">Five stories, a read-time estimate, and a progress ring that completes. Built at 07:00 / 12:00 / 18:00 by Rust from the same ranking; slot 5 is always a <b>Wildcard</b> from outside your usual interests. Finite by design, which suits a glanceable shell panel more than an endless feed. "More stories" falls through to a plain ranked list.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="E" data-id="E1"></div><p class="cell-note">380 × 600 · 1 of 5 read</p></div>
+    <div class="spec">
+      <div><h4>Filters</h4>"Edit briefing" opens the Tune sheet. Each item has a why line ("Because you pinned Tech").</div>
+      <div class="r"><h4>Strengths</h4>Calm, finishable, low compulsion; easy to explain; wildcard slot makes exploration explicit.</div>
+      <div class="w"><h4>Risks</h4>Less useful for breaking news between editions (add a "Breaking" row if a story's popularity spikes); fewer signals per day, so learning is slower.</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="F">
+  <div class="concept-head"><span class="num">F</span><h2>Interest mixer</h2><span class="tag">power user</span></div>
+  <p class="why">A mixing desk. Each interest is a bipolar slider (less ↔ more); a thin blue tick marks what the model learned and the thumb is the effective value, so overrides are visible and "Auto" snaps back to learned. One <b>Exploration</b> slider runs Focused ↔ Wander and directly sets the share of exploration slots. A live preview of the top stories reorders as you drag.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="F" data-id="F1"></div><p class="cell-note">380 × 600 · mixer + live preview</p></div>
+    <div class="spec">
+      <div><h4>Feed</h4>Preview only here; in practice the mixer is a "Tune" page behind A's ⚙ button, or a mode toggle.</div>
+      <div class="r"><h4>Strengths</h4>Full control; makes "strict ↔ loose" a literal dial; great for the algorithm-curious.</div>
+      <div class="w"><h4>Risks</h4>Too much machinery as a default view; manual overrides can fight learning (rule: manual offset persists, learned value keeps updating underneath).</div>
+      <div><h4>Keyboard</h4>Native range inputs: ←/→ steps 10, PageUp/PageDown 25; <code>aria-valuetext</code> reads "Space: more, learned: slightly more".</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-dir="F" data-id="F2" data-size="wide"></div><p class="cell-note">760 × 600 · wide: mixer left, preview right</p></div></div>
+</section>
+
+<section class="concept" id="G">
+  <div class="concept-head"><span class="num">G</span><h2>Coverage clusters</h2><span class="tag">outlet diversity</span></div>
+  <p class="why">Stories are grouped when several outlets cover the same event. Each card shows the event headline from your preferred outlet, the outlets covering it, and expands to each outlet's angle. The outlet filter becomes a <b>preference</b> (which outlet opens first) rather than only a hard switch, and clustering doubles as the diversity cap: one event never takes five rows.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="G" data-id="G1"></div><p class="cell-note">380 × 600 · first cluster expanded</p></div>
+    <div class="spec">
+      <div><h4>Clustering</h4>Rust groups items by title similarity within a 24h window (token overlap; no remote service). Cluster score = best member × (1 + 0.1 per extra outlet), so widely covered stories rise.</div>
+      <div class="r"><h4>Strengths</h4>Removes duplicate noise from multi-outlet feeds; shows outlet perspective; strong for news-literate users.</div>
+      <div class="w"><h4>Risks</h4>Clustering errors look bad (wrong merges); more Rust work; single-outlet stories look visually "lesser".</div>
+    </div>
+  </div>
+  <div class="wide-row"><div class="cell"><div class="mount" data-dir="G" data-id="G2" data-size="wide"></div><p class="cell-note">760 × 600 · wide: 2-col clusters</p></div></div>
+</section>
+
+<section class="concept" id="H">
+  <div class="concept-head"><span class="num">H</span><h2>Headline ticker list</h2><span class="tag">densest</span></div>
+  <p class="why">Pure headlines, one line each, grouped under collapsible interest headers whose <b>order</b> is the learned ranking. An "Off your radar" section always sits third, so exploration is a place rather than a badge. Fits ~16 headlines at 380 × 600. Pairs with the pill's headline glance.</p>
+  <div class="layout">
+    <div class="cell"><div class="mount" data-dir="H" data-id="H1"></div><p class="cell-note">380 × 600 · grouped by learned order</p></div>
+    <div class="spec">
+      <div><h4>Filters</h4>Collapsing a section is a soft signal (−0.05) and is remembered; outlets via the Outlets chip; headers have a ⋯ for Pin / Mute.</div>
+      <div class="r"><h4>Strengths</h4>Maximum information density; zero imagery dependency; very fast.</div>
+      <div class="w"><h4>Risks</h4>Plain, text-heavy; one-line truncation loses meaning on long headlines (full text in tooltip and accessible name).</div>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="pill">
+  <div class="concept-head"><span class="num">P</span><h2>Top-bar pill glance for News</h2><span class="tag">applies to any direction</span></div>
+  <p class="why">The pill already pages Media / Weather with pips. News adds a third pip and a glance. The glance comes from a small Rust-pushed summary (top "For you" headline + unread count), so <code>top-bar</code> never gets the whole feed or the interest model.</p>
+  <div class="pill-grid">
+    <div class="card"><b>P1 · Top headline (recommended)</b><div class="tb"><span class="cap"><span class="pips"><i></i><i></i><i class="on"></i></span>${news}<span class="gt">Telescope team reports water vapour…</span></span></div>Static truncation at the existing 6.25rem glance cap (from the pager-wash mockup); the accessible name carries the full headline and outlet. Rotates to the next top story only when the feed refreshes, never on a timer.</div>
+    <div class="card"><b>P2 · Ticker</b><div class="tb"><span class="cap"><span class="pips"><i></i><i></i><i class="on"></i></span>${news}<span class="mq"><span>Telescope team reports water vapour · Central bank holds rates · Underdogs reach cup final</span></span></span></div>Slow marquee of the top three. Eye-catching but distracting in peripheral vision; frozen under reduced motion. Not recommended for an always-visible bar.</div>
+    <div class="card"><b>P3 · Count</b><div class="tb"><span class="cap"><span class="pips"><i></i><i></i><i class="on"></i></span>${news}<span class="gt">News</span><span class="nb2">4</span></span></div>"4 new for you" since last open. Quietest; no headline leaks onto a screen-shared top bar. Good fallback setting.</div>
+  </div>
+</section>
+
+<section class="concept" id="algo">
+  <div class="concept-head"><span class="num">∑</span><h2>Algorithm sketch</h2><span class="tag">illustrative, all on-device</span></div>
+  <div class="algo">
+    <div>
+      <ol>
+        <li><b>Signals</b> (local only): open a story <code>+0.12</code> topic / <code>+0.05</code> outlet; dwell ≥ 30s after return adds <code>+0.05</code> (if measurable; optional); More like this <code>+0.30</code>; Less like this <code>−0.30</code>; collapse a section <code>−0.05</code>; Mute = hide topic (explicit, reversible); Pin = fixed <code>+0.4</code> on top of learned.</li>
+        <li><b>Weights</b> per topic and per outlet in <code>[−1, 1]</code>, with <b>exponential decay</b>, half-life ~14 days: <code>w ← w · 0.5^(Δdays / 14)</code>. Old habits fade unless refreshed.</li>
+        <li><b>Score</b> (below). The boost is <b>clamped</b> so a strong interest can at most roughly double a story's score and a disliked one keeps 40%: popular or fresh stories outside your interests still appear.</li>
+        <li><b>Exploration slot</b>: about 1 in 5 positions (default 20%, adjustable 0–40%) takes the best fresh story from a topic with weight &lt; 0.15. Badged "Outside your usual". Opening it is how new interests get discovered.</li>
+        <li><b>Diversity cap</b>: an outlet's 3rd+ story in the list gets ×0.5, and clustered duplicates collapse (G).</li>
+        <li><b>Suggestions</b>: when an unpinned topic crosses <code>0.35</code>, it appears as a dashed "+" chip. Pinned topics unused for ~4 weeks fade to "quiet" and offer unpin. Nothing is pinned automatically.</li>
+        <li><b>Controls</b>: pause learning (weights frozen, ranking still applies), forget topic, forget everything, and an unpersonalised Top view.</li>
+      </ol>
+<pre class="formula">recency    = 0.5 ^ (age_hours / 12)
+base       = recency × (0.4 + popularity)   // popularity: feed position + coverage
+boost      = clamp(0.8 × (w_topic + pin) + 0.3 × w_outlet, −0.6, +1.0)
+score      = base × (1 + boost) × diversity_penalty
+feed       = interleave(ranked, exploration, every ≈ 1 / explore_rate)</pre>
+    </div>
+    <div>
+      <div class="wtable" id="wtable" aria-live="off"></div>
+      <p class="cell-note" style="margin-top:6px">Live weights from the shared model. Try the bar above, or More / Less in any panel.</p>
+    </div>
+  </div>
+</section>
+
+<section class="concept" id="cmp">
+  <div class="concept-head"><span class="num">≡</span><h2>Comparison</h2></div>
+  <table class="cmp">
+    <thead><tr><th>Direction</th><th>Best at</th><th>Risk</th><th>380px fit</th><th>Learning visibility</th><th>Build cost</th></tr></thead>
+    <tbody>
+      <tr class="rec"><td>A · Chip rail + feed</td><td>Fast scan, one-tap filters, familiar</td><td>Generic look; rail overflow</td><td class="score">●●●●●</td><td class="score">●●●○○</td><td>Low</td></tr>
+      <tr><td>B · Sub-tabs</td><td>Trust (unpersonalised Top), outlet management</td><td>Nested tabs; users park on Top</td><td class="score">●●●●○</td><td class="score">●●●○○</td><td>Low–Med</td></tr>
+      <tr><td>C · Constellation</td><td>Showing the model; delight</td><td>Space cost; a11y of spatial map</td><td class="score">●●●○○</td><td class="score">●●●●●</td><td>Med</td></tr>
+      <tr><td>D · Story stack</td><td>Matches Media hero; strong signals</td><td>Slow scan; needs summaries</td><td class="score">●●●●○</td><td class="score">●●○○○</td><td>Med</td></tr>
+      <tr><td>E · Briefing</td><td>Calm, finishable, explicit wildcard</td><td>Weak for breaking news</td><td class="score">●●●●●</td><td class="score">●●●○○</td><td>Med (scheduling)</td></tr>
+      <tr><td>F · Mixer</td><td>Total control; literal strict↔loose dial</td><td>Too heavy as default</td><td class="score">●●●○○</td><td class="score">●●●●●</td><td>Med</td></tr>
+      <tr><td>G · Clusters</td><td>De-duplication, outlet perspective</td><td>Bad merges; Rust clustering</td><td class="score">●●●○○</td><td class="score">●●○○○</td><td>High</td></tr>
+      <tr><td>H · Ticker list</td><td>Density, speed</td><td>Plain; truncation</td><td class="score">●●●●●</td><td class="score">●●○○○</td><td>Low</td></tr>
+    </tbody>
+  </table>
+  <div class="notes">
+    <b>Recommendation: A as the tab, with three borrowings.</b> (1) The Tune sheet from A carries C's idea in list form (learned weights as bars with Pin / Mute) and F's exploration control reduced to three steps: Focused 10% · Balanced 20% · Wander 35%. (2) B's unpersonalised view survives as A's "Latest" switch, so users always have a non-algorithmic baseline. (3) G's clustering is a phase-2 Rust improvement that slots into A's rows as a "+3 outlets" affordance without changing the layout. Pill glance: P1 (static top headline), with P3 as a setting. E (Briefing) is a strong optional mode later if users ask for a finite digest.
+  </div>
+</section>
+</div>
+
+<script>
+(() => {
+  const I = {
+    note: '<path d="M6 12.5V3.5l7-1.5v9" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4.5" cy="12.5" r="1.8" fill="currentColor"/><circle cx="11.5" cy="11" r="1.8" fill="currentColor"/>',
+    cloud: '<path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.3 7.6a2.5 2.5 0 0 0 .2 4.9z" fill="currentColor"/>',
+    news: '<rect x="2" y="3" width="10" height="10.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M12 6h2v6a1.5 1.5 0 0 1-3 0M4.5 6h5M4.5 8.5h5M4.5 11h3" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+    sliders: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3"/><circle cx="5.5" cy="4.5" r="1.7" fill="#171c28" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="8" r="1.7" fill="#171c28" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="11.5" r="1.7" fill="#171c28" stroke="currentColor" stroke-width="1.3"/>',
+    more: '<circle cx="3.5" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="12.5" cy="8" r="1.3" fill="currentColor"/>',
+    plus: '<path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6"/>',
+    minus: '<path d="M3.5 8h9" stroke="currentColor" stroke-width="1.6"/>',
+    pin: '<path d="M6 2.5h4l-.6 4 2.1 2v1h-7v-1l2.1-2zM8 9.5v4" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+    mute: '<path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.4"/>',
+    info: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.3v4" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="5" r=".9" fill="currentColor"/>',
+    left: '<path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    right: '<path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    down: '<path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    check: '<path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+    ext: '<path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+    compass: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5l-1.6 3.4-3.4 1.6 1.6-3.4z" fill="currentColor"/>',
+    spark: '<path d="M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z" fill="currentColor"/>',
+    x: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5"/>',
+  };
+  const svg = (n, s = 16) => `<svg viewBox="0 0 16 16" width="${s}" height="${s}" aria-hidden="true" focusable="false">${I[n]}</svg>`;
+  document.querySelectorAll('.cap').forEach(c => { c.innerHTML = c.innerHTML.replace('${news}', svg('news', 12)); });
+
+  const TOPICS = { tech: ['Tech', 212], space: ['Space', 255], science: ['Science', 165], business: ['Business', 38], world: ['World', 8], climate: ['Climate', 125], health: ['Health', 185], sports: ['Sports', 290], culture: ['Culture', 330], games: ['Games', 305] };
+  const OUT = { wire: ['Wire One', 'W1', 200], ledger: ['The Ledger', 'TL', 30], north: ['Northline', 'NL', 160], signal: ['Signal Tech', 'ST', 220], civic: ['Civic Post', 'CP', 0], orbit: ['Field & Orbit', 'FO', 260], pitch: ['Pitchside', 'PS', 290] };
+  const S = [
+    { id: 1, k: 'tech', o: 'signal', age: 1.2, pop: .8, c: 1, m: 4, t: 'Chipmaker details 2nm laptop parts arriving next spring', s: 'Early numbers point to longer battery life rather than raw speed, with first machines due in March.' },
+    { id: 2, k: 'tech', o: 'north', age: 3, pop: .55, c: 2, m: 5, t: 'Open-source browser engine ships its first stable release', s: 'After six years in development the project says it now passes the main web compatibility suites.' },
+    { id: 3, k: 'space', o: 'orbit', age: 2, pop: .7, c: 3, m: 6, t: 'Telescope team reports water vapour around a nearby rocky planet', s: 'The signal is faint and needs confirming, but would be the first of its kind for a planet this small.' },
+    { id: 4, k: 'space', o: 'wire', age: 2.5, pop: .75, c: 3, m: 3, t: 'Rocky exoplanet shows signs of a thin, wet atmosphere', s: 'Astronomers caution that stellar activity could mimic the reading.' },
+    { id: 5, k: 'space', o: 'civic', age: 4, pop: .5, c: 3, m: 7, t: 'What the exoplanet result does, and does not, tell us', s: 'An explainer on how spectra are read and why "water" is not "life".' },
+    { id: 6, k: 'business', o: 'ledger', age: 1, pop: .9, c: 4, m: 4, t: 'Central bank holds rates and signals one cut next year', s: 'Officials pointed to cooling prices but said the labour market remains tight.' },
+    { id: 7, k: 'business', o: 'wire', age: 1.5, pop: .85, c: 4, m: 2, t: 'Rates unchanged as inflation cools for a third month', s: 'Markets had priced in the hold; bond yields edged lower.' },
+    { id: 8, k: 'climate', o: 'civic', age: 5, pop: .6, c: 5, m: 5, t: 'Coastal cities agree a shared flood-defence fund', s: 'Twelve councils will pool money for barriers and early-warning sensors.' },
+    { id: 9, k: 'climate', o: 'north', age: 6, pop: .5, c: 6, m: 4, t: 'Record solar output kept the grid stable through the cold snap', s: 'Clear skies and new storage helped cover the evening peak.' },
+    { id: 10, k: 'sports', o: 'pitch', age: 2, pop: .8, c: 7, m: 3, t: 'Underdogs reach the cup final after an extra-time winner', s: 'A 118th-minute header settled a tense semi-final.' },
+    { id: 11, k: 'sports', o: 'wire', age: 3, pop: .5, c: 7, m: 4, t: 'Cup semi-final: five takeaways', s: 'Tactics, substitutions and what it means for the final.' },
+    { id: 12, k: 'science', o: 'orbit', age: 8, pop: .45, c: 8, m: 6, t: 'Gene-edited rice cuts water use by a third in field trials', s: 'Two seasons of trials across three regions showed similar yields.' },
+    { id: 13, k: 'health', o: 'civic', age: 7, pop: .6, c: 9, m: 4, t: 'Short walks after meals linked to steadier blood sugar', s: 'Even two to five minutes made a measurable difference, the review found.' },
+    { id: 14, k: 'games', o: 'signal', age: 9, pop: .4, c: 10, m: 3, t: 'Indie studio’s hand-drawn adventure tops the winter charts', s: 'The four-person team spent five years drawing every frame.' },
+    { id: 15, k: 'culture', o: 'north', age: 10, pop: .35, c: 11, m: 5, t: 'Museum reopens with a gallery built to be touched', s: 'Replicas and tactile maps aim to welcome blind and partially sighted visitors.' },
+    { id: 16, k: 'world', o: 'wire', age: 4, pop: .7, c: 12, m: 4, t: 'Election officials publish full audit of last month’s vote', s: 'The review found no discrepancies beyond routine clerical errors.' },
+    { id: 17, k: 'tech', o: 'signal', age: 5, pop: .6, c: 13, m: 3, t: 'Messaging app turns on encrypted backups by default', s: 'Existing users will be prompted to set a recovery key.' },
+    { id: 18, k: 'world', o: 'civic', age: 6, pop: .55, c: 14, m: 5, t: 'Rail link between two capitals reopens after repairs', s: 'Journey times return to under three hours.' },
+  ];
+  const byId = Object.fromEntries(S.map(s => [s.id, s]));
+  const INIT = () => ({
+    w: { tech: .55, space: .42, science: .18, business: .1, world: .12, climate: .05, health: 0, sports: -.25, culture: -.05, games: .08 },
+    ow: { wire: .1, ledger: .05, north: .15, signal: .3, civic: 0, orbit: .2, pitch: -.1 },
+    man: {}, opens: { tech: 9, space: 4, science: 2, business: 1, world: 2, games: 1 },
+    pinned: new Set(['tech']), muted: new Set(), off: new Set(), read: new Set([6]), paused: false, explore: .2,
+  });
+  let M = INIT();
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const eff = k => clamp(M.w[k] + (M.man[k] || 0), -1, 1);
+  const tl = k => TOPICS[k][0];
+  const thumbBg = k => { const h = TOPICS[k][1]; return `background:radial-gradient(circle at 30% 25%, hsl(${h} 70% 62% / .55), transparent 55%), linear-gradient(135deg, hsl(${h} 50% 36%), hsl(${(h + 40) % 360} 45% 15%))`; };
+  const ageTxt = h => h < 1 ? `${Math.round(h * 60)}m` : `${Math.round(h)}h`;
+  const SUG = 0.35;
+  const suggested = () => Object.keys(TOPICS).filter(k => eff(k) >= SUG && !M.pinned.has(k) && !M.muted.has(k));
+
+  function rank({ mode = 'foryou', lean = null, only = null, n = 99 } = {}) {
+    const pool = S.filter(s => !M.muted.has(s.k) && !M.off.has(s.o) && (!only || s.k === only));
+    const base = s => Math.pow(.5, s.age / 12) * (.4 + s.pop);
+    let r = pool.map(s => {
+      let boost = 0;
+      if (mode === 'foryou') {
+        boost = clamp(.8 * (eff(s.k) + (M.pinned.has(s.k) ? .4 : 0)) + .3 * (M.ow[s.o] || 0), -.6, 1);
+        if (lean && s.k === lean) boost += .9;
+      }
+      return { s, b: base(s), score: base(s) * (1 + boost) };
+    }).sort((a, b) => b.score - a.score);
+    const cnt = {};
+    r.forEach(x => { cnt[x.s.o] = (cnt[x.s.o] || 0) + 1; if (cnt[x.s.o] > 2) x.score *= .5; });
+    r.sort((a, b) => b.score - a.score);
+    if (mode !== 'foryou' || only) return r.slice(0, n);
+    const every = M.explore <= .02 ? Infinity : Math.max(2, Math.round(1 / M.explore));
+    const exPool = r.filter(x => eff(x.s.k) < .15 && !M.pinned.has(x.s.k)).sort((a, b) => b.b - a.b);
+    const used = new Set(), out = [];
+    let i = 0, e = 0;
+    while (out.length < Math.min(n, r.length)) {
+      if ((out.length + 1) % every === 0 && e < exPool.length) {
+        while (e < exPool.length && used.has(exPool[e].s.id)) e++;
+        if (e < exPool.length) { const x = exPool[e++]; used.add(x.s.id); out.push({ ...x, x: true }); continue; }
+      }
+      while (i < r.length && used.has(r[i].s.id)) i++;
+      if (i >= r.length) break;
+      used.add(r[i].s.id); out.push(r[i++]);
+    }
+    return out;
+  }
+  function why(x) {
+    const s = x.s;
+    if (x.x) return `Something outside your usual mix (${tl(s.k)}), included so new interests can surface.`;
+    if (M.pinned.has(s.k)) return `You pinned ${tl(s.k)}.`;
+    if (eff(s.k) >= .3) return `You often open ${tl(s.k)} (${M.opens[s.k] || 0} this fortnight).`;
+    if ((M.ow[s.o] || 0) >= .2) return `You read ${OUT[s.o][0]} a lot.`;
+    return `A top story right now at ${OUT[s.o][0]}.`;
+  }
+  function announce(t) { const l = document.getElementById('live'); l.textContent = ''; setTimeout(() => l.textContent = t, 30); }
+  function signal(id, kind) {
+    const s = byId[id];
+    if (kind === 'open') { M.read.add(id); M.opens[s.k] = (M.opens[s.k] || 0) + 1; }
+    if (M.paused) { announce('Learning is paused; nothing was recorded.'); return; }
+    const d = { open: .12, more: .3, less: -.3, collapse: -.05 }[kind];
+    M.w[s.k] = clamp(M.w[s.k] + d, -1, 1);
+    M.ow[s.o] = clamp((M.ow[s.o] || 0) + d * (kind === 'open' ? .4 : .3), -1, 1);
+    announce(kind === 'more' ? `Showing more ${tl(s.k)}.` : kind === 'less' ? `Showing less ${tl(s.k)}.` : `Opened in browser (simulated). ${tl(s.k)} interest up slightly.`);
+  }
+
+  /* ---------- per-mount UI state ---------- */
+  const UI = {};
+  const ui = id => UI[id];
+
+  /* ---------- shared pieces ---------- */
+  const dotsHTML = `<div class="dots" role="tablist" aria-label="Island tabs"><span class="dot" role="tab" aria-selected="false" aria-label="Media (1)">${svg('note', 12)}</span><span class="dot" role="tab" aria-selected="false" aria-label="Weather (2)">${svg('cloud', 12)}</span><span class="dot on" role="tab" aria-selected="true" aria-label="News (3)">${svg('news', 12)}</span></div>`;
+  const shell = (mid, size, inner, sheet) => `<div class="panel ${size || ''}" role="dialog" aria-label="Island" data-mid="${mid}">
+    <div class="backdrop" aria-hidden="true"></div>
+    <header class="car"><div class="car-h"><span class="grab" aria-hidden="true"></span><span class="nb">‹ Previous: Weather</span><h3>News</h3><span class="nb nx" aria-hidden="true"></span><span></span></div>${dotsHTML}</header>
+    <div class="tabpanel" role="tabpanel" aria-label="News">${inner}</div>${sheet || ''}</div>`;
+  const metaL = (s, extra = '') => `<span class="meta-l"><span class="o">${OUT[s.o][0]}</span><span class="sep"></span><span>${ageTxt(s.age)}</span><span class="sep"></span><span>${tl(s.k)}</span>${extra}</span>`;
+  const thumb = (k, sz) => `<span class="thumb" style="${thumbBg(k)}${sz ? `;width:${sz}px;height:${sz}px` : ''}" aria-hidden="true"></span>`;
+  function storyRow(mid, x, i, opts = {}) {
+    const s = x.s, u = ui(mid), exp = u.exp === s.id;
+    const badge = x.x ? `<span class="xbadge">${svg('compass', 10)} Outside your usual</span>` : (M.pinned.has(s.k) ? '' : '');
+    return `<li class="story ${opts.lead ? 'lead' : ''}" data-ri="${i}">
+      <button class="open" data-act="open" data-id="${s.id}" data-fk="open${s.id}" aria-label="${s.t}. ${OUT[s.o][0]}, ${ageTxt(s.age)} ago, ${tl(s.k)}${x.x ? ', outside your usual' : ''}" tabindex="-1">
+        ${thumb(s.k)}<span style="min-width:0;display:grid;gap:1px">${metaL(s)}<span class="hl">${s.t}</span>${opts.sum ? `<span class="sum">${s.s}</span>` : ''}${badge ? `<span>${badge}</span>` : ''}</span>
+      </button>
+      <button class="ib" data-act="exp" data-id="${s.id}" data-fk="exp${s.id}" aria-expanded="${exp}" aria-label="More actions for this story" tabindex="-1">${svg('more')}</button>
+      ${exp ? `<p class="whyline">${svg('info', 14)}<span>${why(x)}</span></p><div class="acts" role="group" aria-label="Tune this story">
+        <button class="act" data-act="more" data-id="${s.id}" data-fk="more${s.id}">${svg('plus', 12)} More like this</button>
+        <button class="act neg" data-act="less" data-id="${s.id}" data-fk="less${s.id}">${svg('minus', 12)} Less like this</button>
+        <button class="act" data-act="mute" data-k="${s.k}" data-fk="mute${s.k}">${svg('mute', 12)} Mute ${tl(s.k)}</button>
+        <button class="act" data-act="outlet" data-o="${s.o}" data-fk="out${s.o}">Hide ${OUT[s.o][0]}</button></div>` : ''}
+    </li>`;
+  }
+  const feedList = (mid, xs, label, opts = {}) => xs.length ? `<ul class="feed" data-rove="v" aria-label="${label}">${xs.map((x, i) => storyRow(mid, x, i, { ...opts, lead: opts.lead && i === 0 })).join('')}</ul>` : `<div class="feed"><p class="empty">No stories match. Turn an outlet back on or clear the filter.</p></div>`;
+  const foot = (mid, txt) => `<div class="foot"><span class="live-dot ${M.paused ? 'paused' : ''}" aria-hidden="true"></span><span>${M.paused ? 'Learning paused' : 'Learning on this PC'}${txt ? ' · ' + txt : ''}</span><span class="spacer"></span><button class="lk" data-act="sheet" data-v="tune" data-fk="why">Why these?</button></div>`;
+  const outletsOn = () => Object.keys(OUT).filter(o => !M.off.has(o)).length;
+
+  function tuneSheet(mid) {
+    const ks = Object.keys(TOPICS).sort((a, b) => eff(b) - eff(a));
+    const steps = [['Focused', .1], ['Balanced', .2], ['Wander', .35]];
+    return `<div class="scrim" data-act="sheet" data-v=""></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Your interests">
+      <div class="row-h"><h4>Your interests</h4><span class="spacer"></span><button class="ib" data-act="sheet" data-v="" data-fk="close" aria-label="Close">${svg('x')}</button></div>
+      <p class="note">Learned from what you open on this PC. Nothing leaves the device. Weights fade by half every two weeks unless you keep reading.</p>
+      <div class="scroll">${ks.map(k => { const v = eff(k), pin = M.pinned.has(k), mu = M.muted.has(k); return `<div class="wrow"><span class="nm">${tl(k)}${pin ? ' <span class="pinmark">•</span>' : ''}</span>
+        <span class="bar ${v < 0 ? 'neg' : ''}" role="img" aria-label="${tl(k)} learned ${v >= .35 ? 'high' : v >= .1 ? 'medium' : v > -.1 ? 'neutral' : 'low'}"><i style="width:${Math.round(Math.abs(v) * 100)}%"></i></span>
+        <span class="btns"><button class="ib" data-act="pin" data-k="${k}" data-fk="pin${k}" aria-pressed="${pin}" aria-label="Pin ${tl(k)}">${svg('pin', 14)}</button><button class="ib" data-act="mute" data-k="${k}" data-fk="mute${k}" aria-pressed="${mu}" aria-label="Mute ${tl(k)}">${svg('mute', 14)}</button></span></div>`; }).join('')}</div>
+      <div class="row-h" style="font-size:12px"><span>Exploration</span><span class="spacer"></span><span class="sg" role="radiogroup" aria-label="Exploration">${steps.map(([l, v]) => `<button role="radio" aria-checked="${Math.abs(M.explore - v) < .03}" aria-pressed="${Math.abs(M.explore - v) < .03}" data-act="explore" data-v="${v}" data-fk="ex${v}">${l}</button>`).join('')}</span></div>
+      <div class="btnrow"><button class="pbtn" data-act="pause" data-fk="pause">${M.paused ? 'Resume learning' : 'Pause learning'}</button><button class="pbtn" data-act="sheet" data-v="outlets" data-fk="outs">Outlets (${outletsOn()}/${Object.keys(OUT).length})</button><button class="pbtn danger" data-act="reset" data-fk="reset">Forget all</button></div>
+    </div>`;
+  }
+  function outletsSheet() {
+    return `<div class="scrim" data-act="sheet" data-v=""></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Outlets">
+      <div class="row-h"><h4>Outlets</h4><span class="spacer"></span><button class="ib" data-act="sheet" data-v="" data-fk="close" aria-label="Close">${svg('x')}</button></div>
+      <p class="note">Off means the feed is not fetched or shown. Curated list; feeds are fetched by JasonShell, not the panel.</p>
+      <div class="scroll">${Object.entries(OUT).map(([o, [n]]) => `<div class="wrow"><span class="nm">${n}</span><span class="bar"><i style="width:${Math.max(0, Math.round((M.ow[o] || 0) * 100))}%"></i></span><button class="sw" role="switch" aria-checked="${!M.off.has(o)}" aria-label="${n}" data-act="outlet" data-o="${o}" data-fk="sw${o}"></button></div>`).join('')}</div>
+      <button class="addo" data-act="noop">+ Add outlet from the curated list</button></div>`;
+  }
+  const sheetFor = mid => { const v = ui(mid).sheet; return v === 'tune' ? tuneSheet(mid) : v === 'outlets' ? outletsSheet() : ''; };
+
+  function interestChips(mid, active, { all = true, outlets = true } = {}) {
+    const ks = Object.keys(TOPICS).filter(k => !M.muted.has(k) && (M.pinned.has(k) || eff(k) >= .12)).sort((a, b) => (M.pinned.has(b) - M.pinned.has(a)) || eff(b) - eff(a));
+    const sug = suggested();
+    let h = all ? `<button class="chip" data-ri="0" aria-pressed="${!active}" data-act="filter" data-k="" data-fk="fall">All</button>` : '';
+    ks.filter(k => !sug.includes(k)).forEach(k => { h += `<button class="chip" aria-pressed="${active === k}" data-act="filter" data-k="${k}" data-fk="f${k}">${M.pinned.has(k) ? `<span class="pinmark" aria-hidden="true">•</span>` : ''}${tl(k)}</button>`; });
+    sug.forEach(k => { h += `<button class="chip sug" data-act="pin" data-k="${k}" data-fk="pin${k}" aria-label="Suggested: pin ${tl(k)}, you open it often">${svg('plus', 12)}${tl(k)}</button>`; });
+    if (outlets) h += `<button class="chip" data-act="sheet" data-v="outlets" data-fk="outs" aria-haspopup="dialog">Outlets <span class="k">${outletsOn()}/${Object.keys(OUT).length}</span>${svg('down', 12)}</button>`;
+    return `<div class="rail" role="toolbar" aria-label="Filter by interest" data-rove="h">${h}</div>`;
+  }
+
+  /* ---------- directions ---------- */
+  const R = {};
+  R.A = (mid) => {
+    const u = ui(mid);
+    const xs = u.sub === 'latest' ? S.filter(s => !M.muted.has(s.k) && !M.off.has(s.o) && (!u.f || s.k === u.f)).sort((a, b) => a.age - b.age).map(s => ({ s })) : rank({ only: u.f || null });
+    const side = `<aside class="a-side" aria-label="Interests and outlets"><span class="lbl-sm">Interests</span>
+      <button class="it" aria-pressed="${!u.f}" data-act="filter" data-k="" data-fk="sall"><span>All</span><span></span></button>
+      ${Object.keys(TOPICS).filter(k => !M.muted.has(k)).sort((a, b) => eff(b) - eff(a)).map(k => `<button class="it" aria-pressed="${u.f === k}" data-act="filter" data-k="${k}" data-fk="s${k}"><span>${M.pinned.has(k) ? '<span class="pinmark">• </span>' : ''}${tl(k)}${suggested().includes(k) ? ' <span class="pbadge">suggested</span>' : ''}</span><span class="bar ${eff(k) < 0 ? 'neg' : ''}"><i style="width:${Math.round(Math.abs(eff(k)) * 100)}%"></i></span></button>`).join('')}
+      <span class="lbl-sm" style="margin-top:6px">Outlets</span>
+      ${Object.entries(OUT).map(([o, [n]]) => `<div class="ol"><span class="nm">${n}</span><button class="sw" role="switch" aria-checked="${!M.off.has(o)}" aria-label="${n}" data-act="outlet" data-o="${o}" data-fk="sw${o}"></button></div>`).join('')}
+      <button class="pbtn" data-act="sheet" data-v="tune" data-fk="tune2">Exploration, pause, forget…</button></aside>`;
+    return `<div class="tab a">
+      <div class="row-h a-top"><span class="sg" role="tablist" aria-label="Feed mode"><button role="tab" aria-selected="${u.sub !== 'latest'}" data-act="sub" data-v="foryou" data-fk="sfy">For you</button><button role="tab" aria-selected="${u.sub === 'latest'}" data-act="sub" data-v="latest" data-fk="sla">Latest</button></span><span class="spacer"></span><button class="ib" data-act="sheet" data-v="tune" data-fk="tune" aria-label="Tune interests and outlets" aria-haspopup="dialog">${svg('sliders')}</button></div>
+      ${interestChips(mid, u.f)}${side}
+      ${feedList(mid, xs, u.sub === 'latest' ? 'Latest stories' : 'Stories for you', { lead: true })}
+      ${foot(mid, u.sub === 'latest' ? 'Latest is not personalised' : `${xs.filter(x => x.x).length} exploration`)}</div>`;
+  };
+  R.B = (mid) => {
+    const u = ui(mid), sub = u.sub || 'foryou';
+    let body;
+    if (sub === 'top') {
+      const xs = rank({ mode: 'top' });
+      body = `<p class="cell-note" style="margin:0;font-family:var(--font);color:var(--js-fg-faint)">Same for everyone. Not personalised; outlets and mutes still apply.</p><ul class="feed" data-rove="v" aria-label="Top stories">${xs.map((x, i) => `<li class="story" style="grid-template-columns:28px minmax(0,1fr) 28px"><span class="rank" style="width:auto">${i + 1}</span><button class="open nt" style="grid-column:2" data-act="open" data-id="${x.s.id}" data-fk="open${x.s.id}" data-ri="${i}" tabindex="-1"><span style="min-width:0;display:grid">${metaL(x.s)}<span class="hl">${x.s.t}</span></span></button><span></span></li>`).join('')}</ul>`;
+    } else if (sub === 'outlets') {
+      body = `<ul class="feed ogrid" style="gap:6px" aria-label="Outlets">${Object.entries(OUT).map(([o, [n, ab, h]]) => { const lat = S.filter(s => s.o === o).sort((a, b) => a.age - b.age)[0]; const tot = Object.values(M.opens).reduce((a, b) => a + b, 0) || 1; const share = Math.round(clamp(.08 + (M.ow[o] || 0) * .6, 0, .9) * 100); return `<li class="ocard ${M.off.has(o) ? 'dis' : ''}"><span class="av" style="background:hsl(${h} 45% 34%)" aria-hidden="true">${ab}</span><span style="min-width:0"><span class="nm">${n}</span><br><span class="sub">You open ${share}% of the time · ${S.filter(s => s.o === o).length} today</span></span><button class="sw" role="switch" aria-checked="${!M.off.has(o)}" aria-label="${n}" data-act="outlet" data-o="${o}" data-fk="sw${o}"></button><span class="latest">${lat ? lat.t : ''}</span></li>`; }).join('')}<li><button class="addo" style="width:100%" data-act="noop">+ Add outlet from the curated list</button></li></ul>`;
+    } else {
+      body = interestChips(mid, u.f, { outlets: false }) + feedList(mid, rank({ only: u.f || null }), 'Stories for you');
+    }
+    return `<div class="tab b"><div class="b-top"><span class="sg" role="tablist" aria-label="News view">${[['foryou', 'For you'], ['top', 'Top stories'], ['outlets', 'Outlets']].map(([v, l]) => `<button role="tab" aria-selected="${sub === v}" data-act="sub" data-v="${v}" data-fk="sub${v}">${l}</button>`).join('')}</span></div>${body}${foot(mid)}</div>`;
+  };
+  const POS = { tech: [50, 46], space: [74, 34], science: [28, 28], business: [22, 66], world: [44, 80], climate: [68, 72], health: [86, 58], sports: [12, 44], culture: [86, 18], games: [36, 12] };
+  R.C = (mid) => {
+    const u = ui(mid), sel = u.sel, sug = suggested(), wide = u.size === 'wide';
+    const k0 = Object.keys(TOPICS);
+    const bubs = k0.map((k, i) => { const v = eff(k), mu = M.muted.has(k), pin = M.pinned.has(k), sg = sug.includes(k); const d = Math.round((wide ? 46 : 34) + (wide ? 70 : 50) * clamp((v + .3) / 1.3, 0, 1)); const [x, y] = POS[k]; const h = TOPICS[k][1];
+      return `<button class="bub ${pin ? 'pin' : ''} ${sg ? 'sug' : ''} ${mu ? 'mut' : ''}" data-ri="${i}" tabindex="-1" style="left:${x}%;top:${y}%;width:${d}px;height:${d}px;background:radial-gradient(circle at 35% 30%, hsl(${h} 65% 58% / .9), hsl(${h} 50% 28% / .9));font-size:${d > 60 ? 12 : 10.5}px" aria-pressed="${sel === k}" data-act="sel" data-k="${k}" data-fk="b${k}" aria-label="${tl(k)}, learned ${v >= .35 ? 'high' : v >= .1 ? 'medium' : v > -.1 ? 'neutral' : 'low'}${pin ? ', pinned' : ''}${sg ? ', suggested' : ''}${mu ? ', muted' : ''}">${d >= 40 ? tl(k) : tl(k).slice(0, 3)}${sg ? '<span class="pl" aria-hidden="true">+</span>' : ''}</button>`; }).join('');
+    const selRow = sel ? `<span>Leaning into <b style="color:#fff">${tl(sel)}</b></span><span class="spacer"></span><button class="act" data-act="pin" data-k="${sel}" data-fk="cpin" aria-pressed="${M.pinned.has(sel)}">${svg('pin', 12)} ${M.pinned.has(sel) ? 'Unpin' : 'Pin'}</button><button class="act neg" data-act="mute" data-k="${sel}" data-fk="cmute">${svg('mute', 12)} Mute</button><button class="act" data-act="sel" data-k="${sel}" data-fk="cclr">${svg('x', 12)}</button>`
+      : `<span>Bubble size = how much you read it. Select one to lean the feed.</span><span class="spacer"></span><button class="chip" data-act="sheet" data-v="outlets" data-fk="outs">Outlets ${outletsOn()}/${Object.keys(OUT).length}</button>`;
+    return `<div class="tab c"><div class="c-map" role="toolbar" aria-label="Interests by learned weight" data-rove="h"><span class="ring-g" style="width:60%;height:70%"></span><span class="ring-g" style="width:92%;height:104%"></span>${bubs}<span class="c-leg">● pinned ring · dashed = suggested</span></div>
+      <div class="c-sel">${selRow}</div>${feedList(mid, rank({ lean: sel }), 'Stories')}${foot(mid)}</div>`;
+  };
+  R.D = (mid) => {
+    const u = ui(mid), xs = rank({ n: 12 }); u.i = clamp(u.i || 0, 0, xs.length - 1);
+    const x = xs[u.i], s = x.s;
+    const next = xs.slice(u.i + 1, u.i + (u.size === 'wide' ? 11 : 3));
+    return `<div class="tab d"><div class="row-h"><span style="font-size:12px;color:var(--js-fg-subtle)">For you · ${xs.length} stories</span><span class="spacer"></span><button class="chip" data-act="sheet" data-v="tune" data-fk="mix" aria-haspopup="dialog">${svg('sliders', 14)} Mix</button></div>
+      <article class="d-card" tabindex="0" role="group" aria-roledescription="story" aria-label="Story ${u.i + 1} of ${xs.length}: ${s.t}" data-act="dcard" data-fk="dcard">
+        <div class="d-img" style="${thumbBg(s.k)}">${x.x ? `<span class="xbadge">${svg('compass', 10)} Outside your usual</span>` : M.pinned.has(s.k) ? `<span class="xbadge" style="color:#ffd6b0;border-color:rgba(242,166,94,.5)">${svg('pin', 10)} Pinned: ${tl(s.k)}</span>` : ''}</div>
+        <div class="d-body">${metaL(s, `<span class="sep"></span><span>${s.m} min</span>`)}<h4 class="hl" style="margin:0">${s.t}</h4><p class="sum">${s.s}</p><p class="whyline" style="margin:0">${svg('info', 14)}<span>${why(x)}</span></p>
+          <div class="d-acts"><button class="pbtn" data-act="less" data-id="${s.id}" data-fk="dl">${svg('minus', 12)} Less</button><button class="pbtn primary" data-act="open" data-id="${s.id}" data-fk="do">${svg('ext', 12)} Open</button><button class="pbtn" data-act="more" data-id="${s.id}" data-fk="dm">${svg('plus', 12)} More</button></div></div>
+      </article>
+      <div class="d-nav"><button class="ib" data-act="dprev" data-fk="dp" aria-label="Previous story" ${u.i === 0 ? 'disabled style="opacity:.35"' : ''}>${svg('left')}</button><span class="d-pips" aria-hidden="true">${xs.map((y, j) => `<i class="${j === u.i ? 'on' : ''} ${y.x ? 'x' : ''}"></i>`).join('')}</span><button class="ib" data-act="dnext" data-fk="dn" aria-label="Next story" ${u.i === xs.length - 1 ? 'disabled style="opacity:.35"' : ''}>${svg('right')}</button></div>
+      <div class="d-next"><span class="lbl-sm">Up next</span><ul class="feed" style="overflow:visible" data-rove="v" aria-label="Up next">${next.map((y, j) => storyRow(mid, y, j)).join('')}</ul></div></div>`;
+  };
+  R.E = (mid) => {
+    // briefing: 4 ranked picks with at most 2 per topic and 1 per cluster, then a forced wildcard in slot 5
+    const all = rank({}), per = {}, cls = new Set(), list = [];
+    for (const y of all) { if (list.length >= 4) break; if (y.x || (per[y.s.k] || 0) >= 2 || cls.has(y.s.c)) continue; per[y.s.k] = (per[y.s.k] || 0) + 1; cls.add(y.s.c); list.push(y); }
+    const wild = all.find(y => eff(y.s.k) < .15 && !M.pinned.has(y.s.k) && !cls.has(y.s.c)); if (wild) list.push({ ...wild, x: true });
+    const done = list.filter(y => M.read.has(y.s.id)).length, mins = list.filter(y => !M.read.has(y.s.id)).reduce((a, y) => a + y.s.m, 0);
+    return `<div class="tab e"><div class="e-head"><span class="e-ring" role="img" aria-label="${done} of ${list.length} read"><svg viewBox="0 0 36 36"><circle class="trk" cx="18" cy="18" r="15.9155"/><circle class="fl" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="${done / list.length * 100} 100"/></svg><b>${done}/${list.length}</b></span>
+      <span><h4>Midday briefing</h4><p>${done === list.length ? 'All caught up. Next edition 18:00.' : `${list.length - done} left · about ${mins} min · built 12:00`}</p></span><button class="ib" data-act="sheet" data-v="tune" data-fk="edit" aria-label="Edit briefing">${svg('sliders')}</button></div>
+      <ol class="e-list" data-rove="v" aria-label="Briefing">${list.map((y, i) => { const s = y.s, d = M.read.has(s.id); return `<li class="e-item ${d ? 'done' : ''} ${y.x ? 'wild' : ''}"><span class="n">${d ? svg('check', 14) : i + 1}</span><button class="open" data-act="open" data-id="${s.id}" data-fk="open${s.id}" data-ri="${i}" tabindex="-1">${metaL(s, `<span class="sep"></span><span>${s.m} min</span>`)}<span class="hl">${s.t}</span></button><button class="ib" data-act="less" data-id="${s.id}" data-fk="less${s.id}" aria-label="Less like this">${svg('minus', 14)}</button><span class="whyc">${y.x ? '<span class="xbadge">' + svg('compass', 10) + ' Wildcard</span> ' : ''}${why(y)}</span></li>`; }).join('')}</ol>
+      <div class="foot"><button class="lk" data-act="noop">More stories (${S.length - list.length}) ›</button><span class="spacer"></span><span>Editions 07:00 · 12:00 · 18:00</span></div></div>`;
+  };
+  R.F = (mid) => {
+    const u = ui(mid), ks = Object.keys(TOPICS).sort((a, b) => M.w[b] - M.w[a]);
+    const xs = rank({ n: u.size === 'wide' ? 9 : 3 });
+    const lab = v => v >= .5 ? 'much more' : v >= .15 ? 'more' : v > -.15 ? 'neutral' : v > -.5 ? 'less' : 'much less';
+    return `<div class="tab f"><div class="row-h"><span style="font-size:12px;color:var(--js-fg-subtle)">Less ← interest → more</span><span class="spacer"></span><button class="chip" data-act="autoall" data-fk="autoall">Auto all</button></div>
+      <div class="f-ex"><label for="${mid}-ex"><span>Exploration</span><span style="color:var(--js-fg-faint)">${Math.round(M.explore * 100)}% of slots</span></label><span>Focused</span><input id="${mid}-ex" class="rng xp" type="range" min="0" max="40" step="5" value="${Math.round(M.explore * 100)}" data-act="exr" data-fk="exr" aria-valuetext="${Math.round(M.explore * 100)} percent exploration"><span>Wander</span></div>
+      <div class="f-mix" role="group" aria-label="Interest mix">${ks.map(k => { const v = eff(k), man = Math.abs(M.man[k] || 0) > .001; return `<div class="mrow"><span class="nm ${man ? 'man' : ''}" id="${mid}-l${k}">${tl(k)}</span><span class="trackw"><span class="mid"></span><span class="lt" style="left:calc(7px + ${(M.w[k] + 1) / 2} * (100% - 14px))" title="Learned"></span><input class="rng" type="range" min="-100" max="100" step="5" value="${Math.round(v * 100)}" data-act="mix" data-k="${k}" data-fk="mx${k}" aria-labelledby="${mid}-l${k}" aria-valuetext="${tl(k)}: ${lab(v)}, learned: ${lab(M.w[k])}"></span>${man ? `<button class="ib" style="width:30px;font-size:10px" data-act="auto" data-k="${k}" data-fk="au${k}" aria-label="Reset ${tl(k)} to learned">Auto</button>` : `<span class="ib" aria-hidden="true" style="font:10px var(--mono);color:var(--js-fg-faint)">${M.muted.has(k) ? 'mute' : ''}</span>`}</div>`; }).join('')}</div>
+      ${u.size === 'wide' ? interestChips(mid, null, { all: false }) : ''}
+      <ul class="f-prev" aria-label="Preview, top stories">${xs.map(x => `<li class="story">${thumb(x.s.k)}<span style="min-width:0;display:grid">${metaL(x.s)}<span class="hl">${x.s.t}</span>${x.x ? `<span><span class="xbadge">${svg('compass', 10)} Outside your usual</span></span>` : ''}</span><span class="sc">${x.score.toFixed(2)}</span></li>`).join('')}</ul></div>`;
+  };
+  R.G = (mid) => {
+    const u = ui(mid), r = rank({});
+    const cl = {}; r.forEach(x => { (cl[x.s.c] = cl[x.s.c] || []).push(x); });
+    const cs = Object.values(cl).map(m => ({ m, score: Math.max(...m.map(x => x.score)) * (1 + .1 * (m.length - 1)), x: m.some(y => y.x) })).sort((a, b) => b.score - a.score);
+    return `<div class="tab g">${interestChips(mid, null, { all: false })}<ul class="feed" aria-label="Stories grouped by event" style="gap:6px">${cs.map((c, i) => { const m = c.m.slice().sort((a, b) => (M.ow[b.s.o] || 0) - (M.ow[a.s.o] || 0)); const lead = m[0].s, open = u.gx === lead.c; return `<li class="g-card"><div class="g-top"><button class="open" style="all:unset;cursor:pointer;display:grid;gap:2px" data-act="open" data-id="${lead.id}" data-fk="open${lead.id}">${metaL(lead)}<span class="hl">${lead.t}</span></button><button class="ib" data-act="exp" data-id="${lead.id}" data-fk="exp${lead.id}" aria-label="More actions">${svg('more')}</button></div>
+      <div class="g-cov"><span class="avs" aria-hidden="true">${m.map(x => `<span style="background:hsl(${OUT[x.s.o][2]} 45% 34%)">${OUT[x.s.o][1]}</span>`).join('')}</span><span>${m.length > 1 ? `Covered by ${m.length} outlets` : 'One outlet'}</span>${c.x ? `<span class="xbadge">${svg('compass', 10)} Outside your usual</span>` : ''}<span class="spacer"></span>${m.length > 1 ? `<button class="g-tog" aria-expanded="${open}" data-act="gexp" data-c="${lead.c}" data-fk="g${lead.c}">${open ? 'Hide angles' : 'Compare angles'} ${svg('down', 10)}</button>` : ''}</div>
+      ${open ? `<ul class="g-ang">${m.map((x, j) => `<li><button data-act="open" data-id="${x.s.id}" data-fk="open${x.s.id}"><span class="on ${j === 0 ? 'pref' : ''}">${OUT[x.s.o][0]}</span><span>${x.s.t}</span></button></li>`).join('')}</ul>` : ''}
+      ${u.exp === lead.id ? `<div class="acts" style="grid-column:auto"><button class="act" data-act="more" data-id="${lead.id}">${svg('plus', 12)} More like this</button><button class="act neg" data-act="less" data-id="${lead.id}">${svg('minus', 12)} Less</button><button class="act" data-act="mute" data-k="${lead.k}">${svg('mute', 12)} Mute ${tl(lead.k)}</button></div>` : ''}</li>`; }).join('')}</ul>${foot(mid, 'preferred outlet first')}</div>`;
+  };
+  R.H = (mid) => {
+    const u = ui(mid), r = rank({});
+    const ks = Object.keys(TOPICS).filter(k => !M.muted.has(k) && eff(k) >= .15 || M.pinned.has(k)).sort((a, b) => (M.pinned.has(b) - M.pinned.has(a)) || eff(b) - eff(a));
+    const secs = ks.map(k => [k, tl(k), r.filter(x => x.s.k === k)]);
+    const radar = r.filter(x => !ks.includes(x.s.k)).slice(0, 4);
+    secs.splice(2, 0, ['radar', 'Off your radar', radar]);
+    let ri = 0;
+    return `<div class="tab h">${interestChips(mid, null, { all: false })}<div class="feed" data-rove="v" aria-label="Headlines by interest">${secs.filter(s => s[2].length).map(([k, l, xs]) => { const col = u.col && u.col[k]; return `<div class="h-sec" role="group" aria-label="${l}"><button class="h-sh" aria-expanded="${!col}" data-act="hcol" data-k="${k}" data-fk="h${k}" data-ri="${ri++}" tabindex="-1">${k === 'radar' ? svg('compass', 12) : `<span class="sw8" style="background:hsl(${TOPICS[k][1]} 55% 50%)"></span>`}${l} <span class="cnt">${xs.length}</span>${M.pinned.has(k) ? '<span class="pinmark">•</span>' : ''}${svg('down', 12)}</button>
+      ${col ? '' : xs.map(x => `<button class="h-ln ${M.read.has(x.s.id) ? 'read' : ''}" data-act="open" data-id="${x.s.id}" data-fk="open${x.s.id}" data-ri="${ri++}" tabindex="-1" title="${x.s.t}" aria-label="${x.s.t}, ${OUT[x.s.o][0]}, ${ageTxt(x.s.age)} ago"><span class="t">${x.s.t}</span><span class="r">${OUT[x.s.o][1]} ${ageTxt(x.s.age)}</span></button>`).join('')}</div>`; }).join('')}</div>${foot(mid, 'sections ordered by interest')}</div>`;
+  };
+
+  /* ---------- render + focus/roving ---------- */
+  const mounts = [...document.querySelectorAll('.mount')];
+  mounts.forEach(el => { UI[el.dataset.id] = { dir: el.dataset.dir, size: el.dataset.size || '', sheet: el.dataset.sheet || '', sub: el.dataset.sub || '', sel: el.dataset.sel || null, exp: el.dataset.id === 'A1' ? null : null, rove: {} }; });
+  function renderAll(focusMid, fk) {
+    // A1 shows row 2 expanded by default
+    if (!UI.A1._init) { const r2 = rank({})[1]; if (r2) UI.A1.exp = r2.s.id; UI.A1._init = true; }
+    if (!UI.G1._init) { UI.G1.gx = 3; UI.G2.gx = 3; UI.G1._init = true; }
+    mounts.forEach(el => {
+      const id = el.dataset.id, u = UI[id];
+      const sc = [...el.querySelectorAll('.feed, .f-mix, .sheet .scroll')].map(n => n.scrollTop);
+      el.innerHTML = shell(id, u.size, R[u.dir](id), sheetFor(id));
+      [...el.querySelectorAll('.feed, .f-mix, .sheet .scroll')].forEach((n, i) => { if (sc[i]) n.scrollTop = sc[i]; });
+      el.querySelectorAll('[data-rove]').forEach((g, gi) => {
+        const items = [...g.querySelectorAll(g.dataset.rove === 'v' ? '.open, .h-sh, .h-ln' : '.chip, .bub')];
+        items.forEach(n => n.tabIndex = -1);
+        const k = gi, ix = Math.min(u.rove[k] || 0, items.length - 1);
+        if (items[ix]) items[ix].tabIndex = 0;
+      });
+    });
+    if (focusMid && fk) { const t = document.querySelector(`.mount[data-id="${focusMid}"] [data-fk="${fk}"]`); if (t) t.focus({ preventScroll: true }); }
+    const ro = document.getElementById('readout'); const top = Object.keys(TOPICS).sort((a, b) => eff(b) - eff(a)).slice(0, 3).map(k => `${tl(k)} ${eff(k).toFixed(2)}`).join(' · ');
+    ro.textContent = `top: ${top} · explore ${Math.round(M.explore * 100)}%${M.paused ? ' · PAUSED' : ''}`;
+    document.querySelector('[data-g="pause"]').setAttribute('aria-pressed', M.paused);
+    renderW();
+  }
+  function renderW() {
+    const t = document.getElementById('wtable');
+    t.innerHTML = `<div class="wr st"><span>topic</span><span>learned weight (−1 … +1)</span><span>value</span><span>state</span></div>` + Object.keys(TOPICS).sort((a, b) => eff(b) - eff(a)).map(k => { const v = eff(k); const l = v >= 0 ? 50 : 50 + v * 50, w = Math.abs(v) * 50; return `<div class="wr"><span>${tl(k)}</span><span class="bi"><i style="left:${l}%;width:${w}%;background:${v >= 0 ? 'var(--accent)' : '#8aa0d6'}"></i></span><span class="st">${v.toFixed(2)}</span><span class="st">${M.muted.has(k) ? 'muted' : M.pinned.has(k) ? 'pinned' : v >= SUG ? 'suggest' : v < .15 ? 'explore pool' : ''}</span></div>`; }).join('');
+  }
+
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-g]');
+    if (g) {
+      const a = g.dataset.g;
+      if (a === 'decay') { for (const k in M.w) M.w[k] *= .5; for (const o in M.ow) M.ow[o] *= .5; announce('Two weeks passed: learned weights halved.'); }
+      if (a === 'binge') { [3, 4, 5, 3].forEach(id => signal(id, 'open')); }
+      if (a === 'pause') M.paused = !M.paused;
+      if (a === 'reset') { const p = M.paused; M = INIT(); for (const k in M.w) M.w[k] = 0; for (const o in M.ow) M.ow[o] = 0; M.pinned.clear(); M.read.clear(); M.opens = {}; M.paused = p; announce('All learned interests forgotten.'); }
+      if (a === 'rm') { const on = document.documentElement.classList.toggle('rm'); g.setAttribute('aria-pressed', on); }
+      renderAll(); return;
+    }
+    const t = e.target.closest('[data-act]'); if (!t) return;
+    const mel = t.closest('.mount'); if (!mel) return;
+    const mid = mel.dataset.id, u = UI[mid], a = t.dataset.act, id = +t.dataset.id, k = t.dataset.k;
+    switch (a) {
+      case 'open': signal(id, 'open'); break;
+      case 'more': case 'less': signal(id, a); break;
+      case 'exp': u.exp = u.exp === id ? null : id; break;
+      case 'gexp': u.gx = u.gx === +t.dataset.c ? null : +t.dataset.c; break;
+      case 'mute': M.muted.has(k) ? M.muted.delete(k) : M.muted.add(k); announce(`${tl(k)} ${M.muted.has(k) ? 'muted' : 'unmuted'}.`); if (u.exp) u.exp = null; break;
+      case 'pin': M.pinned.has(k) ? M.pinned.delete(k) : M.pinned.add(k); announce(`${tl(k)} ${M.pinned.has(k) ? 'pinned' : 'unpinned'}.`); break;
+      case 'outlet': { const o = t.dataset.o; M.off.has(o) ? M.off.delete(o) : M.off.add(o); u.exp = null; announce(`${OUT[o][0]} ${M.off.has(o) ? 'hidden' : 'shown'}.`); break; }
+      case 'filter': u.f = k || null; break;
+      case 'sub': u.sub = t.dataset.v; break;
+      case 'sheet': u.sheet = t.dataset.v; renderAll(mid, u.sheet ? 'close' : (u.dir === 'A' ? 'tune' : null)); return;
+      case 'explore': M.explore = +t.dataset.v; break;
+      case 'pause': M.paused = !M.paused; break;
+      case 'reset': document.querySelector('[data-g="reset"]').click(); return;
+      case 'sel': u.sel = u.sel === k ? null : k; break;
+      case 'dprev': u.i = Math.max(0, (u.i || 0) - 1); break;
+      case 'dnext': u.i = (u.i || 0) + 1; break;
+      case 'auto': delete M.man[k]; break;
+      case 'autoall': M.man = {}; break;
+      case 'hcol': u.col = u.col || {}; u.col[k] = !u.col[k]; if (u.col[k] && k !== 'radar' && !M.paused) M.w[k] = clamp(M.w[k] - .05, -1, 1); break;
+      case 'dcard': case 'noop': case 'mix': case 'exr': return;
+    }
+    renderAll(mid, t.dataset.fk);
+  });
+  document.addEventListener('input', e => {
+    const t = e.target; const mel = t.closest('.mount'); if (!mel) return;
+    if (t.dataset.act === 'mix') { const k = t.dataset.k; M.man[k] = +t.value / 100 - M.w[k]; }
+    if (t.dataset.act === 'exr') M.explore = +t.value / 100;
+    renderAll(mel.dataset.id, t.dataset.fk);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { const mel = e.target.closest('.mount'); if (mel) { const u = UI[mel.dataset.id]; if (u.sheet) { u.sheet = ''; renderAll(mel.dataset.id, 'tune'); } else if (u.exp) { const f = 'exp' + u.exp; u.exp = null; renderAll(mel.dataset.id, f); } } return; }
+    const card = e.target.closest('.d-card');
+    if (card && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { const mid = card.closest('.mount').dataset.id; const u = UI[mid]; u.i = Math.max(0, (u.i || 0) + (e.key === 'ArrowRight' ? 1 : -1)); renderAll(mid, 'dcard'); e.preventDefault(); return; }
+    const g = e.target.closest('[data-rove]'); if (!g) return;
+    const v = g.dataset.rove === 'v';
+    const keys = v ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+    if (![...keys, 'Home', 'End'].includes(e.key)) return;
+    const items = [...g.querySelectorAll(v ? '.open, .h-sh, .h-ln' : '.chip, .bub')];
+    let i = items.indexOf(e.target.closest('.open, .h-sh, .h-ln, .chip, .bub')); if (i < 0) return;
+    i = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : clamp(i + (e.key === keys[1] ? 1 : -1), 0, items.length - 1);
+    items.forEach(n => n.tabIndex = -1); items[i].tabIndex = 0; items[i].focus(); items[i].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const mel = g.closest('.mount'); const gi = [...mel.querySelectorAll('[data-rove]')].indexOf(g); UI[mel.dataset.id].rove[gi] = i;
+    e.preventDefault();
+  });
+  renderAll();
+})();
+</script>
+</body>
+</html>

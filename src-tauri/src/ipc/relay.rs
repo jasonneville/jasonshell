@@ -15,8 +15,8 @@
 
 use super::{emit, IpcError};
 use crate::contracts::surfaces::{
-    BOTTOM_BAR, CONTEXT_MENU_OVERLAY, NETWORK_CARD, SEARCH_PANEL, TASK_GALLERY, TASK_PREVIEW, TERMINAL_PANEL,
-    TOP_BAR, TRAY_PANEL,
+    BOTTOM_BAR, CONTEXT_MENU_OVERLAY, NETWORK_CARD, SEARCH_PANEL, TASK_GALLERY, TASK_PREVIEW,
+    TERMINAL_PANEL, TOP_BAR, TRAY_PANEL,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -871,5 +871,27 @@ mod tests {
             serde_json::json!({"event": "taskbar:refresh-windows"})
         )
         .is_err());
+    }
+
+    /// The context-menu overlay is lazy: a delivery that finds no overlay (it was torn down, or the show
+    /// that builds it was overtaken by a hide) is a harmless no-op, never a relay failure.
+    #[test]
+    fn delivery_to_an_absent_context_menu_overlay_is_not_an_error() {
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+        let app = mock_builder()
+            .build(mock_context(noop_assets()))
+            .expect("mock app");
+        let state = RelayState::default();
+        let delivery =
+            route(TOP_BAR, open_from(TOP_BAR, ContextMenuKind::Pin), &state).expect("open");
+        for target in delivery.targets {
+            emit::to_label(
+                app.handle(),
+                target,
+                delivery.event,
+                delivery.payload.clone(),
+            )
+            .expect("an absent overlay swallows the event");
+        }
     }
 }

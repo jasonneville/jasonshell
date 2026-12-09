@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Movable Symmetric Panel Concepts</title>
+<style>
+/* Follow-up to resizable-panel-container-mockups.html (concept 04 centered/symmetric + 09 composite).
+   Source: src/app.css base-dark tokens + src/ui/tokens.css scale; handle language from TopBar.css .bar-resize-handle
+   and IslandPanelSurface .island-grip. Offline: no external requests. Dark only. */
+:root{
+  color-scheme:dark;
+  --js-color-bg:#090c13;--js-color-text:#eef3ff;--js-color-text-strong:#fbfdff;--js-color-text-muted:rgba(222,230,248,.7);
+  --js-color-surface:rgba(13,17,27,.985);--js-color-surface-raised:rgba(24,30,43,.985);--js-color-surface-sunken:rgba(8,11,18,.9);
+  --js-color-control:rgba(255,255,255,.07);--js-color-control-hover:rgba(138,167,255,.16);
+  --js-color-border:rgba(227,235,255,.14);--js-color-border-soft:rgba(227,235,255,.08);
+  --js-color-accent:#8aa7ff;--js-color-accent-border:rgba(138,167,255,.54);--js-color-accent-soft:rgba(138,167,255,.12);
+  --js-fg-subtle:rgba(222,230,248,.5);--js-stroke-focus:#8aa7ff;
+  --js-status-success:#5cd695;--js-status-warning:#ffd54f;--js-status-danger:#ff8a80;
+  --js-topbar-bg:rgba(24,30,43,.985);--js-topbar-border:rgba(227,235,255,.08);--js-topbar-button-text:rgba(222,230,248,.78);
+  --js-font-sans:'Segoe UI Variable Text','Google Sans','Segoe UI',system-ui,sans-serif;
+  --js-font-mono:'Google Sans Code','Cascadia Code','Cascadia Mono',Consolas,ui-monospace,monospace;
+  --js-radius-sm:4px;--js-radius-md:8px;--js-radius-full:999px;
+  --js-duration-fast:120ms;--js-ease-standard:cubic-bezier(.2,0,0,1);
+  --js-elevation-2:0 12px 32px rgba(0,0,0,.45);
+  font-family:var(--js-font-sans);font-size:14px;line-height:1.5;color:var(--js-color-text);background:var(--js-color-bg);
+}
+*{box-sizing:border-box}body{margin:0;background:var(--js-color-bg)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:2px}
+h1,h2,h3,p{margin:0}
+main{max-width:1240px;margin:auto;padding:40px 24px 80px}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.16em;color:var(--js-color-accent);font-weight:700}
+h1{font-size:clamp(26px,4vw,40px);font-weight:650;letter-spacing:-.03em;line-height:1.15;margin:10px 0 12px}
+.lede{color:var(--js-color-text-muted);max-width:80ch}
+code{font-family:var(--js-font-mono);font-size:12px;background:rgba(255,255,255,.05);padding:0 4px;border-radius:3px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:18px}
+.btn{font-size:12px;min-height:30px;padding:3px 10px;border:1px solid var(--js-color-border);background:var(--js-color-control);border-radius:var(--js-radius-sm);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--js-color-control-hover)}
+.btn[aria-pressed=true]{background:var(--js-color-accent);color:#0b1020;border-color:var(--js-color-accent)}
+.hint{font-size:12px;color:var(--js-color-text-muted)}
+kbd{font-family:var(--js-font-sans);font-size:11px;color:var(--js-color-text-muted);background:rgba(255,255,255,.05);border:1px solid var(--js-color-border);border-bottom-width:2px;border-radius:3px;padding:0 5px;white-space:nowrap;line-height:16px}
+.rules{margin-top:22px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.rules div{background:#0e131d;border:1px solid var(--js-color-border-soft);border-radius:10px;padding:12px 14px;font-size:13px;color:var(--js-color-text-muted)}
+.rules b{display:block;color:var(--js-color-text);font-size:13px;margin-bottom:2px}
+
+section.card{margin-top:36px;background:#0e131d;border:1px solid var(--js-color-border-soft);border-radius:10px}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:18px 20px 12px;flex-wrap:wrap}
+.card-head h2{font-size:19px;letter-spacing:-.01em}
+.idx{font-family:var(--js-font-mono);font-size:12px;color:var(--js-color-accent);display:block;margin-bottom:2px}
+.card-head p{color:var(--js-color-text-muted);font-size:13px;max-width:72ch;margin-top:4px}
+.controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center;max-width:420px;justify-content:flex-end}
+.rec-badge{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#0b1020;background:var(--js-status-success);border-radius:var(--js-radius-full);padding:1px 8px;margin-left:8px;vertical-align:3px}
+.notes{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:18px;padding:16px 20px 20px;font-size:13px;color:var(--js-color-text-muted)}
+.notes h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--js-color-text);margin-bottom:6px;font-weight:650}
+.notes ul{margin:0;padding-left:18px}.notes li{margin:2px 0}
+.pros h3{color:var(--js-status-success)}.cons h3{color:var(--js-status-warning)}.suits h3{color:var(--js-color-accent)}
+@media(max-width:900px){.notes{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.notes{grid-template-columns:1fr}}
+
+/* ---------- fake desktop ---------- */
+.stage{position:relative;height:500px;overflow:hidden;border-top:1px solid var(--js-color-border-soft);border-bottom:1px solid var(--js-color-border-soft);
+  background:radial-gradient(1200px 500px at 20% 110%,#16213a 0,transparent 60%),radial-gradient(900px 420px at 90% 100%,#231a35 0,transparent 55%),#0a0e16;
+  user-select:none;-webkit-user-select:none}
+.bar{position:absolute;left:0;top:0;height:24px;width:100%;background:var(--js-topbar-bg);border-bottom:1px solid var(--js-topbar-border);box-shadow:inset 0 1px 0 rgba(255,255,255,.04);font-size:11px;color:var(--js-topbar-button-text);z-index:3}
+.bi{position:absolute;top:3px;transform:translateX(-50%);height:18px;padding:0 8px;line-height:16px;border-radius:var(--js-radius-sm);border:1px solid transparent;white-space:nowrap;transition:left .3s var(--js-ease-standard),background-color .12s,border-color .12s}
+.bi.home{font-weight:800;font-size:10px;color:var(--js-color-accent);border-color:var(--js-color-accent-border);padding:0 4px;line-height:14px;top:4px;height:16px}
+.bi.anchor{background:var(--js-color-accent-soft);border-color:var(--js-color-accent-border);color:var(--js-color-text-strong)}
+.bi.anchor.detached::after{content:'';position:absolute;right:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:var(--js-status-warning);box-shadow:0 0 0 2px var(--js-topbar-bg)}
+.bi.snap-target{border-color:var(--js-color-accent);box-shadow:0 0 0 2px rgba(138,167,255,.35)}
+.leash{position:absolute;bottom:1px;height:2px;background:var(--js-color-accent);box-shadow:0 0 6px rgba(138,167,255,.6);z-index:4;pointer-events:none}
+.leash::before,.leash::after{content:'';position:absolute;top:-2px;width:6px;height:6px;border-radius:50%;background:var(--js-color-accent)}
+.leash::before{left:-3px}.leash::after{right:-3px}
+.leash.far{background:repeating-linear-gradient(90deg,var(--js-status-warning) 0 4px,transparent 4px 7px)}
+.leash.far::before,.leash.far::after{background:var(--js-status-warning)}
+.monitor2{position:absolute;top:0;bottom:0;right:0;border-left:2px dashed rgba(227,235,255,.18);background:rgba(255,255,255,.015);z-index:1;pointer-events:none}
+.monitor2 span{position:absolute;left:10px;top:8px;font-size:11px;color:var(--js-color-text-muted)}
+.legend{position:absolute;left:10px;bottom:8px;z-index:2;display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--js-color-text-muted);
+  background:rgba(9,12,19,.72);border:1px solid var(--js-color-border-soft);border-radius:var(--js-radius-sm);padding:3px 8px;pointer-events:none}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:2px;margin-right:4px}
+.lg-anchor{background:repeating-linear-gradient(90deg,var(--js-color-accent) 0 3px,transparent 3px 5px)}
+.lg-edge{background:var(--js-color-accent);height:2px!important}.lg-bound{background:var(--js-status-warning);height:2px!important}
+.lg-grab{background:rgba(138,167,255,.45);height:6px!important;border-radius:2px}
+.wa-note{position:absolute;right:10px;bottom:8px;font-size:11px;color:var(--js-color-text-muted);font-family:var(--js-font-mono);pointer-events:none;z-index:2}
+
+/* ---------- panel window ---------- */
+.panel{position:absolute;z-index:4;display:flex;flex-direction:column;background:var(--js-color-surface);border:1px solid var(--js-color-border);
+  border-radius:0 0 var(--js-radius-md) var(--js-radius-md);box-shadow:var(--js-elevation-2);overflow:hidden;font-size:10px;container-type:inline-size}
+.panel.ease{transition:width .22s var(--js-ease-standard),height .22s var(--js-ease-standard),left .22s var(--js-ease-standard),opacity .18s}
+.panel.closing{opacity:0}
+.panel:focus{outline:none}
+.panel.kbd-focus{box-shadow:var(--js-elevation-2),0 0 0 2px var(--js-stroke-focus)}
+.panel.moving{box-shadow:0 18px 44px rgba(0,0,0,.6),0 0 0 1px var(--js-color-accent-border)}
+.panel[data-hitx=left]{box-shadow:var(--js-elevation-2),inset 3px 0 0 var(--js-status-warning)}
+.panel[data-hitx=right]{box-shadow:var(--js-elevation-2),inset -3px 0 0 var(--js-status-warning)}
+.pin-top{position:absolute;inset:0 0 auto 0;height:2px;background:repeating-linear-gradient(90deg,var(--js-color-accent) 0 3px,transparent 3px 5px);opacity:.75;z-index:6;pointer-events:none}
+.ph{display:flex;align-items:center;gap:5px;min-height:24px;padding:0 4px 0 8px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised);flex:none;position:relative}
+.grab-header .ph{cursor:grab}
+.panel.moving,.panel.moving .ph{cursor:grabbing}
+.grab-header .ph:hover{background:linear-gradient(var(--js-color-control-hover),var(--js-color-control-hover)),var(--js-color-surface-raised)}
+.ph .pt{font-weight:650;font-size:10.5px;color:var(--js-color-text);white-space:nowrap}
+.ph .sp{flex:1;min-width:8px;align-self:stretch}
+.grab-dots{width:10px;height:12px;opacity:.55;flex:none;background:radial-gradient(circle,var(--js-fg-subtle) 1px,transparent 1.3px) 0 0/5px 4px}
+.tabs{display:flex;gap:2px}
+.tab{border:0;background:transparent;font-size:9.5px;line-height:16px;padding:0 6px;border-radius:3px;color:var(--js-color-text-muted);cursor:pointer}
+.tab[aria-selected=true]{background:var(--js-color-accent-soft);color:var(--js-color-accent);font-weight:650}
+.tab:hover{background:var(--js-color-control-hover)}
+.ib{width:18px;height:18px;border:0;background:transparent;border-radius:3px;color:var(--js-color-text-muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;flex:none}
+.ib:hover{background:var(--js-color-control-hover);color:var(--js-color-text)}
+.ib svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ib.redock{color:var(--js-status-warning)}
+.ib[hidden],.chip[hidden]{display:none}
+.chip{font-size:9px;line-height:14px;padding:0 6px;border-radius:var(--js-radius-full);border:1px solid var(--js-color-border);color:var(--js-color-text-muted);white-space:nowrap;display:inline-flex;align-items:center;gap:3px;transition:background-color .3s,color .3s,border-color .3s}
+.chip.flash{background:rgba(92,214,149,.16);border-color:rgba(92,214,149,.5);color:var(--js-status-success)}
+.chip.detach{border-color:rgba(255,213,79,.5);color:var(--js-status-warning)}
+.chip svg{width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:2}
+.pb{flex:1;min-height:0;overflow:hidden;padding:6px 8px;position:relative}
+.readout{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:8;font-family:var(--js-font-mono);font-size:11px;font-variant-numeric:tabular-nums;
+  background:rgba(9,12,19,.92);border:1px solid var(--js-color-accent-border);color:var(--js-color-text-strong);border-radius:var(--js-radius-sm);padding:1px 7px;
+  white-space:nowrap;opacity:0;transition:opacity .15s;pointer-events:none}
+.readout.on{opacity:1}
+.readout b{font-weight:600;color:var(--js-status-warning);margin-left:6px;font-family:var(--js-font-sans);font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+.readout em{font-style:normal;color:var(--js-color-accent);margin-left:6px;font-family:var(--js-font-sans);font-size:10px;font-weight:700}
+
+/* grab affordances */
+.notch{position:absolute;top:0;left:50%;transform:translateX(-50%);width:64px;height:12px;z-index:9;cursor:grab;border:0;padding:0;background:transparent;touch-action:none}
+.notch::after{content:'';position:absolute;left:16px;right:16px;top:4px;height:4px;border-radius:var(--js-radius-full);background:var(--js-color-border);transition:background-color .12s,left .12s,right .12s}
+.notch:hover::after,.notch:focus-visible::after,.panel.moving .notch::after{background:var(--js-color-accent);left:8px;right:8px}
+.notch:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:-2px;border-radius:4px}
+.has-notch .ph{padding-top:6px;min-height:30px}
+.movebar{flex:none;height:5px;cursor:grab;background:transparent;position:relative;transition:height .14s var(--js-ease-standard),background-color .14s;display:flex;align-items:center;justify-content:center;gap:6px;font-size:9px;color:transparent;overflow:hidden;touch-action:none}
+.panel:hover .movebar,.panel.moving .movebar,.movebar:focus-visible{height:14px;background:rgba(138,167,255,.12);color:var(--js-color-accent)}
+.movebar:hover{background:rgba(138,167,255,.22)!important}
+.movebar:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:-2px}
+.movebar svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:1.8}
+.alt-veil{position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(138,167,255,.08);border:1.5px dashed var(--js-color-accent);border-radius:inherit;cursor:grab;font-size:11px;color:var(--js-color-accent);font-weight:650;pointer-events:none}
+.panel.alt-armed .alt-veil{display:flex}
+.panel.alt-armed{cursor:grab}
+.panel.moving.alt-armed .alt-veil{cursor:grabbing}
+/* guides drawn INSIDE the panel (the panel window can paint them; snaps always align to its centre or edge) */
+.guide{position:absolute;top:0;bottom:0;width:0;border-left:1.5px dashed var(--js-color-accent);z-index:9;pointer-events:none;display:none}
+.guide span{position:absolute;top:34px;left:4px;font-size:9.5px;font-weight:650;color:var(--js-color-accent);background:rgba(9,12,19,.9);padding:0 4px;border-radius:3px;white-space:nowrap}
+.guide.r span{left:auto;right:4px}
+.guide.on{display:block}
+/* resize handles (inside the window) */
+.h{position:absolute;z-index:7;touch-action:none;background:transparent;border:0;padding:0}
+.h::after{content:'';position:absolute;opacity:0;transition:opacity var(--js-duration-fast) var(--js-ease-standard);pointer-events:none}
+.h-b{left:14px;right:14px;bottom:0;height:6px;cursor:ns-resize}
+.h-l{top:30px;bottom:14px;left:0;width:6px;cursor:ew-resize}
+.h-r{top:30px;bottom:14px;right:0;width:6px;cursor:ew-resize}
+.h-bl{left:0;bottom:0;width:14px;height:14px;cursor:nesw-resize}
+.h-br{right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize}
+.h-b::after{left:0;right:0;bottom:0;height:2px;background:var(--js-color-accent)}
+.h-l::after{top:0;bottom:0;left:0;width:2px;background:var(--js-color-accent)}
+.h-r::after{top:0;bottom:0;right:0;width:2px;background:var(--js-color-accent)}
+.h-bl::after{left:0;bottom:0;width:12px;height:12px;border-left:2px solid var(--js-color-accent);border-bottom:2px solid var(--js-color-accent);border-bottom-left-radius:var(--js-radius-md)}
+.h-br::after{right:0;bottom:0;width:12px;height:12px;border-right:2px solid var(--js-color-accent);border-bottom:2px solid var(--js-color-accent);border-bottom-right-radius:var(--js-radius-md)}
+.panel:hover .h::after{opacity:.2}
+.h:hover::after,.h.active::after{opacity:1}
+/* symmetric: both side rails light together */
+.panel.sym-hover .h-l::after,.panel.sym-hover .h-r::after{opacity:1}
+.panel[data-hitw] .h-l::after,.panel[data-hitw] .h-r::after{background:var(--js-status-warning);opacity:1}
+.panel[data-hith] .h-b::after{background:var(--js-status-warning);opacity:1}
+.grip-glyph{position:absolute;width:24px;height:24px;bottom:0;right:0;z-index:8;border:0;background:transparent;padding:0;cursor:nwse-resize;border-radius:0 0 var(--js-radius-md) 0;touch-action:none}
+.grip-glyph svg{position:absolute;bottom:4px;right:4px;width:11px;height:11px;stroke:var(--js-fg-subtle);stroke-width:1.6;stroke-linecap:round;opacity:.75}
+.grip-glyph:hover svg,.grip-glyph.active svg,.grip-glyph:focus-visible svg{opacity:1;stroke:var(--js-color-accent)}
+.grip-glyph:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:-2px}
+.hud{position:absolute;left:8px;right:8px;bottom:28px;z-index:8;display:none;flex-wrap:wrap;gap:3px 10px;justify-content:center;font-size:9.5px;color:var(--js-color-text-muted);
+  background:rgba(9,12,19,.92);border:1px solid var(--js-color-border);border-radius:var(--js-radius-sm);padding:4px 6px}
+.panel.kbd-focus .hud{display:flex}
+.hud kbd{font-size:9px;line-height:13px;padding:0 3px}
+body.show-zones .h,body.show-zones .grip-glyph,body.show-zones .notch,body.show-zones .movebar,body.show-zones .grab-header .ph .sp,body.show-zones .grab-header .ph .pt,body.show-zones .grab-header .ph .grab-dots{background:repeating-linear-gradient(45deg,rgba(255,213,79,.4) 0 3px,rgba(255,213,79,.08) 3px 6px)!important}
+body.show-zones .h-l,body.show-zones .h-r,body.show-zones .h-b,body.show-zones .h-bl,body.show-zones .h-br{background:repeating-linear-gradient(45deg,rgba(255,138,128,.5) 0 3px,rgba(255,138,128,.1) 3px 6px)!important}
+body.show-zones .movebar{height:14px}
+
+/* content */
+.c-set{display:grid;grid-template-columns:minmax(70px,26%) 1fr;gap:8px;height:100%}
+.c-set nav{display:grid;align-content:start;gap:2px;border-right:1px solid var(--js-color-border-soft);padding-right:6px}
+.c-set nav span{padding:1px 5px;border-radius:3px;color:var(--js-color-text-muted)}.c-set nav span.on{background:var(--js-color-accent-soft);color:var(--js-color-accent)}
+.field{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--js-color-border-soft)}
+.tog{width:20px;height:11px;border-radius:999px;background:var(--js-color-accent);position:relative}.tog::after{content:'';position:absolute;right:1px;top:1px;width:9px;height:9px;border-radius:50%;background:#fff}
+.tog.off{background:var(--js-color-control)}.tog.off::after{right:auto;left:1px}
+.adv .field:nth-child(odd) .tog{background:var(--js-color-control)}
+
+/* comparison + callout */
+.cmp-wrap{margin-top:40px;overflow-x:auto;border:1px solid var(--js-color-border-soft);border-radius:10px}
+table.cmp{width:100%;border-collapse:collapse;font-size:12.5px;min-width:960px}
+.cmp th,.cmp td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--js-color-border-soft);vertical-align:top}
+.cmp thead th{background:#111827;color:var(--js-color-text);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.cmp td{color:var(--js-color-text-muted)}
+.cmp td:first-child{color:var(--js-color-text);font-weight:600;white-space:nowrap}
+.cmp tr.rec td{background:rgba(92,214,149,.06)}
+.yes{color:var(--js-status-success)}.part{color:var(--js-status-warning)}
+.callout{margin-top:28px;border:1px solid rgba(92,214,149,.45);background:linear-gradient(180deg,rgba(92,214,149,.08),rgba(92,214,149,.02));border-radius:12px;padding:18px 20px}
+.callout h2{font-size:18px;margin-bottom:6px}
+.callout p,.callout li{color:var(--js-color-text-muted);font-size:13px}
+.callout ol{margin:8px 0 0;padding-left:20px}.callout li{margin:3px 0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <span class="eyebrow">JasonShell · top-bar flyouts · round 2</span>
+  <h1>Symmetric panels you can also move left and right</h1>
+  <p class="lede">These concepts build on concept 04 from <code>resizable-panel-container-mockups.html</code> (centered, symmetric resize) and add <b>horizontal move</b>: hold the top of the panel and drag it left or right. The panel stays docked under the top bar vertically and remembers where you put it. Panels are drawn at <b>50% scale</b>; readouts are in logical px. Each demo has <b>Close &amp; reopen</b>, which shows the remembered position, and some have <b>Reorder bar</b>, which moves the panel's bar item.</p>
+  <div class="toolbar" role="toolbar" aria-label="Page tools">
+    <button class="btn" id="zones" aria-pressed="false">Show hit zones</button>
+    <button class="btn" id="resetAll">Reset all demos</button>
+    <span class="hint">Top region = move · side/bottom edges = symmetric resize · <kbd>Esc</kbd> cancels a drag · focus a panel: <kbd>Alt</kbd>+arrows resize, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> move, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Home</kbd> re-dock</span>
+  </div>
+  <div class="rules" aria-label="Constraints shared by every concept">
+    <div><b>Y is locked, X is free</b>Moving only changes x. The top edge stays flush with the bar (dashed accent), so the panel always hangs from the bar.</div>
+    <div><b>Symmetric around the new center</b>After a move, side edges still resize both sides equally around the panel's <i>current</i> center, not the bar item.</div>
+    <div><b>Rust moves the window</b>Each panel is its own native WebView window. A move is <code>set_position</code>, clamped to the work area of the monitor that holds the top bar. The latest request wins, and one commit is sent per gesture.</div>
+    <div><b>Paint only where you own pixels</b>The panel can't draw outside itself. Snap guides are drawn <i>inside</i> the panel (snaps always line up with its center or an edge), and the <i>bar</i> window highlights the target item or draws the leash.</div>
+    <div><b>Drag vs click</b>A move starts after 4 px of travel (same as top-bar control reorder). Buttons and tabs in the header never start a move unless <kbd>Alt</kbd> is held.</div>
+    <div><b>New persisted field</b>Sizes live in <code>ui_state</code> / <code>settings.json</code> today. Position would be a new field per panel: either an absolute x or an offset from the anchor item.</div>
+  </div>
+
+  <section class="card" id="m1">
+    <div class="card-head">
+      <div><span class="idx">01</span><h2>Whole header is the handle</h2>
+      <p>The empty parts of the header (title, grip dots, blank space) are the move handle, with a <code>grab</code> cursor and a hover tint. The tabs and close button stay clickable. The panel remembers an absolute x.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="reopen">Close &amp; reopen</button><button class="btn" data-act="reorder">Reorder bar</button></div>
+    </div>
+    <div class="stage" data-demo="header"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Press on blank header space and travel 4 px to start a move; a shorter press stays a click. Pressing a tab switches tabs, even if you wiggle. The move clamps the center so the panel never leaves the work area (amber inner edge). Memory is <b>absolute x</b>: <em>Reorder bar</em> moves the item but not the panel.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Biggest target; works like a title bar on every OS</li><li>No new chrome</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>A crowded header leaves little blank space</li><li>Absolute x drifts away from the item when the bar reorders</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Settings, Search, Process Manager: panels with a real title header.</div>
+    </div>
+  </section>
+
+  <section class="card" id="m2">
+    <div class="card-head">
+      <div><span class="idx">02</span><h2>Top-edge notch, offset from the anchor</h2>
+      <p>A small pill notch is centered on the top edge, like the pull tab in round 1 but on top. Position is remembered as an <b>offset from the bar item</b>, so the panel follows its item when the bar reorders. You can switch the memory mode to compare.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="reopen">Close &amp; reopen</button><button class="btn" data-act="reorder">Reorder bar</button><button class="btn" data-act="memory" aria-pressed="true">Memory: offset</button></div>
+    </div>
+    <div class="stage" data-demo="notch"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Drag the notch to move. The chip shows <em>+180 from Mic</em>. With <b>offset</b> memory, <em>Reorder bar</em> carries the panel along with its item. With <b>absolute</b> memory it stays put. The notch is a focusable button: <kbd>←</kbd><kbd>→</kbd> move (<kbd>Shift</kbd> ×5), <kbd>Home</kbd> re-docks.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Clear, single-purpose affordance</li><li>Never conflicts with header controls</li><li>Offset memory survives bar layout changes</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Small target (64 × 12)</li><li>Adds a strip above the header</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Island and Quick Commands: panels whose headers are full of tabs and controls.</div>
+    </div>
+  </section>
+
+  <section class="card" id="m3">
+    <div class="card-head">
+      <div><span class="idx">03</span><h2>Hover move bar with snap magnets</h2>
+      <p>A 5 px strip above the header grows to a labelled <em>move</em> bar when you hover the panel. While dragging, the center snaps to the anchor, screen center, the left and right work-area edges, and every other bar item.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="reopen">Close &amp; reopen</button></div>
+    </div>
+    <div class="stage" data-demo="snap"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Snaps catch within 12 px. A dashed guide is drawn <b>inside the panel</b> at its center (or at the edge for edge snaps), and the <b>bar window</b> rings the target item, so no overlay window is needed. The readout tags the snap (<em>SEARCH</em>, <em>SCREEN CENTER</em>, <em>LEFT EDGE</em>).</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Positions land on tidy spots</li><li>Hidden at rest, obvious on hover</li><li>Guides need no extra window</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Many magnets can feel sticky</li><li>A hover reveal is weak for touch and pen</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Wide panels (Settings, Process Manager), where you want them to line up with something.</div>
+    </div>
+  </section>
+
+  <section class="card" id="m4">
+    <div class="card-head">
+      <div><span class="idx">04</span><h2>Alt+drag anywhere, keyboard first</h2>
+      <p>Hold <kbd>Alt</kbd> to arm the whole panel: a dashed veil says <em>Drag to move</em> and any point moves it, buttons included. Without Alt the panel behaves normally. Focus the panel for the keyboard HUD.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="reopen">Close &amp; reopen</button><button class="btn" data-act="focus">Focus panel</button></div>
+    </div>
+    <div class="stage" data-demo="alt"></div>
+    <div class="notes">
+      <div><h3>How it works</h3><kbd>Alt</kbd> down shows the veil (the panel needs focus or hover to see the key). <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> moves 20 px, <kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> narrows or widens symmetrically (<kbd>→</kbd> widens), <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> changes height. Position is announced: "Center 1340, 180 right of Commands". The click that follows an Alt-drag is swallowed.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Zero chrome</li><li>Power users already know Alt-drag from Linux window managers</li><li>Full keyboard parity</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Can't be found without the HUD or docs</li><li>On Windows, Alt can clash with menu mnemonics</li><li>WebView only sees Alt while focused</li></ul></div>
+      <div class="suits"><h3>Suits</h3>A power-user layer added to any other concept, rather than the only way to move.</div>
+    </div>
+  </section>
+
+  <section class="card" id="m5">
+    <div class="card-head">
+      <div><span class="idx">05</span><h2>Leash to the bar item, re-dock</h2>
+      <p>When the panel leaves its anchor, the <b>bar</b> draws a leash from the item to the panel's center, and the item gets an amber "detached" dot. The header shows a <em>Detached</em> chip and a re-dock button. Release within 24 px of the item and it snaps back home.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="reopen">Close &amp; reopen</button><button class="btn" data-act="reorder">Reorder bar</button></div>
+    </div>
+    <div class="stage" data-demo="leash"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Drag the header to move. The leash is painted by the top-bar window, which owns those pixels, so it is cheap and needs no overlay. Past 400 logical px it turns dashed amber ("far from home"). To re-dock: the ⤒ button, double-click blank header space, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Home</kbd>, or drop near the item. Memory is an offset, so the leash follows a reordered item.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>You never lose which item owns the panel</li><li>Going home takes one click</li><li>"Detached" is a visible state, not a mystery</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>The leash adds motion to the bar</li><li>Two windows (bar and panel) must update together</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Any panel that can move. The detached chip and re-dock are worth keeping in the default.</div>
+    </div>
+  </section>
+
+  <section class="card" id="m6">
+    <div class="card-head">
+      <div><span class="idx">06</span><h2>Edge behaviour: clamp center vs one-sided growth</h2>
+      <p>This panel was moved near the right edge of the screen. Widen it and compare the two rules. <b>Clamp</b>: the panel stays symmetric and stops growing when an edge hits the work area. <b>One-sided</b>: the edge against the wall stays pinned and the other side keeps growing, so the center shifts.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="edge" aria-pressed="false">Edge rule: clamp</button></div>
+    </div>
+    <div class="stage" data-demo="edge"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>In both modes the dragged edge tracks the pointer 1:1. In clamp mode the mirrored edge would cross the work area, so the width tops out (<em>EDGE</em> tag, amber rails). In one-sided mode the far edge pins and the panel keeps growing inward. Its stored center becomes the new middle.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Clamp is predictable: symmetric always means symmetric</li><li>One-sided uses all the space near edges</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Clamp can feel stuck near edges</li><li>One-sided quietly changes the remembered center</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Recommended: <b>one-sided</b> near edges (it uses the space), with clamp kept for the move itself.</div>
+    </div>
+  </section>
+
+  <section class="card" id="m7">
+    <div class="card-head">
+      <div><span class="idx">07</span><h2>Multi-monitor: stay on the bar's monitor</h2>
+      <p>The top bar lives on monitor 1. Dragging toward monitor 2 stops at monitor 1's work-area edge, with an amber inner edge and an <em>EDGE · MONITOR 1</em> tag. A panel never ends up on a monitor that has no bar to hang from.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="reopen">Close &amp; reopen</button></div>
+    </div>
+    <div class="stage" data-demo="multi"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Rust clamps <code>set_position</code> to the bar monitor's work area, and the renderer mirrors that clamp so the drag never fights the window. If the saved x no longer fits (resolution or DPI change), the panel opens clamped and the chip reads <em>Adjusted</em>.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Keeps the "hangs from the bar" model honest</li><li>Survives monitor changes</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>No way to throw a panel to the second screen (that would be a different feature: detach to a window)</li></ul></div>
+      <div class="suits"><h3>Suits</h3>All movable panels. It is a rule, not an option.</div>
+    </div>
+  </section>
+
+  <section class="card" id="m8">
+    <div class="card-head">
+      <div><span class="idx">08</span><h2>Recommended composite<span class="rec-badge">Default</span></h2>
+      <p>Round 1's #09 (rails + glyph + persistence chip) with a top notch <i>and</i> blank-header drag (4 px threshold). Light magnets to the anchor and screen center, offset memory, a detached chip with re-dock, one-sided growth at the edges, full keyboard support, and the clamp to the bar's monitor.</p></div>
+      <div class="controls"><button class="btn" data-act="reset">Reset</button><button class="btn" data-act="reopen">Close &amp; reopen</button><button class="btn" data-act="reorder">Reorder bar</button></div>
+    </div>
+    <div class="stage" data-demo="composite"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Move with the notch or blank header space. Resize with the side and bottom rails or the corner glyph, symmetric around the current center. Magnets: the anchor (also docks) and screen center, within 10 px. The chips show <em>Default</em>, <em>Moved · Remembered</em> or <em>Detached +180</em> with ⤒. Double-click a rail resets size; double-click the header re-docks.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Easy to find (notch) and fast (header)</li><li>Getting home is always one action</li><li>One shared controller plus two Rust commands</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>The most to build: a position field, the bar–panel sync for the anchor dot, and DPI re-clamping</li></ul></div>
+      <div class="suits"><h3>Suits</h3>The default for every movable flyout: Settings, Search, Process Manager, Quick Commands, Island.</div>
+    </div>
+  </section>
+
+  <div class="cmp-wrap">
+    <table class="cmp">
+      <caption class="sr">Comparison of movable symmetric panel concepts</caption>
+      <thead><tr><th>Concept</th><th>Grab affordance</th><th>Discoverable</th><th>Drag vs click</th><th>Position memory</th><th>Re-dock</th><th>Guides / snaps</th><th>Keyboard</th><th>Best for</th></tr></thead>
+      <tbody>
+        <tr><td>01 Header handle</td><td>Blank header space</td><td class="yes">Yes (grab cursor)</td><td>4 px threshold, controls excluded</td><td>Absolute x</td><td>Reset only</td><td>None</td><td class="yes">Alt+Shift arrows</td><td>Titled panels</td></tr>
+        <tr><td>02 Notch</td><td>Top-edge pill</td><td class="yes">Yes</td><td>No conflict</td><td>Offset (toggle)</td><td>Home on notch</td><td>None</td><td class="yes">Notch arrows</td><td>Control-dense headers</td></tr>
+        <tr><td>03 Move bar + magnets</td><td>Hover-revealed strip</td><td class="part">On hover</td><td>No conflict</td><td>Absolute x</td><td>Snap to anchor</td><td class="yes">Anchor, screen, edges, items</td><td class="yes">Move bar arrows</td><td>Wide panels</td></tr>
+        <tr><td>04 Alt+drag</td><td>Whole panel with Alt</td><td class="part">HUD only</td><td>Click swallowed after drag</td><td>Absolute x</td><td>Alt+Shift+Home</td><td>None</td><td class="yes">Full HUD</td><td>Power-user layer</td></tr>
+        <tr><td>05 Leash</td><td>Header</td><td class="yes">Yes + leash</td><td>4 px threshold</td><td>Offset</td><td class="yes">Button, double-click, drop near</td><td>Dock magnet</td><td class="yes">Alt+Shift arrows</td><td>Any movable panel</td></tr>
+        <tr><td>06 Edge rule</td><td>(resize)</td><td>n/a</td><td>n/a</td><td>Center re-stored</td><td>n/a</td><td>Clamp vs one-sided</td><td class="yes">Alt arrows</td><td>Rule for all</td></tr>
+        <tr><td>07 Multi-monitor</td><td>Header</td><td class="yes">Yes</td><td>4 px threshold</td><td>Absolute x, re-clamped</td><td>Reset</td><td>Monitor edge</td><td class="yes">Alt+Shift arrows</td><td>Rule for all</td></tr>
+        <tr class="rec"><td>08 Composite</td><td>Notch + blank header</td><td class="yes">Yes</td><td>4 px, controls excluded</td><td>Offset from anchor</td><td class="yes">Button, double-click, magnet, keys</td><td>Anchor + screen center</td><td class="yes">Full</td><td>Default</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout" role="note" aria-labelledby="rec-h">
+    <h2 id="rec-h">Recommended default: 08, round 1's #09 plus move</h2>
+    <p>Extend the shared panel controller from round 1 with a horizontal-move gesture and one more persisted field per panel:</p>
+    <ol>
+      <li><b>Grab:</b> a top-edge notch (always visible) plus blank header space. A move starts after 4 px; buttons and tabs never start a move. <kbd>Alt</kbd>+drag anywhere is an optional power layer.</li>
+      <li><b>Axis:</b> x only. The top edge stays flush with the bar. Rust <code>set_position</code> clamps the center to the work area of the bar's monitor.</li>
+      <li><b>Resize:</b> round 1's rails plus glyph, symmetric around the <i>current</i> center. Near a work-area edge, growth becomes one-sided (06).</li>
+      <li><b>Memory:</b> a new <code>offsetX</code> (logical px from the anchor item's center) next to the stored size in <code>ui_state</code> / <code>settings.json</code>. It follows the item when the bar reorders and is re-clamped on monitor or DPI change (chip shows <em>Adjusted</em>).</li>
+      <li><b>State:</b> the chip shows <em>Default</em> / <em>Moved · Remembered</em>. While detached, an amber chip with offset and ⤒ re-dock appears, and the bar marks the item with a dot (05's leash is optional).</li>
+      <li><b>Snaps:</b> only the anchor (which also docks) and screen center, within 10 px. Guides are drawn inside the panel and the target is highlighted in the bar.</li>
+      <li><b>Keyboard:</b> <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> move, <kbd>Alt</kbd>+arrows resize, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Home</kbd> re-dock, <kbd>Alt</kbd>+<kbd>Home</kbd> default size, with polite announcements of position and size.</li>
+    </ol>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const S = 0.5, BAR = 24, M = 8, THRESH = 4;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const ico = {
+    grip:'<svg viewBox="0 0 11 11" aria-hidden="true"><path d="M10 3 3 10M10 7 7 10"/></svg>',
+    close:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>',
+    dock:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2h8M6 10V4.5M3.5 7 6 4.5 8.5 7"/></svg>',
+    move:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9M3.5 4 1.5 6l2 2M8.5 4l2 2-2 2"/></svg>',
+    disk:'<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5h5.5l1.5 1.5v5.5h-7z M3 1.5v2.5h3.5V1.5"/></svg>',
+    link:'<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M4 6 6 4M3.2 4.8 2.3 5.7a1.7 1.7 0 0 0 2.4 2.4l.9-.9M6.8 5.2l.9-.9a1.7 1.7 0 0 0-2.4-2.4l-.9.9"/></svg>'
+  };
+  const content = (adv) => `<div class="c-set ${adv?'adv':''}"><nav>${['General','Top bar','Taskbar','Theme','Island','Terminal','Shortcuts','About'].map((s,i)=>`<span class="${i===1?'on':''}">${s}</span>`).join('')}</nav><div>${(adv?['GPU compositing','Debug overlay','Verbose logging','Experimental tabs','Telemetry','Crash reports']:['Show clock seconds','Island pill','Network hover card','Auto-hide when fullscreen','Compact spacing','Notification badge']).map((s,i)=>`<div class="field"><span>${s}</span><span class="tog ${i%3===2?'off':''}"></span></div>`).join('')}</div></div>`;
+
+  const ITEMS = [ {id:'home',label:'JS',x:.02,cls:'home'}, {id:'ws',label:'Workspace 1',x:.08}, {id:'search',label:'Search',x:.33}, {id:'mic',label:'Mic',x:.52},
+                  {id:'cmd',label:'Commands',x:.66}, {id:'cpu',label:'CPU 14%',x:.76}, {id:'vol',label:'Vol 72',x:.85}, {id:'clock',label:'9:41',x:.95} ];
+  const REORDER_SLOTS = ['search','mic','cmd','cpu'];
+
+  const BASE = { min:{w:560,h:360}, max:{w:1400,h:860}, def:{w:900,h:560}, title:'Settings', grab:['header'], memory:'absolute', edgeMode:'clamp', snaps:null, leash:false, redock:false, glyph:false, monitors:false, hud:false, altMove:false, tabs:true };
+  const CONFIGS = {
+    header:    { anchor:'search' },
+    notch:     { anchor:'mic', grab:['notch'], memory:'offset', title:'Quick Commands' },
+    snap:      { anchor:'cmd', grab:['movebar'], snaps:'all', title:'Process Manager' },
+    alt:       { anchor:'cmd', grab:[], altMove:true, hud:true, title:'Settings' },
+    leash:     { anchor:'mic', grab:['header'], memory:'offset', leash:true, redock:true, dockSnap:24, title:'Island' },
+    edge:      { anchor:'vol', grab:['header'], edgeEdge:true, start:{w:760,h:520,offset:120}, title:'Settings' },
+    multi:     { anchor:'cpu', grab:['header'], monitors:true, title:'Process Manager' },
+    composite: { anchor:'mic', grab:['notch','header'], memory:'offset', edgeMode:'onesided', snaps:'light', redock:true, dockSnap:10, glyph:true, monitors:true, monRatio:.8, altMove:true, hud:true, title:'Settings' }
+  };
+  const demos = {};
+  document.querySelectorAll('.stage[data-demo]').forEach(stage => {
+    const sec = stage.closest('section');
+    demos[sec.id] = makeDemo(stage, Object.assign({}, BASE, CONFIGS[stage.dataset.demo]), sec);
+  });
+
+  function makeDemo(stage, o, sec) {
+    const grabHeader = o.grab.includes('header'), grabNotch = o.grab.includes('notch'), grabBar = o.grab.includes('movebar');
+    const items = ITEMS.map(i => ({...i}));
+    stage.innerHTML = `
+      ${o.monitors ? '<div class="monitor2"><span>Monitor 2 · no top bar</span></div>' : ''}
+      <div class="bar">${items.map(i=>`<span class="bi ${i.cls||''} ${i.id===o.anchor?'anchor':''}" data-id="${i.id}" style="left:${i.x*100}%">${i.label}</span>`).join('')}<div class="leash" hidden></div></div>
+      <div class="panel ${grabHeader?'grab-header':''} ${grabNotch?'has-notch':''}" tabindex="0" role="group" aria-label="${o.title} panel" aria-roledescription="movable panel">
+        <div class="pin-top"></div>
+        ${grabNotch ? '<button type="button" class="notch" aria-label="Move panel"></button>' : ''}
+        ${grabBar ? `<button type="button" class="movebar" aria-label="Move panel">${ico.move}<span>move</span>${ico.move}</button>` : ''}
+        <header class="ph">
+          ${grabHeader ? '<span class="grab-dots" aria-hidden="true"></span>' : ''}
+          <span class="pt">${o.title}</span>
+          ${o.tabs ? '<span class="tabs" role="tablist"><button type="button" class="tab" role="tab" aria-selected="true">General</button><button type="button" class="tab" role="tab" aria-selected="false">Advanced</button></span>' : ''}
+          <span class="sp"></span>
+          <span class="chip detach" hidden></span>
+          <button type="button" class="ib redock" hidden aria-label="Re-dock under bar item" title="Re-dock under bar item">${ico.dock}</button>
+          <span class="chip state"></span>
+          <button type="button" class="ib close" aria-label="Close panel" title="Close (reopens at the remembered spot)">${ico.close}</button>
+        </header>
+        <div class="pb">${content(false)}</div>
+        <div class="guide"><span></span></div>
+        ${o.altMove ? '<div class="alt-veil" aria-hidden="true">Drag to move</div>' : ''}
+        ${o.hud ? '<div class="hud" aria-hidden="true"><span><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> move</span><span><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> width</span><span><kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> height</span><span><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Home</kbd> re-dock</span><span><kbd>Alt</kbd>+<kbd>Home</kbd> size</span>' + (o.altMove ? '<span>hold <kbd>Alt</kbd> + drag</span>' : '') + '</div>' : ''}
+        <div class="readout" aria-hidden="true"></div>
+        ${['l','r','b','bl','br'].map(d=>`<div class="h h-${d}" data-dir="${d}" aria-hidden="true"></div>`).join('')}
+        ${o.glyph ? `<button type="button" class="grip-glyph" data-dir="br" aria-label="Resize panel">${ico.grip}</button>` : ''}
+      </div>
+      <div class="legend"><span><i class="lg-anchor"></i>anchored top</span><span><i class="lg-grab"></i>move zone</span><span><i class="lg-edge"></i>symmetric rails</span><span><i class="lg-bound"></i>bound / edge</span></div>
+      <div class="wa-note"></div>
+      <div class="sr" aria-live="polite" aria-atomic="true"></div>`;
+    const $ = s => stage.querySelector(s);
+    const panel = $('.panel'), readout = $('.readout'), chip = $('.chip.state'), dchip = $('.chip.detach'), redockBtn = $('.redock'),
+          guide = $('.guide'), leash = $('.leash'), sr = $('.sr'), waNote = $('.wa-note'), mon2 = $('.monitor2');
+    const anchorEl = () => stage.querySelector(`.bi[data-id="${o.anchor}"]`);
+    const anchorLabel = () => anchorEl().textContent;
+
+    const st = { w:o.def.w, h:o.def.h, cx:null, off:0, saved:false, edgeMode:o.edgeMode, memory:o.memory, drag:null, readT:0, keyT:0, adjusted:false };
+
+    // ------------------------------------------------ geometry (css px inside the stage)
+    function monW() { return o.monitors ? Math.round(stage.clientWidth * (o.monRatio || .62)) : stage.clientWidth; }
+    function wa() { return { L:M, R:monW()-M }; }
+    function anchorCx() { const s=stage.getBoundingClientRect(), a=anchorEl().getBoundingClientRect(); return (a.left+a.right)/2 - s.left; }
+    function itemCx(el) { const s=stage.getBoundingClientRect(), a=el.getBoundingClientRect(); return (a.left+a.right)/2 - s.left; }
+    function maxWcss() { const a=wa(); return Math.min(o.max.w*S, a.R-a.L); }
+    function maxHcss() { return Math.min(o.max.h*S, stage.clientHeight-BAR-M); }
+    function clampCx(cx, W) { const a=wa(); return Math.min(Math.max(cx, a.L+W/2), a.R-W/2); }
+    function dockCx() { return clampCx(anchorCx(), st.w*S); }
+    const isDocked = () => Math.abs(st.cx - dockCx()) < 1;
+    const atDefSize = () => Math.round(st.w)===o.def.w && Math.round(st.h)===o.def.h;
+    function rel(cx) { const d = Math.round((cx - anchorCx())/S); return d===0 ? `on ${anchorLabel()}` : `${d>0?'+':'−'}${Math.abs(d)} from ${anchorLabel()}`; }
+    function relSpoken(cx) { const d = Math.round((cx - anchorCx())/S); return d===0 ? `docked under ${anchorLabel()}` : `${Math.abs(d)} ${d>0?'right':'left'} of ${anchorLabel()}`; }
+
+    // ------------------------------------------------ render
+    function render() {
+      const W = st.w*S, H = st.h*S;
+      panel.style.width = W+'px'; panel.style.height = H+'px'; panel.style.top = BAR+'px'; panel.style.left = (st.cx - W/2)+'px';
+      if (mon2) mon2.style.left = monW()+'px';
+      stage.querySelector('.bar').style.width = monW()+'px';
+      const docked = isDocked();
+      anchorEl().classList.toggle('detached', !docked && (o.redock || o.leash || o.memory==='offset'));
+      if (o.leash) {
+        const ax = anchorCx(), x1 = Math.min(ax, st.cx), x2 = Math.max(ax, st.cx);
+        leash.hidden = docked; leash.style.left = x1+'px'; leash.style.width = Math.max(0, x2-x1)+'px';
+        leash.classList.toggle('far', Math.abs(st.cx-ax)/S > 400);
+      }
+      if (o.redock) { dchip.hidden = docked; redockBtn.hidden = docked; dchip.innerHTML = `${ico.link} Detached ${rel(st.cx).replace(' from '+anchorLabel(),'')}`; }
+      renderChip();
+      const a = wa();
+      waNote.textContent = `x ${Math.round(st.cx/S)} · ${docked ? 'docked · ' + anchorLabel() : rel(st.cx)} · work area ${Math.round(a.L/S)}–${Math.round(a.R/S)}${o.monitors?' (monitor 1)':''}`;
+    }
+    function renderChip() {
+      if (st.flashing) return;
+      const docked = isDocked();
+      if (docked && atDefSize()) chip.innerHTML = 'Default';
+      else if (st.adjusted) chip.innerHTML = `${ico.disk} Adjusted`;
+      else if (!docked) chip.innerHTML = `${ico.disk} ${o.redock ? 'Remembered' : 'Moved · ' + (st.memory==='offset' ? rel(st.cx) : 'x ' + Math.round(st.cx/S))}`;
+      else chip.innerHTML = `${ico.disk} Remembered`;
+    }
+    function showReadout(html, hold) {
+      clearTimeout(st.readT); readout.innerHTML = html; readout.classList.add('on');
+      if (!hold) st.readT = setTimeout(() => readout.classList.remove('on'), 1100);
+    }
+    const sizeTxt = () => `${Math.round(st.w)} × ${Math.round(st.h)}`;
+    function ease() { if (reduced.matches) return; panel.classList.add('ease'); clearTimeout(panel._e); panel._e = setTimeout(()=>panel.classList.remove('ease'), 260); }
+    function commit(kind) {
+      st.off = st.cx - anchorCx(); st.saved = true;
+      sr.textContent = kind === 'move' ? `Center ${Math.round(st.cx/S)}, ${relSpoken(st.cx)}` : `Width ${Math.round(st.w)}, height ${Math.round(st.h)}`;
+      st.flashing = true; chip.innerHTML = `${ico.disk} Saved`; chip.classList.add('flash');
+      clearTimeout(chip._t); chip._t = setTimeout(() => { st.flashing = false; chip.classList.remove('flash'); renderChip(); }, 1100);
+    }
+    function setHits(hw, hh, hx) {
+      hw ? panel.dataset.hitw = hw : delete panel.dataset.hitw;
+      hh ? panel.dataset.hith = hh : delete panel.dataset.hith;
+      hx ? panel.dataset.hitx = hx : delete panel.dataset.hitx;
+    }
+    function showGuide(x, label, side) {
+      if (x == null) { guide.classList.remove('on'); stage.querySelectorAll('.bi.snap-target').forEach(e=>e.classList.remove('snap-target')); return; }
+      const W = st.w*S; const local = Math.min(Math.max(x - (st.cx - W/2), 1), W-2);
+      guide.style.left = local+'px'; guide.classList.add('on'); guide.classList.toggle('r', side==='r'); guide.querySelector('span').textContent = label;
+    }
+
+    // ------------------------------------------------ move
+    function snapCandidates(W) {
+      const a = wa(), out = [];
+      if (o.dockSnap) out.push({x:anchorCx(), r:o.dockSnap*S*2, label:`Docked · ${anchorLabel()}`, tag:'DOCK', item:anchorEl()});
+      if (o.snaps === 'all' || o.snaps === 'light') {
+        if (!o.dockSnap) out.push({x:anchorCx(), r:12, label:`${anchorLabel()} (anchor)`, tag:anchorLabel().toUpperCase(), item:anchorEl()});
+        out.push({x:(a.L+a.R)/2, r:o.snaps==='light'?10:12, label:'Screen center', tag:'SCREEN CENTER'});
+      }
+      if (o.snaps === 'all') {
+        out.push({x:a.L+W/2, r:12, label:'Left edge', tag:'LEFT EDGE', edge:'l'}, {x:a.R-W/2, r:12, label:'Right edge', tag:'RIGHT EDGE', edge:'r'});
+        stage.querySelectorAll('.bi').forEach(el => { if (el.dataset.id!==o.anchor && el.dataset.id!=='home') out.push({x:itemCx(el), r:12, label:el.textContent, tag:el.textContent.toUpperCase(), item:el}); });
+      }
+      return out;
+    }
+    function moveTo(rawCx) {
+      const W = st.w*S, a = wa();
+      let cx = rawCx, snap = null;
+      for (const c of snapCandidates(W)) { if (Math.abs(rawCx - c.x) <= c.r && (!snap || Math.abs(rawCx-c.x) < Math.abs(rawCx-snap.x))) snap = c; }
+      if (snap) cx = snap.x;
+      const clamped = clampCx(cx, W);
+      const hx = rawCx - W/2 < a.L - 0.5 ? 'left' : rawCx + W/2 > a.R + 0.5 ? 'right' : null;
+      st.cx = clamped; render();
+      stage.querySelectorAll('.bi.snap-target').forEach(e=>e.classList.remove('snap-target'));
+      if (snap && Math.abs(clamped - snap.x) < 1) {
+        showGuide(snap.edge==='l' ? st.cx - W/2 + 1 : snap.edge==='r' ? st.cx + W/2 - 2 : st.cx, snap.label, snap.edge==='r'?'r':null);
+        if (snap.item) snap.item.classList.add('snap-target');
+      } else showGuide(null);
+      setHits(null, null, hx);
+      let tag = snap && Math.abs(clamped - snap.x) < 1 ? `<em>${snap.tag}</em>` : '';
+      if (hx) tag += `<b>edge${o.monitors?' · monitor 1':''}</b>`;
+      showReadout(`x ${Math.round(st.cx/S)} · ${rel(st.cx)}${tag}`, true);
+    }
+
+    // ------------------------------------------------ symmetric resize around current centre
+    function resizeTo(dir, dx, dy, d0) {
+      const a = wa(); let hw = null, hh = null;
+      if (/[lr]/.test(dir)) {
+        let d = dir.includes('l') ? -dx : dx;               // outward travel of the dragged edge
+        const W0 = d0.w*S, minW = o.min.w*S, maxW = maxWcss();
+        let Wsym = W0 + 2*d;
+        if (Wsym > maxW) { Wsym = maxW; hw = 'max'; } if (Wsym < minW) { Wsym = minW; hw = 'min'; }
+        d = (Wsym - W0)/2;
+        let L = d0.cx - W0/2 - d, R = d0.cx + W0/2 + d;
+        const mode = st.edgeMode;
+        if (L < a.L || R > a.R) {
+          if (mode === 'clamp') {
+            const room = Math.min(d0.cx - W0/2 - a.L, a.R - d0.cx - W0/2);
+            d = Math.max(Math.min(d, room), (minW - W0)/2); L = d0.cx - W0/2 - d; R = d0.cx + W0/2 + d; hw = 'edge';
+          } else {
+            // one-sided: the dragged edge keeps tracking the pointer, the wall-side edge pins
+            const draggedRight = dir.includes('r');
+            if (draggedRight) { R = Math.min(d0.cx + W0/2 + (dir.includes('l')?0:dx), a.R); L = Math.max(L, a.L); if (R - L > maxW) L = R - maxW; }
+            else { L = Math.max(d0.cx - W0/2 + dx, a.L); R = Math.min(R, a.R); if (R - L > maxW) R = L + maxW; }
+            if (R - L < minW) { if (draggedRight) R = L + minW; else L = R - minW; }
+            hw = hw || 'edge';
+          }
+        }
+        st.w = (R - L)/S; st.cx = (L + R)/2;
+      }
+      if (dir.includes('b')) {
+        let H = d0.h*S + dy; const minH = o.min.h*S, maxH = maxHcss();
+        if (H > maxH) { H = maxH; hh = 'max'; } if (H < minH) { H = minH; hh = 'min'; }
+        st.h = H/S;
+      }
+      render(); setHits(hw, hh, null);
+      showReadout(`${sizeTxt()}${(hw||hh)?`<b>${hw||hh}</b>`:''}<em>center ${Math.round(st.cx/S)}</em>`, true);
+    }
+
+    // ------------------------------------------------ pointer routing
+    let swallowClick = false;
+    panel.addEventListener('click', e => { if (swallowClick) { e.stopPropagation(); e.preventDefault(); swallowClick = false; } }, true);
+    panel.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const t = e.target, handle = t.closest('.h,.grip-glyph');
+      if (handle && !e.altKey) {
+        e.preventDefault();
+        st.drag = { kind:'resize', dir:handle.dataset.dir, el:handle, x:e.clientX, y:e.clientY, w:st.w, h:st.h, cx:st.cx, id:e.pointerId, started:true };
+        handle.classList.add('active'); if (/^[lr]$/.test(handle.dataset.dir)) panel.classList.add('sym-hover');
+        document.documentElement.style.cursor = getComputedStyle(handle).cursor;
+        showReadout(`${sizeTxt()}<em>center ${Math.round(st.cx/S)}</em>`, true);
+        return;
+      }
+      const interactive = t.closest('button:not(.notch):not(.movebar),[role=tab]');
+      let grab = false;
+      if (o.altMove && e.altKey) grab = true;
+      else if (!interactive) {
+        if (grabNotch && t.closest('.notch')) grab = true;
+        if (grabBar && t.closest('.movebar')) grab = true;
+        if (grabHeader && t.closest('.ph')) grab = true;
+      }
+      if (!grab) return;
+      if (!interactive) e.preventDefault();
+      st.drag = { kind:'move', x:e.clientX, cx:st.cx, w:st.w, h:st.h, id:e.pointerId, started:false, viaAlt:e.altKey && !!interactive };
+    });
+    // focus panel on pointer so Alt reaches it (WebView only sees keys while focused)
+    panel.addEventListener('pointerdown', e => { if (!e.target.closest('button')) panel.focus({preventScroll:true}); });
+    stage.addEventListener('dblclick', e => {
+      if (!panel.contains(e.target)) return;
+      if (e.target.closest('.h,.grip-glyph')) { resetSize(); return; }
+      if ((o.redock || o.dockSnap) && e.target.closest('.ph') && !e.target.closest('button,[role=tab]')) redock();
+    });
+    window.addEventListener('pointermove', e => {
+      const d = st.drag; if (!d || d.id !== e.pointerId) return;
+      const dx = e.clientX - d.x;
+      if (d.kind === 'move') {
+        if (!d.started) { if (Math.abs(dx) < THRESH) return; d.started = true; panel.classList.add('moving'); document.documentElement.style.cursor = 'grabbing'; if (d.viaAlt) swallowClick = true; }
+        moveTo(d.cx + dx);
+      } else resizeTo(d.dir, dx, e.clientY - d.y, d);
+    });
+    function endDrag(cancel) {
+      const d = st.drag; if (!d) return; st.drag = null;
+      document.documentElement.style.cursor = ''; panel.classList.remove('moving','sym-hover');
+      if (d.el) d.el.classList.remove('active');
+      showGuide(null); setHits(null,null,null);
+      if (!d.started) return;               // under threshold: it was a click
+      if (cancel) { st.w = d.w; st.h = d.h; st.cx = d.cx; ease(); render(); showReadout('cancelled'); return; }
+      showReadout(d.kind==='move' ? `x ${Math.round(st.cx/S)} · ${rel(st.cx)}` : `${sizeTxt()}<em>center ${Math.round(st.cx/S)}</em>`);
+      st.adjusted = false;
+      if (Math.abs(st.cx-d.cx) > .1 || Math.abs(st.w-d.w) > .1 || Math.abs(st.h-d.h) > .1) commit(d.kind);
+    }
+    window.addEventListener('pointerup', e => { if (st.drag && st.drag.id === e.pointerId) endDrag(false); });
+    window.addEventListener('pointercancel', e => { if (st.drag && st.drag.id === e.pointerId) endDrag(true); });
+
+    // ------------------------------------------------ header controls (prove click still works)
+    stage.querySelectorAll('.tab').forEach((tab, i) => tab.addEventListener('click', () => {
+      stage.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t === tab)));
+      stage.querySelector('.pb').innerHTML = content(i === 1); showReadout(`click · ${tab.textContent} tab`);
+    }));
+    $('.close').addEventListener('click', reopen);
+    redockBtn.addEventListener('click', redock);
+
+    // ------------------------------------------------ actions
+    function redock() { ease(); st.cx = dockCx(); st.adjusted = false; render(); commit('move'); showReadout(`<em>DOCKED</em> ${anchorLabel()}`); }
+    function resetSize() { ease(); st.w = o.def.w; st.h = o.def.h; st.cx = clampCx(st.cx, st.w*S); render(); commit('size'); showReadout(`${sizeTxt()}<em>DEFAULT SIZE</em>`); }
+    function reopen() {
+      if (reduced.matches) { restorePos(); render(); showReadout(`reopened · ${rel(st.cx)}`); return; }
+      panel.classList.add('ease','closing');
+      setTimeout(() => { restorePos(); render(); panel.classList.remove('closing'); showReadout(`reopened · ${rel(st.cx)}`); setTimeout(()=>panel.classList.remove('ease'), 260); }, 260);
+    }
+    function restorePos() {
+      const want = st.memory === 'offset' ? anchorCx() + st.off : st.cx;
+      const got = clampCx(want, st.w*S); st.adjusted = Math.abs(got - want) > 1; st.cx = got;
+    }
+    function reorder() {
+      const el = anchorEl(); const slots = REORDER_SLOTS.map(id => stage.querySelector(`.bi[data-id="${id}"]`));
+      const lefts = slots.map(s => s.style.left);
+      // rotate: anchor swaps with the next slot item
+      const i = slots.indexOf(el), j = (i + 1) % slots.length; const other = slots[j];
+      const a = el.style.left; el.style.left = other.style.left; other.style.left = a;
+      const finish = () => { if (st.memory === 'offset') { ease(); st.cx = clampCx(anchorCx() + st.off, st.w*S); } else st.off = st.cx - anchorCx(); render();
+        showReadout(st.memory === 'offset' ? `followed ${anchorLabel()} · ${rel(st.cx)}` : `stayed at x ${Math.round(st.cx/S)} · ${rel(st.cx)}`); };
+      reduced.matches ? finish() : setTimeout(finish, 400);
+    }
+    function reset() { st.w = o.def.w; st.h = o.def.h; st.edgeMode = o.edgeMode; st.adjusted = false; st.saved = false;
+      if (o.start) { st.w = o.start.w; st.h = o.start.h; }
+      st.cx = clampCx(anchorCx() + (o.start ? o.start.offset*S : 0), st.w*S); st.off = st.cx - anchorCx(); ease(); render(); }
+
+    // ------------------------------------------------ keyboard
+    const keyMoves = { ArrowLeft:-1, ArrowRight:1 };
+    panel.addEventListener('keydown', e => {
+      if (e.key === 'Alt' && o.altMove) { panel.classList.add('alt-armed'); return; }
+      const onNotch = e.target.classList && (e.target.classList.contains('notch') || e.target.classList.contains('movebar'));
+      const onGlyph = e.target.classList && e.target.classList.contains('grip-glyph');
+      let kind = null, k = e.key;
+      if (onNotch && !e.altKey && (k in keyMoves || k === 'Home')) kind = k === 'Home' ? 'redock' : 'move';
+      else if (onGlyph && !e.altKey && /^Arrow|^Home$/.test(k)) kind = k === 'Home' ? 'size-reset' : 'size';
+      else if (e.altKey && e.shiftKey && (k in keyMoves || k === 'Home')) kind = k === 'Home' ? 'redock' : 'move';
+      else if (e.altKey && !e.shiftKey && /^Arrow|^Home$/.test(k)) kind = k === 'Home' ? 'size-reset' : 'size';
+      if (!kind) return;
+      e.preventDefault(); e.stopPropagation();
+      if (st.drag) return;
+      if (kind === 'redock') { redock(); return; }
+      if (kind === 'size-reset') { resetSize(); return; }
+      if (kind === 'move') {
+        const step = (onNotch && e.shiftKey ? 100 : 20) * S;
+        moveTo(st.cx + keyMoves[k]*step); showGuide(null); setTimeout(()=>{ setHits(null,null,null); readout.classList.remove('on'); }, 900);
+      } else {
+        const step = (onGlyph && e.shiftKey ? 100 : 20);
+        const d0 = { w:st.w, h:st.h, cx:st.cx };
+        // symmetric panel: Right widens / Left narrows (both edges move); Down taller / Up shorter
+        if (k === 'ArrowRight') resizeTo('r', step*S/2, 0, d0);
+        else if (k === 'ArrowLeft') resizeTo('r', -step*S/2, 0, d0);
+        else if (k === 'ArrowDown') resizeTo('b', 0, step*S, d0);
+        else if (k === 'ArrowUp') resizeTo('b', 0, -step*S, d0);
+        setTimeout(()=>{ setHits(null,null,null); readout.classList.remove('on'); }, 900);
+      }
+      clearTimeout(st.keyT); st.keyT = setTimeout(() => commit(kind === 'move' ? 'move' : 'size'), 400);
+    });
+    panel.addEventListener('keyup', e => { if (e.key === 'Alt') panel.classList.remove('alt-armed'); });
+    // focus ring + HUD only for keyboard focus (pointer presses also focus the panel so Alt reaches it)
+    panel.addEventListener('focusin', e => { if (e.target.matches(':focus-visible') || st.forceRing) panel.classList.add('kbd-focus'); st.forceRing = false; });
+    panel.addEventListener('keydown', e => { if (e.key === 'Tab' || /^Arrow/.test(e.key) || e.key === 'Alt') panel.classList.add('kbd-focus'); }, true);
+    panel.addEventListener('focusout', e => { if (!panel.contains(e.relatedTarget)) panel.classList.remove('kbd-focus','alt-armed'); });
+    window.addEventListener('blur', () => panel.classList.remove('alt-armed'));
+
+    // ------------------------------------------------ card controls
+    sec.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => {
+      const act = b.dataset.act;
+      if (act === 'reset') reset();
+      if (act === 'reopen') reopen();
+      if (act === 'reorder') reorder();
+      if (act === 'focus') { st.forceRing = true; panel.focus(); }
+      if (act === 'memory') { st.memory = st.memory === 'offset' ? 'absolute' : 'offset'; b.setAttribute('aria-pressed', String(st.memory==='offset')); b.textContent = `Memory: ${st.memory}`; st.off = st.cx - anchorCx(); render(); }
+      if (act === 'edge') { st.edgeMode = st.edgeMode === 'clamp' ? 'onesided' : 'clamp'; b.setAttribute('aria-pressed', String(st.edgeMode==='onesided')); b.textContent = `Edge rule: ${st.edgeMode === 'clamp' ? 'clamp' : 'one-sided'}`; }
+    }));
+
+    reset();
+    new ResizeObserver(() => {
+      if (st.drag) return;
+      st.w = Math.min(st.w, maxWcss()/S); restorePos(); render();
+    }).observe(stage);
+
+    return { reset, cancel: () => endDrag(true), stage };
+  }
+
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') Object.values(demos).forEach(d => d.cancel()); });
+  document.getElementById('zones').addEventListener('click', e => {
+    const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+    e.currentTarget.setAttribute('aria-pressed', String(on)); document.body.classList.toggle('show-zones', on);
+  });
+  document.getElementById('resetAll').addEventListener('click', () => Object.values(demos).forEach(d => d.reset()));
+})();
+</script>
+</body>
+</html>

@@ -69,8 +69,16 @@ fn the_state_topic_enum_has_island_glance_with_a_two_kib_frame_cap() {
     let arm = cap
         .lines()
         .find(|line| line.contains("StateTopic::IslandGlance") && line.contains("=>"))
-        .unwrap_or_else(|| panic!("max_frame_bytes needs its own `StateTopic::IslandGlance => N` arm"));
-    let value = arm.split("=>").nth(1).unwrap().trim().trim_end_matches(',').trim();
+        .unwrap_or_else(|| {
+            panic!("max_frame_bytes needs its own `StateTopic::IslandGlance => N` arm")
+        });
+    let value = arm
+        .split("=>")
+        .nth(1)
+        .unwrap()
+        .trim()
+        .trim_end_matches(',')
+        .trim();
     let bytes: usize = match value.split_once('*') {
         Some((n, unit)) => {
             n.trim().parse::<usize>().expect("number") * unit.trim().parse::<usize>().expect("unit")
@@ -97,9 +105,16 @@ fn the_module_is_wired_with_a_pure_policy_submodule() {
         "main.rs declares `mod island_glance;`"
     );
     let module = read("src/island_glance.rs");
-    assert!(module.contains("mod policy;"), "island_glance.rs declares `mod policy;`");
+    assert!(
+        module.contains("mod policy;"),
+        "island_glance.rs declares `mod policy;`"
+    );
     let policy = read("src/island_glance/policy.rs");
-    for pure in ["pub fn choose_city", "pub fn glance_is_fresh", "pub fn build_glance"] {
+    for pure in [
+        "pub fn choose_city",
+        "pub fn glance_is_fresh",
+        "pub fn build_glance",
+    ] {
         assert!(policy.contains(pure), "policy.rs exposes `{pure}`");
     }
     for forbidden in ["crate::", "tauri", "windows::", "tokio", "reqwest", "serde"] {
@@ -120,7 +135,13 @@ fn the_payload_is_a_camel_case_specta_type_with_the_decided_fields() {
     for field in ["pub page", "pub units", "pub has_city", "pub weather"] {
         assert!(module.contains(field), "IslandGlance needs `{field}`");
     }
-    for field in ["city_name", "temp_c", "weather_code", "is_day", "fetched_at_ms"] {
+    for field in [
+        "city_name",
+        "temp_c",
+        "weather_code",
+        "is_day",
+        "fetched_at_ms",
+    ] {
         assert!(module.contains(field), "the glance weather needs `{field}`");
     }
 }
@@ -147,7 +168,10 @@ fn sources_snapshot_the_glance_and_demand_drives_the_refresher() {
 fn the_refresher_has_a_fifteen_minute_cadence_and_reuses_the_weather_fetch_path() {
     let module = read("src/island_glance.rs");
     assert!(
-        module.contains("15 * 60") || module.contains("900_000") || module.contains("900000") || module.contains("15 * 60 * 1000"),
+        module.contains("15 * 60")
+            || module.contains("900_000")
+            || module.contains("900000")
+            || module.contains("15 * 60 * 1000"),
         "a 15 minute refresh cadence"
     );
     assert!(

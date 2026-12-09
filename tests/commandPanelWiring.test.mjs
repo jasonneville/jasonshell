@@ -36,7 +36,10 @@ test('command panel is routed as a dedicated auxiliary shell surface', () => {
   assert.match(shellWindowsSource, /COMMAND_PANEL_WIDTH_LOGICAL: f64 = 460\.0/);
   assert.match(shellWindowsSource, /COMMAND_PANEL_HEIGHT_LOGICAL: f64 = 420\.0/);
   assert.match(shellWindowsSource, /label: COMMAND_PANEL_LABEL,/); // lazy: built from LAZY_SPECS on first open
-  assert.match(shellWindowsSource, /label: COMMAND_PANEL_LABEL,[\s\S]*?resizable: true/);
+  // The OS resize border is gone for every lazy window: panels resize through set_panel_geometry (symmetric rails).
+  assert.doesNotMatch(shellWindowsSource, /resizable:\s*true/);
+  assert.doesNotMatch(shellWindowsSource, /LazySpec\s*\{[^}]*\bresizable\s*:/);
+  assert.match(shellWindowsSource, /\.resizable\(false\)/);
   assert.match(mainSource, /mod command_panel;/);
   assert.match(mainSource, /command_panel::show_command_panel/);
   assert.match(mainSource, /command_panel::hide_command_panel/);
@@ -45,14 +48,15 @@ test('command panel is routed as a dedicated auxiliary shell surface', () => {
   assert.match(mainSource, /command_panel::hide_command_panel_for\(\s*&app_handle,\s*surface_hide::Reason::FocusLoss/);
   assert.match(commandPanelRs, /pub async fn show_command_panel/);
   assert.match(commandPanelRs, /pub fn hide_command_panel/);
-  assert.match(commandPanelRs, /pub fn save_command_panel_size/);
+  assert.doesNotMatch(commandPanelRs, /fn save_command_panel_size|SizeDebouncer|DebouncedSizeSaver/);
+  assert.match(commandPanelRs, /panel_geometry::place\(/);
   assert.match(capabilitySource, /"command-panel"/);
 });
 
 test('command panel contracts and wrappers use constant-backed IPC and event names', () => {
   assert.match(ipcCommandsSource, /showCommandPanel: 'show_command_panel'/);
   assert.match(ipcCommandsSource, /hideCommandPanel: 'hide_command_panel'/);
-  assert.match(ipcCommandsSource, /saveCommandPanelSize: 'save_command_panel_size'/);
+  assert.doesNotMatch(ipcCommandsSource, /saveCommandPanelSize|save_command_panel_size/);
   assert.match(ipcEventsSource, /commandPanelClosed: 'command-panel:closed'/);
   assert.match(ipcSurfacesSource, /commandPanel: 'command-panel'/);
   assert.match(contractsSource, /COMMAND_PANEL/);
@@ -61,7 +65,7 @@ test('command panel contracts and wrappers use constant-backed IPC and event nam
   assert.match(contractsSource, /COMMAND_PANEL_CLOSED/);
   assert.match(commandPanelWrapper, /invoke\(IPC_COMMANDS\.showCommandPanel/);
   assert.match(commandPanelWrapper, /invoke\(IPC_COMMANDS\.hideCommandPanel/);
-  assert.match(commandPanelWrapper, /invoke\(IPC_COMMANDS\.saveCommandPanelSize/);
+  assert.doesNotMatch(commandPanelWrapper, /saveCommandPanelSize/);
   assert.match(commandPanelWrapper, /invoke<string \| null>\(IPC_COMMANDS\.pickQuickCommandArtifactLocation/);
   assert.doesNotMatch(commandPanelWrapper, /invoke\('show_command_panel'/);
   assert.doesNotMatch(commandPanelWrapper, /invoke\('hide_command_panel'/);
@@ -209,13 +213,9 @@ test('artifact actions preserve panel lifecycle and settings mutation authority'
   assert.match(commandPanelRs, /artifact_picker_completion_does_not_restore_after_explicit_hide/);
 });
 
-test('command panel Rust placement clamps inside monitor work area and shrinks only when needed', () => {
-  assert.match(commandPanelRs, /places_command_panel_within_work_area_and_keeps_width_when_it_fits/);
-  assert.match(commandPanelRs, /shrinks_command_panel_before_positioning_when_work_area_is_too_narrow/);
-  assert.match(commandPanelRs, /clamps_saved_command_panel_size_to_monitor_work_area/);
-  assert.match(commandPanelRs, /current_monitor\(\)[\s\S]*?work_area\(\)/);
-  assert.match(commandPanelRs, /let target_size = PhysicalSize::new\(panel_width as u32, panel_height as u32\)/);
-  assert.match(commandPanelRs, /set_size\(target_size\)/);
+test('command panel Rust placement goes through panel_geometry (centered under Commands, flush under the bar)', () => {
+  assert.match(commandPanelRs, /panel_geometry::place\(\s*&?panel,\s*(panel_geometry::)?Anchor::BarItem/);
+  assert.doesNotMatch(commandPanelRs, /places_command_panel_within_work_area|clamps_saved_command_panel_size_to_monitor_work_area|command_panel_(width|height)_logical/, 'the size lives in the panelGeometry section; the settings fields are read only by the migration');
 });
 
 test('command panel close lifecycle avoids resize and minimize/maximize disappearance', () => {
@@ -224,7 +224,8 @@ test('command panel close lifecycle avoids resize and minimize/maximize disappea
   assert.match(mainSource, /is_focused\(\)/);
   assert.match(mainSource, /is_maximized\(\)/);
   assert.match(mainSource, /is_minimized\(\)/);
-  assert.match(mainSource, /COMMAND_PANEL_LABEL[\s\S]*WindowEvent::Resized/);
+  assert.doesNotMatch(mainSource, /COMMAND_PANEL_LABEL[\s\S]{0,400}WindowEvent::Resized/, 'the size no longer follows the OS window: set_panel_geometry persists it');
+  assert.doesNotMatch(mainSource, /shutdown_command_panel_size_saver/);
   assert.doesNotMatch(mainSource, /COMMAND_PANEL_LABEL[\s\S]*WindowEvent::Maximized/);
   assert.doesNotMatch(mainSource, /COMMAND_PANEL_LABEL[\s\S]*WindowEvent::Minimized/);
 });

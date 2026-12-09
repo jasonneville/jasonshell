@@ -884,6 +884,33 @@
     "note": "Play/pause or skip the chosen system media session. Rust authorizes the caller first and refuses once the exit is accepted; the request runs on the media worker with a bounded reply wait."
   },
   {
+    "name": "media_seek",
+    "path": "media_session::media_seek",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Seek the chosen media session. Island panel only; Rust authorizes the caller first, refuses once the exit is accepted and rejects a non-finite position. The worker clamps to the live duration and reports unavailable without a seekable session."
+  },
+  {
+    "name": "media_set_mute",
+    "path": "media_session::media_set_mute",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Mute or unmute the media app's per-app mixer volume. Island panel only; same guard and bounded worker reply as media_control; unavailable when no audio session matches."
+  },
+  {
+    "name": "media_set_volume",
+    "path": "media_session::media_set_volume",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Set the media app's per-app mixer volume (percent 0..100, clamped, non-finite rejected) and unmute it. Island panel only; latest-wins coalescing for slider drags; unavailable when no audio session matches."
+  },
+  {
     "name": "migrate_ui_state_if_absent",
     "path": "ui_state::migrate_ui_state_if_absent",
     "windows": [
@@ -1196,25 +1223,6 @@
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
-    "name": "resize_island_panel",
-    "path": "island_panel::resize_island_panel",
-    "windows": [
-      "island-panel"
-    ],
-    "thread": "main",
-    "reason": "window-geometry: sizes and moves a native surface; window calls belong on the UI thread"
-  },
-  {
-    "name": "resize_search_panel",
-    "path": "search_panel::resize_search_panel",
-    "windows": [
-      "search-panel"
-    ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)",
-    "note": "NO Rust label guard: capability would be the only caller restriction."
-  },
-  {
     "name": "resize_shell_bar",
     "path": "appbar::resize_shell_bar",
     "windows": [
@@ -1310,14 +1318,6 @@
       "bottom-bar"
     ],
     "thread": "async"
-  },
-  {
-    "name": "save_command_panel_size",
-    "path": "command_panel::save_command_panel_size",
-    "windows": [],
-    "thread": "async",
-    "contract": "native: registered Rust contract with no current renderer caller; no renderer holds a grant",
-    "note": "unused"
   },
   {
     "name": "save_quick_commands_settings",
@@ -1478,6 +1478,22 @@
     "note": "NO Rust label guard: capability would be the only caller restriction."
   },
   {
+    "name": "set_panel_geometry",
+    "path": "panel_geometry::set_panel_geometry",
+    "windows": [
+      "command-panel",
+      "island-panel",
+      "process-manager",
+      "search-panel",
+      "settings-panel",
+      "speech-history-panel",
+      "terminal-panel"
+    ],
+    "thread": "main",
+    "reason": "window-geometry: moves and sizes a native surface; window calls belong on the UI thread",
+    "note": "The label comes from the calling window, never the payload; the search panel is refused unless it is centered."
+  },
+  {
     "name": "set_process_manager_tab",
     "path": "process_manager::set_process_manager_tab",
     "windows": [
@@ -1530,8 +1546,8 @@
       "bottom-bar",
       "top-bar"
     ],
-    "thread": "main",
-    "reason": "window-geometry: shows, hides or positions a native surface under its runtime-state lock; the same lock is taken on the main thread (lock <-> main-thread deadlock if moved)"
+    "thread": "async",
+    "note": "Creates the lazy overlay on first use; the open is released after its surface_ready."
   },
   {
     "name": "show_island_panel",
@@ -2049,13 +2065,16 @@
       "audio-panel",
       "calendar-panel",
       "command-panel",
+      "context-menu-overlay",
       "island-panel",
       "network-card",
       "notification-center",
       "process-manager",
+      "quick-command-notification",
       "quick-launch-panel",
       "settings-panel",
       "speech-history-panel",
+      "speech-indicator",
       "stack-popup",
       "task-gallery",
       "task-preview",
@@ -2161,6 +2180,25 @@
     ],
     "thread": "async",
     "note": "Forecast for rounded coordinates from the fixed Open-Meteo HTTPS hosts. Rust authorizes first and refuses once the exit is accepted; 8 s timeout, 512 KiB cap, no redirects off-host; coordinates are never logged or stored; air quality is best effort."
+  },
+  {
+    "name": "weather_map_resource",
+    "path": "weather_radar::weather_map_resource",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "raw_response": "binary map bytes via tauri::ipc::Response; tauri 2.10 has no specta Type for it, so it is registered in the handler but typed by hand in src/ipc/rawCommands.ts",
+    "note": "One jsmap:// resource (OpenFreeMap vector tile, TileJSON or glyphs; RainViewer radar tile) for the MapLibre radar map. Rust authorizes first, refuses once the exit is accepted, parses the url into a closed grammar and rebuilds the upstream url from constants; per-host concurrency limits, 10 s timeout, size caps, in-memory caches only; tile coordinates are never logged or stored."
+  },
+  {
+    "name": "weather_radar_frames",
+    "path": "weather_radar::weather_radar_frames",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "The newest six RainViewer radar frames as { time, id } from the fixed RainViewer HTTPS host. Rust authorizes first and refuses once the exit is accepted; index cached for 90 s, 512 KiB cap, no redirects off-host; no coordinates are involved."
   },
   {
     "name": "weather_search_cities",

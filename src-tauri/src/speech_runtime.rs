@@ -2631,7 +2631,10 @@ pub(crate) fn stop_and_drain_speech(
         .try_lock()
         .map_err(|_| "Speech history unavailable")?
         .clear();
-    if let Some(indicator) = app.get_webview_window(crate::shell_windows::SPEECH_INDICATOR_LABEL) {
+    // Lazy: an absent indicator is already hidden, and it is never built just to be hidden.
+    if let Some(indicator) =
+        crate::lazy_windows::hide(app, crate::shell_windows::SPEECH_INDICATOR_LABEL)
+    {
         indicator
             .hide()
             .map_err(|_| "Speech indicator retirement failed")?;
@@ -2832,6 +2835,20 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
         if state.shutting_down.load(Ordering::Acquire) {
             return;
         }
+        // A show may need a cold window build (about 150-250 ms). Build it before taking the ordering gate
+        // so the gate covers only the show/hide itself; best effort, `show` below builds it again if this
+        // failed.
+        if busy_notice
+            || matches!(
+                event.status,
+                SpeechStatusKind::Recording | SpeechStatusKind::CommandDone
+            )
+        {
+            let _ = tauri::async_runtime::block_on(crate::lazy_windows::prepare(
+                &app,
+                crate::shell_windows::SPEECH_INDICATOR_LABEL,
+            ));
+        }
         // Every status plan passes through this gate. It keeps native actions ordered
         // while lifecycle transitions remain free to release `commit` before I/O.
         let Ok(_visibility_order) = state.visibility_order.lock() else {
@@ -2847,10 +2864,9 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
         if !is_current {
             return;
         }
-        let Some(indicator) = app.get_webview_window(crate::shell_windows::SPEECH_INDICATOR_LABEL)
-        else {
-            return;
-        };
+        // The indicator is lazy: a show builds it on demand (this is a worker thread, so waiting for its
+        // renderer is fine) and a hide of an absent window is a no-op.
+        let indicator = LazyIndicator(&app);
         // A finished voice command keeps the (non-activating) indicator up for its feedback line; the terminal
         // reset hides it after about 2.5 s.
         let result = if busy_notice
@@ -2902,6 +2918,36 @@ fn apply_indicator_visibility(app: AppHandle, event: SpeechStatusEvent) {
             }
         }
     });
+}
+
+/// The lazy speech indicator window as the visibility executor sees it. Worker threads only.
+struct LazyIndicator<'a>(&'a AppHandle);
+
+impl LazyIndicator<'_> {
+    /// Shows the indicator, building it first when it does not exist: waits for the new window's
+    /// renderer (`surface_ready`), so the status it reads from the feed on mount is current when it
+    /// appears. A show a hide overtook is not an error.
+    fn show(&self) -> Result<(), ()> {
+        crate::lazy_windows::open_blocking(
+            self.0,
+            crate::shell_windows::SPEECH_INDICATOR_LABEL,
+            |indicator| {
+                // Placement is best effort: an unplaced meter still beats a dictation with no cue.
+                let _ = crate::shell_windows::place_speech_indicator(indicator);
+                indicator
+                    .show()
+                    .map_err(|error| crate::ipc::IpcError::internal(error.to_string()))
+            },
+        )
+        .map(|_| ())
+        .map_err(|_| ())
+    }
+
+    /// Hides the indicator. An absent indicator is already hidden and is never created here.
+    fn hide(&self) -> Result<(), ()> {
+        crate::lazy_windows::hide_window(self.0, crate::shell_windows::SPEECH_INDICATOR_LABEL)
+            .map_err(|_| ())
+    }
 }
 
 fn emit_speech_toggle(

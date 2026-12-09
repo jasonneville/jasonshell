@@ -22,8 +22,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const QUERY_SIDE_BUDGET: usize = 8;
 
 fn unique_dir(name: &str) -> PathBuf {
-    let id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    env::current_dir().unwrap().join("target").join(format!("apps-prefold-{name}-{id}"))
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("apps-prefold-{name}-{id}"))
 }
 
 fn exe_root(path: PathBuf) -> AppRoot {
@@ -88,10 +94,15 @@ fn a_persisted_cache_load_prefolds_too() {
     let cache_path = dir.join("app-index.json");
     write_persisted_app_index(
         &cache_path,
-        &CachedAppIndex { indexed_at_epoch_secs: 1, entries: entries.into() },
+        &CachedAppIndex {
+            indexed_at_epoch_secs: 1,
+            entries: entries.into(),
+        },
     )
     .unwrap();
-    let loaded = read_persisted_app_index(&cache_path).unwrap().expect("cache loads");
+    let loaded = read_persisted_app_index(&cache_path)
+        .unwrap()
+        .expect("cache loads");
     let (builds, rows) = fold_builds_during(&loaded.entries, "foo");
     assert!(!rows.is_empty());
     assert!(
@@ -105,10 +116,25 @@ fn a_persisted_cache_load_prefolds_too() {
 fn prefolded_data_is_never_persisted() {
     let (dir, entries) = built_index("serde", 3);
     let value = serde_json::to_value(&entries[0]).unwrap();
-    let keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    let keys: Vec<&str> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     for key in &keys {
         assert!(
-            ["title", "path", "source", "aliases", "priority", "arguments", "target", "aumid"].contains(key),
+            [
+                "title",
+                "path",
+                "source",
+                "aliases",
+                "priority",
+                "arguments",
+                "target",
+                "aumid"
+            ]
+            .contains(key),
             "unexpected persisted key `{key}`: the pre-folded cache must be #[serde(skip)]"
         );
     }
@@ -121,7 +147,11 @@ fn prefolding_does_not_change_ranking() {
     let rows = rank_apps(&entries, "foo", 50);
     let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
     let expected: Vec<String> = (0..50).map(|n| format!("Foo Tool {n:03}")).collect();
-    assert_eq!(titles, expected.iter().map(String::as_str).collect::<Vec<_>>(), "equal-tier titles keep title order");
+    assert_eq!(
+        titles,
+        expected.iter().map(String::as_str).collect::<Vec<_>>(),
+        "equal-tier titles keep title order"
+    );
     // Accent folding still works through the cache.
     let accented = build_accented_index();
     let rows = rank_apps(&accented, "cafe", 5);

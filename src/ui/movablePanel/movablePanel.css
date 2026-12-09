@@ -1,0 +1,225 @@
+/* Movable top-bar panels: values from docs/mockups/resizable-panel-move-symmetric-mockups.html (m1, CSS L97-123 and
+   L146-163) on app tokens. The panel window clips outer shadows, so the mockup's outer rings are insets here. The panel
+   root carries the state (`.js-movable-panel` + moving / sym-hover / kbd-focus / data-hit*); `.movable-chrome` mirrors it
+   above the panel content so rings and rails are never covered. */
+
+/* ---------- panel root ---------- */
+.js-movable-panel:focus { outline: none; }
+.js-movable-panel.kbd-focus { outline: 2px solid var(--js-stroke-focus); outline-offset: -2px; }
+.js-movable-panel.moving { box-shadow: inset 0 0 0 1px var(--js-color-text-subtle); }
+.js-movable-panel[data-hitx='left'] { box-shadow: inset 3px 0 0 var(--js-status-warning); }
+.js-movable-panel[data-hitx='right'] { box-shadow: inset -3px 0 0 var(--js-status-warning); }
+
+/* ---------- header handle ---------- */
+.grab-header .ph { cursor: grab; }
+.js-movable-panel.moving,
+.js-movable-panel.moving .ph { cursor: grabbing; }
+/* A tint over the header's own colour, whatever that is. */
+.grab-header .ph:hover {
+  background-image: linear-gradient(var(--js-color-control-hover), var(--js-color-control-hover));
+}
+/* Header controls keep their own cursor instead of inheriting grab. */
+:where(.grab-header .ph) :where(button, a[href], [role='tab'], [role='button'], [role='menuitem'], [role='slider'], [role='switch']) {
+  cursor: pointer;
+}
+:where(.grab-header .ph) :where(input, textarea, select, [contenteditable]:not([contenteditable='false']), [data-no-drag]) {
+  cursor: auto;
+}
+
+/* Layout only for the strip this kit draws; existing headers keep theirs. */
+.ph.ph-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 4px 0 8px;
+  border-bottom: 1px solid var(--js-color-border-soft);
+  background-color: var(--js-color-surface-raised);
+  flex: none;
+  position: relative;
+}
+.ph-strip .pt {
+  font-weight: 650;
+  font-size: var(--js-text-caption);
+  color: var(--js-color-text);
+  white-space: nowrap;
+}
+.ph-strip .sp { flex: 1; min-width: 8px; align-self: stretch; }
+.ph-strip .ib {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--js-radius-sm);
+  color: var(--js-color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex: none;
+}
+.ph-strip .ib:hover { background: var(--js-color-control-hover); color: var(--js-color-text); }
+.ph-strip .ib:focus-visible { outline: 2px solid var(--js-stroke-focus); outline-offset: -2px; }
+.ph-strip .ib svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Shared so a header that mirrors the dots' track (the island carousel) stays in step with their width. */
+:root { --panel-grab-dots-width: 10px; }
+
+.grab-dots {
+  width: var(--panel-grab-dots-width);
+  height: 12px;
+  opacity: 0.55;
+  flex: none;
+  background: radial-gradient(circle, var(--js-fg-subtle) 1px, transparent 1.3px) 0 0 / 5px 4px;
+}
+
+/* ---------- state chip ---------- */
+.chip.state {
+  font-size: var(--js-text-caption);
+  line-height: 14px;
+  padding: 0 6px;
+  border-radius: var(--js-radius-full);
+  border: 1px solid var(--js-color-border);
+  color: var(--js-color-text-muted);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  transition: background-color var(--js-duration-slow), color var(--js-duration-slow), border-color var(--js-duration-slow);
+}
+.chip.state.flash {
+  background: color-mix(in srgb, var(--js-status-success) 16%, transparent);
+  border-color: color-mix(in srgb, var(--js-status-success) 50%, transparent);
+  color: var(--js-status-success);
+}
+.chip.state svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2; }
+
+/* ---------- chrome overlay (sibling of the panel root, fills the window) ---------- */
+.movable-chrome {
+  position: fixed;
+  inset: 0;
+  z-index: var(--js-z-overlay);
+  pointer-events: none;
+  border-radius: var(--movable-panel-radius, var(--js-radius-lg));
+}
+.movable-chrome::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.movable-chrome.kbd-focus::before { box-shadow: inset 0 0 0 2px var(--js-stroke-focus); }
+.movable-chrome.moving::before { box-shadow: inset 0 0 0 1px var(--js-color-text-subtle); }
+.movable-chrome[data-hitx='left']::before { box-shadow: inset 3px 0 0 var(--js-status-warning); }
+.movable-chrome[data-hitx='right']::before { box-shadow: inset -3px 0 0 var(--js-status-warning); }
+
+.movable-chrome .readout {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 8;
+  font-family: var(--js-font-mono);
+  font-size: var(--js-text-caption);
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--js-color-bg) 92%, transparent);
+  border: 1px solid var(--js-color-accent-border);
+  color: var(--js-color-text-strong);
+  border-radius: var(--js-radius-sm);
+  padding: 1px 7px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--js-duration-normal);
+  pointer-events: none;
+}
+.movable-chrome .readout.on { opacity: 1; }
+.movable-chrome .readout b {
+  font-weight: 600;
+  color: var(--js-status-warning);
+  margin-left: 6px;
+  font-family: var(--js-font-sans);
+  font-size: var(--js-text-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.movable-chrome .readout em {
+  font-style: normal;
+  color: var(--js-color-accent);
+  margin-left: 6px;
+  font-family: var(--js-font-sans);
+  font-size: var(--js-text-caption);
+  font-weight: 700;
+}
+
+/* ---------- resize rails ---------- */
+.movable-chrome .h { position: absolute; z-index: 7; touch-action: none; background: transparent; border: 0; padding: 0; pointer-events: auto; }
+.movable-chrome .h::after {
+  content: '';
+  position: absolute;
+  opacity: 0;
+  transition: opacity var(--js-duration-fast) var(--js-ease-standard);
+  pointer-events: none;
+}
+.movable-chrome .h-b { left: 14px; right: 14px; bottom: 0; height: 6px; cursor: ns-resize; }
+.movable-chrome .h-l { top: var(--movable-rail-top, 30px); bottom: 14px; left: 0; width: 6px; cursor: ew-resize; }
+.movable-chrome .h-r { top: var(--movable-rail-top, 30px); bottom: 14px; right: 0; width: 6px; cursor: ew-resize; }
+.movable-chrome .h-bl { left: 0; bottom: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.movable-chrome .h-br { right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.movable-chrome .h-b::after { left: 0; right: 0; bottom: 0; height: 2px; background: var(--js-color-text-muted); }
+.movable-chrome .h-l::after { top: 0; bottom: 0; left: 0; width: 2px; background: var(--js-color-text-muted); }
+.movable-chrome .h-r::after { top: 0; bottom: 0; right: 0; width: 2px; background: var(--js-color-text-muted); }
+.movable-chrome .h-bl::after {
+  left: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  border-left: 2px solid var(--js-color-text-muted);
+  border-bottom: 2px solid var(--js-color-text-muted);
+  border-bottom-left-radius: var(--js-radius-md);
+}
+.movable-chrome .h-br::after {
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  border-right: 2px solid var(--js-color-text-muted);
+  border-bottom: 2px solid var(--js-color-text-muted);
+  border-bottom-right-radius: var(--js-radius-md);
+}
+/* The window is the panel: hovering the document is hovering the panel. */
+:where(:root:hover) .movable-chrome .h::after { opacity: 0.2; }
+.movable-chrome .h:hover::after,
+.movable-chrome .h.active::after { opacity: 1; }
+/* Symmetric: both side rails light together. */
+.movable-chrome.sym-hover .h-l::after,
+.movable-chrome.sym-hover .h-r::after { opacity: 1; }
+.movable-chrome[data-hitw] .h-l::after,
+.movable-chrome[data-hitw] .h-r::after { background: var(--js-status-warning); opacity: 1; }
+.movable-chrome[data-hith] .h-b::after { background: var(--js-status-warning); opacity: 1; }
+
+.movable-chrome .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .movable-chrome *,
+  .movable-chrome *::before,
+  .movable-chrome *::after,
+  .chip.state { transition: none !important; animation: none !important; }
+}

@@ -48,7 +48,6 @@ const NO_WINDOW_ARGUMENT: &[&str] = &[
     "hide_tray_panel",
     "report_shell_surface_runtime_metrics",
     "request_taskbar_windows_refresh",
-    "resize_search_panel",
     "show_audio_panel",
     "show_calendar_panel",
     "show_centered_search_panel",

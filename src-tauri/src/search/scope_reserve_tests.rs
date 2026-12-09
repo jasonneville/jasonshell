@@ -116,8 +116,7 @@ fn app_rows(count: usize, query: &str) -> Vec<SearchResult> {
 
 fn everything_rows(query: &str, raws: Vec<EverythingSdkRawResult>) -> Vec<SearchResult> {
     let _guard = shell_guard();
-    search_with_stub_sdk(query, 100, 1, move |_, _| Ok(raws.clone()), |_| true)
-        .results
+    search_with_stub_sdk(query, 100, 1, move |_, _| Ok(raws.clone()), |_| true).results
 }
 
 fn raw(path: String, kind: EverythingSdkResultKind) -> EverythingSdkRawResult {
@@ -133,7 +132,12 @@ fn everything_folders(query: &str, count: usize) -> Vec<SearchResult> {
     everything_rows(
         query,
         (1..=count)
-            .map(|n| raw(format!(r"C:\data\{query} dir {n:02}"), EverythingSdkResultKind::Folder))
+            .map(|n| {
+                raw(
+                    format!(r"C:\data\{query} dir {n:02}"),
+                    EverythingSdkResultKind::Folder,
+                )
+            })
             .collect(),
     )
 }
@@ -142,7 +146,12 @@ fn everything_files(query: &str, count: usize) -> Vec<SearchResult> {
     everything_rows(
         query,
         (1..=count)
-            .map(|n| raw(format!(r"C:\data\{query} notes {n:02}.txt"), EverythingSdkResultKind::File))
+            .map(|n| {
+                raw(
+                    format!(r"C:\data\{query} notes {n:02}.txt"),
+                    EverythingSdkResultKind::File,
+                )
+            })
             .collect(),
     )
 }
@@ -285,8 +294,16 @@ fn top_n_stays_global_rank_and_unflagged() {
     let rows = crowded_candidates("alpha");
     let full = full_order("alpha", &rows);
     let ranked = rank("alpha", rows);
-    assert!(ranked.len() > TOP_N, "reserve rows must follow the top N; got {}", ranked.len());
-    assert_eq!(ids(&ranked[..TOP_N]), ids(&full[..TOP_N]), "first N rows are the global top N, in order");
+    assert!(
+        ranked.len() > TOP_N,
+        "reserve rows must follow the top N; got {}",
+        ranked.len()
+    );
+    assert_eq!(
+        ids(&ranked[..TOP_N]),
+        ids(&full[..TOP_N]),
+        "first N rows are the global top N, in order"
+    );
     assert!(
         ranked[..TOP_N].iter().all(|row| !is_reserve(row)),
         "top-N rows are never flagged:\n    {}",
@@ -308,7 +325,10 @@ fn every_scope_gets_up_to_k_extra_best_rows_flagged_reserve_in_rank_order() {
     );
     // Reserve rows come strictly after the top N.
     assert!(ranked.iter().take(TOP_N).all(|row| !is_reserve(row)));
-    assert!(ranked.iter().skip(TOP_N).all(is_reserve), "everything past the top N is reserve");
+    assert!(
+        ranked.iter().skip(TOP_N).all(is_reserve),
+        "everything past the top N is reserve"
+    );
     assert!(ranked.len() <= TOP_N + SCOPES.len() * RESERVE_K);
 }
 
@@ -317,9 +337,18 @@ fn folders_and_everything_scopes_are_not_falsely_empty() {
     let rows = crowded_candidates("alpha");
     let ranked = rank("alpha", rows);
     let folders = ranked.iter().filter(|row| in_scope(row, "folders")).count();
-    let everything = ranked.iter().filter(|row| in_scope(row, "everything")).count();
-    assert_eq!(folders, RESERVE_K, "Folders scope shows K reserve rows although none made the top N");
-    assert!(everything >= RESERVE_K, "Everything scope shows at least K rows, got {everything}");
+    let everything = ranked
+        .iter()
+        .filter(|row| in_scope(row, "everything"))
+        .count();
+    assert_eq!(
+        folders, RESERVE_K,
+        "Folders scope shows K reserve rows although none made the top N"
+    );
+    assert!(
+        everything >= RESERVE_K,
+        "Everything scope shows at least K rows, got {everything}"
+    );
     for scope in ["windows", "commands", "settings"] {
         assert!(
             ranked.iter().any(|row| in_scope(row, scope)),
@@ -336,7 +365,11 @@ fn per_scope_row_count_is_top_n_members_plus_at_most_k() {
     let ranked = rank("alpha", rows);
     for scope in SCOPES {
         let candidates = full.iter().filter(|row| in_scope(row, scope)).count();
-        let in_top = full.iter().take(TOP_N).filter(|row| in_scope(row, scope)).count();
+        let in_top = full
+            .iter()
+            .take(TOP_N)
+            .filter(|row| in_scope(row, scope))
+            .count();
         let shown = ranked.iter().filter(|row| in_scope(row, scope)).count();
         // A row can belong to two scopes (Everything folder), so shown can exceed the single-scope formula
         // only through the other scope's reserve, never fall below it.
@@ -357,18 +390,32 @@ fn reserve_is_taken_in_rank_order_not_arbitrary_rows() {
         .filter(|row| row.kind == SearchResultKind::Folder)
         .map(|row| row.title.clone())
         .collect();
-    let expected: Vec<String> = (1..=RESERVE_K).map(|n| format!("alpha dir {n:02}")).collect();
-    assert_eq!(folder_titles, expected, "best folders first, exactly K of them");
+    let expected: Vec<String> = (1..=RESERVE_K)
+        .map(|n| format!("alpha dir {n:02}"))
+        .collect();
+    assert_eq!(
+        folder_titles, expected,
+        "best folders first, exactly K of them"
+    );
 }
 
 #[test]
 fn small_result_sets_have_no_reserve() {
-    let rows = [app_rows(5, "alpha"), everything_folders("alpha", 5), window_rows("alpha", 2)].concat();
+    let rows = [
+        app_rows(5, "alpha"),
+        everything_folders("alpha", 5),
+        window_rows("alpha", 2),
+    ]
+    .concat();
     let expected_len = full_order("alpha", &rows).len();
     let ranked = rank("alpha", rows);
     assert_eq!(ranked.len(), expected_len);
     assert!(expected_len >= 10 && expected_len < TOP_N);
-    assert!(ranked.iter().all(|row| !is_reserve(row)), "all rows fit in the top N: {}", describe(&ranked));
+    assert!(
+        ranked.iter().all(|row| !is_reserve(row)),
+        "all rows fit in the top N: {}",
+        describe(&ranked)
+    );
 }
 
 #[test]
@@ -377,7 +424,11 @@ fn exactly_fifty_candidates_have_no_reserve_and_fifty_one_has_one() {
     assert_eq!(at_n.len(), TOP_N);
     assert!(at_n.iter().all(|row| !is_reserve(row)));
     let over = rank("alpha", app_rows(TOP_N + 1, "alpha"));
-    assert_eq!(over.len(), TOP_N + 1, "the 51st app is reserved for the Apps scope");
+    assert_eq!(
+        over.len(),
+        TOP_N + 1,
+        "the 51st app is reserved for the Apps scope"
+    );
     assert_eq!(over.iter().filter(|row| is_reserve(row)).count(), 1);
     assert!(is_reserve(over.last().unwrap()));
 }
@@ -385,22 +436,36 @@ fn exactly_fifty_candidates_have_no_reserve_and_fifty_one_has_one() {
 #[test]
 fn reserve_never_exceeds_k_per_scope_even_with_many_candidates() {
     let ranked = rank("alpha", app_rows(200, "alpha"));
-    assert_eq!(ranked.len(), TOP_N + RESERVE_K, "apps: 50 + 15 reserve, not 200");
-    assert_eq!(ranked.iter().filter(|row| is_reserve(row)).count(), RESERVE_K);
+    assert_eq!(
+        ranked.len(),
+        TOP_N + RESERVE_K,
+        "apps: 50 + 15 reserve, not 200"
+    );
+    assert_eq!(
+        ranked.iter().filter(|row| is_reserve(row)).count(),
+        RESERVE_K
+    );
 }
 
 #[test]
 fn smaller_limits_stay_exact_and_unflagged() {
     let rows = crowded_candidates("alpha");
     let ranked = rank_visible_results("alpha", rows, 10);
-    assert_eq!(ranked.len(), 10, "a caller asking for 10 rows gets exactly 10");
+    assert_eq!(
+        ranked.len(),
+        10,
+        "a caller asking for 10 rows gets exactly 10"
+    );
     assert!(ranked.iter().all(|row| !is_reserve(row)));
 }
 
 #[test]
 fn reserve_flag_is_camel_case_on_the_wire_and_survives_a_round_trip() {
     let ranked = rank("alpha", crowded_candidates("alpha"));
-    let reserve = ranked.iter().find(|row| is_reserve(row)).expect("a reserve row");
+    let reserve = ranked
+        .iter()
+        .find(|row| is_reserve(row))
+        .expect("a reserve row");
     let json = serde_json::to_value(reserve).unwrap();
     assert_eq!(json["reserve"], serde_json::json!(true));
     let back: SearchResult = serde_json::from_value(json).unwrap();
@@ -422,24 +487,43 @@ fn activation_registry_covers_top_n_plus_every_scope_reserve() {
     let rows: Vec<RegisteredResult> = ranked
         .iter()
         .cloned()
-        .map(|result| RegisteredResult { result, window_identity: None })
+        .map(|result| RegisteredResult {
+            result,
+            window_identity: None,
+        })
         .collect();
     let last = ranked.last().unwrap().clone();
     let mut registry = ResultRegistry::new();
-    assert!(registry.record(RegisteredSearch { sequence: 7, query: "alpha".to_string(), results: rows }));
-    let resolved = registry.resolve(&last.id, &last.record_key, 7).expect("last reserve row resolves");
+    assert!(registry.record(RegisteredSearch {
+        sequence: 7,
+        query: "alpha".to_string(),
+        results: rows
+    }));
+    let resolved = registry
+        .resolve(&last.id, &last.record_key, 7)
+        .expect("last reserve row resolves");
     assert_eq!(resolved.result.id, last.id);
-    assert!(ranked.iter().any(is_reserve), "registry check is only meaningful with reserve rows present");
+    assert!(
+        ranked.iter().any(is_reserve),
+        "registry check is only meaningful with reserve rows present"
+    );
     for row in ranked.iter().filter(|row| is_reserve(row)) {
-        assert!(registry.resolve(&row.id, &row.record_key, 7).is_ok(), "reserve row {} must resolve", row.title);
+        assert!(
+            registry.resolve(&row.id, &row.record_key, 7).is_ok(),
+            "reserve row {} must resolve",
+            row.title
+        );
     }
 }
 
 // ---- folder scope ordering: match tier is never inverted by provider adjustments ---------------------------
 
 fn local_folder_row(title: &str, path: &str) -> SearchResult {
-    let mut row = everything_rows("alpha", vec![raw(path.to_string(), EverythingSdkResultKind::Folder)])
-        .remove(0);
+    let mut row = everything_rows(
+        "alpha",
+        vec![raw(path.to_string(), EverythingSdkResultKind::Folder)],
+    )
+    .remove(0);
     row.provider_id = SearchProviderId::LocalFolders;
     row.id = format!("local:{path}");
     row.record_key = row.id.clone();
@@ -450,16 +534,33 @@ fn local_folder_row(title: &str, path: &str) -> SearchResult {
 
 #[test]
 fn an_exact_everything_folder_outranks_a_weaker_local_folders_row() {
-    let exact = everything_rows("alpha", vec![raw(r"C:\data\alpha".to_string(), EverythingSdkResultKind::Folder)]);
+    let exact = everything_rows(
+        "alpha",
+        vec![raw(
+            r"C:\data\alpha".to_string(),
+            EverythingSdkResultKind::Folder,
+        )],
+    );
     let weak = local_folder_row("alpha archive 2019", r"C:\work\alpha archive 2019");
     let ranked = rank("alpha", [exact, vec![weak]].concat());
-    assert_eq!(ranked[0].provider_id, SearchProviderId::Everything, "exact Everything folder first:\n    {}", describe(&ranked));
+    assert_eq!(
+        ranked[0].provider_id,
+        SearchProviderId::Everything,
+        "exact Everything folder first:\n    {}",
+        describe(&ranked)
+    );
     assert_eq!(ranked[0].title, "alpha");
 }
 
 #[test]
 fn an_exact_local_folder_still_outranks_a_weaker_everything_folder() {
-    let weak = everything_rows("alpha", vec![raw(r"C:\data\alpha archive 2019".to_string(), EverythingSdkResultKind::Folder)]);
+    let weak = everything_rows(
+        "alpha",
+        vec![raw(
+            r"C:\data\alpha archive 2019".to_string(),
+            EverythingSdkResultKind::Folder,
+        )],
+    );
     let exact = local_folder_row("alpha", r"C:\work\alpha");
     let ranked = rank("alpha", [weak, vec![exact]].concat());
     assert_eq!(ranked[0].title, "alpha", "{}", describe(&ranked));

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-weather-map-resource"
+description = "Enables the weather_map_resource command without any pre-configured scope."
+commands.allow = ["weather_map_resource"]
+
+[[permission]]
+identifier = "deny-weather-map-resource"
+description = "Denies the weather_map_resource command without any pre-configured scope."
+commands.deny = ["weather_map_resource"]

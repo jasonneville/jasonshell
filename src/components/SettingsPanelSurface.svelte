@@ -36,8 +36,12 @@
   import { createSettingsInlineControls } from '../features/settings/settingsInlineControls';
   import { DEFAULT_SETTINGS_PAGE, type SettingsPageId } from '../features/settings/settingsPages';
   import type { SettingsRegistryEntry } from '../features/settings/settingsRegistry';
+  import { MovablePanelChrome, MovablePanelController, PanelGrabDots, PanelStateChip } from '../ui/movablePanel';
+  import { listenPanelGeometryPlaced } from '../lib/panelGeometryIpc';
 
   let themeEditor = $state<ReturnType<typeof ThemeEditor>>();
+  // The titlebar is the move handle; Rust places the window and remembers the committed spot.
+  const movable = new MovablePanelController();
 
   // Hotkeys need the loaded shell settings; the shell settings seed the hotkey draft once loaded.
   const shell = new ShellSettingsController({ onLoaded: (settings) => hotkeys.setDraft(settings.hotkeys, settings.customHotkeys ?? []) });
@@ -77,7 +81,9 @@
       hotkeys.mount(), shell.mount(), backdrop.mount(), speech.mount(), updates.mount(), searchPlugins.mount(),
       // Every show starts fresh on the search field, like the first open (the first show of a pending tour lands on Get started).
       subscribeAll([() => listenHere(SURFACE_SHOWN_EVENT, () => { search.clear(); if (!landOnWelcome()) searchInput?.focus(); })]),
-      followFirstSnapshot()
+      followFirstSnapshot(),
+      subscribeAll([() => listenPanelGeometryPlaced((geometry) => movable.applyPlaced(geometry))]),
+      () => movable.flush()
     ];
     // Spotlight: Settings opens on its search field, which shows the browse tiles.
     if (!landOnWelcome()) searchInput?.focus();
@@ -272,6 +278,7 @@
 
   function closePanel() {
     if (exit.confirming || exit.exiting || updates.closing) return;
+    movable.flush();
     hotkeys.stopCapture();
     void hideSettingsPanel().catch((error) => {
       console.error('Failed to hide settings panel', error);
@@ -340,21 +347,24 @@
 
 <svelte:window onblur={hotkeys.stopCapture} onkeydown={handleWindowKeydown} />
 <svelte:document
-  onvisibilitychange={() => { if (document.hidden) hotkeys.stopCapture(); }}
+  onvisibilitychange={() => { if (document.hidden) { hotkeys.stopCapture(); movable.flush(); } }}
   onkeydowncapture={swallowRepeatedEscape}
   onfocusin={(event) => trackFocus(event.target)}
   onfocusout={(event) => trackFocus(event.relatedTarget)}
   onpointerdown={handlePointerDown}
 />
 
-<main class={['settings-panel', narrow.current && 'settings-panel--rail']} {@attach panelEnter()} {@attach panelExit()} aria-labelledby="settings-panel-title">
-  <header class="settings-titlebar">
+<main class={['settings-panel', narrow.current && 'settings-panel--rail']} {@attach panelEnter()} {@attach panelExit()} {@attach movable.root} aria-labelledby="settings-panel-title">
+  <header class="settings-titlebar" {@attach movable.handle}>
+    <PanelGrabDots />
     <div class="settings-titlebar-crumb">
       <span class="settings-titlebar-app">JasonShell</span>
       <span class="settings-titlebar-sep" aria-hidden="true">/</span>
       <h1 id="settings-panel-title">Settings</h1>
     </div>
     <div class="settings-titlebar-search" bind:this={searchBox}>
+      <!-- The field's icon and padding are part of the control: a press there never drags the panel. -->
+      <div class="settings-titlebar-search-field" data-no-drag>
       <SearchField
         label="Search settings"
         placeholder="Search settings"
@@ -368,7 +378,9 @@
         onclear={() => search.clear()}
         onkeydown={handleSearchKeydown}
       />
+      </div>
     </div>
+    <PanelStateChip controller={movable} />
     <IconButton label="Close settings" icon="close" onclick={closePanel} />
   </header>
 
@@ -400,3 +412,4 @@
     </div>
   </div>
 </main>
+<MovablePanelChrome controller={movable} />

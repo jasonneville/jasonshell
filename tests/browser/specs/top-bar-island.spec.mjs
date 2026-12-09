@@ -868,27 +868,23 @@ const effectiveOpacity = (page, selector) => page.evaluate((query) => {
   return value;
 }, selector);
 const barHeights = (page) => layout(page).then((geometry) => geometry.bars.map((bar) => bar.height));
+// A2: the wave is ambient behind the hero (no own row): centred on the panel axis, inside the panel, PANEL_WAVEFORM_BARS (48) bars
+// running left to right and filling the strip.
+const WAVE_BARS = 48;
 const assertCentredStrip = (geometry, label) => {
-  const { panel, strip: stripBox, bars, transport, toggle } = geometry;
-  assert.ok(stripBox && stripBox.width > 0 && stripBox.height > 0, `${label}: strip is rendered`);
-  assert.ok(Math.abs(stripBox.cx - panel.cx) <= 2, `${label}: strip centre ${stripBox.cx} vs panel centre ${panel.cx}`);
-  assert.ok(stripBox.right > panel.left + panel.width * 0.6, `${label}: strip right edge ${stripBox.right} must pass 60% of the panel (not left-aligned)`);
-  assert.ok(stripBox.left < panel.cx && stripBox.right > panel.cx, `${label}: strip straddles the panel axis`);
-  assert.ok(stripBox.left >= panel.left - 0.5 && stripBox.right <= panel.right + 0.5, `${label}: strip stays inside the panel`);
-  assert.ok(stripBox.width >= panel.width * 0.5, `${label}: strip is wide enough to read as a timeline (${stripBox.width})`);
-  assert.ok(stripBox.height >= 14 && stripBox.height <= 26, `${label}: strip is ~18-22px tall (${stripBox.height})`);
-  assert.equal(bars.length, 32, `${label}: exactly 32 bars`);
+  const { panel, strip: stripBox, bars } = geometry;
+  assert.ok(stripBox && stripBox.width > 0 && stripBox.height > 0, `${label}: wave is rendered`);
+  assert.ok(Math.abs(stripBox.cx - panel.cx) <= 2, `${label}: wave centre ${stripBox.cx} vs panel centre ${panel.cx}`);
+  assert.ok(stripBox.left >= panel.left - 0.5 && stripBox.right <= panel.right + 0.5, `${label}: wave stays inside the panel`);
+  assert.ok(stripBox.width >= panel.width * 0.5, `${label}: wave is wide enough to read as a timeline (${stripBox.width})`);
+  assert.equal(bars.length, WAVE_BARS, `${label}: exactly ${WAVE_BARS} bars`);
   assert.ok(bars.every((bar) => bar.width > 0), `${label}: every bar has width`);
   for (let i = 1; i < bars.length; i += 1) assert.ok(bars[i].left >= bars[i - 1].left, `${label}: bars run left to right`);
-  assert.ok(bars[0].left >= stripBox.left - 0.5 && bars[31].right <= stripBox.right + 0.5, `${label}: bars fill the strip`);
-  assert.ok(Math.abs((bars[0].left + bars[31].right) / 2 - panel.cx) <= 3, `${label}: the bars themselves are centred`);
-  assert.ok(Math.abs(toggle.cx - stripBox.cx) <= 2.5, `${label}: strip shares the centred transport axis (${toggle.cx} vs ${stripBox.cx})`);
-  assert.ok(stripBox.top >= geometry.meta.bottom - 0.5, `${label}: strip is its own row below the meta row`);
-  assert.ok(stripBox.bottom <= transport.top + 0.5, `${label}: strip sits above the transport`);
-  assert.ok(geometry.art.bottom <= stripBox.bottom, `${label}: strip is below the art tile top`);
+  assert.ok(bars[0].left >= stripBox.left - 0.5 && bars[WAVE_BARS - 1].right <= stripBox.right + 0.5, `${label}: bars fill the wave`);
+  assert.ok(Math.abs((bars[0].left + bars[WAVE_BARS - 1].right) / 2 - panel.cx) <= 3, `${label}: the bars themselves are centred`);
 };
 
-test('panel D1: art session renders backdrop, art tile, source icon, a centred 32-bar strip and no green dot in 380x600', async () => {
+test('panel D1: art session renders backdrop, art tile, source icon, a centred 48-bar wave and no green dot in 380x600', async () => {
   await withFixture(PANEL, 'd1-art', PANEL_VIEWPORT, async ({ page, base }) => {
     await openPanel(page, base);
     await page.waitForFunction(() => Array.from(document.images).every((image) => image.complete));
@@ -935,7 +931,7 @@ test('panel D1: art session renders backdrop, art tile, source icon, a centred 3
   });
 });
 
-test('panel D1: the strip is centred and 32 bars wide in every state (no art, icon only, paused, empty-to-playing)', async () => {
+test('panel D1: the wave is centred and 48 bars wide in every state (no art, icon only, paused, empty-to-playing)', async () => {
   for (const [name, query] of [['app-fallback', ''], ['icon-only', '?icon=1'], ['paused', '?art=1&paused=1']]) {
     await withFixture(PANEL, `d1-centred-${name}`, PANEL_VIEWPORT, async ({ page, base }) => {
       await openPanel(page, base, query);
@@ -981,18 +977,17 @@ test('panel D1: live bars grow from the right, stay bottom-anchored and older ba
     await peak(page, 0);
     await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-waveform') === 'live'");
     await peak(page, 1);
-    await until(page, `(() => { const bars = document.querySelectorAll('${BAR_SELECTOR}'); return bars[31].getBoundingClientRect().height > bars[0].getBoundingClientRect().height + 2; })()`);
+    await page.waitForFunction((selector) => { const found = document.querySelectorAll(selector); return found[found.length - 1].getBoundingClientRect().height > found[0].getBoundingClientRect().height + 2; }, BAR_SELECTOR, { timeout: 5000 });
     const { bars } = await layout(page);
-    assert.ok(bars[31].height > bars[0].height, 'newest bar is the tallest slot');
+    assert.ok(bars[bars.length - 1].height > bars[0].height, 'newest bar is the tallest slot');
     const min = Math.min(...bars.map((bar) => bar.height));
     assert.ok(min > 0, 'idle bars keep a visible floor (min scale 0.16)');
     for (const bar of bars) assert.ok(Math.abs(bar.bottom - bars[0].bottom) <= 0.75, `bottom-anchored (${bar.bottom} vs ${bars[0].bottom})`);
-    const opacities = await page.evaluate((selector) => Array.from(document.querySelectorAll(selector)).map((bar) => Number(getComputedStyle(bar).opacity)), BAR_SELECTOR);
-    assert.ok(opacities[0] < opacities[31], `older bars fade (${opacities[0]} < ${opacities[31]})`);
-    for (let i = 1; i < opacities.length; i += 1) assert.ok(opacities[i] >= opacities[i - 1] - 1e-6, `opacity ramps left to right at ${i}`);
-    const fill = await page.evaluate((selector) => getComputedStyle(document.querySelectorAll(selector)[31]).backgroundColor, BAR_SELECTOR);
+    // A2: bars no longer fade by age; the played/preview tint (data-tint) carries the progress.
+    assert.equal(await page.locator(`${BAR_SELECTOR}[data-tint]`).count(), 48, 'every bar carries data-tint');
+    const fill = await page.evaluate((selector) => getComputedStyle(document.querySelectorAll(selector)[47]).backgroundColor, BAR_SELECTOR);
     assert.doesNotMatch(fill, /rgba\(0, 0, 0, 0\)|transparent/, 'bars are painted (accent colour)');
-    const motion = await page.evaluate((selector) => { const style = getComputedStyle(document.querySelectorAll(selector)[31]); return { property: style.transitionProperty, duration: style.transitionDuration, timing: style.transitionTimingFunction }; }, BAR_SELECTOR);
+    const motion = await page.evaluate((selector) => { const style = getComputedStyle(document.querySelectorAll(selector)[47]); return { property: style.transitionProperty, duration: style.transitionDuration, timing: style.transitionTimingFunction }; }, BAR_SELECTOR);
     assert.match(motion.property, /transform/, 'bars animate transform');
     assert.doesNotMatch(motion.property, /(width|height|left|top)|^all$/, 'never layout properties');
     assert.equal(motion.duration.split(',')[0].trim(), '0.05s', '50ms press token');
@@ -1001,35 +996,48 @@ test('panel D1: live bars grow from the right, stay bottom-anchored and older ba
   });
 });
 
-test('panel D1: pausing freezes and dims the strip, shows Paused, releases the peak feed; resuming restarts it', async () => {
+test('panel D1: pausing settles the wave toward the floor, shows Paused, releases the peak feed; resuming restarts it', async () => {
   await withFixture(PANEL, 'd1-pause', PANEL_VIEWPORT, async ({ page, base }) => {
     await openPanel(page, base);
     await until(page, "window.fixture.subscribers('audio-peak') === 1");
     for (const value of [0.1, 1, 0.4, 0.8]) await peak(page, value);
     await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-waveform') === 'live'");
     await settle(page, 200);
+    const playingTallest = Math.max(...await barHeights(page));
     const playingOpacity = await effectiveOpacity(page, `${BAR_SELECTOR}:last-child`);
     await publishMedia(page, session({ status: 'paused', appIconUrl: ICON_URL, artUrl: ART_URL, artPalette: { dominant: '#e8553a', secondary: '#1a3c8f' } }));
     await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-state') === 'paused'");
     assert.equal(await strip(page).getAttribute('data-waveform'), 'static');
     await until(page, "window.fixture.subscribers('audio-peak') === 0");
     assert.equal(await dialog(page).getByText('Paused', { exact: true }).isVisible(), true, 'the word Paused');
-    assert.equal(await dialog(page).locator('.island-media-state').count(), 1);
+    assert.equal(await dialog(page).locator('.island-media-state:not(.island-media-live)').count(), 1);
     await settle(page, 400);
     const pausedOpacity = await effectiveOpacity(page, `${BAR_SELECTOR}:last-child`);
     assert.ok(pausedOpacity < playingOpacity - 0.05, `paused strip is dimmed (${pausedOpacity} < ${playingOpacity})`);
-    const frozen = await barHeights(page);
-    await peak(page, 0.02);
-    await peak(page, 0.02);
+    // A2 "settle": the bars sink toward the low floor (scale 0.16) instead of freezing; later peaks are ignored.
+    await page.waitForFunction((args) => {
+      const found = Array.from(document.querySelectorAll(args.selector)).map((bar) => bar.getBoundingClientRect().height);
+      return Math.max(...found) < args.tallest * 0.5;
+    }, { selector: BAR_SELECTOR, tallest: playingTallest }, { timeout: 5000 });
+    let settled = await barHeights(page);
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await settle(page, 100);
+      const next = await barHeights(page);
+      const done = next.every((height, index) => Math.abs(height - settled[index]) <= 0.25);
+      settled = next;
+      if (done) break;
+    }
+    await peak(page, 0.9);
+    await peak(page, 0.9);
     await settle(page, 200);
     const later = await barHeights(page);
-    frozen.forEach((height, index) => assert.ok(Math.abs(height - later[index]) <= 0.5, `bar ${index} frozen while paused`));
-    assert.equal(frozen.length, 32);
-    assert.ok(Math.max(...frozen) > Math.min(...frozen) + 2, 'the frozen strip keeps its shape');
+    settled.forEach((height, index) => assert.ok(Math.abs(height - later[index]) <= 1, `bar ${index} stays on the floor while paused`));
+    assert.equal(settled.length, 48);
+    assert.ok(Math.min(...settled) > 0, 'the floor keeps a visible height');
     await panelShot(page, 'd1-paused');
     await publishMedia(page, session({ status: 'playing', appIconUrl: ICON_URL, artUrl: ART_URL, artPalette: { dominant: '#e8553a', secondary: '#1a3c8f' } }));
     await until(page, "window.fixture.subscribers('audio-peak') === 1");
-    assert.equal(await dialog(page).locator('.island-media-state').count(), 0, 'Paused word gone');
+    assert.equal(await dialog(page).locator('.island-media-state:not(.island-media-live)').count(), 0, 'Paused word gone');
     await until(page, "document.querySelector('[data-testid=\"island-waveform\"]').getAttribute('data-state') === 'playing'");
   });
 });
@@ -1064,7 +1072,7 @@ test('panel D1: reduced motion never starts the peak feed and the strip stays st
     await settle(page, 300);
     assert.equal(await subscribers(page, 'audio-peak'), 0);
     assert.equal(await strip(page).getAttribute('data-waveform'), 'static');
-    assert.equal(await page.locator(BAR_SELECTOR).count(), 32);
+    assert.equal(await page.locator(BAR_SELECTOR).count(), 48);
     await peak(page, 1);
     await settle(page, 150);
     const heights = await barHeights(page);
@@ -1083,7 +1091,7 @@ test('panel D1: forced colors hides the backdrop and keeps text and bars in syst
     assert.equal(backdropVisible, false, 'backdrop is hidden under forced colors');
     const colours = await page.evaluate((selector) => ({
       title: getComputedStyle(document.querySelector('.island-media-title')).color,
-      bar: getComputedStyle(document.querySelectorAll(selector)[31]).backgroundColor
+      bar: getComputedStyle(document.querySelectorAll(selector)[47]).backgroundColor
     }), BAR_SELECTOR);
     const canvasText = await page.evaluate(() => { const probe = document.createElement('i'); probe.style.color = 'CanvasText'; document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; });
     assert.equal(colours.title, canvasText, 'text is CanvasText');

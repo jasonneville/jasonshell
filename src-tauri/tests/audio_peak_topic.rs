@@ -49,8 +49,13 @@ fn code_only(source: &str) -> String {
 #[test]
 fn the_state_topic_enum_has_audio_peak_with_a_small_frame_cap() {
     let state = read("src/state_feed/mod.rs");
-    assert!(state.contains("AudioPeak,"), "StateTopic needs an AudioPeak variant");
-    let all_start = state.find("pub const ALL: [StateTopic;").expect("StateTopic::ALL");
+    assert!(
+        state.contains("AudioPeak,"),
+        "StateTopic needs an AudioPeak variant"
+    );
+    let all_start = state
+        .find("pub const ALL: [StateTopic;")
+        .expect("StateTopic::ALL");
     let all_end = all_start + state[all_start..].find("];").expect("end of ALL");
     assert!(
         state[all_start..all_end].contains("StateTopic::AudioPeak"),
@@ -65,10 +70,20 @@ fn the_state_topic_enum_has_audio_peak_with_a_small_frame_cap() {
     let arm = cap
         .lines()
         .find(|line| line.contains("StateTopic::AudioPeak") && line.contains("=>"))
-        .unwrap_or_else(|| panic!("max_frame_bytes needs its own `StateTopic::AudioPeak => N` arm"));
-    let value = arm.split("=>").nth(1).unwrap().trim().trim_end_matches(',').trim();
+        .unwrap_or_else(|| {
+            panic!("max_frame_bytes needs its own `StateTopic::AudioPeak => N` arm")
+        });
+    let value = arm
+        .split("=>")
+        .nth(1)
+        .unwrap()
+        .trim()
+        .trim_end_matches(',')
+        .trim();
     let bytes: usize = match value.split_once('*') {
-        Some((n, unit)) => n.trim().parse::<usize>().expect("number") * unit.trim().parse::<usize>().expect("unit"),
+        Some((n, unit)) => {
+            n.trim().parse::<usize>().expect("number") * unit.trim().parse::<usize>().expect("unit")
+        }
         None => value.parse().expect("literal byte cap"),
     };
     assert!(
@@ -94,9 +109,14 @@ fn sources_poll_at_thirty_hertz_and_never_read_the_meter_in_snapshot() {
         .lines()
         .find(|line| line.contains("StateTopic::AudioPeak"))
         .unwrap_or_else(|| panic!("poll_interval needs a StateTopic::AudioPeak arm"));
-    assert!(arm.contains("Some("), "AudioPeak must have a poll interval: {arm}");
     assert!(
-        arm.contains("33") || arm.contains("POLL_INTERVAL_MS") || sources.contains("from_millis(33)"),
+        arm.contains("Some("),
+        "AudioPeak must have a poll interval: {arm}"
+    );
+    assert!(
+        arm.contains("33")
+            || arm.contains("POLL_INTERVAL_MS")
+            || sources.contains("from_millis(33)"),
         "AudioPeak poll interval must be 33 ms: {arm}"
     );
     let poll = fn_body(&sources, "pub(super) fn poll(topic: StateTopic)");
@@ -118,16 +138,28 @@ fn sources_poll_at_thirty_hertz_and_never_read_the_meter_in_snapshot() {
 #[test]
 fn the_module_is_wired_and_the_payload_is_a_camel_case_specta_type() {
     let main = read("src/main.rs");
-    assert!(main.contains("mod audio_peak;"), "main.rs must declare `mod audio_peak;`");
+    assert!(
+        main.contains("mod audio_peak;"),
+        "main.rs must declare `mod audio_peak;`"
+    );
     let module = read("src/audio_peak.rs");
-    assert!(module.contains("mod policy;"), "audio_peak.rs must split the pure part into `mod policy;`");
+    assert!(
+        module.contains("mod policy;"),
+        "audio_peak.rs must split the pure part into `mod policy;`"
+    );
     let compact: String = module.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        compact.contains("#[serde(rename_all=\"camelCase\")]pubstructAudioPeakSnapshot{pubpeak:f32,}")
-            || compact.contains("#[serde(rename_all=\"camelCase\")]pubstructAudioPeakSnapshot{pubpeak:f32}"),
+        compact
+            .contains("#[serde(rename_all=\"camelCase\")]pubstructAudioPeakSnapshot{pubpeak:f32,}")
+            || compact.contains(
+                "#[serde(rename_all=\"camelCase\")]pubstructAudioPeakSnapshot{pubpeak:f32}"
+            ),
         "AudioPeakSnapshot {{ pub peak: f32 }} must be camelCase"
     );
-    assert!(compact.contains("specta::Type"), "AudioPeakSnapshot must derive specta::Type");
+    assert!(
+        compact.contains("specta::Type"),
+        "AudioPeakSnapshot must derive specta::Type"
+    );
     for name in ["pubfnsnapshot(", "pubfnpoll_changed(", "pubfnreset("] {
         assert!(compact.contains(name), "audio_peak.rs must export `{name}`");
     }
@@ -139,10 +171,30 @@ fn the_meter_never_logs_device_names_never_persists_and_never_captures_audio() {
     let policy = code_only(&read("src/audio_peak/policy.rs"));
     for (file, text) in [("audio_peak.rs", &module), ("policy.rs", &policy)] {
         for banned in [
-            "println!", "eprintln!", "dbg!", "log::", "tracing::", "info!(", "warn!(", "error!(", "debug!(", "trace!(",
-            "FriendlyName", "GetId", "PKEY_Device", "OpenPropertyStore",
-            "std::fs", "File::", "write(", "fs::write", "save_", "persist",
-            "IAudioClient", "IAudioCaptureClient", "AUDCLNT_STREAMFLAGS_LOOPBACK", "GetBuffer",
+            "println!",
+            "eprintln!",
+            "dbg!",
+            "log::",
+            "tracing::",
+            "info!(",
+            "warn!(",
+            "error!(",
+            "debug!(",
+            "trace!(",
+            "FriendlyName",
+            "GetId",
+            "PKEY_Device",
+            "OpenPropertyStore",
+            "std::fs",
+            "File::",
+            "write(",
+            "fs::write",
+            "save_",
+            "persist",
+            "IAudioClient",
+            "IAudioCaptureClient",
+            "AUDCLNT_STREAMFLAGS_LOOPBACK",
+            "GetBuffer",
         ] {
             assert!(!text.contains(banned), "{file} must not use `{banned}`");
         }
@@ -151,14 +203,28 @@ fn the_meter_never_logs_device_names_never_persists_and_never_captures_audio() {
         module.contains("IAudioMeterInformation") || !cfg!(windows),
         "the Windows source must read the peak meter (not capture)"
     );
-    assert!(policy.contains("pub fn quantize"), "pure policy must define quantize");
+    assert!(
+        policy.contains("pub fn quantize"),
+        "pure policy must define quantize"
+    );
 }
 
 #[test]
 fn the_policy_module_is_std_only() {
     let policy = code_only(&read("src/audio_peak/policy.rs"));
-    for banned in ["use windows", "use tauri", "use serde", "windows::", "tauri::", "std::thread", "spawn"] {
-        assert!(!policy.contains(banned), "policy.rs must stay pure: `{banned}`");
+    for banned in [
+        "use windows",
+        "use tauri",
+        "use serde",
+        "windows::",
+        "tauri::",
+        "std::thread",
+        "spawn",
+    ] {
+        assert!(
+            !policy.contains(banned),
+            "policy.rs must stay pure: `{banned}`"
+        );
     }
 }
 
@@ -166,16 +232,25 @@ fn the_policy_module_is_std_only() {
 fn poll_changed_settles_races_the_reset_generation_and_rate_limits_resolving() {
     let module = code_only(&read("src/audio_peak.rs"));
     let poll = fn_body(&module, "pub fn poll_changed()");
-    assert!(poll.contains("should_notify"), "poll_changed must notify through policy::should_notify (settle repeats)");
+    assert!(
+        poll.contains("should_notify"),
+        "poll_changed must notify through policy::should_notify (settle repeats)"
+    );
     assert!(
         poll.matches("GENERATION").count() >= 2,
         "poll_changed must compare GENERATION before and after the read and skip the store when reset raced it"
     );
-    let read_peak = fn_body(&module, "pub(super) fn read_peak(generation: u64) -> f32 {
-        STATE");
+    let read_peak = fn_body(
+        &module,
+        "pub(super) fn read_peak(generation: u64) -> f32 {
+        STATE",
+    );
     assert!(
         !read_peak.contains("meter.is_none() ||") && !read_peak.contains("meter.is_none()||"),
         "an absent meter must not re-resolve on every poll; retries stay rate limited by ENDPOINT_REFRESH_MS"
     );
-    assert!(read_peak.contains("ENDPOINT_REFRESH_MS"), "resolve retry must be rate limited by ENDPOINT_REFRESH_MS");
+    assert!(
+        read_peak.contains("ENDPOINT_REFRESH_MS"),
+        "resolve retry must be rate limited by ENDPOINT_REFRESH_MS"
+    );
 }

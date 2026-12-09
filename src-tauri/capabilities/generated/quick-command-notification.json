@@ -9,6 +9,7 @@
     "allow-act-on-quick-command-notification",
     "allow-get-quick-command-notification",
     "allow-subscribe-state",
+    "allow-surface-ready",
     "allow-unsubscribe-state"
   ]
 }

@@ -11,6 +11,7 @@
     "allow-copy-speech-history-transcript",
     "allow-get-backdrop-status",
     "allow-hide-speech-history-panel",
+    "allow-set-panel-geometry",
     "allow-subscribe-state",
     "allow-surface-closed-ack",
     "allow-surface-ready",

@@ -30,6 +30,14 @@ struct Controls {
     /// Creation parks here while the gate is closed (simulates a slow WebView2 build).
     gate: Mutex<bool>,
     gate_opened: Condvar,
+    /// The window still counts as on screen for the residency steps (an exit motion in flight).
+    shown: AtomicBool,
+    /// The next `set_visible(true)` calls that fail (the restore must be re-armed, not forgotten).
+    fail_visible: AtomicUsize,
+    /// `set_visible(false)` always fails (a controller that refuses to hide).
+    fail_hide: AtomicBool,
+    /// Controller calls and replays in order: `label:visible(false)`, `label:memory(low)`, ...
+    residency_log: Mutex<Vec<String>>,
 }
 
 impl Controls {
@@ -48,6 +56,54 @@ impl Controls {
     }
 }
 
+impl Controls {
+    fn record(&self, entry: String) {
+        self.residency_log.lock().expect("log").push(entry);
+    }
+    fn log(&self) -> Vec<String> {
+        self.residency_log.lock().expect("log").clone()
+    }
+}
+
+/// Residency doubles that record into [`Controls`] instead of touching a controller.
+fn recording_residency() -> Residency<MockRuntime> {
+    Residency {
+        is_shown: |window| {
+            window
+                .app_handle()
+                .state::<Controls>()
+                .shown
+                .load(Ordering::SeqCst)
+        },
+        set_visible: |window, visible| {
+            let state = window.app_handle().state::<Controls>();
+            state.record(format!("{}:visible({visible})", window.label()));
+            let failing = visible
+                && state
+                    .fail_visible
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                        left.checked_sub(1)
+                    })
+                    .is_ok();
+            let refusing = !visible && state.fail_hide.load(Ordering::SeqCst);
+            if failing || refusing {
+                Err("controller refused".into())
+            } else {
+                Ok(())
+            }
+        },
+        set_memory_low: |window, low| {
+            let state = window.app_handle().state::<Controls>();
+            let level = if low { "low" } else { "normal" };
+            state.record(format!("{}:memory({level})", window.label()));
+            Ok(())
+        },
+    }
+}
+
+/// Far enough away that no residency step runs in a test that is not about them.
+const NEVER_MS: u64 = u64::MAX / 4;
+
 fn controls(app: &AppHandle<MockRuntime>) -> tauri::State<'_, Controls> {
     app.state::<Controls>()
 }
@@ -58,6 +114,18 @@ fn app_with(fallback_ms: u64, idle_ms: u64) -> tauri::App<MockRuntime> {
 }
 
 fn app_with_timer(fallback_ms: u64, idle_ms: u64, timer: bool) -> tauri::App<MockRuntime> {
+    app_configured(
+        policy::Config {
+            ready_fallback_ms: fallback_ms,
+            idle_teardown_ms: idle_ms,
+            invisible_ms: NEVER_MS,
+            low_memory_ms: NEVER_MS,
+        },
+        timer,
+    )
+}
+
+fn app_configured(config: policy::Config, timer: bool) -> tauri::App<MockRuntime> {
     let app = mock_builder()
         .invoke_handler(ordered(test_commands))
         .build(mock_context(noop_assets()))
@@ -75,16 +143,16 @@ fn app_with_timer(fallback_ms: u64, idle_ms: u64, timer: bool) -> tauri::App<Moc
             state.veto_checks.fetch_add(1, Ordering::SeqCst);
             state.veto_teardown.load(Ordering::SeqCst)
         },
+        page_started: None,
+        residency: recording_residency(),
     };
     let shared = Arc::new(Shared {
-        registry: Mutex::new(Registry::new(policy::Config {
-            ready_fallback_ms: fallback_ms,
-            idle_teardown_ms: idle_ms,
-        })),
+        registry: Mutex::new(Registry::new(config)),
         timer: Condvar::new(),
         settled: Condvar::new(),
         origin: Instant::now(),
         hooks,
+        teardowns: Mutex::new(Vec::new()),
     });
     if timer {
         let timer_app = app.handle().clone();
@@ -586,20 +654,6 @@ fn showing_again_cancels_the_pending_teardown() {
 }
 
 #[test]
-fn stateful_windows_are_never_torn_down_by_the_idle_clock() {
-    let app = app_with(FALLBACK_MS, IDLE_MS);
-    let handle = app.handle().clone();
-    shown_then_hidden(&handle, "terminal-panel");
-    std::thread::sleep(Duration::from_millis(IDLE_MS * 4));
-    assert!(handle.get_webview_window("terminal-panel").is_some());
-    assert_eq!(
-        controls(&handle).veto_checks.load(Ordering::SeqCst),
-        0,
-        "not even asked"
-    );
-}
-
-#[test]
 fn graceful_exit_stops_the_timer_so_no_teardown_runs_afterwards() {
     let app = app_with(FALLBACK_MS, IDLE_MS);
     let handle = app.handle().clone();
@@ -830,193 +884,477 @@ fn a_label_that_was_never_opened_and_one_without_a_registry_are_not_acting_panel
     assert!(!is_dismissed(bare.handle(), SETTINGS));
 }
 
-// ------------------------------------------------------------------ idle prewarm
+// ------------------------------------------------------------------ no prewarm, on-demand overlays
 
 const STACK: &str = "stack-popup";
 const COMMAND: &str = "command-panel";
+const CONTEXT_MENU: &str = "context-menu-overlay";
+const SPEECH_INDICATOR: &str = "speech-indicator";
+const QUICK_COMMAND_NOTIFICATION: &str = "quick-command-notification";
+const TASK_GALLERY: &str = "task-gallery";
+const NETWORK_CARD: &str = "network-card";
 
-/// Runs `prewarm` on its own thread (it waits for the renderer handshake, like `prepare`).
-fn spawn_prewarm(
-    app: &AppHandle<MockRuntime>,
-    labels: &'static [&'static str],
-    stagger: Duration,
-) -> std::thread::JoinHandle<()> {
-    let app = app.clone();
-    std::thread::spawn(move || tauri::async_runtime::block_on(prewarm(&app, labels, stagger)))
-}
-
-fn wait_for_window(app: &AppHandle<MockRuntime>, label: &str) {
-    wait_registered(&app, label);
-}
+/// Labels that were eager or prewarmed before and are now created only when first used, then
+/// destroyed after the idle clock.
+const ON_DEMAND_IDLE: [&str; 6] = [
+    CONTEXT_MENU,
+    SPEECH_INDICATOR,
+    QUICK_COMMAND_NOTIFICATION,
+    TASK_PREVIEW,
+    TASK_GALLERY,
+    NETWORK_CARD,
+];
 
 fn created(app: &AppHandle<MockRuntime>) -> usize {
     controls(app).created.load(Ordering::SeqCst)
 }
 
 #[test]
-fn prewarm_creates_each_label_hidden_with_no_pending_open() {
+fn nothing_is_built_ahead_of_use_after_startup_and_a_quiet_period() {
     let app = app();
     let handle = app.handle().clone();
-    let prewarming = spawn_prewarm(&handle, &[STACK, COMMAND], Duration::from_millis(10));
-    for label in [STACK, COMMAND] {
-        wait_for_window(&handle, label);
-        report_ready(&handle, label);
+    std::thread::sleep(Duration::from_millis(300));
+    for label in policy::LAZY_LABELS {
+        assert!(handle.get_webview_window(label).is_none(), "{label}");
     }
-    prewarming.join().expect("prewarm");
-    assert_eq!(created(&handle), 2, "one window per label");
-    for label in [STACK, COMMAND] {
-        let query = shared(&handle).expect("registry").lock().query(label);
-        assert!(query.exists && query.ready, "{label}: created and ready");
-        assert!(!query.visible, "{label}: not opened");
-        assert!(!is_open(&handle, label), "{label}: no visible intent");
+    assert_eq!(created(&handle), 0, "no prewarm builds anything");
+}
+
+#[test]
+fn the_overlays_and_hover_surfaces_are_absent_until_first_use_and_hide_never_creates_them() {
+    let app = app();
+    let handle = app.handle().clone();
+    for label in ON_DEMAND_IDLE.into_iter().chain([STACK, COMMAND]) {
+        assert!(lazy_label(label).is_some(), "{label} is lazy");
+        assert!(handle.get_webview_window(label).is_none(), "{label}");
         assert!(
-            !is_opening(&handle, label),
-            "{label}: no pending open or show"
+            hide(&handle, label).is_none(),
+            "{label}: hide creates nothing"
         );
-        // The mock runtime reports every window visible, so hidden-ness is asserted on the registry above.
         assert!(
-            handle.get_webview_window(label).is_some(),
-            "{label}: window exists"
+            hide_window(&handle, label).is_ok(),
+            "{label}: absent is hidden"
         );
+        assert!(!is_open(&handle, label), "{label}");
+        assert!(!is_opening(&handle, label), "{label}");
     }
-}
-
-#[test]
-fn an_open_after_prewarm_delivers_at_once_without_creating() {
-    let app = app();
-    let handle = app.handle().clone();
-    let prewarming = spawn_prewarm(&handle, &[STACK], Duration::ZERO);
-    wait_for_window(&handle, STACK);
-    report_ready(&handle, STACK);
-    prewarming.join().expect("prewarm");
-    let order = Arc::new(Mutex::new(Vec::new()));
-    // No report_ready here: a prewarmed window is already ready, so the job runs by itself.
-    let outcome = spawn_open(&handle, STACK, 5, order.clone());
-    assert_eq!(outcome.join().expect("open").expect("open"), Some(5));
-    assert_eq!(*order.lock().expect("order"), vec![5], "ran exactly once");
-    assert_eq!(created(&handle), 1, "no second creation");
-}
-
-#[test]
-fn a_user_open_during_prewarm_creation_shares_the_one_window_and_runs_once() {
-    let app = app();
-    let handle = app.handle().clone();
-    controls(&handle).close_gate();
-    let prewarming = spawn_prewarm(&handle, &[STACK], Duration::ZERO);
-    wait_until("prewarm creation started", || created(&handle) == 1);
-    let order = Arc::new(Mutex::new(Vec::new()));
-    let opener = spawn_open(&handle, STACK, 9, order.clone());
-    // Let the open reach the registry while the build is still parked.
-    std::thread::sleep(Duration::from_millis(150));
-    controls(&handle).open_gate();
-    wait_for_window(&handle, STACK);
-    report_ready(&handle, STACK);
-    assert_eq!(opener.join().expect("opener").expect("open"), Some(9));
-    prewarming.join().expect("prewarm");
-    assert_eq!(created(&handle), 1, "single flight: exactly one instance");
-    assert_eq!(
-        *order.lock().expect("order"),
-        vec![9],
-        "job ran exactly once"
-    );
-}
-
-#[test]
-fn prewarm_after_exit_began_creates_nothing() {
-    let app = app();
-    let handle = app.handle().clone();
-    begin_exit(&handle);
-    tauri::async_runtime::block_on(prewarm(&handle, &[STACK, COMMAND], Duration::ZERO));
-    assert!(handle.get_webview_window(STACK).is_none());
-    assert!(handle.get_webview_window(COMMAND).is_none());
     assert_eq!(created(&handle), 0);
 }
 
 #[test]
-fn exit_beginning_mid_sequence_stops_the_later_labels() {
-    let app = app();
-    let handle = app.handle().clone();
-    let prewarming = spawn_prewarm(&handle, &[STACK, COMMAND], Duration::from_millis(400));
-    wait_for_window(&handle, STACK);
-    report_ready(&handle, STACK);
-    // Inside the stagger pause that follows the first label.
-    begin_exit(&handle);
-    prewarming.join().expect("prewarm");
-    assert_eq!(created(&handle), 1);
-    assert!(
-        handle.get_webview_window(COMMAND).is_none(),
-        "the second label is never created after exit began"
-    );
+fn an_open_of_an_absent_overlay_creates_it_and_replays_the_job_after_its_renderer_is_ready() {
+    for label in [CONTEXT_MENU, SPEECH_INDICATOR, QUICK_COMMAND_NOTIFICATION] {
+        let app = app();
+        let handle = app.handle().clone();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let opener = spawn_open(&handle, label, 7, order.clone());
+        wait_registered(&handle, label);
+        assert!(
+            order.lock().expect("order").is_empty(),
+            "{label}: nothing is shown before the listeners are live"
+        );
+        report_ready(&handle, label);
+        assert_eq!(opener.join().expect("opener").expect("open"), Some(7));
+        assert_eq!(*order.lock().expect("order"), vec![7], "{label}");
+        assert_eq!(created(&handle), 1, "{label}");
+    }
 }
 
 #[test]
-fn prewarm_skips_a_label_that_already_exists_without_waiting_or_duplicating() {
-    // Fallback is 4 s: waiting on an unready window would take longer than the bound below.
+fn an_overlay_destroyed_by_its_idle_teardown_is_absent_and_the_next_open_creates_a_new_instance() {
+    // The mock runtime never removes a destroyed window, so the rebuild is asserted on the registry the
+    // glue drives (`destroyed` is what the Destroyed event handler calls).
+    for label in ON_DEMAND_IDLE {
+        let app = app_with_timer(FALLBACK_MS, IDLE_MS, false);
+        let handle = app.handle().clone();
+        shown_then_hidden(&handle, label);
+        let old = start_teardown(&handle, label);
+        let registry = shared(&handle).expect("registry");
+        assert!(registry.update(|registry, _| registry.destroyed(label, old)));
+        assert!(!registry.lock().query(label).exists, "{label}: absent");
+        assert!(
+            matches!(
+                registry.update(|registry, now| registry.ensure(label, now)),
+                policy::EnsureStep::Create { instance } if instance > old
+            ),
+            "{label}: the next use creates a new instance"
+        );
+    }
+}
+
+#[test]
+fn a_prepared_banner_window_delivers_a_later_open_at_once_without_creating_again() {
     let app = app();
     let handle = app.handle().clone();
+    let preparing = {
+        let handle = handle.clone();
+        std::thread::spawn(move || {
+            tauri::async_runtime::block_on(prepare(&handle, QUICK_COMMAND_NOTIFICATION))
+        })
+    };
+    wait_registered(&handle, QUICK_COMMAND_NOTIFICATION);
+    report_ready(&handle, QUICK_COMMAND_NOTIFICATION);
+    preparing.join().expect("prepare").expect("prepared");
+    let query = shared(&handle)
+        .expect("registry")
+        .lock()
+        .query(QUICK_COMMAND_NOTIFICATION);
+    assert!(query.exists && query.ready, "built and ready");
+    assert!(!query.visible, "prepare never opens");
     let order = Arc::new(Mutex::new(Vec::new()));
-    // A user open created STACK and is still waiting for its renderer.
-    let opener = spawn_open(&handle, STACK, 1, order.clone());
-    wait_for_window(&handle, STACK);
-    let started = Instant::now();
-    tauri::async_runtime::block_on(prewarm(&handle, &[STACK], Duration::ZERO));
-    assert!(
-        started.elapsed() < Duration::from_millis(1_500),
-        "skipped, not waited on: {:?}",
-        started.elapsed()
-    );
-    assert_eq!(created(&handle), 1, "no second instance");
-    report_ready(&handle, STACK);
-    assert_eq!(opener.join().expect("opener").expect("open"), Some(1));
-    // Already existing and ready: skipped as well, and the window is the same instance.
-    let instance = instance_of(&handle, STACK);
-    tauri::async_runtime::block_on(prewarm(&handle, &[STACK], Duration::ZERO));
-    assert_eq!(created(&handle), 1);
-    assert_eq!(instance_of(&handle, STACK), instance);
+    let outcome = spawn_open(&handle, QUICK_COMMAND_NOTIFICATION, 5, order.clone());
+    assert_eq!(outcome.join().expect("open").expect("open"), Some(5));
+    assert_eq!(created(&handle), 1, "no second creation");
 }
 
 #[test]
-fn a_renderer_that_never_reports_ready_does_not_stop_the_next_label() {
-    let app = app_with(300, 600_000);
+fn prepare_after_exit_began_creates_nothing() {
+    let app = app();
     let handle = app.handle().clone();
-    let started = Instant::now();
-    let prewarming = spawn_prewarm(&handle, &[STACK, COMMAND], Duration::from_millis(10));
-    // STACK never reports ready: the bounded fallback must release the sequence.
-    wait_for_window(&handle, COMMAND);
-    report_ready(&handle, COMMAND);
-    prewarming.join().expect("prewarm");
-    assert!(
-        started.elapsed() < Duration::from_secs(8),
-        "{:?}",
-        started.elapsed()
+    begin_exit(&handle);
+    for label in [QUICK_COMMAND_NOTIFICATION, SPEECH_INDICATOR, CONTEXT_MENU] {
+        assert!(tauri::async_runtime::block_on(prepare(&handle, label)).is_err());
+        assert!(handle.get_webview_window(label).is_none(), "{label}");
+    }
+    assert_eq!(created(&handle), 0);
+}
+
+#[test]
+fn a_hide_that_arrives_before_an_overlay_open_cancels_it_and_creates_nothing_visible() {
+    let app = app();
+    let handle = app.handle().clone();
+    for label in [CONTEXT_MENU, SPEECH_INDICATOR] {
+        arrive(&handle, label);
+        hide(&handle, label);
+        assert!(
+            begin_intent(&handle, label).is_none(),
+            "{label}: the show was overtaken before its body began"
+        );
+    }
+    assert_eq!(created(&handle), 0);
+}
+
+#[test]
+fn the_windows_that_own_renderer_state_are_never_torn_down_by_the_idle_clock() {
+    let app = app();
+    let handle = app.handle().clone();
+    for label in [STACK, COMMAND, "settings-panel", "terminal-panel"] {
+        shown_then_hidden(&handle, label);
+    }
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 4));
+    for label in [STACK, COMMAND, "settings-panel", "terminal-panel"] {
+        assert!(
+            shared(&handle)
+                .expect("registry")
+                .lock()
+                .idle_due(u64::MAX)
+                .iter()
+                .all(|(due, _)| *due != label),
+            "{label} is never due"
+        );
+    }
+}
+
+fn arrive(app: &AppHandle<MockRuntime>, label: &str) {
+    shared(app)
+        .expect("registry")
+        .update(|registry, _| registry.note_show_arrival(label));
+}
+
+// ------------------------------------------------------------------ residency (visible / memory target)
+
+const STAGE_INVISIBLE_MS: u64 = 80;
+const STAGE_LOW_MS: u64 = 250;
+
+fn residency_app() -> tauri::App<MockRuntime> {
+    app_configured(
+        policy::Config {
+            ready_fallback_ms: FALLBACK_MS,
+            idle_teardown_ms: NEVER_MS,
+            invisible_ms: STAGE_INVISIBLE_MS,
+            low_memory_ms: STAGE_LOW_MS,
+        },
+        true,
+    )
+}
+
+fn replay(label: &'static str) -> impl Fn(&WebviewWindow<MockRuntime>) -> Result<(), IpcError> {
+    move |window| {
+        window
+            .app_handle()
+            .state::<Controls>()
+            .record(format!("{label}:replay"));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_hidden_flyout_goes_invisible_then_low_and_an_open_restores_both_before_it_replays() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    // Opened (replay 1), readied and hidden.
+    let first = std::thread::spawn({
+        let handle = handle.clone();
+        move || open_blocking(&handle, AUDIO, replay(AUDIO))
+    });
+    wait_registered(&handle, AUDIO);
+    report_ready(&handle, AUDIO);
+    first.join().expect("opener").expect("open");
+    hide_window(&handle, AUDIO).expect("hide");
+    wait_until("controller invisible, then LOW", || {
+        controls(&handle).log().len() >= 3
+    });
+    assert_eq!(
+        controls(&handle).log(),
+        [
+            "audio-panel:replay",
+            "audio-panel:visible(false)",
+            "audio-panel:memory(low)"
+        ],
+        "invisible first, LOW later, each once"
     );
-    assert_eq!(created(&handle), 2);
+    // The open restores the controller and the memory target before its payload is replayed.
+    open_blocking(&handle, AUDIO, replay(AUDIO))
+        .expect("open")
+        .expect("ran");
+    assert_eq!(
+        controls(&handle).log()[3..],
+        [
+            "audio-panel:visible(true)",
+            "audio-panel:memory(normal)",
+            "audio-panel:replay"
+        ]
+    );
+    // Nothing is left to restore: a second open replays alone.
+    open_blocking(&handle, AUDIO, replay(AUDIO))
+        .expect("open")
+        .expect("ran");
+    assert_eq!(controls(&handle).log().len(), 7);
+    assert_eq!(controls(&handle).log()[6], "audio-panel:replay");
+}
+
+#[test]
+fn a_window_that_must_keep_running_hidden_only_gets_the_low_memory_target() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    for label in ["terminal-panel", "stack-popup", "command-panel"] {
+        shown_then_hidden(&handle, label);
+    }
+    wait_until("LOW for the kept-alive windows", || {
+        controls(&handle).log().len() >= 3
+    });
+    std::thread::sleep(Duration::from_millis(STAGE_LOW_MS));
+    let log = controls(&handle).log();
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert!(
+        log.iter().all(|entry| entry.ends_with(":memory(low)")),
+        "never visible(false): {log:?}"
+    );
+}
+
+#[test]
+fn a_window_still_on_screen_or_vetoed_is_not_staged_and_is_never_touched_while_open() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    controls(&handle).shown.store(true, Ordering::SeqCst);
+    shown_then_hidden(&handle, AUDIO);
+    std::thread::sleep(Duration::from_millis(STAGE_LOW_MS * 2));
+    assert!(
+        controls(&handle).log().is_empty(),
+        "an exit motion on screen restarts the clock instead: {:?}",
+        controls(&handle).log()
+    );
+    // Open again and keep it shown: no step may run on a window with open intent.
+    open_blocking(&handle, AUDIO, |_| Ok(()))
+        .expect("open")
+        .expect("ran");
+    controls(&handle).shown.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(STAGE_LOW_MS * 2));
+    assert!(controls(&handle).log().is_empty());
+}
+
+#[test]
+fn a_teardown_veto_also_holds_the_residency_steps() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    controls(&handle)
+        .veto_teardown
+        .store(true, Ordering::SeqCst);
+    shown_then_hidden(&handle, AUDIO);
+    std::thread::sleep(Duration::from_millis(STAGE_LOW_MS * 2));
+    assert!(controls(&handle).log().is_empty());
+}
+
+#[test]
+fn a_window_destroyed_while_invisible_leaves_no_stale_restore_for_its_successor() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, AUDIO);
+    wait_until("invisible", || !controls(&handle).log().is_empty());
+    let old = instance_of(&handle, AUDIO);
+    shared(&handle)
+        .expect("registry")
+        .update(|registry, _| registry.destroyed(AUDIO, old));
+    assert_eq!(
+        shared(&handle)
+            .expect("registry")
+            .update(|registry, _| registry.take_restore(AUDIO)),
+        policy::Restore::default()
+    );
+}
+
+#[test]
+fn a_restore_that_fails_is_retried_once_then_re_armed_for_the_next_open() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, AUDIO);
+    wait_until("invisible", || !controls(&handle).log().is_empty());
+    // Both the attempt and its immediate retry fail.
+    controls(&handle).fail_visible.store(2, Ordering::SeqCst);
+    open_blocking(&handle, AUDIO, |_| Ok(()))
+        .expect("open")
+        .expect("an open never fails because of residency");
+    let visible_calls = |log: &[String]| {
+        log.iter()
+            .filter(|entry| entry.ends_with("visible(true)"))
+            .count()
+    };
+    assert_eq!(visible_calls(&controls(&handle).log()), 2, "one retry");
+    assert!(
+        shared(&handle).expect("registry").lock().has_restore(AUDIO),
+        "still invisible as far as the registry knows: re-armed"
+    );
+    // The next open retries and succeeds.
+    open_blocking(&handle, AUDIO, |_| Ok(()))
+        .expect("open")
+        .expect("ran");
+    assert_eq!(visible_calls(&controls(&handle).log()), 3);
+    assert!(!shared(&handle).expect("registry").lock().has_restore(AUDIO));
+}
+
+#[test]
+fn a_focus_restore_is_posted_to_the_ui_loop_and_only_when_something_is_staged() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    shown_then_hidden(&handle, AUDIO);
+    wait_until("invisible", || !controls(&handle).log().is_empty());
+    let window = handle.get_webview_window(AUDIO).expect("window");
     let registry = shared(&handle).expect("registry");
-    assert!(!registry.lock().query(STACK).ready);
-    assert!(registry.lock().query(COMMAND).ready);
+    // A focused window is on screen: the timer must not stage it again behind the restore.
+    controls(&handle).shown.store(true, Ordering::SeqCst);
+    post_restore_if_needed(&registry, &window);
+    wait_until("posted restore", || {
+        controls(&handle)
+            .log()
+            .iter()
+            .any(|entry| entry.ends_with("visible(true)"))
+    });
+    let calls = controls(&handle).log().len();
+    // Nothing left to undo: no further call, however often focus arrives.
+    post_restore_if_needed(&registry, &window);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(controls(&handle).log().len(), calls);
 }
 
 #[test]
-fn prewarm_logs_and_continues_past_a_label_that_cannot_be_prepared() {
-    let app = app();
+fn a_stage_claim_is_given_back_when_the_window_is_gone_and_a_teardown_dispatches_once() {
+    let app = app_with_timer(FALLBACK_MS, IDLE_MS, false);
     let handle = app.handle().clone();
-    // "top-bar" is eager (NotLazy refusal): an error must neither propagate nor stop COMMAND.
-    let prewarming = spawn_prewarm(&handle, &["top-bar", COMMAND], Duration::ZERO);
-    wait_for_window(&handle, COMMAND);
-    report_ready(&handle, COMMAND);
-    prewarming
-        .join()
-        .expect("prewarm never panics or returns an error");
-    assert_eq!(created(&handle), 1);
+    let registry = shared(&handle).expect("registry");
+    assert!(registry.claim_teardown(AUDIO, 7));
+    assert!(!registry.claim_teardown(AUDIO, 7), "in flight: not again");
+    assert!(
+        registry.claim_teardown(AUDIO, 8),
+        "another instance is separate"
+    );
+    registry.release_teardown(AUDIO, 7);
+    assert!(registry.claim_teardown(AUDIO, 7));
+    // A claimed stage that cannot be applied (window on screen, or gone) is given back, not left set.
+    shown_then_hidden(&handle, AUDIO);
+    let instance = instance_of(&handle, AUDIO);
+    assert!(registry.update(|registry, _| registry.begin_stage(
+        AUDIO,
+        instance,
+        policy::Stage::Invisible,
+        u64::MAX
+    )));
+    assert!(registry.lock().has_restore(AUDIO));
+    controls(&handle).shown.store(true, Ordering::SeqCst);
+    stage_step(
+        &handle,
+        &registry,
+        AUDIO,
+        instance,
+        policy::Stage::Invisible,
+    );
+    assert!(!registry.lock().has_restore(AUDIO), "claim given back");
+    assert!(controls(&handle).log().is_empty(), "no controller call");
+    // A label whose window is absent is a quiet no-op.
+    stage_step(
+        &handle,
+        &registry,
+        "calendar-panel",
+        99,
+        policy::Stage::Invisible,
+    );
+    assert!(controls(&handle).log().is_empty());
 }
 
 #[test]
-fn schedule_prewarm_creates_nothing_before_its_startup_delay() {
-    let app = app();
+fn the_real_teardown_job_destroys_an_idle_overlay_and_a_busy_one_keeps_its_window() {
+    let app = app_with_timer(FALLBACK_MS, IDLE_MS, false);
     let handle = app.handle().clone();
-    schedule_prewarm(&handle);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(handle.get_webview_window(STACK).is_none());
-    assert!(handle.get_webview_window(COMMAND).is_none());
-    assert_eq!(created(&handle), 0, "the prewarm waits out its idle delay");
+    let registry = shared(&handle).expect("registry");
+    let label = "context-menu-overlay";
+    shown_then_hidden(&handle, label);
+    let instance = instance_of(&handle, label);
+    std::thread::sleep(Duration::from_millis(IDLE_MS + 20));
+
+    // Still on screen (an exit motion): the job gives its claim back and restarts the clock.
+    controls(&handle).shown.store(true, Ordering::SeqCst);
+    assert!(registry.claim_teardown(label, instance));
+    teardown(&handle, &registry, label, instance);
+    wait_until("claim released", || {
+        registry.claim_teardown(label, instance)
+    });
+    registry.release_teardown(label, instance);
+    assert!(
+        handle.get_webview_window(label).is_some(),
+        "busy window kept"
+    );
+    assert!(registry.lock().query(label).exists);
+
+    // Hidden and unvetoed, past the idle clock: the real job destroys it and the registry follows.
+    controls(&handle).shown.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(IDLE_MS + 20));
+    assert!(registry.claim_teardown(label, instance));
+    teardown(&handle, &registry, label, instance);
+    // The mock keeps a destroyed window in its manager, so the proof is the registry's Destroying phase
+    // (entered only by the job's `begin_teardown`, right before `window.destroy()`).
+    wait_until("teardown started", || registry.lock().is_destroying(label));
+    assert_eq!(
+        controls(&handle).veto_checks.load(Ordering::SeqCst),
+        1,
+        "the busy run stopped at the on-screen check, the real run asked the veto"
+    );
+    // The Destroyed event completes the teardown where the runtime delivers it; the mock does not.
+    registry.update(|registry, _| registry.destroyed(label, instance));
+    assert!(!registry.lock().query(label).exists);
+    registry.release_teardown(label, instance);
+}
+
+#[test]
+fn a_controller_that_keeps_refusing_to_hide_is_retried_at_the_stage_cadence_not_in_a_loop() {
+    let app = residency_app();
+    let handle = app.handle().clone();
+    controls(&handle).fail_hide.store(true, Ordering::SeqCst);
+    shown_then_hidden(&handle, AUDIO);
+    std::thread::sleep(Duration::from_millis(STAGE_INVISIBLE_MS * 8));
+    let attempts = controls(&handle)
+        .log()
+        .iter()
+        .filter(|entry| entry.ends_with("visible(false)"))
+        .count();
+    assert!(attempts >= 1, "it was tried");
+    assert!(attempts <= 12, "bounded by the backoff: {attempts}");
 }

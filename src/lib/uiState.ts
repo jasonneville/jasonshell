@@ -30,7 +30,7 @@ import type {
 
 export type { UiStateSection, UiStateSectionName, UiStateSnapshot };
 
-export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather', 'islandPanel'] as const satisfies readonly UiStateSectionName[];
+export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather', 'islandPanel', 'panelGeometry'] as const satisfies readonly UiStateSectionName[];
 
 /** localStorage keys of the first-paint cache (also the migration source). */
 export const FIRST_PAINT_KEYS = {
@@ -41,7 +41,7 @@ export const FIRST_PAINT_KEYS = {
   controlOrder: 'jasonshell:top-bar:control-order:v1',
   /** Mirrored in the legacy shape (`{key: count}`) so an older build still reads it. */
   searchUsage: 'jasonshell.search.usage',
-  /** Mirrored in the legacy shape (`{width, height}`). */
+  /** Legacy centered-search size (`{width, height}`): read once by the localStorage migration, never mirrored. */
   searchPanel: 'jasonshell.search.centeredPanelSize',
   /** Mirrored as the saved weather state object (cities, units, last tab). */
   weather: 'jasonshell.island.weather.v1'
@@ -151,10 +151,6 @@ export function mirrorToFirstPaintCache(
   if (changed.has('controlOrder') && snapshot.controlOrder.value != null) put(FIRST_PAINT_KEYS.controlOrder, snapshot.controlOrder.value);
   const usage = snapshot.searchUsage.value as { counts?: unknown } | null;
   if (changed.has('searchUsage') && usage?.counts && typeof usage.counts === 'object') put(FIRST_PAINT_KEYS.searchUsage, usage.counts);
-  const panel = snapshot.searchPanel.value as { width?: unknown; height?: unknown } | null;
-  if (changed.has('searchPanel') && panel && typeof panel.width === 'number' && typeof panel.height === 'number') {
-    put(FIRST_PAINT_KEYS.searchPanel, { width: panel.width, height: panel.height });
-  }
   if (changed.has('weather') && snapshot.weather?.value != null) put(FIRST_PAINT_KEYS.weather, snapshot.weather.value);
 }
 
@@ -346,8 +342,8 @@ export class UiStateClient {
     const offered: MigrateUiStateRequest = { preferences: null, themes: null, launcherOrder: null, controlOrder: null, searchUsage: null, searchPanel: null, weather: null };
     let any = false;
     for (const name of UI_STATE_SECTIONS) {
-      // Rust-written sections (the island panel size) have no localStorage source to migrate.
-      if (name === 'islandPanel') continue;
+      // Rust-written sections (the legacy island panel size, the movable-panel geometry) have no localStorage source to migrate.
+      if (name === 'islandPanel' || name === 'panelGeometry') continue;
       const value = request[name];
       if (value == null) continue;
       const known = this.#snapshot?.[name];

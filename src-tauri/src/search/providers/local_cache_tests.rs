@@ -131,7 +131,10 @@ fn ttl_is_thirty_seconds() {
 #[test]
 fn repeated_searches_inside_the_ttl_do_zero_probes_after_the_first_refresh() {
     let probe = FakeProbe::new(true);
-    let cache = Arc::new(LocalFolderCache::with_probe(probe.clone(), LOCAL_FOLDER_CACHE_TTL));
+    let cache = Arc::new(LocalFolderCache::with_probe(
+        probe.clone(),
+        LOCAL_FOLDER_CACHE_TTL,
+    ));
     let t0 = Instant::now();
     warm(&cache, t0);
     let after_first = cache.probe_calls();
@@ -152,14 +155,21 @@ fn repeated_searches_inside_the_ttl_do_zero_probes_after_the_first_refresh() {
 #[test]
 fn rows_expire_after_the_ttl_and_are_reprobed_in_the_background() {
     let probe = FakeProbe::new(true);
-    let cache = Arc::new(LocalFolderCache::with_probe(probe.clone(), LOCAL_FOLDER_CACHE_TTL));
+    let cache = Arc::new(LocalFolderCache::with_probe(
+        probe.clone(),
+        LOCAL_FOLDER_CACHE_TTL,
+    ));
     let t0 = Instant::now();
     warm(&cache, t0);
     let before = cache.probe_calls();
     let just_inside = t0 + LOCAL_FOLDER_CACHE_TTL - Duration::from_millis(1);
     assert!(has_folder(&cache, just_inside));
     std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(cache.probe_calls(), before, "no probe one tick before expiry");
+    assert_eq!(
+        cache.probe_calls(),
+        before,
+        "no probe one tick before expiry"
+    );
 
     probe.answer.store(false, Ordering::SeqCst);
     let expired = t0 + LOCAL_FOLDER_CACHE_TTL + Duration::from_secs(1);
@@ -174,14 +184,19 @@ fn rows_expire_after_the_ttl_and_are_reprobed_in_the_background() {
 #[test]
 fn explicit_invalidation_forces_a_reprobe_inside_the_ttl() {
     let probe = FakeProbe::new(true);
-    let cache = Arc::new(LocalFolderCache::with_probe(probe.clone(), LOCAL_FOLDER_CACHE_TTL));
+    let cache = Arc::new(LocalFolderCache::with_probe(
+        probe.clone(),
+        LOCAL_FOLDER_CACHE_TTL,
+    ));
     let t0 = Instant::now();
     warm(&cache, t0);
     let before = cache.probe_calls();
     probe.answer.store(false, Ordering::SeqCst);
     cache.invalidate();
     let _ = has_folder(&cache, t0 + Duration::from_secs(1));
-    wait_for("invalidated cache to re-probe", || cache.probe_calls() > before);
+    wait_for("invalidated cache to re-probe", || {
+        cache.probe_calls() > before
+    });
     wait_for("vanished folder to disappear", || {
         !has_folder(&cache, t0 + Duration::from_secs(1))
     });
@@ -198,17 +213,26 @@ fn a_changed_workspace_root_set_is_picked_up_without_waiting_for_the_ttl() {
         ..Default::default()
     };
     wait_for("new root to appear", || {
-        search_local_with(&cache, "jf-cache-otherroot", 10, &other, t0 + Duration::from_secs(1))
-            .results
-            .iter()
-            .any(|row| row.title == "jf-cache-otherroot")
+        search_local_with(
+            &cache,
+            "jf-cache-otherroot",
+            10,
+            &other,
+            t0 + Duration::from_secs(1),
+        )
+        .results
+        .iter()
+        .any(|row| row.title == "jf-cache-otherroot")
     });
 }
 
 #[test]
 fn activation_revalidates_existence_and_fails_truthfully_when_the_folder_is_gone() {
     let probe = FakeProbe::new(true);
-    let cache = Arc::new(LocalFolderCache::with_probe(probe.clone(), LOCAL_FOLDER_CACHE_TTL));
+    let cache = Arc::new(LocalFolderCache::with_probe(
+        probe.clone(),
+        LOCAL_FOLDER_CACHE_TTL,
+    ));
     let t0 = Instant::now();
     warm(&cache, t0);
     let before = cache.probe_calls();
@@ -223,7 +247,10 @@ fn activation_revalidates_existence_and_fails_truthfully_when_the_folder_is_gone
     let err = cache
         .validate_for_activation(Path::new(ROOT))
         .expect_err("a vanished folder must not open silently");
-    assert!(err.contains("jf-cache-fakeroot"), "error names the path: {err}");
+    assert!(
+        err.contains("jf-cache-fakeroot"),
+        "error names the path: {err}"
+    );
     // Evicted: the dead row stops being offered even though the TTL has not elapsed.
     assert!(!has_folder(&cache, t0 + Duration::from_secs(1)));
 }
@@ -247,7 +274,10 @@ fn activation_validation_uses_the_real_filesystem_by_default() {
 #[test]
 fn a_hung_root_never_blocks_the_local_payload() {
     let (probe, release) = FakeProbe::gated();
-    let cache = Arc::new(LocalFolderCache::with_probe(probe.clone(), LOCAL_FOLDER_CACHE_TTL));
+    let cache = Arc::new(LocalFolderCache::with_probe(
+        probe.clone(),
+        LOCAL_FOLDER_CACHE_TTL,
+    ));
     let started = Instant::now();
     let run = search_local_with(&cache, "settings", 10, &ctx(), started);
     for _ in 0..5 {
@@ -259,7 +289,9 @@ fn a_hung_root_never_blocks_the_local_payload() {
         started.elapsed()
     );
     assert!(
-        run.results.iter().any(|row| row.kind == SearchResultKind::Command),
+        run.results
+            .iter()
+            .any(|row| row.kind == SearchResultKind::Command),
         "command rows need no filesystem and must still arrive"
     );
     // Single flight: five more searches while the probe hangs start no extra probe workers.
@@ -269,7 +301,11 @@ fn a_hung_root_never_blocks_the_local_payload() {
         let _ = search_local_with(&cache, "settings", 10, &ctx(), started);
     }
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(cache.probe_calls(), during, "re-probe must be single-flight");
+    assert_eq!(
+        cache.probe_calls(),
+        during,
+        "re-probe must be single-flight"
+    );
 
     drop(release); // unblocks recv_timeout immediately
     warm(&cache, started);
@@ -310,7 +346,11 @@ fn watchdog_replaces_a_hung_probe_and_the_late_probe_cannot_overwrite_newer_rows
     // Past the watchdog: a fresh probe starts and its rows land while the first is still hung.
     let later = t0 + LOCAL_PROBE_WATCHDOG + Duration::from_secs(1);
     let _ = has_folder(&cache, later);
-    assert_eq!(cache.probe_threads_spawned(), 2, "watchdog must replace the hung probe");
+    assert_eq!(
+        cache.probe_threads_spawned(),
+        2,
+        "watchdog must replace the hung probe"
+    );
     wait_for("replacement probe rows", || has_folder(&cache, later));
 
     // The late, superseded probe now returns reporting the folder gone; it must not publish.
@@ -328,7 +368,10 @@ fn watchdog_replaces_a_hung_probe_and_the_late_probe_cannot_overwrite_newer_rows
 #[test]
 fn a_root_change_during_an_in_flight_probe_chains_exactly_one_reprobe_without_another_search() {
     let (probe, release) = FakeProbe::gated();
-    let cache = Arc::new(LocalFolderCache::with_probe(probe.clone(), LOCAL_FOLDER_CACHE_TTL));
+    let cache = Arc::new(LocalFolderCache::with_probe(
+        probe.clone(),
+        LOCAL_FOLDER_CACHE_TTL,
+    ));
     let t0 = Instant::now();
     // Prewarm-like probe for default roots (no workspace roots), now hanging.
     let _ = search_local_with(&cache, "settings", 10, &SearchQueryContext::default(), t0);
@@ -337,17 +380,29 @@ fn a_root_change_during_an_in_flight_probe_chains_exactly_one_reprobe_without_an
     for _ in 0..3 {
         let _ = search_local_with(&cache, "jf-cache-fakeroot", 10, &ctx(), t0);
     }
-    assert_eq!(cache.probe_threads_spawned(), 1, "single flight while A is in flight");
+    assert_eq!(
+        cache.probe_threads_spawned(),
+        1,
+        "single flight while A is in flight"
+    );
 
     drop(release);
     // No further search from here: the chain alone must probe root B.
     wait_for("chained re-probe of the wanted roots", || {
-        probe.paths.lock().unwrap().iter().any(|p| p.contains("jf-cache-fakeroot"))
+        probe
+            .paths
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.contains("jf-cache-fakeroot"))
     });
     wait_for("both passes to finish", || cache.probe_passes() >= 2);
     settle(&cache);
     assert_eq!(cache.probe_passes(), 2, "exactly one chained re-probe");
-    assert!(has_folder(&cache, t0), "workspace row for roots B must appear");
+    assert!(
+        has_folder(&cache, t0),
+        "workspace row for roots B must appear"
+    );
 }
 
 #[test]
@@ -361,7 +416,13 @@ fn hung_probe_replacement_is_capped_and_resumes_after_threads_drain() {
     ));
     let t0 = Instant::now();
     for k in 0..10u64 {
-        let _ = search_local_with(&cache, "settings", 10, &ctx(), t0 + Duration::from_secs(11 * k));
+        let _ = search_local_with(
+            &cache,
+            "settings",
+            10,
+            &ctx(),
+            t0 + Duration::from_secs(11 * k),
+        );
         std::thread::sleep(Duration::from_millis(20));
         assert!(
             cache.probe_threads_spawned() <= LOCAL_MAX_HUNG_PROBES,
@@ -372,7 +433,9 @@ fn hung_probe_replacement_is_capped_and_resumes_after_threads_drain() {
     assert_eq!(cache.probe_threads_spawned(), LOCAL_MAX_HUNG_PROBES);
 
     drop(release); // every blocked probe returns
-    wait_for("hung probes to drain", || cache.probe_passes() >= LOCAL_MAX_HUNG_PROBES);
+    wait_for("hung probes to drain", || {
+        cache.probe_passes() >= LOCAL_MAX_HUNG_PROBES
+    });
     settle(&cache);
     let far = t0 + Duration::from_secs(1_000);
     let _ = search_local_with(&cache, "settings", 10, &ctx(), far);

@@ -111,8 +111,7 @@ test('settings panel scrolls vertically so lower controls remain reachable', () 
   assert.doesNotMatch(rootBlock, /overflow: hidden;/);
 });
 
-test('settings panel Rust placement clamps to the top-bar host bounds', () => {
-  assert.match(settingsPanelRs, /anchors_settings_panel_to_button_left_edge/);
-  assert.match(settingsPanelRs, /clamps_settings_panel_inside_top_bar_edges/);
-  assert.match(settingsPanelRs, /SETTINGS_PANEL_EDGE_PADDING_PHYSICAL/);
+test('settings panel Rust placement goes through panel_geometry: centered under the Settings item, clamped 8 px inside the work area', () => {
+  assert.match(settingsPanelRs, /panel_geometry::place\(\s*&?panel,\s*(panel_geometry::)?Anchor::BarItem/);
+  assert.doesNotMatch(settingsPanelRs, /anchors_settings_panel_to_button_left_edge|clamps_settings_panel_inside_top_bar_edges|SETTINGS_PANEL_EDGE_PADDING_PHYSICAL/, 'the left-aligned placement is replaced by the centered dock');
 });

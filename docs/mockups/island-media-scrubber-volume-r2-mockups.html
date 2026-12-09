@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island: Media tab scrubber and volume, round 2 (Tide Line, Glass Dock, Hairline)</title>
+<style>
+  /* Round 2 of island-media-scrubber-volume-mockups.html. Same tokens and panel geometry: 380x600 window, 16px tab
+     padding, 26rem column cap, duotone backdrop with white-family roles, 112px cover, lg transport, CPU/RAM rings. */
+  :root {
+    color-scheme: dark;
+    --bg: #090c13; --text: #eef3ff; --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7); --subtle: rgba(222, 230, 248, 0.5);
+    --overlay: rgba(255, 255, 255, 0.055); --border: rgba(227, 235, 255, 0.14); --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #f2a65e; --on-accent: #23140a; --ok: #5cd695; --err: #ff7789;
+    --r-md: 8px; --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+    --js-space-0-5: 2px; --js-space-1: 4px; --js-space-1-5: 6px; --js-space-2: 8px; --js-space-3: 12px; --js-space-4: 16px; --js-space-5: 20px;
+    --js-radius-lg: 12px; --js-control-lg: 32px;
+    --js-duration-press: 50ms; --js-duration-fast: 120ms; --js-duration-normal: 160ms; --js-duration-slow: 200ms;
+    --js-fg-strong: #ffffff; --js-fg: rgb(255 255 255 / 0.94); --js-fg-muted: rgb(255 255 255 / 0.9); --js-fg-subtle: rgb(255 255 255 / 0.84);
+    --js-fill-control: rgb(255 255 255 / 0.14); --js-fill-hover: rgb(255 255 255 / 0.18); --js-fill-pressed: rgb(255 255 255 / 0.26);
+    --js-stroke-soft: rgb(255 255 255 / 0.12); --js-surface-flyout: #12151e; --js-color-border: rgba(227, 235, 255, 0.16);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root { --js-duration-press: 1ms; --js-duration-fast: 1ms; --js-duration-normal: 1ms; --js-duration-slow: 1ms; }
+    .xwave i { transition: none !important; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+
+  .page { max-width: 1680px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 1040px; }
+  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; max-width: 1180px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; align-items: center; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent); }
+  .toc a.rec { color: var(--accent); border-color: rgba(242, 166, 94, .5); }
+  .controls { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; margin: 16px -24px 0; padding: 10px 24px;
+              background: rgba(9, 12, 19, .94); border-bottom: 1px solid var(--border-soft); backdrop-filter: blur(8px); }
+  .controls .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin-right: 6px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; gap: 2px; }
+  .seg button { border: 0; background: transparent; border-radius: 999px; padding: 3px 11px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .seg button[aria-pressed='true'] { background: #f2a65e; color: #23140a; font-weight: 600; }
+  .seg button:hover:not([aria-pressed='true']) { color: var(--text); background: rgba(255, 255, 255, .08); }
+
+  section.fam { margin-top: 56px; scroll-margin-top: 64px; }
+  .fam > h2 { margin: 0 0 4px; font-size: 19px; color: var(--strong); font-weight: 600; }
+  .fam > h2 .num { font-family: var(--mono); color: #f2a65e; font-size: 14px; margin-right: 8px; }
+  .fam > p { margin: 0 0 18px; color: var(--muted); max-width: 1100px; }
+  .fam h3.sub { margin: 34px 0 6px; font-size: 15px; color: var(--strong); font-weight: 600; scroll-margin-top: 64px; }
+  .fam p.subp { margin: 0 0 12px; color: var(--muted); max-width: 1100px; font-size: 12.5px; }
+  .vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 30px 24px; align-items: start; }
+  .card { min-width: 0; max-width: 420px; scroll-margin-top: 64px; }
+  .card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 0 4px; }
+  .card-head .num { font-family: var(--mono); color: #f2a65e; font-size: 12px; }
+  .card-head h4 { margin: 0; font-size: 15px; color: var(--strong); font-weight: 600; }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag.rec { color: #23140a; background: #f2a65e; border-color: #f2a65e; font-weight: 600; }
+  .tag.hy { color: #bfe3ff; border-color: rgba(140, 200, 255, .4); }
+  .card .why { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; min-height: 72px; }
+  .card dl { margin: 10px 0 0; display: grid; grid-template-columns: 62px 1fr; gap: 3px 10px; font-size: 12px; }
+  .card dt { color: var(--subtle); text-transform: uppercase; font-size: 10.5px; letter-spacing: .06em; padding-top: 1px; }
+  .card dd { margin: 0; color: var(--muted); }
+  .card dd.w { color: #ffb3bd; }
+
+  /* ===================== island panel ===================== */
+  .panel { position: relative; width: 380px; height: 600px; border-radius: var(--r-lg); overflow: hidden; isolation: isolate;
+           background: var(--js-surface-flyout); border: 1px solid var(--js-color-border);
+           box-shadow: 0 18px 48px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .065);
+           color: var(--js-fg); display: flex; flex-direction: column; gap: var(--js-space-2); padding: var(--js-space-3) 0; --wave: var(--accent); }
+  .backdrop { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: #1b1020; }
+  .bd-art { position: absolute; inset: 0; background-image: var(--art); background-size: cover; background-position: center; filter: url(#duo); }
+  .backdrop.app { background: #0f1a1c; }
+  .backdrop.app .bd-art { background: #2a2a2a; filter: url(#duo2); }
+  .backdrop.app .bd-art::before { content: ''; position: absolute; right: -3rem; top: -5rem; width: 14rem; height: 14rem; border-radius: 50%; background: #a0a0a0; filter: blur(48px); }
+  .backdrop.app .bd-art svg { position: absolute; right: -1.5rem; top: -1.25rem; width: 11rem; height: 11rem; fill: #e6e6e6; opacity: .6; }
+  .bd-scrim { position: absolute; inset: 0; background: rgb(9 11 18 / .05); box-shadow: inset 0 -12rem 9rem -2rem rgb(9 11 18 / .34); }
+  .car { position: relative; z-index: 1; display: grid; gap: var(--js-space-0-5); padding-inline: var(--js-space-3); }
+  .car-h { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto minmax(0, 1fr) 10px; align-items: center; column-gap: 6px; min-height: 28px; padding-inline: 4px; }
+  .grab { width: 2px; height: 2px; margin: 0 0 6px 2px; border-radius: 50%; background: rgba(255,255,255,.5); box-shadow: 4px 0 rgba(255,255,255,.5), 0 4px rgba(255,255,255,.5), 4px 4px rgba(255,255,255,.5), 0 8px rgba(255,255,255,.5), 4px 8px rgba(255,255,255,.5); }
+  .nb { color: var(--js-fg-subtle); font-size: 12px; white-space: nowrap; overflow: hidden; padding-inline: 6px; }
+  .nb.nx { justify-self: end; }
+  .car .ttl { margin: 0; color: var(--js-fg-strong); font-size: 16px; line-height: 22px; font-weight: 600; }
+  .dots { display: flex; gap: 4px; justify-content: center; }
+  .dot { width: 24px; height: 18px; border-radius: 999px; display: grid; place-items: center; color: var(--js-fg-subtle); }
+  .dot.on { width: 40px; background: var(--js-fill-control); color: var(--js-fg-strong); }
+  .dot svg { width: 12px; height: 12px; fill: currentColor; }
+  .tabpanel { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-inline: var(--js-space-4); }
+  .tab { display: flex; flex-direction: column; gap: var(--js-space-3); height: 100%; min-height: 0; width: 100%; max-inline-size: 26rem; margin-inline: auto; }
+  .hero { position: relative; isolation: isolate; flex: 1 1 auto; min-height: 0; display: grid; align-content: center; justify-items: center; gap: var(--js-space-3); text-align: center; }
+
+  .art { width: 112px; height: 112px; border-radius: var(--js-radius-lg); overflow: hidden; margin-block-end: var(--js-space-1); flex: none;
+         background-image: var(--art); background-size: cover; box-shadow: 0 10px 30px rgb(0 0 0 / .45), inset 0 0 0 1px rgb(255 255 255 / .08); }
+  .art.icon { background: var(--js-fill-control); box-shadow: none; display: grid; place-items: center; }
+  .art.icon svg { width: 3rem; height: 3rem; fill: #e9eef0; }
+  .meta { position: relative; display: grid; gap: 2px; justify-items: center; min-width: 0; width: 100%; }
+  .meta p { margin: 0; max-width: 100%; min-width: 0; }
+  .title { color: var(--js-fg-strong); font-size: 16px; line-height: 22px; font-weight: 600; text-shadow: 0 1px 2px rgb(0 0 0 / .45);
+           overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .sub { color: var(--js-fg-muted); font-size: 13px; line-height: 18px; text-shadow: 0 1px 2px rgb(0 0 0 / .45); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .src { display: flex; align-items: center; gap: 6px; justify-content: center; margin-top: 4px !important; color: var(--js-fg-subtle); font-size: 12px; line-height: 16px; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .appic { width: 16px; height: 16px; border-radius: 4px; background: #e9e9ef; display: grid; place-items: center; flex: none; }
+  .appic svg { width: 11px; height: 11px; fill: #2a1d33; }
+  .src .pz, .src .lv { display: none; }
+  [data-state='paused'] .src .pz { display: inline; }
+  .src .pz::before, .src .lv::before { content: '·'; margin-right: 4px; color: var(--js-fg-subtle); font-weight: 400; }
+  .src .lv { color: #ffd6b0; font-weight: 600; letter-spacing: .04em; }
+  [data-source='live'] .src .lv { display: inline; }
+
+  /* ambient waveform */
+  .xwave { position: absolute; z-index: -1; pointer-events: none; display: flex; align-items: flex-end; color: var(--wave);
+           inset-inline: calc(-1 * var(--js-space-4)); bottom: calc(100% + 8px); height: var(--xh, 150px); gap: var(--xg, 3px);
+           opacity: var(--xo, .22); transition: opacity var(--js-duration-slow) linear; }
+  .xwave i { flex: 1 1 0; min-width: 1px; height: 100%; background: currentColor; border-radius: var(--xr, 999px) var(--xr, 999px) 1px 1px;
+             transform: scaleY(.08); transform-origin: 50% 100%; transition: transform 70ms linear, opacity var(--js-duration-fast), background var(--js-duration-fast); }
+  .xwave:is([data-mode='played'], [data-mode='preview']) i { opacity: .42; }
+  .xwave i.pl { opacity: 1; }
+  .xwave i.pre { opacity: .95; background: #fff; }
+  .xwave i.back { opacity: .7; background: #fff; }
+  [data-state='paused'] .xwave { opacity: calc(var(--xo, .22) * .45); }
+  .pl-settle[data-state='paused'] .xwave { opacity: calc(var(--xo, .22) * .75); }
+  .pl-freeze[data-state='paused'] .xwave { opacity: calc(var(--xo, .22) * .7); }
+  .pl-freeze[data-state='paused'] .xwave i { background: #fff; }
+  .wa { position: relative; justify-self: stretch; }
+  .wa > .xwave { bottom: 50%; }
+  .scrubline { position: absolute; left: calc(var(--hv, 0) * 100%); bottom: 10px; width: 2px; margin-left: -1px; height: var(--slh, 150px); background: #fff; border-radius: 1px;
+               opacity: 0; pointer-events: none; transition: opacity var(--js-duration-fast); z-index: -1; }
+  .has-hov .scrubline { opacity: .6; }
+
+  /* transport */
+  .tp { display: flex; align-items: center; justify-content: center; gap: var(--js-space-4); }
+  .tp.sm { gap: 4px; }
+  .ib { width: 32px; height: 32px; border-radius: 999px; border: 0; background: transparent; color: var(--js-fg); display: grid; place-items: center; cursor: pointer; padding: 0; transition: background var(--js-duration-fast); flex: none; }
+  .ib:hover { background: var(--js-fill-hover); }
+  .ib:active { background: var(--js-fill-pressed); }
+  .ib svg { width: 20px; height: 20px; fill: currentColor; }
+  .ib.sm { width: 28px; height: 28px; } .ib.sm svg { width: 18px; height: 18px; }
+  .ib.play { width: 40px; height: 40px; background: var(--accent); color: var(--on-accent); }
+  .ib.play:hover { background: var(--accent); filter: brightness(1.1); }
+  .ib.play svg { width: 22px; height: 22px; }
+  .tp.sm .ib.play { width: 34px; height: 34px; } .tp.sm .ib.play svg { width: 20px; height: 20px; }
+  .ib.vol[aria-pressed='true'] { color: #ffb3bd; }
+  .tpwrap { position: relative; justify-self: stretch; display: grid; justify-items: center; }
+
+  /* rings */
+  .sys { border-top: 1px solid var(--js-stroke-soft); display: grid; flex: 0 0 auto; gap: var(--js-space-4); grid-template-columns: 1fr 1fr; padding-top: var(--js-space-3); }
+  .ring { --rc: #f2a65e; display: grid; grid-template-areas: 'r l' 'r d'; grid-template-columns: 44px minmax(0, 1fr); column-gap: 12px; align-items: center; min-width: 0; }
+  .ring.ram { --rc: var(--ok); }
+  .ring svg { grid-area: r; width: 44px; height: 44px; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 3.5; }
+  .ring .trk { stroke: var(--js-fill-control); } .ring .fl { stroke: var(--rc); stroke-linecap: round; }
+  .rv { grid-area: r; justify-self: center; font-size: 12px; font-weight: 600; color: var(--js-fg-strong); font-variant-numeric: tabular-nums; }
+  .rl { grid-area: l; align-self: end; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--js-fg-muted); }
+  .rd { grid-area: d; align-self: start; font-size: 12px; color: var(--js-fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ===================== slider (f-* classes force states for the static strips) ===================== */
+  .sl { position: relative; touch-action: none; cursor: pointer; outline: none; --val: 0; --hov: 0; --tipx: 0; }
+  .sl[data-orient='h'] { height: 20px; display: flex; align-items: center; }
+  .sl-track { position: relative; width: 100%; height: 4px; border-radius: 999px; background: rgb(255 255 255 / .2); transition: height var(--js-duration-fast) ease; }
+  .sl-fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--val) * 100%); border-radius: inherit; background: var(--js-fg-strong); }
+  .sl-hover { position: absolute; inset: 0 auto 0 0; width: calc(var(--hov) * 100%); border-radius: inherit; background: rgb(255 255 255 / .22); opacity: 0; transition: opacity var(--js-duration-fast); }
+  .sl-thumb { position: absolute; top: 50%; left: calc(var(--val) * 100%); width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #fff;
+              box-shadow: 0 1px 4px rgb(0 0 0 / .5); transform: scale(0); transition: transform var(--js-duration-fast) ease; }
+  .sl:is(:hover, .f-hover, :focus-visible, .f-focus, .is-drag, .f-drag) .sl-track { height: 6px; }
+  .sl:is(:hover, .f-hover, :focus-visible, .f-focus) .sl-thumb { transform: scale(1); }
+  .sl:is(.is-drag, .f-drag) .sl-thumb { transform: scale(1.25); box-shadow: 0 0 0 6px rgb(255 255 255 / .16), 0 1px 4px rgb(0 0 0 / .5); }
+  .sl:is(:hover, .f-hover):not(.is-drag, .f-drag) .sl-hover { opacity: 1; }
+  .sl[data-kind='seek']:is(:hover, .f-hover, .is-drag, .f-drag) .sl-fill { background: var(--accent); }
+  .sl:is(:focus-visible, .f-focus) .sl-track { outline: 2px solid #f2a65e; outline-offset: 4px; }
+  .sl-tip { position: absolute; bottom: calc(100% + 4px); left: calc(var(--tipx) * 100%); transform: translateX(-50%) translateY(4px); pointer-events: none; z-index: 5;
+            padding: 2px 7px; border-radius: 6px; background: rgb(16 18 26 / .94); border: 1px solid rgba(255,255,255,.14); color: #fff;
+            font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity var(--js-duration-fast), transform var(--js-duration-fast); }
+  .sl.show-tip .sl-tip { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .sl:is(.is-drag, .f-drag) .sl-tip { font-weight: 600; }
+  .sl[aria-disabled='true'] { cursor: not-allowed; }
+  .sl[aria-disabled='true'] :is(.sl-thumb, .sl-hover) { display: none; }
+  .sl[aria-disabled='true']:is(:hover, .f-hover) .sl-track { height: 4px; }
+  .sl[aria-disabled='true'] .sl-fill, .sl[aria-disabled='true']:hover .sl-fill { background: rgb(255 255 255 / .6); }
+  [data-source='live'] .sl[data-kind='seek'] .sl-fill { width: 100%; background: transparent !important; border: 1px dashed rgb(255 255 255 / .34); }
+  [data-source='live'] .sl[data-kind='seek'] .sl-track { background: transparent; }
+  .sl[data-orient='v'] { width: 24px; display: flex; justify-content: center; }
+  .sl[data-orient='v'] .sl-track { width: 4px; height: 100%; transition: width var(--js-duration-fast) ease; }
+  .sl[data-orient='v'] .sl-fill { inset: auto 0 0 0; width: auto; height: calc(var(--val) * 100%); }
+  .sl[data-orient='v'] .sl-hover { display: none; }
+  .sl[data-orient='v'] .sl-thumb { top: auto; left: 50%; bottom: calc(var(--val) * 100%); margin: 0 0 -6px -6px; }
+  .sl[data-orient='v']:is(:hover, .is-drag) .sl-track { width: 6px; height: 100%; }
+  .sl[data-orient='v'] .sl-tip { bottom: auto; top: 50%; left: auto; right: calc(100% + 6px); transform: translateY(-50%); }
+  .sl[data-orient='v'].show-tip .sl-tip { transform: translateY(-50%); }
+
+  .time { font-size: 12px; line-height: 16px; color: var(--js-fg-subtle); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / .45); white-space: nowrap; }
+  button.time { border: 0; background: transparent; padding: 0 3px; border-radius: 4px; cursor: pointer; }
+  button.time:hover { color: var(--js-fg-strong); background: var(--js-fill-hover); }
+  .times { display: flex; justify-content: space-between; align-items: center; margin-top: -2px; }
+  .times .live-badge { margin-left: auto; }
+  .live-badge { display: none; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: .06em; color: #fff; white-space: nowrap; }
+  .live-badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #ff6b6b; box-shadow: 0 0 0 3px rgb(255 107 107 / .22); }
+  [data-source='live'] .live-badge { display: inline-flex; }
+  [data-source='live'] .gone-live { display: none !important; }
+  .side { justify-self: stretch; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+  .side > .time:first-child { min-width: 30px; text-align: right; }
+  .volrow { justify-self: stretch; display: grid; grid-template-columns: 28px minmax(0, 1fr) 36px; align-items: center; gap: 6px; padding-inline: 18px; }
+  .pct { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  .pair { display: flex; flex-wrap: wrap; column-gap: 3px; font-size: 12px; line-height: 15px; font-variant-numeric: tabular-nums; color: var(--js-fg-subtle); white-space: nowrap; }
+  .pair b { color: var(--js-fg-strong); font-weight: 600; }
+
+  /* volume reveal next to the transport (T5, H4) */
+  .vreveal { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 2px; }
+  .vreveal .sl { width: 0; overflow: visible; opacity: 0; transition: width var(--js-duration-normal) ease, opacity var(--js-duration-normal); }
+  .vreveal .sl .sl-track { min-width: 0; }
+  .vreveal:is(:hover, :focus-within, .f-open) .sl { width: 64px; opacity: 1; }
+
+  /* knob (H1, H2) */
+  .knob { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
+  .knob .sl { width: 40px; height: 34px; border-radius: 10px; display: grid; place-items: center; cursor: ns-resize; }
+  .knob .sl:hover { background: var(--js-fill-hover); }
+  .knob .sl:is(:focus-visible, .f-focus) { outline: 2px solid #f2a65e; outline-offset: 2px; }
+  .knob .sl svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+  .ticks { display: flex; gap: 2px; align-items: flex-end; height: 5px; margin-top: 2px; }
+  .ticks i { width: 4px; height: 100%; border-radius: 1px; background: rgb(255 255 255 / .22); }
+  .ticks i.on { background: #fff; }
+  .knob .sl-tip { left: 50%; }
+  .under { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-subtle); margin-top: -4px; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .under b { color: var(--js-fg-strong); font-weight: 600; }
+
+  /* popover (G3) */
+  .tp-side { position: relative; }
+  .pop { position: absolute; bottom: calc(100% + 10px); right: -8px; width: 44px; padding: 10px 0 8px; border-radius: 12px; display: none;
+         background: rgb(18 14 22 / .86); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 10px 28px rgb(0 0 0 / .5); backdrop-filter: blur(16px);
+         justify-items: center; gap: 6px; z-index: 6; }
+  .pop.open { display: grid; }
+  .pop .sl { height: 104px; }
+  .pop .pct { text-align: center; color: var(--js-fg-strong); }
+  .ib.vol[aria-expanded='true'] { background: var(--js-fill-control); }
+
+  /* level meter volume (T4) */
+  .meter { height: 22px; }
+  .meter .sl-track { height: 12px !important; background: transparent; display: flex; gap: 3px; }
+  .meter :is(.sl-fill, .sl-hover, .sl-thumb) { display: none; }
+  .meter .seg-i { flex: 1; border-radius: 2px; background: rgb(255 255 255 / .14); transition: background 60ms linear; }
+  .meter .seg-i.set { background: rgb(255 255 255 / .42); }
+  .meter .seg-i.hot { background: var(--accent); }
+  .meter:is(:hover, .is-drag) .seg-i.set { background: rgb(255 255 255 / .6); }
+  .meter:focus-visible .sl-track { outline: 2px solid #f2a65e; outline-offset: 3px; border-radius: 3px; }
+
+  /* ===================== Tide Line family ===================== */
+  .tide .seekrow { position: relative; justify-self: stretch; display: grid; }
+  .t1 .xwave { --xh: 156px; --xo: .26; }
+  .t2 .xwave { --xh: 170px; --xo: .28; --xg: 2px; }
+  .t3 .xwave { --xh: 118px; --xo: .2; --xg: 3px; }
+  .t3 .seekrow > .xwave { bottom: 10px; }
+  .t3 .meta::before { content: ''; position: absolute; inset: -6px 18px; z-index: -1; border-radius: 40px; background: rgb(12 6 16 / .55); filter: blur(14px); }
+  .t3 .volrow { grid-template-columns: 28px minmax(0, 1fr) 20px; }
+  .t3 .hi-ic svg { width: 18px; height: 18px; fill: var(--js-fg-subtle); display: block; }
+  .t4 .xwave { --xh: 140px; --xo: .22; --xg: 4px; --xr: 2px; }
+  .t4 .volrow { padding-inline: 10px; gap: 8px; }
+  .t5 .xwave { --xh: 180px; --xo: .24; --xg: 2px; }
+  .t5 .times.above { margin: 0 0 -4px; }
+
+  /* ===================== Glass Dock family ===================== */
+  .dockwrap { position: relative; justify-self: stretch; display: grid; }
+  .dock { justify-self: stretch; display: grid; gap: 6px; border-radius: 16px; padding: 8px 12px 10px;
+          background: rgb(16 10 20 / .42); border: 1px solid rgb(255 255 255 / .1); backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 10px 30px rgb(0 0 0 / .32); }
+  .dock-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+  .dock-row .tp { gap: 10px; }
+  .dock-row .pair { justify-self: start; }
+  .vmini { justify-self: end; display: flex; align-items: center; gap: 2px; width: 92px; }
+  .vmini .sl { flex: 1; }
+  .dock .sl[data-kind='seek'][data-orient='h'] { height: 16px; }
+  .g1 .xwave { --xh: 220px; --xo: .3; bottom: calc(100% - 6px); }
+  .g2 .xwave { --xh: 300px; --xo: .34; --xg: 3px; bottom: 0; }
+  .g2 .dock { gap: 10px; padding: 12px 14px 12px; }
+  .g2 .dock .volrow { padding-inline: 6px; }
+  .g3 .xwave { --xh: 200px; --xo: .26; --xg: 2px; bottom: calc(100% - 4px); }
+  .g3 .dock { padding: 8px 10px; border-radius: 999px; }
+  .g3 .mini { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+  .g3 .mseek { display: grid; }
+  .g3 .mseek .times { margin-top: -4px; }
+  .g4 .xwave { --xh: 210px; --xo: .3; --xg: 2px; bottom: 100%; }
+  .g4 .edge-seek { position: absolute; top: -10px; left: 14px; right: 14px; z-index: 2; }
+  .g4 .dock { padding-top: 14px; }
+  .g5 .xwave { --xh: 200px; --xo: .26; --xg: 3px; bottom: calc(100% - 4px); }
+  .g5 .pill { justify-self: stretch; display: flex; align-items: center; gap: 8px; border-radius: 999px; padding: 6px 10px;
+              background: rgb(16 10 20 / .42); border: 1px solid rgb(255 255 255 / .1); backdrop-filter: blur(18px) saturate(1.2); }
+  .g5 .ctl { justify-content: center; }
+  .g5 .ctl .sep { width: 1px; height: 20px; background: rgb(255 255 255 / .16); margin-inline: 4px; }
+  .g5 .ctl .sl { width: 72px; }
+  .g5 .seekpill { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding: 4px 14px; }
+
+  /* ===================== Hairline family ===================== */
+  .hl .seekrow { position: relative; justify-self: stretch; }
+  .hl .seekrow .sl[data-kind='seek'] { height: 18px; }
+  .hl .sl[data-kind='seek'] .sl-track { height: 2px; background: rgb(255 255 255 / .16); }
+  .hl .sl[data-kind='seek']:is(:hover, .f-hover, .is-drag, .f-drag, :focus-visible, .f-focus) .sl-track { height: 5px; }
+  .hl .sl[data-kind='seek'][aria-disabled='true']:hover .sl-track { height: 2px; }
+  .hl .edge { position: absolute; top: -14px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-subtle); opacity: 0; transition: opacity var(--js-duration-fast); pointer-events: none; text-shadow: 0 1px 2px rgb(0 0 0 / .5); }
+  .hl .edge.r { right: 0; } .hl .edge.l { left: 0; }
+  .hl .seekrow:is(:hover, :focus-within, .dragging) .edge { opacity: 1; }
+  .h1 .xwave { --xh: 150px; --xo: .24; --xg: 2px; --xr: 1px; }
+  .h2 .xwave { --xh: 160px; --xo: .26; --xg: 2px; --xr: 1px; }
+  .h2 .sl[data-kind='seek'] .sl-thumb { transform: scale(.5); }
+  .h2 .hero:is(:hover, .f-reveal) .sl[data-kind='seek'] .sl-track { height: 4px; }
+  .h2 .hero:is(:hover, .f-reveal) .edge { opacity: 1; }
+  .h2 .sl[data-kind='seek']:is(:hover, .f-hover, :focus-visible, .f-focus) .sl-thumb { transform: scale(1); }
+  .h2 .sl[data-kind='seek']:is(.is-drag, .f-drag) .sl-thumb { transform: scale(1.25); }
+  .h3 .xwave { --xh: 150px; --xo: .24; --xg: 2px; --xr: 1px; }
+  .h3 .swaprow { justify-self: stretch; position: relative; display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: -4px; min-height: 28px; }
+  .h3 .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgb(255 255 255 / .16); background: rgb(255 255 255 / .06); border-radius: 999px; padding: 2px 9px 2px 6px; cursor: pointer; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-muted); }
+  .h3 .chip:hover { background: var(--js-fill-hover); color: #fff; }
+  .h3 .chip svg { width: 16px; height: 16px; fill: currentColor; display: block; }
+  .h3 .volbox { display: none; position: absolute; inset: 0; align-items: center; gap: 6px; padding-inline: 18px; }
+  .h3 .volbox .sl { flex: 1; }
+  .h3 .swaprow.swap :is(.pair, .chip) { visibility: hidden; }
+  .h3 .swaprow.swap .volbox { display: flex; }
+  .h4 .xwave { --xh: 160px; --xo: .24; --xg: 2px; --xr: 1px; }
+  .h4 .wa > .xwave { bottom: 10px; }
+  .h4 .band { height: 40px !important; align-items: flex-end !important; padding-bottom: 9px; cursor: ew-resize; }
+  .h4 .band .sl-tip { bottom: calc(100% - 2px); }
+  .h4 .scrubline { --slh: 160px; }
+  .h5 .xwave { --xh: 160px; --xo: .24; --xg: 2px; --xr: 1px; }
+  .h5 .rv { opacity: 0; transition: opacity var(--js-duration-slow); }
+  .h5 .hero:is(:hover, :focus-within, .f-reveal) .rv { opacity: 1; }
+  .h5 .hero:is(:hover, :focus-within, .f-reveal) .sl[data-kind='seek'] .sl-track { height: 4px; }
+
+  /* ===================== states strips ===================== */
+  .zoomer { display: inline-flex; gap: 8px; align-items: center; margin: 0 0 10px; }
+  .strip { display: flex; flex-wrap: wrap; gap: 14px; zoom: var(--z, 1); }
+  .cell { position: relative; width: 380px; padding: 150px 16px 16px; border-radius: var(--r-lg); overflow: hidden; isolation: isolate;
+          background: #1f1323; border: 1px solid var(--border-soft); color: var(--js-fg); --wave: var(--accent); }
+  .cell .hero { display: grid; gap: 12px; justify-items: center; }
+  .cell .state-label { position: absolute; top: 8px; left: 12px; z-index: 3; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #fff;
+                       background: rgb(0 0 0 / .45); padding: 1px 7px; border-radius: 999px; }
+  .cell .sl-tip { transition: none; }
+
+  /* comparison */
+  table.cmp { border-collapse: collapse; width: 100%; max-width: 1240px; font-size: 12.5px; margin-top: 8px; }
+  .cmp th, .cmp td { border-bottom: 1px solid var(--border-soft); padding: 7px 10px; text-align: left; vertical-align: top; }
+  .cmp th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--subtle); font-weight: 600; }
+  .cmp td.v { color: var(--strong); white-space: nowrap; }
+  .cmp td.r { color: #f2a65e; font-family: var(--mono); letter-spacing: 1px; white-space: nowrap; }
+  .cmp td.n { color: var(--muted); }
+  .cmp tr.best td { background: rgba(242, 166, 94, .07); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <filter id="duo" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0 0 0 1 0" />
+    <feComponentTransfer><feFuncR type="table" tableValues="0.106 0.627" /><feFuncG type="table" tableValues="0.063 0.416" /><feFuncB type="table" tableValues="0.125 0.353" /></feComponentTransfer>
+  </filter>
+  <filter id="duo2" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0 0 0 1 0" />
+    <feComponentTransfer><feFuncR type="table" tableValues="0.059 0.31" /><feFuncG type="table" tableValues="0.102 0.54" /><feFuncB type="table" tableValues="0.11 0.525" /></feComponentTransfer>
+  </filter>
+</svg>
+
+<div class="page">
+  <header>
+    <h1>Island Media tab, round 2: Tide Line, Glass Dock and Hairline in depth</h1>
+    <p>Round 1 (<code>island-media-scrubber-volume-mockups.html</code>) shortlisted three directions. Here each one is explored along real axes: how the ambient wave treats played, unplayed and previewed time; where the seek bar and time labels go; the form of the volume control; what shows at rest vs on hover vs while dragging; and what happens when the panel is paused. Every panel is the real 380 x 600 window and fully interactive.</p>
+    <div class="notes">
+      <b>Unchanged assumptions from round 1:</b>
+      <ul>
+        <li>The media session would need <code>position</code>, <code>duration</code>, <code>canSeek</code> and per-app <code>volume</code>/mute, plus seek and set-volume commands. That is a backend/IPC change; these pages are presentation only.</li>
+        <li>Seeking commits on release (labels preview the drag); volume applies live. Keys: arrows 5 s / 5%, Page Up/Down 30 s / 10%, Home/End.</li>
+        <li>The wave is still the live loudness history (newest bar on the right), not a track overview. Played/preview tinting maps bar position to track position <i>decoratively</i>. Per-bar opacity only, no CSS gradients in panel chrome.</li>
+        <li><b>Paused looks</b> differ per variant so they can be compared: <i>dim</i> (today: frozen and faded), <i>settle</i> (bars sink to a low tide line), <i>freeze</i> (shape kept, accent drained to white).</li>
+      </ul>
+    </div>
+  </header>
+
+  <div class="controls" role="group" aria-label="Mockup controls">
+    <span><span class="lbl">Playback</span><span class="seg"><button type="button" data-all="play" aria-pressed="true">Playing</button><button type="button" data-all="pause" aria-pressed="false">Paused</button></span></span>
+    <span><span class="lbl">Source</span><span class="seg"><button type="button" data-src="seek" aria-pressed="true">Seekable track</button><button type="button" data-src="live" aria-pressed="false">Live stream</button><button type="button" data-src="noseek" aria-pressed="false">Cannot seek</button></span></span>
+    <span><span class="lbl">State strips</span><span class="seg"><button type="button" data-zoom="1" aria-pressed="true">1x</button><button type="button" data-zoom="2" aria-pressed="false">2x</button></span></span>
+  </div>
+
+  <nav class="toc" aria-label="Families">
+    <a href="#fam-tide" class="rec">A Tide Line</a>
+    <a href="#fam-dock">B Glass Dock</a>
+    <a href="#fam-hair">C Hairline</a>
+    <a href="#compare">Comparison</a>
+    <a href="#rec">Recommendation</a>
+  </nav>
+
+  <main id="root"></main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const ICON = {
+    prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z', next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z', play: 'M8 5v14l11-7z', pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+    volHigh: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+    volLow: 'M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z',
+    volZero: 'M7 9v6h4l5 5V4l-5 5H7z',
+    volOff: 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z',
+    note: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z',
+    cloud: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z',
+    globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.93 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.93 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2s.06 1.34.14 2H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.65 15.65 0 0 0 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66c-.09-.66-.16-1.32-.16-2s.07-1.35.16-2h4.68c.09.65.16 1.32.16 2s-.07 1.34-.16 2zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14c.08-.66.14-1.32.14-2s-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z',
+  };
+  const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+  const ART = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%232b1640'/%3E%3Crect width='100' height='52' fill='%235a2a5e'/%3E%3Crect width='100' height='32' fill='%238a3a5a'/%3E%3Ccircle cx='50' cy='58' r='24' fill='%23f6a85a'/%3E%3Crect y='57' width='100' height='3' fill='%232b1640'/%3E%3Crect y='63' width='100' height='2.5' fill='%232b1640'/%3E%3Crect y='68' width='100' height='2' fill='%232b1640'/%3E%3Cpath d='M0 78 L22 62 L40 74 L62 56 L100 80 V100 H0Z' fill='%231a0f2a'/%3E%3C/svg%3E\")";
+  const fmt = (s) => {
+    s = Math.max(0, Math.floor(s));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+  };
+
+  /* ---------- pieces ---------- */
+  const slider = (kind, { orient = 'h', cls = '', extra = '', label } = {}) => `
+    <div class="sl ${cls}" data-kind="${kind}" data-orient="${orient}" role="slider" tabindex="0" aria-label="${label || (kind === 'seek' ? 'Seek' : 'Volume')}" aria-valuemin="0" aria-valuemax="100" ${orient === 'v' ? 'aria-orientation="vertical"' : ''}>
+      <div class="sl-track"><div class="sl-hover"></div><div class="sl-fill"></div>${extra}<div class="sl-thumb"></div></div><div class="sl-tip" aria-hidden="true"></div>
+    </div>`;
+  const xwave = (n, mode = 'age') => `<div class="xwave" data-mode="${mode}" aria-hidden="true">${'<i></i>'.repeat(n)}</div>`;
+  const seek = (cls) => slider('seek', { cls });
+  const transport = (sm = false) => `<div class="tp${sm ? ' sm' : ''}">
+      <button class="ib${sm ? ' sm' : ''}" type="button" aria-label="Previous track">${svg(ICON.prev)}</button>
+      <button class="ib play" type="button" data-act="toggle" aria-label="Pause">${svg(ICON.pause)}</button>
+      <button class="ib${sm ? ' sm' : ''}" type="button" aria-label="Next track">${svg(ICON.next)}</button></div>`;
+  const muteBtn = () => `<button class="ib sm vol" type="button" data-act="mute" aria-label="Mute" aria-pressed="false"><span data-el="volicon">${svg(ICON.volHigh)}</span></button>`;
+  const total = (remain) => remain ? `<button class="time gone-live" type="button" data-act="remain" data-el="total">0:00</button>` : `<span class="time gone-live" data-el="total">0:00</span>`;
+  const timesBelow = (remain = false, cls = '') => `<div class="times ${cls}"><span class="time gone-live" data-el="elapsed">0:00</span>${total(remain)}<span class="live-badge">LIVE</span></div>`;
+  const sideSeek = (inner, remain = false) => `<div class="side"><span class="time gone-live" data-el="elapsed">0:00</span>${inner}${total(remain)}<span class="live-badge">LIVE</span></div>`;
+  const volRow = () => `<div class="volrow">${muteBtn()}${slider('vol')}<span class="time pct" data-el="volpct">70%</span></div>`;
+  const pair = (remain = false) => `<span class="pair"><span class="gone-live"><b data-el="elapsed">0:00</b></span><span class="gone-live">/ ${remain ? `<button class="time" style="padding:0 2px;font-size:12px;line-height:15px" type="button" data-act="remain" data-el="total">0:00</button>` : `<span data-el="total">0:00</span>`}</span><span class="live-badge">LIVE</span></span>`;
+  const vreveal = () => `<div class="vreveal">${slider('vol', { cls: 'mini' })}${muteBtn()}</div>`;
+  const knob = (hint = false) => `<div class="knob"><div class="sl" data-kind="vol" data-orient="knob" data-wheel="vol" ${hint ? 'data-hint="1"' : ''} role="slider" tabindex="0" aria-label="Volume, Enter to mute" aria-valuemin="0" aria-valuemax="100">
+      <div style="display:grid;justify-items:center"><span data-el="volicon">${svg(ICON.volHigh)}</span><span class="ticks"><i></i><i></i><i></i><i></i><i></i></span></div><div class="sl-tip" aria-hidden="true"></div></div></div>`;
+  const edges = (cls = '') => `<span class="edge l gone-live ${cls}" data-el="elapsed">0:00</span><span class="edge r gone-live ${cls}" data-el="total">0:00</span>`;
+
+  const head = `<header class="car"><div class="car-h"><span class="grab" aria-hidden="true"></span><span class="nb">&lsaquo; Weather</span><p class="ttl">Media</p><span class="nb nx">Weather &rsaquo;</span><span></span></div>
+      <div class="dots" aria-hidden="true"><span class="dot on">${svg(ICON.note)}</span><span class="dot">${svg(ICON.cloud)}</span></div></header>`;
+  const meta = (o) => `${o.app ? `<div class="art icon" aria-hidden="true">${svg(ICON.globe)}</div>` : '<div class="art" aria-hidden="true"></div>'}
+    <div class="meta"><p class="title" title="${o.title}">${o.title}</p><p class="sub" title="${o.sub}">${o.sub}</p>
+      <div class="src"><span class="appic">${svg(o.app ? ICON.globe : ICON.note)}</span><span>${o.appName}</span><span class="pz">Paused</span><span class="lv">LIVE</span></div></div>`;
+  const rings = `<section class="sys" aria-label="System">
+      <div class="ring"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fl" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="23 100"/></svg><span class="rl">CPU</span><span class="rv">23%</span><span class="rd">16 threads</span></div>
+      <div class="ring ram"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fl" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="41 100"/></svg><span class="rl">RAM</span><span class="rv">41%</span><span class="rd">13.1 of 32 GB</span></div></section>`;
+  const DEF = { title: 'Midnight Drive', sub: 'Neon Coast', appName: 'Music', dur: 225, pos: 83, app: false };
+  const panel = (v, o = {}) => {
+    o = { ...DEF, ...o };
+    const style = o.app ? '--accent:#7fd0c4;--on-accent:#0c1f1d' : `--art:${ART.replace(/"/g, '&quot;')}`;
+    return `<div class="panel ${v.cls} pl-${v.pause}" role="dialog" aria-label="Media and weather, ${v.id}" data-state="playing" data-source="seek" data-dur="${o.dur}" data-pos="${o.pos}" data-app="${o.appName}" style="${style}">
+      <div class="backdrop${o.app ? ' app' : ''}" aria-hidden="true"><div class="bd-art">${o.app ? svg(ICON.globe) : ''}</div><div class="bd-scrim"></div></div>
+      ${head}<div class="tabpanel"><div class="tab"><section class="hero">${meta(o)}${v.controls}</section>${rings}</div></div></div>`;
+  };
+
+  /* ---------- variants ---------- */
+  const V = [
+    // Tide Line
+    { id: 'A1', fam: 'tide', cls: 'tide t1', pause: 'dim', name: 'Tide Classic', why: 'Round-1 Tide Line as the reference: the seek bar is the wave baseline, times under its ends, a labelled volume row. Played bars are full strength, unplayed bars dim.',
+      spec: { Wave: '40 bars, 156px, 26%; played/unplayed', Seek: 'Wave baseline, full column', Time: 'Below ends: elapsed / duration', Volume: 'Row: mute, slider, %', Paused: 'Dim (as today)' }, w: 'Tint jumps when you drag; nothing previews where you will land.',
+      controls: `<div class="seekrow"><div class="wa">${xwave(40, 'played')}${seek()}</div>${timesBelow()}</div><div class="tpwrap">${transport()}</div>${volRow()}` },
+    { id: 'A2', fam: 'tide', cls: 'tide t2', pause: 'settle', rec: true, name: 'Scrub Preview', why: 'The wave answers the pointer: hovering or dragging paints the bars between the playhead and the target white (forward) or pale (back), and the wave holds still while you drag. The right-hand time switches between duration and remaining.',
+      spec: { Wave: '48 bars, 170px, 28%; preview range in white; frozen while dragging', Seek: 'Wave baseline', Time: 'Below; right label toggles 3:45 / -2:22', Volume: 'Row: mute, slider, %', Paused: 'Settle: bars sink to a low tide line' }, w: 'Most motion of the family; the preview tint still maps loudness history onto track time.',
+      controls: `<div class="seekrow"><div class="wa">${xwave(48, 'preview')}${seek()}</div>${timesBelow(true)}</div><div class="tpwrap">${transport()}</div>${volRow()}` },
+    { id: 'A3', fam: 'tide', cls: 'tide t3', pause: 'freeze', name: 'Legible Tide', why: 'Puts the text first: a shorter, quieter wave, a soft blurred plate behind the title block, times inline at the bar ends, and a quiet-to-loud volume row with a speaker at each end.',
+      spec: { Wave: '36 bars, 118px, 20%; age fade (old bars faint)', Seek: 'Wave baseline, between the inline times', Time: 'Inline sides', Volume: 'Mute + slider + loud icon', Paused: 'Freeze: shape kept, accent drained to white' }, w: 'Least ambient; the plate is a new visual element over the duotone.',
+      controls: `<div class="seekrow">${xwave(36, 'age')}${sideSeek(seek())}</div><div class="tpwrap">${transport()}</div><div class="volrow">${muteBtn()}${slider('vol')}<span class="hi-ic" aria-hidden="true">${svg(ICON.volHigh)}</span></div>` },
+    { id: 'A4', fam: 'tide', cls: 'tide t4', pause: 'dim', hy: 'Tide + Level Meter', name: 'Tide Meter', why: 'Hybrid with round-1 Level Meter: the volume is a 14-segment meter where the live signal lights the segments in the accent, so a muted or silent app is obvious. The wave turns into calmer, flat columns so the two do not compete.',
+      spec: { Wave: '30 columns, 140px, 22%, uniform (no tint)', Seek: 'Wave baseline', Time: 'Below; remaining toggle', Volume: 'Segment meter (mute, 14 steps, %)', Paused: 'Dim' }, w: 'Two moving things in one panel; 14 steps are coarse to drag (keys still move 5%).',
+      controls: `<div class="seekrow"><div class="wa">${xwave(30, 'flat')}${seek()}</div>${timesBelow(true)}</div><div class="tpwrap">${transport()}</div><div class="volrow">${muteBtn()}${slider('vol', { cls: 'meter', extra: '<span class="seg-i"></span>'.repeat(14) })}<span class="time pct" data-el="volpct">70%</span></div>` },
+    { id: 'A5', fam: 'tide', cls: 'tide t5', pause: 'settle', name: 'Compact Tide', why: 'The shortest Tide: times sit above the bar ends, and volume is a speaker at the right of the transport that slides out a slider on hover or focus. No extra row.',
+      spec: { Wave: '56 bars, 180px, 24%; preview range', Seek: 'Wave baseline', Time: 'Above ends (inside the wave foot)', Volume: 'Speaker; slider slides out on hover/focus', Paused: 'Settle' }, w: 'Volume is hidden until hover; labels over the wave foot need their shadow.',
+      controls: `<div class="seekrow"><div class="times above"><span class="time gone-live" data-el="elapsed">0:00</span><span class="time gone-live" data-el="total">0:00</span><span class="live-badge">LIVE</span></div><div class="wa">${xwave(56, 'preview')}${seek()}</div></div><div class="tpwrap">${transport()}${vreveal()}</div>` },
+    // Glass Dock
+    { id: 'B1', fam: 'dock', cls: 'gd g1', pause: 'dim', name: 'Dock Classic', why: 'Round-1 Glass Dock as the reference: seek across the top of a frosted dock, then time pair, transport and mini volume in one row. The wave rises from the dock top and its foot blurs under the glass.',
+      spec: { Wave: '48 bars, 220px, 30%; age fade; foot under glass', Seek: 'Dock top row', Time: 'Pair left of transport (wraps for h:mm:ss)', Volume: 'Mute + 60px slider right', Paused: 'Dim' }, w: 'Short volume slider; long time pairs wrap to two lines.',
+      controls: `<div class="dockwrap">${xwave(48, 'age')}<div class="dock">${seek()}<div class="dock-row">${pair()}${transport()}<div class="vmini">${muteBtn()}${slider('vol')}</div></div></div></div>` },
+    { id: 'B2', fam: 'dock', cls: 'gd g2', pause: 'freeze', name: 'Roomy Dock', why: 'A taller dock with three clear tiers: inline seek with times, the transport, and a full volume row. The wave starts at the dock bottom, so the whole dock is a lens over it.',
+      spec: { Wave: '64 bars, 300px, 34%; played/unplayed; rises from inside the dock', Seek: 'Inline tier with times', Time: 'Inline sides', Volume: 'Full row', Paused: 'Freeze' }, w: 'Tallest Glass Dock (about 130px); the wave is mostly seen through blur.',
+      controls: `<div class="dockwrap">${xwave(64, 'played')}<div class="dock">${sideSeek(seek())}${transport()}${volRow()}</div></div>` },
+    { id: 'B3', fam: 'dock', cls: 'gd g3', pause: 'settle', name: 'Mini-player Pill', why: 'One pill row: small transport, a seek bar with tiny times under it, and a speaker that opens a vertical volume popover. The most compact option overall.',
+      spec: { Wave: '40 bars, 200px, 26%; preview range', Seek: 'Inline in the pill, about 150px', Time: 'Small, under the seek ends', Volume: 'Speaker opens a vertical popover', Paused: 'Settle' }, w: 'Short seek bar (coarse), smaller 28px transport buttons, and volume one click away.',
+      controls: `<div class="dockwrap">${xwave(40, 'preview')}<div class="dock"><div class="mini">${transport(true)}<div class="mseek">${seek()}${timesBelow()}</div><div class="tp-side"><button class="ib sm vol" type="button" data-act="volpop" aria-label="Volume" aria-expanded="false" aria-haspopup="true"><span data-el="volicon">${svg(ICON.volHigh)}</span></button><div class="pop" role="group" aria-label="Volume">${slider('vol', { orient: 'v' })}<span class="pct" data-el="volpct">70%</span></div></div></div></div></div>` },
+    { id: 'B4', fam: 'dock', cls: 'gd g4', pause: 'settle', hy: 'Tide + Dock', rec: true, name: 'Tide Dock', why: 'Hybrid: the seek bar rides the dock\'s top edge, and the wave rises from that same line (Tide Line), so the dock holds only time, transport and volume. Clear grouping, and the seek bar is still the baseline.',
+      spec: { Wave: '48 bars, 210px, 30%; preview range', Seek: 'On the dock top edge = wave baseline', Time: 'Pair left; remaining toggle', Volume: 'Mute + slider right', Paused: 'Settle' }, w: 'The thumb half overlaps the glass edge; the dock still adds one surface type.',
+      controls: `<div class="dockwrap">${xwave(48, 'preview')}<div class="edge-seek">${seek()}</div><div class="dock"><div class="dock-row">${pair(true)}${transport()}<div class="vmini">${muteBtn()}${slider('vol')}</div></div></div></div>` },
+    { id: 'B5', fam: 'dock', cls: 'gd g5', pause: 'dim', name: 'Split Pills', why: 'Two pills instead of one dock, in reverse order: transport with volume first (the wave rises from it), then a separate seek pill with inline times. Lighter than a card.',
+      spec: { Wave: '56 bars, 200px, 26%; played/unplayed', Seek: 'Own pill below the controls', Time: 'Inline in the seek pill', Volume: 'Inside the controls pill after a divider', Paused: 'Dim' }, w: 'Seek under transport breaks the Tide link; two glass shapes stacked.',
+      controls: `<div class="dockwrap">${xwave(56, 'played')}<div class="pill ctl">${transport()}<span class="sep" aria-hidden="true"></span>${muteBtn()}${slider('vol')}</div></div><div class="pill seekpill side"><span class="time gone-live" data-el="elapsed">0:00</span>${seek()}<span class="time gone-live" data-el="total">0:00</span><span class="live-badge">LIVE</span></div>` },
+    // Hairline
+    { id: 'C1', fam: 'hair', cls: 'hl h1', pause: 'dim', name: 'Hairline Classic', why: 'Round-1 Hairline as the reference: a 2px line on the wave baseline that only becomes a real control under the pointer, and a speaker knob (wheel/drag, Enter mutes).',
+      spec: { Wave: '80 hairline bars, 150px, 24%; age fade', Seek: '2px line; 5px on hover', Time: 'Edges on hover + pair under transport', Volume: 'Knob with 5 ticks', Paused: 'Dim' }, w: 'Hidden affordances: nothing says the line is draggable or the knob turns.',
+      controls: `<div class="seekrow"><div class="wa">${xwave(80, 'age')}${seek()}</div>${edges()}</div><div class="tpwrap">${transport()}${knob()}</div><div class="under">${pair()}</div>` },
+    { id: 'C2', fam: 'hair', cls: 'hl h2', pause: 'settle', rec: true, name: 'Proximity Reveal', why: 'Fix 1 for discoverability: a resting playhead dot is always visible, and as soon as the pointer enters the media area the line thickens and the edge times fade in. The knob tooltip teaches "scroll or drag".',
+      spec: { Wave: '80 bars, 160px, 26%; played/unplayed', Seek: '2px + 6px dot; 4px when in the hero; 5px on hover', Time: 'Edges in hero, pair below', Volume: 'Knob with hint tooltip', Paused: 'Settle' }, w: 'Still a small mouse target until hovered; the knob gesture is learned once.',
+      controls: `<div class="seekrow"><div class="wa">${xwave(80, 'played')}${seek()}</div>${edges()}</div><div class="tpwrap">${transport()}${knob(true)}</div><div class="under">${pair()}</div>` },
+    { id: 'C3', fam: 'hair', cls: 'hl h3', pause: 'freeze', name: 'Volume Chip', why: 'Fix 2: replace the hidden knob with a visible "speaker 70%" chip next to the time pair. Clicking it swaps that row for a full-width volume slider; Esc or moving focus away swaps back.',
+      spec: { Wave: '80 bars, 150px, 24%; age fade', Seek: 'Hairline', Time: 'Pair under the transport', Volume: 'Chip, then an inline slider row', Paused: 'Freeze' }, w: 'Volume needs two steps; the row changes meaning while open.',
+      controls: `<div class="seekrow"><div class="wa">${xwave(80, 'age')}${seek()}</div>${edges()}</div><div class="tpwrap">${transport()}</div><div class="swaprow">${pair()}<button class="chip" type="button" data-act="volswap" aria-label="Volume, 70%. Change volume"><span data-el="volicon">${svg(ICON.volHigh)}</span><span data-el="volpct">70%</span></button><div class="volbox">${muteBtn()}${slider('vol')}<span class="time pct" data-el="volpct">70%</span></div></div>` },
+    { id: 'C4', fam: 'hair', cls: 'hl h4', pause: 'settle', name: 'Wave Band', why: 'Fix 3: the hit target is the 40px foot of the wave, not the 2px line. Hovering shows a resize cursor and a white scrub line rising through the bars, with a preview tint, so the wave itself reads as the timeline.',
+      spec: { Wave: '64 bars, 160px, 24%; preview range + scrub line', Seek: '40px band, 2px line at its foot', Time: 'Edges on hover + pair below', Volume: 'Speaker; slider slides out on hover/focus', Paused: 'Settle' }, w: 'Reinforces the "wave is the track" misreading; the band sits close to the subtitle.',
+      controls: `<div class="seekrow"><div class="wa">${xwave(64, 'preview')}${seek('band')}<i class="scrubline" aria-hidden="true"></i></div>${edges()}</div><div class="tpwrap">${transport()}${vreveal()}</div><div class="under">${pair()}</div>` },
+    { id: 'C5', fam: 'hair', cls: 'hl h5', pause: 'dim', name: 'Calm Until Touched', why: 'Fix 4: at rest the panel looks like today (hairline + transport). Pointer or keyboard focus anywhere in the media area fades in times and a full volume row; that space stays reserved, so nothing moves.',
+      spec: { Wave: '80 bars, 160px, 24%; age fade', Seek: 'Hairline; 4px while revealed', Time: 'Edges, revealed with the controls', Volume: 'Full row, revealed', Paused: 'Dim' }, w: 'Reserved empty space at rest; no position at a glance until you hover.',
+      controls: `<div class="seekrow"><div class="wa">${xwave(80, 'age')}${seek()}</div>${edges('rv')}</div><div class="tpwrap">${transport()}</div><div class="volrow rv">${muteBtn()}${slider('vol')}<span class="time pct" data-el="volpct">70%</span></div>` },
+  ];
+  const FAM = {
+    tide: { id: 'fam-tide', letter: 'A', name: 'Tide Line', best: 'A2', intro: 'The seek bar is the wave baseline. Variants explore how the wave shows progress and preview, legibility behind the title, time label placement and the volume form.' },
+    dock: { id: 'fam-dock', letter: 'B', name: 'Glass Dock', best: 'B4', intro: 'Playback controls grouped on frosted glass. Variants explore what goes in the dock and in what order, compact vs roomy, and where the wave rises from (dock top, dock edge, inside the glass).' },
+    hair: { id: 'fam-hair', letter: 'C', name: 'Hairline', best: 'C2', intro: 'Minimal, closest to today. The round-1 weakness was discoverability; C2 to C5 are four different fixes.' },
+  };
+  const EDGES = [
+    ['Very long title', { title: 'The Long and Winding Instrumental Reprise (Live at the Royal Albert Hall, 2019 Remaster)', sub: 'Neon Coast, The Midnight Orchestra and Friends of the Coast' }],
+    ['No album art (app icon fallback)', { app: true, appName: 'Browser', title: 'Lecture 4: Signals and Systems', sub: 'University Channel', dur: 2840, pos: 610 }],
+    ['Very short track (0:47)', { title: 'Interlude', sub: 'Neon Coast', dur: 47, pos: 12 }],
+    ['Very long track (h:mm:ss)', { title: 'Deep Focus Mix', sub: 'Ambient Works', dur: 4350, pos: 3725 }],
+  ];
+  const STATES = ['Rest', 'Hover seek (2:19)', 'Drag + tooltip (2:55)', 'Keyboard focus', 'Muted', 'Live stream', 'Cannot seek'];
+
+  /* ---------- page ---------- */
+  const root = document.getElementById('root');
+  const card = (v) => `<article class="card" id="v-${v.id}"><div class="card-head"><span class="num">${v.id}</span><h4>${v.name}</h4>${v.rec ? '<span class="tag rec">family pick</span>' : ''}${v.hy ? `<span class="tag hy">hybrid: ${v.hy}</span>` : ''}</div>
+      <p class="why">${v.why}</p>${panel(v)}
+      <dl>${Object.entries(v.spec).map(([k, t]) => `<dt>${k}</dt><dd>${t}</dd>`).join('')}<dt>Trade-off</dt><dd class="w">${v.w}</dd></dl></article>`;
+  for (const [key, f] of Object.entries(FAM)) {
+    const vs = V.filter((v) => v.fam === key);
+    const best = V.find((v) => v.id === f.best);
+    root.insertAdjacentHTML('beforeend', `<section class="fam" id="${f.id}" aria-labelledby="${f.id}-h">
+      <h2 id="${f.id}-h"><span class="num">${f.letter}</span>${f.name}</h2><p>${f.intro}</p>
+      <div class="vgrid">${vs.map(card).join('')}</div>
+      <h3 class="sub" id="${f.id}-states">${f.letter}.s States close-up (${best.id} ${best.name}, static)</h3>
+      <p class="subp">Frozen frames of the control cluster with its wave foot. Use the "State strips" switch above for 2x. Track 3:45 at 1:23 unless noted.</p>
+      <div class="strip">${STATES.map((s, i) => `<div class="cell ${best.cls} pl-${best.pause}" data-cell="${i}" data-state="playing" data-source="seek" inert><span class="state-label">${s}</span><div class="hero">${best.controls}</div></div>`).join('')}</div>
+      <h3 class="sub" id="${f.id}-edges">${f.letter}.e Edge cases (${best.id} ${best.name}, interactive)</h3>
+      <div class="vgrid">${EDGES.map(([n, o]) => `<article class="card"><div class="card-head"><h4>${n}</h4></div>${panel(best, o)}</article>`).join('')}</div>
+    </section>`);
+  }
+  const R = { A1: [4, 3, 3, 4, 5, 'Baseline'], A2: [4, 3, 3, 4, 5, 'Preview tint answers "where will I land"'], A3: [4, 3, 5, 4, 5, 'Best text contrast; least ambient'], A4: [4, 2, 3, 4, 5, 'Volume state at a glance; busy'],
+    A5: [3, 4, 3, 4, 4, 'Shortest Tide; volume hidden'], B1: [4, 4, 4, 3, 5, 'Short volume slider; pair wraps'], B2: [5, 2, 4, 5, 5, 'Biggest targets; tallest'], B3: [3, 5, 4, 2, 4, 'Mini-player; coarse seek'],
+    B4: [4, 4, 4, 4, 5, 'Tide baseline + tidy grouping'], B5: [4, 3, 4, 4, 5, 'Seek leaves the baseline'], C1: [1, 5, 4, 2, 4, 'Hidden seek and volume'], C2: [3, 5, 4, 3, 4, 'Dot + reveal; knob hint'],
+    C3: [4, 5, 4, 3, 5, 'Visible volume; two steps'], C4: [3, 5, 3, 5, 4, 'Big target; implies wave = track'], C5: [2, 4, 4, 4, 5, 'Calm at rest; empty space'] };
+  const dots = (n) => '●'.repeat(n) + '○'.repeat(5 - n);
+  root.insertAdjacentHTML('beforeend', `<section class="fam" id="compare" aria-labelledby="cmp-h"><h2 id="cmp-h"><span class="num">=</span>Comparison</h2>
+    <p>Scores are 1 to 5, higher is better. Density means height cost (5 = adds least). Legibility is the title and times over the wave. Motor target is the size of the seek and volume hit areas.</p>
+    <table class="cmp"><thead><tr><th>Variant</th><th>Discoverability</th><th>Density</th><th>Legibility over wave</th><th>Motor target</th><th>Keyboard</th><th>Note</th></tr></thead><tbody>
+    ${V.map((v) => { const r = R[v.id]; return `<tr class="${v.rec ? 'best' : ''}"><td class="v">${v.id} ${v.name}</td>${r.slice(0, 5).map((n) => `<td class="r" aria-label="${n} of 5">${dots(n)}</td>`).join('')}<td class="n">${r[5]}</td></tr>`; }).join('')}
+    </tbody></table></section>
+    <section class="fam" id="rec" aria-labelledby="rec-h"><h2 id="rec-h"><span class="num">&rarr;</span>Updated recommendation</h2>
+    <div class="notes" style="margin-top:4px"><ul>
+      <li><b>Ship A2 Scrub Preview</b>: Tide Line baseline seek, times below with the remaining toggle, a plain volume row, preview-tinted wave that holds still while dragging, and "settle" as the paused look. It scores well everywhere and every control is visible and keyboard operable.</li>
+      <li>Take <b>A3's soft plate behind the title</b> as an option if the wave ever goes above ~26% opacity, and <b>A3's freeze</b> look only if "settle" reads as "audio stopped" for a source that is still playing silently.</li>
+      <li><b>B4 Tide Dock</b> is the fallback if the 600px panel feels crowded: same baseline idea, about 20px shorter, but it adds a glass surface. Long time pairs wrap, so give the pair a fixed two-line slot.</li>
+      <li>If the minimal look wins, use <b>C2 Proximity Reveal</b> with <b>C3's volume chip</b> instead of the knob; C1 as shipped in round 1 is not discoverable enough.</li>
+      <li>Edge cases to carry into the spec: two-line title clamp keeps the cluster in place; h:mm:ss widens the times (side layouts must use auto columns); under-a-minute tracks make 5 s arrow steps large, so consider 1 s steps below 60 s; the app-icon fallback uses the app\'s accent for wave and play button.</li>
+    </ul></div></section>`);
+
+  /* ---------- state ---------- */
+  const mk = (el, extra = {}) => ({ el, playing: true, pos: +el.dataset.pos || 83, dur: +el.dataset.dur || 225, vol: 0.7, muted: false, source: 'seek', drag: null, hov: null, remain: false,
+    hist: new Array(96).fill(0), seed: Math.random() * 6, t: Math.random() * 4, vis: true, app: el.dataset.app || 'Music',
+    waves: [...el.querySelectorAll('.xwave')].map((w) => ({ w, bars: [...w.children], mode: w.dataset.mode })), ...extra });
+  const panels = [...document.querySelectorAll('.panel')].map((el) => mk(el));
+  const byEl = new Map(panels.map((p) => [p.el, p]));
+  const cells = [...document.querySelectorAll('.cell')].map((el) => mk(el, { static: true, t: 1.3 }));
+
+  const effVol = (p) => (p.muted ? 0 : p.vol);
+  const volPath = (v) => (v === 0 ? ICON.volOff : v < 0.34 ? ICON.volZero : v < 0.67 ? ICON.volLow : ICON.volHigh);
+
+  function render(p) {
+    const el = p.el, shown = p.drag ?? p.pos, live = p.source === 'live', frac = live ? 0 : shown / p.dur, v = effVol(p);
+    el.dataset.state = p.playing ? 'playing' : 'paused';
+    el.dataset.source = p.source;
+    el.querySelectorAll('[data-el="elapsed"]').forEach((n) => { n.textContent = fmt(shown); });
+    el.querySelectorAll('[data-el="total"]').forEach((n) => { n.textContent = p.remain ? '-' + fmt(p.dur - shown) : fmt(p.dur); });
+    el.querySelectorAll('[data-act="remain"]').forEach((n) => n.setAttribute('aria-label', p.remain ? `Remaining ${fmt(p.dur - shown)}, show duration` : `Duration ${fmt(p.dur)}, show remaining`));
+    el.querySelectorAll('[data-el="volpct"]').forEach((n) => { n.textContent = Math.round(v * 100) + '%'; });
+    el.querySelectorAll('[data-el="volicon"]').forEach((n) => { n.innerHTML = svg(volPath(v)); });
+    el.querySelectorAll('[data-act="volswap"]').forEach((n) => n.setAttribute('aria-label', `Volume ${p.muted ? 'muted' : Math.round(v * 100) + '%'}. Change volume`));
+    el.querySelectorAll('[data-act="mute"]').forEach((n) => { n.setAttribute('aria-pressed', String(p.muted)); n.setAttribute('aria-label', p.muted ? 'Unmute' : 'Mute'); });
+    el.querySelectorAll('[data-act="toggle"]').forEach((n) => { n.innerHTML = svg(p.playing ? ICON.pause : ICON.play); n.setAttribute('aria-label', p.playing ? 'Pause' : 'Play'); });
+    el.querySelectorAll('.sl[data-kind="seek"]').forEach((s) => {
+      s.style.setProperty('--val', frac);
+      if (p.source !== 'seek') { s.setAttribute('aria-disabled', 'true'); s.tabIndex = -1; } else { s.removeAttribute('aria-disabled'); s.tabIndex = 0; }
+      s.setAttribute('aria-valuenow', Math.round(frac * 100));
+      s.setAttribute('aria-valuetext', live ? 'Live stream, seeking unavailable' : `${fmt(shown)} of ${fmt(p.dur)}${p.source === 'noseek' ? ', seeking not supported' : ''}`);
+    });
+    el.querySelectorAll('.sl[data-kind="vol"]').forEach((s) => {
+      s.style.setProperty('--val', v);
+      s.setAttribute('aria-valuenow', Math.round(v * 100));
+      s.setAttribute('aria-valuetext', p.muted ? `Muted (${Math.round(p.vol * 100)}%)` : `${Math.round(v * 100)}%`);
+      if (s.dataset.orient === 'knob') s.querySelectorAll('.ticks i').forEach((t, i) => t.classList.toggle('on', v > i / 5 + 0.001));
+      if (s.classList.contains('meter')) s.querySelectorAll('.seg-i').forEach((t, i, a) => t.classList.toggle('set', v > i / a.length + 0.001));
+    });
+    const hv = p.drag != null ? p.drag / p.dur : p.hov;
+    el.classList.toggle('has-hov', hv != null && p.source === 'seek');
+    if (hv != null) el.style.setProperty('--hv', hv);
+  }
+
+  function paint(p) {
+    const live = p.source === 'live', base = live ? 1 : p.pos / p.dur;
+    const hv = p.source === 'seek' ? (p.drag != null ? p.drag / p.dur : p.hov) : null;
+    for (const { bars, mode } of p.waves) {
+      const n = bars.length, off = p.hist.length - n;
+      bars.forEach((b, i) => {
+        b.style.transform = `scaleY(${Math.max(0.08, p.hist[off + i]).toFixed(3)})`;
+        const x = (i + 0.5) / n;
+        if (mode === 'age') b.style.opacity = (0.3 + (0.7 * i) / (n - 1)).toFixed(3);
+        else if (mode === 'played') b.className = x < base ? 'pl' : '';
+        else if (mode === 'preview') {
+          let c = x < base ? 'pl' : '';
+          if (hv != null) { if (hv > base && x >= base && x < hv) c = 'pre'; else if (hv < base && x >= hv && x < base) c = 'back'; }
+          b.className = c;
+        }
+      });
+    }
+    const meter = p.el.querySelector('.meter');
+    if (meter) { const pk = p.hist[p.hist.length - 1] * effVol(p); meter.querySelectorAll('.seg-i').forEach((t, i, a) => t.classList.toggle('hot', pk > i / a.length + 0.02)); }
+  }
+
+  function level(p) {
+    p.t += 0.062;
+    const beat = Math.exp(-((p.t * 2.1) % 1) * 4.2), phrase = 0.55 + 0.25 * Math.sin(p.t * 0.35 + p.seed);
+    const n = (Math.sin(p.t * 17.3 + p.seed) + Math.sin(p.t * 9.1)) * 0.09;
+    return Math.min(1, Math.max(0, phrase * 0.55 + beat * 0.42 + n));
+  }
+  const io = new IntersectionObserver((es) => es.forEach((e) => { const p = byEl.get(e.target); if (p) p.vis = e.isIntersecting; }), { rootMargin: '200px' });
+  panels.forEach((p) => io.observe(p.el));
+  setInterval(() => {
+    for (const p of panels) {
+      if (!p.vis) continue;
+      if (p.playing) {
+        const frozen = p.drag != null && p.waves.some((w) => w.mode === 'preview');
+        if (!frozen) { p.hist.push(level(p)); p.hist.shift(); }
+      } else if (p.el.classList.contains('pl-settle')) {
+        p.hist = p.hist.map((x) => x * 0.86 + 0.1 * 0.14);
+      } else continue;
+      paint(p);
+    }
+  }, 62);
+  setInterval(() => {
+    for (const p of panels) {
+      if (!p.playing || p.drag !== null) continue;
+      p.pos += 0.25;
+      if (p.source !== 'live' && p.pos >= p.dur) p.pos = 0;
+      render(p);
+    }
+  }, 250);
+
+  /* ---------- sliders ---------- */
+  const valueAt = (s, e) => {
+    const r = s.querySelector('.sl-track')?.getBoundingClientRect() ?? s.getBoundingClientRect();
+    if (s.dataset.orient === 'v') return Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height));
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  };
+  const tipFor = (s, p, v) => (s.dataset.kind === 'seek' ? fmt(v * p.dur) : `${Math.round(v * 100)}%`);
+  function showTip(s, text, x) { const t = s.querySelector('.sl-tip'); if (!t) return; t.textContent = text; if (x !== undefined) s.style.setProperty('--tipx', x); s.classList.add('show-tip'); }
+  const hideTip = (s) => s.classList.remove('show-tip');
+  function flashTip(s, p) { const v = s.dataset.kind === 'seek' ? (p.drag ?? p.pos) / p.dur : effVol(p); showTip(s, tipFor(s, p, v), s.dataset.orient === 'h' ? v : undefined); clearTimeout(s._t); s._t = setTimeout(() => hideTip(s), 900); }
+  function apply(s, p, v, commit) {
+    if (s.dataset.kind === 'seek') { if (commit) { p.pos = v * p.dur; p.drag = null; } else p.drag = v * p.dur; }
+    else { p.vol = v; p.muted = false; }
+    render(p); paint(p);
+  }
+  const noSeekTip = (s, p) => showTip(s, `${p.app} does not support seeking`, p.pos / p.dur);
+
+  let knobDrag = null;
+  document.addEventListener('pointerdown', (e) => {
+    const s = e.target.closest('.panel .sl[data-kind]');
+    if (!s || e.button !== 0) return;
+    const p = byEl.get(s.closest('.panel'));
+    if (s.getAttribute('aria-disabled') === 'true') { if (p.source === 'noseek') noSeekTip(s, p); return; }
+    e.preventDefault();
+    if (s.dataset.orient === 'knob') { knobDrag = { s, p, y: e.clientY, v: effVol(p), moved: false }; s.setPointerCapture(e.pointerId); s.focus({ focusVisible: false }); return; }
+    s.focus({ focusVisible: false }); s.setPointerCapture(e.pointerId); s.classList.add('is-drag');
+    s.closest('.seekrow')?.classList.add('dragging');
+    const step = (ev, commit) => { const v = valueAt(s, ev); apply(s, p, v, commit); if (!commit) showTip(s, tipFor(s, p, v), s.dataset.orient === 'h' ? v : undefined); };
+    step(e, false);
+    const move = (ev) => step(ev, false);
+    const up = (ev) => {
+      step(ev, true); s.classList.remove('is-drag'); s.closest('.seekrow')?.classList.remove('dragging'); hideTip(s);
+      s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up);
+    };
+    s.addEventListener('pointermove', move); s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
+  });
+  let hovered = null;
+  document.addEventListener('pointermove', (e) => {
+    if (knobDrag) {
+      const { s, p } = knobDrag, dy = knobDrag.y - e.clientY;
+      if (Math.abs(dy) > 2) knobDrag.moved = true;
+      if (knobDrag.moved) { p.vol = Math.min(1, Math.max(0, knobDrag.v + dy / 120)); p.muted = false; render(p); showTip(s, `${Math.round(p.vol * 100)}%`); }
+      return;
+    }
+    const s = e.target.closest?.('.panel .sl[data-kind="seek"]');
+    if (hovered && hovered !== s) {
+      const hp = byEl.get(hovered.closest('.panel'));
+      if (!hovered.classList.contains('is-drag')) { hideTip(hovered); hp.hov = null; render(hp); paint(hp); }
+      hovered = null;
+    }
+    if (!s || s.classList.contains('is-drag')) return;
+    const p = byEl.get(s.closest('.panel'));
+    hovered = s;
+    if (s.getAttribute('aria-disabled') === 'true') { if (p.source === 'noseek') noSeekTip(s, p); return; }
+    const v = valueAt(s, e); p.hov = v; s.style.setProperty('--hov', v); showTip(s, fmt(v * p.dur), v); render(p); paint(p);
+  });
+  document.addEventListener('pointerup', () => {
+    if (!knobDrag) return;
+    const { s, p, moved } = knobDrag; knobDrag = null;
+    if (!moved) { p.muted = !p.muted; render(p); flashTip(s, p); } else setTimeout(() => hideTip(s), 600);
+  });
+  document.addEventListener('pointerover', (e) => {
+    const s = e.target.closest?.('.panel .knob .sl');
+    if (s && !knobDrag) { const p = byEl.get(s.closest('.panel')); showTip(s, `Volume ${p.muted ? 'muted' : Math.round(effVol(p) * 100) + '%'}${s.dataset.hint ? ' · scroll or drag' : ''}`); }
+  });
+  document.addEventListener('pointerout', (e) => {
+    const s = e.target.closest?.('.panel .knob .sl');
+    if (s && !s.contains(e.relatedTarget) && !knobDrag) hideTip(s);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closePops(); unswap(true); }
+    const s = e.target.closest?.('.panel .sl[data-kind]');
+    if (!s || s.getAttribute('aria-disabled') === 'true') return;
+    const p = byEl.get(s.closest('.panel')), sk = s.dataset.kind === 'seek';
+    if (s.dataset.orient === 'knob' && (e.key === 'Enter' || e.key === ' ')) { p.muted = !p.muted; render(p); flashTip(s, p); e.preventDefault(); return; }
+    let v = sk ? p.pos / p.dur : effVol(p);
+    const step = sk ? 5 / p.dur : 0.05, big = sk ? 30 / p.dur : 0.1;
+    const map = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, PageUp: big, PageDown: -big };
+    if (e.key in map) v += map[e.key]; else if (e.key === 'Home') v = 0; else if (e.key === 'End') v = sk ? 0.999 : 1; else return;
+    e.preventDefault(); apply(s, p, Math.min(1, Math.max(0, v)), true); flashTip(s, p);
+  });
+  document.addEventListener('wheel', (e) => {
+    const host = e.target.closest?.('.panel [data-wheel="vol"], .panel .sl[data-kind="vol"], .panel [data-act="volpop"], .panel .vreveal');
+    if (!host) return;
+    e.preventDefault();
+    const p = byEl.get(host.closest('.panel'));
+    p.vol = Math.min(1, Math.max(0, effVol(p) + (e.deltaY < 0 ? 0.05 : -0.05))); p.muted = false; render(p);
+    const s = host.matches('.sl') ? host : host.querySelector('.sl[data-kind="vol"]') ?? host.closest('.tp-side')?.querySelector('.sl');
+    if (s) flashTip(s, p);
+  }, { passive: false });
+
+  /* ---------- buttons, popover, chip swap ---------- */
+  function closePops(except) {
+    document.querySelectorAll('.pop.open').forEach((pop) => {
+      if (pop === except) return;
+      pop.classList.remove('open');
+      const b = pop.parentElement.querySelector('[data-act="volpop"]'); b.setAttribute('aria-expanded', 'false');
+      if (pop.contains(document.activeElement)) b.focus();
+    });
+  }
+  function unswap(refocus, row) {
+    (row ? [row] : document.querySelectorAll('.swaprow.swap')).forEach((r) => {
+      const had = r.contains(document.activeElement);
+      r.classList.remove('swap');
+      if (refocus && had) r.querySelector('.chip').focus();
+    });
+  }
+  document.addEventListener('focusout', (e) => {
+    const r = e.target.closest?.('.swaprow.swap');
+    if (r && !r.contains(e.relatedTarget)) setTimeout(() => { if (!r.contains(document.activeElement)) unswap(false, r); }, 0);
+  });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!e.target.closest('.tp-side')) closePops();
+    if (!b) return;
+    const pe = b.closest('.panel');
+    if (pe) {
+      const p = byEl.get(pe), act = b.dataset.act;
+      if (act === 'toggle') { p.playing = !p.playing; render(p); paint(p); syncAll(); }
+      else if (act === 'mute') { p.muted = !p.muted; render(p); }
+      else if (act === 'remain') { p.remain = !p.remain; render(p); }
+      else if (act === 'volswap') { const r = b.closest('.swaprow'); r.classList.add('swap'); r.querySelector('.volbox .sl').focus(); }
+      else if (act === 'volpop') {
+        const pop = b.parentElement.querySelector('.pop'), open = !pop.classList.contains('open');
+        closePops(pop); pop.classList.toggle('open', open); b.setAttribute('aria-expanded', String(open));
+        if (open) pop.querySelector('.sl').focus();
+      }
+      return;
+    }
+    if (b.dataset.all) { const play = b.dataset.all === 'play'; panels.forEach((p) => { p.playing = play; render(p); paint(p); }); syncAll(); }
+    if (b.dataset.src) {
+      document.querySelectorAll('[data-src]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      panels.forEach((p) => { p.source = b.dataset.src; p.pos = p.source === 'live' ? 754 : +p.el.dataset.pos; p.drag = null; p.hov = null; render(p); paint(p); });
+    }
+    if (b.dataset.zoom) {
+      document.querySelectorAll('[data-zoom]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      document.querySelectorAll('.strip').forEach((s) => s.style.setProperty('--z', b.dataset.zoom));
+    }
+  });
+  function syncAll() {
+    document.querySelector('[data-all="play"]').setAttribute('aria-pressed', String(panels.every((p) => p.playing)));
+    document.querySelector('[data-all="pause"]').setAttribute('aria-pressed', String(panels.every((p) => !p.playing)));
+  }
+
+  /* ---------- prime ---------- */
+  for (const p of [...panels, ...cells]) { for (let i = 0; i < 96; i++) { p.hist.push(level(p)); p.hist.shift(); } render(p); paint(p); }
+  // static state cells
+  for (const c of cells) {
+    const i = +c.el.dataset.cell, sk = c.el.querySelector('.sl[data-kind="seek"]'), hero = c.el.querySelector('.hero');
+    if (i === 1) c.hov = 139 / 225;
+    if (i === 2) c.drag = 175;
+    if (i === 4) c.muted = true;
+    if (i === 5) { c.source = 'live'; c.pos = 754; }
+    if (i === 6) c.source = 'noseek';
+    render(c); paint(c);
+    if (i === 1) { sk.classList.add('f-hover'); sk.style.setProperty('--hov', c.hov); showTip(sk, '2:19', c.hov); hero.classList.add('f-reveal'); }
+    if (i === 2) { sk.classList.add('f-drag'); showTip(sk, '2:55', 175 / 225); hero.classList.add('f-reveal'); c.el.querySelector('.seekrow')?.classList.add('dragging'); }
+    if (i === 3) { sk.classList.add('f-focus'); hero.classList.add('f-reveal'); }
+    if (i === 6) { sk.classList.add('f-hover'); showTip(sk, 'Music does not support seeking', 83 / 225); }
+  }
+})();
+</script>
+</body>
+</html>

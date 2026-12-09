@@ -12,6 +12,23 @@ const tauri = vi.hoisted(() => ({
 }));
 export function tauriMocks() { return tauri; }
 
+// The radar map is MapLibre on WebGL (no WebGL in jsdom): component tests that mount the Weather tab get a recording stub of
+// `radarMap` (the real map is covered by tests/browser/specs/island-weather-radar*.spec.mjs). Import the stub through `radarMapStub()`.
+const radarMapStub = vi.hoisted(() => {
+  // Plain functions, not vi.fn implementations: `restoreMocks` would reset those between tests.
+  const created: Array<{ args: unknown[]; handle: Record<string, (...args: unknown[]) => unknown> }> = [];
+  const createRadarMap = (...args: unknown[]) => {
+    const handle: Record<string, (...args: unknown[]) => unknown> = {
+      setCity() {}, setFrames() {}, showFrame() {}, zoomBy() {}, panBy() {}, recenter() {}, onView: () => () => {}, destroy() {}
+    };
+    created.push({ args, handle });
+    return handle;
+  };
+  return { created, createRadarMap, loadMapLibre: async () => ({}) };
+});
+export function radarMapMocks() { return radarMapStub; }
+vi.mock('../../src/components/island/radarMap', () => ({ createRadarMap: radarMapStub.createRadarMap, loadMapLibre: radarMapStub.loadMapLibre }));
+
 vi.mock('@tauri-apps/api/event', () => ({ listen: tauri.listen, emitTo: tauri.emitTo, emit: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async () => {
   const { relayAwareInvoke } = await import('../support/relayBridge');

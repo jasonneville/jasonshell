@@ -169,7 +169,10 @@ fn assert_typo_hit(title: &str, query: &str) -> MatchData {
 
 fn assert_no_hit(title: &str, query: &str) {
     let hit = title_match(title, query, true);
-    assert!(hit.is_none(), "`{query}` must NOT match `{title}`, got {hit:?}");
+    assert!(
+        hit.is_none(),
+        "`{query}` must NOT match `{title}`, got {hit:?}"
+    );
 }
 
 #[test]
@@ -241,8 +244,16 @@ fn acc06_edit_distance_never_matches_paths_or_hidden_terms() {
 fn acc06_alias_still_gets_the_edit_distance_tier() {
     let tokens = query_tokens("coed");
     let aliases = vec!["code".to_string()];
-    let hit = best_match_with_aliases("Visual Studio Code", None, &aliases, &[], "coed", &tokens, true)
-        .expect("alias `code` typo-matches `coed`");
+    let hit = best_match_with_aliases(
+        "Visual Studio Code",
+        None,
+        &aliases,
+        &[],
+        "coed",
+        &tokens,
+        true,
+    )
+    .expect("alias `code` typo-matches `coed`");
     assert_eq!(hit.tier, MatchTier::EditDistance);
 }
 
@@ -254,11 +265,17 @@ fn acc06_fuzzy_off_means_no_typo_tolerance() {
 #[test]
 fn acc10_accent_folded_queries_find_accented_titles_with_original_spans() {
     let cafe = title_match("Café", "cafe", true).expect("`cafe` must find Café");
-    assert_eq!((cafe.field, cafe.tier), (MatchField::Title, MatchTier::Exact));
+    assert_eq!(
+        (cafe.field, cafe.tier),
+        (MatchField::Title, MatchTier::Exact)
+    );
     assert_eq!(cafe.highlight_data, vec![0, 4], "all 4 original chars");
 
     let edi = title_match("Éditeur du Registre", "édi", true).expect("`édi`");
-    assert_eq!((edi.field, edi.tier), (MatchField::Title, MatchTier::Prefix));
+    assert_eq!(
+        (edi.field, edi.tier),
+        (MatchField::Title, MatchTier::Prefix)
+    );
     assert_eq!(edi.highlight_data, vec![0, 3]);
     let edi_plain = title_match("Éditeur du Registre", "edi", true).expect("`edi`");
     assert_eq!(edi_plain.highlight_data, vec![0, 3]);
@@ -281,7 +298,11 @@ fn acc10_decomposed_title_matches_precomposed_query_and_back() {
     let matched = title_match(title, "café", true).expect("precomposed query vs decomposed title");
     assert_eq!(matched.field, MatchField::Title);
     let cover = covered(&matched.highlight_data);
-    assert!(cover.iter().all(|&i| i < 5) && cover.len() >= 4, "{:?}", matched.highlight_data);
+    assert!(
+        cover.iter().all(|&i| i < 5) && cover.len() >= 4,
+        "{:?}",
+        matched.highlight_data
+    );
     assert!(title_match(title, "cafe", true).is_some());
     assert!(title_match("Café", "cafe\u{301}", true).is_some());
 }
@@ -347,7 +368,10 @@ fn assert_not_strong(title: &str, query: &str) {
 
 #[test]
 fn script_japanese_dakuten_is_not_stripped() {
-    assert!(title_match("が", "か", true).is_none(), "か must not match が");
+    assert!(
+        title_match("が", "か", true).is_none(),
+        "か must not match が"
+    );
     assert!(title_match("か", "が", true).is_none());
     assert_not_strong("がくせい", "かくせい");
     assert!(title_match("がくせい", "がくせい", true).is_some_and(|m| m.tier == MatchTier::Exact));
@@ -365,9 +389,19 @@ fn script_cyrillic_short_i_is_not_folded_to_i() {
 fn script_hangul_syllables_are_not_split_into_jamo() {
     let hit = title_match("한국", "한", true).expect("`한` finds 한국");
     assert_eq!(hit.field, MatchField::Title);
-    assert_eq!(hit.highlight_data, vec![0, 1], "original char indices, not jamo");
-    assert!(title_match("한국", "하", true).is_none(), "하 is a different syllable");
-    assert!(title_match("한국", "ᄒ", true).is_none(), "a bare jamo is not 한");
+    assert_eq!(
+        hit.highlight_data,
+        vec![0, 1],
+        "original char indices, not jamo"
+    );
+    assert!(
+        title_match("한국", "하", true).is_none(),
+        "하 is a different syllable"
+    );
+    assert!(
+        title_match("한국", "ᄒ", true).is_none(),
+        "a bare jamo is not 한"
+    );
 }
 
 #[test]
@@ -383,7 +417,10 @@ fn script_thai_and_devanagari_vowel_signs_stay_intact() {
 #[test]
 fn script_fullwidth_and_ligature_compatibility_forms_still_fold() {
     let full = title_match("Café", "ｃａｆｅ", true).expect("fullwidth query finds Café");
-    assert_eq!((full.field, full.tier), (MatchField::Title, MatchTier::Exact));
+    assert_eq!(
+        (full.field, full.tier),
+        (MatchField::Title, MatchTier::Exact)
+    );
     assert_eq!(full.highlight_data, vec![0, 4]);
     let title = title_match("ＡＢＣ Tools", "abc", true).expect("fullwidth title");
     assert_eq!(title.field, MatchField::Title);

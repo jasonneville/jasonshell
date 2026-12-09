@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Island News tab: final mockup (G1 feed + R1 reader)</title>
+<!--
+  Final design reference for the island panel News tab (tab 3). Spec: docs/plans/island-news-tab.md.
+  Self-contained, dark only, no network. Every frame is a live instance of the same renderer: click rows, pills, the
+  three-dot menus and the reader controls. "Show component names" labels parts with the names used in the spec.
+  Body copy in the reader is placeholder text reused across stories.
+-->
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #090c13;
+  --page-fg: #e8ecf4;
+  --page-muted: #9aa3b5;
+  --accent: #f2a65e;
+  --on-accent: #23140a;
+  --x: #c9d6ff;
+  --js-surface-flyout: #12151e;
+  --js-surface-raised: #1b1f2b;
+  --js-surface-toast: #232836;
+  --js-ink: #0f1420;
+  --js-fg-1: rgb(255 255 255 / .94);
+  --js-fg-2: rgb(255 255 255 / .88);
+  --js-fg-3: rgb(255 255 255 / .72);
+  --js-fg-4: rgb(255 255 255 / .56);
+  --js-fill-control: rgb(255 255 255 / .14);
+  --js-fill-subtle: rgb(255 255 255 / .06);
+  --js-fill-hover: rgb(255 255 255 / .12);
+  --js-stroke-soft: rgb(255 255 255 / .12);
+  --js-focus: var(--x);
+  --r-s: 8px; --r-m: 12px; --r-l: 16px;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
+  --t-xs: 11px; --t-s: 12px; --t-m: 13px; --t-b: 14px; --t-l: 16px; --t-xl: 20px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --serif: "Iowan Old Style", "Charter", Georgia, "Times New Roman", serif;
+  font-family: var(--sans);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--page-fg); font-size: 14px; line-height: 1.45; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--js-focus); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- page ---------- */
+.pg-head { position: sticky; top: 0; z-index: 100; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 28px; background: rgb(9 12 19 / .92); border-bottom: 1px solid var(--js-stroke-soft); backdrop-filter: blur(8px); }
+.pg-head h1 { margin: 0; font-size: 17px; font-weight: 650; }
+.pg-head p { margin: 0; color: var(--page-muted); font-size: 13px; flex: 1 1 360px; }
+.pg-btn { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); cursor: pointer; font-size: 13px; }
+.pg-btn[aria-pressed="true"] { background: var(--x); color: var(--js-ink); border-color: transparent; font-weight: 600; }
+main { padding: 8px 28px 80px; }
+.grp { margin-top: 28px; }
+.grp > h2 { margin: 0 0 4px; font-size: 15px; font-weight: 650; letter-spacing: .01em; }
+.grp > p { margin: 0 0 16px; color: var(--page-muted); font-size: 13px; max-width: 900px; }
+.frames { display: flex; flex-wrap: wrap; gap: 28px 24px; align-items: flex-start; }
+figure.frame { margin: 0; display: grid; gap: 8px; }
+figure.frame figcaption { display: flex; align-items: baseline; gap: 8px; max-width: max(380px, var(--w)); font-size: 12px; color: var(--page-muted); }
+figure.frame figcaption b { color: var(--page-fg); font-weight: 600; font-size: 13px; white-space: nowrap; }
+figure.frame figcaption span { flex: 1; }
+.replay { flex: none; height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--js-stroke-soft); background: transparent; color: var(--x); font-size: 12px; cursor: pointer; }
+
+/* ---------- island panel ---------- */
+.panel { position: relative; width: var(--w); height: var(--h); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--js-stroke-soft); border-radius: var(--r-l); background: var(--js-surface-flyout); color: var(--js-fg-1); box-shadow: 0 18px 48px rgb(0 0 0 / .45); container: island / inline-size; font-size: var(--t-m); }
+.ic-head { position: relative; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 8px 8px 0; }
+.ic-head h3 { margin: 0; font-size: var(--t-b); font-weight: 600; }
+.ic-nb { justify-self: start; display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 8px 0 4px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--js-fg-3); font-size: var(--t-s); cursor: pointer; }
+.ic-nb.next { justify-self: end; padding: 0 4px 0 8px; }
+.ic-nb:hover { background: var(--js-fill-hover); color: var(--js-fg-1); }
+.ic-dots { grid-column: 1 / -1; justify-self: center; display: flex; gap: 2px; margin-top: 2px; }
+.ic-dots button { width: 18px; height: 12px; padding: 0; border: 0; background: transparent; display: grid; place-items: center; cursor: pointer; }
+.ic-dots button::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background: var(--js-fg-4); transition: width .2s var(--ease); }
+.ic-dots button[aria-selected="true"]::before { width: 14px; background: var(--js-fg-1); }
+
+/* ---------- NewsTab ---------- */
+.news { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.nw-head { position: relative; flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px 0; }
+.nw-head h4 { margin: 0; font-size: var(--t-l); font-weight: 650; }
+.nw-head .up { color: var(--js-fg-4); font-size: var(--t-xs); }
+.nw-head .sp { flex: 1; }
+.ib { flex: none; width: 32px; height: 32px; display: inline-grid; place-items: center; border: 0; border-radius: var(--r-s); background: transparent; color: var(--js-fg-3); cursor: pointer; }
+.ib:hover { background: var(--js-fill-hover); color: var(--js-fg-1); }
+.ib:disabled { opacity: .4; cursor: default; background: transparent; }
+.spin svg { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.nw-pills { position: relative; flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 8px 16px 10px; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.nw-pills::-webkit-scrollbar { display: none; }
+.nw-pills button { flex: none; height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); color: var(--js-fg-2); font-size: var(--t-s); cursor: pointer; }
+.nw-pills button:hover { background: var(--js-fill-hover); }
+.nw-pills button[aria-selected="true"] { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.nw-pills button:disabled { opacity: .5; cursor: default; }
+.nw-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--js-fill-control) transparent; }
+.nw-col { position: relative; min-width: 0; }
+
+/* section headings */
+.nw-sh { position: relative; display: flex; align-items: baseline; gap: 8px; margin: 14px 0 2px; }
+.nw-col:first-child > .nw-sh:first-child, .nw-scroll > .nw-sh:first-child { margin-top: 4px; }
+.nw-sh button { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 0; border: 0; background: transparent; font-size: var(--t-l); font-weight: 650; cursor: pointer; border-radius: 6px; }
+.nw-sh button svg { color: var(--js-fg-4); }
+.nw-sh button:hover svg { color: var(--js-fg-1); }
+.nw-sh .sub { color: var(--js-fg-4); font-size: var(--t-xs); }
+.nw-topich { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 2px; }
+.nw-topich h4 { margin: 0; font-size: var(--t-l); font-weight: 650; }
+.nw-topich + .nw-row, .nw-topich + .nw-cl { border-top: 0; }
+.nw-sh.plain { font-size: var(--t-s); font-weight: 650; color: var(--js-fg-3); text-transform: uppercase; letter-spacing: .06em; margin-top: 18px; }
+
+/* NewsStoryRow */
+.nw-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; border-top: 1px solid var(--js-stroke-soft); }
+.nw-sh + .nw-row, .nw-sh + .nw-cl { border-top: 0; }
+.nw-hit { position: absolute; inset: 3px -8px; z-index: 0; border: 0; border-radius: var(--r-m); background: transparent; cursor: pointer; }
+.nw-hit:hover { background: var(--js-fill-subtle); }
+.nw-hit:focus-visible, .nw-hit.sim-focus { outline: 2px solid var(--js-focus); outline-offset: -2px; }
+.nw-tx { position: relative; z-index: 1; display: grid; gap: 4px; min-width: 0; align-content: start; pointer-events: none; }
+.nw-src { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--js-fg-3); font-size: var(--t-xs); font-weight: 600; }
+.nw-src > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fav { flex: none; display: inline-grid; place-items: center; color: #fff; font-weight: 700; line-height: 1; }
+.nw-hl { margin: 0; font-size: var(--t-b); line-height: 1.32; font-weight: 600; color: var(--js-fg-1); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.nw-hl.lg { font-size: var(--t-l); line-height: 1.28; }
+.nw-hl.sm { font-size: var(--t-m); font-weight: 500; -webkit-line-clamp: 2; color: var(--js-fg-2); }
+.nw-row.read .nw-hl { color: var(--js-fg-4); }
+.nw-ft { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--js-fg-4); font-size: var(--t-xs); }
+.nw-ft > * { flex: none; }
+.nw-ft .why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--js-fg-3); }
+.nw-ft .why.new { color: var(--x); display: inline-flex; align-items: center; gap: 3px; }
+.nw-ft button { pointer-events: auto; }
+.nw-dots { margin-left: auto; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: var(--r-s); background: transparent; color: var(--js-fg-4); cursor: pointer; }
+.nw-dots:hover, .nw-dots[aria-expanded="true"] { background: var(--js-fill-hover); color: var(--js-fg-1); }
+.nw-chip { position: relative; height: 20px; padding: 0 7px; border: 0; border-radius: 10px; background: var(--js-fill-control); color: var(--js-fg-2); font-size: var(--t-xs); font-weight: 600; cursor: pointer; }
+.nw-chip:hover { background: var(--js-fill-hover); color: var(--js-fg-1); }
+.nw-th { position: relative; z-index: 1; width: 76px; height: 76px; border-radius: var(--r-m); overflow: hidden; pointer-events: none; }
+.art { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(120% 90% at 20% 10%, hsl(var(--h) 55% 42%), transparent 60%), linear-gradient(135deg, hsl(var(--h) 45% 26%), hsl(calc(var(--h) + 40) 40% 14%)); color: hsl(var(--h) 70% 82% / .5); }
+.art svg { width: 38%; height: 38%; }
+
+/* NewsClusterCard */
+.nw-cl { position: relative; padding: 2px 0 10px; border-top: 1px solid var(--js-stroke-soft); }
+.nw-cl > .nw-row { border-top: 0; }
+.nw-cl > .nw-row .nw-th { width: 92px; height: 92px; }
+.nw-rel { list-style: none; margin: -4px 0 0 2px; padding: 0 0 0 12px; border-left: 2px solid var(--js-stroke-soft); }
+.nw-rel .nw-row { grid-template-columns: minmax(0, 1fr); padding: 6px 0; border-top: 0; gap: 2px; }
+.nw-rel .nw-ft { min-height: 22px; }
+.nw-fc { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; margin: 8px 0 0; padding: 0 12px 0 10px; border-radius: 14px; border: 1px solid var(--js-stroke-soft); background: transparent; color: var(--js-fg-2); font-size: var(--t-s); cursor: pointer; }
+.nw-fc:hover { background: var(--js-fill-hover); color: var(--js-fg-1); }
+
+/* chips + Following */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); color: var(--js-fg-2); font-size: var(--t-s); cursor: pointer; }
+.chip:hover { background: var(--js-fill-hover); }
+.chip[aria-pressed="true"] { background: rgb(201 214 255 / .16); border-color: rgb(201 214 255 / .4); color: var(--js-fg-1); }
+.chip.suggest { border-style: dashed; }
+.nw-srcrow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--js-stroke-soft); }
+.nw-srcrow .nm { flex: 1; min-width: 0; display: grid; font-size: var(--t-m); }
+.nw-srcrow small { color: var(--js-fg-4); font-size: var(--t-xs); }
+.nw-srcrow.off .nm, .nw-srcrow.off .fav { opacity: .45; }
+.pb { flex: none; height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--js-stroke-soft); background: var(--js-fill-subtle); color: var(--js-fg-1); font-size: var(--t-s); cursor: pointer; }
+.pb:hover { background: var(--js-fill-hover); }
+.pb.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+.nw-priv { margin: 18px 0 4px; padding: 12px; border-radius: var(--r-m); background: var(--js-fill-subtle); color: var(--js-fg-3); font-size: var(--t-s); }
+.nw-priv .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.nw-note { color: var(--js-fg-4); font-size: var(--t-s); margin: 6px 0; }
+
+/* NewsFullCoverage */
+.nw-covh { position: relative; flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 12px 8px 8px; }
+.nw-covh .back { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 10px 0 4px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--js-fg-2); cursor: pointer; font-size: var(--t-m); }
+.nw-covh .back:hover { background: var(--js-fill-hover); }
+.nw-covh b { font-size: var(--t-l); }
+.nw-covh .n { margin-left: auto; color: var(--js-fg-4); font-size: var(--t-xs); }
+.nw-hero { position: relative; height: 172px; border-radius: var(--r-m); overflow: hidden; margin: 2px 0 6px; }
+.nw-hero .wash { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 30%, rgb(8 10 16 / .88)); }
+.nw-hero .ov { position: absolute; left: 14px; right: 14px; bottom: 12px; z-index: 1; display: grid; gap: 4px; pointer-events: none; }
+.nw-hero .nw-src { color: rgb(255 255 255 / .8); }
+.nw-hero .nw-hit { inset: 0; border-radius: inherit; z-index: 2; }
+.nw-tline { list-style: none; margin: 6px 0 0; padding: 0 0 0 14px; border-left: 2px solid var(--js-stroke-soft); }
+.nw-tline li { position: relative; padding: 6px 0; display: grid; gap: 2px; }
+.nw-tline li::before { content: ""; position: absolute; left: -19px; top: 12px; width: 8px; height: 8px; border-radius: 4px; background: var(--js-fg-4); }
+.nw-tline .tt { position: relative; z-index: 1; pointer-events: none; color: var(--js-fg-4); font-size: var(--t-xs); }
+.nw-tline .nw-hl { position: relative; z-index: 1; pointer-events: none; }
+
+/* NewsFeedState */
+.nw-state { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 56px 24px 24px; color: var(--js-fg-3); }
+.nw-state .ico { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 24px; background: var(--js-fill-subtle); color: var(--js-fg-3); margin-bottom: 4px; }
+.nw-state h5 { margin: 0; font-size: var(--t-l); color: var(--js-fg-1); font-weight: 600; }
+.nw-state p { margin: 0 0 8px; max-width: 280px; font-size: var(--t-m); }
+.nw-banner { position: relative; display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 8px 10px; border-radius: var(--r-s); background: rgb(242 166 94 / .12); color: var(--js-fg-2); font-size: var(--t-s); }
+.nw-banner .pb { margin-left: auto; height: 26px; }
+.skel { border-radius: 6px; background: linear-gradient(90deg, var(--js-fill-subtle), var(--js-fill-hover), var(--js-fill-subtle)); background-size: 300% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.sk-row { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 12px; padding: 12px 0; border-top: 1px solid var(--js-stroke-soft); }
+.sk-row > div { display: grid; gap: 7px; align-content: start; }
+
+/* NewsStoryMenu + NewsToast */
+.nw-menu { position: absolute; z-index: 30; width: 236px; padding: 4px; border-radius: var(--r-m); background: var(--js-surface-raised); border: 1px solid var(--js-stroke-soft); box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
+.nw-menu button { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-s); background: transparent; font-size: var(--t-m); text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nw-menu button:hover, .nw-menu button:focus-visible { background: var(--js-fill-hover); outline-offset: -2px; }
+.nw-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--js-stroke-soft); }
+.nw-menu .note { display: block; padding: 4px 10px 6px; color: var(--js-fg-4); font-size: var(--t-xs); }
+.nw-toast { position: absolute; z-index: 40; left: 12px; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 6px 6px 14px; border-radius: var(--r-m); background: var(--js-surface-toast); border: 1px solid var(--js-stroke-soft); box-shadow: 0 10px 28px rgb(0 0 0 / .5); font-size: var(--t-m); animation: rise .22s var(--ease); }
+.nw-toast span { flex: 1; min-width: 0; }
+.nw-toast .undo { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--accent); font-weight: 600; cursor: pointer; }
+.nw-toast .undo:hover { background: var(--js-fill-hover); }
+@keyframes rise { from { transform: translateY(8px); opacity: 0; } }
+
+/* ---------- NewsReader (R1) ---------- */
+.rd { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--js-surface-flyout); --fs: 17px; --mw: 620px; --sy: 0; }
+.rd-bar { position: absolute; z-index: 3; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 8px; transition: background-color .2s, border-color .2s; border-bottom: 1px solid transparent; }
+.rd-bar .ib { background: rgb(8 10 16 / .55); color: #fff; }
+.rd-bar .ib:hover { background: rgb(8 10 16 / .75); }
+.rd-bar .aa { width: auto; padding: 0 10px; font-weight: 650; font-size: var(--t-m); }
+.rd-bar .aa[aria-expanded="true"] { background: var(--x); color: var(--js-ink); }
+.rd-bt { flex: 1; min-width: 0; margin: 0 4px; font-size: var(--t-m); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateY(4px); transition: opacity .2s, transform .2s var(--ease); }
+.rd-bar.solid { background: var(--js-surface-flyout); border-bottom-color: var(--js-stroke-soft); }
+.rd-bar.solid .ib { background: transparent; color: var(--js-fg-2); }
+.rd-bar.solid .ib:hover { background: var(--js-fill-hover); }
+.rd-bar.solid .aa[aria-expanded="true"] { background: var(--x); color: var(--js-ink); }
+.rd-bar.solid .rd-bt { opacity: 1; transform: none; }
+.rd-prog { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: transparent; }
+.rd-prog i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(var(--p, 0)); }
+.rd-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--js-fill-control) transparent; }
+.rd-hero { position: relative; height: 220px; overflow: hidden; }
+.rd-hero .art { transform: translateY(calc(var(--sy) * .4px)) scale(1.06); opacity: calc(1 - var(--sy) / 260); }
+.rd-hero .art svg { width: 22%; height: 22%; }
+.rd-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(8 10 16 / .45), transparent 35%, transparent 60%, var(--js-surface-flyout)); }
+.rd-in { max-width: var(--mw); margin: 0 auto; padding: 0 20px 28px; }
+.rd-in .nw-src { margin-top: -6px; position: relative; }
+.rd-h1 { margin: 8px 0 6px; font-size: calc(var(--fs) * 1.38); line-height: 1.22; font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.rd-by { color: var(--js-fg-4); font-size: var(--t-s); }
+.rd-dek { margin: 10px 0 0; font-family: var(--serif); font-size: calc(var(--fs) * 1.02); line-height: 1.5; color: var(--js-fg-3); }
+.rd-short { position: relative; margin: 16px 0 18px; border: 1px solid var(--js-stroke-soft); border-radius: var(--r-m); background: var(--js-fill-subtle); }
+.rd-short > button { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-m); background: transparent; font-size: var(--t-m); font-weight: 650; cursor: pointer; text-align: left; }
+.rd-short > button small { color: var(--js-fg-4); font-weight: 400; font-size: var(--t-xs); }
+.rd-short > button svg:last-child { margin-left: auto; transition: transform .2s var(--ease); }
+.rd-short > button[aria-expanded="false"] svg:last-child { transform: rotate(-90deg); }
+.rd-short ul { margin: 0; padding: 0 14px 12px 30px; display: grid; gap: 6px; font-size: calc(var(--fs) * .84); line-height: 1.45; color: var(--js-fg-2); }
+.rd-body p { margin: 0 0 1em; font-family: var(--serif); font-size: var(--fs); line-height: 1.62; color: var(--js-fg-2); }
+.rd-body h2 { margin: 1.4em 0 .5em; font-size: calc(var(--fs) * 1.05); font-weight: 650; }
+.rd-body blockquote { margin: 1.2em 0; padding: 2px 0 2px 16px; border-left: 3px solid var(--accent); font-family: var(--serif); font-size: calc(var(--fs) * 1.08); font-style: italic; color: var(--js-fg-1); }
+.rd-body figure { margin: 1.2em 0; }
+.rd-body figure .ph { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-m); overflow: hidden; }
+.rd-body figcaption { margin-top: 6px; color: var(--js-fg-4); font-size: var(--t-s); }
+.rd-body a { color: var(--x); text-underline-offset: 2px; }
+.rd-end { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--js-stroke-soft); display: grid; gap: 14px; }
+.rd-end .srcnote { color: var(--js-fg-4); font-size: var(--t-s); }
+.rd-end .srcnote button { padding: 0; border: 0; background: none; color: var(--x); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-size: inherit; }
+.rd-end .fb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--t-s); color: var(--js-fg-3); }
+.rd-end .fb .lbl { flex: 1 1 100%; }
+.rd-end .fb .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.rd-next { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 12px; padding: 12px; border-radius: var(--r-m); background: var(--js-fill-subtle); }
+.rd-next .k { font-size: var(--t-xs); color: var(--js-fg-4); text-transform: uppercase; letter-spacing: .06em; font-weight: 650; }
+.rd-next .nw-th { width: 64px; height: 64px; }
+.rd-next .nw-hit { inset: 0; }
+.rd-back { justify-self: center; }
+/* Aa popover: NewsReaderTextMenu */
+.rd-aa { position: absolute; z-index: 5; top: 52px; right: 8px; width: 244px; padding: 12px; border-radius: var(--r-m); background: var(--js-surface-raised); border: 1px solid var(--js-stroke-soft); box-shadow: 0 12px 32px rgb(0 0 0 / .5); display: grid; gap: 10px; }
+.rd-aa .lb { font-size: var(--t-xs); color: var(--js-fg-4); font-weight: 650; text-transform: uppercase; letter-spacing: .06em; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: 10px; background: var(--js-fill-subtle); }
+.seg button { height: 30px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--js-fg-3); cursor: pointer; font-size: var(--t-s); }
+.seg button[aria-checked="true"] { background: var(--js-fill-control); color: var(--js-fg-1); font-weight: 600; }
+.rd-aa .wnote { display: none; color: var(--js-fg-4); font-size: var(--t-xs); }
+/* reader loading + fallbacks */
+.rd-skel { padding: 0 20px; display: grid; gap: 10px; }
+.rd-fb { margin: 18px 0 0; padding: 18px; border-radius: var(--r-m); background: var(--js-fill-subtle); border: 1px solid var(--js-stroke-soft); display: grid; gap: 10px; justify-items: start; }
+.rd-fb .ico { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 20px; background: var(--js-fill-control); color: var(--js-fg-2); }
+.rd-fb h2 { margin: 0; font-size: var(--t-l); font-weight: 650; }
+.rd-fb p { margin: 0; color: var(--js-fg-3); font-size: var(--t-m); }
+.rd-fb .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.rd-fade { margin-top: 14px; position: relative; max-height: 150px; overflow: hidden; mask-image: linear-gradient(#000 40%, transparent); }
+
+/* ---------- container tiers (content width = window - 2px) ---------- */
+@container island (min-width: 518px) {
+  .nw-head, .nw-pills { padding-inline: 20px; }
+  .nw-scroll { padding-inline: 20px; }
+  .rd-hero { height: 260px; }
+  .rd-aa .wnote { display: none; }
+}
+@container island (max-width: 517px) {
+  .rd-aa .wgrp { display: none; }
+  .rd-aa .wnote { display: block; }
+}
+@container island (min-width: 678px) {
+  .nw-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 28px; align-items: start; }
+  .nw-cols > .nw-col:nth-child(1) { grid-row: 1 / span 2; }
+  .nw-cols > .nw-col:nth-child(2), .nw-cols > .nw-col:nth-child(3) { grid-column: 2; padding-left: 28px; margin-left: -28px; border-left: 1px solid var(--js-stroke-soft); }
+  .nw-cols > .nw-col:nth-child(3) { align-self: start; }
+  /* G4 column headers: the first heading of each column sticks as a compact label */
+  .nw-cols > .nw-col > .nw-sh:first-child { position: sticky; top: 0; z-index: 3; margin: 0 0 2px; padding: 8px 0 6px; background: var(--js-surface-flyout); border-bottom: 1px solid var(--js-stroke-soft); }
+  .nw-cols > .nw-col > .nw-sh:first-child button { font-size: var(--t-s); text-transform: uppercase; letter-spacing: .07em; }
+  .nw-cols > .nw-col:nth-child(3) > .nw-sh:first-child { position: relative; border-bottom: 0; padding: 0; margin-top: 14px; background: none; }
+  .nw-cols > .nw-col:nth-child(3) > .nw-sh:first-child button { font-size: var(--t-l); text-transform: none; letter-spacing: 0; }
+  .cov-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 0 28px; }
+  .nw-hero { height: 220px; }
+}
+@container island (min-width: 1038px) {
+  .nw-cols { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto; }
+  .nw-cols > .nw-col:nth-child(1) { grid-row: auto; }
+  .nw-cols > .nw-col:nth-child(3) { grid-column: 3; }
+  .nw-cols > .nw-col:nth-child(3) > .nw-sh:first-child { position: sticky; margin: 0 0 2px; padding: 8px 0 6px; background: var(--js-surface-flyout); border-bottom: 1px solid var(--js-stroke-soft); }
+  .nw-cols > .nw-col:nth-child(3) > .nw-sh:first-child button { font-size: var(--t-s); text-transform: uppercase; letter-spacing: .07em; }
+  .rd-hero { height: 300px; }
+}
+
+/* ---------- top bar pill (P1) ---------- */
+.tb { position: relative; width: 760px; height: 40px; display: grid; place-items: center; background: #0b0e15; border: 1px solid var(--js-stroke-soft); border-radius: 10px; }
+.tb .clock { position: absolute; right: 14px; color: var(--js-fg-3); font-size: 12px; }
+.tb .rail { position: absolute; left: 12px; display: flex; gap: 6px; }
+.tb .rail i { width: 22px; height: 22px; border-radius: 6px; background: var(--js-fill-control); }
+.pill { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 28px; max-width: 12rem; padding: 0 10px 0 9px; border-radius: 14px; border: 0; background: linear-gradient(90deg, hsl(28 60% 30% / .55), hsl(220 40% 26% / .55)), #161a24; color: var(--js-fg-1); font-size: 12px; cursor: pointer; }
+.pill .gl { max-width: 6.25rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pill .pips { display: inline-flex; gap: 3px; margin-left: 2px; }
+.pill .pips i { width: 4px; height: 4px; border-radius: 2px; background: var(--js-fg-4); }
+.pill .pips i.on { width: 10px; background: var(--js-fg-1); }
+.crop { width: 380px; border: 1px solid var(--js-stroke-soft); border-radius: var(--r-l) var(--r-l) 0 0; border-bottom: 0; background: var(--js-surface-flyout); padding-bottom: 10px; container: island / inline-size; }
+.callout { max-width: 760px; padding: 10px 12px; border-radius: var(--r-s); background: var(--js-fill-subtle); color: var(--js-fg-3); font-size: 12px; }
+.callout code { color: var(--x); }
+
+/* ---------- annotation layer ---------- */
+body.ann [data-ann] { outline: 1px dashed rgb(201 214 255 / .7); outline-offset: -1px; }
+body.ann [data-ann]::after { content: attr(data-ann); position: absolute; z-index: 60; top: 0; left: 0; padding: 1px 5px; border-radius: 0 0 4px 0; background: var(--x); color: var(--js-ink); font: 600 9.5px/1.4 var(--sans); letter-spacing: .01em; pointer-events: none; white-space: nowrap; }
+body.ann .nw-dots[data-ann]::after, body.ann .nw-chip[data-ann]::after { top: auto; bottom: 100%; left: auto; right: 0; border-radius: 4px 4px 0 0; }
+
+/* ---------- motion + forced colors ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+  .rd-hero .art { transform: none; }
+  .skel { animation: none; }
+}
+@media (forced-colors: active) {
+  .panel, .nw-menu, .rd-aa, .nw-toast, .rd-short, .rd-fb, .rd-next { border: 1px solid CanvasText; }
+  .art { forced-color-adjust: none; background: Canvas; color: GrayText; border: 1px solid GrayText; }
+  .nw-pills button[aria-selected="true"], .seg button[aria-checked="true"], .chip[aria-pressed="true"], .pb.primary { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .rd-prog i { forced-color-adjust: none; background: Highlight; }
+  .ic-dots button[aria-selected="true"]::before { background: Highlight; }
+  .nw-hit:focus-visible, :focus-visible { outline-color: Highlight; }
+  .nw-hero .wash, .rd-hero::after { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="pg-head">
+  <h1>Island News tab: final</h1>
+  <p>G1 Classic feed with G4 column headers and G2 coverage chips, plus the R1 reader. Every frame is live. Esc steps out one layer at a time: menu, text menu, reader, Full coverage.</p>
+  <button class="pg-btn" id="annToggle" aria-pressed="false">Show component names</button>
+</header>
+<main id="main"></main>
+<div class="sr" role="status" aria-live="polite" id="pageLive"></div>
+
+<script>
+(() => {
+'use strict';
+/* ================= icons ================= */
+const P = {
+  left: 'M15 6l-6 6 6 6', right: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6',
+  kebab: 'M12 5h.01M12 12h.01M12 19h.01',
+  layers: 'M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14',
+  eyeoff: 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3 3.6M6.6 6.6C4.3 8.2 3 12 3 12s4 6 9 6a9 9 0 0 0 4-.9',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7', ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  check: 'M5 12l5 5 9-10', compass: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z',
+  news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4',
+  wifioff: 'M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M2 9.3A15 15 0 0 1 6.5 6.6M22 9.3A15 15 0 0 0 11 5.1M12 20h.01',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3', doc: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6', filter: 'M4 5h16l-6 8v6l-4-2v-4z',
+  tech: 'M4 6h16v10H4zM8 20h8M12 16v4', science: 'M9 3h6M10 3v6L5 18a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3',
+  space: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3.5 9.5c4 1 13 4 17 7', world: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  business: 'M4 19V9M10 19V5M16 19v-7M22 19H2', sports: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M5 6c3 2 4 6 3 9M19 6c-3 2-4 6-3 9',
+  climate: 'M5 19c0-8 6-14 15-14 0 9-6 15-14 15M5 19l7-7', health: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
+  local: 'M12 21s-6-5.4-6-11a6 6 0 0 1 12 0c0 5.6-6 11-6 11zM12 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3'
+};
+const svg = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n === 'kebab' ? 3 : 1.8}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${P[n]}"/></svg>`;
+const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+/* ================= data (placeholder, fictional outlets) ================= */
+const OUT = { nw: ['Northwind Daily', 'N', 210], me: ['The Meridian', 'M', 350], hl: ['Harbor Ledger', 'H', 30], cw: ['Civic Wire', 'C', 140], ob: ['Orbit Weekly', 'O', 265], tt: ['Tidewater Times', 'T', 190], sn: ['Signal & Noise', 'S', 290], rc: ['Riverside Courier', 'R', 100] };
+const TOPICS = { tech: ['Tech', 220], science: ['Science', 160], space: ['Space', 260], world: ['World', 200], business: ['Business', 40], sports: ['Sports', 120], climate: ['Climate', 140], health: ['Health', 350], local: ['Local', 20] };
+const tl = k => TOPICS[k][0];
+const S = [
+  [1, 'Grid operators agree on a ten-year upgrade plan to cut winter outages', 'nw', 'climate', 2, 1],
+  [2, 'What the grid deal means for household energy bills', 'me', 'climate', 3, 1],
+  [3, 'Analysis: the upgrade plan leaves the hardest question for later', 'hl', 'climate', 4, 1],
+  [4, 'Utilities welcome the plan but warn of transformer shortages', 'cw', 'climate', 5, 1],
+  [5, 'Chipmakers race to stack memory directly on top of processors', 'sn', 'tech', 1.5, 5],
+  [6, 'Why stacked memory is the new bottleneck in thin laptops', 'tt', 'tech', 4, 5],
+  [29, 'Inside the clean rooms building next year’s laptop chips', 'ob', 'tech', 6, 5],
+  [7, 'Ceasefire talks resume as aid convoys reach the coast', 'cw', 'world', 1, 7],
+  [8, 'Aid groups say access improved overnight but remains fragile', 'me', 'world', 2, 7],
+  [30, 'Mediators outline a three-stage plan for the next round', 'nw', 'world', 3, 7],
+  [9, 'Central bank holds rates and signals a slower path to cuts', 'hl', 'business', 3, 9],
+  [10, 'Rate hold: what it means for mortgages this winter', 'nw', 'business', 5, 9],
+  [11, 'Probe launches to sample ice plumes on a distant moon', 'ob', 'space', 6, 11],
+  [12, 'The tiny lander riding along to the plumes', 'sn', 'space', 8, 11],
+  [13, 'Open-source browser engine ships a faster layout system', 'sn', 'tech', 3, 0],
+  [14, 'Battery recycling plant opens with a promise of 90% recovery', 'tt', 'climate', 7, 0],
+  [15, 'Researchers map how sleep clears waste from the brain', 'me', 'health', 9, 0, 'paywall'],
+  [16, 'Deep-sea survey finds dozens of unknown species near a ridge', 'ob', 'science', 10, 0],
+  [17, 'Satellite operator dims its panels after astronomers object', 'ob', 'space', 12, 0],
+  [18, 'Harbor FC clinch the title with two games to spare', 'tt', 'sports', 4, 0],
+  [19, 'Marathon moves its start time as heat records fall', 'cw', 'sports', 11, 0],
+  [20, 'Small studio’s puzzle game tops the charts in a quiet week', 'sn', 'tech', 14, 0, 'noextract'],
+  [21, 'New bus lanes on Mill Road open Monday', 'rc', 'local', 2, 0],
+  [22, 'Library extends weekend hours after a reader petition', 'rc', 'local', 6, 0],
+  [23, 'Council votes to fund a flood barrier study for the east bank', 'rc', 'local', 9, 0],
+  [24, 'Volcanic ash cloud delays flights across the north', 'me', 'world', 3, 0],
+  [25, 'A practical guide to the new quantum-safe encryption standards', 'sn', 'tech', 20, 0],
+  [26, 'Coastal wetlands store more carbon than estimates suggested', 'hl', 'science', 13, 0],
+  [27, 'Lab-grown cartilage passes its first human safety trial', 'cw', 'health', 15, 0],
+  [28, 'Retailers report a strong start to holiday spending', 'nw', 'business', 8, 0]
+].map(([id, t, o, k, age, c, st]) => ({ id, t, o, k, age, c: c || id, st: st || 'ok' }));
+const byId = Object.fromEntries(S.map(s => [s.id, s]));
+const isRead = (u, id) => M.read.has(id) || !!(u && u.preset && u.preset.read && u.preset.read.includes(id));
+const ageTxt = h => h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h)} h`;
+
+/* ================= personalisation model (mirrors spec section 6) ================= */
+const M = {
+  w: { tech: .45, space: .36, science: .12, climate: .2, world: .05, business: 0, sports: -.25, health: .05, local: 0 },
+  ow: { sn: .3, ob: .25, nw: .1 },
+  followed: new Set(['tech']), muted: new Set(), hidden: new Set(), read: new Set(), learning: true
+};
+const snapshot = () => JSON.stringify({ w: M.w, ow: M.ow, followed: [...M.followed], muted: [...M.muted], hidden: [...M.hidden], learning: M.learning });
+const restore = j => { const o = JSON.parse(j); M.w = o.w; M.ow = o.ow; M.followed = new Set(o.followed); M.muted = new Set(o.muted); M.hidden = new Set(o.hidden); M.learning = o.learning; };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const vis = s => !M.hidden.has(s.o);
+const members = s => S.filter(x => x.c === s.c && vis(x)).sort((a, b) => a.age - b.age);
+const outletsIn = s => new Set(members(s).map(x => x.o)).size;
+const base = s => Math.pow(.5, s.age / 12) * (.4 + Math.min(1, (outletsIn(s) - 1) / 5));
+const affinity = s => 1 + clamp(.8 * ((M.w[s.k] || 0) + (M.followed.has(s.k) ? .4 : 0)) + .3 * (M.ow[s.o] || 0), -.6, 1);
+function leads(list) { const seen = new Set(), out = []; for (const s of list) { if (seen.has(s.c)) continue; seen.add(s.c); out.push(s); } return out; }
+const topStories = () => leads(S.filter(s => vis(s) && s.k !== 'local').sort((a, b) => base(b) - base(a)));
+const EXPLORE_EVERY = 5;
+const isExplorable = k => Math.abs(M.w[k] || 0) < .15 && !M.followed.has(k) && !M.muted.has(k) && k !== 'local';
+function forYou(skip = new Set()) {
+  let pool = leads(S.filter(s => vis(s) && s.k !== 'local' && !M.muted.has(s.k)).sort((a, b) => base(b) * affinity(b) - base(a) * affinity(a))).filter(s => !skip.has(s.c));
+  const out = [], perOutlet = {}, fade = [1, .7, .5, .4];
+  while (pool.length) {
+    const slot = out.length + 1;
+    let pick = null, explore = false;
+    if (slot % EXPLORE_EVERY === 0) { const ex = pool.filter(s => isExplorable(s.k)).sort((a, b) => base(b) - base(a))[0]; if (ex) { pick = ex; explore = true; } }
+    if (!pick) {
+      let run = 0; for (let i = out.length - 1; i >= 0 && out[i].s.k === out[out.length - 1].s.k; i--) run++;
+      const lastK = out.length ? out[out.length - 1].s.k : null;
+      let best = -1;
+      for (const s of pool) {
+        const v = base(s) * affinity(s) * ((perOutlet[s.o] || 0) >= 2 ? .5 : 1) * (s.k === lastK ? fade[Math.min(run, 3)] : 1);
+        if (v > best) { best = v; pick = s; }
+      }
+    }
+    out.push({ s: pick, explore }); perOutlet[pick.o] = (perOutlet[pick.o] || 0) + 1; pool = pool.filter(s => s !== pick);
+  }
+  return out;
+}
+const localList = () => S.filter(s => vis(s) && s.k === 'local').sort((a, b) => a.age - b.age);
+const topicList = k => S.filter(s => vis(s) && s.k === k).sort((a, b) => base(b) - base(a));
+function signal(s, topicDelta, outletDelta) {
+  if (!M.learning) return;
+  M.w[s.k] = clamp((M.w[s.k] || 0) + topicDelta, -1, 1);
+  M.ow[s.o] = clamp((M.ow[s.o] || 0) + outletDelta, -1, 1);
+}
+
+/* ================= article bodies (placeholder) ================= */
+const ART = {
+  grid: { by: 'Ana Ruiz', mins: 6, dek: 'The plan pairs new long-distance lines with local storage and sets yearly targets for outage minutes, but leaves the split of costs to a later review.',
+    short: ['Operators will add about 1,900 km of lines and storage at 40 substations by 2036.', 'Winter outage minutes should fall by a third within five years, with yearly public targets.', 'How costs are shared between regions is left to a review due next autumn.'],
+    body: [['p', 'Regional grid operators agreed on Tuesday to a ten-year programme of upgrades meant to cut the long winter outages that hit several northern districts last year, after months of talks between operators, regulators and local councils.'],
+      ['p', 'The agreement sets out roughly 1,900 kilometres of new and rebuilt transmission lines, battery storage at 40 substations and a shared control room that can move power between regions during cold snaps. Work on the first corridors is expected to start next spring.'],
+      ['h2', 'Targets you can check'], ['p', 'For the first time the operators will publish yearly targets for outage minutes per household, broken down by district. If a region misses its target two years running, the regulator can order an independent review of that operator’s maintenance plan.'],
+      ['q', 'People do not need a promise that the lights will stay on. They need a number they can check every winter.'],
+      ['p', 'Consumer groups welcomed the targets but said the plan says little about who pays. Under the current rules, the costs of new lines fall mostly on the region where they are built, even when the power flows elsewhere.'],
+      ['fig', 'Crews replacing a transformer at an eastern substation during last winter’s repairs.'],
+      ['h2', 'The open question'], ['p', 'That split is now left to a review due next autumn. Officials said the delay was deliberate: the cost model depends on which corridors are built first, and the order will only be settled once planning permission is granted.'],
+      ['p', 'Utilities also warned that the timetable relies on transformers that are in short supply worldwide. Several said orders placed now would not arrive for two to three years, and that the first phase may slip if suppliers fall further behind.'],
+      ['p', 'The operators will publish the first progress report in March, alongside the district-level targets for next winter.']] },
+  chips: { by: 'Kai Mensah', mins: 5, dek: 'Moving memory closer to the processor saves power and time. Building it is another matter.',
+    short: ['Stacking memory on the processor cuts the distance data travels and the power it costs.', 'Yields fall as stacks grow taller, which keeps prices high.', 'The first thin laptops using the approach are expected late next year.'],
+    body: [['p', 'For decades the fastest way to make a computer quicker was to make its processor faster. Today much of the time and energy goes into moving data between the processor and its memory, and chipmakers are trying to shorten that trip by stacking the two together.'],
+      ['p', 'The idea is simple to describe and hard to build. Layers of memory are bonded directly on top of the logic die and joined by thousands of tiny vertical connections, so data crosses millimetres instead of centimetres.'],
+      ['h2', 'Why it matters for laptops'], ['p', 'Shorter connections need less power to drive, which matters most in thin machines where heat is the limit. Early test parts show memory traffic using roughly half the energy of a conventional layout.'],
+      ['q', 'The processor stopped being the bottleneck years ago. The wires are.'],
+      ['p', 'The catch is yield. Every extra layer adds a chance that one bad connection ruins the whole stack, and a failed stack cannot be repaired. Manufacturers are testing each layer before bonding, which slows production.'],
+      ['fig', 'A test wafer of stacked memory dies under inspection.'],
+      ['p', 'Analysts expect the first consumer laptops built this way late next year, at the premium end of the market, with wider use depending on how quickly yields improve.']] }
+};
+const artFor = s => ['tech', 'science', 'space', 'health'].includes(s.k) ? ART.chips : ART.grid;
+
+/* ================= render helpers ================= */
+let annSeen = null;
+const ann = name => { if (!annSeen || annSeen.has(name)) return ''; annSeen.add(name); return ` data-ann="${name}"`; };
+const fav = (o, sz = 14) => { const [, ab, h] = OUT[o]; return `<span class="fav" style="width:${sz}px;height:${sz}px;font-size:${Math.round(sz * .5)}px;border-radius:${Math.round(sz * .28)}px;background:hsl(${h} 50% 36%)">${ab}</span>`; };
+const src = (s, sz = 14) => `<span class="nw-src">${fav(s.o, sz)}<span>${OUT[s.o][0]}</span></span>`;
+const art = s => `<span class="art" style="--h:${(TOPICS[s.k][1] + s.id * 23) % 360}">${svg(s.k, 24)}</span>`;
+const thumb = (s, size) => `<span class="nw-th"${size ? ` style="width:${size}px;height:${size}px"` : ''}>${art(s)}</span>`;
+function why(s, explore) {
+  if (explore) return `<span class="why new">${svg('compass', 11)} New for you</span>`;
+  if (M.followed.has(s.k)) return `<span class="why">You follow ${tl(s.k)}</span>`;
+  if ((M.w[s.k] || 0) >= .3) return `<span class="why">Because you read ${tl(s.k)}</span>`;
+  return '';
+}
+const dots = (u, s) => `<button class="nw-dots"${ann('NewsStoryMenu trigger')} data-act="menu" data-sid="${s.id}" data-fk="m${s.id}" aria-label="More options for: ${esc(s.t)}" aria-haspopup="menu" aria-expanded="${u.menu && u.menu.sid === s.id ? 'true' : 'false'}">${svg('kebab', 14)}</button>`;
+const hit = (u, s) => `<button class="nw-hit${u.simFocus === 'card' + s.id ? ' sim-focus' : ''}" data-act="open" data-id="${s.id}" data-fk="card${s.id}" aria-label="${esc(s.t)}. ${OUT[s.o][0]}, ${ageTxt(s.age)} ago${isRead(u, s.id) ? '. Read' : ''}"></button>`;
+function row(u, s, o = {}) {
+  const n = o.chip ? members(s).length - 1 : 0;
+  const chip = n > 0 ? `<button class="nw-chip"${ann('NewsCoverageChip')} data-act="cov" data-c="${s.c}" data-fk="chip${s.id}" aria-label="Full coverage: ${n + 1} sources">+${n}</button>` : '';
+  return `<article class="nw-row${isRead(u, s.id) ? ' read' : ''}"${ann('NewsStoryRow')} data-sid="${s.id}">${hit(u, s)}<div class="nw-tx">${src(s)}<h5 class="nw-hl${o.lg ? ' lg' : ''}">${esc(s.t)}</h5><div class="nw-ft"><span>${ageTxt(s.age)} ago</span>${o.why === false ? '' : why(s, o.explore)}${chip}${dots(u, s)}</div></div>${o.th === 0 ? '' : thumb(s, o.th)}</article>`;
+}
+function cluster(u, s, n = 2) {
+  const all = members(s), lead = all[0], rest = all.slice(1, 1 + n);
+  return `<section class="nw-cl"${ann('NewsClusterCard')} aria-label="Story: ${esc(lead.t)}">${row(u, lead, { lg: true, why: false })}${rest.length ? `<ul class="nw-rel" aria-label="More coverage">${rest.map(m => `<li class="nw-row${isRead(u, m.id) ? ' read' : ''}" data-sid="${m.id}">${hit(u, m)}<div class="nw-tx">${src(m, 12)}<h5 class="nw-hl sm">${esc(m.t)}</h5><div class="nw-ft"><span>${ageTxt(m.age)} ago</span>${dots(u, m)}</div></div></li>`).join('')}</ul>` : ''}${all.length > 1 ? `<button class="nw-fc" data-act="cov" data-c="${s.c}" data-fk="cov${s.c}">${svg('layers', 14)} Full coverage<span class="sr">: ${all.length} sources</span></button>` : ''}</section>`;
+}
+const sh = (title, v, sub = '') => `<h4 class="nw-sh"${ann('NewsSectionHeading')}><button data-act="pill" data-v="${v}" data-fk="sh${v}">${title}${svg('right', 14)}<span class="sr">, see all</span></button>${sub ? `<span class="sub">${sub}</span>` : ''}</h4>`;
+const PILLS = [['home', 'Home'], ['foryou', 'For you'], ['following', 'Following'], ['local', 'Local'], ['tech', 'Tech'], ['science', 'Science'], ['space', 'Space'], ['world', 'World'], ['business', 'Business'], ['climate', 'Climate'], ['health', 'Health'], ['sports', 'Sports']];
+const pills = (u, disabled) => `<div class="nw-pills"${ann('NewsSectionPills')} role="tablist" aria-label="News sections">${PILLS.map(([v, l]) => `<button role="tab" id="${u.pid}-p-${v}" aria-controls="${u.pid}-feed" aria-selected="${u.pill === v}" tabindex="${u.pill === v ? 0 : -1}" data-act="pill" data-v="${v}" data-fk="p${v}"${disabled ? ' disabled' : ''}>${l}</button>`).join('')}</div>`;
+const head = (u) => `<div class="nw-head"${ann('NewsHeader')}><h4>Tue 8 Dec</h4><span class="up">${u.feed === 'loading' ? 'Updating…' : u.feed === 'offline' ? 'Offline · saved 10:42' : 'Updated 12:40'}</span><span class="sp"></span><button class="ib${u.feed === 'loading' ? ' spin' : ''}" data-act="refresh" data-fk="refresh" aria-label="Refresh stories"${u.feed === 'loading' ? ' disabled' : ''}>${svg('refresh', 16)}</button></div>`;
+
+function homeBody(u) {
+  const tops = topStories().slice(0, 4), skip = new Set(tops.map(s => s.c)), fy = forYou(skip).slice(0, 5);
+  return `<div class="nw-cols">
+    <div class="nw-col">${sh('Top stories', 'top')}${tops.map(s => cluster(u, s)).join('')}</div>
+    <div class="nw-col">${sh('For you', 'foryou', 'Based on your reading')}${fy.map(x => row(u, x.s, { chip: true, explore: x.explore })).join('')}${sh('Local', 'local', 'Riverside')}${localList().slice(0, 2).map(s => row(u, s, { why: false, th: 64 })).join('')}</div>
+    <div class="nw-col">${['tech', 'science', 'world'].map(k => `${sh(tl(k), k)}${leads(topicList(k)).slice(0, 2).map(s => row(u, s, { why: false, chip: true, th: 64 })).join('')}`).join('')}</div>
+  </div>`;
+}
+function followingBody(u) {
+  const ks = Object.keys(TOPICS).filter(k => k !== 'local');
+  const fol = ks.filter(k => M.followed.has(k)), sug = ks.filter(k => !M.followed.has(k) && !M.muted.has(k) && (M.w[k] || 0) >= .35), rest = ks.filter(k => !fol.includes(k) && !sug.includes(k));
+  const chip = (k, cls = '') => `<button class="chip ${cls}" data-act="follow" data-k="${k}" data-fk="f${k}" aria-pressed="${M.followed.has(k)}">${M.followed.has(k) ? svg('check', 12) : svg('plus', 12)} ${tl(k)}</button>`;
+  return `<div${ann('NewsFollowing')} style="position:relative"><h4 class="nw-sh plain">Topics you follow</h4><div class="chips">${fol.map(k => chip(k)).join('') || '<span class="nw-note">None yet. Followed topics get a boost in For you.</span>'}</div>
+    ${sug.length ? `<h4 class="nw-sh plain">Suggested from your reading</h4><div class="chips">${sug.map(k => chip(k, 'suggest')).join('')}</div>` : ''}
+    <h4 class="nw-sh plain">More topics</h4><div class="chips">${rest.map(k => chip(k)).join('')}</div>
+    <h4 class="nw-sh plain">Sources</h4>${Object.entries(OUT).map(([o, [n]]) => `<div class="nw-srcrow${M.hidden.has(o) ? ' off' : ''}">${fav(o, 24)}<span class="nm">${n}<small>${S.filter(s => s.o === o).length} stories today${(M.ow[o] || 0) >= .2 ? ' · you read this often' : ''}${M.hidden.has(o) ? ' · hidden' : ''}</small></span><button class="pb" data-act="otog" data-o="${o}" data-fk="o${o}" aria-label="${M.hidden.has(o) ? 'Show' : 'Hide'} stories from ${n}">${M.hidden.has(o) ? 'Show' : 'Hide'}</button></div>`).join('')}
+    <div class="nw-priv">For you learns from what you open and read on this PC. It fades over about two weeks and never leaves this PC.<div class="row"><button class="pb" data-act="pause" data-fk="pause" aria-pressed="${!M.learning}">${M.learning ? 'Pause learning' : 'Resume learning'}</button><button class="pb" data-act="forget" data-fk="forget">Forget my reading</button></div></div></div>`;
+}
+function pillBody(u) {
+  const p = u.pill;
+  if (p === 'home') return homeBody(u);
+  if (p === 'following') return followingBody(u);
+  if (p === 'foryou') return `${sh('For you', 'foryou', 'Based on your reading')}${forYou().slice(0, 12).map(x => row(u, x.s, { chip: true, explore: x.explore })).join('')}`;
+  if (p === 'local') return `${sh('Local', 'local', 'Riverside · your default Weather city')}${localList().map(s => row(u, s, { why: false })).join('')}`;
+  const l = leads(topicList(p)), f = M.followed.has(p);
+  return `<div class="nw-topich"${ann('NewsSectionHeading')}><h4 id="${u.pid}-th">${tl(p)}</h4><button class="chip" data-act="follow" data-k="${p}" data-fk="tf${p}" aria-pressed="${f}">${f ? svg('check', 12) + ' Following' : svg('plus', 12) + ' Follow'}</button></div>${l.length ? l.map(s => members(s).length > 1 ? cluster(u, s) : row(u, s, { why: false })).join('') : `<p class="nw-note">No ${tl(p)} stories from your sources right now.</p>`}`;
+}
+function coverage(u) {
+  const mem = S.filter(x => x.c === u.cov && vis(x)).sort((a, b) => a.age - b.age), lead = mem[0];
+  if (!lead) { u.cov = null; return null; }
+  const fol = M.followed.has(lead.k);
+  return `<div class="nw-covh"${ann('NewsFullCoverage')}><button class="back" data-act="covback" data-fk="covback" aria-label="Back to News">${svg('left')}News</button><b id="${u.pid}-covt">Full coverage</b><span class="n">${mem.length} sources</span></div>
+    <div class="nw-scroll" id="${u.pid}-feed" role="region" aria-labelledby="${u.pid}-covt"><div class="nw-hero" data-sid="${lead.id}">${art(lead)}<div class="wash"></div><div class="ov">${src(lead)}<h5 class="nw-hl lg">${esc(lead.t)}</h5></div>${hit(u, lead)}</div>
+    <div class="cov-cols"><div><h4 class="nw-sh plain">Top coverage</h4>${mem.map(s => row(u, s, { why: false, th: 64 })).join('')}</div>
+    <div><h4 class="nw-sh plain">Timeline</h4><ol class="nw-tline">${mem.slice().reverse().map(s => `<li data-sid="${s.id}">${hit(u, s)}<span class="tt">${ageTxt(s.age)} ago · ${OUT[s.o][0]}</span><h5 class="nw-hl sm">${esc(s.t)}</h5></li>`).join('')}</ol>
+    <h4 class="nw-sh plain">Topic</h4><div class="chips"><button class="chip" data-act="follow" data-k="${lead.k}" data-fk="cf${lead.k}" aria-pressed="${fol}">${fol ? svg('check', 12) + ' Following' : svg('plus', 12) + ' Follow'} ${tl(lead.k)}</button></div></div></div></div>`;
+}
+function feedState(u) {
+  const st = u.feed;
+  if (st === 'loading') return `<div${ann('NewsFeedState')} style="position:relative" aria-busy="true"><span class="sr">Loading stories</span>${[0, 1, 2, 3, 4].map(i => `<div class="sk-row"><div><span class="skel" style="width:40%;height:10px"></span><span class="skel" style="width:${92 - i * 6}%;height:13px"></span><span class="skel" style="width:${70 - i * 4}%;height:13px"></span><span class="skel" style="width:24%;height:10px"></span></div><span class="skel" style="width:76px;height:76px;border-radius:12px"></span></div>`).join('')}</div>`;
+  if (st === 'empty') return `<div class="nw-state"${ann('NewsFeedState')} style="position:relative"><span class="ico">${svg('filter', 22)}</span><h5>No stories to show</h5><p>Every source is hidden. Show some sources again to fill your feed.</p><button class="pb primary" data-act="showall" data-fk="showall">Show all sources</button><button class="pb" data-act="pill" data-v="following" data-fk="gofollow">Choose sources</button></div>`;
+  if (st === 'failed') return `<div class="nw-state"${ann('NewsFeedState')} style="position:relative"><span class="ico">${svg('wifioff', 22)}</span><h5>Can’t load the news</h5><p>You’re offline and there are no saved stories yet. News loads again when you’re connected.</p><button class="pb primary" data-act="retry" data-fk="retry">Try again</button></div>`;
+  return '';
+}
+function newsView(u) {
+  if (u.cov) { const c = coverage(u); if (c) return c; }
+  if (u.feed === 'empty' || u.feed === 'failed' || u.feed === 'loading') {
+    return `${head(u)}${pills(u, u.feed !== 'empty')}<div class="nw-scroll" id="${u.pid}-feed" role="tabpanel" aria-labelledby="${u.pid}-p-${u.pill}">${feedState(u)}</div>`;
+  }
+  const banner = u.feed === 'offline' ? `<div class="nw-banner"${ann('NewsFeedState')} role="status">${svg('wifioff', 14)} You’re offline. Showing stories saved at 10:42.<button class="pb" data-act="retry" data-fk="retry">Retry</button></div>` : '';
+  return `${head(u)}${pills(u)}<div class="nw-scroll" id="${u.pid}-feed" role="tabpanel" aria-labelledby="${u.pid}-p-${u.pill}">${banner}${pillBody(u)}</div>`;
+}
+
+/* ---------- reader ---------- */
+const FS = { S: 15, M: 17, L: 19, XL: 22 }, MW = { narrow: 520, normal: 620, wide: 760 };
+function readerBody(u, s) {
+  const a = artFor(s), r = u.rd;
+  const top = `<div class="rd-hero"${ann('NewsReaderHero')}>${art(s)}</div><div class="rd-in">${src(s)}<h1 class="rd-h1" id="${u.pid}-rdt">${esc(s.t)}</h1><div class="rd-by">By ${a.by} · ${ageTxt(s.age)} ago · ${a.mins} min read</div>`;
+  const back = `<button class="pb primary" data-act="rdback" data-fk="fbback">Back to stories</button><button class="pb" data-act="ext" data-fk="fbext">${svg('ext', 12)} Open in browser</button>`;
+  if (r.state === 'loading') return `<div class="rd-hero"><span class="skel" style="position:absolute;inset:0;border-radius:0"></span></div><div class="rd-in" aria-busy="true"><span class="sr">Loading the story</span>${src(s)}<h1 class="rd-h1" id="${u.pid}-rdt">${esc(s.t)}</h1><div class="rd-skel" style="padding:0">${[96, 88, 92, 60, 0, 94, 90, 85, 40].map(w => w ? `<span class="skel" style="height:14px;width:${w}%"></span>` : '<span style="height:6px"></span>').join('')}</div></div>`;
+  if (r.state === 'noextract') return `${top}<div class="rd-fb"${ann('NewsReaderFallback')} role="status"><span class="ico">${svg('doc', 20)}</span><h2>This story can’t be shown here</h2><p>${OUT[s.o][0]} uses a page layout the reader can’t simplify. You can read it on their site.</p><div class="row">${back}</div></div></div>`;
+  if (r.state === 'paywall') return `${top}<p class="rd-dek">${esc(a.dek)}</p><div class="rd-body rd-fade" aria-hidden="true"><p>${esc(a.body[0][1])}</p></div><div class="rd-fb"${ann('NewsReaderFallback')} role="status"><span class="ico">${svg('lock', 20)}</span><h2>${OUT[s.o][0]} keeps this story for subscribers</h2><p>If you subscribe, you can sign in and read it on their site.</p><div class="row">${back}</div></div></div>`;
+  const body = a.body.map(([t, x]) => t === 'p' ? `<p>${esc(x)}</p>` : t === 'h2' ? `<h2>${esc(x)}</h2>` : t === 'q' ? `<blockquote>${esc(x)}</blockquote>` : `<figure><div class="ph">${art(s)}</div><figcaption>${esc(x)}</figcaption></figure>`).join('');
+  const next = forYou().map(x => x.s).find(x => x.id !== s.id && !M.read.has(x.id)) || topStories()[0];
+  const fb = u.rdfb || null;
+  return `${top}<p class="rd-dek">${esc(a.dek)}</p>
+    <div class="rd-short"${ann('NewsReaderSummary')}><button data-act="short" data-fk="short" aria-expanded="${u.short}" aria-controls="${u.pid}-short">${svg('doc', 14)} In short <small>from the article</small>${svg('down', 14)}</button>${u.short ? `<ul id="${u.pid}-short">${a.short.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>
+    <div class="rd-body">${body}</div>
+    <div class="rd-end"${ann('NewsReaderEnd')}><p class="srcnote">Text from ${OUT[s.o][0]}, shown in a simplified view. Photos, video and comments are on <button data-act="ext" data-fk="endext">the original page</button>.</p>
+      <div class="fb"><span class="lbl">More stories like this in For you?</span><button class="chip" data-act="rdmore" data-fk="rdmore" aria-pressed="${fb === 'more'}">${svg('plus', 12)} More like this</button><button class="chip" data-act="rdless" data-fk="rdless" aria-pressed="${fb === 'less'}">${svg('minus', 12)} Less like this</button></div>
+      <div class="rd-next" data-sid="${next.id}">${`<button class="nw-hit" data-act="next" data-id="${next.id}" data-fk="next" aria-label="Up next: ${esc(next.t)}. ${OUT[next.o][0]}"></button>`}<div class="nw-tx"><span class="k">Up next</span>${src(next, 12)}<h5 class="nw-hl sm">${esc(next.t)}</h5></div>${thumb(next, 64)}</div>
+      <button class="pb rd-back" data-act="rdback" data-fk="endback">${svg('left', 12)} Back to News</button></div></div>`;
+}
+function readerView(u) {
+  const s = byId[u.rd.id];
+  const aa = u.aa ? `<div class="rd-aa"${ann('NewsReaderTextMenu')} role="dialog" aria-label="Text options"><span class="lb" id="${u.pid}-fsl">Text size</span><div class="seg" role="radiogroup" aria-labelledby="${u.pid}-fsl">${Object.keys(FS).map(k => `<button role="radio" aria-checked="${u.fs === k}" tabindex="${u.fs === k ? 0 : -1}" data-act="fs" data-v="${k}" data-fk="fs${k}" aria-label="${{ S: 'Small', M: 'Medium', L: 'Large', XL: 'Extra large' }[k]}">${k}</button>`).join('')}</div><span class="lb wgrp" id="${u.pid}-mwl">Line width</span><div class="seg wgrp" role="radiogroup" aria-labelledby="${u.pid}-mwl">${Object.keys(MW).map(k => `<button role="radio" aria-checked="${u.mw === k}" tabindex="${u.mw === k ? 0 : -1}" data-act="mw" data-v="${k}" data-fk="mw${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div><span class="wnote">Line width applies when the panel is wider.</span></div>` : '';
+  return `<div class="rd"${ann('NewsReader')} role="region" aria-labelledby="${u.pid}-rdt" style="--fs:${FS[u.fs]}px;--mw:${MW[u.mw]}px">
+    <div class="rd-bar"${ann('NewsReaderBar')}><button class="ib" data-act="rdback" data-fk="rdback" aria-label="Back to News">${svg('left', 18)}</button><span class="rd-bt" aria-hidden="true">${esc(s.t)}</span><span style="flex:1" class="sp2"></span><button class="ib aa" data-act="aa" data-fk="aa" aria-haspopup="dialog" aria-expanded="${u.aa}" aria-label="Text options">Aa</button><button class="ib" data-act="ext" data-fk="rdext" aria-label="Open in browser">${svg('ext', 16)}</button>
+      <div class="rd-prog"${ann('NewsReaderProgress')} role="progressbar" aria-label="Reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div></div>
+    ${aa}<div class="rd-scroll" tabindex="-1">${readerBody(u, s)}</div></div>`;
+}
+
+/* ---------- menu + toast ---------- */
+function menuView(u) {
+  if (!u.menu) return '';
+  const s = byId[u.menu.sid];
+  return `<div class="nw-menu"${ann('NewsStoryMenu')} role="menu" aria-label="Story options" style="left:${u.menu.x}px;top:${u.menu.y}px">
+    <button role="menuitem" tabindex="-1" data-act="mmore" data-fk="mi0">${svg('plus', 14)} More stories like this</button>
+    <button role="menuitem" tabindex="-1" data-act="mless" data-fk="mi1">${svg('minus', 14)} Fewer stories like this</button>
+    <button role="menuitem" tabindex="-1" data-act="mhide" data-fk="mi2">${svg('eyeoff', 14)} Hide stories from ${OUT[s.o][0]}</button>
+    <hr><button role="menuitem" tabindex="-1" data-act="mcopy" data-fk="mi3">${svg('link', 14)} Copy link</button>
+    <span class="note">Tunes For you on this PC only</span></div>`;
+}
+const toastView = u => u.toast ? `<div class="nw-toast"${ann('NewsToast')}><span>${esc(u.toast.msg)}</span>${u.toast.undo ? `<button class="undo" data-act="undo" data-fk="undo">Undo</button>` : ''}</div>` : '';
+
+/* ================= panels ================= */
+const PANELS = new Map();
+let annOn = false;
+function header(u) {
+  return `<div class="ic-head"${ann('IslandCarousel (existing)')}><button class="ic-nb" data-act="noop" aria-label="Previous: Weather">${svg('left', 14)}<span>Weather</span></button><h3 id="${u.pid}-tab">News</h3><span></span><div class="ic-dots" role="tablist" aria-label="Panel">${['Media', 'Weather', 'News'].map((n, i) => `<button role="tab" aria-label="${n}" aria-selected="${i === 2}" tabindex="${i === 2 ? 0 : -1}" data-act="noop"></button>`).join('')}</div></div>`;
+}
+function render(pid) {
+  const u = PANELS.get(pid), el = u.el;
+  const fs = el.querySelector('.nw-scroll'), rs = el.querySelector('.rd-scroll');
+  if (fs) u.scroll = fs.scrollTop;
+  if (rs && u.pendingR == null) u.rscroll = rs.scrollTop;
+  if (u.pendingR != null) { u.rscroll = u.pendingR; u.pendingR = null; }
+  const active = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
+  annSeen = annOn ? new Set() : null;
+  el.innerHTML = `${header(u)}<div class="news"${ann('NewsTab')}>${newsView(u)}${u.rd ? readerView(u) : ''}${menuView(u)}${toastView(u)}</div><div class="sr" role="status" aria-live="polite" data-live>${u.live || ''}</div>`;
+  annSeen = null;
+  const nfs = el.querySelector('.nw-scroll'); if (nfs) nfs.scrollTop = u.scroll;
+  const nrs = el.querySelector('.rd-scroll');
+  if (nrs) { nrs.scrollTop = u.rscroll === 'end' ? nrs.scrollHeight : u.rscroll; nrs.addEventListener('scroll', () => readerScroll(u), { passive: true }); readerScroll(u); }
+  const want = u.focus || active; u.focus = null;
+  if (want) { const f = el.querySelector(`[data-fk="${want}"]`); if (f) f.focus({ preventScroll: !u.focusScroll }); }
+  u.focusScroll = false;
+}
+function readerScroll(u) {
+  const rs = u.el.querySelector('.rd-scroll'); if (!rs) return;
+  const y = rs.scrollTop, max = Math.max(1, rs.scrollHeight - rs.clientHeight), p = Math.min(1, y / max);
+  const rd = u.el.querySelector('.rd'); rd.style.setProperty('--sy', Math.min(y, 260));
+  u.el.querySelector('.rd-bar').classList.toggle('solid', y > 150);
+  const pr = u.el.querySelector('.rd-prog'); pr.style.setProperty('--p', p); pr.setAttribute('aria-valuenow', Math.round(p * 100));
+  if (p > .9 && u.rd && !u.rd.reachedEnd && u.rd.state === 'ok' && !u.rd.preset) { u.rd.reachedEnd = true; signal(byId[u.rd.id], .05, .015); }
+}
+const live = (u, msg) => { u.live = msg; const l = u.el.querySelector('[data-live]'); if (l) { l.textContent = ''; requestAnimationFrame(() => { l.textContent = msg; }); } };
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const rectIn = (u, node) => { const a = u.el.getBoundingClientRect(), b = node.getBoundingClientRect(); return { t: b.top - a.top, l: b.left - a.left, r: a.right - b.right, b: a.bottom - b.bottom }; };
+
+function openReader(u, id, sourceNode, instant, opts = {}) {
+  const s = byId[id];
+  u.menu = null; u.aa = false; u.rdfb = null; u.rscroll = 0; u.short = true;
+  u.rd = { id, state: opts.state || (s.st !== 'ok' ? s.st : instant ? 'ok' : 'loading'), preset: !!instant, from: sourceNode ? rectIn(u, sourceNode) : null };
+  u.aa = !!opts.aa; if (opts.rscroll != null) u.pendingR = opts.rscroll;
+  if (!instant) { M.read.add(id); signal(s, .12, .036); }
+  u.focus = instant ? null : 'rdback'; render(u.pid);
+  const rd = u.el.querySelector('.rd'), f = u.rd.from;
+  if (!instant) {
+    if (reduced() || !f) rd.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 });
+    else rd.animate([{ clipPath: `inset(${f.t}px ${f.r}px ${f.b}px ${f.l}px round 12px)` }, { clipPath: 'inset(0px 0px 0px 0px round 0px)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    live(u, `Opened ${s.t}`);
+  }
+  if (u.rd.state === 'loading' && !opts.state) { const tok = u.rd; setTimeout(() => { if (u.rd === tok) { tok.state = 'ok'; render(u.pid); } }, 650); }
+}
+function closeReader(u) {
+  if (!u.rd) return;
+  const id = u.rd.id, rd = u.el.querySelector('.rd');
+  const target = u.el.querySelector(`.nw-scroll [data-sid="${id}"]`);
+  let finished = false;
+  const done = () => { if (finished) return; finished = true; u.rd = null; u.aa = false; u.focus = 'card' + id; u.focusScroll = true; render(u.pid); live(u, 'Back to News'); };
+  // The timer backs up onfinish: a document in a background tab may not advance its animations.
+  if (!rd || reduced() || !target) { if (rd && !reduced()) { rd.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' }).onfinish = done; setTimeout(done, 170); } else done(); return; }
+  target.scrollIntoView({ block: 'nearest' });
+  const f = rectIn(u, target);
+  rd.animate([{ clipPath: 'inset(0px 0px 0px 0px round 0px)' }, { clipPath: `inset(${f.t}px ${f.r}px ${f.b}px ${f.l}px round 12px)` }], { duration: 300, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }).onfinish = done;
+  setTimeout(done, 350);
+}
+function openMenu(u, sid, focus = true) {
+  const btn = u.el.querySelector(`[data-fk="m${sid}"]`); if (!btn) return;
+  const a = u.el.getBoundingClientRect(), b = btn.getBoundingClientRect();
+  let x = Math.max(8, Math.min(b.right - a.left - 236, a.width - 244)), y = b.bottom - a.top + 4;
+  if (y + 196 > a.height - 8) y = b.top - a.top - 196;
+  y = Math.max(8, Math.min(y, a.height - 204));
+  u.menu = { sid, x, y }; u.focus = focus ? 'mi0' : null; render(u.pid);
+}
+function closeMenu(u, refocus = true) { const sid = u.menu.sid; u.menu = null; if (refocus) u.focus = 'm' + sid; render(u.pid); }
+let toastTimer = new Map();
+function toast(u, msg, undoSnap) {
+  u.toast = { msg, undo: !!undoSnap, snap: undoSnap };
+  clearTimeout(toastTimer.get(u.pid));
+  toastTimer.set(u.pid, setTimeout(() => { if (u.toast && u.toast.msg === msg) { u.toast = null; render(u.pid); } }, 6000));
+  live(u, msg + (undoSnap ? '. Undo available' : ''));
+}
+function feedback(u, s, dir, how) {
+  const snap = snapshot();
+  if (how === 'hide') { M.hidden.add(s.o); toast(u, `Hidden: ${OUT[s.o][0]}`, snap); }
+  else { signal(s, dir * .3, dir * .09); toast(u, dir > 0 ? `More stories about ${tl(s.k)}` : `Fewer stories about ${tl(s.k)}`, snap); }
+}
+
+/* ================= events ================= */
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]'), pEl = e.target.closest('.panel');
+  if (!pEl) return;
+  const u = PANELS.get(pEl.id);
+  u.simFocus = null;
+  if (u.menu && !e.target.closest('.nw-menu') && !(btn && btn.dataset.act === 'menu')) { u.menu = null; if (!btn) { render(u.pid); return; } }
+  if (u.aa && !e.target.closest('.rd-aa') && !(btn && btn.dataset.act === 'aa')) { u.aa = false; if (!btn) { render(u.pid); return; } }
+  if (!btn) return;
+  const d = btn.dataset, act = d.act;
+  switch (act) {
+    case 'noop': return;
+    case 'pill': u.pill = d.v; u.cov = null; u.scroll = 0; if (u.feed === 'empty' && d.v === 'following') u.feed = 'ok'; u.focus = d.fk.startsWith('p') ? d.fk : 'p' + d.v; break;
+    case 'open': openReader(u, +d.id, btn.closest('[data-sid]')); return;
+    case 'next': { const id = +d.id; u.rd = null; render(u.pid); openReader(u, id, null); return; }
+    case 'menu': if (u.menu && u.menu.sid === +d.sid) { closeMenu(u); return; } openMenu(u, +d.sid); return;
+    case 'mmore': case 'mless': case 'mhide': { const s = byId[u.menu.sid]; u.focus = 'm' + s.id; u.menu = null; feedback(u, s, act === 'mmore' ? 1 : -1, act === 'mhide' ? 'hide' : ''); if (act === 'mhide') u.focus = 'undo'; break; }
+    case 'mcopy': { const s = byId[u.menu.sid]; u.focus = 'm' + s.id; u.menu = null; toast(u, 'Link copied'); break; }
+    case 'undo': if (u.toast && u.toast.snap) restore(u.toast.snap); u.toast = null; live(u, 'Undone'); break;
+    case 'cov': u.cov = +d.c; u.covFrom = d.fk; u.scroll = 0; u.focus = 'covback'; break;
+    case 'covback': u.focus = u.covFrom || null; u.cov = null; break;
+    case 'follow': { const k = d.k, snap = snapshot(); if (M.followed.has(k)) { M.followed.delete(k); toast(u, `Unfollowed ${tl(k)}`, snap); } else { M.followed.add(k); toast(u, `Following ${tl(k)}`, snap); } break; }
+    case 'otog': { const snap = snapshot(); if (M.hidden.has(d.o)) { M.hidden.delete(d.o); toast(u, `Showing ${OUT[d.o][0]}`, snap); } else { M.hidden.add(d.o); toast(u, `Hidden: ${OUT[d.o][0]}`, snap); } break; }
+    case 'pause': M.learning = !M.learning; toast(u, M.learning ? 'Learning resumed' : 'Learning paused. For you keeps what it already knows.'); break;
+    case 'forget': { const snap = snapshot(); Object.keys(M.w).forEach(k => M.w[k] = 0); M.ow = {}; toast(u, 'Reading history forgotten', snap); break; }
+    case 'showall': M.hidden.clear(); u.feed = 'ok'; u.focus = 'phome'; break;
+    case 'retry': case 'refresh': u.feed = 'loading'; u.focus = 'refresh'; render(u.pid); setTimeout(() => { u.feed = 'ok'; u.focus = null; render(u.pid); live(u, 'Stories updated'); }, 900); return;
+    case 'rdback': closeReader(u); return;
+    case 'aa': u.aa = !u.aa; u.focus = u.aa ? 'fs' + u.fs : 'aa'; break;
+    case 'fs': u.fs = d.v; u.focus = d.fk; break;
+    case 'mw': u.mw = d.v; u.focus = d.fk; break;
+    case 'short': u.short = !u.short; break;
+    case 'rdmore': case 'rdless': { const s = byId[u.rd.id], snap = snapshot(); u.rdfb = act === 'rdmore' ? 'more' : 'less'; signal(s, act === 'rdmore' ? .3 : -.3, act === 'rdmore' ? .09 : -.09); toast(u, act === 'rdmore' ? `More stories about ${tl(s.k)}` : `Fewer stories about ${tl(s.k)}`, snap); break; }
+    case 'ext': toast(u, 'Opens the original story in your browser'); break;
+  }
+  render(u.pid);
+});
+
+document.addEventListener('keydown', e => {
+  const pEl = document.activeElement && document.activeElement.closest('.panel');
+  if (!pEl) return;
+  const u = PANELS.get(pEl.id), t = document.activeElement;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (u.menu) closeMenu(u);
+    else if (u.aa) { u.aa = false; u.focus = 'aa'; render(u.pid); }
+    else if (u.rd) closeReader(u);
+    else if (u.cov) { u.focus = u.covFrom || null; u.cov = null; render(u.pid); }
+    else { toast(u, 'Esc here closes the island panel'); render(u.pid); }
+    return;
+  }
+  const group = (sel) => [...u.el.querySelectorAll(sel)].filter(b => !b.disabled);
+  const move = (list, i, key, horiz) => {
+    const n = list.length, nk = horiz ? ['ArrowRight', 'ArrowLeft'] : ['ArrowDown', 'ArrowUp'];
+    let j = null;
+    if (key === nk[0]) j = (i + 1) % n; else if (key === nk[1]) j = (i - 1 + n) % n; else if (key === 'Home') j = 0; else if (key === 'End') j = n - 1;
+    return j;
+  };
+  if (t.closest('.nw-menu')) {
+    if (e.key === 'Tab') { e.preventDefault(); closeMenu(u); return; }
+    const list = group('.nw-menu [role=menuitem]'), j = move(list, list.indexOf(t), e.key, false);
+    if (j !== null) { e.preventDefault(); list[j].focus(); }
+    return;
+  }
+  if (t.matches('.nw-pills [role=tab]')) {
+    const list = group('.nw-pills [role=tab]'), j = move(list, list.indexOf(t), e.key, true);
+    if (j !== null) { e.preventDefault(); list[j].click(); }
+    return;
+  }
+  if (t.matches('.seg [role=radio]')) {
+    const list = [...t.parentElement.children], j = move(list, list.indexOf(t), e.key, true) ?? move(list, list.indexOf(t), e.key, false);
+    if (j !== null) { e.preventDefault(); list[j].click(); }
+    return;
+  }
+  if (t.matches('.nw-scroll .nw-hit') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    const list = group('.nw-scroll .nw-hit'), i = list.indexOf(t), j = e.key === 'ArrowDown' ? Math.min(i + 1, list.length - 1) : Math.max(i - 1, 0);
+    e.preventDefault(); list[j].focus(); list[j].scrollIntoView({ block: 'nearest' });
+  }
+});
+
+/* ================= frames ================= */
+const GROUPS = [
+  ['Home and sections', 'Default size 380 x 600. Pills are a tablist (arrow keys switch). Section headings open the full section. In For you, a +N chip means other sources cover the story and opens Full coverage.', [
+    ['home', 'Home, top', 'Top stories (clusters) then For you, Local and topics.', {}],
+    ['scrolled', 'Home, scrolled', 'For you rows with reasons, a coverage chip and a New for you pick.', { scrollTo: 'shforyou' }],
+    ['foryou', 'For you', 'Ranked by recency, coverage and your topic and source weights.', { pill: 'foryou' }],
+    ['topic', 'Topic: Tech', 'A topic pill, with Follow. Clusters stay grouped.', { pill: 'tech' }],
+    ['local', 'Local', 'From the default Weather city.', { pill: 'local' }],
+    ['cov', 'Full coverage', 'Every source on one story, plus a timeline. Esc or Back returns.', { cov: 1 }],
+    ['following', 'Following', 'Topics, sources, and the learning controls.', { pill: 'following' }]
+  ]],
+  ['Story menu, toasts, states', 'Each change from the menu shows a toast with Undo for 6 seconds. Feed states keep the header and pills so the tab never jumps.', [
+    ['menu', 'Story menu open', 'Arrow keys move, Esc closes and returns focus to the button.', { menuFor: 2 }],
+    ['toast', 'After Fewer stories', 'Toast with Undo. For you re-ranks below the current row.', { toast: { msg: 'Fewer stories about Sports', undo: true }, scrollTo: 'shforyou' }],
+    ['loading', 'Loading', 'First load or refresh with nothing cached.', { feed: 'loading' }],
+    ['offline', 'Offline with saved stories', 'Shows the last feed with a banner.', { feed: 'offline' }],
+    ['failed', 'Offline, nothing saved', 'Single message and Try again.', { feed: 'failed' }],
+    ['empty', 'Empty', 'Every source hidden.', { feed: 'empty' }]
+  ]],
+  ['Reader (R1) at 380', 'Opening a row morphs the reader out of it. The hero collapses into a solid bar with the title as you scroll; the orange line is reading progress. Back, Esc or the end button returns to the same row.', [
+    ['r-top', 'Reader, top', 'Hero, In short (from the article), body.', { rd: 1 }],
+    ['r-mid', 'Reader, mid-scroll', 'Solid bar with title, progress, text menu open.', { rd: 1, rscroll: 900, aa: true }],
+    ['r-end', 'Reader, end', 'Source note, More/Less like this, Up next, Back.', { rd: 1, rscroll: 'end' }],
+    ['r-load', 'Reader loading', 'Skeleton while Rust extracts the page.', { rd: 5, rstate: 'loading' }],
+    ['r-noex', 'Couldn’t extract', 'Back to stories is the default action.', { rd: 20 }],
+    ['r-pay', 'Paywall', 'Shows the dek and lead only, then the way out.', { rd: 15 }],
+    ['back', 'Back to News', 'Focus returns to the row, now marked read.', { read: [1], simFocus: 'card1' }]
+  ]],
+  ['Wide layouts', 'The panel is resizable. From 678 px of content the feed splits into columns whose first heading sticks as a column label; from 1038 px it uses three.', [
+    ['w760', '760 x 600: two columns', 'Top stories | For you, Local and topics.', { w: 760 }],
+    ['w1200', '1200 x 720: three columns', 'Top stories | For you and Local | topics.', { w: 1200, h: 720 }],
+    ['r760', 'Reader at 760', 'Line width Normal (620 px).', { w: 760, rd: 5, rscroll: 240 }]
+  ]]
+];
+function build() {
+  const main = document.getElementById('main');
+  main.innerHTML = GROUPS.map(([h, p, frames], gi) => `<section class="grp" aria-labelledby="g${gi}"><h2 id="g${gi}">${h}</h2><p>${p}</p><div class="frames">${frames.map(([id, label, note, o]) => `<figure class="frame" style="--w:${o.w || 380}px"><figcaption><b>${label}</b><span>${note}</span>${o.rd ? `<button class="replay" data-replay="${id}">Replay open</button>` : ''}</figcaption><div class="panel" id="${id}" role="dialog" aria-label="Island hub: ${esc(label)}" style="--w:${o.w || 380}px;--h:${o.h || 600}px"></div></figure>`).join('')}</div></section>`).join('') + pillSection();
+  for (const [, , frames] of GROUPS) for (const [id, , , o] of frames) {
+    const u = { pid: id, el: document.getElementById(id), pill: o.pill || 'home', cov: o.cov || null, rd: null, menu: null, toast: o.toast || null, aa: false, feed: o.feed || 'ok', scroll: o.scroll || 0, rscroll: 0, fs: 'M', mw: 'normal', short: true, simFocus: o.simFocus || null, preset: o };
+    PANELS.set(id, u);
+  }
+  boot();
+}
+function boot() {
+  for (const u of PANELS.values()) {
+    const o = u.preset;
+    render(u.pid);
+    if (o.rd) {
+      openReader(u, o.rd, null, true, { state: o.rstate, aa: o.aa, rscroll: o.rscroll || 0 });
+    }
+    if (o.scrollTo) { const sc = u.el.querySelector('.nw-scroll'), h = u.el.querySelector(`[data-fk="${o.scrollTo}"]`); sc.scrollTop = h.getBoundingClientRect().top - sc.getBoundingClientRect().top - 4; u.scroll = sc.scrollTop; }
+    if (o.menuFor) openMenu(u, o.menuFor, false);
+  }
+}
+function pillSection() {
+  const head = (prev, title, next, sel) => `<div class="ic-head"><button class="ic-nb" aria-label="Previous: ${prev}">${svg('left', 14)}<span>${prev}</span></button><h3>${title}</h3>${next ? `<button class="ic-nb next" aria-label="Next: ${next}"><span>${next}</span>${svg('right', 14)}</button>` : '<span></span>'}<div class="ic-dots" role="tablist" aria-label="Panel">${['Media', 'Weather', 'News'].map((n, i) => `<button role="tab" aria-label="${n}" aria-selected="${i === sel}" tabindex="${i === sel ? 0 : -1}"></button>`).join('')}</div></div>`;
+  return `<section class="grp" aria-labelledby="gpill"><h2 id="gpill">Top-bar pill and carousel</h2><p>News becomes page 3 of the pill and tab 3 of the carousel. The pill glance is the top headline from the last fetch; it never fetches on its own.</p>
+    <div class="frames" style="flex-direction:column">
+      <figure class="frame" style="--w:760px"><figcaption><b>Pill, News page (P1)</b><span>Glance capped at 6.25rem; the full headline is in the accessible name.</span></figcaption>
+        <div class="tb"><span class="rail"><i></i><i></i><i></i><i></i></span><button class="pill" style="position:relative" data-ann="TopBarIslandPill" aria-label="News, 3 of 3: Grid operators agree on a ten-year upgrade plan to cut winter outages. Opens the island hub." aria-haspopup="dialog">${svg('news', 14)}<span class="gl">Grid operators agree on a ten-year upgrade plan</span><span class="pips" aria-hidden="true"><i></i><i></i><i class="on"></i></span></button><span class="clock">12:41</span></div></figure>
+      <p class="callout">Accessible name: <code>News, 3 of 3: Grid operators agree on a ten-year upgrade plan to cut winter outages. Opens the island hub.</code> With nothing fetched yet the glance reads <code>Top stories</code>.</p>
+      <div class="frames">
+        <figure class="frame"><figcaption><b>Carousel on Weather</b><span>Previous and next neighbours, three dots.</span></figcaption><div class="crop" data-ann="IslandCarousel (existing)" style="position:relative">${head('Media', 'Weather', 'News', 1)}</div></figure>
+        <figure class="frame"><figcaption><b>Carousel on News</b><span>Last tab: no Next (tabs never wrap).</span></figcaption><div class="crop">${head('Weather', 'News', null, 2)}</div></figure>
+      </div></div></section>`;
+}
+
+document.addEventListener('click', e => {
+  const r = e.target.closest('[data-replay]'); if (!r) return;
+  const u = PANELS.get(r.dataset.replay), id = u.rd ? u.rd.id : u.preset.rd, keep = { aa: u.aa, rscroll: u.preset.rscroll, rstate: u.preset.rstate };
+  u.rd = null; u.aa = false; render(u.pid);
+  const src = u.el.querySelector(`.nw-scroll [data-sid="${id}"]`) || u.el.querySelector('.nw-scroll .nw-row');
+  if (src) src.scrollIntoView({ block: 'nearest' });
+  const wasRead = M.read.has(id);
+  openReader(u, id, src, false, { state: keep.rstate });
+  if (!wasRead) M.read.delete(id);
+  if (keep.rscroll || keep.aa) setTimeout(() => { if (!u.rd) return; u.aa = keep.aa; u.pendingR = keep.rscroll || 0; render(u.pid); }, 800);
+});
+document.getElementById('annToggle').addEventListener('click', e => {
+  annOn = !annOn; e.currentTarget.setAttribute('aria-pressed', annOn); document.body.classList.toggle('ann', annOn);
+  for (const u of PANELS.values()) render(u.pid);
+});
+
+build();
+})();
+</script>
+</body>
+</html>

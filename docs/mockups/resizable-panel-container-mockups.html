@@ -1,0 +1,802 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resizable Panel Container Concepts</title>
+<style>
+/* Source: src/app.css base-dark tokens + src/ui/tokens.css scale. Edge/handle language borrowed from
+   TopBar.css .bar-resize-handle (5px, ns-resize, accent fill on hover/focus) and IslandPanelSurface .island-grip
+   (24px corner, 7px L-glyph in --js-fg-subtle, 2px focus ring). Offline: no external requests. Dark only. */
+:root{
+  color-scheme:dark;
+  --js-color-bg:#090c13;--js-color-text:#eef3ff;--js-color-text-strong:#fbfdff;--js-color-text-muted:rgba(222,230,248,.7);
+  --js-color-surface:rgba(13,17,27,.985);--js-color-surface-raised:rgba(24,30,43,.985);--js-color-surface-sunken:rgba(8,11,18,.9);
+  --js-color-control:rgba(255,255,255,.07);--js-color-control-hover:rgba(138,167,255,.16);
+  --js-color-border:rgba(227,235,255,.14);--js-color-border-soft:rgba(227,235,255,.08);
+  --js-color-accent:#8aa7ff;--js-color-accent-border:rgba(138,167,255,.54);--js-color-accent-soft:rgba(138,167,255,.12);
+  --js-fg-subtle:rgba(222,230,248,.5);--js-stroke-focus:#8aa7ff;
+  --js-status-success:#5cd695;--js-status-warning:#ffd54f;--js-status-danger:#ff8a80;
+  --js-topbar-bg:rgba(24,30,43,.985);--js-topbar-border:rgba(227,235,255,.08);--js-topbar-button-text:rgba(222,230,248,.78);
+  --js-topbar-button-hover-bg:rgba(138,167,255,.16);
+  --js-font-sans:'Segoe UI Variable Text','Google Sans','Segoe UI',system-ui,sans-serif;
+  --js-font-mono:'Google Sans Code','Cascadia Code','Cascadia Mono',Consolas,ui-monospace,monospace;
+  --js-text-caption:12px;--js-text-body:13px;--js-radius-sm:4px;--js-radius-md:8px;--js-radius-lg:12px;--js-radius-full:999px;
+  --js-duration-fast:120ms;--js-ease-standard:cubic-bezier(.2,0,0,1);--js-ease-spring:cubic-bezier(.2,1.35,.4,1);
+  --js-elevation-2:0 12px 32px rgba(0,0,0,.45);
+  font-family:var(--js-font-sans);font-size:14px;line-height:1.5;color:var(--js-color-text);background:var(--js-color-bg);
+}
+*{box-sizing:border-box}body{margin:0;background:var(--js-color-bg)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:2px}
+h1,h2,h3,p{margin:0}
+main{max-width:1240px;margin:auto;padding:40px 24px 80px}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.16em;color:var(--js-color-accent);font-weight:700}
+h1{font-size:clamp(26px,4vw,40px);font-weight:650;letter-spacing:-.03em;line-height:1.15;margin:10px 0 12px}
+.lede{color:var(--js-color-text-muted);max-width:78ch}
+.lede code,.notes code,td code,.rules code{font-family:var(--js-font-mono);font-size:12px;background:rgba(255,255,255,.05);padding:0 4px;border-radius:3px}
+.toolbar{position:sticky;top:0;z-index:100;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:20px;padding:10px 0;background:linear-gradient(var(--js-color-bg) 70%,transparent)}
+.btn{font-size:12px;min-height:30px;padding:3px 10px;border:1px solid var(--js-color-border);background:var(--js-color-control);border-radius:var(--js-radius-sm);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--js-color-control-hover)}
+.btn[aria-pressed=true]{background:var(--js-color-accent);color:#0b1020;border-color:var(--js-color-accent)}
+.toolbar .hint{font-size:12px;color:var(--js-color-text-muted)}
+kbd{font-family:var(--js-font-sans);font-size:11px;color:var(--js-color-text-muted);background:rgba(255,255,255,.05);border:1px solid var(--js-color-border);border-bottom-width:2px;border-radius:3px;padding:0 5px;white-space:nowrap;line-height:16px}
+
+.rules{margin-top:24px;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.rules div{background:#0e131d;border:1px solid var(--js-color-border-soft);border-radius:10px;padding:12px 14px;font-size:13px;color:var(--js-color-text-muted)}
+.rules b{display:block;color:var(--js-color-text);font-size:13px;margin-bottom:2px}
+
+section.card{margin-top:36px;background:#0e131d;border:1px solid var(--js-color-border-soft);border-radius:10px}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:18px 20px 12px;flex-wrap:wrap}
+.card-head h2{font-size:19px;letter-spacing:-.01em}
+.num{font-family:var(--js-font-mono);font-size:12px;color:var(--js-color-accent);display:block;margin-bottom:2px}
+.card-head p{color:var(--js-color-text-muted);font-size:13px;max-width:70ch;margin-top:4px}
+.controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.rec-badge{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#0b1020;background:var(--js-status-success);border-radius:var(--js-radius-full);padding:1px 8px;margin-left:8px;vertical-align:3px}
+
+.notes{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;gap:18px;padding:16px 20px 20px;font-size:13px;color:var(--js-color-text-muted)}
+.notes h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--js-color-text);margin-bottom:6px;font-weight:650}
+.notes ul{margin:0;padding-left:18px}.notes li{margin:2px 0}
+.pros h3{color:var(--js-status-success)}.cons h3{color:var(--js-status-warning)}.suits h3{color:var(--js-color-accent)}
+@media(max-width:900px){.notes{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.notes{grid-template-columns:1fr}}
+
+/* ---------- fake desktop ---------- */
+.stage{position:relative;height:520px;overflow:hidden;border-top:1px solid var(--js-color-border-soft);border-bottom:1px solid var(--js-color-border-soft);
+  background:radial-gradient(1200px 500px at 20% 110%,#16213a 0,transparent 60%),radial-gradient(900px 420px at 90% 100%,#231a35 0,transparent 55%),#0a0e16;
+  user-select:none;-webkit-user-select:none;transition:height .25s var(--js-ease-standard)}
+.stage.short{height:340px}
+.bar{position:absolute;inset:0 0 auto 0;height:24px;background:var(--js-topbar-bg);border-bottom:1px solid var(--js-topbar-border);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.04);display:flex;align-items:center;gap:6px;padding:0 10px;font-size:11px;color:var(--js-topbar-button-text);z-index:3}
+.bar .b-home{font-weight:800;font-size:10px;letter-spacing:.04em;color:var(--js-color-accent);border:1px solid var(--js-color-accent-border);border-radius:3px;padding:0 4px;line-height:14px}
+.bar .b-sp{flex:1}
+.bar .b-it{padding:0 6px;border-radius:var(--js-radius-sm);line-height:18px;opacity:.75}
+.bar .b-clock{font-variant-numeric:tabular-nums}
+.b-anchor{position:absolute;top:3px;transform:translateX(-50%);height:18px;padding:0 9px;font-size:11px;line-height:16px;border-radius:var(--js-radius-sm);
+  background:var(--js-color-accent-soft);border:1px solid var(--js-color-accent-border);color:var(--js-color-text-strong);cursor:default;white-space:nowrap}
+.legend{position:absolute;left:10px;bottom:8px;z-index:2;display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--js-color-text-muted);
+  background:rgba(9,12,19,.72);border:1px solid var(--js-color-border-soft);border-radius:var(--js-radius-sm);padding:3px 8px;pointer-events:none}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:2px;margin-right:4px}
+.legend .lg-anchor{background:repeating-linear-gradient(90deg,var(--js-color-accent) 0 3px,transparent 3px 5px)}
+.legend .lg-edge{background:var(--js-color-accent);height:2px}
+.legend .lg-bound{background:var(--js-status-warning);height:2px}
+.legend .lg-fixed{background:var(--js-color-border);height:1px}
+.wa-note{position:absolute;right:10px;bottom:8px;font-size:11px;color:var(--js-color-text-muted);font-family:var(--js-font-mono);pointer-events:none;z-index:2}
+
+/* ---------- panel window ---------- */
+.panel{position:absolute;z-index:4;display:flex;flex-direction:column;background:var(--js-color-surface);border:1px solid var(--js-color-border);
+  border-radius:0 0 var(--js-radius-md) var(--js-radius-md);box-shadow:var(--js-elevation-2);overflow:hidden;font-size:10px;container-type:inline-size}
+.panel.settle{transition:width .32s var(--js-ease-spring),height .32s var(--js-ease-spring),left .32s var(--js-ease-spring)}
+.panel.ease{transition:width .18s var(--js-ease-standard),height .18s var(--js-ease-standard),left .18s var(--js-ease-standard)}
+.pin-top{position:absolute;inset:0 0 auto 0;height:2px;background:repeating-linear-gradient(90deg,var(--js-color-accent) 0 3px,transparent 3px 5px);opacity:.75;z-index:6;pointer-events:none}
+.pin-side{position:absolute;top:0;bottom:0;width:2px;background:repeating-linear-gradient(180deg,var(--js-color-accent) 0 3px,transparent 3px 5px);opacity:.45;z-index:6;pointer-events:none}
+.pin-side.pin-right{right:0}.pin-side.pin-left{left:0}
+.ph{display:flex;align-items:center;gap:6px;min-height:22px;padding:0 8px;border-bottom:1px solid var(--js-color-border-soft);background:var(--js-color-surface-raised);flex:none}
+.ph .pt{font-weight:650;font-size:10.5px;color:var(--js-color-text);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{font-size:9px;line-height:14px;padding:0 6px;border-radius:var(--js-radius-full);border:1px solid var(--js-color-border);color:var(--js-color-text-muted);white-space:nowrap;display:inline-flex;align-items:center;gap:3px;transition:background-color .3s,color .3s,border-color .3s}
+.chip.flash{background:rgba(92,214,149,.16);border-color:rgba(92,214,149,.5);color:var(--js-status-success)}
+.chip svg{width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:2}
+.pb{flex:1;min-height:0;overflow:hidden;padding:6px 8px;position:relative}
+.readout{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:8;font-family:var(--js-font-mono);font-size:11px;font-variant-numeric:tabular-nums;
+  background:rgba(9,12,19,.92);border:1px solid var(--js-color-accent-border);color:var(--js-color-text-strong);border-radius:var(--js-radius-sm);padding:1px 7px;
+  white-space:nowrap;opacity:0;transition:opacity .15s;pointer-events:none}
+.readout.on{opacity:1}
+.readout b{font-weight:600;color:var(--js-status-warning);margin-left:6px;font-family:var(--js-font-sans);font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+.readout em{font-style:normal;color:var(--js-color-accent);margin-left:6px;font-family:var(--js-font-sans);font-size:10px;font-weight:700}
+
+/* ---------- handles (all hit zones live INSIDE the window: a native WebView cannot see pointer events outside itself) ---------- */
+.h{position:absolute;z-index:7;touch-action:none;background:transparent;border:0;padding:0;margin:0}
+.h::after{content:'';position:absolute;opacity:0;transition:opacity var(--js-duration-fast) var(--js-ease-standard),background-color var(--js-duration-fast);pointer-events:none}
+.h-b{left:14px;right:14px;bottom:0;height:6px;cursor:ns-resize}
+.h-l{top:14px;bottom:14px;left:0;width:6px;cursor:ew-resize}
+.h-r{top:14px;bottom:14px;right:0;width:6px;cursor:ew-resize}
+.h-bl{left:0;bottom:0;width:14px;height:14px;cursor:nesw-resize}
+.h-br{right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize}
+.h-b::after{left:0;right:0;bottom:0;height:2px;background:var(--js-color-accent)}
+.h-l::after{top:0;bottom:0;left:0;width:2px;background:var(--js-color-accent)}
+.h-r::after{top:0;bottom:0;right:0;width:2px;background:var(--js-color-accent)}
+.h-bl::after{left:0;bottom:0;width:12px;height:12px;border-left:2px solid var(--js-color-accent);border-bottom:2px solid var(--js-color-accent);border-bottom-left-radius:var(--js-radius-md)}
+.h-br::after{right:0;bottom:0;width:12px;height:12px;border-right:2px solid var(--js-color-accent);border-bottom:2px solid var(--js-color-accent);border-bottom-right-radius:var(--js-radius-md)}
+.panel.rails-idle:hover .h::after{opacity:.22}
+.h:hover::after,.h.active::after,.h:focus-visible::after{opacity:1}
+.h:focus-visible{outline:none}
+.h:focus-visible::before{content:'';position:absolute;inset:-1px;border-radius:2px;box-shadow:0 0 0 2px var(--js-stroke-focus)}
+/* bound feedback: the edge that hit min/max turns warning */
+.panel[data-hitw] .h-l::after,.panel[data-hitw] .h-r::after{background:var(--js-status-warning);opacity:1}
+.panel[data-hith] .h-b::after{background:var(--js-status-warning);opacity:1}
+.panel[data-hitw] .h-bl::after,.panel[data-hitw] .h-br::after,.panel[data-hith] .h-bl::after,.panel[data-hith] .h-br::after{border-color:var(--js-status-warning);opacity:1}
+/* corner glyph (island-grip style) */
+.grip-glyph{position:absolute;width:24px;height:24px;bottom:0;z-index:8;border:0;background:transparent;padding:0;touch-action:none}
+.grip-glyph.br{right:0;cursor:nwse-resize;border-radius:0 0 var(--js-radius-md) 0}
+.grip-glyph.bl{left:0;cursor:nesw-resize;border-radius:0 0 0 var(--js-radius-md)}
+.grip-glyph svg{position:absolute;bottom:4px;width:11px;height:11px;stroke:var(--js-fg-subtle);stroke-width:1.6;stroke-linecap:round;opacity:.75;transition:opacity .12s,stroke .12s}
+.grip-glyph.br svg{right:4px}.grip-glyph.bl svg{left:4px;transform:scaleX(-1)}
+.grip-glyph:hover svg,.grip-glyph.active svg,.grip-glyph:focus-visible svg{opacity:1;stroke:var(--js-color-accent)}
+.grip-glyph:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:-2px}
+.panel[data-hitw] .grip-glyph svg,.panel[data-hith] .grip-glyph svg{stroke:var(--js-status-warning)}
+/* pull tab */
+.pull-tab{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:64px;height:12px;z-index:8;border:0;background:transparent;cursor:ns-resize;touch-action:none;padding:0}
+.pull-tab::after{content:'';position:absolute;left:14px;right:14px;top:4px;height:4px;border-radius:var(--js-radius-full);background:var(--js-color-border);transition:background-color .12s,left .12s,right .12s}
+.pull-tab:hover::after,.pull-tab.active::after,.pull-tab:focus-visible::after{background:var(--js-color-accent);left:8px;right:8px}
+.pull-tab:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:-2px;border-radius:4px}
+.panel[data-hith] .pull-tab::after{background:var(--js-status-warning)}
+/* hit-zone debug overlay */
+body.show-zones .h,body.show-zones .grip-glyph,body.show-zones .pull-tab,body.show-zones .fixed-edge{background:repeating-linear-gradient(45deg,rgba(255,213,79,.4) 0 3px,rgba(255,213,79,.08) 3px 6px)!important}
+body.show-zones .h-bl,body.show-zones .h-br{background:repeating-linear-gradient(45deg,rgba(255,138,128,.55) 0 3px,rgba(255,138,128,.12) 3px 6px)!important}
+
+/* ghost + presets */
+.ghost{position:absolute;z-index:5;border:1.5px dashed var(--js-color-accent);background:rgba(138,167,255,.07);border-radius:0 0 var(--js-radius-md) var(--js-radius-md);pointer-events:none}
+.ghost span{position:absolute;right:6px;bottom:4px;font-family:var(--js-font-mono);font-size:11px;color:var(--js-color-text-strong);background:rgba(9,12,19,.9);padding:0 5px;border-radius:3px}
+.ghost[hidden],.preset[hidden]{display:none}
+.preset{position:absolute;z-index:2;border:1px dashed rgba(227,235,255,.22);border-radius:0 0 var(--js-radius-md) var(--js-radius-md);pointer-events:none;opacity:0;transition:opacity .15s}
+.preset span{position:absolute;left:4px;bottom:2px;font-size:10px;font-weight:700;color:var(--js-color-text-muted)}
+.stage.is-dragging .preset,.stage.preview-presets .preset{opacity:1}
+.preset.hot{border-color:var(--js-color-accent);border-style:solid;background:rgba(138,167,255,.05)}
+.preset.hot span{color:var(--js-color-accent)}
+.seg{display:inline-flex;border:1px solid var(--js-color-border);border-radius:var(--js-radius-sm);overflow:hidden}
+.seg button{border:0;background:transparent;font-size:9px;line-height:14px;padding:0 6px;cursor:pointer;color:var(--js-color-text-muted)}
+.seg button+button{border-left:1px solid var(--js-color-border)}
+.seg button[aria-pressed=true]{background:var(--js-color-accent-soft);color:var(--js-color-accent);font-weight:700}
+.seg button:focus-visible{outline:2px solid var(--js-stroke-focus);outline-offset:-2px}
+
+/* keyboard HUD */
+.panel:focus{outline:none}
+.panel.kbd-focus{box-shadow:var(--js-elevation-2),0 0 0 2px var(--js-stroke-focus)}
+.hud{position:absolute;left:8px;right:8px;bottom:26px;z-index:8;display:none;flex-wrap:wrap;gap:4px 10px;justify-content:center;font-size:10px;color:var(--js-color-text-muted);
+  background:rgba(9,12,19,.92);border:1px solid var(--js-color-border);border-radius:var(--js-radius-sm);padding:4px 6px}
+.panel.kbd-focus .hud{display:flex}
+.hud kbd{font-size:9px;line-height:13px;padding:0 3px}
+
+/* fixed treatment */
+.panel.fixed{border-color:var(--js-color-border-soft)}
+.fixed-edge{position:absolute;z-index:7}
+.fixed-edge.b{left:0;right:0;bottom:0;height:6px}.fixed-edge.l{left:0;top:0;bottom:0;width:6px}.fixed-edge.r{right:0;top:0;bottom:0;width:6px}
+.lock{display:inline-flex;align-items:center;gap:3px}
+.lock svg{width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:2}
+.lock.nudge{animation:nudge .36s var(--js-ease-standard)}
+@keyframes nudge{0%,100%{transform:none}25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
+.fixed-tip{position:absolute;z-index:9;font-size:10px;background:#1d2433;border:1px solid var(--js-color-border);color:var(--js-color-text);padding:2px 7px;border-radius:4px;box-shadow:var(--js-elevation-2);pointer-events:none;white-space:nowrap;opacity:0;transition:opacity .15s}
+.fixed-tip.on{opacity:1}
+.panel.clamped .pb{overflow:auto;scrollbar-width:thin}
+
+/* ---------- content mock-ups (scaled 50%) ---------- */
+.c-term{font-family:var(--js-font-mono);font-size:9.5px;line-height:1.45;color:#d9e2f5;white-space:pre;margin:-6px -8px;padding:6px 8px;height:calc(100% + 12px);background:#0b0f18}
+.c-term .p{color:var(--js-color-accent)}.c-term .g{color:var(--js-status-success)}.c-term .m{color:var(--js-color-text-muted)}
+.rows{display:grid;gap:3px}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:6px;align-items:center;height:17px;padding:0 6px;background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);border-radius:var(--js-radius-sm);white-space:nowrap;overflow:hidden}
+.row .t{color:var(--js-color-text-muted);font-variant-numeric:tabular-nums}
+.row .x{overflow:hidden;text-overflow:ellipsis}
+.row .mono{font-family:var(--js-font-mono);color:var(--js-color-text-muted);font-size:9px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--js-color-accent)}
+.c-isl{display:grid;gap:6px}
+.isl-media{display:grid;grid-template-columns:40px 1fr;gap:8px;align-items:center;padding:6px;background:linear-gradient(135deg,rgba(138,167,255,.18),rgba(162,119,255,.12));border:1px solid var(--js-color-border-soft);border-radius:var(--js-radius-md)}
+.isl-art{width:40px;height:40px;border-radius:6px;background:linear-gradient(135deg,#8aa7ff,#a277ff)}
+.isl-wave{display:flex;gap:2px;align-items:end;height:14px;margin-top:3px}.isl-wave i{flex:1;background:var(--js-color-accent);opacity:.7;border-radius:1px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:4px}
+.tile{height:38px;background:var(--js-color-surface-sunken);border:1px solid var(--js-color-border-soft);border-radius:var(--js-radius-sm);padding:3px 5px;color:var(--js-color-text-muted)}
+.tile b{display:block;color:var(--js-color-text);font-size:12px;font-weight:600}
+.graph{height:46px;border:1px solid var(--js-color-border-soft);border-radius:var(--js-radius-sm);background:linear-gradient(180deg,rgba(138,167,255,.18),transparent);clip-path:polygon(0 70%,10% 55%,20% 60%,30% 35%,40% 40%,50% 20%,60% 30%,70% 45%,80% 38%,90% 55%,100% 50%,100% 100%,0 100%)}
+.c-set{display:grid;grid-template-columns:minmax(70px,28%) 1fr;gap:8px;height:100%}
+.c-set nav{display:grid;align-content:start;gap:2px;border-right:1px solid var(--js-color-border-soft);padding-right:6px}
+.c-set nav span{padding:1px 5px;border-radius:3px;color:var(--js-color-text-muted)}.c-set nav span.on{background:var(--js-color-accent-soft);color:var(--js-color-accent)}
+.field{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--js-color-border-soft)}
+.tog{width:20px;height:11px;border-radius:999px;background:var(--js-color-accent);position:relative}.tog::after{content:'';position:absolute;right:1px;top:1px;width:9px;height:9px;border-radius:50%;background:#fff}
+.tog.off{background:var(--js-color-control)}.tog.off::after{right:auto;left:1px}
+.tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.tbl th{font-weight:600;text-align:left;color:var(--js-color-text-muted);font-size:9px;border-bottom:1px solid var(--js-color-border);padding:2px 4px}
+.tbl td{padding:2px 4px;border-bottom:1px solid var(--js-color-border-soft);white-space:nowrap}
+.tbl .nr{text-align:right;color:var(--js-color-text)}
+@container (max-width:250px){.tbl .opt{display:none}}
+@container (max-width:200px){.tbl .opt2{display:none}}
+.c-aud{display:grid;gap:7px}
+.sl{display:grid;grid-template-columns:52px 1fr 22px;gap:6px;align-items:center}
+.sl .tr{height:4px;border-radius:999px;background:var(--js-color-control);position:relative}.sl .tr i{position:absolute;inset:0 auto 0 0;border-radius:999px;background:var(--js-color-accent)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.cal span{padding:2px 0;border-radius:3px;color:var(--js-color-text-muted)}.cal span.h{font-weight:700;color:var(--js-color-text)}.cal span.today{background:var(--js-color-accent);color:#0b1020;font-weight:700}
+
+/* ---------- comparison ---------- */
+.cmp-wrap{margin-top:40px;overflow-x:auto;border:1px solid var(--js-color-border-soft);border-radius:10px}
+table.cmp{width:100%;border-collapse:collapse;font-size:12.5px;min-width:900px}
+.cmp th,.cmp td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--js-color-border-soft);vertical-align:top}
+.cmp thead th{background:#111827;color:var(--js-color-text);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.cmp td{color:var(--js-color-text-muted)}
+.cmp td:first-child{color:var(--js-color-text);font-weight:600;white-space:nowrap}
+.cmp tr.rec td{background:rgba(92,214,149,.06)}
+.y{color:var(--js-status-success)}.n{color:var(--js-color-text-muted);opacity:.6}.p{color:var(--js-status-warning)}
+.callout{margin-top:28px;border:1px solid rgba(92,214,149,.45);background:linear-gradient(180deg,rgba(92,214,149,.08),rgba(92,214,149,.02));border-radius:12px;padding:18px 20px}
+.callout h2{font-size:18px;margin-bottom:6px}
+.callout p,.callout li{color:var(--js-color-text-muted);font-size:13px}
+.callout ol{margin:8px 0 0;padding-left:20px}.callout li{margin:3px 0}
+.callout table{margin-top:12px;border-collapse:collapse;font-size:12.5px}
+.callout td,.callout th{padding:4px 12px 4px 0;text-align:left;border-bottom:1px solid var(--js-color-border-soft)}
+.callout th{color:var(--js-color-text);font-weight:600}.callout td{color:var(--js-color-text-muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important}
+}
+</style>
+</head>
+<body>
+<main>
+  <span class="eyebrow">JasonShell · top-bar flyouts</span>
+  <h1>Resizable panel container: one model for every flyout</h1>
+  <p class="lede">Today the flyouts behave four different ways: Terminal is user-resizable (session size), Island resizes from a bottom-right pointer grip clamped to <code>380..760 × 600..900</code>, Quick Commands persists its size to disk, Settings is fixed <code>960 × 640</code> clamped to the work area, and Audio, Tray, Calendar, Speech History and Process Manager are fixed. Each concept below is a live demo in a fake desktop. Panels are drawn at <b>50% scale</b>; every readout shows <b>logical px</b>. The top bar is not to scale.</p>
+
+  <div class="toolbar" role="toolbar" aria-label="Page tools">
+    <button class="btn" id="zones" aria-pressed="false">Show hit zones</button>
+    <button class="btn" id="resetAll">Reset all demos</button>
+    <span class="hint">Drag edges or corners · <kbd>Esc</kbd> while dragging cancels · double-click an edge resets · <kbd>Tab</kbd> to a grip, then arrows (<kbd>Shift</kbd> = big step, <kbd>Home</kbd> = default)</span>
+  </div>
+
+  <div class="rules" aria-label="Constraints shared by every concept">
+    <div><b>Top edge is anchored</b>Panels hang from the bar. The top edge never moves, so the panel always reads as coming from its bar item. Dashed accent = anchored edge.</div>
+    <div><b>Hit zones sit inside the window</b>Each panel is its own native WebView window, so it cannot get pointer events outside its own bounds. Edges are 6 px inside the border, corners 14 px, glyph grips 24 px (same as <code>.island-grip</code>).</div>
+    <div><b>Rust owns the window</b>The page asks for a size; Rust clamps it to the bounds and the work area (like <code>resize_island_panel</code>). Latest request wins; a gesture ends with one commit.</div>
+    <div><b>One vocabulary</b>Accent line = edge you can drag. Amber = you hit a bound. Mono pill = live size. Chip in the header = where the size is remembered.</div>
+  </div>
+
+  <!-- 01 -->
+  <section class="card" id="c1">
+    <div class="card-head">
+      <div><span class="num">01</span><h2>Edge rails, hard stop</h2>
+      <p>Only the free edges can be dragged: bottom, plus the side away from the anchor, plus the corner between them. Hovering the panel faintly shows the rails; hovering a rail lights it. At a bound the rail turns amber and stops.</p></div>
+      <div class="controls"><button class="btn" data-reset="c1">Reset</button></div>
+    </div>
+    <div class="stage" data-demo="rails"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>The right edge is pinned under the Terminal item, so width grows to the left. Bottom grows down. Values clamp hard at min/max, and the edge that hit the limit turns amber with a <code>MAX</code>/<code>MIN</code> tag in the readout. Size lasts for the session.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Feels like a normal Windows edge</li><li>No extra chrome at rest</li><li>The anchor is obvious because the pinned edges have no handles</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Hard to find before you hover</li><li>6 px targets are tight with touch or pen</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Terminal, Process Manager, Speech History: content that reflows well at any size.</div>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section class="card" id="c2">
+    <div class="card-head">
+      <div><span class="num">02</span><h2>Corner grip, rubber band</h2>
+      <p>Today's Island grip, written down as a rule: a single 24 px corner glyph resizes both axes. Dragging past a bound stretches with resistance, then springs back to the limit on release.</p></div>
+      <div class="controls"><button class="btn" data-reset="c2">Reset</button></div>
+    </div>
+    <div class="stage" data-demo="corner"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>The panel is left-anchored under the island pill, and the glyph sits on the free corner (bottom-right). Bounds are 380..760 × 600..900. Overshoot follows a damped curve (at most about 60 px) and settles back with a spring. Reduced motion jumps straight to the limit. The size is saved to disk on release.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Visible at rest, so people find it</li><li>One target with a big 24 px hit area</li><li>The stretch tells you about the limit without an error state</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Can't change one axis cleanly</li><li>The glyph takes a corner of the content</li><li>During overshoot the native window really is larger than max, so Rust has to allow that briefly</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Island, plus compact media or widget panels where a corner glyph fits the visual style.</div>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="card" id="c3">
+    <div class="card-head">
+      <div><span class="num">03</span><h2>Preset detents (S / M / L)</h2>
+      <p>The edges still drag, but sizes snap to three designed presets. While dragging, outlines of the presets appear and the nearest one lights up. The header also has an S/M/L switch for precise jumps.</p></div>
+      <div class="controls"><button class="btn" data-reset="c3">Reset</button><button class="btn" data-preview="c3" aria-pressed="false">Show presets</button></div>
+    </div>
+    <div class="stage" data-demo="detent"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Corner drags snap in 2D to the nearest preset within 60 px; edge drags snap each axis on its own. Between detents the panel follows the pointer freely. Arrow keys on the grip move to the next or previous preset. The chosen size is saved to disk.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Every size is one the designers checked</li><li>The layout never lands in a broken in-between state</li><li>Fast for keyboard users</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Less freedom</li><li>Presets have to be designed for each panel</li><li>Snapping can feel sticky when you want a size in between</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Quick Commands, Calendar (month / 2-month / agenda), Island (compact / full).</div>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section class="card" id="c4">
+    <div class="card-head">
+      <div><span class="num">04</span><h2>Centered, symmetric</h2>
+      <p>For panels centered on their bar item, either side edge resizes both sides equally, so the panel stays centered under its anchor. Bottom grows down as usual.</p></div>
+      <div class="controls"><button class="btn" data-reset="c4">Reset</button></div>
+    </div>
+    <div class="stage" data-demo="sym"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Width changes by twice the pointer delta. The maximum width is limited by the nearer screen edge (it has to stay centered). Both side rails light together on hover, which tells you they are linked.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Keeps the visual axis under the anchor</li><li>Either side works</li><li>Reads as calm and balanced</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Moves twice as fast, which can surprise people</li><li>Rust has to move the window x as well as the width on every step</li><li>The max depends on where the anchor sits</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Search panel and the island hub. Settings too, if it becomes resizable.</div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section class="card" id="c5">
+    <div class="card-head">
+      <div><span class="num">05</span><h2>Keyboard-first, with a saved indicator</h2>
+      <p>Click or Tab into the panel to show a focus ring and a key-hint HUD. <kbd>Alt</kbd>+arrows resize from anywhere in the panel, with no need to find the grip. The header chip shows when the size was saved.</p></div>
+      <div class="controls"><button class="btn" data-reset="c5">Reset</button><button class="btn" data-focus="c5">Focus panel</button></div>
+    </div>
+    <div class="stage" data-demo="kbd"></div>
+    <div class="notes">
+      <div><h3>How it works</h3><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> moves the free edge (this panel is right-anchored, so ← widens) and <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> moves the bottom edge, 20 px per step (<kbd>Shift</kbd> = 100). <kbd>Alt</kbd>+<kbd>Home</kbd> resets. Steps are announced politely ("640 by 520"). After 400 ms of quiet the size commits and the chip flashes <em>Saved</em>, then settles to <em>Remembered</em>. Mouse rails still work.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Fully usable without a pointer</li><li>The HUD teaches the shortcut</li><li>Persistence is visible instead of happening silently</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li><kbd>Alt</kbd>+arrows may clash with panel shortcuts (the terminal, for example)</li><li>Another chip in the header</li></ul></div>
+      <div class="suits"><h3>Suits</h3>The accessibility layer for every resizable panel. The chip suits panels that save to disk (Quick Commands, Island).</div>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section class="card" id="c6">
+    <div class="card-head">
+      <div><span class="num">06</span><h2>Ghost outline, commit on release</h2>
+      <p>Dragging shows a dashed outline with the target size. The real panel waits and resizes once on release, which avoids reflowing an expensive WebView on every frame.</p></div>
+      <div class="controls"><button class="btn" data-reset="c6">Reset</button></div>
+    </div>
+    <div class="stage" data-demo="ghost"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>The outline follows the pointer, clamped to bounds. On release the panel eases to the outline in one resize request. <kbd>Esc</kbd> drops the outline and keeps the old size.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>One native resize per gesture</li><li>No layout thrash in heavy panels (xterm, big tables)</li><li>Esc-to-cancel is natural</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>You don't see the content reflow while dragging</li><li>To grow, the outline needs a transparent overlay window, because the panel window can't paint outside itself</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Process Manager (large table) and Terminal (xterm refit cost). Best kept as an implementation detail of 01.</div>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section class="card" id="c7">
+    <div class="card-head">
+      <div><span class="num">07</span><h2>Pull-tab drawer (height only, snaps to rows)</h2>
+      <p>List panels only need height. A visible pull tab sits on the bottom edge (the whole bottom edge is the hit zone), and the height snaps to whole rows so a row is never cut in half.</p></div>
+      <div class="controls"><button class="btn" data-reset="c7">Reset</button></div>
+    </div>
+    <div class="stage" data-demo="tab"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>The width is fixed by design. Height snaps in 40 px row steps, from 3 rows to 12. The readout shows the row count. Arrow Up/Down on the tab moves one row at a time. Size lasts for the session.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Obvious, drawer-like affordance</li><li>Content always ends on a full row</li><li>Width stays tied to the top-bar layout</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>Only one axis</li><li>A second handle style next to the rails</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Speech History, Tray, Notification Center, Clipboard-style lists, and the Calendar agenda.</div>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section class="card" id="c8">
+    <div class="card-head">
+      <div><span class="num">08</span><h2>Fixed panel treatment</h2>
+      <p>Non-resizable panels show it the same way everywhere: a softer border, no rails, the normal cursor at the edges, and a small lock with the size in the header. Pressing an edge nudges the lock and shows a short tip. On small work areas the panel is clamped and the body scrolls.</p></div>
+      <div class="controls"><button class="btn" data-reset="c8">Reset</button><button class="btn" data-short="c8" aria-pressed="false">Shrink work area</button></div>
+    </div>
+    <div class="stage" data-demo="fixed"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Edge zones still exist, but only to explain: the cursor stays an arrow (never <code>not-allowed</code>), and a press shows "Fixed size". If the work area is shorter than the nominal height (like the Settings 960×640 clamp), height clamps to the work area and the body scrolls. The lock label then reads <em>clamped</em>.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Fixed looks deliberate, not broken</li><li>The same signal on every fixed panel</li><li>Explains the work-area clamp</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>The lock chip adds a little noise</li><li>The tip only appears after a failed attempt</li></ul></div>
+      <div class="suits"><h3>Suits</h3>Audio, Calendar (month), Tray, and Settings if it stays fixed.</div>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section class="card" id="c9">
+    <div class="card-head">
+      <div><span class="num">09</span><h2>Recommended composite<span class="rec-badge">Default</span></h2>
+      <p>01's rails plus a corner glyph on the free corner, a hard stop with amber edges, a soft magnet to the default size, double-click to reset, keyboard on the glyph (with <kbd>Alt</kbd>+arrows in the panel), and a chip showing where the size is saved.</p></div>
+      <div class="controls"><button class="btn" data-reset="c9">Reset</button><button class="btn" data-short="c9" aria-pressed="false">Shrink work area</button></div>
+    </div>
+    <div class="stage" data-demo="composite"></div>
+    <div class="notes">
+      <div><h3>How it works</h3>Top and anchor-side edges are pinned. Bottom, free side and free corner drag. The 24 px glyph is visible at rest (so people find it) and focusable (so it works by keyboard). Drags pull toward the default size within 16 px (<em>DEFAULT</em> tag). Shrinking the work area re-clamps the live size.</div>
+      <div class="pros"><h3>Pros</h3><ul><li>Easy to find and accurate</li><li>Covers mouse, keyboard and screen reader</li><li>Getting back to the default is easy</li><li>One shared controller for every panel</li></ul></div>
+      <div class="cons"><h3>Cons</h3><ul><li>The most to build (shared controller plus a Rust resize command for each panel)</li><li>The glyph takes a little corner space</li></ul></div>
+      <div class="suits"><h3>Suits</h3>The default for every resizable flyout: Terminal, Island, Quick Commands, Process Manager. Per-panel options: bounds, persistence (session or disk), and an optional detent or row-step mode.</div>
+    </div>
+  </section>
+
+  <div class="cmp-wrap">
+    <table class="cmp">
+      <caption class="sr">Comparison of resizable panel concepts</caption>
+      <thead><tr><th>Concept</th><th>Handles</th><th>Discoverable at rest</th><th>Bounds behavior</th><th>Keyboard</th><th>Reset</th><th>Native cost</th><th>Best for</th></tr></thead>
+      <tbody>
+        <tr><td>01 Edge rails</td><td>Bottom, free side, free corner</td><td class="p">Hover only</td><td>Hard stop, amber edge</td><td class="y">Rail focus + arrows</td><td>Double-click edge</td><td>Live resize every frame</td><td>Terminal, Process Manager</td></tr>
+        <tr><td>02 Corner grip</td><td>One 24 px glyph</td><td class="y">Yes</td><td>Rubber band + spring back</td><td class="y">Glyph + arrows</td><td>Double-click glyph</td><td>Window briefly over max</td><td>Island, widget panels</td></tr>
+        <tr><td>03 Detents</td><td>Rails + S/M/L switch</td><td class="y">Yes (switch)</td><td>Snap to presets, then clamp</td><td class="y">Arrows step presets</td><td>Default preset</td><td>A few discrete sizes</td><td>Quick Commands, Calendar</td></tr>
+        <tr><td>04 Symmetric</td><td>Both sides + bottom</td><td class="p">Hover only</td><td>Hard stop; max set by the nearer screen edge</td><td class="y">Arrows</td><td>Double-click edge</td><td>Moves x and width together</td><td>Search, centered hubs</td></tr>
+        <tr><td>05 Keyboard-first</td><td>Rails + Alt+arrows</td><td class="p">HUD on focus</td><td>Hard stop</td><td class="y">Alt+arrows anywhere</td><td>Alt+Home</td><td>Debounced commit</td><td>Accessibility layer for all</td></tr>
+        <tr><td>06 Ghost outline</td><td>Rails</td><td class="p">Hover only</td><td>Outline clamps</td><td class="y">Arrows</td><td>Double-click edge</td><td class="y">One resize per gesture (needs overlay to grow)</td><td>Heavy WebViews</td></tr>
+        <tr><td>07 Pull tab</td><td>Bottom tab (height only)</td><td class="y">Yes</td><td>Snap to whole rows</td><td class="y">Row steps</td><td>Double-click tab</td><td>Height only</td><td>Lists: Speech History, Tray</td></tr>
+        <tr><td>08 Fixed</td><td>None (explaining zones)</td><td class="y">Lock chip</td><td>Clamped to work area, body scrolls</td><td class="n">n/a</td><td class="n">n/a</td><td>None</td><td>Audio, Settings, Calendar month</td></tr>
+        <tr class="rec"><td>09 Composite</td><td>Rails + free-corner glyph</td><td class="y">Yes</td><td>Hard stop + default magnet</td><td class="y">Glyph arrows + Alt+arrows</td><td>Double-click / Home</td><td>Live, latest-wins queue</td><td>Default for all resizable</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout" role="note" aria-labelledby="rec-h">
+    <h2 id="rec-h">Recommended default: 09 Composite, with 08 for every fixed panel</h2>
+    <p>Use one shared resize controller, generalized from the current <code>PanelResizeController</code>, and one Rust resize command pattern. Each panel only declares options:</p>
+    <ol>
+      <li><b>Anchor:</b> the top edge is always pinned. Horizontally, pin the side under the bar item (left, right, or center for symmetric).</li>
+      <li><b>Handles:</b> bottom rail, free-side rail, and a free-corner rail with a 24 px glyph. All live inside the window.</li>
+      <li><b>Bounds:</b> per-panel min/max, intersected with the work area. Hard stop with amber edge feedback. Rubber band (02) only where the visual style calls for it.</li>
+      <li><b>Mode (optional):</b> <code>free</code> (default), <code>detents</code> (03) or <code>rows</code> (07).</li>
+      <li><b>Persistence:</b> <code>session</code> or <code>disk</code>, shown by the header chip. Double-click any handle (or <kbd>Home</kbd>) resets to the default.</li>
+      <li><b>Keyboard:</b> the glyph is a focusable button with arrows / <kbd>Shift</kbd> / <kbd>Home</kbd> / <kbd>End</kbd>, an optional in-panel <kbd>Alt</kbd>+arrows, and polite size announcements.</li>
+    </ol>
+    <table aria-label="Suggested mapping of panels to treatment">
+      <tr><th>Panel</th><th>Treatment</th><th>Persistence</th></tr>
+      <tr><td>Terminal</td><td>09 free</td><td>session (unchanged)</td></tr>
+      <tr><td>Island</td><td>09 free, 380..760 × 600..900</td><td>disk (unchanged)</td></tr>
+      <tr><td>Quick Commands</td><td>09 free (or detents)</td><td>disk (unchanged)</td></tr>
+      <tr><td>Process Manager</td><td>09 free</td><td>disk</td></tr>
+      <tr><td>Speech History, Tray</td><td>09 in rows mode (pull-tab look optional)</td><td>session</td></tr>
+      <tr><td>Settings, Audio, Calendar</td><td>08 fixed (work-area clamp)</td><td>n/a</td></tr>
+    </table>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const S = 0.5;               // render scale: 1 logical px = 0.5 css px
+  const BAR = 24, GAP = 0;     // panel hangs flush under the bar
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const svgGrip = '<svg viewBox="0 0 11 11" aria-hidden="true"><path d="M10 3 3 10M10 7 7 10"/></svg>';
+  const svgDisk = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5h5.5l1.5 1.5v5.5h-7z M3 1.5v2.5h3.5V1.5"/></svg>';
+  const svgClock = '<svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.8"/><path d="M5 2.8V5l1.5 1"/></svg>';
+  const svgLock = '<svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1.8" y="4.5" width="6.4" height="4.3" rx="1"/><path d="M3.3 4.5V3a1.7 1.7 0 0 1 3.4 0v1.5"/></svg>';
+
+  // ---------------------------------------------------------------- content
+  const C = {
+    terminal: () => `<div class="c-term"><span class="p">PS C:\\dev\\jasonshell&gt;</span> npm run check
+<span class="m">&gt; svelte-check --tsconfig ./tsconfig.json</span>
+<span class="g">svelte-check found 0 errors and 0 warnings</span>
+<span class="p">PS C:\\dev\\jasonshell&gt;</span> cargo test -p jasonshell
+<span class="m">   Compiling jasonshell v0.9.0</span>
+<span class="m">    Finished test [unoptimized] in 41.2s</span>
+running 412 tests
+test island::panel::clamps_to_bounds ... <span class="g">ok</span>
+test settings_panel::nominal_size ... <span class="g">ok</span>
+test terminal::session_size ... <span class="g">ok</span>
+test result: <span class="g">ok</span>. 412 passed; 0 failed
+<span class="p">PS C:\\dev\\jasonshell&gt;</span> █</div>`,
+    island: () => `<div class="c-isl"><div class="isl-media"><div class="isl-art"></div><div><b style="font-size:11px">Midnight City</b><div style="color:var(--js-color-text-muted)">M83 · Spotify</div><div class="isl-wave">${Array.from({length:24},(_, i)=>`<i style="height:${30+Math.round(60*Math.abs(Math.sin(i*1.7)))}%"></i>`).join('')}</div></div></div>
+      <div class="tiles">${['18°|Now','14°|Low','62%|Humid','11 km/h|Wind','0.4 mm|Rain','UV 3|Index'].map(s=>{const [a,b]=s.split('|');return `<div class="tile"><b>${a}</b>${b}</div>`}).join('')}</div><div class="graph"></div></div>`,
+    commands: () => `<div class="rows">${[['Build release','npm run tauri build'],['Docs check','npm run docs:check'],['Lint','npm run lint'],['Unit tests','npm test'],['Rust tests','cargo test'],['Format','npm run format'],['Clean target','pwsh ./scripts/clean.ps1'],['Dev server','npm run dev'],['Bundle stats','npm run analyze'],['Open logs','explorer %APPDATA%'],['Restart shell','jasonshell --restart'],['Git status','git status -sb']].map(([a,b])=>`<div class="row"><span class="dot"></span><span class="x">${a}</span><span class="mono">${b}</span></div>`).join('')}</div>`,
+    settings: () => `<div class="c-set"><nav>${['General','Top bar','Taskbar','Theme','Island','Terminal','Shortcuts','About'].map((s,i)=>`<span class="${i===1?'on':''}">${s}</span>`).join('')}</nav><div>${['Show clock seconds','Island pill','Network hover card','Auto-hide when fullscreen','Compact spacing','Notification badge'].map((s,i)=>`<div class="field"><span>${s}</span><span class="tog ${i%3===2?'off':''}"></span></div>`).join('')}</div></div>`,
+    process: () => `<table class="tbl"><thead><tr><th>Name</th><th class="nr">CPU</th><th class="nr opt2">Memory</th><th class="nr opt">Disk</th><th class="opt">PID</th></tr></thead><tbody>${[['jasonshell.exe','2.1%','184 MB','0.1 MB/s','4120'],['msedgewebview2','1.4%','212 MB','0 MB/s','5532'],['pwsh.exe','0.6%','96 MB','0 MB/s','7710'],['node.exe','8.9%','402 MB','1.2 MB/s','8804'],['cargo.exe','14.2%','610 MB','4.6 MB/s','9016'],['explorer.exe','0.3%','120 MB','0 MB/s','1188'],['Spotify.exe','1.1%','288 MB','0 MB/s','6620'],['Code.exe','3.7%','742 MB','0.2 MB/s','3344'],['svchost.exe','0.2%','34 MB','0 MB/s','980'],['dwm.exe','1.8%','88 MB','0 MB/s','1320'],['audiodg.exe','0.4%','22 MB','0 MB/s','2210'],['SearchHost','0.0%','64 MB','0 MB/s','4400'],['rustc.exe','22.0%','890 MB','2.1 MB/s','9120'],['git.exe','0.1%','12 MB','0 MB/s','9301']].map(r=>`<tr><td>${r[0]}</td><td class="nr">${r[1]}</td><td class="nr opt2">${r[2]}</td><td class="nr opt">${r[3]}</td><td class="opt">${r[4]}</td></tr>`).join('')}</tbody></table>`,
+    speech: () => `<div class="rows" style="gap:0">${[['09:41','Open the terminal and run the tests'],['09:38','Remind me to review the panel resize PR'],['09:30','What is the weather in Lisbon'],['09:12','Play Midnight City'],['08:57','New quick command docs check'],['08:44','Show process manager'],['08:40','Mute notifications for an hour'],['08:31','Snip the left monitor'],['08:20','Open settings top bar'],['08:05','Start focus timer twenty five minutes'],['07:58','Search for panelLayout'],['07:51','Turn volume to forty percent']].map(([t,x])=>`<div class="row" style="height:20px;border-radius:0;border-width:0 0 1px 0;background:transparent"><span class="t">${t}</span><span class="x">${x}</span><span class="mono">dictation</span></div>`).join('')}</div>`,
+    audio: () => `<div class="c-aud">${[['Speakers',72],['Headset',40],['Spotify',88],['Edge',55],['Discord',30],['System',64]].map(([a,v])=>`<div class="sl"><span>${a}</span><span class="tr"><i style="width:${v}%"></i></span><span style="text-align:right;color:var(--js-color-text-muted)">${v}</span></div>`).join('')}
+      <div class="field" style="margin-top:4px"><span>Output device</span><span style="color:var(--js-color-text-muted)">Speakers (Realtek)</span></div><div class="field"><span>Spatial sound</span><span class="tog off"></span></div><div class="field"><span>Mono audio</span><span class="tog off"></span></div>
+      <div class="cal" style="margin-top:6px">${['M','T','W','T','F','S','S'].map(d=>`<span class="h">${d}</span>`).join('')}${Array.from({length:28},(_,i)=>`<span class="${i===6?'today':''}">${i+1}</span>`).join('')}</div></div>`
+  };
+
+  // ---------------------------------------------------------------- demo configs
+  const CONFIGS = {
+    rails:     { title:'Terminal', anchorLabel:'Terminal', ax:.80, anchor:'right', edges:['l','b','bl'], key:'b', min:{w:480,h:280}, max:{w:1400,h:860}, def:{w:820,h:480}, mode:'clamp', persist:'session', content:'terminal', railsIdle:true },
+    corner:    { title:'Island', anchorLabel:'◖ Midnight City ◗', ax:.30, anchor:'left', edges:[], glyph:'br', min:{w:380,h:600}, max:{w:760,h:900}, def:{w:380,h:600}, mode:'rubber', persist:'disk', content:'island' },
+    detent:    { title:'Quick Commands', anchorLabel:'Commands', ax:.72, anchor:'right', edges:['l','b','bl'], key:'b', min:{w:420,h:300}, max:{w:1200,h:860}, def:{w:640,h:520}, mode:'detent',
+                 presets:[{n:'S',w:460,h:360},{n:'M',w:640,h:520},{n:'L',w:960,h:760}], persist:'disk', content:'commands', railsIdle:true },
+    sym:       { title:'Settings', anchorLabel:'Search', ax:.50, anchor:'center', edges:['l','r','b','bl','br'], key:'b', symmetric:true, min:{w:560,h:360}, max:{w:1400,h:860}, def:{w:960,h:640}, mode:'clamp', persist:'session', content:'settings', railsIdle:true },
+    kbd:       { title:'Process Manager', anchorLabel:'CPU 14%', ax:.84, anchor:'right', edges:['l','b','bl'], key:'b', min:{w:360,h:300}, max:{w:1300,h:860}, def:{w:640,h:520}, mode:'clamp', persist:'disk', content:'process', altKeys:true, railsIdle:true },
+    ghost:     { title:'Process Manager', anchorLabel:'CPU 14%', ax:.84, anchor:'right', edges:['l','b','bl'], key:'b', min:{w:360,h:300}, max:{w:1300,h:860}, def:{w:640,h:520}, mode:'clamp', ghost:true, persist:'session', content:'process', railsIdle:true },
+    tab:       { title:'Speech History', anchorLabel:'Mic', ax:.76, anchor:'right', edges:['b'], tab:true, heightOnly:true, min:{w:560,h:44+120}, max:{w:560,h:44+480}, def:{w:560,h:44+240}, mode:'clamp', step:40, stepBase:44, persist:'session', content:'speech' },
+    fixed:     { title:'Audio', anchorLabel:'Vol 72', ax:.86, anchor:'right', fixed:true, def:{w:560,h:760}, min:{w:560,h:200}, max:{w:560,h:760}, content:'audio' },
+    composite: { title:'Terminal', anchorLabel:'Terminal', ax:.80, anchor:'right', edges:['l','b','bl'], glyph:'bl', min:{w:480,h:280}, max:{w:1400,h:860}, def:{w:820,h:480}, mode:'clamp', magnet:16, persist:'disk', content:'terminal', altKeys:true, railsIdle:true }
+  };
+
+  const demos = {};
+  document.querySelectorAll('.stage[data-demo]').forEach(stage => {
+    const id = stage.closest('section').id;
+    demos[id] = makeDemo(stage, CONFIGS[stage.dataset.demo]);
+  });
+
+  // ---------------------------------------------------------------- engine
+  function makeDemo(stage, o) {
+    const cursorFor = { l:'ew-resize', r:'ew-resize', b:'ns-resize', bl:'nesw-resize', br:'nwse-resize' };
+    stage.innerHTML = `
+      <div class="bar"><span class="b-home">JS</span><span class="b-it">Workspace 1</span><span class="b-sp"></span><span class="b-it">Wi-Fi</span><span class="b-it">EN</span><span class="b-clock">9:41</span>
+        <span class="b-anchor" style="left:${o.ax*100}%">${o.anchorLabel}</span></div>
+      <div class="ghost" hidden><span></span></div>
+      <div class="panel ${o.fixed?'fixed':''} ${o.railsIdle?'rails-idle':''}" data-anchor="${o.anchor}" ${o.altKeys?'tabindex="0"':''} role="group" aria-label="${o.title} panel">
+        <div class="pin-top"></div>${o.anchor!=='center'?`<div class="pin-side pin-${o.anchor}"></div>`:''}
+        <header class="ph"><span class="pt">${o.title}</span><span class="slot"></span><span class="chip"></span></header>
+        <div class="pb">${C[o.content]()}</div>
+        <div class="readout" aria-hidden="true"></div>
+        ${o.altKeys?`<div class="hud" aria-hidden="true"><span><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> width</span><span><kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> height</span><span><kbd>Shift</kbd> ×5</span><span><kbd>Alt</kbd>+<kbd>Home</kbd> reset</span></div>`:''}
+      </div>
+      <div class="fixed-tip" aria-hidden="true">${svgLock.replace('<svg','<svg style="width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:2;vertical-align:-1px"')} Fixed size</div>
+      <div class="legend">${o.fixed?'<span><i class="lg-fixed"></i>fixed edge</span>':'<span><i class="lg-anchor"></i>anchored edge</span><span><i class="lg-edge"></i>resizable edge</span><span><i class="lg-bound"></i>at bound</span>'}</div>
+      <div class="wa-note"></div>
+      <div class="sr" aria-live="polite" aria-atomic="true"></div>`;
+    const panel = stage.querySelector('.panel');
+    const anchorEl = stage.querySelector('.b-anchor');
+    const readout = stage.querySelector('.readout');
+    const chip = stage.querySelector('.chip');
+    const slot = stage.querySelector('.slot');
+    const ghost = stage.querySelector('.ghost');
+    const sr = stage.querySelector('.sr');
+    const waNote = stage.querySelector('.wa-note');
+    const tip = stage.querySelector('.fixed-tip');
+
+    const st = { w:o.def.w, h:o.def.h, drag:null, pending:null, saved:false, readTimer:0, commitTimer:0 };
+    const handles = [];
+
+    // presets outlines
+    const presetEls = (o.presets||[]).map(p => { const d=document.createElement('div'); d.className='preset'; d.innerHTML=`<span>${p.n} · ${p.w}×${p.h}</span>`; stage.insertBefore(d, panel); return {p, el:d}; });
+    if (o.presets) {
+      const seg = document.createElement('span'); seg.className='seg'; seg.setAttribute('role','group'); seg.setAttribute('aria-label','Size preset');
+      seg.innerHTML = o.presets.map((p,i)=>`<button type="button" data-i="${i}" aria-pressed="false" aria-label="${({S:'Small',M:'Medium',L:'Large'})[p.n]} ${p.w} by ${p.h}">${p.n}</button>`).join('');
+      slot.appendChild(seg);
+      seg.addEventListener('click', e => { const b=e.target.closest('button'); if(!b) return; const p=o.presets[+b.dataset.i]; setSize(p.w,p.h,{animate:true,commit:true,show:true}); });
+      seg.addEventListener('pointerover', () => stage.classList.add('preview-presets'));
+      seg.addEventListener('pointerleave', () => { if(!stage.dataset.pin) stage.classList.remove('preview-presets'); });
+    }
+
+    // handles
+    if (!o.fixed) {
+      (o.edges||[]).forEach(dir => {
+        const isKey = dir === o.key;
+        const el = document.createElement(isKey ? 'button' : 'div');
+        el.className = `h h-${dir}`; el.dataset.dir = dir;
+        if (isKey) { el.type='button'; } else el.setAttribute('aria-hidden','true');
+        panel.appendChild(el); handles.push(el);
+      });
+      if (o.glyph) {
+        const g = document.createElement('button'); g.type='button'; g.className=`grip-glyph ${o.glyph}`; g.dataset.dir=o.glyph; g.innerHTML=svgGrip;
+        panel.appendChild(g); handles.push(g);
+      }
+      if (o.tab) {
+        const t = document.createElement('button'); t.type='button'; t.className='pull-tab'; t.dataset.dir='b';
+        panel.appendChild(t); handles.push(t);
+      }
+    } else {
+      ['b','l','r'].forEach(d => { const z=document.createElement('div'); z.className=`fixed-edge ${d}`; z.setAttribute('aria-hidden','true'); panel.appendChild(z);
+        z.addEventListener('pointerdown', e => { const lock=chip; lock.classList.remove('nudge'); void lock.offsetWidth; lock.classList.add('nudge');
+          const r=stage.getBoundingClientRect(); tip.style.left=(e.clientX-r.left+10)+'px'; tip.style.top=(e.clientY-r.top-26)+'px'; tip.classList.add('on');
+          clearTimeout(tip._t); tip._t=setTimeout(()=>tip.classList.remove('on'),1200); }); });
+    }
+    const focusTarget = handles.find(h => h.tagName === 'BUTTON');
+
+    // ---------------- geometry
+    function anchorBox() {
+      const s = stage.getBoundingClientRect(), a = anchorEl.getBoundingClientRect();
+      return { left:a.left-s.left, right:a.right-s.left, cx:(a.left+a.right)/2-s.left };
+    }
+    function limits() {
+      const sw = stage.clientWidth, sh = stage.clientHeight, a = anchorBox(), m = 8;
+      let room = o.anchor==='right' ? a.right-m : o.anchor==='left' ? sw-a.left-m : 2*Math.min(a.cx-m, sw-a.cx-m);
+      const workW = Math.floor(room/S), workH = Math.floor((sh-BAR-GAP-m)/S);
+      const maxW = Math.max(Math.min(o.max.w, workW), Math.min(o.min.w, workW));
+      const maxH = Math.max(Math.min(o.max.h, workH), Math.min(o.min.h, workH));
+      return { minW:Math.min(o.min.w,maxW), minH:Math.min(o.min.h,maxH), maxW, maxH, workW, workH };
+    }
+    function rectFor(w, h) {
+      const a = anchorBox(), W = w*S, H = h*S;
+      const left = o.anchor==='right' ? a.right-W : o.anchor==='left' ? a.left : a.cx-W/2;
+      return { left, top:BAR+GAP, width:W, height:H };
+    }
+    function place(el, w, h) { const r=rectFor(w,h); el.style.left=r.left+'px'; el.style.top=r.top+'px'; el.style.width=r.width+'px'; el.style.height=r.height+'px'; }
+
+    // ---------------- shaping
+    const rub = d => { const c=60; return c*(1-1/(d/c*0.9+1)); };
+    function bound(v, min, max, rubber) {
+      if (v > max) return { v: rubber ? max + rub(v-max) : max, hit:'max' };
+      if (v < min) return { v: rubber ? min - rub(min-v) : min, hit:'min' };
+      return { v, hit:null };
+    }
+    function shape(rw, rh, axW, axH, forKeys) {
+      const L = limits(); let w = rw, h = rh, tag = '';
+      if (o.mode === 'detent' && o.presets) {
+        if (axW && axH) {
+          let best=null, bd=1e9; for (const p of o.presets) { const d=Math.hypot(p.w-w,p.h-h); if (d<bd) { bd=d; best=p; } }
+          if (best && bd < 60) { w=best.w; h=best.h; tag=best.n; }
+        } else if (axW) { for (const p of o.presets) if (Math.abs(p.w-w) < 40) { w=p.w; break; } }
+        else if (axH) { for (const p of o.presets) if (Math.abs(p.h-h) < 40) { h=p.h; break; } }
+      }
+      if (o.step && axH) h = o.stepBase + Math.round((h-o.stepBase)/o.step)*o.step;
+      if (o.magnet) {
+        const dw = Math.abs(w-o.def.w), dh = Math.abs(h-o.def.h);
+        if ((!axW || dw < o.magnet) && (!axH || dh < o.magnet) && (axW||axH)) { if (axW) w=o.def.w; if (axH) h=o.def.h; if (w===o.def.w && h===o.def.h) tag='DEFAULT'; }
+      }
+      const rubber = o.mode==='rubber' && !forKeys;
+      const bw = bound(w, L.minW, L.maxW, rubber), bh = bound(h, L.minH, L.maxH, rubber);
+      return { w:bw.v, h:bh.v, hitw:axW?bw.hit:null, hith:axH?bh.hit:null, tag };
+    }
+    function clampNow() { const L=limits(); return { w:Math.min(Math.max(st.w,L.minW),L.maxW), h:Math.min(Math.max(st.h,L.minH),L.maxH) }; }
+
+    // ---------------- render
+    function render() {
+      place(panel, st.w, st.h);
+      const L = limits();
+      waNote.textContent = o.fixed ? `nominal ${o.def.w}×${o.def.h} · work area ${L.workW}×${L.workH}` : `bounds ${o.min.w}–${o.max.w} × ${o.min.h}–${o.max.h} · work area ${L.workW}×${L.workH}`;
+      presetEls.forEach(({p,el}) => { place(el, Math.min(p.w,L.maxW), Math.min(p.h,L.maxH)); el.classList.toggle('hot', Math.round(st.w)===p.w && Math.round(st.h)===p.h); });
+      if (o.presets) slot.querySelectorAll('button').forEach((b,i)=> b.setAttribute('aria-pressed', String(Math.round(st.w)===o.presets[i].w && Math.round(st.h)===o.presets[i].h)));
+      const label = sizeText(st.w, st.h);
+      if (focusTarget) focusTarget.setAttribute('aria-label', `Resize ${o.title} panel, ${label.replace(' × ',' by ')}. ${o.mode==='detent'?'Arrow keys step presets':o.heightOnly?'Up and Down arrows change rows':'Arrow keys resize, Shift for larger steps'}, Home resets.`);
+      renderChip();
+    }
+    function sizeText(w, h) { return o.heightOnly ? `${Math.round((h-o.stepBase)/o.step)} rows · ${Math.round(h)}` : `${Math.round(w)} × ${Math.round(h)}`; }
+    function renderChip() {
+      if (o.fixed) {
+        const clamped = panel.classList.contains('clamped');
+        chip.className = 'chip lock' + (chip.classList.contains('nudge') ? ' nudge' : '');
+        chip.innerHTML = `${svgLock} ${clamped ? `clamped ${Math.round(st.w)}×${Math.round(st.h)}` : `Fixed ${o.def.w}×${o.def.h}`}`;
+        return;
+      }
+      const atDef = Math.round(st.w)===o.def.w && Math.round(st.h)===o.def.h;
+      if (atDef) chip.innerHTML = 'Default';
+      else if (o.persist==='disk') chip.innerHTML = `${svgDisk} ${st.saved ? 'Remembered' : 'Unsaved'}`;
+      else chip.innerHTML = `${svgClock} This session`;
+      chip.title = atDef ? 'Default size. Double-click an edge to return here.' : o.persist==='disk' ? 'Size is saved and restored next time the panel opens.' : 'Size is kept until JasonShell restarts.';
+    }
+    function showReadout(s, extra) {
+      clearTimeout(st.readTimer);
+      let html = sizeText(s.w, s.h);
+      const hit = s.hitw || s.hith;
+      if (hit) html += `<b>${hit}</b>`;
+      if (s.tag) html += `<em>${s.tag}</em>`;
+      readout.innerHTML = html; readout.classList.add('on');
+      if (!extra) st.readTimer = setTimeout(() => readout.classList.remove('on'), 1100);
+    }
+    function setHits(s) {
+      if (s && s.hitw) panel.dataset.hitw = s.hitw; else delete panel.dataset.hitw;
+      if (s && s.hith) panel.dataset.hith = s.hith; else delete panel.dataset.hith;
+    }
+    function animateOnce(cls) {
+      if (reduced.matches) return;
+      panel.classList.add(cls); clearTimeout(panel._t); panel._t = setTimeout(() => panel.classList.remove(cls), 360);
+    }
+    function setSize(w, h, opt = {}) {
+      if (opt.animate) animateOnce('ease');
+      st.w = w; st.h = h; render();
+      if (opt.show) showReadout({w,h,tag:opt.tag});
+      if (opt.commit) commit();
+    }
+    function commit() {
+      sr.textContent = o.heightOnly ? `${Math.round((st.h-o.stepBase)/o.step)} rows` : `${Math.round(st.w)} by ${Math.round(st.h)}`;
+      if (o.persist === 'disk') {
+        st.saved = true; renderChip();
+        const atDef = Math.round(st.w)===o.def.w && Math.round(st.h)===o.def.h;
+        if (!atDef) { chip.innerHTML = `${svgDisk} Saved`; chip.classList.add('flash'); clearTimeout(chip._t); chip._t = setTimeout(() => { chip.classList.remove('flash'); renderChip(); }, 1300); }
+      }
+    }
+    function reset() { st.saved = true; setHits(null); setSize(o.def.w, o.def.h, {animate:true, show:true, commit:true, tag:'DEFAULT'}); }
+
+    // ---------------- pointer
+    handles.forEach(el => {
+      const dir = el.dataset.dir;
+      el.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        try { el.setPointerCapture(e.pointerId); } catch (_) { /* synthetic pointer */ }
+        st.drag = { el, dir, id:e.pointerId, x:e.clientX, y:e.clientY, w:st.w, h:st.h };
+        el.classList.add('active'); stage.classList.add('is-dragging');
+        document.documentElement.style.cursor = cursorFor[dir];
+        if (o.ghost) { ghost.hidden = false; place(ghost, st.w, st.h); ghost.querySelector('span').textContent = sizeText(st.w, st.h); }
+        showReadout({w:st.w,h:st.h}, true);
+      });
+      el.addEventListener('pointermove', e => {
+        const d = st.drag; if (!d || d.id !== e.pointerId) return;
+        const axW = /[lr]/.test(dir) && !o.heightOnly, axH = dir.includes('b');
+        let dw = (e.clientX - d.x) / S; if (dir.includes('l')) dw = -dw; if (o.symmetric) dw *= 2;
+        const dh = (e.clientY - d.y) / S;
+        const s = shape(axW ? d.w + dw : d.w, axH ? d.h + dh : d.h, axW, axH, false);
+        setHits(s);
+        if (o.ghost) { st.pending = s; place(ghost, s.w, s.h); ghost.querySelector('span').textContent = sizeText(s.w, s.h); }
+        else { st.w = s.w; st.h = s.h; render(); }
+        showReadout(s, true);
+      });
+      const end = (e, cancel) => {
+        const d = st.drag; if (!d || (e && d.id !== e.pointerId)) return;
+        st.drag = null; el.classList.remove('active'); stage.classList.remove('is-dragging');
+        document.documentElement.style.cursor = '';
+        try { el.releasePointerCapture(d.id); } catch (_) {}
+        setHits(null);
+        if (cancel) { ghost.hidden = true; st.pending = null; st.w = d.w; st.h = d.h; render(); showReadout({w:st.w,h:st.h,tag:'CANCELLED'}); return; }
+        if (o.ghost && st.pending) { ghost.hidden = true; animateOnce('ease'); st.w = st.pending.w; st.h = st.pending.h; st.pending = null; render(); }
+        if (o.mode === 'rubber') { const c = clampNow(); if (c.w !== st.w || c.h !== st.h) { animateOnce('settle'); st.w = c.w; st.h = c.h; render(); } }
+        st.w = Math.round(st.w); st.h = Math.round(st.h); render();
+        showReadout({w:st.w,h:st.h});
+        if (st.w !== d.w || st.h !== d.h) commit();
+      };
+      el.addEventListener('pointerup', e => end(e, false));
+      el.addEventListener('pointercancel', e => end(e, true));
+      el.addEventListener('lostpointercapture', e => { if (st.drag && st.drag.el === el) end(e, false); });
+      el._cancel = () => end(null, true);
+      el.addEventListener('dblclick', e => { e.preventDefault(); reset(); });
+      if (el.tagName === 'BUTTON') el.addEventListener('keydown', e => keyResize(e, false));
+    });
+
+    // ---------------- keyboard
+    function keyResize(e, needAlt) {
+      if (o.fixed) return;
+      if (needAlt && !e.altKey) return;
+      if (e.ctrlKey || e.metaKey) return;
+      const k = e.key, big = e.shiftKey ? 100 : 20;
+      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(k)) return;
+      e.preventDefault(); e.stopPropagation();
+      if (st.drag) return;
+      if (k === 'Home') { reset(); return; }
+      const L = limits();
+      let w = st.w, h = st.h, axW = false, axH = false;
+      if (k === 'End') { w = L.maxW; h = L.maxH; axW = !o.heightOnly; axH = true; if (o.heightOnly) w = st.w; }
+      else if (o.mode === 'detent' && o.presets) {
+        const idx = o.presets.findIndex(p => p.w===Math.round(st.w) && p.h===Math.round(st.h));
+        const area = st.w*st.h; let i;
+        if (k==='ArrowRight'||k==='ArrowDown') i = idx>=0 ? Math.min(idx+1,o.presets.length-1) : o.presets.findIndex(p=>p.w*p.h>area);
+        else i = idx>=0 ? Math.max(idx-1,0) : [...o.presets].map((p,j)=>[p,j]).filter(([p])=>p.w*p.h<area).map(([,j])=>j).pop();
+        if (i == null || i < 0) i = k==='ArrowRight'||k==='ArrowDown' ? o.presets.length-1 : 0;
+        const p = o.presets[i]; setSize(p.w, p.h, {animate:true, show:true, tag:p.n}); scheduleCommit(); return;
+      } else if (o.heightOnly) {
+        if (k==='ArrowDown') h += o.step; else if (k==='ArrowUp') h -= o.step; else return;
+        axH = true;
+      } else {
+        // horizontal arrows move the FREE edge: a right-anchored panel grows with Left
+        const wider = o.anchor === 'right' ? 'ArrowLeft' : 'ArrowRight';
+        const narrower = wider === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft';
+        if (k===wider) { w += big; axW = true; } if (k===narrower) { w -= big; axW = true; }
+        if (k==='ArrowDown') { h += big; axH = true; } if (k==='ArrowUp') { h -= big; axH = true; }
+      }
+      const s = shape(w, h, axW, axH, true);
+      setHits(s); clearTimeout(st.hitT); st.hitT = setTimeout(() => setHits(null), 500);
+      st.w = Math.round(s.w); st.h = Math.round(s.h); render(); showReadout(s);
+      scheduleCommit();
+    }
+    function scheduleCommit() { clearTimeout(st.commitTimer); st.commitTimer = setTimeout(commit, 400); }
+    if (o.altKeys) {
+      panel.addEventListener('keydown', e => { if (e.target === panel || panel.contains(e.target)) { if (e.altKey) keyResize(e, true); } });
+      panel.addEventListener('focusin', () => panel.classList.add('kbd-focus'));
+      panel.addEventListener('focusout', e => { if (!panel.contains(e.relatedTarget)) panel.classList.remove('kbd-focus'); });
+      panel.addEventListener('pointerdown', e => { if (!e.target.closest('.h,.grip-glyph,button')) panel.focus({preventScroll:true}); });
+    }
+
+    // ---------------- relayout
+    function relayout() {
+      if (o.fixed) {
+        const L = limits(); const h = Math.min(o.def.h, L.workH), w = Math.min(o.def.w, L.workW);
+        panel.classList.toggle('clamped', h < o.def.h || w < o.def.w);
+        st.w = w; st.h = h; render(); return;
+      }
+      if (st.drag) return;
+      const c = clampNow(); st.w = c.w; st.h = c.h; render();
+    }
+    new ResizeObserver(relayout).observe(stage);
+    relayout();
+
+    return {
+      reset() { st.saved = false; if (o.fixed) { relayout(); return; } setHits(null); setSize(o.def.w, o.def.h, {animate:true}); },
+      cancel() { handles.forEach(h => { if (st.drag && st.drag.el === h) h._cancel(); }); },
+      focus() { panel.focus(); },
+      stage
+    };
+  }
+
+  // ---------------------------------------------------------------- page controls
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') Object.values(demos).forEach(d => d.cancel()); });
+  document.getElementById('zones').addEventListener('click', e => {
+    const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+    e.currentTarget.setAttribute('aria-pressed', String(on)); document.body.classList.toggle('show-zones', on);
+  });
+  document.getElementById('resetAll').addEventListener('click', () => Object.values(demos).forEach(d => d.reset()));
+  document.querySelectorAll('[data-reset]').forEach(b => b.addEventListener('click', () => demos[b.dataset.reset].reset()));
+  document.querySelectorAll('[data-focus]').forEach(b => b.addEventListener('click', () => demos[b.dataset.focus].focus()));
+  document.querySelectorAll('[data-short]').forEach(b => b.addEventListener('click', () => {
+    const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on));
+    demos[b.dataset.short].stage.classList.toggle('short', on);
+  }));
+  document.querySelectorAll('[data-preview]').forEach(b => b.addEventListener('click', () => {
+    const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on));
+    const s = demos[b.dataset.preview].stage; s.classList.toggle('preview-presets', on); if (on) s.dataset.pin = '1'; else delete s.dataset.pin;
+  }));
+})();
+</script>
+</body>
+</html>

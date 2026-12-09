@@ -15,6 +15,7 @@
     "allow-kill-process",
     "allow-list-processes",
     "allow-list-taskbar-process-windows",
+    "allow-set-panel-geometry",
     "allow-set-process-manager-tab",
     "allow-subscribe-state",
     "allow-surface-closed-ack",

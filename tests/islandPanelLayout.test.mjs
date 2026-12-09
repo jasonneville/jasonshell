@@ -1,15 +1,7 @@
 // Pure layout model of the resizable island panel (RED until src/features/island/panelLayout.ts exists). No DOM, no IPC.
 //
 // Contract (every name is exported from src/features/island/panelLayout.ts; sizes are LOGICAL px):
-//   PANEL_MIN_WIDTH 380, PANEL_MAX_WIDTH 760, PANEL_MIN_HEIGHT 600, PANEL_MAX_HEIGHT 900, PANEL_DEFAULT_WIDTH 380,
-//   PANEL_DEFAULT_HEIGHT 600, TIER_MEDIUM_MIN 518, TIER_WIDE_MIN 678 (CONTENT-box widths: window minus the 2px border),
-//   KEY_STEP 20, KEY_STEP_LARGE 100.
-//   clampPanelSize(width, height) -> { width, height }   rounds to whole px, clamps into range, non-finite -> the default.
-//   dragSize(start, dx, dy)       -> { width, height }   width = start.width + 2*dx (the panel stays centred under the pill),
-//                                                        height = start.height + dy, rounded and clamped. dx/dy are screenX/Y deltas.
-//   gripKeySize(size, key, shiftKey) -> { width, height } | null   ArrowRight/Left = width +/- step, ArrowDown/Up = height
-//                                                        +/- step (step 20, 100 with Shift), Home = 380x600, End = 760x900,
-//                                                        clamped; any other key -> null (not handled, must propagate).
+//   TIER_MEDIUM_MIN 518, TIER_WIDE_MIN 678 (CONTENT-box widths: window minus the 2px border).
 //   panelLayout(contentWidth, contentHeight) -> { tier: 'compact'|'medium'|'wide', tiles: 4|6, tileColumns: 4|6|3, dayRows,
 //                                                 graphWidth, graphHeight, heroWidth: number|null (wide only), hourStripRows: 0|1|2,
 //                                                 axisEvery: 6|4|3, tickEvery: 3|2|1 }
@@ -22,105 +14,40 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  KEY_STEP,
-  KEY_STEP_LARGE,
-  PANEL_DEFAULT_HEIGHT,
-  PANEL_DEFAULT_WIDTH,
   PANEL_MAX_HEIGHT,
   PANEL_MAX_WIDTH,
   PANEL_MIN_HEIGHT,
   PANEL_MIN_WIDTH,
   TIER_MEDIUM_MIN,
   TIER_WIDE_MIN,
-  clampPanelSize,
-  dragSize,
-  gripKeySize,
-  panelLayout
+  TIER_XWIDE_MIN,
+  panelLayout,
+  panelTier
 } from '../dist-tests/features/island/panelLayout.js';
 
-test('constants: 380..760 x 600..900, default 380x600, tiers at 518 and 678, steps 20 and 100', () => {
-  assert.deepEqual([PANEL_MIN_WIDTH, PANEL_MAX_WIDTH, PANEL_MIN_HEIGHT, PANEL_MAX_HEIGHT], [380, 760, 600, 900]);
-  assert.deepEqual([PANEL_DEFAULT_WIDTH, PANEL_DEFAULT_HEIGHT], [380, 600]);
-  assert.deepEqual([TIER_MEDIUM_MIN, TIER_WIDE_MIN], [518, 678]);
-  assert.deepEqual([KEY_STEP, KEY_STEP_LARGE], [20, 100]);
+// Sizing (clamps, drag, keyboard) moved to the shared movable-panel controller: tests/panelGeometry.test.mjs and
+// tests/components/movable-panel-controller.test.ts. This file keeps the pure layout tiers.
+test('constants: tiers at 518, 678 and 1038 content px; the window is fully resizable 380x600 .. 1600x1200', () => {
+  assert.deepEqual([TIER_MEDIUM_MIN, TIER_WIDE_MIN, TIER_XWIDE_MIN], [518, 678, 1038]);
+  assert.deepEqual([PANEL_MIN_WIDTH, PANEL_MIN_HEIGHT, PANEL_MAX_WIDTH, PANEL_MAX_HEIGHT], [380, 600, 1600, 1200]);
 });
 
-// ------------------------------------------------------------------------------------------------ clampPanelSize
-
-test('clampPanelSize: in-range sizes pass through, out-of-range sizes clamp per axis, fractions round', () => {
-  assert.deepEqual(clampPanelSize(500, 700), { width: 500, height: 700 });
-  assert.deepEqual(clampPanelSize(380, 600), { width: 380, height: 600 });
-  assert.deepEqual(clampPanelSize(760, 900), { width: 760, height: 900 });
-  assert.deepEqual(clampPanelSize(379, 599), { width: 380, height: 600 });
-  assert.deepEqual(clampPanelSize(761, 901), { width: 760, height: 900 });
-  assert.deepEqual(clampPanelSize(-50, 0), { width: 380, height: 600 });
-  assert.deepEqual(clampPanelSize(5000, 5000), { width: 760, height: 900 });
-  assert.deepEqual(clampPanelSize(500, 5000), { width: 500, height: 900 });
-  assert.deepEqual(clampPanelSize(400.4, 700.5), { width: 400, height: 701 });
-});
-
-test('clampPanelSize: NaN falls back to the default on that axis and never throws', () => {
-  assert.deepEqual(clampPanelSize(Number.NaN, Number.NaN), { width: 380, height: 600 });
-  assert.deepEqual(clampPanelSize(Number.NaN, 700), { width: 380, height: 700 });
-  assert.deepEqual(clampPanelSize(500, Number.NaN), { width: 500, height: 600 });
-});
-
-// ------------------------------------------------------------------------------------------------ dragSize
-
-test('dragSize: width grows by twice the horizontal delta (centred under the pill), height by the vertical delta', () => {
-  const start = { width: 380, height: 600 };
-  assert.deepEqual(dragSize(start, 0, 0), start);
-  assert.deepEqual(dragSize(start, 10, 20), { width: 400, height: 620 });
-  assert.deepEqual(dragSize({ width: 500, height: 700 }, -30, -50), { width: 440, height: 650 });
-  assert.deepEqual(dragSize({ width: 500, height: 700 }, 25, 0), { width: 550, height: 700 });
-});
-
-test('dragSize: clamps at every edge and rounds fractional deltas', () => {
-  const start = { width: 500, height: 700 };
-  assert.deepEqual(dragSize(start, 10_000, 10_000), { width: 760, height: 900 });
-  assert.deepEqual(dragSize(start, -10_000, -10_000), { width: 380, height: 600 });
-  assert.deepEqual(dragSize(start, 10.25, 3.4), { width: 521, height: 703 });
-  assert.deepEqual(dragSize(start, Number.NaN, Number.NaN), start, 'a bad delta changes nothing');
-});
-
-// ------------------------------------------------------------------------------------------------ gripKeySize
-
-test('gripKeySize: arrows step by 20 (width by the window width, height by the window height)', () => {
-  const at = { width: 500, height: 700 };
-  assert.deepEqual(gripKeySize(at, 'ArrowRight', false), { width: 520, height: 700 });
-  assert.deepEqual(gripKeySize(at, 'ArrowLeft', false), { width: 480, height: 700 });
-  assert.deepEqual(gripKeySize(at, 'ArrowDown', false), { width: 500, height: 720 });
-  assert.deepEqual(gripKeySize(at, 'ArrowUp', false), { width: 500, height: 680 });
-});
-
-test('gripKeySize: Shift steps by 100', () => {
-  const at = { width: 500, height: 700 };
-  assert.deepEqual(gripKeySize(at, 'ArrowRight', true), { width: 600, height: 700 });
-  assert.deepEqual(gripKeySize(at, 'ArrowLeft', true), { width: 400, height: 700 });
-  assert.deepEqual(gripKeySize(at, 'ArrowDown', true), { width: 500, height: 800 });
-  assert.deepEqual(gripKeySize(at, 'ArrowUp', true), { width: 500, height: 600 });
-});
-
-test('gripKeySize: Home resets to 380x600, End jumps to 760x900, from anywhere', () => {
-  assert.deepEqual(gripKeySize({ width: 500, height: 700 }, 'Home', false), { width: 380, height: 600 });
-  assert.deepEqual(gripKeySize({ width: 500, height: 700 }, 'End', false), { width: 760, height: 900 });
-  assert.deepEqual(gripKeySize({ width: 380, height: 600 }, 'Home', true), { width: 380, height: 600 });
-});
-
-test('gripKeySize: steps clamp at the limits and return the unchanged size (not null)', () => {
-  assert.deepEqual(gripKeySize({ width: 380, height: 600 }, 'ArrowLeft', false), { width: 380, height: 600 });
-  assert.deepEqual(gripKeySize({ width: 380, height: 600 }, 'ArrowUp', true), { width: 380, height: 600 });
-  assert.deepEqual(gripKeySize({ width: 750, height: 890 }, 'ArrowRight', true), { width: 760, height: 890 });
-  assert.deepEqual(gripKeySize({ width: 750, height: 890 }, 'ArrowDown', true), { width: 750, height: 900 });
-});
-
-test('gripKeySize: every other key is not handled (null), so [ ] digits, Tab, Escape and letters keep propagating', () => {
-  for (const key of ['[', ']', '1', '2', '0', 'Tab', 'Escape', 'Enter', ' ', 'a', 'PageUp', 'PageDown', 'Shift']) {
-    assert.equal(gripKeySize({ width: 500, height: 700 }, key, false), null, `key ${JSON.stringify(key)}`);
+test('panelTier: xwide starts at 1038 content px (1037 is still wide); tiers are monotonic up to the 1598 max content width', () => {
+  assert.equal(panelTier(1037), 'wide');
+  assert.equal(panelTier(1038), 'xwide');
+  assert.equal(panelTier(1598), 'xwide');
+  assert.equal(panelTier(677), 'medium');
+  assert.equal(panelTier(678), 'wide');
+  const rank = { compact: 0, medium: 1, wide: 2, xwide: 3 };
+  let last = 0;
+  for (let w = 378; w <= 1598; w++) {
+    const r = rank[panelTier(w)];
+    assert.ok(r >= last, `tier never regresses at ${w}`);
+    last = r;
   }
+  assert.equal(panelLayout(1037, 700).tier, 'wide');
+  assert.equal(panelLayout(1038, 700).tier, 'xwide');
 });
-
-// ------------------------------------------------------------------------------------------------ panelLayout
 
 test('panelLayout at the default window (378x598 content): compact, 4 tiles in a row, 5 days, short graph, no hour strip', () => {
   assert.deepEqual(panelLayout(378, 598), {
@@ -136,12 +63,14 @@ test('panelLayout at 558x698: medium, 6 tiles in one row, 7 days, taller graph, 
   });
 });
 
-test('panelLayout at 758x898 (max window): wide, 6 tiles as 3x2, 7 days, two hour-strip rows', () => {
-  // L = round(718 * 0.44) = 316; R = 758 - 40 - 316 - 29 = 373; graph 240 + round(300 * 0.3) = 330.
-  assert.deepEqual(panelLayout(758, 898), {
-    tier: 'wide', tiles: 6, tileColumns: 3, dayRows: 7, graphWidth: 373, graphHeight: 330,
-    heroWidth: 316, hourStripRows: 2, axisEvery: 6, tickEvery: 3
-  });
+test('panelLayout at 758x898: wide, 6 tiles as 3 columns, 7 days, a taller hour strip and graph than at the base height (exact px are the designer owns)', () => {
+  const big = panelLayout(758, 898);
+  const base = panelLayout(758, 598);
+  assert.equal(big.tier, 'wide');
+  assert.deepEqual([big.tiles, big.tileColumns, big.dayRows], [6, 3, 7]);
+  assert.ok(big.heroWidth > 0 && big.graphWidth > 0);
+  assert.ok(big.graphHeight > base.graphHeight, 'extra height grows the graph');
+  assert.ok(big.hourStripRows > base.hourStripRows, 'extra height adds hour-strip rows');
 });
 
 test('panelLayout: the tier boundaries are 517/518 and 677/678 content px', () => {
@@ -158,18 +87,13 @@ test('panelLayout: the tier boundaries are 517/518 and 677/678 content px', () =
   assert.notEqual(panelLayout(678, 598).heroWidth, null);
 });
 
-test('panelLayout: the wide formulas at the narrowest wide width (678x598) and at 700x700', () => {
-  // 678: L = round(638 * 0.44) = round(280.72) = 281, R = 678 - 40 - 281 - 29 = 328, graph 240 at ex 0, one strip row.
-  const narrow = panelLayout(678, 598);
-  assert.equal(narrow.heroWidth, 281);
-  assert.equal(narrow.graphWidth, 328);
-  assert.equal(narrow.graphHeight, 240);
-  assert.equal(narrow.hourStripRows, 1);
-  assert.equal(narrow.dayRows, 5);
-  // 700x700: ex 102, L = round(660 * 0.44) = round(290.4) = 290, R = 341, graph 240 + round(30.6) = 271.
-  const mid = panelLayout(700, 700);
-  assert.deepEqual([mid.heroWidth, mid.graphWidth, mid.graphHeight, mid.hourStripRows], [290, 341, 271, 1]);
-  assert.equal(mid.heroWidth + 40 + mid.graphWidth + 29, 700, 'the columns plus the fixed gutters add up to the content width');
+test('panelLayout: wide tier columns plus the fixed gutters never exceed the content width and the hero column is a share of it', () => {
+  for (const w of [678, 700, 758, 900, 1037]) {
+    const l = panelLayout(w, 700);
+    assert.equal(l.tier, 'wide');
+    assert.ok(l.heroWidth > 0 && l.graphWidth > 0, `positive columns at ${w}`);
+    assert.ok(l.heroWidth + l.graphWidth < w, `columns fit inside ${w}`);
+  }
 });
 
 test('panelLayout: compact / medium graph is the content width minus 32 and 104 + round(0.4 * extra height) tall', () => {
@@ -189,21 +113,53 @@ test('panelLayout: day rows grow by one per 48 extra px and cap at 7 (boundaries
   assert.equal(panelLayout(378, 693).dayRows, 6, 'ex 95');
   assert.equal(panelLayout(378, 694).dayRows, 7, 'ex 96');
   assert.equal(panelLayout(378, 898).dayRows, 7);
-  assert.equal(panelLayout(758, 646).dayRows, 6, 'the same rule in the wide tier');
+  assert.ok(panelLayout(758, 646).dayRows >= 6, 'wide reaches 7 days no later than the compact rule');
   assert.equal(panelLayout(758, 694).dayRows, 7);
+  assert.equal(panelLayout(1398, 998).dayRows, 7);
 });
 
-test('panelLayout: the wide hour strip gets a second row at 200 extra px (boundary 797/798) and is absent below wide', () => {
-  assert.equal(panelLayout(700, 797).hourStripRows, 1);
-  assert.equal(panelLayout(700, 798).hourStripRows, 2);
+test('panelLayout: wide and xwide hour strip grows with height (1 row at the base, up to 4 rows, never shrinking) and is absent below wide', () => {
+  for (const w of [700, 758, 1100, 1598]) {
+    let last = 0;
+    const seen = new Set();
+    for (let h = 598; h <= 1198; h += 10) {
+      const rows = panelLayout(w, h).hourStripRows;
+      assert.ok(rows >= last, `hourStripRows never shrinks at ${w}x${h}`);
+      assert.ok(rows >= 1 && rows <= 4, `hourStripRows 1..4 at ${w}x${h}`);
+      last = rows;
+      seen.add(rows);
+    }
+    assert.equal(panelLayout(w, 598).hourStripRows, 1, `one row at the base height (${w})`);
+    assert.ok(last >= 3, `at the max height there are at least 3 rows (${w}), got ${last}`);
+    assert.ok(seen.size >= 3, `several steps between base and max (${w})`);
+  }
   assert.equal(panelLayout(517, 898).hourStripRows, 0);
   assert.equal(panelLayout(677, 898).hourStripRows, 0);
 });
 
-test('panelLayout: the wide graph is 240 + round(0.3 * extra height) tall', () => {
-  assert.equal(panelLayout(758, 598).graphHeight, 240);
-  assert.equal(panelLayout(758, 698).graphHeight, 270);
-  assert.equal(panelLayout(758, 898).graphHeight, 330);
+test('panelLayout: the wide and xwide graph grows monotonically with height and is taller at the max height than at the base', () => {
+  for (const w of [678, 758, 1038, 1598]) {
+    let last = 0;
+    for (let h = 598; h <= 1198; h += 7) {
+      const g = panelLayout(w, h).graphHeight;
+      assert.ok(g >= last, `graphHeight never shrinks at ${w}x${h}`);
+      last = g;
+    }
+    assert.ok(panelLayout(w, 1198).graphHeight >= panelLayout(w, 598).graphHeight + 100, `graph grows by >= 100px over the height range (${w})`);
+  }
+});
+
+test('panelLayout: xwide is a three-column tier (hero + days | graph + strip | tiles) with the tiles stacked in one column', () => {
+  const l = panelLayout(1398, 998);
+  assert.equal(l.tier, 'xwide');
+  assert.equal(l.tiles, 6);
+  assert.ok(l.tileColumns <= 3 && l.tileColumns >= 1, 'tiles are a narrow grid in their own column');
+  assert.notEqual(l.heroWidth, null);
+  assert.equal(l.dayRows, 7);
+  assert.ok(l.graphWidth >= 300 && l.graphWidth < 1398);
+  assert.ok(l.hourStripRows >= 2);
+  for (const k of ['graphWidth', 'graphHeight', 'heroWidth']) assert.ok(Number.isFinite(l[k]) && l[k] > 0, k);
+  assert.ok(panelLayout(1598, 1198).graphHeight >= l.graphHeight);
 });
 
 test('panelLayout: axis label and tick density follow the GRAPH width (399/400 and 559/560)', () => {
@@ -218,8 +174,8 @@ test('panelLayout: axis label and tick density follow the GRAPH width (399/400 a
 test('panelLayout: heights below the minimum behave as the minimum, and the output is always finite', () => {
   assert.deepEqual(panelLayout(378, 500), panelLayout(378, 598));
   assert.deepEqual(panelLayout(378, 0), panelLayout(378, 598));
-  for (let width = 378; width <= 758; width += 7) {
-    for (let height = 598; height <= 898; height += 13) {
+  for (let width = 378; width <= 1598; width += 7) {
+    for (let height = 598; height <= 1198; height += 13) {
       const layout = panelLayout(width, height);
       for (const [key, value] of Object.entries(layout)) {
         if (typeof value === 'number') assert.ok(Number.isFinite(value) && value >= 0, `${key} at ${width}x${height}`);

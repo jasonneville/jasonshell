@@ -14,6 +14,12 @@
 //! Usage (driver: `node scripts/perf-window-memory.mjs`):
 //!   window_memory_harness --profile <dir> [--windows N] [--labels a,b,c] [--settle-ms 8000]
 //!                         [--resample-ms 8000] [--destroy-to K] [--scenario name]
+//!                         [--set-invisible] [--memory-target low|normal]
+//!
+//! `--set-invisible` calls the controller's `SetIsVisible(false)` on every window once it loaded and
+//! `--memory-target low` sets `MemoryUsageTargetLevel` LOW, both exactly like the shell does for a hidden
+//! lazy window (docs/audits/2026-12-08-webview-footprint.md section 7). Every sample also carries a
+//! per-process-type split of the WebView2 tree (`byType`: browser, gpu, renderer, utility, crashpad).
 #![cfg(windows)]
 use std::{
     collections::{BTreeMap, HashMap},
@@ -91,6 +97,8 @@ struct Args {
     resample: Duration,
     destroy_to: Option<usize>,
     scenario: String,
+    set_invisible: bool,
+    memory_low: Option<bool>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -123,6 +131,14 @@ fn parse_args() -> Result<Args, String> {
                 args.destroy_to = Some(value()?.parse().map_err(|_| "bad --destroy-to")?)
             }
             "--scenario" => args.scenario = value()?,
+            "--set-invisible" => args.set_invisible = true,
+            "--memory-target" => {
+                args.memory_low = Some(match value()?.as_str() {
+                    "low" => true,
+                    "normal" => false,
+                    _ => return Err("--memory-target is low or normal".into()),
+                })
+            }
             other => return Err(format!("unknown flag {other}")),
         }
     }
@@ -153,6 +169,8 @@ struct Sample {
     working_set_bytes: u64,
     by_exe: BTreeMap<String, (usize, u64)>,
     host_private_bytes: u64,
+    /// `(pid, exe, private bytes)` of every process in the tree, for the per-type split.
+    procs: Vec<(u32, String, u64)>,
 }
 
 fn exe_name(entry: &PROCESSENTRY32W) -> String {
@@ -233,6 +251,7 @@ fn sample_tree() -> Result<Sample, String> {
         if pid == own {
             sample.host_private_bytes = private;
         }
+        sample.procs.push((pid, name.clone(), private));
         let slot = sample.by_exe.entry(name).or_insert((0, 0));
         slot.0 += 1;
         slot.1 += private;
@@ -240,8 +259,75 @@ fn sample_tree() -> Result<Sample, String> {
     Ok(sample)
 }
 
+/// Splits the WebView2 processes by Chromium process type (`--type=` on the command line; none is the
+/// browser process). Reads the command lines through one read-only PowerShell CIM query; any failure
+/// yields an empty split rather than a failed run.
+fn split_by_type(sample: &Sample) -> BTreeMap<String, (usize, u64)> {
+    let pids: Vec<String> = sample
+        .procs
+        .iter()
+        .filter(|(_, name, _)| name == "msedgewebview2.exe")
+        .map(|(pid, _, _)| pid.to_string())
+        .collect();
+    let mut split = BTreeMap::new();
+    if pids.is_empty() {
+        return split;
+    }
+    let script = format!(
+        "Get-CimInstance Win32_Process | Where-Object {{ @({}) -contains $_.ProcessId }} | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress",
+        pids.join(",")
+    );
+    let Ok(output) = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+    else {
+        return split;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text.trim()) else {
+        return split;
+    };
+    let rows = match parsed {
+        serde_json::Value::Array(rows) => rows,
+        single @ serde_json::Value::Object(_) => vec![single],
+        _ => Vec::new(),
+    };
+    let mut kinds: HashMap<u32, String> = HashMap::new();
+    for row in rows {
+        let (Some(pid), Some(line)) = (row["ProcessId"].as_u64(), row["CommandLine"].as_str())
+        else {
+            continue;
+        };
+        let kind = line
+            .split_whitespace()
+            .find_map(|part| part.strip_prefix("--type="))
+            .map_or("browser", |kind| match kind {
+                "gpu-process" => "gpu",
+                "renderer" => "renderer",
+                "utility" => "utility",
+                "crashpad-handler" => "crashpad",
+                other => other,
+            });
+        if let Ok(pid) = u32::try_from(pid) {
+            kinds.insert(pid, kind.to_owned());
+        }
+    }
+    for (pid, name, private) in &sample.procs {
+        if name != "msedgewebview2.exe" {
+            continue;
+        }
+        let kind = kinds.get(pid).cloned().unwrap_or_else(|| "unknown".into());
+        let slot = split.entry(kind).or_insert((0, 0));
+        slot.0 += 1;
+        slot.1 += private;
+    }
+    split
+}
+
 fn sample_json(stage: &str, windows: usize, sample: &Sample) -> serde_json::Value {
+    let by_type = split_by_type(sample);
     serde_json::json!({
+        "byType": by_type.iter().map(|(name, (count, bytes))| (name.clone(), serde_json::json!({"count": count, "privateBytes": bytes}))).collect::<serde_json::Map<_, _>>(),
         "stage": stage,
         "windows": windows,
         "processes": sample.processes,
@@ -251,6 +337,33 @@ fn sample_json(stage: &str, windows: usize, sample: &Sample) -> serde_json::Valu
         "webview2PrivateBytes": sample.private_bytes - sample.host_private_bytes,
         "byExe": sample.by_exe.iter().map(|(name, (count, bytes))| (name.clone(), serde_json::json!({"count": count, "privateBytes": bytes}))).collect::<serde_json::Map<_, _>>(),
     })
+}
+
+/// Applies the shell's hidden-window residency (`lazy_windows.rs`) to a loaded harness window.
+fn apply_residency(window: &WebviewWindow, set_invisible: bool, memory_low: Option<bool>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL,
+    };
+    use windows::core::Interface;
+    let _ = window.with_webview(move |platform| {
+        // SAFETY: the controller belongs to this live window and the closure runs on its UI thread.
+        unsafe {
+            let controller = platform.controller();
+            if set_invisible {
+                let _ = controller.SetIsVisible(false);
+            }
+            if let Some(low) = memory_low {
+                let _ = controller
+                    .CoreWebView2()
+                    .and_then(|core| core.cast::<ICoreWebView2_19>())
+                    .and_then(|core| {
+                        core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL(
+                            i32::from(low),
+                        ))
+                    });
+            }
+        }
+    });
 }
 
 fn build_window(
@@ -309,6 +422,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let all_loaded = loaded.load(Ordering::SeqCst) >= expected;
                     let load_ms = started.elapsed().as_millis() as u64;
+                    if args.set_invisible || args.memory_low.is_some() {
+                        for window in &windows {
+                            apply_residency(window, args.set_invisible, args.memory_low);
+                        }
+                    }
                     let mut stages = Vec::new();
                     std::thread::sleep(args.settle);
                     if let Ok(sample) = sample_tree() {
@@ -334,6 +452,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "loadMs": load_ms,
                         "settleMs": args.settle.as_millis() as u64,
                         "resampleMs": args.resample.as_millis() as u64,
+                        "setInvisible": args.set_invisible,
+                        "memoryTargetLow": args.memory_low,
                         "stages": stages,
                     }));
                     handle.exit(0);

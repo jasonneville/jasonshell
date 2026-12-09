@@ -248,8 +248,7 @@
   flex: 0 0 auto;
   gap: var(--js-space-2);
   justify-content: space-between;
-  /* Clears the resize grip in the corner. */
-  padding: var(--js-space-1) var(--js-space-4) 0 var(--js-space-1);
+  padding: var(--js-space-1) var(--js-space-1) 0;
 }
 
 .search-panel-footer-hint {
@@ -415,38 +414,23 @@
   place-items: center;
 }
 
-.search-resize-grip {
-  background: transparent;
-  border: 0;
-  bottom: 0;
-  cursor: nwse-resize;
-  height: var(--js-target-min);
-  padding: 0;
-  position: absolute;
-  right: 0;
-  width: var(--js-target-min);
-}
-
-.result-row:focus-visible,
-.search-resize-grip:focus-visible {
+.result-row:focus-visible {
   outline-offset: -2px;
 }
 
-.search-resize-grip::after {
-  border-bottom: 2px solid var(--js-color-text-muted);
-  border-right: 2px solid var(--js-color-text-muted);
-  bottom: 0.28rem;
-  content: "";
-  height: 0.45rem;
-  opacity: 0.75;
-  position: absolute;
-  right: 0.28rem;
-  width: 0.45rem;
+/* Centered: the movable-panel header strip runs full-bleed across the top of the padded panel. */
+.search-panel > .ph-strip {
+  border-radius: var(--js-radius-lg) var(--js-radius-lg) 0 0;
+  margin: calc(var(--js-space-3) * -1) calc(var(--js-space-3) * -1) 0;
 }
 
 @media (max-width: 420px) {
   .search-panel {
     padding: var(--js-space-2);
+  }
+
+  .search-panel > .ph-strip {
+    margin: calc(var(--js-space-2) * -1) calc(var(--js-space-2) * -1) 0;
   }
 
   /* Wrapped rows are taller than the minimum track, which is all a scrolling list would give them. */

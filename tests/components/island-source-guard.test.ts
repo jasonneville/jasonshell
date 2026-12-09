@@ -13,7 +13,8 @@ const sources = [
   ...walk(join(root, 'src/components/island'), '.svelte'),
   ...walk(join(root, 'src/components/island'), '.ts'),
   ...walk(join(root, 'src/features/island'), '.ts'),
-  join(root, 'src/lib/islandPanel.ts')
+  join(root, 'src/lib/islandPanel.ts'),
+  join(root, 'src/lib/panelGeometryIpc.ts')
 ].filter(existsSync);
 const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/<!--[\s\S]*?-->/g, '');
 
@@ -34,8 +35,7 @@ describe('island renderer source guard', () => {
     [/from\s+['"]@tauri-apps\/api\/core['"]/, 'a direct @tauri-apps/api/core import'],
     [/saveUiState|save_ui_state|uiState\(\)\.save\(/, 'the generic UI-state writer'],
     [/localStorage/, 'panel-owned storage'],
-    [/startResizeDragging/, 'the OS resize border (the panel resizes through resize_island_panel)'],
-    [/radar/i, 'radar (it is out of the product: no pill, tile, metric or string)']
+    [/startResizeDragging/, 'the OS resize border (the panel moves and resizes through set_panel_geometry)']
   ])('no island source contains %s (%s)', (pattern) => {
     for (const file of sources) expect(strip(readFileSync(file, 'utf8')), file).not.toMatch(pattern);
   });
@@ -47,18 +47,17 @@ describe('island renderer source guard', () => {
     expect(text).toMatch(/weatherForecast/);
   });
 
-  it('scans the resize seams: panelLayout.ts, weatherMetrics.ts, weatherChart.ts and src/lib/islandPanel.ts', () => {
+  it('scans the layout seams: panelLayout.ts, weatherMetrics.ts, weatherChart.ts and the shared geometry IPC wrapper', () => {
     const names = sources.map((file) => file.replace(/\\/g, '/').split('/').pop());
-    for (const name of ['panelLayout.ts', 'weatherMetrics.ts', 'weatherChart.ts', 'islandPanel.ts']) expect(names, name).toContain(name);
+    for (const name of ['panelLayout.ts', 'weatherMetrics.ts', 'weatherChart.ts', 'panelGeometryIpc.ts']) expect(names, name).toContain(name);
   });
 
-  it('the panel resizes through the dedicated resize_island_panel command only', () => {
-    const lib = join(root, 'src/lib/islandPanel.ts');
-    expect(existsSync(lib), 'src/lib/islandPanel.ts').toBe(true);
-    const text = strip(readFileSync(lib, 'utf8'));
-    expect(text).toMatch(/resizeIslandPanel/);
-    expect(text).toMatch(/IPC_COMMANDS\.resizeIslandPanel/);
-    expect(text).toMatch(/request/);
+  it('the panel moves and resizes through the shared set_panel_geometry command only (resize_island_panel and its wrapper are gone)', () => {
+    const lib = join(root, 'src/lib/panelGeometryIpc.ts');
+    expect(existsSync(lib), 'src/lib/panelGeometryIpc.ts').toBe(true);
+    expect(strip(readFileSync(lib, 'utf8'))).toMatch(/setPanelGeometry/);
+    for (const file of sources) expect(strip(readFileSync(file, 'utf8')), file).not.toMatch(/resizeIslandPanel|resize_island_panel/);
+    expect(existsSync(join(root, 'src/components/island/panelResizeController.svelte.ts')), 'the island grip controller is replaced').toBe(false);
   });
 });
 
@@ -73,10 +72,13 @@ describe('container query thresholds match the TypeScript tiers', () => {
   };
   const queries = () => styled.flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/@container\b([^{]*)\{/g)].map((match) => ({ file, condition: match[1] })));
 
-  it('panelLayout.ts exports TIER_MEDIUM_MIN 518 and TIER_WIDE_MIN 678', () => {
+  it('panelLayout.ts exports TIER_MEDIUM_MIN 518, TIER_WIDE_MIN 678 and TIER_XWIDE_MIN 1038', () => {
     expect(existsSync(layout), 'src/features/island/panelLayout.ts').toBe(true);
     expect(constant('TIER_MEDIUM_MIN')).toBe(518);
     expect(constant('TIER_WIDE_MIN')).toBe(678);
+    expect(constant('TIER_XWIDE_MIN')).toBe(1038);
+    expect(constant('PANEL_MAX_WIDTH')).toBe(1600);
+    expect(constant('PANEL_MAX_HEIGHT')).toBe(1200);
   });
 
   it('declares the island container (container-type size) on the panel root', () => {
@@ -84,7 +86,7 @@ describe('container query thresholds match the TypeScript tiers', () => {
     expect(text).toMatch(/container:\s*island\s*\/\s*size|container-name:\s*island[\s\S]{0,80}container-type:\s*size|container-type:\s*size[\s\S]{0,80}container-name:\s*island/);
   });
 
-  it('every @container query is on the island container and uses only 518 / 678 (or 517 / 677 for max-width ranges)', () => {
+  it('every @container query is on the island container and uses only 518 / 678 / 1038 (or 517 / 677 / 1037 for max-width ranges)', () => {
     const found = queries();
     expect(found.length, 'the CSS has container queries').toBeGreaterThan(0);
     const numbers = new Set<number>();
@@ -92,9 +94,9 @@ describe('container query thresholds match the TypeScript tiers', () => {
       expect(condition, file).toMatch(/\bisland\b/);
       for (const match of condition.matchAll(/(\d+(?:\.\d+)?)px/g)) numbers.add(Number(match[1]));
     }
-    expect([...numbers].every((value) => [517, 518, 677, 678].includes(value)), `thresholds used: ${[...numbers].join(', ')}`).toBe(true);
-    expect(numbers.has(518), 'a 518 query').toBe(true);
+    expect([...numbers].every((value) => [517, 518, 677, 678, 1037, 1038].includes(value)), `thresholds used: ${[...numbers].join(', ')}`).toBe(true);
     expect(numbers.has(678), 'a 678 query').toBe(true);
+    expect(numbers.has(1038), 'a 1038 (xwide, three-column) query').toBe(true);
   });
 
   it('no media or viewport query decides the tier (the window is not the container)', () => {

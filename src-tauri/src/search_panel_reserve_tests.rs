@@ -45,13 +45,18 @@ fn a_140_row_payload_with_reserve_flags_deserializes_and_validates() {
 
 #[test]
 fn the_reserve_flag_survives_validate_and_a_serialize_round_trip() {
-    let parsed: SearchPanelPayload = serde_json::from_value(payload(rows_140())).expect("deserializes");
+    let parsed: SearchPanelPayload =
+        serde_json::from_value(payload(rows_140())).expect("deserializes");
     parsed.validate().unwrap();
     let back = serde_json::to_value(&parsed).unwrap();
     let rows = back["results"].as_array().unwrap();
     for (index, row) in rows.iter().enumerate() {
         let flagged = row.get("reserve").and_then(Value::as_bool).unwrap_or(false);
-        assert_eq!(flagged, index >= TOP_N, "row {index} reserve flag lost or invented");
+        assert_eq!(
+            flagged,
+            index >= TOP_N,
+            "row {index} reserve flag lost or invented"
+        );
     }
 }
 
@@ -75,15 +80,19 @@ fn state_with_latest(value: Value) -> Mutex<SearchPanelRuntimeState> {
 #[test]
 fn a_non_boolean_reserve_is_rejected() {
     for bad in [json!("yes"), json!(1), json!({}), json!([true])] {
-        let result = serde_json::from_value::<SearchPanelPayload>(payload(vec![row(0, Some(bad.clone()))]));
+        let result =
+            serde_json::from_value::<SearchPanelPayload>(payload(vec![row(0, Some(bad.clone()))]));
         assert!(result.is_err(), "reserve = {bad} must be rejected");
     }
 }
 
 #[test]
 fn an_explicit_false_and_an_absent_flag_are_both_accepted() {
-    serde_json::from_value::<SearchPanelPayload>(payload(vec![row(0, Some(json!(false))), row(1, None)]))
-        .expect("false and absent are valid");
+    serde_json::from_value::<SearchPanelPayload>(payload(vec![
+        row(0, Some(json!(false))),
+        row(1, None),
+    ]))
+    .expect("false and absent are valid");
 }
 
 #[test]

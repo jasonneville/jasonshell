@@ -149,25 +149,38 @@ export function formatLocalTime(iso: unknown): string {
   return `${hour % 12 || 12}:${match[5]} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
-/** Headline from the next hour of 15-minute precipitation (wet is 0.1 mm or more). */
-export function precipHeadline(minutely: readonly { time: string; precipMm: number }[] | null | undefined, nowIso: string): string {
+/** A 15-minute slot is wet for any measurable precipitation: finite and above zero (drizzle is often under 0.1 mm). */
+export function isWetMm(mm: unknown): boolean {
+  return typeof mm === 'number' && Number.isFinite(mm) && mm > 0;
+}
+
+export type PrecipKind = 'drizzle' | 'rain' | 'snow' | 'sleet';
+
+/** Headline from the next hour of 15-minute precipitation, worded for the kind of precipitation (default rain). */
+export function precipHeadline(
+  minutely: readonly { time: string; precipMm: number }[] | null | undefined,
+  nowIso: string,
+  kind: PrecipKind | null = null
+): string {
   const now = localMinutes(nowIso);
   if (!Array.isArray(minutely) || now === null) return '';
+  const word = kind ?? 'rain';
+  const noun = word.charAt(0).toUpperCase() + word.slice(1);
   const slots = minutely
     .map((slot) => ({ at: localMinutes(slot?.time), mm: slot?.precipMm }))
-    .filter((slot): slot is { at: number; mm: number } => slot.at !== null && typeof slot.mm === 'number' && Number.isFinite(slot.mm))
+    .filter((slot): slot is { at: number; mm: number } => slot.at !== null)
     .sort((a, b) => a.at - b.at);
   if (slots.length === 0) return '';
   // The slot that covers now (the latest one that started), then everything that starts inside the next hour.
   const started = slots.filter((slot) => slot.at <= now);
   const first = started.length > 0 ? slots.indexOf(started[started.length - 1]) : 0;
   const window = slots.slice(first).filter((slot, index) => index === 0 || slot.at < now + 60);
-  const wet = (slot: { mm: number }) => slot.mm >= 0.1;
+  const wet = (slot: { mm: number }) => isWetMm(slot.mm);
   const raining = wet(window[0]);
   const change = window.find((slot) => wet(slot) !== raining);
-  if (!change) return raining ? 'Rain continuing for the next hour' : 'No rain expected in the next hour';
+  if (!change) return raining ? `${noun} continuing for the next hour` : `No ${word} expected in the next hour`;
   const minutes = Math.max(1, Math.round(change.at - now));
-  return raining ? `Rain stops in ~${minutes} min` : `Rain starting in ~${minutes} min`;
+  return raining ? `${noun} stops in ~${minutes} min` : `${noun} starting in ~${minutes} min`;
 }
 
 export interface SunTile {
@@ -255,7 +268,7 @@ export function parseWeatherState(value: unknown): WeatherState {
     }
   }
   const known = (id: unknown): string | null => (typeof id === 'string' && seen.has(id) ? id : null);
-  return {
+  const state: WeatherState = {
     version: 1,
     cities,
     defaultCityId: known(value.defaultCityId),
@@ -263,6 +276,21 @@ export function parseWeatherState(value: unknown): WeatherState {
     units: value.units === 'metric' || value.units === 'imperial' ? value.units : 'auto',
     lastTab: value.lastTab === 'weather' ? 'weather' : 'media'
   };
+  const split = parseRadarSplit(value.radarSplit);
+  // Absent (never null) when unset, so a legacy state and a never-resized state are the same value on the wire.
+  return split === null ? state : { ...state, radarSplit: split };
+}
+
+/** The saved radar/graph split: the graph's share of the room, strictly between 0 and 1; anything else is "not set". */
+export function parseRadarSplit(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 1 ? value : null;
+}
+
+/** The state with the split set (or cleared with `null`); the key is dropped, not nulled, when cleared. */
+export function withRadarSplit(state: WeatherState, share: number | null): WeatherState {
+  const { radarSplit: _previous, ...rest } = state;
+  const split = parseRadarSplit(share);
+  return split === null ? rest : { ...rest, radarSplit: split };
 }
 
 /** `Seattle, Washington, United States`: name, region and country, blanks skipped. */

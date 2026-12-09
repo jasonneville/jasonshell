@@ -29,8 +29,8 @@
   border-bottom: 1px solid var(--js-color-border-soft);
   display: grid;
   flex: 0 0 auto;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: 'title actions close' 'status status status';
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-areas: 'dots title actions chip close' 'status status status status status';
   gap: var(--js-space-0-5) var(--js-space-2);
   padding: var(--js-space-1-5) var(--js-space-2);
 }
@@ -45,6 +45,9 @@
 }
 
 .process-manager-title { grid-area: title; min-width: 0; }
+/* Move-handle affordances: grab dots lead, the state chip sits before Close. */
+.process-manager-header .grab-dots { grid-area: dots; margin-top: 0; }
+.process-manager-header .chip.state { grid-area: chip; margin-top: 0; }
 .process-manager-header .process-manager-status { grid-area: status; margin: 0; overflow-wrap: anywhere; }
 
 .process-manager-header span {
@@ -465,9 +468,12 @@
 
 @media (max-width: 520px) {
   .process-manager-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'title close' 'actions actions' 'status status';
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: 'dots title chip close' 'actions actions actions actions' 'status status status status';
     row-gap: var(--js-space-1);
   }
   .process-manager-actions { width: 100%; }
 }
+
+/* The chrome overlay follows the panel's square corners. */
+.process-manager-surface ~ .movable-chrome { --movable-panel-radius: 0; }

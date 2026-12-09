@@ -45,13 +45,12 @@ const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 const engineReturns = (rows: Record<string, unknown>[]) => env.ipc.on('search_engine', (args) => searchResponse(args.request as never, rows) as never);
 
 describe('opening and closing Search', () => {
-  it('opens centered by default: asks the shell for the centered panel with a size and marks the control expanded', async () => {
+  it('opens centered by default: asks the shell for the centered panel (no size: Rust places it) and marks the control expanded', async () => {
     const button = await mount();
     await fireEvent.click(button);
     await waitFor(() => expect(env.commands()).toContain('show_centered_search_panel'));
-    const { request } = env.ipc.argsOf('show_centered_search_panel')[0] as { request: { width: number; height: number } };
-    expect(request.width).toBeGreaterThan(0);
-    expect(request.height).toBeGreaterThan(0);
+    const { request } = env.ipc.argsOf('show_centered_search_panel')[0] as { request: Record<string, unknown> };
+    expect(request).toEqual({});
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(env.commands()).not.toContain('show_search_panel');
   });

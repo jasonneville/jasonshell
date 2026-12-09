@@ -29,13 +29,24 @@
   justify-content: space-between;
 }
 
-.command-panel-header { padding-right: 3rem; }
-.command-panel-header h1 { font: var(--js-type-subtitle); margin: 0; }
+/* The header is the move handle: flush with the window's top and sides (the panel padding is cancelled) so its whole
+   strip drags. Grab dots, title, blank space, state chip, close. */
+.command-panel-header {
+  border-bottom: 1px solid var(--js-color-border-soft);
+  gap: var(--js-space-1-5);
+  margin: calc(-1 * var(--js-space-2)) calc(-1 * var(--js-space-2)) 0;
+  min-height: calc(var(--js-control-lg) + 2 * var(--js-space-1));
+  padding: var(--js-space-1) var(--js-space-1-5) var(--js-space-1) var(--js-space-2);
+}
+.command-panel-header h1 { font: var(--js-type-subtitle); margin: 0; white-space: nowrap; }
+.command-panel-header-spacer { align-self: stretch; flex: 1 1 auto; min-width: var(--js-space-2); }
 .command-list h2,
 .command-editor h2 { font: var(--js-type-body-strong); margin: 0; }
 .command-panel-header { align-items: center; justify-content: space-between; }
 
-.command-panel-close-button { position: absolute; right: var(--js-space-1-5); top: var(--js-space-1-5); z-index: 4; }
+.command-panel-close-button { flex: none; }
+/* The chrome overlay follows the panel's square corners. */
+.command-panel ~ .movable-chrome { --movable-panel-radius: 0; }
 
 .command-editor-icon-button { min-width: var(--js-control-lg); }
 
@@ -79,7 +90,8 @@
 .command-rename { flex: 1 1 auto; min-width: 0; }
 .command-rename .command-rename-input { width: 100%; }
 .command-list { display: flex; flex-direction: column; gap: var(--js-space-1); }
-.command-list-resize-grip { background: var(--js-color-border-soft); border: 0; cursor: col-resize; margin: 0 var(--js-space-1); padding: 0; }
+.command-list-resize-grip { background: var(--js-color-border-soft); border: 0; cursor: col-resize; margin: 0 var(--js-space-1); padding: 0; position: relative; }
+.command-list-resize-grip-label { clip: rect(0 0 0 0); height: 1px; overflow: hidden; position: absolute; white-space: nowrap; width: 1px; }
 .command-list-resize-grip:hover,
 .command-list-resize-grip:focus-visible { background: var(--js-color-accent-border); outline: 0; }
 

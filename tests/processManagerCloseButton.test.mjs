@@ -44,8 +44,8 @@ test('process manager has an accessible token-styled close button with header an
   assert.match(processManagerWrapper, /export function hideProcessManager\(\): Promise<void>/);
 
   assert.match(headerRule, /display:\s*grid/);
-  assert.match(headerRule, /grid-template-columns:\s*minmax\(0,\s*1fr\) auto auto/);
-  assert.match(headerRule, /grid-template-areas:\s*'title actions close'\s*'status status status'/);
+  assert.match(headerRule, /grid-template-columns:\s*auto minmax\(0,\s*1fr\) auto auto auto/);
+  assert.match(headerRule, /grid-template-areas:\s*'dots title actions chip close'\s*'status status status status status'/);
   assert.equal(ruleDeclarations('src/components/ProcessManagerSurface.css', '.process-manager-header').padding, '6px 8px');
   assert.match(processManagerCss, /\.process-manager-title\s*\{[^}]*grid-area:\s*title/);
   assert.match(cssRule(processManagerCss, '.process-manager-actions'), /grid-area:\s*actions/);

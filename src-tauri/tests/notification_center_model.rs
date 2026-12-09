@@ -195,42 +195,85 @@ const ICON: &str = "http://icon.localhost/0123456789abcdef0123456789abcdef";
 
 #[test]
 fn entry_serializes_its_icon_url_as_camel_case_even_when_empty() {
-    let with = NotificationEntry::sanitized("win:A:1", NotificationSource::Windows, "Teams", "Hi", "", 1)
-        .with_icon_url(ICON);
+    let with =
+        NotificationEntry::sanitized("win:A:1", NotificationSource::Windows, "Teams", "Hi", "", 1)
+            .with_icon_url(ICON);
     let value = serde_json::to_value(&with).unwrap();
     assert_eq!(value["iconUrl"], ICON);
-    assert!(value.get("icon_url").is_none(), "snake_case key leaked: {value}");
+    assert!(
+        value.get("icon_url").is_none(),
+        "snake_case key leaked: {value}"
+    );
     let without = serde_json::to_value(js("js:1", 1)).unwrap();
-    assert_eq!(without["iconUrl"], "", "an entry without an icon still carries the key");
+    assert_eq!(
+        without["iconUrl"], "",
+        "an entry without an icon still carries the key"
+    );
     let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(
         keys,
-        ["appName", "arrivedAtMs", "body", "iconUrl", "id", "source", "title"]
+        [
+            "appName",
+            "arrivedAtMs",
+            "body",
+            "iconUrl",
+            "id",
+            "source",
+            "title"
+        ]
     );
 }
 
 #[test]
 fn sanitized_entries_have_no_icon_until_one_is_set() {
-    let e = NotificationEntry::sanitized("js:1", NotificationSource::Jasonshell, "JasonShell", "t", "b", 1);
+    let e = NotificationEntry::sanitized(
+        "js:1",
+        NotificationSource::Jasonshell,
+        "JasonShell",
+        "t",
+        "b",
+        1,
+    );
     assert_eq!(e.icon_url, "");
     let set = e.clone().with_icon_url(ICON);
     assert_eq!(set.icon_url, ICON);
-    assert_eq!((set.id.as_str(), set.title.as_str()), ("js:1", "t"), "the builder keeps every other field");
+    assert_eq!(
+        (set.id.as_str(), set.title.as_str()),
+        ("js:1", "t"),
+        "the builder keeps every other field"
+    );
 }
 
 #[test]
 fn icon_url_is_cleaned_and_never_exceeds_its_cap() {
     assert_eq!(MAX_ICON_URL_CHARS, 128);
-    let e = entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&format!(" \u{0}{ICON}\n "));
+    let e =
+        entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&format!(" \u{0}{ICON}\n "));
     assert_eq!(e.icon_url, ICON, "control characters stripped and trimmed");
-    let exact = format!("http://icon.localhost/{}", "a".repeat(MAX_ICON_URL_CHARS - 22));
+    let exact = format!(
+        "http://icon.localhost/{}",
+        "a".repeat(MAX_ICON_URL_CHARS - 22)
+    );
     assert_eq!(exact.chars().count(), MAX_ICON_URL_CHARS);
-    assert_eq!(entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&exact).icon_url, exact);
+    assert_eq!(
+        entry("win:A:1", NotificationSource::Windows, 1)
+            .with_icon_url(&exact)
+            .icon_url,
+        exact
+    );
     let over = format!("{exact}{}", "b".repeat(500));
-    let capped = entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&over).icon_url;
-    assert!(capped.chars().count() <= MAX_ICON_URL_CHARS, "{} chars", capped.chars().count());
-    let hostile = entry("win:A:1", NotificationSource::Windows, 1).with_icon_url(&"🦀".repeat(MAX_ICON_URL_CHARS * 3)).icon_url;
+    let capped = entry("win:A:1", NotificationSource::Windows, 1)
+        .with_icon_url(&over)
+        .icon_url;
+    assert!(
+        capped.chars().count() <= MAX_ICON_URL_CHARS,
+        "{} chars",
+        capped.chars().count()
+    );
+    let hostile = entry("win:A:1", NotificationSource::Windows, 1)
+        .with_icon_url(&"🦀".repeat(MAX_ICON_URL_CHARS * 3))
+        .icon_url;
     assert!(hostile.chars().count() <= MAX_ICON_URL_CHARS);
 }
 
@@ -239,7 +282,8 @@ fn the_snapshot_carries_each_entrys_icon_url_in_order() {
     let mut store = NotificationStore::new();
     store.push(win("win:A:1", 10).with_icon_url(ICON));
     store.push(js("js:1", 20));
-    let value = serde_json::to_value(store.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
+    let value = serde_json::to_value(store.snapshot(AccessState::Granted, false, FocusAssist::Off))
+        .unwrap();
     assert_eq!(value["entries"][0]["id"], "js:1");
     assert_eq!(value["entries"][0]["iconUrl"], "");
     assert_eq!(value["entries"][1]["iconUrl"], ICON);
@@ -795,11 +839,14 @@ fn a_full_list_with_maximum_length_icon_urls_still_fits_the_512_kib_frame() {
     let mut ascii = NotificationStore::new();
     for i in 0..MAX_ENTRIES as u64 {
         ascii.push(
-            win(&windows_entry_id("App", i as u32), i)
-                .with_icon_url(&format!("http://icon.localhost/{}", "a".repeat(MAX_ICON_URL_CHARS - 22))),
+            win(&windows_entry_id("App", i as u32), i).with_icon_url(&format!(
+                "http://icon.localhost/{}",
+                "a".repeat(MAX_ICON_URL_CHARS - 22)
+            )),
         );
     }
-    let frame = serde_json::to_vec(&ascii.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
+    let frame =
+        serde_json::to_vec(&ascii.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
     assert!(frame.len() < 512 * 1024, "{} bytes", frame.len());
 }
 
@@ -834,13 +881,19 @@ fn run_target(key: &str) -> ActivationTarget {
 #[test]
 fn activation_target_is_stored_with_its_entry_and_readable_by_id() {
     let mut store = NotificationStore::new();
-    assert!(store.push_with_target(win("win:Teams:1", 10), windows_target("MSTeams_8wekyb3d8bbwe!MSTeams")));
+    assert!(store.push_with_target(
+        win("win:Teams:1", 10),
+        windows_target("MSTeams_8wekyb3d8bbwe!MSTeams")
+    ));
     assert!(store.push_with_target(js("js:1", 20), run_target("run-key-1")));
     assert_eq!(
         store.activation_target("win:Teams:1"),
         Some(&windows_target("MSTeams_8wekyb3d8bbwe!MSTeams"))
     );
-    assert_eq!(store.activation_target("js:1"), Some(&run_target("run-key-1")));
+    assert_eq!(
+        store.activation_target("js:1"),
+        Some(&run_target("run-key-1"))
+    );
     assert_eq!(store.activation_target("win:Missing:9"), None);
 }
 
@@ -849,20 +902,40 @@ fn activation_target_never_appears_in_the_serialized_snapshot() {
     let mut store = NotificationStore::new();
     store.push_with_target(win("win:Teams:1", 10), windows_target("SECRET.AUMID!App"));
     store.push_with_target(js("js:1", 20), run_target("SECRET-RUN-KEY"));
-    let frame = serde_json::to_string(&store.snapshot(AccessState::Granted, false, FocusAssist::Off)).unwrap();
+    let frame =
+        serde_json::to_string(&store.snapshot(AccessState::Granted, false, FocusAssist::Off))
+            .unwrap();
     let value: serde_json::Value = serde_json::from_str(&frame).unwrap();
     for entry in value["entries"].as_array().unwrap() {
-        let keys: Vec<&str> = entry.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: Vec<&str> = entry
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         let mut sorted = keys.clone();
         sorted.sort_unstable();
         assert_eq!(
             sorted,
-            vec!["appName", "arrivedAtMs", "body", "iconUrl", "id", "source", "title"],
+            vec![
+                "appName",
+                "arrivedAtMs",
+                "body",
+                "iconUrl",
+                "id",
+                "source",
+                "title"
+            ],
             "entries keep exactly the pre-existing wire fields"
         );
     }
-    for needle in ["SECRET", "appId", "app_id", "aumid", "AUMID", "target", "Target", "runKey", "key"] {
-        assert!(!frame.contains(needle), "{needle} leaked into the feed frame: {frame}");
+    for needle in [
+        "SECRET", "appId", "app_id", "aumid", "AUMID", "target", "Target", "runKey", "key",
+    ] {
+        assert!(
+            !frame.contains(needle),
+            "{needle} leaked into the feed frame: {frame}"
+        );
     }
 }
 
@@ -871,7 +944,10 @@ fn a_duplicate_push_with_a_target_keeps_the_first_entry_and_target() {
     let mut store = NotificationStore::new();
     assert!(store.push_with_target(win("win:Teams:1", 10), windows_target("first")));
     assert!(!store.push_with_target(win("win:Teams:1", 99), windows_target("second")));
-    assert_eq!(store.activation_target("win:Teams:1"), Some(&windows_target("first")));
+    assert_eq!(
+        store.activation_target("win:Teams:1"),
+        Some(&windows_target("first"))
+    );
     assert_eq!(store.len(), 1);
 }
 
@@ -882,7 +958,10 @@ fn a_rejected_remembered_id_does_not_store_a_target() {
     assert!(store.remove("win:Teams:1"));
     assert!(!store.push_with_target(win("win:Teams:1", 11), windows_target("again")));
     assert_eq!(store.activation_target("win:Teams:1"), None);
-    assert_eq!(store.activation_plan("win:Teams:1"), ActivationPlan::NotFound);
+    assert_eq!(
+        store.activation_plan("win:Teams:1"),
+        ActivationPlan::NotFound
+    );
 }
 
 #[test]
@@ -903,7 +982,10 @@ fn remove_many_drops_only_the_named_targets() {
     store.push_with_target(win("win:Teams:2", 20), windows_target("b"));
     store.remove_many(&set(&["win:Teams:1"]));
     assert_eq!(store.activation_target("win:Teams:1"), None);
-    assert_eq!(store.activation_target("win:Teams:2"), Some(&windows_target("b")));
+    assert_eq!(
+        store.activation_target("win:Teams:2"),
+        Some(&windows_target("b"))
+    );
 }
 
 #[test]
@@ -926,23 +1008,43 @@ fn reconcile_drops_the_targets_of_removed_windows_entries_and_keeps_the_rest() {
     let removed = store.reconcile(&set(&["win:Teams:2"]));
     assert_eq!(removed, vec!["win:Teams:1".to_string()]);
     assert_eq!(store.activation_target("win:Teams:1"), None);
-    assert_eq!(store.activation_target("win:Teams:2"), Some(&windows_target("b")));
-    assert_eq!(store.activation_target("js:1"), Some(&run_target("k")), "JasonShell targets survive reconcile");
+    assert_eq!(
+        store.activation_target("win:Teams:2"),
+        Some(&windows_target("b"))
+    );
+    assert_eq!(
+        store.activation_target("js:1"),
+        Some(&run_target("k")),
+        "JasonShell targets survive reconcile"
+    );
 }
 
 #[test]
 fn eviction_drops_the_evicted_entrys_target_and_keeps_the_survivors() {
     let mut store = NotificationStore::new();
     for i in 0..MAX_ENTRIES as u64 {
-        store.push_with_target(win(&format!("win:A:{i}"), 100 + i), windows_target(&format!("app{i}")));
+        store.push_with_target(
+            win(&format!("win:A:{i}"), 100 + i),
+            windows_target(&format!("app{i}")),
+        );
     }
     assert_eq!(store.len(), MAX_ENTRIES);
     assert!(store.push_with_target(win("win:A:new", 10_000), windows_target("fresh")));
     assert_eq!(store.len(), MAX_ENTRIES);
-    assert_eq!(store.activation_target("win:A:0"), None, "the oldest entry was evicted with its target");
+    assert_eq!(
+        store.activation_target("win:A:0"),
+        None,
+        "the oldest entry was evicted with its target"
+    );
     assert_eq!(store.activation_plan("win:A:0"), ActivationPlan::NotFound);
-    assert_eq!(store.activation_target("win:A:1"), Some(&windows_target("app1")));
-    assert_eq!(store.activation_target("win:A:new"), Some(&windows_target("fresh")));
+    assert_eq!(
+        store.activation_target("win:A:1"),
+        Some(&windows_target("app1"))
+    );
+    assert_eq!(
+        store.activation_target("win:A:new"),
+        Some(&windows_target("fresh"))
+    );
 }
 
 #[test]
@@ -965,7 +1067,10 @@ fn activation_plan_classifies_missing_targetless_windows_and_run_entries() {
     store.push_with_target(js("js:7", 30), run_target("run-7"));
     assert_eq!(store.activation_plan("nope"), ActivationPlan::NotFound);
     assert_eq!(store.activation_plan(""), ActivationPlan::NotFound);
-    assert_eq!(store.activation_plan("win:Plain:1"), ActivationPlan::NoTarget);
+    assert_eq!(
+        store.activation_plan("win:Plain:1"),
+        ActivationPlan::NoTarget
+    );
     assert_eq!(
         store.activation_plan("win:Teams:1"),
         ActivationPlan::WindowsApp {
@@ -1049,10 +1154,22 @@ fn pending_opens_parking_the_same_key_replaces_the_value_and_makes_it_newest() {
     pending.park("a", 1);
     pending.park("b", 2);
     pending.park("a", 10);
-    assert_eq!(pending.len(), 2, "a replacement does not grow the list or evict");
+    assert_eq!(
+        pending.len(),
+        2,
+        "a replacement does not grow the list or evict"
+    );
     pending.park("c", 3);
-    assert_eq!(pending.claim("b"), None, "b is now the oldest and went first");
-    assert_eq!(pending.claim("a"), Some(10), "the replaced key was not evicted early");
+    assert_eq!(
+        pending.claim("b"),
+        None,
+        "b is now the oldest and went first"
+    );
+    assert_eq!(
+        pending.claim("a"),
+        Some(10),
+        "the replaced key was not evicted early"
+    );
     assert_eq!(pending.claim("c"), Some(3));
 }
 

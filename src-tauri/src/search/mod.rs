@@ -26,9 +26,9 @@ pub(crate) mod phase3_harness;
 pub(crate) mod phase4_harness;
 pub(crate) mod providers;
 pub(crate) mod scoring;
-pub(crate) mod usage;
 #[cfg(test)]
 mod thin_response_tests;
+pub(crate) mod usage;
 #[cfg(test)]
 mod usage_tier3_tests;
 

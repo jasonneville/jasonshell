@@ -1,10 +1,13 @@
 //! Source of the `media` feed topic: the system now-playing session (GlobalSystemMediaTransportControls) for the
-//! top-bar widget, plus the `media_control` command.
+//! top-bar widget and island panel, plus the `media_control` command (top bar and island panel) and the
+//! island-panel-only `media_seek`, `media_set_volume` and `media_set_mute` commands.
 //!
 //! One named MTA worker thread owns every WinRT object. It exists only while the top bar subscribes (the feed's
 //! demand hook starts and stops it) and is purely event driven: it blocks on a channel that the WinRT handlers
-//! (`SessionsChanged`, `CurrentSessionChanged`, and per chosen session `MediaPropertiesChanged` and
-//! `PlaybackInfoChanged`) feed, rebuilds the snapshot on each event and notifies the feed. Nothing is persisted
+//! (`SessionsChanged`, `CurrentSessionChanged`, and per chosen session `MediaPropertiesChanged`,
+//! `PlaybackInfoChanged` and `TimelinePropertiesChanged`) feed. Session, properties and playback events rebuild the
+//! whole snapshot; a timeline event re-reads only the timeline (a light update), and our own seek, volume and mute
+//! commands re-read timeline and per-app volume. Subscribers are notified when the snapshot changes. Nothing is persisted
 //! and track text and art are never logged. Pure selection and sanitising rules are in [`model`]. The session also
 //! carries the source app's icon and the track's art (icon-store URLs) plus a two-colour art palette
 //! ([`palette`]). The thumbnail is decoded inside the refresh within a 1.5 s budget (failure means no art, never a
@@ -21,6 +24,8 @@ mod art_policy;
 mod model;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod palette;
+#[cfg(target_os = "windows")]
+mod volume;
 
 pub use model::MediaSnapshot;
 
@@ -32,6 +37,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, WebviewWindow};
+
+/// Latest-wins claims for the island volume slider: a drag applies its newest value instead of every step.
+static VOLUME_LATEST: std::sync::LazyLock<crate::ipc::lane::Coalescer> =
+    std::sync::LazyLock::new(crate::ipc::lane::Coalescer::new);
+const VOLUME_KEY: &str = "media";
 
 /// How long a control request waits for the worker before it reports a timeout.
 const CONTROL_WAIT: Duration = Duration::from_secs(3);
@@ -50,10 +60,26 @@ enum ControlError {
     Failed,
 }
 
+/// What a control request asks the worker to do. `Volume` carries its latest-wins claim and an already validated
+/// scalar (`0.0..=1.0`); `Seek` carries the requested position in ms (clamped on the worker against the live
+/// duration).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Request {
+    Transport(MediaAction),
+    Seek(f64),
+    Volume { scalar: f32, claim: u64 },
+    Mute(bool),
+}
+
+type Reply = Sender<Result<(), ControlError>>;
+
 enum Msg {
+    /// Full rebuild of the snapshot.
     Refresh,
+    /// The session's timeline moved: re-read the timeline only.
+    Timeline,
     Stop,
-    Control(MediaAction, Sender<Result<(), ControlError>>),
+    Control(Request, Reply),
 }
 
 /// The published session and the generation allowed to write it.
@@ -104,9 +130,12 @@ impl Worker {
 /// Everything waiting in a worker's mailbox, coalesced.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 struct Pending {
+    /// A full rebuild is due (session, properties or playback change).
     refresh: bool,
+    /// Only the timeline changed: a light update suffices (a full refresh subsumes it).
+    timeline: bool,
     stop: bool,
-    controls: Vec<(MediaAction, Sender<Result<(), ControlError>>)>,
+    controls: Vec<(Request, Reply)>,
 }
 
 /// Takes `first` plus whatever else is already queued (never waits): refreshes merge into one flag, controls keep
@@ -115,6 +144,7 @@ struct Pending {
 fn gather(rx: &Receiver<Msg>, first: Msg) -> Pending {
     let mut pending = Pending {
         refresh: false,
+        timeline: false,
         stop: false,
         controls: Vec::new(),
     };
@@ -122,11 +152,12 @@ fn gather(rx: &Receiver<Msg>, first: Msg) -> Pending {
     while let Some(message) = next.take() {
         match message {
             Msg::Refresh => pending.refresh = true,
+            Msg::Timeline => pending.timeline = true,
             Msg::Stop => {
                 pending.stop = true;
                 break;
             }
-            Msg::Control(action, reply) => pending.controls.push((action, reply)),
+            Msg::Control(request, reply) => pending.controls.push((request, reply)),
         }
         next = rx.try_recv().ok();
     }
@@ -219,17 +250,22 @@ pub(crate) fn stop() {
 }
 
 fn request_control(action: MediaAction) -> Result<(), IpcError> {
-    request_control_within(action, CONTROL_WAIT)
+    request_within(Request::Transport(action), CONTROL_WAIT)
 }
 
+#[cfg(test)]
 fn request_control_within(action: MediaAction, wait: Duration) -> Result<(), IpcError> {
+    request_within(Request::Transport(action), wait)
+}
+
+fn request_within(request: Request, wait: Duration) -> Result<(), IpcError> {
     let tx = WORKER
         .lock_or_recover()
         .as_ref()
         .map(|(_, tx)| tx.clone())
         .ok_or_else(|| IpcError::unavailable("No media session"))?;
     let (reply, answer) = mpsc::channel();
-    tx.send(Msg::Control(action, reply))
+    tx.send(Msg::Control(request, reply))
         .map_err(|_| IpcError::unavailable("No media session"))?;
     match answer.recv_timeout(wait) {
         Ok(Ok(())) => Ok(()),
@@ -255,14 +291,74 @@ pub async fn media_control(
     crate::ipc::blocking::run_blocking_ipc("media_control", move || request_control(action)).await
 }
 
+/// Seeks the chosen media session to `position_ms` (clamped to its duration). Island panel only.
+#[tauri::command]
+#[specta::specta]
+pub async fn media_seek(
+    window: WebviewWindow,
+    app: AppHandle,
+    position_ms: f64,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "media_seek")?;
+    crate::graceful_exit::while_running(&app, || ()).map_err(IpcError::unavailable)?;
+    if !position_ms.is_finite() {
+        return Err(IpcError::invalid("Seek position must be a finite number"));
+    }
+    crate::ipc::blocking::run_blocking_ipc("media_seek", move || {
+        request_within(Request::Seek(position_ms), CONTROL_WAIT)
+    })
+    .await
+}
+
+/// Sets the media app's mixer volume (0..=100, clamped) and unmutes it. Island panel only; superseded values of a
+/// fast drag are skipped.
+#[tauri::command]
+#[specta::specta]
+pub async fn media_set_volume(
+    window: WebviewWindow,
+    app: AppHandle,
+    percent: f64,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "media_set_volume")?;
+    crate::graceful_exit::while_running(&app, || ()).map_err(IpcError::unavailable)?;
+    let scalar = model::percent_to_scalar(percent)
+        .ok_or_else(|| IpcError::invalid("Volume must be a finite number"))?;
+    let claim = VOLUME_LATEST.claim(VOLUME_KEY);
+    let result = crate::ipc::blocking::run_blocking_ipc("media_set_volume", move || {
+        request_within(Request::Volume { scalar, claim }, CONTROL_WAIT)
+    })
+    .await;
+    VOLUME_LATEST.finish(VOLUME_KEY, claim);
+    result
+}
+
+/// Mutes or unmutes the media app's mixer volume. Island panel only.
+#[tauri::command]
+#[specta::specta]
+pub async fn media_set_mute(
+    window: WebviewWindow,
+    app: AppHandle,
+    muted: bool,
+) -> Result<(), IpcError> {
+    crate::ipc::policy::authorize(&window, "media_set_mute")?;
+    crate::graceful_exit::while_running(&app, || ()).map_err(IpcError::unavailable)?;
+    crate::ipc::blocking::run_blocking_ipc("media_set_mute", move || {
+        request_within(Request::Mute(muted), CONTROL_WAIT)
+    })
+    .await
+}
+
 #[cfg(target_os = "windows")]
 mod platform {
     use super::art_policy::ArtCache;
     use super::model::{
-        choose_session, display_app_name, sanitize_text, status_from_raw, ArtPalette, Candidate,
-        MediaSession, MAX_TEXT_CHARS,
+        choose_session, display_app_name, sanitize_text, seek_target_ticks, status_from_raw,
+        timeline_from_ticks, ArtPalette, Candidate, MediaSession, Timeline, MAX_TEXT_CHARS,
     };
-    use super::{art, gather, ControlError, MediaAction, Msg, Worker};
+    use super::{
+        art, gather, volume, ControlError, MediaAction, Msg, Request, Worker, VOLUME_KEY,
+        VOLUME_LATEST,
+    };
     use crate::icon_store::IconRef;
     use std::hash::{Hash, Hasher};
     use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -352,11 +448,12 @@ mod platform {
         crate::icon_store::url_or_empty(resolved.icon.as_ref())
     }
 
-    /// A chosen session with its two event registrations.
+    /// A chosen session with its three event registrations.
     struct Tracked {
         session: Session,
         properties_token: i64,
         playback_token: i64,
+        timeline_token: i64,
     }
 
     impl Tracked {
@@ -378,10 +475,22 @@ mod platform {
                 let _ = session.RemoveMediaPropertiesChanged(properties_token);
                 return None;
             };
+            let on_timeline = tx.clone();
+            let Ok(timeline_token) =
+                session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                    let _ = on_timeline.send(Msg::Timeline);
+                    Ok(())
+                }))
+            else {
+                let _ = session.RemoveMediaPropertiesChanged(properties_token);
+                let _ = session.RemovePlaybackInfoChanged(playback_token);
+                return None;
+            };
             Some(Self {
                 session,
                 properties_token,
                 playback_token,
+                timeline_token,
             })
         }
 
@@ -390,6 +499,9 @@ mod platform {
                 .session
                 .RemoveMediaPropertiesChanged(self.properties_token);
             let _ = self.session.RemovePlaybackInfoChanged(self.playback_token);
+            let _ = self
+                .session
+                .RemoveTimelinePropertiesChanged(self.timeline_token);
         }
     }
 
@@ -457,14 +569,33 @@ mod platform {
             };
             // Controls and Stop queued behind a slow refresh run first; the refreshes collapse into one.
             let pending = gather(&worker.rx, first);
-            for (action, reply) in pending.controls {
-                let _ = reply.send(control(tracked.as_ref().map(|t| &t.session), action));
+            let mut changed = false;
+            for (request, reply) in pending.controls {
+                let session = tracked.as_ref().map(|t| &t.session);
+                let outcome = match request {
+                    Request::Transport(action) => control(session, action),
+                    other => {
+                        let outcome = adjust(session, other);
+                        changed |= outcome.is_ok();
+                        outcome
+                    }
+                };
+                let _ = reply.send(outcome);
             }
             if pending.stop {
                 break;
             }
             if pending.refresh {
                 refresh(&worker, &manager, &mut tracked, &mut shown, &mut art);
+            } else if changed || pending.timeline {
+                // Our own seek/volume/mute re-reads timeline and volume; a bare timeline tick re-reads the
+                // timeline only (no properties, art or Core Audio work).
+                light_update(
+                    &worker,
+                    tracked.as_ref().map(|t| &t.session),
+                    &mut shown,
+                    changed,
+                );
             }
         }
         if let Some(old) = tracked.take() {
@@ -607,6 +738,10 @@ mod platform {
                 })
                 .unwrap_or_default(),
         };
+        let timeline = read_timeline(
+            session,
+            controls.IsPlaybackPositionEnabled().unwrap_or(false),
+        );
         Some(MediaSession {
             app_name,
             app_icon_url,
@@ -619,7 +754,104 @@ mod platform {
             can_play_pause: controls.IsPlayPauseToggleEnabled().unwrap_or(false),
             can_next: controls.IsNextEnabled().unwrap_or(false),
             can_previous: controls.IsPreviousEnabled().unwrap_or(false),
+            position_ms: timeline.position_ms,
+            duration_ms: timeline.duration_ms,
+            position_updated_at_ms: timeline.position_updated_at_ms,
+            can_seek: timeline.can_seek,
+            is_live: timeline.is_live,
+            volume: volume::read(&app_id),
         })
+    }
+
+    /// Raw timeline: `(start, end, position, last_updated)` in ticks.
+    fn raw_timeline(session: &Session) -> Option<(i64, i64, i64, i64)> {
+        let timeline = session.GetTimelineProperties().ok()?;
+        Some((
+            timeline.StartTime().ok()?.Duration,
+            timeline.EndTime().ok()?.Duration,
+            timeline.Position().ok()?.Duration,
+            timeline.LastUpdatedTime().ok()?.UniversalTime,
+        ))
+    }
+
+    fn read_timeline(session: &Session, seek_enabled: bool) -> Timeline {
+        raw_timeline(session).map_or_else(Timeline::default, |(start, end, position, updated)| {
+            timeline_from_ticks(start, end, position, updated, seek_enabled)
+        })
+    }
+
+    /// Applies a seek, volume or mute request. Seeks and volume changes are issued without waiting for the app.
+    fn adjust(session: Option<&Session>, request: Request) -> Result<(), ControlError> {
+        let session = session.ok_or(ControlError::Unavailable)?;
+        match request {
+            Request::Transport(_) => Err(ControlError::Failed),
+            Request::Seek(position_ms) => {
+                let seek_enabled = session
+                    .GetPlaybackInfo()
+                    .and_then(|info| info.Controls())
+                    .and_then(|controls| controls.IsPlaybackPositionEnabled())
+                    .map_err(|_| ControlError::Unavailable)?;
+                let (start, end, position, updated) =
+                    raw_timeline(session).ok_or(ControlError::Unavailable)?;
+                let timeline = timeline_from_ticks(start, end, position, updated, seek_enabled);
+                if !timeline.can_seek {
+                    return Err(ControlError::Unavailable);
+                }
+                let target = seek_target_ticks(start, timeline.duration_ms, position_ms)
+                    .ok_or(ControlError::Unavailable)?;
+                session
+                    .TryChangePlaybackPositionAsync(target)
+                    .map(drop)
+                    .map_err(|_| ControlError::Failed)
+            }
+            Request::Volume { scalar, claim } => {
+                if !VOLUME_LATEST.is_latest(VOLUME_KEY, claim) {
+                    // A newer slider value is queued behind this one.
+                    return Ok(());
+                }
+                app_id(session).map_or(Err(ControlError::Unavailable), |id| {
+                    volume::set_volume(&id, scalar)
+                })
+            }
+            Request::Mute(muted) => app_id(session).map_or(Err(ControlError::Unavailable), |id| {
+                volume::set_mute(&id, muted)
+            }),
+        }
+    }
+
+    fn app_id(session: &Session) -> Option<String> {
+        session.SourceAppUserModelId().ok().map(|id| id.to_string())
+    }
+
+    /// Re-reads only the timeline (and, when `with_volume`, the mixer volume) of the shown session and hands it
+    /// to `publish`, which notifies subscribers only when the snapshot differs. Timeline ticks pass
+    /// `with_volume = false`, so they never enumerate Core Audio sessions.
+    fn light_update(
+        worker: &Worker,
+        session: Option<&Session>,
+        shown: &mut Option<MediaSession>,
+        with_volume: bool,
+    ) {
+        let (Some(session), Some(current)) = (session, shown.as_ref()) else {
+            return;
+        };
+        let seek_enabled = session
+            .GetPlaybackInfo()
+            .and_then(|info| info.Controls())
+            .and_then(|controls| controls.IsPlaybackPositionEnabled())
+            .unwrap_or(false);
+        let timeline = read_timeline(session, seek_enabled);
+        let mut next = current.clone();
+        next.position_ms = timeline.position_ms;
+        next.duration_ms = timeline.duration_ms;
+        next.position_updated_at_ms = timeline.position_updated_at_ms;
+        next.can_seek = timeline.can_seek;
+        next.is_live = timeline.is_live;
+        if with_volume {
+            next.volume = app_id(session).and_then(|id| volume::read(&id));
+        }
+        *shown = Some(next.clone());
+        worker.publish(Some(next));
     }
 
     /// Issues the request without waiting for the app: the resulting `PlaybackInfoChanged` updates the snapshot.
@@ -678,6 +910,15 @@ mod tests {
             can_play_pause: true,
             can_next: true,
             can_previous: true,
+            position_ms: Some(1_000),
+            duration_ms: Some(200_000),
+            position_updated_at_ms: Some(1_700_000_000_000.0),
+            can_seek: true,
+            is_live: false,
+            volume: Some(model::MediaVolume {
+                percent: 40,
+                muted: false,
+            }),
         }
     }
 
@@ -699,7 +940,7 @@ mod tests {
                 Msg::Control(_, reply) => {
                     let _ = reply.send(Ok(()));
                 }
-                Msg::Refresh => {}
+                Msg::Refresh | Msg::Timeline => {}
             }
         }
     }
@@ -711,7 +952,7 @@ mod tests {
             match message {
                 Msg::Stop => break,
                 Msg::Control(_, reply) => held.push(reply),
-                Msg::Refresh => {}
+                Msg::Refresh | Msg::Timeline => {}
             }
         }
     }
@@ -746,9 +987,11 @@ mod tests {
         for message in [
             Msg::Refresh,
             Msg::Refresh,
-            Msg::Control(MediaAction::Next, reply.clone()),
-            Msg::Refresh,
-            Msg::Control(MediaAction::Previous, reply),
+            Msg::Control(Request::Transport(MediaAction::Next), reply.clone()),
+            Msg::Timeline,
+            Msg::Timeline,
+            Msg::Control(Request::Seek(5.0), reply.clone()),
+            Msg::Control(Request::Transport(MediaAction::Previous), reply),
             Msg::Stop,
             Msg::Refresh,
         ] {
@@ -756,9 +999,16 @@ mod tests {
         }
         let first = rx.recv().unwrap();
         let pending = gather(&rx, first);
-        assert!(pending.refresh && pending.stop);
+        assert!(pending.refresh && pending.stop && pending.timeline);
         let actions: Vec<_> = pending.controls.iter().map(|(a, _)| *a).collect();
-        assert_eq!(actions, [MediaAction::Next, MediaAction::Previous]);
+        assert_eq!(
+            actions,
+            [
+                Request::Transport(MediaAction::Next),
+                Request::Seek(5.0),
+                Request::Transport(MediaAction::Previous)
+            ]
+        );
         assert!(rx.try_recv().is_ok(), "nothing after Stop is consumed");
     }
 
@@ -771,6 +1021,22 @@ mod tests {
         let pending = gather(&rx, first);
         assert!(pending.refresh && !pending.stop && pending.controls.is_empty());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn timeline_events_alone_do_not_ask_for_a_full_refresh() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Msg::Timeline).unwrap();
+        tx.send(Msg::Timeline).unwrap();
+        let first = rx.recv().unwrap();
+        let pending = gather(&rx, first);
+        assert!(pending.timeline && !pending.refresh && !pending.stop);
+        // A refresh queued next to timeline ticks subsumes them in the worker (refresh wins).
+        tx.send(Msg::Timeline).unwrap();
+        tx.send(Msg::Refresh).unwrap();
+        let first = rx.recv().unwrap();
+        let pending = gather(&rx, first);
+        assert!(pending.timeline && pending.refresh);
     }
 
     #[test]
@@ -797,6 +1063,27 @@ mod tests {
         stop();
         let error = request_control_within(MediaAction::PlayPause, CONTROL_WAIT).unwrap_err();
         assert_eq!(error.code, IpcErrorCode::Unavailable);
+    }
+
+    #[test]
+    fn seek_volume_and_mute_requests_reach_the_worker_and_without_one_are_unavailable() {
+        let _turn = SERIAL.lock_or_recover();
+        stop();
+        for request in [
+            Request::Seek(10.0),
+            Request::Volume {
+                scalar: 0.5,
+                claim: 1,
+            },
+            Request::Mute(true),
+        ] {
+            let error = request_within(request, CONTROL_WAIT).unwrap_err();
+            assert_eq!(error.code, IpcErrorCode::Unavailable);
+        }
+        assert!(start_with(echo_run, quiet()));
+        assert!(request_within(Request::Seek(10.0), CONTROL_WAIT).is_ok());
+        assert!(request_within(Request::Mute(false), CONTROL_WAIT).is_ok());
+        stop();
     }
 
     #[test]

@@ -82,10 +82,19 @@ fn none_for_zero_dimensions() {
 #[test]
 fn none_for_a_buffer_that_does_not_match_the_dimensions() {
     assert!(extract_palette(&[], 1, 1).is_none(), "empty buffer");
-    assert!(extract_palette(&[255, 0, 0, 255], 2, 1).is_none(), "too short");
-    assert!(extract_palette(&[255; 12], 2, 1).is_none(), "one pixel too many");
+    assert!(
+        extract_palette(&[255, 0, 0, 255], 2, 1).is_none(),
+        "too short"
+    );
+    assert!(
+        extract_palette(&[255; 12], 2, 1).is_none(),
+        "one pixel too many"
+    );
     assert!(extract_palette(&[255; 7], 1, 2).is_none(), "ragged length");
-    assert!(extract_palette(&[255; 5], 1, 1).is_none(), "one byte too many");
+    assert!(
+        extract_palette(&[255; 5], 1, 1).is_none(),
+        "one byte too many"
+    );
     // Dimensions whose product overflows u32 must not panic.
     assert!(extract_palette(&[255; 4], u32::MAX, u32::MAX).is_none());
 }
@@ -93,7 +102,10 @@ fn none_for_a_buffer_that_does_not_match_the_dimensions() {
 #[test]
 fn none_when_every_pixel_is_transparent() {
     assert!(run(&[(RED, 0, 16)]).is_none());
-    assert!(run(&[(RED, 127, 16), (BLUE, 0, 16)]).is_none(), "alpha 127 is still transparent");
+    assert!(
+        run(&[(RED, 127, 16), (BLUE, 0, 16)]).is_none(),
+        "alpha 127 is still transparent"
+    );
 }
 
 #[test]
@@ -105,7 +117,10 @@ fn alpha_128_counts_as_opaque_enough() {
 #[test]
 fn transparent_pixels_are_ignored_even_when_they_are_the_majority() {
     let (dominant, _) = run(&[(RED, 0, 90), (BLUE, 255, 10)]).expect("some opaque pixels");
-    assert!(near(parse(&dominant), BLUE, 16), "{dominant} should be the opaque blue, not the hidden red");
+    assert!(
+        near(parse(&dominant), BLUE, 16),
+        "{dominant} should be the opaque blue, not the hidden red"
+    );
 }
 
 #[test]
@@ -132,10 +147,22 @@ fn output_is_always_lowercase_seven_char_hex() {
 fn single_colour_art_darkens_the_dominant_for_the_secondary() {
     let (dominant, secondary) = run(&[(RED, 255, 64)]).unwrap();
     let (d, s) = (parse(&dominant), parse(&secondary));
-    assert!(near(d, RED, 16), "dominant {dominant} should be the art colour");
-    assert_ne!(dominant, secondary, "secondary must differ from the dominant");
-    assert!(s.0 <= d.0 && s.1 <= d.1 && s.2 <= d.2, "{secondary} must be a darker {dominant}");
-    assert!(luma(s) < luma(d) * 0.6, "secondary {secondary} must be clearly darker than {dominant}");
+    assert!(
+        near(d, RED, 16),
+        "dominant {dominant} should be the art colour"
+    );
+    assert_ne!(
+        dominant, secondary,
+        "secondary must differ from the dominant"
+    );
+    assert!(
+        s.0 <= d.0 && s.1 <= d.1 && s.2 <= d.2,
+        "{secondary} must be a darker {dominant}"
+    );
+    assert!(
+        luma(s) < luma(d) * 0.6,
+        "secondary {secondary} must be clearly darker than {dominant}"
+    );
 }
 
 #[test]
@@ -162,27 +189,40 @@ fn dominant_is_the_most_populous_colour_and_secondary_the_most_populous_distinct
 #[test]
 fn a_near_duplicate_shade_is_not_picked_as_the_secondary() {
     let near_red: Rgb = (226, 36, 36);
-    let (dominant, secondary) = run(&[(RED, 255, 60), (near_red, 255, 30), (BLUE, 255, 10)]).unwrap();
+    let (dominant, secondary) =
+        run(&[(RED, 255, 60), (near_red, 255, 30), (BLUE, 255, 10)]).unwrap();
     assert!(near(parse(&dominant), RED, 24), "{dominant}");
     let s = parse(&secondary);
-    assert!(s.2 > s.0, "secondary {secondary} must be the clearly distinct blue, not a red shade");
+    assert!(
+        s.2 > s.0,
+        "secondary {secondary} must be the clearly distinct blue, not a red shade"
+    );
 }
 
 #[test]
 fn a_strong_hue_beats_a_larger_grey_background() {
     // 70% grey, 30% red: the chromatic share is well above ~15%, so the hue wins.
     let (dominant, _) = run(&[(GREY, 255, 70), (RED, 255, 30)]).unwrap();
-    assert!(near(parse(&dominant), RED, 24), "{dominant} should be the red hue, not the grey frame");
+    assert!(
+        near(parse(&dominant), RED, 24),
+        "{dominant} should be the red hue, not the grey frame"
+    );
     // Also at the share boundary region (20%), comfortably above 15%.
     let (dominant, _) = run(&[(GREY, 255, 80), (BLUE, 255, 20)]).unwrap();
-    assert!(near(parse(&dominant), BLUE, 24), "{dominant} should be blue at a 20% share");
+    assert!(
+        near(parse(&dominant), BLUE, 24),
+        "{dominant} should be blue at a 20% share"
+    );
 }
 
 #[test]
 fn a_negligible_hue_does_not_beat_a_grey_background() {
     // 2% red is not a meaningful share: the grey stays dominant (weighting must not invent a hue from noise).
     let (dominant, _) = run(&[(GREY, 255, 98), (RED, 255, 2)]).unwrap();
-    assert!(near(parse(&dominant), GREY, 24), "{dominant} should stay grey");
+    assert!(
+        near(parse(&dominant), GREY, 24),
+        "{dominant} should stay grey"
+    );
 }
 
 #[test]
@@ -209,7 +249,11 @@ fn the_result_does_not_depend_on_pixel_order() {
 fn ties_resolve_the_same_way_regardless_of_order() {
     let a = [(RED, 255, 20), (BLUE, 255, 20)];
     let b = [(BLUE, 255, 20), (RED, 255, 20)];
-    assert_eq!(run(&a), run(&b), "an exact tie must break on colour, not on pixel order");
+    assert_eq!(
+        run(&a),
+        run(&b),
+        "an exact tie must break on colour, not on pixel order"
+    );
     assert_eq!(run(&a), run(&a));
 }
 

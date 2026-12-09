@@ -306,7 +306,10 @@ impl RuntimeInner {
         }
         let mut state = self.lock_state();
         state.prune_inflight();
-        state.inflight.iter().any(|job| job.started.elapsed() > deadline)
+        state
+            .inflight
+            .iter()
+            .any(|job| job.started.elapsed() > deadline)
     }
 
     /// The caller's deadline passed. Returns true when the SDK call is genuinely still running (now counted as
@@ -316,7 +319,12 @@ impl RuntimeInner {
         self.hung_calls.fetch_add(1, Ordering::SeqCst);
         if job
             .state
-            .compare_exchange(JOB_RUNNING, JOB_ABANDONED, Ordering::SeqCst, Ordering::SeqCst)
+            .compare_exchange(
+                JOB_RUNNING,
+                JOB_ABANDONED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
             .is_ok()
         {
             true
@@ -352,7 +360,9 @@ fn spawn_query_worker(
             }
         })
         .map_err(|error| {
-            EverythingSdkError::QueryFailed(format!("Everything query worker failed to start: {error}"))
+            EverythingSdkError::QueryFailed(format!(
+                "Everything query worker failed to start: {error}"
+            ))
         })?;
     Ok(QueryWorker { jobs, busy })
 }
@@ -369,9 +379,7 @@ fn busy_timeout_health() -> SearchProviderHealth {
         provider_id: SearchProviderId::Everything,
         state: SearchProviderHealthState::Degraded,
         reason_code: Some(SearchProviderReasonCode::Timeout),
-        message: Some(
-            "Everything is still busy with an earlier query that timed out".to_string(),
-        ),
+        message: Some("Everything is still busy with an earlier query that timed out".to_string()),
     }
 }
 
@@ -528,11 +536,17 @@ impl EverythingRuntime {
             let state = self.inner.lock_state();
             (
                 state.cached.clone(),
-                state.cached.as_ref().and_then(|cached| cached.dll_path.clone()),
+                state
+                    .cached
+                    .as_ref()
+                    .and_then(|cached| cached.dll_path.clone()),
             )
         };
         // Health is refreshed only in the background: unprimed or past its TTL schedules a refresh and carries on.
-        if cached.as_ref().is_none_or(|cached| !cached.is_fresh(started)) {
+        if cached
+            .as_ref()
+            .is_none_or(|cached| !cached.is_fresh(started))
+        {
             self.inner.request_background_refresh();
         }
         let cache_state = if cached.is_some() {
@@ -571,8 +585,8 @@ impl EverythingRuntime {
                                 self.inner.store_health(sequence, &health);
                             }
                             Ok(job) => {
-                                let outcome =
-                                    self.wait_for_reply(&job, &reply_rx, deadline, sequence, is_latest);
+                                let outcome = self
+                                    .wait_for_reply(&job, &reply_rx, deadline, sequence, is_latest);
                                 sdk_latency_ms = Some(sdk_started.elapsed().as_secs_f64() * 1000.0);
                                 match outcome {
                                     WaitOutcome::Superseded => {
@@ -654,7 +668,8 @@ static EVERYTHING_RUNTIME: OnceLock<EverythingRuntime> = OnceLock::new();
 /// Production runtime: one per process, health re-detected on a background timer (and after IPC errors).
 pub(crate) fn global_everything_runtime() -> &'static EverythingRuntime {
     EVERYTHING_RUNTIME.get_or_init(|| {
-        let runtime = EverythingRuntime::new(Arc::new(detect_everything), Arc::new(run_everything_query));
+        let runtime =
+            EverythingRuntime::new(Arc::new(detect_everything), Arc::new(run_everything_query));
         runtime.spawn_health_refresher(EVERYTHING_HEALTH_REFRESH_INTERVAL);
         runtime
     })
@@ -710,13 +725,7 @@ pub(crate) fn test_everything_run_with_outcome(
 }
 
 pub(crate) fn search_everything(query: &str, limit: usize) -> EverythingSearchRun {
-    global_everything_runtime().search(
-        query,
-        limit,
-        u64::MAX,
-        EVERYTHING_QUERY_DEADLINE,
-        &|_| true,
-    )
+    global_everything_runtime().search(query, limit, u64::MAX, EVERYTHING_QUERY_DEADLINE, &|_| true)
 }
 
 pub(crate) fn search_everything_latest_only(
@@ -786,7 +795,9 @@ fn run_everything_query(
 fn health_for_error(error: &EverythingSdkError) -> SearchProviderHealth {
     let reason_code = match error {
         // The SDK lock wait ("SDK busy") means an earlier call is still inside the SDK: same as a timeout.
-        EverythingSdkError::QueryFailed(message) if message.contains(everything_ffi::SDK_BUSY_MARKER) => {
+        EverythingSdkError::QueryFailed(message)
+            if message.contains(everything_ffi::SDK_BUSY_MARKER) =>
+        {
             SearchProviderReasonCode::Timeout
         }
         EverythingSdkError::IpcUnavailable => SearchProviderReasonCode::IpcUnavailable,

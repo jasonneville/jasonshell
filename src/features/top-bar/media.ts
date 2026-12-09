@@ -1,9 +1,9 @@
 // Pure helpers for the top-bar now-playing widget (PRD-33): strict parsing of the `media` feed payload and the
 // text / accessible-label formatters. No DOM, no feed access: the widget owns those.
-import type { ArtPalette, MediaSession, MediaSnapshot, MediaStatus } from '../../ipc/bindings.js';
+import type { ArtPalette, MediaSession, MediaSnapshot, MediaStatus, MediaVolume } from '../../ipc/bindings.js';
 import { sanitizeIconUrl } from '../../ipc/iconUrl.js';
 
-export type { ArtPalette, MediaSession, MediaSnapshot, MediaStatus };
+export type { ArtPalette, MediaSession, MediaSnapshot, MediaStatus, MediaVolume };
 
 const STATUSES: readonly string[] = ['playing', 'paused', 'stopped', 'changing', 'closed', 'opened', 'unknown'];
 
@@ -21,6 +21,19 @@ function parsePalette(value: unknown): ArtPalette | null {
   return { dominant: dominant.toLowerCase(), secondary: secondary.toLowerCase() };
 }
 
+/** A finite, non-negative number or `null` (timeline fields are decoration for the scrubber and never reject a session). */
+function parseMs(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** `{ percent: 0..100 integer, muted }` only when both are valid; anything else is `null` (no volume row). */
+function parseVolume(value: unknown): MediaVolume | null {
+  if (!isRecord(value)) return null;
+  const { percent, muted } = value;
+  if (typeof percent !== 'number' || !Number.isFinite(percent) || typeof muted !== 'boolean') return null;
+  return { percent: Math.min(100, Math.max(0, Math.round(percent))), muted };
+}
+
 function parseSession(value: unknown): MediaSession | undefined {
   if (!isRecord(value)) return undefined;
   const { appName, title, artist, album, status, canPlayPause, canNext, canPrevious } = value;
@@ -30,6 +43,11 @@ function parseSession(value: unknown): MediaSession | undefined {
   if (typeof canPlayPause !== 'boolean' || typeof canNext !== 'boolean' || typeof canPrevious !== 'boolean') return undefined;
   // Icon, art and palette are decoration: a missing (pre-D1 payload) or invalid value degrades to the empty form and never
   // rejects the session. URLs survive only in the exact icon-protocol shape, so nothing else ever reaches an `src`.
+  // Timeline and volume degrade the same way (missing or invalid -> null / false). Without a duration there is no
+  // position and no seeking, whatever else was sent.
+  const durationMs = parseMs(value.durationMs);
+  const positionMs = durationMs === null ? null : parseMs(value.positionMs);
+  const positionUpdatedAtMs = positionMs === null ? null : parseMs(value.positionUpdatedAtMs);
   return {
     appName,
     appIconUrl: sanitizeIconUrl(value.appIconUrl),
@@ -41,7 +59,14 @@ function parseSession(value: unknown): MediaSession | undefined {
     status: status as MediaStatus,
     canPlayPause,
     canNext,
-    canPrevious
+    canPrevious,
+    positionMs: positionMs === null || durationMs === null ? null : Math.min(positionMs, durationMs),
+    durationMs,
+    positionUpdatedAtMs,
+    canSeek: value.canSeek === true && durationMs !== null,
+    // Live means "no range"; a known duration contradicts it.
+    isLive: value.isLive === true && durationMs === null,
+    volume: parseVolume(value.volume)
   };
 }
 

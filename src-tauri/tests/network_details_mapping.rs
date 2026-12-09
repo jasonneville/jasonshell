@@ -88,7 +88,11 @@ fn connectivity_hint_maps_every_documented_level_and_unknown_values() {
     assert_eq!(connectivity_from_hint(2), NetworkConnectivity::Local);
     assert_eq!(connectivity_from_hint(3), NetworkConnectivity::Internet);
     assert_eq!(connectivity_from_hint(4), NetworkConnectivity::Constrained);
-    assert_eq!(connectivity_from_hint(5), NetworkConnectivity::Unknown, "Hidden");
+    assert_eq!(
+        connectivity_from_hint(5),
+        NetworkConnectivity::Unknown,
+        "Hidden"
+    );
     assert_eq!(connectivity_from_hint(-1), NetworkConnectivity::Unknown);
     assert_eq!(connectivity_from_hint(99), NetworkConnectivity::Unknown);
 }
@@ -107,7 +111,10 @@ fn cost_hint_maps_fixed_and_variable_to_metered_unrestricted_to_not_and_unknown_
 #[test]
 fn presence_connected_needs_an_up_adapter_with_gateway_of_that_kind() {
     let adapters = [sample(WIFI, true, true), sample(ETHERNET, true, false)];
-    assert_eq!(presence_for_kind(&adapters, NetworkKind::Wifi), AdapterPresence::Connected);
+    assert_eq!(
+        presence_for_kind(&adapters, NetworkKind::Wifi),
+        AdapterPresence::Connected
+    );
     assert_eq!(
         presence_for_kind(&adapters, NetworkKind::Ethernet),
         AdapterPresence::Disconnected,
@@ -118,22 +125,40 @@ fn presence_connected_needs_an_up_adapter_with_gateway_of_that_kind() {
 #[test]
 fn presence_down_adapter_is_disconnected_and_missing_kind_is_absent() {
     let adapters = [sample(WIFI, false, false)];
-    assert_eq!(presence_for_kind(&adapters, NetworkKind::Wifi), AdapterPresence::Disconnected);
-    assert_eq!(presence_for_kind(&adapters, NetworkKind::Ethernet), AdapterPresence::Absent);
-    assert_eq!(presence_for_kind(&[], NetworkKind::Wifi), AdapterPresence::Absent);
+    assert_eq!(
+        presence_for_kind(&adapters, NetworkKind::Wifi),
+        AdapterPresence::Disconnected
+    );
+    assert_eq!(
+        presence_for_kind(&adapters, NetworkKind::Ethernet),
+        AdapterPresence::Absent
+    );
+    assert_eq!(
+        presence_for_kind(&[], NetworkKind::Wifi),
+        AdapterPresence::Absent
+    );
 }
 
 #[test]
 fn presence_any_connected_adapter_of_the_kind_wins_over_a_down_sibling() {
     let adapters = [sample(ETHERNET, false, false), sample(ETHERNET, true, true)];
-    assert_eq!(presence_for_kind(&adapters, NetworkKind::Ethernet), AdapterPresence::Connected);
+    assert_eq!(
+        presence_for_kind(&adapters, NetworkKind::Ethernet),
+        AdapterPresence::Connected
+    );
 }
 
 #[test]
 fn presence_ignores_loopback_and_tunnel_adapters() {
     let adapters = [sample(LOOPBACK, true, true), sample(TUNNEL, true, true)];
-    assert_eq!(presence_for_kind(&adapters, NetworkKind::Wifi), AdapterPresence::Absent);
-    assert_eq!(presence_for_kind(&adapters, NetworkKind::Ethernet), AdapterPresence::Absent);
+    assert_eq!(
+        presence_for_kind(&adapters, NetworkKind::Wifi),
+        AdapterPresence::Absent
+    );
+    assert_eq!(
+        presence_for_kind(&adapters, NetworkKind::Ethernet),
+        AdapterPresence::Absent
+    );
 }
 
 #[test]
@@ -145,17 +170,32 @@ fn primary_pick_follows_ethernet_then_wifi_then_cellular_then_other() {
         sample(ETHERNET, true, true),
     ];
     assert_eq!(pick_primary(&adapters), Some(3));
-    assert_eq!(pick_primary(&adapters[..3]), Some(2), "wifi beats cellular and other");
-    assert_eq!(pick_primary(&adapters[..2]), Some(1), "cellular beats other");
+    assert_eq!(
+        pick_primary(&adapters[..3]),
+        Some(2),
+        "wifi beats cellular and other"
+    );
+    assert_eq!(
+        pick_primary(&adapters[..2]),
+        Some(1),
+        "cellular beats other"
+    );
     assert_eq!(pick_primary(&adapters[..1]), Some(0));
 }
 
 #[test]
 fn primary_pick_needs_up_and_gateway_and_skips_loopback_and_tunnel() {
     assert_eq!(pick_primary(&[]), None);
-    assert_eq!(pick_primary(&[sample(ETHERNET, true, false)]), None, "no gateway");
+    assert_eq!(
+        pick_primary(&[sample(ETHERNET, true, false)]),
+        None,
+        "no gateway"
+    );
     assert_eq!(pick_primary(&[sample(ETHERNET, false, true)]), None, "down");
-    assert_eq!(pick_primary(&[sample(LOOPBACK, true, true), sample(TUNNEL, true, true)]), None);
+    assert_eq!(
+        pick_primary(&[sample(LOOPBACK, true, true), sample(TUNNEL, true, true)]),
+        None
+    );
     assert_eq!(
         pick_primary(&[sample(ETHERNET, false, true), sample(WIFI, true, true)]),
         Some(1)
@@ -187,7 +227,9 @@ fn primary_pick_always_agrees_with_the_feed_ranking() {
         let picked = pick_primary(&adapters);
         match feed.kind {
             Some(kind) => {
-                let index = picked.unwrap_or_else(|| panic!("feed says {kind:?} but no primary for {adapters:?}"));
+                let index = picked.unwrap_or_else(|| {
+                    panic!("feed says {kind:?} but no primary for {adapters:?}")
+                });
                 let chosen = adapters[index];
                 assert!(chosen.is_up && chosen.has_gateway, "{adapters:?}");
                 let chosen_kind = match chosen.if_type {
@@ -206,7 +248,10 @@ fn primary_pick_always_agrees_with_the_feed_ranking() {
 #[test]
 fn link_speed_takes_the_faster_direction() {
     assert_eq!(link_speed_bps(866_000_000, 780_000_000), Some(866_000_000));
-    assert_eq!(link_speed_bps(100_000_000, 1_000_000_000), Some(1_000_000_000));
+    assert_eq!(
+        link_speed_bps(100_000_000, 1_000_000_000),
+        Some(1_000_000_000)
+    );
 }
 
 #[test]
@@ -225,9 +270,15 @@ fn link_speed_treats_zero_and_the_unknown_sentinel_as_missing() {
 
 #[test]
 fn ipv4_is_formatted_with_its_prefix_length() {
-    assert_eq!(format_ipv4(Ipv4Addr::new(192, 168, 1, 23), 24), "192.168.1.23/24");
+    assert_eq!(
+        format_ipv4(Ipv4Addr::new(192, 168, 1, 23), 24),
+        "192.168.1.23/24"
+    );
     assert_eq!(format_ipv4(Ipv4Addr::new(10, 0, 0, 2), 8), "10.0.0.2/8");
-    assert_eq!(format_ipv4(Ipv4Addr::new(169, 254, 3, 4), 16), "169.254.3.4/16");
+    assert_eq!(
+        format_ipv4(Ipv4Addr::new(169, 254, 3, 4), 16),
+        "169.254.3.4/16"
+    );
 }
 
 #[test]
@@ -236,10 +287,16 @@ fn link_local_ipv6_covers_the_whole_fe80_slash_10_block_only() {
     assert!(is_link_local_v6(&parse("fe80::1")));
     assert!(is_link_local_v6(&parse("fe80::aaaa:bbbb:cccc:dddd")));
     assert!(is_link_local_v6(&parse("febf:ffff::1")), "top of fe80::/10");
-    assert!(!is_link_local_v6(&parse("fec0::1")), "just past fe80::/10 (site-local)");
+    assert!(
+        !is_link_local_v6(&parse("fec0::1")),
+        "just past fe80::/10 (site-local)"
+    );
     assert!(!is_link_local_v6(&parse("fe7f::1")), "just below fe80::/10");
     assert!(!is_link_local_v6(&parse("2001:db8::1")));
-    assert!(!is_link_local_v6(&parse("fd12:3456::1")), "unique local is not link-local");
+    assert!(
+        !is_link_local_v6(&parse("fd12:3456::1")),
+        "unique local is not link-local"
+    );
     assert!(!is_link_local_v6(&parse("::1")));
 }
 
@@ -254,15 +311,22 @@ fn ipv6_pick_skips_link_local_and_returns_the_first_global_without_prefix() {
 
 #[test]
 fn ipv6_pick_is_none_when_only_link_local_or_empty() {
-    let only_link_local: Vec<Ipv6Addr> = vec!["fe80::1".parse().unwrap(), "fe80::2".parse().unwrap()];
+    let only_link_local: Vec<Ipv6Addr> =
+        vec!["fe80::1".parse().unwrap(), "fe80::2".parse().unwrap()];
     assert_eq!(pick_ipv6(&only_link_local), None);
     assert_eq!(pick_ipv6(&[]), None);
 }
 
 #[test]
 fn gateway_prefers_ipv4_even_when_ipv6_comes_first() {
-    assert_eq!(pick_gateway(&[v6("fe80::1"), v4(192, 168, 1, 1)]).as_deref(), Some("192.168.1.1"));
-    assert_eq!(pick_gateway(&[v4(10, 0, 0, 1), v4(10, 0, 0, 2)]).as_deref(), Some("10.0.0.1"));
+    assert_eq!(
+        pick_gateway(&[v6("fe80::1"), v4(192, 168, 1, 1)]).as_deref(),
+        Some("192.168.1.1")
+    );
+    assert_eq!(
+        pick_gateway(&[v4(10, 0, 0, 1), v4(10, 0, 0, 2)]).as_deref(),
+        Some("10.0.0.1")
+    );
 }
 
 #[test]
@@ -282,15 +346,28 @@ fn dns_lists_ipv4_first_keeps_order_within_a_family_and_caps_at_four() {
         v4(8, 8, 4, 4),
         v4(4, 4, 4, 4),
     ];
-    assert_eq!(pick_dns(&servers), vec!["8.8.8.8", "1.1.1.1", "9.9.9.9", "8.8.4.4"]);
+    assert_eq!(
+        pick_dns(&servers),
+        vec!["8.8.8.8", "1.1.1.1", "9.9.9.9", "8.8.4.4"]
+    );
 }
 
 #[test]
 fn dns_fills_the_remaining_slots_with_ipv6_and_handles_empty() {
-    let servers = [v4(8, 8, 8, 8), v6("2001:4860:4860::8888"), v6("2001:4860:4860::8844"), v6("2606:4700::1111")];
+    let servers = [
+        v4(8, 8, 8, 8),
+        v6("2001:4860:4860::8888"),
+        v6("2001:4860:4860::8844"),
+        v6("2606:4700::1111"),
+    ];
     assert_eq!(
         pick_dns(&servers),
-        vec!["8.8.8.8", "2001:4860:4860::8888", "2001:4860:4860::8844", "2606:4700::1111"]
+        vec![
+            "8.8.8.8",
+            "2001:4860:4860::8888",
+            "2001:4860:4860::8844",
+            "2606:4700::1111"
+        ]
     );
     assert!(pick_dns(&[]).is_empty());
 }
@@ -298,7 +375,11 @@ fn dns_fills_the_remaining_slots_with_ipv6_and_handles_empty() {
 #[test]
 fn band_from_centre_frequency_in_khz() {
     assert_eq!(band_from_center_khz(2_412_000), Some(WifiBand::Ghz2_4));
-    assert_eq!(band_from_center_khz(2_484_000), Some(WifiBand::Ghz2_4), "channel 14");
+    assert_eq!(
+        band_from_center_khz(2_484_000),
+        Some(WifiBand::Ghz2_4),
+        "channel 14"
+    );
     assert_eq!(band_from_center_khz(5_180_000), Some(WifiBand::Ghz5));
     assert_eq!(band_from_center_khz(5_745_000), Some(WifiBand::Ghz5));
     assert_eq!(band_from_center_khz(5_955_000), Some(WifiBand::Ghz6));
@@ -309,14 +390,21 @@ fn band_from_centre_frequency_in_khz() {
 fn band_from_frequency_rejects_zero_and_out_of_range_values() {
     assert_eq!(band_from_center_khz(0), None);
     assert_eq!(band_from_center_khz(900_000), None, "sub-GHz");
-    assert_eq!(band_from_center_khz(60_480_000), None, "60 GHz is not a Wi-Fi 2.4/5/6 band");
+    assert_eq!(
+        band_from_center_khz(60_480_000),
+        None,
+        "60 GHz is not a Wi-Fi 2.4/5/6 band"
+    );
     assert_eq!(band_from_center_khz(u32::MAX), None);
 }
 
 #[test]
 fn the_channel_to_band_guess_is_retired_everywhere_in_production() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for file in ["src/system_status/network_details.rs", "src/system_status.rs"] {
+    for file in [
+        "src/system_status/network_details.rs",
+        "src/system_status.rs",
+    ] {
         let source = std::fs::read_to_string(root.join(file)).expect(file);
         assert!(!source.contains("band_from_channel"), "{file} must not define or call band_from_channel (6 GHz is only knowable from the frequency)");
     }
@@ -325,10 +413,24 @@ fn the_channel_to_band_guess_is_retired_everywhere_in_production() {
 #[test]
 fn six_ghz_and_the_other_bands_come_from_the_centre_frequency_across_the_whole_range() {
     // 6 GHz channels 1..233 share their numbers with 5 GHz: only the frequency tells them apart.
-    for khz in [5_955_000u32, 5_935_000, 6_135_000, 6_415_000, 6_995_000, 7_115_000] {
+    for khz in [
+        5_955_000u32,
+        5_935_000,
+        6_135_000,
+        6_415_000,
+        6_995_000,
+        7_115_000,
+    ] {
         assert_eq!(band_from_center_khz(khz), Some(WifiBand::Ghz6), "{khz}");
     }
-    for khz in [5_180_000u32, 5_220_000, 5_500_000, 5_745_000, 5_825_000, 5_885_000] {
+    for khz in [
+        5_180_000u32,
+        5_220_000,
+        5_500_000,
+        5_745_000,
+        5_825_000,
+        5_885_000,
+    ] {
         assert_eq!(band_from_center_khz(khz), Some(WifiBand::Ghz5), "{khz}");
     }
     for khz in [2_412_000u32, 2_437_000, 2_462_000, 2_484_000] {
@@ -353,9 +455,18 @@ fn a_missing_frequency_leaves_the_band_null_while_the_channel_is_still_serialise
 
 #[test]
 fn wifi_band_serialises_with_the_unit_the_card_shows() {
-    assert_eq!(serde_json::to_value(WifiBand::Ghz2_4).unwrap(), json!("2.4 GHz"));
-    assert_eq!(serde_json::to_value(WifiBand::Ghz5).unwrap(), json!("5 GHz"));
-    assert_eq!(serde_json::to_value(WifiBand::Ghz6).unwrap(), json!("6 GHz"));
+    assert_eq!(
+        serde_json::to_value(WifiBand::Ghz2_4).unwrap(),
+        json!("2.4 GHz")
+    );
+    assert_eq!(
+        serde_json::to_value(WifiBand::Ghz5).unwrap(),
+        json!("5 GHz")
+    );
+    assert_eq!(
+        serde_json::to_value(WifiBand::Ghz6).unwrap(),
+        json!("6 GHz")
+    );
 }
 
 #[test]
@@ -366,7 +477,11 @@ fn phy_type_maps_to_the_wifi_generation_name() {
     assert_eq!(standard_from_phy(10), Some("Wi-Fi 6"));
     assert_eq!(standard_from_phy(11), Some("Wi-Fi 7"));
     for legacy in [4, 5, 6] {
-        assert_eq!(standard_from_phy(legacy), Some("802.11a/b/g"), "phy {legacy}");
+        assert_eq!(
+            standard_from_phy(legacy),
+            Some("802.11a/b/g"),
+            "phy {legacy}"
+        );
     }
 }
 
@@ -409,8 +524,14 @@ fn signal_quality_is_a_percent_or_none() {
 
 #[test]
 fn ssid_is_decoded_as_lossy_utf8() {
-    assert_eq!(ssid_from_bytes("Home-5G".as_bytes()).as_deref(), Some("Home-5G"));
-    assert_eq!(ssid_from_bytes("Café ☕".as_bytes()).as_deref(), Some("Café ☕"));
+    assert_eq!(
+        ssid_from_bytes("Home-5G".as_bytes()).as_deref(),
+        Some("Home-5G")
+    );
+    assert_eq!(
+        ssid_from_bytes("Café ☕".as_bytes()).as_deref(),
+        Some("Café ☕")
+    );
     let lossy = ssid_from_bytes(&[b'a', 0xFF, b'b']).unwrap();
     assert_eq!(lossy, "a\u{FFFD}b");
 }
@@ -436,7 +557,10 @@ fn ssid_cut_inside_a_multibyte_character_never_panics_and_stays_bounded() {
 #[test]
 fn bound_text_truncates_on_char_boundaries() {
     assert_eq!(MAX_TEXT_CHARS, 256);
-    assert_eq!(bound_text("Intel(R) Wi-Fi 6 AX201 160MHz", MAX_TEXT_CHARS), "Intel(R) Wi-Fi 6 AX201 160MHz");
+    assert_eq!(
+        bound_text("Intel(R) Wi-Fi 6 AX201 160MHz", MAX_TEXT_CHARS),
+        "Intel(R) Wi-Fi 6 AX201 160MHz"
+    );
     assert_eq!(bound_text("", MAX_TEXT_CHARS), "");
     let long = "é".repeat(300);
     let cut = bound_text(&long, MAX_TEXT_CHARS);

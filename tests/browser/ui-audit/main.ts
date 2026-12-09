@@ -58,7 +58,6 @@ mockIPC((command, args) => {
       { id: 'fixture-app', kind: 'app', providerId: 'apps', title: 'Fixture application', subtitle: 'Mocked application' },
       { id: 'fixture-folder', kind: 'folder', providerId: 'local', title: 'Fixture folder', subtitle: 'Mocked local folder', path: 'C:\\fixture' }
     ] };
-    case 'resize_search_panel': return;
     default: missing.add(command); throw new Error(`Fixture has no response for ${command}`);
   }
 }, { shouldMockEvents: true });

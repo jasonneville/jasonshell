@@ -67,6 +67,11 @@
   min-width: 0;
 }
 
+/* Layout-neutral wrapper that marks the field as a no-drag zone inside the titlebar handle. */
+.settings-titlebar-search-field {
+  display: contents;
+}
+
 .settings-titlebar-search .js-search-field {
   width: min(100%, 22rem);
 }

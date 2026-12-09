@@ -16,7 +16,10 @@
 #[path = "../src/audio_peak/policy.rs"]
 mod policy;
 
-use policy::{changed, quantize, sanitize, should_notify, ENDPOINT_REFRESH_MS, POLL_INTERVAL_MS, QUANTUM, SETTLE_POLLS};
+use policy::{
+    changed, quantize, sanitize, should_notify, ENDPOINT_REFRESH_MS, POLL_INTERVAL_MS, QUANTUM,
+    SETTLE_POLLS,
+};
 
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-6
@@ -94,13 +97,25 @@ fn jitter_below_one_quantum_never_notifies_after_quantizing() {
 
 #[test]
 fn settle_polls_outlast_the_widest_waveform() {
-    const { assert!(SETTLE_POLLS > 9, "must exceed the max bar count so a flat level fills the history") };
+    const {
+        assert!(
+            SETTLE_POLLS > 9,
+            "must exceed the max bar count so a flat level fills the history"
+        )
+    };
     assert_eq!(SETTLE_POLLS, 12);
 }
 
 #[test]
 fn should_notify_is_true_on_any_change_regardless_of_repeats() {
-    for repeats in [0, 1, SETTLE_POLLS - 1, SETTLE_POLLS, SETTLE_POLLS + 100, u32::MAX] {
+    for repeats in [
+        0,
+        1,
+        SETTLE_POLLS - 1,
+        SETTLE_POLLS,
+        SETTLE_POLLS + 100,
+        u32::MAX,
+    ] {
         assert!(should_notify(Some(0.0), 0.5, repeats), "repeats {repeats}");
         assert!(should_notify(Some(0.5), 0.0, repeats), "repeats {repeats}");
     }
@@ -109,8 +124,14 @@ fn should_notify_is_true_on_any_change_regardless_of_repeats() {
 #[test]
 fn should_notify_keeps_repeating_equal_values_until_settled() {
     for repeats in 0..SETTLE_POLLS {
-        assert!(should_notify(Some(0.0), 0.0, repeats), "silence, repeats {repeats}");
-        assert!(should_notify(Some(0.37), 0.37, repeats), "steady, repeats {repeats}");
+        assert!(
+            should_notify(Some(0.0), 0.0, repeats),
+            "silence, repeats {repeats}"
+        );
+        assert!(
+            should_notify(Some(0.37), 0.37, repeats),
+            "steady, repeats {repeats}"
+        );
     }
 }
 
@@ -118,7 +139,10 @@ fn should_notify_keeps_repeating_equal_values_until_settled() {
 fn should_notify_stops_once_settled() {
     for repeats in [SETTLE_POLLS, SETTLE_POLLS + 1, 1000, u32::MAX] {
         assert!(!should_notify(Some(0.0), 0.0, repeats), "repeats {repeats}");
-        assert!(!should_notify(Some(0.37), 0.37, repeats), "repeats {repeats}");
+        assert!(
+            !should_notify(Some(0.37), 0.37, repeats),
+            "repeats {repeats}"
+        );
     }
 }
 

@@ -93,7 +93,10 @@ pub async fn fit_network_card(
 /// Hides the card; a card that was never created is already hidden but the top bar is still told it is closed.
 #[tauri::command]
 #[specta::specta]
-pub async fn hide_network_card(window: WebviewWindow, app_handle: AppHandle) -> Result<(), IpcError> {
+pub async fn hide_network_card(
+    window: WebviewWindow,
+    app_handle: AppHandle,
+) -> Result<(), IpcError> {
     crate::ipc::policy::authorize(&window, "hide_network_card")?;
     // Window hiding waits on the UI thread, so it runs on the blocking pool, never on the IPC runtime thread.
     crate::ipc::blocking::run_blocking_ipc("hide_network_card", move || {
@@ -103,7 +106,10 @@ pub async fn hide_network_card(window: WebviewWindow, app_handle: AppHandle) -> 
 }
 
 /// Hides the card at once (it has no closing motion); the closed event goes to the top bar after the native hide.
-pub(crate) fn hide_network_card_for(app_handle: &AppHandle, reason: Reason) -> Result<(), IpcError> {
+pub(crate) fn hide_network_card_for(
+    app_handle: &AppHandle,
+    reason: Reason,
+) -> Result<(), IpcError> {
     match request_hide(
         app_handle,
         NETWORK_CARD_LABEL,
@@ -193,9 +199,13 @@ fn place_and_show(card: &WebviewWindow, request: &ShowNetworkCardRequest) -> Res
     let payload = NetworkCardOpenPayload {
         card: request.card.clone(),
     };
-    crate::ipc::emit::to_label(card, card.label(), NETWORK_CARD_OPEN, payload).map_err(|error| {
-        IpcError::unavailable(format!("Failed to publish network card open event: {error}"))
-    })?;
+    crate::ipc::emit::to_label(card, card.label(), NETWORK_CARD_OPEN, payload).map_err(
+        |error| {
+            IpcError::unavailable(format!(
+                "Failed to publish network card open event: {error}"
+            ))
+        },
+    )?;
     show_without_activation(card)?;
     crate::surface_hide::announce_shown(app_handle, NETWORK_CARD_LABEL, was_visible);
     Ok(())

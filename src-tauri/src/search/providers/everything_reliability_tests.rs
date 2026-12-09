@@ -113,10 +113,7 @@ impl HangFirst {
             finished: AtomicUsize::new(0),
         })
     }
-    fn query(
-        &self,
-        later: &str,
-    ) -> Result<Vec<EverythingSdkRawResult>, EverythingSdkError> {
+    fn query(&self, later: &str) -> Result<Vec<EverythingSdkRawResult>, EverythingSdkError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         let out = if n == 0 {
             let _ = self.gate.lock().unwrap().recv();
@@ -156,12 +153,21 @@ fn sb03_deadline_exceeded_returns_no_rows_degraded_timeout_within_slack() {
     let run = rt.search("spotify", 10, 1, TEST_DEADLINE, always_latest());
     let elapsed = started.elapsed();
 
-    assert!(elapsed >= TEST_DEADLINE, "returned before deadline: {elapsed:?}");
-    assert!(elapsed < TEST_DEADLINE + SLACK, "blocked past deadline: {elapsed:?}");
+    assert!(
+        elapsed >= TEST_DEADLINE,
+        "returned before deadline: {elapsed:?}"
+    );
+    assert!(
+        elapsed < TEST_DEADLINE + SLACK,
+        "blocked past deadline: {elapsed:?}"
+    );
     assert!(run.results.is_empty());
     assert!(!run.query_succeeded);
     assert_eq!(run.health.state, SearchProviderHealthState::Degraded);
-    assert_eq!(run.health.reason_code, Some(SearchProviderReasonCode::Timeout));
+    assert_eq!(
+        run.health.reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
     assert!(run
         .health
         .message
@@ -171,7 +177,10 @@ fn sb03_deadline_exceeded_returns_no_rows_degraded_timeout_within_slack() {
         .contains("timed out"));
     assert_eq!(run.timing.provider_id, SearchProviderId::Everything);
     assert!(!run.timing.discarded_as_stale, "timeout is not staleness");
-    assert_eq!(rt.health_snapshot().reason_code, Some(SearchProviderReasonCode::Timeout));
+    assert_eq!(
+        rt.health_snapshot().reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
     hang.release();
 }
 
@@ -183,7 +192,10 @@ fn sb03_hung_sdk_short_circuits_followups_then_recovers_when_call_returns() {
     let rt = hang_runtime(&hang);
 
     let first = rt.search("one", 10, 1, TEST_DEADLINE, always_latest());
-    assert_eq!(first.health.reason_code, Some(SearchProviderReasonCode::Timeout));
+    assert_eq!(
+        first.health.reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
     assert_eq!(hang.calls.load(Ordering::SeqCst), 1);
 
     for seq in 2..=4 {
@@ -197,15 +209,30 @@ fn sb03_hung_sdk_short_circuits_followups_then_recovers_when_call_returns() {
         assert!(run.results.is_empty());
         assert!(!run.query_succeeded);
         assert_eq!(run.health.state, SearchProviderHealthState::Degraded);
-        assert_eq!(run.health.reason_code, Some(SearchProviderReasonCode::Timeout));
-        assert_eq!(hang.calls.load(Ordering::SeqCst), 1, "short-circuit must not call query()");
+        assert_eq!(
+            run.health.reason_code,
+            Some(SearchProviderReasonCode::Timeout)
+        );
+        assert_eq!(
+            hang.calls.load(Ordering::SeqCst),
+            1,
+            "short-circuit must not call query()"
+        );
     }
 
     hang.release();
-    wait_until("abandoned call to return and next search to dispatch", || {
-        rt.search("two", 10, 9, Duration::from_millis(500), always_latest()).query_succeeded
-    });
-    assert_eq!(hang.calls.load(Ordering::SeqCst), 2, "exactly one dispatch after recovery");
+    wait_until(
+        "abandoned call to return and next search to dispatch",
+        || {
+            rt.search("two", 10, 9, Duration::from_millis(500), always_latest())
+                .query_succeeded
+        },
+    );
+    assert_eq!(
+        hang.calls.load(Ordering::SeqCst),
+        2,
+        "exactly one dispatch after recovery"
+    );
     assert_eq!(rt.health_snapshot().state, SearchProviderHealthState::Ready);
 }
 
@@ -216,11 +243,16 @@ fn sb03_stale_reply_after_timeout_is_discarded() {
 
     let first = rt.search("one", 10, 1, TEST_DEADLINE, always_latest());
     assert!(first.results.is_empty());
-    assert_eq!(rt.health_snapshot().state, SearchProviderHealthState::Degraded);
+    assert_eq!(
+        rt.health_snapshot().state,
+        SearchProviderHealthState::Degraded
+    );
 
     // Late reply arrives after the caller already gave up.
     hang.release();
-    wait_until("hung query to finish", || hang.finished.load(Ordering::SeqCst) == 1);
+    wait_until("hung query to finish", || {
+        hang.finished.load(Ordering::SeqCst) == 1
+    });
 
     // Late success must not upgrade health or leak rows into later results.
     let snap = rt.health_snapshot();
@@ -237,7 +269,11 @@ fn sb03_stale_reply_after_timeout_is_discarded() {
         ok
     });
     assert_eq!(
-        next.unwrap().results.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+        next.unwrap()
+            .results
+            .iter()
+            .map(|r| r.title.as_str())
+            .collect::<Vec<_>>(),
         vec!["fresh-reply"],
         "stale-reply row leaked"
     );
@@ -270,17 +306,26 @@ fn sb08_process_running_without_service_is_ready() {
 #[test]
 fn sb08_regression_process_not_running_sdk_missing_and_not_installed() {
     let stopped = runtime_with(detection(false, false, true, true), || Ok(vec![]));
-    assert_eq!(stopped.health_snapshot().state, SearchProviderHealthState::Degraded);
+    assert_eq!(
+        stopped.health_snapshot().state,
+        SearchProviderHealthState::Degraded
+    );
     assert_eq!(
         stopped.health_snapshot().reason_code,
         Some(SearchProviderReasonCode::IpcUnavailable)
     );
 
     let no_install = runtime_with(detection(false, false, true, false), || Ok(vec![]));
-    assert_eq!(no_install.health_snapshot().state, SearchProviderHealthState::Unavailable);
+    assert_eq!(
+        no_install.health_snapshot().state,
+        SearchProviderHealthState::Unavailable
+    );
 
     let no_sdk = runtime_with(detection(true, true, false, true), || Ok(vec![]));
-    assert_eq!(no_sdk.health_snapshot().state, SearchProviderHealthState::Degraded);
+    assert_eq!(
+        no_sdk.health_snapshot().state,
+        SearchProviderHealthState::Degraded
+    );
     assert_eq!(
         no_sdk.health_snapshot().reason_code,
         Some(SearchProviderReasonCode::SdkMissing)
@@ -293,7 +338,10 @@ fn sb08_successful_query_upgrades_degraded_to_ready() {
     let rt = runtime_with(detection(false, false, true, true), || {
         Ok(vec![row(r"C:\a\alpha.txt")])
     });
-    assert_eq!(rt.health_snapshot().state, SearchProviderHealthState::Degraded);
+    assert_eq!(
+        rt.health_snapshot().state,
+        SearchProviderHealthState::Degraded
+    );
 
     let run = rt.search("alpha", 10, 1, TEST_DEADLINE, always_latest());
 
@@ -321,7 +369,10 @@ fn sb08_sdk_error_degrades_with_provider_error_and_is_not_success() {
     assert!(!run.query_succeeded);
     assert!(run.results.is_empty());
     assert_eq!(run.health.state, SearchProviderHealthState::Degraded);
-    assert_eq!(run.health.reason_code, Some(SearchProviderReasonCode::ProviderError));
+    assert_eq!(
+        run.health.reason_code,
+        Some(SearchProviderReasonCode::ProviderError)
+    );
 }
 
 #[test]
@@ -407,7 +458,10 @@ fn health(
 fn run_engine(
     seq: u64,
     everything: crate::search::providers::everything::EverythingSearchRun,
-) -> (Vec<crate::search::contracts::SearchProgressPayload>, crate::search::contracts::SearchEngineResponse) {
+) -> (
+    Vec<crate::search::contracts::SearchProgressPayload>,
+    crate::search::contracts::SearchEngineResponse,
+) {
     let mut phases = Vec::new();
     let response = crate::search::run_search_engine_with_inputs(
         SearchQueryRequest::new("display settings", seq),
@@ -438,7 +492,10 @@ fn sb08_zero_rows_degraded_but_query_succeeded_is_not_error_phase() {
         phases.iter().all(|p| p.phase != SearchProgressPhase::Error),
         "successful zero-row Everything query must not emit Error"
     );
-    assert_eq!(phases.last().map(|p| p.phase), Some(SearchProgressPhase::Complete));
+    assert_eq!(
+        phases.last().map(|p| p.phase),
+        Some(SearchProgressPhase::Complete)
+    );
     assert_eq!(
         response.results.first().map(|r| r.id.as_str()),
         Some("setting:display")
@@ -465,14 +522,23 @@ fn sb03_timeout_run_still_completes_with_local_rows_and_timeout_health() {
         phases.iter().all(|p| p.phase != SearchProgressPhase::Error),
         "Timeout must not emit an Error phase"
     );
-    assert_eq!(phases.last().map(|p| p.phase), Some(SearchProgressPhase::Complete));
-    assert!(response.results.iter().all(|r| r.provider_id != SearchProviderId::Everything));
+    assert_eq!(
+        phases.last().map(|p| p.phase),
+        Some(SearchProgressPhase::Complete)
+    );
+    assert!(response
+        .results
+        .iter()
+        .all(|r| r.provider_id != SearchProviderId::Everything));
     assert_eq!(
         response.results.first().map(|r| r.id.as_str()),
         Some("setting:display")
     );
-    assert!(response.health.iter().any(|h| h.provider_id == SearchProviderId::Everything
-        && h.reason_code == Some(SearchProviderReasonCode::Timeout)));
+    assert!(response
+        .health
+        .iter()
+        .any(|h| h.provider_id == SearchProviderId::Everything
+            && h.reason_code == Some(SearchProviderReasonCode::Timeout)));
 }
 
 // =====================================================================================================
@@ -500,7 +566,10 @@ struct Gate {
 }
 impl Gate {
     fn new() -> Self {
-        Self { open: Mutex::new(false), cv: Condvar::new() }
+        Self {
+            open: Mutex::new(false),
+            cv: Condvar::new(),
+        }
     }
     fn wait(&self) {
         let mut open = self.open.lock().unwrap();
@@ -522,7 +591,11 @@ struct Fake {
 }
 impl Fake {
     fn new() -> Arc<Self> {
-        Arc::new(Self { gates: [Gate::new(), Gate::new()], calls: AtomicUsize::new(0), finished: AtomicUsize::new(0) })
+        Arc::new(Self {
+            gates: [Gate::new(), Gate::new()],
+            calls: AtomicUsize::new(0),
+            finished: AtomicUsize::new(0),
+        })
     }
     fn runtime(self: &Arc<Self>) -> Arc<EverythingRuntime> {
         let fake = Arc::clone(self);
@@ -557,10 +630,21 @@ fn assert_no_error_phase_and_complete(seq: u64, h: crate::search::contracts::Sea
         seq,
         test_everything_run_with_outcome(Vec::new(), everything_timing(), h, None, false),
     );
-    assert!(phases.iter().all(|p| p.phase != SearchProgressPhase::Error), "{reason:?} emitted Error phase");
-    assert!(phases.iter().any(|p| p.phase == SearchProgressPhase::Provider));
-    assert_eq!(phases.last().map(|p| p.phase), Some(SearchProgressPhase::Complete));
-    assert_eq!(response.results.first().map(|r| r.id.as_str()), Some("setting:display"));
+    assert!(
+        phases.iter().all(|p| p.phase != SearchProgressPhase::Error),
+        "{reason:?} emitted Error phase"
+    );
+    assert!(phases
+        .iter()
+        .any(|p| p.phase == SearchProgressPhase::Provider));
+    assert_eq!(
+        phases.last().map(|p| p.phase),
+        Some(SearchProgressPhase::Complete)
+    );
+    assert_eq!(
+        response.results.first().map(|r| r.id.as_str()),
+        Some("setting:display")
+    );
     assert!(response
         .health
         .iter()
@@ -594,9 +678,21 @@ fn phase_timeout_emits_provider_then_complete_not_error() {
 #[test]
 fn phase_real_errors_still_emit_error_then_complete() {
     for (seq, state, reason) in [
-        (9005, SearchProviderHealthState::Degraded, SearchProviderReasonCode::ProviderError),
-        (9006, SearchProviderHealthState::Degraded, SearchProviderReasonCode::IpcUnavailable),
-        (9007, SearchProviderHealthState::Unavailable, SearchProviderReasonCode::IpcUnavailable),
+        (
+            9005,
+            SearchProviderHealthState::Degraded,
+            SearchProviderReasonCode::ProviderError,
+        ),
+        (
+            9006,
+            SearchProviderHealthState::Degraded,
+            SearchProviderReasonCode::IpcUnavailable,
+        ),
+        (
+            9007,
+            SearchProviderHealthState::Unavailable,
+            SearchProviderReasonCode::IpcUnavailable,
+        ),
     ] {
         let (phases, response) = run_engine(
             seq,
@@ -612,8 +708,14 @@ fn phase_real_errors_still_emit_error_then_complete() {
             phases.iter().any(|p| p.phase == SearchProgressPhase::Error),
             "{reason:?}/{state:?} must still emit Error"
         );
-        assert_eq!(phases.last().map(|p| p.phase), Some(SearchProgressPhase::Complete));
-        assert_eq!(response.results.first().map(|r| r.id.as_str()), Some("setting:display"));
+        assert_eq!(
+            phases.last().map(|p| p.phase),
+            Some(SearchProgressPhase::Complete)
+        );
+        assert_eq!(
+            response.results.first().map(|r| r.id.as_str()),
+            Some("setting:display")
+        );
     }
 }
 
@@ -627,18 +729,33 @@ fn older_search_late_success_does_not_overwrite_newer_timeout() {
 
     let (rt1, l1) = (Arc::clone(&rt), latest_at(&latest));
     let older = thread::spawn(move || rt1.search("slow-old", 10, 1, Duration::from_secs(3), &l1));
-    wait_until("older query to enter SDK", || fake.calls.load(Ordering::SeqCst) == 1);
+    wait_until("older query to enter SDK", || {
+        fake.calls.load(Ordering::SeqCst) == 1
+    });
 
     latest.store(2, Ordering::SeqCst);
     let newer = rt.search("hang-new", 10, 2, TEST_DEADLINE, &latest_at(&latest));
-    assert_eq!(newer.health.reason_code, Some(SearchProviderReasonCode::Timeout));
-    assert_eq!(rt.health_snapshot().reason_code, Some(SearchProviderReasonCode::Timeout));
+    assert_eq!(
+        newer.health.reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
+    assert_eq!(
+        rt.health_snapshot().reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
 
     fake.gates[0].open(); // older (now superseded) call returns Ok AFTER the newer search timed out
     let older_run = older.join().unwrap();
-    assert!(older_run.results.is_empty(), "superseded search must not return rows");
+    assert!(
+        older_run.results.is_empty(),
+        "superseded search must not return rows"
+    );
     let snap = rt.health_snapshot();
-    assert_eq!(snap.state, SearchProviderHealthState::Degraded, "older Ready overwrote newer Timeout");
+    assert_eq!(
+        snap.state,
+        SearchProviderHealthState::Degraded,
+        "older Ready overwrote newer Timeout"
+    );
     assert_eq!(snap.reason_code, Some(SearchProviderReasonCode::Timeout));
     fake.gates[1].open();
 }
@@ -648,18 +765,28 @@ fn background_refresh_does_not_reset_timeout_while_abandoned_call_in_flight() {
     let fake = Fake::new();
     let rt = fake.runtime();
     let run = rt.search("hang-1", 10, 1, TEST_DEADLINE, always_latest());
-    assert_eq!(run.health.reason_code, Some(SearchProviderReasonCode::Timeout));
+    assert_eq!(
+        run.health.reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
 
     rt.refresh_health_blocking(); // detection says all healthy
     let snap = rt.health_snapshot();
-    assert_eq!(snap.state, SearchProviderHealthState::Degraded, "refresh reset Timeout to Ready mid-flight");
+    assert_eq!(
+        snap.state,
+        SearchProviderHealthState::Degraded,
+        "refresh reset Timeout to Ready mid-flight"
+    );
     assert_eq!(snap.reason_code, Some(SearchProviderReasonCode::Timeout));
 
     fake.gates[1].open();
-    wait_until("refresh to recover health once the abandoned call returned", || {
-        rt.refresh_health_blocking();
-        rt.health_snapshot().state == SearchProviderHealthState::Ready
-    });
+    wait_until(
+        "refresh to recover health once the abandoned call returned",
+        || {
+            rt.refresh_health_blocking();
+            rt.health_snapshot().state == SearchProviderHealthState::Ready
+        },
+    );
 }
 
 // ---- 5. head-of-line ----
@@ -672,14 +799,36 @@ fn superseded_slow_query_does_not_make_newest_query_time_out() {
 
     let (rt1, l1) = (Arc::clone(&rt), latest_at(&latest));
     let older = thread::spawn(move || rt1.search("slow-old", 10, 1, Duration::from_secs(3), &l1));
-    wait_until("older query to enter SDK", || fake.calls.load(Ordering::SeqCst) == 1);
+    wait_until("older query to enter SDK", || {
+        fake.calls.load(Ordering::SeqCst) == 1
+    });
     latest.store(2, Ordering::SeqCst);
 
     let started = Instant::now();
-    let newest = rt.search("fast", 10, 2, Duration::from_millis(500), &latest_at(&latest));
-    assert!(newest.query_succeeded, "newest query timed out behind a superseded slow one");
-    assert!(started.elapsed() < Duration::from_millis(300), "head-of-line: {:?}", started.elapsed());
-    assert_eq!(newest.results.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["fast"]);
+    let newest = rt.search(
+        "fast",
+        10,
+        2,
+        Duration::from_millis(500),
+        &latest_at(&latest),
+    );
+    assert!(
+        newest.query_succeeded,
+        "newest query timed out behind a superseded slow one"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "head-of-line: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        newest
+            .results
+            .iter()
+            .map(|r| r.title.as_str())
+            .collect::<Vec<_>>(),
+        vec!["fast"]
+    );
 
     fake.gates[0].open();
     let older_run = older.join().unwrap();
@@ -741,17 +890,25 @@ fn holds_for(window: Duration, mut cond: impl FnMut() -> bool) -> bool {
 #[test]
 fn timer_and_on_demand_refresh_share_one_in_flight_detection() {
     let probe = Probe::new(true, Duration::ZERO);
-    let rt = Arc::new(EverythingRuntime::new(probe.detect_fn(), Arc::new(|_, _| Ok(vec![]))));
+    let rt = Arc::new(EverythingRuntime::new(
+        probe.detect_fn(),
+        Arc::new(|_, _| Ok(vec![])),
+    ));
 
     let rt_timer = Arc::clone(&rt);
     let timer = thread::spawn(move || rt_timer.refresh_health_blocking()); // stands in for the timer tick
-    wait_until("timer detection to start", || probe.calls.load(Ordering::SeqCst) == 1);
+    wait_until("timer detection to start", || {
+        probe.calls.load(Ordering::SeqCst) == 1
+    });
 
     for _ in 0..3 {
         rt.request_background_refresh();
     }
     assert!(
-        holds_for(Duration::from_millis(100), || probe.calls.load(Ordering::SeqCst) == 1
+        holds_for(Duration::from_millis(100), || probe
+            .calls
+            .load(Ordering::SeqCst)
+            == 1
             && probe.max_active.load(Ordering::SeqCst) == 1),
         "concurrent detection started while one was in flight"
     );
@@ -773,8 +930,17 @@ fn repeated_ipc_unavailable_errors_trigger_at_most_one_detection_per_window() {
     let window = Instant::now() + Duration::from_millis(150);
     while Instant::now() < window {
         seq += 1;
-        let run = rt.search("alpha", 10, seq, Duration::from_millis(200), always_latest());
-        assert_eq!(run.health.reason_code, Some(SearchProviderReasonCode::IpcUnavailable));
+        let run = rt.search(
+            "alpha",
+            10,
+            seq,
+            Duration::from_millis(200),
+            always_latest(),
+        );
+        assert_eq!(
+            run.health.reason_code,
+            Some(SearchProviderReasonCode::IpcUnavailable)
+        );
     }
     assert!(seq > 3, "test must issue several IPC-failing searches");
     assert!(
@@ -801,7 +967,9 @@ fn health_timer_survives_detect_panic_and_stops_when_runtime_dropped() {
     );
     rt.spawn_health_refresher(Duration::from_millis(10));
 
-    wait_until("timer to keep refreshing after the panic", || calls.load(Ordering::SeqCst) >= 3);
+    wait_until("timer to keep refreshing after the panic", || {
+        calls.load(Ordering::SeqCst) >= 3
+    });
     wait_until("health to become Ready from a later tick", || {
         rt.health_snapshot().state == SearchProviderHealthState::Ready
     });
@@ -814,7 +982,8 @@ fn health_timer_survives_detect_panic_and_stops_when_runtime_dropped() {
     }
     let after_drop = calls.load(Ordering::SeqCst);
     assert!(
-        holds_for(Duration::from_millis(100), || calls.load(Ordering::SeqCst) == after_drop),
+        holds_for(Duration::from_millis(100), || calls.load(Ordering::SeqCst)
+            == after_drop),
         "refresher kept running after runtime drop"
     );
 }
@@ -862,12 +1031,24 @@ where
         Arc::new(run_query),
     );
     rt.refresh_health_blocking();
-    rt.search(query, limit, sequence, EVERYTHING_QUERY_DEADLINE, &is_latest)
+    rt.search(
+        query,
+        limit,
+        sequence,
+        EVERYTHING_QUERY_DEADLINE,
+        &is_latest,
+    )
 }
 
 #[test]
 fn stub_sdk_helper_returns_rows_ready_health_and_honours_stale_gate() {
-    let run = search_with_stub_sdk("alpha", 10, 1, |_, _| Ok(vec![row(r"C:\a\alpha.txt")]), |_| true);
+    let run = search_with_stub_sdk(
+        "alpha",
+        10,
+        1,
+        |_, _| Ok(vec![row(r"C:\a\alpha.txt")]),
+        |_| true,
+    );
     assert_eq!(run.results.len(), 1);
     assert!(run.query_succeeded);
     assert_eq!(run.health.state, SearchProviderHealthState::Ready);
@@ -897,10 +1078,15 @@ fn n1_hung_sdk_during_continuous_typing_short_circuits_without_any_abandon() {
     // seq 1 enters the SDK, then the user types again before any deadline: it is superseded, never abandoned.
     let (rt1, l1) = (Arc::clone(&rt), latest_at(&latest));
     let first = thread::spawn(move || rt1.search("slow-1", 10, 1, TEST_DEADLINE, &l1));
-    wait_until("first query to enter SDK", || fake.calls.load(Ordering::SeqCst) == 1);
+    wait_until("first query to enter SDK", || {
+        fake.calls.load(Ordering::SeqCst) == 1
+    });
     latest.store(2, Ordering::SeqCst);
     let first_run = first.join().unwrap();
-    assert!(first_run.timing.discarded_as_stale, "precondition: superseded, not timed out");
+    assert!(
+        first_run.timing.discarded_as_stale,
+        "precondition: superseded, not timed out"
+    );
 
     // The superseded call keeps running past the deadline.
     let aged = Instant::now() + TEST_DEADLINE + Duration::from_millis(20);
@@ -910,12 +1096,23 @@ fn n1_hung_sdk_during_continuous_typing_short_circuits_without_any_abandon() {
 
     let started = Instant::now();
     let next = rt.search("x", 10, 2, TEST_DEADLINE, &latest_at(&latest));
-    assert!(started.elapsed() < Duration::from_millis(50), "not fail-fast: {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_millis(50),
+        "not fail-fast: {:?}",
+        started.elapsed()
+    );
     assert!(!next.query_succeeded);
     assert!(next.results.is_empty());
     assert_eq!(next.health.state, SearchProviderHealthState::Degraded);
-    assert_eq!(next.health.reason_code, Some(SearchProviderReasonCode::Timeout));
-    assert_eq!(fake.calls.load(Ordering::SeqCst), 1, "short-circuit must not call query()");
+    assert_eq!(
+        next.health.reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
+    assert_eq!(
+        fake.calls.load(Ordering::SeqCst),
+        1,
+        "short-circuit must not call query()"
+    );
     fake.gates[0].open();
 }
 
@@ -932,7 +1129,13 @@ fn n2_live_worker_count_never_exceeds_cap_and_cap_fails_fast() {
         let before = fake.calls.load(Ordering::SeqCst);
         let handle = thread::spawn(move || {
             let started = Instant::now();
-            let run = rt_i.search(&format!("slow-{seq}"), 10, seq, Duration::from_secs(5), &l_i);
+            let run = rt_i.search(
+                &format!("slow-{seq}"),
+                10,
+                seq,
+                Duration::from_secs(5),
+                &l_i,
+            );
             (run, started.elapsed())
         });
         wait_until("search to dispatch or fail fast", || {
@@ -945,14 +1148,23 @@ fn n2_live_worker_count_never_exceeds_cap_and_cap_fails_fast() {
         );
         runs.push((seq, handle));
     }
-    assert!(fake.calls.load(Ordering::SeqCst) <= EVERYTHING_MAX_LIVE_WORKERS, "query() calls beyond the cap");
+    assert!(
+        fake.calls.load(Ordering::SeqCst) <= EVERYTHING_MAX_LIVE_WORKERS,
+        "query() calls beyond the cap"
+    );
 
     // Newest search (seq > cap) is at cap: it must have failed fast with busy/Timeout health.
     let (_, newest) = runs.pop().unwrap();
     let (run, elapsed) = newest.join().unwrap();
-    assert!(elapsed < Duration::from_millis(200), "at-cap search not fail-fast: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "at-cap search not fail-fast: {elapsed:?}"
+    );
     assert!(!run.query_succeeded);
-    assert_eq!(run.health.reason_code, Some(SearchProviderReasonCode::Timeout));
+    assert_eq!(
+        run.health.reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
 
     fake.gates[0].open();
     wait_until("all workers to drain", || rt.live_workers() == 0);
@@ -971,12 +1183,21 @@ fn n3_sdk_busy_lock_wait_error_maps_to_timeout_not_provider_error() {
     let run = rt.search("x", 10, 1, TEST_DEADLINE, always_latest());
     assert!(!run.query_succeeded);
     assert_eq!(run.health.state, SearchProviderHealthState::Degraded);
-    assert_eq!(run.health.reason_code, Some(SearchProviderReasonCode::Timeout));
+    assert_eq!(
+        run.health.reason_code,
+        Some(SearchProviderReasonCode::Timeout)
+    );
 
     // End to end: that health must not produce an Error phase.
     let (phases, _) = run_engine(
         9010,
-        test_everything_run_with_outcome(Vec::new(), everything_timing(), run.health.clone(), None, false),
+        test_everything_run_with_outcome(
+            Vec::new(),
+            everything_timing(),
+            run.health.clone(),
+            None,
+            false,
+        ),
     );
     assert!(phases.iter().all(|p| p.phase != SearchProgressPhase::Error));
 }

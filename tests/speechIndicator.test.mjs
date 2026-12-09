@@ -145,15 +145,19 @@ test('forced colors renders original mic alpha in CanvasText without relying on 
 
 test('Centerline has its own transparent, nonactivating, hidden native surface above bottom bar', () => {
   assert.match(windows, /SPEECH_INDICATOR_LABEL:\s*&str\s*=\s*"speech-indicator"/);
-  assert.match(windows, /build_speech_indicator_window\(app\)/);
-  const builder = windows.match(/fn build_speech_indicator_window(?:<[^>]*>)?\([\s\S]*?\n\}/)?.[0] ?? '';
-  for (const setting of [/SPEECH_INDICATOR_LABEL/, /\.always_on_top\(true\)/, /\.transparent\(true\)/, /\.focused\(false\)/, /\.skip_taskbar\(true\)/, /\.visible\(false\)/]) {
+  // Lazy: built on first dictation from its LazySpec by the shared lazy builder (hidden, always on top,
+  // not focused, off the taskbar), never at startup.
+  assert.doesNotMatch(windows, /build_speech_indicator_window/, 'the indicator is no longer an eager startup window');
+  const spec = windows.match(/LazySpec \{\s*label: SPEECH_INDICATOR_LABEL,[\s\S]*?\n    \},/)?.[0] ?? '';
+  assert.match(spec, /transparent: true/);
+  const builder = windows.match(/pub\(crate\) fn build_lazy_window[\s\S]*?\n\}/)?.[0] ?? '';
+  for (const setting of [/\.always_on_top\(true\)/, /\.focused\(false\)/, /\.skip_taskbar\(true\)/, /\.visible\(false\)/, /\.transparent\(spec\.transparent\)/]) {
     assert.match(builder, setting);
   }
-  assert.match(windows, /speech_indicator[\s\S]*?(?:WS_EX_NOACTIVATE|set_ignore_cursor_events)/i);
-  assert.match(windows, /speech_indicator[\s\S]*?(?:WS_EX_TOOLWINDOW|skip_taskbar)/i);
-  assert.match(windows, /SPEECH_INDICATOR_LABEL[\s\S]*?BOTTOM_BAR_HEIGHT_LOGICAL/);
-  assert.match(windows, /SPEECH_INDICATOR_LABEL[\s\S]*?(?:logical_width|monitor_width|screen_width)[\s\S]*?\/\s*2\.0/);
+  // Click-through and non-activating are applied when the registry builds it.
+  const lazy = source('src-tauri/src/lazy_windows.rs');
+  assert.match(lazy, /SPEECH_INDICATOR_LABEL => \{[\s\S]*?set_ignore_cursor_events\(true\)[\s\S]*?apply_nonactivating_indicator_style/);
+  assert.match(windows, /fn place_speech_indicator[\s\S]*?BOTTOM_BAR_HEIGHT_LOGICAL[\s\S]*?monitor\.size\(\)\.width[\s\S]*?\/\s*2/);
   assert.match(surfaces, /speechIndicator:\s*'speech-indicator'/);
   assert.match(loader, /'speech-indicator':\s*\(\)\s*=>\s*import\('[^']*SpeechIndicatorSurface\.svelte'\)/);
   const canonicalSurfaces = contracts.match(/pub mod surfaces\s*\{[\s\S]*?pub const ALL:\s*&\[&str\]\s*=\s*&\[([\s\S]*?)\];/)?.[1] ?? '';
@@ -171,7 +175,7 @@ test('indicator tracks only matching recording nonce and hides on every nonrecor
 });
 
 test('native speech lifecycle owns hidden indicator visibility, independent of its renderer', () => {
-  assert.match(windows, /fn build_speech_indicator_window(?:<[^>]*>)?\([\s\S]*?\.visible\(false\)/);
+  assert.match(windows, /pub\(crate\) fn build_lazy_window[\s\S]*?\.visible\(false\)/);
   const publisher = runtime.match(/fn emit\(app: &AppHandle, event: &SpeechStatusEvent\)[\s\S]*?\n\}/)?.[0] ?? '';
   assert.match(publisher, /get_webview_window\(\s*(?:crate::shell_windows::)?SPEECH_INDICATOR_LABEL\s*\)/,
     'native status publication must locate the indicator window by its dedicated label');
@@ -194,7 +198,10 @@ test('native visibility I/O runs outside the serialized commit gate and reports 
   assert.doesNotMatch(publisher, visibilityAction,
     'emit is called under commit locks; it must not perform native window I/O itself');
   const executor = runtime.match(/fn \w*(?:visibility|indicator)\w*\([\s\S]*?\n\}/i)?.[0] ?? '';
-  assert.match(executor, /get_webview_window\(\s*(?:crate::shell_windows::)?SPEECH_INDICATOR_LABEL\s*\)/);
+  // The indicator is lazy: the executor goes through the lazy handle, which builds it on a show and treats an
+  // absent window as hidden on a hide.
+  assert.match(executor, /LazyIndicator\(&app\)/);
+  assert.match(runtime, /impl LazyIndicator[\s\S]*?lazy_windows::open_blocking\([\s\S]*?SPEECH_INDICATOR_LABEL[\s\S]*?lazy_windows::hide_window\([\s\S]*?SPEECH_INDICATOR_LABEL/);
   assert.match(executor, /(?:\.show\(\)|\.hide\(\))/);
   assert.match(executor, /(?:\.is_err\(\)|if let Err\(|match\s+[^\n]*\{|\.map_err\(|\?)/,
     'native show/hide failure must be checked rather than assigned to an ignored result');

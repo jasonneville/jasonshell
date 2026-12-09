@@ -29,8 +29,8 @@ use std::path::PathBuf;
 mod policy;
 
 use policy::{
-    build_glance, choose_city, glance_is_fresh, should_fetch, IslandGlance, WeatherCity, WeatherGlance, WeatherState,
-    GLANCE_MAX_AGE_MS,
+    build_glance, choose_city, glance_is_fresh, should_fetch, IslandGlance, WeatherCity,
+    WeatherGlance, WeatherState, GLANCE_MAX_AGE_MS,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -113,7 +113,10 @@ fn a_glance_is_fresh_strictly_under_one_hour() {
     assert_eq!(GLANCE_MAX_AGE_MS, 3_600_000);
     assert!(glance_is_fresh(NOW, NOW));
     assert!(glance_is_fresh(NOW - 3_599_999, NOW));
-    assert!(!glance_is_fresh(NOW - 3_600_000, NOW), "exactly one hour is stale");
+    assert!(
+        !glance_is_fresh(NOW - 3_600_000, NOW),
+        "exactly one hour is stale"
+    );
     assert!(!glance_is_fresh(NOW - 3_600_001, NOW));
     assert!(!glance_is_fresh(0, NOW));
 }
@@ -183,7 +186,10 @@ fn changing_the_chosen_city_invalidates_the_previous_glance() {
 fn the_build_is_pure_and_repeatable() {
     let s = state(&["a"], None, None);
     let cached = glance_for("a", NOW - 5);
-    assert_eq!(build_glance(&s, Some(&cached), NOW), build_glance(&s, Some(&cached), NOW));
+    assert_eq!(
+        build_glance(&s, Some(&cached), NOW),
+        build_glance(&s, Some(&cached), NOW)
+    );
 }
 
 // ---- fetch scheduling ------------------------------------------------------------------------------------------
@@ -220,7 +226,12 @@ fn the_first_attempt_for_a_chosen_city_fetches() {
 
 #[test]
 fn extreme_values_never_panic() {
-    for (now, due) in [(i64::MIN, i64::MAX), (i64::MAX, i64::MIN), (0, 0), (i64::MAX, i64::MAX)] {
+    for (now, due) in [
+        (i64::MIN, i64::MAX),
+        (i64::MAX, i64::MIN),
+        (0, 0),
+        (i64::MAX, i64::MAX),
+    ] {
         let _ = should_fetch(Some("a"), Some("a"), now, due);
         let _ = should_fetch(Some("a"), None, now, due);
         let _ = should_fetch(None, None, now, due);

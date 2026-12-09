@@ -10,8 +10,8 @@
 //! Privacy: the refresher exists only between the first subscriber and the last unsubscribe (or the exit); the cache
 //! dies with it. Nothing here is logged or persisted.
 
-// The policy mirrors carry fields only its own tests read (names, the freshness helper).
-#[allow(dead_code)]
+// The policy mirrors carry fields only its own tests read (names, the freshness helper); `policy.rs` allows
+// `dead_code` itself (an inner attribute), because test binaries include it by path.
 mod policy;
 
 use crate::ipc::IpcError;

@@ -85,7 +85,9 @@ mod imp {
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
     use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
-    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
     };
@@ -138,7 +140,9 @@ mod imp {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
             let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-            device.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok()
+            device
+                .Activate::<IAudioMeterInformation>(CLSCTX_ALL, None)
+                .ok()
         }
     }
 

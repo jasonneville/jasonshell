@@ -1196,7 +1196,12 @@ fn suppression_taskbar(
             class_name,
         },
         monitor_rect: monitor,
-        taskbar_rect: rect(monitor.left, monitor.bottom - 40, monitor.right, monitor.bottom),
+        taskbar_rect: rect(
+            monitor.left,
+            monitor.bottom - 40,
+            monitor.right,
+            monitor.bottom,
+        ),
         edge: TaskbarEdge::Bottom,
         originally_visible: true,
         hidden_by_jasonshell: false,

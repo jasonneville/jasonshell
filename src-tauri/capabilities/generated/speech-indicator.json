@@ -9,6 +9,7 @@
     "core:event:allow-unlisten",
     "allow-ack-state",
     "allow-subscribe-state",
+    "allow-surface-ready",
     "allow-unsubscribe-state"
   ]
 }

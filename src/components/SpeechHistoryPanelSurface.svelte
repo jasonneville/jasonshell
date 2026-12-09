@@ -7,6 +7,8 @@
   import type { SpeechHistoryEntry } from '../ipc/events';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
   import { AssetIcon, IconButton, panelEnter, panelExit } from '../ui';
+  import { MovablePanelChrome, MovablePanelController, PanelGrabDots, PanelStateChip } from '../ui/movablePanel';
+  import { listenPanelGeometryPlaced } from '../lib/panelGeometryIpc';
   import {
     copySpeechHistoryTranscript,
     hideSpeechHistoryPanel,
@@ -23,6 +25,8 @@
   // no pull), refreshed by Rust when a transcription ends, and released on close so no transcript is produced for a
   // closed panel. The renderer forgets the list on close as well.
   const historyFeed = stateFeed('speech-history');
+  // The header is the move handle; Rust places the window and remembers the committed spot.
+  const movable = new MovablePanelController();
   let releaseFeed: (() => void) | null = null;
   const latest = createLatest();
   let entries = $state.raw<SpeechHistoryEntry[]>([]);
@@ -76,6 +80,7 @@
   }
 
   function closePanel() {
+    movable.flush();
     latest.retire();
     stopFollowingHistory();
     void hideSpeechHistoryPanel();
@@ -100,11 +105,13 @@
         followHistory();
       }),
       () => listenHere(SPEECH_HISTORY_PANEL_CLOSED_EVENT, () => {
+        movable.flush();
         latest.retire();
         stopFollowingHistory();
         copyingNonce = null;
         copyErrorNonce = null;
-      })
+      }),
+      () => listenPanelGeometryPlaced((geometry) => movable.applyPlaced(geometry))
     ]);
     const stopSnapshots = historyFeed.onSnapshot((history) => {
       entries = history.slice(0, 5);
@@ -120,12 +127,14 @@
 
 <svelte:window onkeydown={handleKeydown} onblur={handleFocusLoss} />
 
-<div bind:this={dialogElement} class="speech-history-panel" {@attach panelEnter()} {@attach panelExit()} role="dialog" tabindex="-1" aria-labelledby="speech-history-heading">
-  <header class="speech-history-header">
+<div bind:this={dialogElement} class="speech-history-panel" {@attach panelEnter()} {@attach panelExit()} {@attach movable.root} role="dialog" tabindex="-1" aria-labelledby="speech-history-heading">
+  <header class="speech-history-header" {@attach movable.handle}>
+    <PanelGrabDots />
     <div class="speech-history-heading-copy">
       <span class="speech-history-kicker">Local session</span>
       <h1 id="speech-history-heading">Speech history</h1>
     </div>
+    <PanelStateChip controller={movable} />
     <AnchoredPanelCloseButton label="Close speech history" onClick={closePanel} />
   </header>
 
@@ -161,3 +170,4 @@
     {/if}
   </div>
 </div>
+<MovablePanelChrome controller={movable} />

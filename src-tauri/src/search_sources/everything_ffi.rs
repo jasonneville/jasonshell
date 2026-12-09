@@ -610,9 +610,9 @@ fn with_serialized_sdk_access<T>(
             }
             Err(std::sync::TryLockError::WouldBlock) => {
                 if started.elapsed() >= SDK_LOCK_WAIT {
-                    return Err(EverythingSdkError::QueryFailed(
-                        format!("Everything {SDK_BUSY_MARKER}: a previous query is still running"),
-                    ));
+                    return Err(EverythingSdkError::QueryFailed(format!(
+                        "Everything {SDK_BUSY_MARKER}: a previous query is still running"
+                    )));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
@@ -857,7 +857,11 @@ mod tests {
             handle.join().unwrap();
         }
 
-        assert_eq!(completed.load(Ordering::SeqCst), 4, "every thread must eventually run");
+        assert_eq!(
+            completed.load(Ordering::SeqCst),
+            4,
+            "every thread must eventually run"
+        );
         assert_eq!(active.load(Ordering::SeqCst), 0);
         assert_eq!(max_active.load(Ordering::SeqCst), 1);
     }

@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasonShell island: Media tab scrubber, volume and ambient waveform</title>
+<style>
+  /* Page chrome follows docs/mockups conventions (dark only). Panel values mirror src/ui/tokens.css and
+     IslandPanelSurface / IslandMediaTab: 380x600 window, 16px tab padding, 26rem column cap, duotone backdrop with
+     white-family text roles, 112px cover, lg (32px) transport with a 40px primary toggle, CPU/RAM rings at the foot. */
+  :root {
+    color-scheme: dark;
+    --bg: #090c13;
+    --text: #eef3ff;
+    --strong: #fbfdff;
+    --muted: rgba(222, 230, 248, 0.7);
+    --subtle: rgba(222, 230, 248, 0.5);
+    --overlay: rgba(255, 255, 255, 0.055);
+    --border: rgba(227, 235, 255, 0.14);
+    --border-soft: rgba(227, 235, 255, 0.08);
+    --accent: #f2a65e;
+    --on-accent: #23140a;
+    --ok: #5cd695;
+    --err: #ff7789;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font: 'Segoe UI Variable Text', 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    --mono: 'Google Sans Code', 'Cascadia Mono', Consolas, monospace;
+
+    /* --js-* stand-ins (dark theme, over the duotone backdrop: has-backdrop roles) */
+    --js-space-0-5: 2px; --js-space-1: 4px; --js-space-1-5: 6px; --js-space-2: 8px; --js-space-3: 12px; --js-space-4: 16px; --js-space-5: 20px;
+    --js-radius-sm: 4px; --js-radius-md: 8px; --js-radius-lg: 12px; --js-radius-full: 999px;
+    --js-control-lg: 32px;
+    --js-duration-press: 50ms; --js-duration-fast: 120ms; --js-duration-normal: 160ms; --js-duration-slow: 200ms;
+    --js-fg-strong: #ffffff;
+    --js-fg: rgb(255 255 255 / 0.94);
+    --js-fg-muted: rgb(255 255 255 / 0.9);
+    --js-fg-subtle: rgb(255 255 255 / 0.84);
+    --js-fill-control: rgb(255 255 255 / 0.14);
+    --js-fill-subtle: rgb(255 255 255 / 0.06);
+    --js-fill-hover: rgb(255 255 255 / 0.18);
+    --js-fill-pressed: rgb(255 255 255 / 0.26);
+    --js-stroke-soft: rgb(255 255 255 / 0.12);
+    --js-surface-flyout: #12151e;
+    --js-color-border: rgba(227, 235, 255, 0.16);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root { --js-duration-press: 1ms; --js-duration-fast: 1ms; --js-duration-normal: 1ms; --js-duration-slow: 1ms; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+
+  .page { max-width: 1440px; margin: 0 auto; padding: 32px 24px 96px; }
+  .page > header h1 { margin: 0 0 6px; font-size: 22px; color: var(--strong); font-weight: 600; }
+  .page > header p { margin: 0 0 6px; color: var(--muted); max-width: 1000px; }
+  .notes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--overlay); color: var(--muted); font-size: 12px; max-width: 1120px; }
+  .notes b { color: var(--text); font-weight: 600; }
+  .notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 8px; align-items: center; }
+  .toc a { color: var(--muted); text-decoration: none; border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .toc a:hover { color: var(--text); border-color: var(--accent); }
+  .toc a.rec { color: var(--accent); border-color: rgba(242, 166, 94, .5); }
+
+  /* global controls */
+  .controls { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; margin: 16px -24px 0; padding: 10px 24px;
+              background: rgba(9, 12, 19, .92); border-bottom: 1px solid var(--border-soft); backdrop-filter: blur(8px); }
+  .controls .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); margin-right: 6px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; gap: 2px; }
+  .seg button { border: 0; background: transparent; border-radius: 999px; padding: 3px 11px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .seg button[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .seg button:hover:not([aria-pressed='true']) { color: var(--text); background: rgba(255, 255, 255, .08); }
+
+  section.concept { margin-top: 52px; scroll-margin-top: 64px; }
+  .concept-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .concept-head .num { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+  .concept-head h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--strong); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft); background: var(--overlay); border-radius: 999px; padding: 1px 8px; }
+  .tag.rec { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .why { margin: 0 0 14px; color: var(--muted); max-width: 1040px; }
+  .layout { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 28px; align-items: start; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+  .spec { display: grid; gap: 12px; max-width: 560px; }
+  .spec div { border-left: 2px solid var(--border); padding-left: 10px; font-size: 12px; color: var(--muted); }
+  .spec h4 { margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; }
+  .spec .r { border-color: rgba(92, 214, 149, .5); }
+  .spec .w { border-color: rgba(255, 119, 137, .5); }
+  .cell-note { margin: 8px 0 0 2px; font: 11px var(--mono); color: var(--subtle); }
+
+  /* ===================== island panel (real 380 x 600 window) ===================== */
+  .panel { position: relative; width: 380px; height: 600px; border-radius: var(--r-lg); overflow: hidden; isolation: isolate;
+           background: var(--js-surface-flyout); border: 1px solid var(--js-color-border);
+           box-shadow: 0 18px 48px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .065);
+           color: var(--js-fg); display: flex; flex-direction: column; gap: var(--js-space-2); padding: var(--js-space-3) 0;
+           --wave: var(--accent); }
+  .backdrop { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: #1b1020; }
+  .backdrop .bd-art { position: absolute; inset: 0; background-image: var(--art); background-size: cover; background-position: center; filter: url(#duo); }
+  .backdrop .bd-scrim { position: absolute; inset: 0; background: rgb(9 11 18 / .05); box-shadow: inset 0 -12rem 9rem -2rem rgb(9 11 18 / .34); }
+
+  .car { position: relative; z-index: 1; display: grid; gap: var(--js-space-0-5); padding-inline: var(--js-space-3); }
+  .car-h { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto minmax(0, 1fr) 10px; align-items: center; column-gap: 6px; min-height: 28px; padding-inline: 4px; }
+  .grab { width: 2px; height: 2px; margin: 0 0 6px 2px; border-radius: 50%; background: rgba(255,255,255,.5); box-shadow: 4px 0 rgba(255,255,255,.5), 0 4px rgba(255,255,255,.5), 4px 4px rgba(255,255,255,.5), 0 8px rgba(255,255,255,.5), 4px 8px rgba(255,255,255,.5); }
+  .nb { color: var(--js-fg-subtle); font-size: 12px; white-space: nowrap; overflow: hidden; padding-inline: 6px; }
+  .nb.nx { justify-self: end; }
+  .car h3 { margin: 0; color: var(--js-fg-strong); font-size: 16px; line-height: 22px; font-weight: 600; }
+  .dots { display: flex; gap: 4px; justify-content: center; }
+  .dot { width: 24px; height: 18px; border-radius: 999px; display: grid; place-items: center; color: var(--js-fg-subtle); }
+  .dot.on { width: 40px; background: var(--js-fill-control); color: var(--js-fg-strong); }
+  .dot svg { width: 12px; height: 12px; fill: currentColor; }
+
+  .tabpanel { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-inline: var(--js-space-4); }
+  .tab { display: flex; flex-direction: column; gap: var(--js-space-3); height: 100%; min-height: 0; width: 100%; max-inline-size: 26rem; margin-inline: auto; }
+  .hero { position: relative; isolation: isolate; flex: 1 1 auto; min-height: 0; display: grid; align-content: center; justify-items: center;
+          gap: var(--js-space-3); text-align: center; }
+  .hero > .stretch { justify-self: stretch; }
+
+  .art { width: 112px; height: 112px; border-radius: var(--js-radius-lg); overflow: hidden; margin-block-end: var(--js-space-1);
+         background-image: var(--art); background-size: cover; box-shadow: 0 10px 30px rgb(0 0 0 / .45), inset 0 0 0 1px rgb(255 255 255 / .08); }
+  .meta { display: grid; gap: 2px; justify-items: center; min-width: 0; width: 100%; }
+  .meta p { margin: 0; max-width: 100%; }
+  .title { color: var(--js-fg-strong); font-size: 16px; line-height: 22px; font-weight: 600; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .sub { color: var(--js-fg-muted); font-size: 13px; line-height: 18px; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .src { display: flex; align-items: center; gap: 6px; justify-content: center; margin-top: 4px !important; color: var(--js-fg-subtle); font-size: 12px; line-height: 16px; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .appic { width: 16px; height: 16px; border-radius: 4px; background: #e9e9ef; display: grid; place-items: center; flex: none; }
+  .appic svg { width: 11px; height: 11px; fill: #2a1d33; }
+  .panel[data-state='paused'] .src .pz { display: inline; }
+  .src .pz { display: none; }
+  .src .pz::before { content: '·'; margin-right: 4px; }
+  .src .lv { display: none; color: #ffd6b0; font-weight: 600; letter-spacing: .04em; }
+  .src .lv::before { content: '·'; margin-right: 4px; color: var(--js-fg-subtle); font-weight: 400; }
+  .panel[data-source='live'] .src .lv { display: inline; }
+
+  /* current waveform (baseline) */
+  .wave-cur { display: flex; align-items: flex-end; gap: 2px; height: 20px; width: min(100%, 16rem); color: var(--wave); transition: opacity var(--js-duration-fast) linear; }
+  .wave-cur i { flex: 1 1 0; min-width: 1px; height: 100%; background: currentColor; border-radius: 999px; transform: scaleY(.16); transform-origin: 50% 100%; transition: transform var(--js-duration-press) linear; }
+  .panel[data-state='paused'] .wave-cur { opacity: .42; }
+
+  /* extended ambient waveform: baseline pinned where the strip used to sit, grows up and out behind the content */
+  .xwave { position: absolute; z-index: -1; pointer-events: none; display: flex; align-items: flex-end; color: var(--wave);
+           inset-inline: calc(-1 * var(--js-space-4)); bottom: calc(100% + 8px); height: var(--xh, 150px); gap: var(--xg, 3px);
+           opacity: var(--xo, .22); transition: opacity var(--js-duration-slow) linear; }
+  .xwave i { flex: 1 1 0; min-width: 1px; height: 100%; background: currentColor; border-radius: var(--xr, 999px) var(--xr, 999px) 1px 1px; transform: scaleY(.08); transform-origin: 50% 100%; transition: transform 70ms linear; }
+  .panel[data-state='paused'] .xwave { opacity: calc(var(--xo, .22) * .45); }
+  .anchor { position: relative; justify-self: stretch; display: grid; justify-items: center; }
+
+  /* transport (IconButton lg ghost + primary toggle) */
+  .tp { display: flex; align-items: center; justify-content: center; gap: var(--js-space-4); }
+  .ib { width: 32px; height: 32px; border-radius: 999px; border: 0; background: transparent; color: var(--js-fg); display: grid; place-items: center; cursor: pointer; padding: 0; transition: background var(--js-duration-fast); }
+  .ib:hover { background: var(--js-fill-hover); }
+  .ib:active { background: var(--js-fill-pressed); }
+  .ib svg { width: 20px; height: 20px; fill: currentColor; }
+  .ib.sm { width: 28px; height: 28px; } .ib.sm svg { width: 18px; height: 18px; }
+  .ib.play { width: 40px; height: 40px; background: var(--accent); color: var(--on-accent); }
+  .ib.play:hover { background: #f6b779; }
+  .ib.play svg { width: 22px; height: 22px; }
+  .ib[aria-disabled='true'] { opacity: .4; cursor: default; }
+
+  /* rings */
+  .sys { border-top: 1px solid var(--js-stroke-soft); display: grid; flex: 0 0 auto; gap: var(--js-space-4); grid-template-columns: 1fr 1fr; padding-top: var(--js-space-3); }
+  .ring { --rc: var(--accent); display: grid; grid-template-areas: 'r l' 'r d'; grid-template-columns: 44px minmax(0, 1fr); column-gap: 12px; align-items: center; min-width: 0; }
+  .ring.ram { --rc: var(--ok); }
+  .ring svg { grid-area: r; width: 44px; height: 44px; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 3.5; }
+  .ring .trk { stroke: var(--js-fill-control); } .ring .fl { stroke: var(--rc); stroke-linecap: round; }
+  .rv { grid-area: r; justify-self: center; font-size: 12px; font-weight: 600; color: var(--js-fg-strong); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .rl { grid-area: l; align-self: end; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--js-fg-muted); text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .rd { grid-area: d; align-self: start; font-size: 12px; color: var(--js-fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+
+  /* ===================== shared slider ===================== */
+  .sl { position: relative; touch-action: none; cursor: pointer; outline: none; --val: 0; --hov: 0; --tipx: 0; }
+  .sl[data-orient='h'] { height: 20px; display: flex; align-items: center; }
+  .sl-track { position: relative; width: 100%; height: 4px; border-radius: 999px; background: rgb(255 255 255 / .2); transition: height var(--js-duration-fast) ease; }
+  .sl-fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--val) * 100%); border-radius: inherit; background: var(--js-fg-strong); }
+  .sl-hover { position: absolute; inset: 0 auto 0 0; width: calc(var(--hov) * 100%); border-radius: inherit; background: rgb(255 255 255 / .22); opacity: 0; transition: opacity var(--js-duration-fast); }
+  .sl-thumb { position: absolute; top: 50%; left: calc(var(--val) * 100%); width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #fff;
+              box-shadow: 0 1px 4px rgb(0 0 0 / .5); transform: scale(0); transition: transform var(--js-duration-fast) ease; }
+  .sl:hover .sl-track, .sl:focus-visible .sl-track, .sl.is-drag .sl-track { height: 6px; }
+  .sl:hover .sl-thumb, .sl:focus-visible .sl-thumb { transform: scale(1); }
+  .sl.is-drag .sl-thumb { transform: scale(1.25); box-shadow: 0 0 0 6px rgb(255 255 255 / .16), 0 1px 4px rgb(0 0 0 / .5); }
+  .sl:hover:not(.is-drag) .sl-hover { opacity: 1; }
+  .sl[data-kind='seek']:hover .sl-fill, .sl[data-kind='seek'].is-drag .sl-fill { background: var(--accent); }
+  .sl:focus-visible .sl-track { outline: 2px solid var(--accent); outline-offset: 4px; }
+  .sl-tip { position: absolute; bottom: calc(100% + 4px); left: calc(var(--tipx) * 100%); transform: translateX(-50%) translateY(4px); pointer-events: none; z-index: 5;
+            padding: 2px 7px; border-radius: 6px; background: rgb(16 18 26 / .94); border: 1px solid rgba(255,255,255,.14); color: #fff;
+            font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity var(--js-duration-fast), transform var(--js-duration-fast); }
+  .sl.show-tip .sl-tip { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .sl.is-drag .sl-tip { font-weight: 600; }
+
+  /* disabled seek: live (no duration) and source that cannot seek */
+  .sl[aria-disabled='true'] { cursor: not-allowed; }
+  .sl[aria-disabled='true'] .sl-thumb, .sl[aria-disabled='true'] .sl-hover { display: none; }
+  .sl[aria-disabled='true']:hover .sl-track { height: 4px; }
+  .sl[aria-disabled='true']:hover .sl-fill { background: rgb(255 255 255 / .6); }
+  .sl[aria-disabled='true'] .sl-fill { background: rgb(255 255 255 / .6); }
+  .panel[data-source='live'] .sl[data-kind='seek'] .sl-fill { width: 100%; background: transparent; border: 1px dashed rgb(255 255 255 / .32); }
+  .panel[data-source='live'] .sl[data-kind='seek'] .sl-track { background: transparent; }
+
+  /* vertical */
+  .sl[data-orient='v'] { width: 24px; display: flex; justify-content: center; }
+  .sl[data-orient='v'] .sl-track { width: 4px; height: 100%; transition: width var(--js-duration-fast) ease; }
+  .sl[data-orient='v'] .sl-fill { inset: auto 0 0 0; width: auto; height: calc(var(--val) * 100%); }
+  .sl[data-orient='v'] .sl-hover { display: none; }
+  .sl[data-orient='v'] .sl-thumb { top: auto; left: 50%; bottom: calc(var(--val) * 100%); margin: 0 0 -6px -6px; }
+  .sl[data-orient='v']:hover .sl-track, .sl[data-orient='v'].is-drag .sl-track { width: 6px; height: 100%; }
+  .sl[data-orient='v'] .sl-tip { bottom: auto; top: 50%; left: auto; right: calc(100% + 6px); transform: translateY(-50%); }
+  .sl[data-orient='v'].show-tip .sl-tip { transform: translateY(-50%); }
+
+  .time { font-size: 12px; line-height: 16px; color: var(--js-fg-subtle); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .live-badge { display: none; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: .06em; color: #fff; }
+  .live-badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #ff6b6b; box-shadow: 0 0 0 3px rgb(255 107 107 / .22); }
+  .panel[data-source='live'] .live-badge { display: inline-flex; }
+  .panel[data-source='live'] .hide-live { visibility: hidden; }
+  .panel[data-source='live'] .gone-live { display: none !important; }
+
+  .ib.vol svg { width: 18px; height: 18px; }
+
+  /* ===================== 1 Tide line ===================== */
+  .c1 .xwave { --xh: 156px; --xo: .26; --xg: 3px; bottom: 50%; }
+  .c1 .seekrow { position: relative; justify-self: stretch; display: grid; gap: 0; }
+  .c1 .seekrow .times { display: flex; justify-content: space-between; margin-top: -2px; }
+  .c1 .seekrow .times .live-badge { margin-left: auto; }
+  .c1 .volrow { justify-self: stretch; display: grid; grid-template-columns: 28px minmax(0, 1fr) 36px; align-items: center; gap: 6px; padding-inline: 18px; }
+  .c1 .volrow .pct { font-size: 12px; text-align: right; }
+  .c1 .xwave i.played { opacity: 1; }
+  .c1 .xwave i { opacity: .5; }
+
+  /* ===================== 2 Popover volume ===================== */
+  .c2 .xwave { --xh: 190px; --xo: .2; --xg: 2px; }
+  .c2 .tp-wrap { position: relative; justify-self: stretch; }
+  .c2 .tp-side { position: absolute; top: 50%; transform: translateY(-50%); right: 4px; }
+  .c2 .tp-side.l { right: auto; left: 4px; }
+  .c2 .seekline { justify-self: stretch; display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; gap: 8px; }
+  .c2 .seekline .time:first-child { text-align: right; }
+  .c2 .seekline .live-badge { justify-self: start; }
+  .c2 .pop { position: absolute; bottom: calc(100% + 8px); right: -2px; width: 44px; padding: 10px 0 8px; border-radius: 12px; display: none;
+             background: rgb(18 14 22 / .82); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 10px 28px rgb(0 0 0 / .5); backdrop-filter: blur(16px);
+             justify-items: center; gap: 6px; z-index: 6; }
+  .c2 .pop.open { display: grid; }
+  .c2 .pop .sl { height: 112px; }
+  .c2 .pop .pct { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-strong); }
+  .c2 .ib.vol[aria-expanded='true'] { background: var(--js-fill-control); }
+
+  /* ===================== 3 Capsules ===================== */
+  .c3 .xwave { --xh: 250px; --xo: .14; --xg: 2px; filter: blur(.6px); }
+  .c3 .caps { justify-self: stretch; display: grid; gap: 10px; }
+  .c3 .cap { height: 32px; }
+  .c3 .cap .sl-track { height: 32px !important; border-radius: 10px; background: rgb(255 255 255 / .12); overflow: hidden; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); backdrop-filter: blur(10px); }
+  .c3 .cap .sl-fill { background: rgb(255 255 255 / .34); border-radius: 0; }
+  .c3 .cap[data-kind='seek']:hover .sl-fill, .c3 .cap[data-kind='seek'].is-drag .sl-fill { background: rgb(242 166 94 / .55); }
+  .c3 .cap .sl-thumb { display: none; }
+  .c3 .cap .sl-hover { border-radius: 0; background: rgb(255 255 255 / .1); }
+  .c3 .cap .lab { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; pointer-events: none;
+                  font-size: 12px; font-variant-numeric: tabular-nums; color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / .5); }
+  .c3 .cap .lab svg { width: 18px; height: 18px; fill: #fff; }
+  .c3 .cap .lab .live-badge { margin-left: auto; }
+  .c3 .cap:focus-visible .sl-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .c3 .cap.is-drag .sl-track { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .3); }
+  .panel.c3[data-source='live'] .cap[data-kind='seek'] .sl-fill { border: 0; }
+
+  /* ===================== 4 Orbit ===================== */
+  .c4 .xwave { --xh: 160px; --xo: .22; --xg: 5px; --xr: 4px; }
+  .c4 .orbit { position: relative; width: 64px; height: 64px; display: grid; place-items: center; }
+  .c4 .orbit .arc { position: absolute; inset: 0; border-radius: 50%; cursor: grab; touch-action: none; outline: none; }
+  .c4 .orbit .arc.is-drag { cursor: grabbing; }
+  .c4 .orbit svg.ring-svg { position: absolute; inset: 0; width: 64px; height: 64px; pointer-events: none; }
+  .c4 .orbit circle { fill: none; stroke-width: 4; stroke-linecap: round; }
+  .c4 .orbit .a-trk { stroke: rgb(255 255 255 / .2); }
+  .c4 .orbit .a-fill { stroke: #fff; transition: stroke var(--js-duration-fast); }
+  .c4 .orbit .arc:hover ~ svg .a-fill, .c4 .orbit .arc.is-drag ~ svg .a-fill { stroke: var(--accent); }
+  .c4 .orbit .arc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .c4 .orbit .ib.play { position: relative; z-index: 2; }
+  .c4 .orbit .sl-tip { left: 50%; bottom: calc(100% + 2px); }
+  .c4 .tp { gap: 10px; }
+  .c4 .seekline { justify-self: stretch; display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; gap: 8px; align-items: center; }
+  .c4 .seekline .time:first-child { text-align: right; }
+
+  /* ===================== 5 Side rail ===================== */
+  .c5 .xwave { --xh: 200px; --xo: .18; --xg: 2px; }
+  .c5 .rail { position: absolute; right: -6px; top: 50%; transform: translateY(-50%); display: grid; justify-items: center; gap: 6px; z-index: 2; }
+  .c5 .rail .sl { height: 132px; }
+  .c5 .rail .pct { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-subtle); }
+  .c5 .seekwrap { justify-self: stretch; display: grid; }
+  .c5 .seekwrap .times { display: flex; justify-content: space-between; }
+  .c5 .seekwrap .times .live-badge { margin-left: auto; }
+  .c5 .hero { padding-right: 28px; }
+
+  /* ===================== 6 Glass dock ===================== */
+  .c6 .xwave { --xh: 220px; --xo: .3; --xg: 3px; bottom: calc(100% - 6px); }
+  .c6 .dock { justify-self: stretch; justify-items: stretch; border-radius: 16px; padding: 8px 12px 10px; display: grid; gap: 6px;
+              background: rgb(16 10 20 / .42); border: 1px solid rgb(255 255 255 / .1); backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 10px 30px rgb(0 0 0 / .32); }
+  .c6 .dock-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+  .c6 .dock-row .tp { gap: 10px; }
+  .c6 .pair { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-subtle); justify-self: start; white-space: nowrap; }
+  .c6 .pair b { color: var(--js-fg-strong); font-weight: 600; }
+  .c6 .vmini { justify-self: end; display: flex; align-items: center; gap: 2px; width: 92px; }
+  .c6 .vmini .sl { flex: 1; }
+  .c6 .dock .sl[data-kind='seek'] { height: 16px; }
+
+  /* ===================== 7 Hairline ===================== */
+  .c7 .xwave { --xh: 150px; --xo: .24; --xg: 2px; --xr: 1px; bottom: 50%; }
+  .c7 .seekrow { position: relative; justify-self: stretch; }
+  .c7 .seekrow .sl { height: 18px; }
+  .c7 .seekrow .sl-track { height: 2px; background: rgb(255 255 255 / .16); }
+  .c7 .seekrow .sl:hover .sl-track, .c7 .seekrow .sl.is-drag .sl-track, .c7 .seekrow .sl:focus-visible .sl-track { height: 5px; }
+  .c7 .seekrow .sl[aria-disabled='true']:hover .sl-track { height: 2px; }
+  .c7 .seekrow .edge { position: absolute; top: -14px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-subtle); opacity: 0; transition: opacity var(--js-duration-fast); pointer-events: none; }
+  .c7 .seekrow .edge.r { right: 0; } .c7 .seekrow .edge.l { left: 0; }
+  .c7 .seekrow:hover .edge, .c7 .seekrow:focus-within .edge, .c7 .seekrow.dragging .edge { opacity: 1; }
+  .c7 .tp-wrap { position: relative; justify-self: stretch; display: grid; justify-items: center; }
+  .c7 .knob { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
+  .c7 .knob .sl { width: 40px; height: 32px; border-radius: 10px; display: grid; place-items: center; cursor: ns-resize; }
+  .c7 .knob .sl:hover { background: var(--js-fill-hover); }
+  .c7 .knob .sl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .c7 .knob .sl svg { width: 18px; height: 18px; fill: currentColor; }
+  .c7 .ticks { display: flex; gap: 2px; align-items: flex-end; height: 6px; margin-top: 1px; }
+  .c7 .ticks i { width: 4px; height: 100%; border-radius: 1px; background: rgb(255 255 255 / .22); }
+  .c7 .ticks i.on { background: #fff; }
+  .c7 .knob .sl-tip { left: 50%; }
+  .c7 .under { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--js-fg-subtle); margin-top: -4px; text-shadow: 0 1px 2px rgb(0 0 0 / .45); }
+  .c7 .under b { color: var(--js-fg-strong); font-weight: 600; }
+
+  /* ===================== 8 Level meter ===================== */
+  .c8 .xwave { --xh: 170px; --xo: .2; --xg: 4px; --xr: 2px; }
+  .c8 .seekline { justify-self: stretch; display: grid; gap: 0; }
+  .c8 .seekline .times { display: flex; justify-content: space-between; }
+  .c8 .seekline .times button { border: 0; background: transparent; padding: 0 2px; border-radius: 4px; cursor: pointer; }
+  .c8 .seekline .times button:hover { color: var(--js-fg-strong); }
+  .c8 .seekline .times .live-badge { margin-left: auto; }
+  .c8 .meter-row { justify-self: stretch; display: grid; grid-template-columns: 28px minmax(0, 1fr) 36px; gap: 8px; align-items: center; padding-inline: 10px; }
+  .c8 .meter { height: 22px; }
+  .c8 .meter .sl-track { height: 12px !important; background: transparent; display: flex; gap: 3px; }
+  .c8 .meter .sl-fill, .c8 .meter .sl-hover, .c8 .meter .sl-thumb { display: none; }
+  .c8 .meter .seg-i { flex: 1; border-radius: 2px; background: rgb(255 255 255 / .14); transition: background 60ms linear; }
+  .c8 .meter .seg-i.set { background: rgb(255 255 255 / .42); }
+  .c8 .meter .seg-i.hot { background: var(--accent); }
+  .c8 .meter:hover .seg-i.set, .c8 .meter.is-drag .seg-i.set { background: rgb(255 255 255 / .6); }
+  .c8 .meter:focus-visible .sl-track { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  .c8 .pct { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* states strip */
+  .states { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; max-width: 1240px; }
+  .st-cell { border: 1px solid var(--border-soft); border-radius: var(--r-lg); padding: 44px 16px 14px; background: #1c1220; position: relative; }
+  .st-cell .state-label { position: absolute; top: 8px; left: 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--subtle); }
+  .st-cell .sl { cursor: default; }
+  .st-cell .times { display: flex; justify-content: space-between; margin-top: -2px; }
+  .st-cell .hover-f .sl-track { height: 6px; } .st-cell .hover-f .sl-thumb { transform: scale(1); } .st-cell .hover-f .sl-hover { opacity: 1; } .st-cell .hover-f .sl-fill { background: var(--accent); }
+  .st-cell .drag-f .sl-track { height: 6px; } .st-cell .drag-f .sl-thumb { transform: scale(1.25); box-shadow: 0 0 0 6px rgb(255 255 255 / .16), 0 1px 4px rgb(0 0 0 / .5); } .st-cell .drag-f .sl-fill { background: var(--accent); }
+  .st-cell .focus-f .sl-track { outline: 2px solid var(--accent); outline-offset: 4px; } .st-cell .focus-f .sl-thumb { transform: scale(1); }
+  .st-cell .sl-tip.on { opacity: 1; transform: translateX(-50%); }
+  .st-cell .dashed .sl-track { background: transparent; } .st-cell .dashed .sl-fill { width: 100%; background: transparent; border: 1px dashed rgb(255 255 255 / .32); }
+  .st-cell .live-badge { display: inline-flex; margin-left: auto; }
+  .st-cell .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <!-- Same filter shape as the real island backdrop: luminance, then a two-stop gradient map (lo #1b1020 to hi #a06a5a). -->
+  <filter id="duo" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0 0 0 1 0" />
+    <feComponentTransfer>
+      <feFuncR type="table" tableValues="0.106 0.627" />
+      <feFuncG type="table" tableValues="0.063 0.416" />
+      <feFuncB type="table" tableValues="0.125 0.353" />
+    </feComponentTransfer>
+  </filter>
+</svg>
+
+<div class="page">
+  <header>
+    <h1>Island Media tab: scrubber, volume and an ambient waveform</h1>
+    <p>Eight directions for adding a <b>seek bar</b> (elapsed / duration, drag to seek with a time tooltip) and a <b>volume slider</b> to <code>IslandMediaTab.svelte</code>, while the 32-bar strip grows into a large, low-opacity <b>ambient waveform</b> whose baseline stays where the strip sits today (just above the transport) and rises behind the cover and text.</p>
+    <p>Every panel is the real 380 x 600 window (16px tab padding, 112px cover, lg transport, CPU/RAM rings). Drag or use the arrow keys on any slider, press play/pause, hover the seek bars.</p>
+    <div class="notes">
+      <b>Assumptions:</b>
+      <ul>
+        <li>The session gains <code>position</code>, <code>duration</code>, <code>canSeek</code> and a <code>volume</code> (0..1, plus mute) for the source app. Today <code>MediaSession</code> only has <code>canPrevious / canNext / canPlayPause</code> and <code>status</code>, so this is a backend / IPC contract change, not just UI.</li>
+        <li>Seeking commits on release (the elapsed label previews the drag); volume applies live while dragging.</li>
+        <li>Use the <b>Source</b> switch to see each concept with a <b>live stream</b> (no duration: LIVE badge, seek disabled) or a <b>source that cannot seek</b> (progress shown read-only, no thumb, not-allowed cursor).</li>
+        <li>The ambient waveform is still the same one-scalar live history (newest bar on the right), not a track overview. Bar fade uses per-bar opacity, not a CSS gradient, matching the "no gradients in UI chrome" rule.</li>
+      </ul>
+    </div>
+  </header>
+
+  <div class="controls" role="group" aria-label="Mockup controls">
+    <span><span class="lbl">Playback</span>
+      <span class="seg"><button type="button" data-all="play" aria-pressed="true">Playing</button><button type="button" data-all="pause" aria-pressed="false">Paused</button></span></span>
+    <span><span class="lbl">Source</span>
+      <span class="seg" id="src-seg"><button type="button" data-src="seek" aria-pressed="true">Seekable track</button><button type="button" data-src="live" aria-pressed="false">Live stream</button><button type="button" data-src="noseek" aria-pressed="false">Cannot seek</button></span></span>
+  </div>
+
+  <nav class="toc" aria-label="Concepts">
+    <a href="#opt-0">0 Current</a>
+    <a href="#opt-1" class="rec">1 Tide Line</a>
+    <a href="#opt-2">2 Popover Volume</a>
+    <a href="#opt-3">3 Capsules</a>
+    <a href="#opt-4">4 Orbit</a>
+    <a href="#opt-5">5 Side Rail</a>
+    <a href="#opt-6">6 Glass Dock</a>
+    <a href="#opt-7">7 Hairline</a>
+    <a href="#opt-8">8 Level Meter</a>
+    <a href="#states">Scrubber states</a>
+    <a href="#rec">Recommendation</a>
+  </nav>
+
+  <main id="concepts"></main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const ICON = {
+    prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z',
+    next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
+    play: 'M8 5v14l11-7z',
+    pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+    volHigh: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+    volLow: 'M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z',
+    volZero: 'M7 9v6h4l5 5V4l-5 5H7z',
+    volOff: 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z',
+    note: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z',
+    cloud: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z',
+  };
+  const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+
+  const ART = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%232b1640'/%3E%3Crect width='100' height='52' fill='%235a2a5e'/%3E%3Crect width='100' height='32' fill='%238a3a5a'/%3E%3Ccircle cx='50' cy='58' r='24' fill='%23f6a85a'/%3E%3Crect y='57' width='100' height='3' fill='%232b1640'/%3E%3Crect y='63' width='100' height='2.5' fill='%232b1640'/%3E%3Crect y='68' width='100' height='2' fill='%232b1640'/%3E%3Cpath d='M0 78 L22 62 L40 74 L62 56 L100 80 V100 H0Z' fill='%231a0f2a'/%3E%3C/svg%3E\")";
+
+  const fmt = (s) => {
+    s = Math.max(0, Math.floor(s));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+  };
+
+  /* ---------- building blocks ---------- */
+  const slider = (kind, { orient = 'h', label, cls = '', extra = '' } = {}) => `
+    <div class="sl ${cls}" data-kind="${kind}" data-orient="${orient}" role="slider" tabindex="0" aria-label="${label || (kind === 'seek' ? 'Seek' : 'Volume')}" aria-valuemin="0" aria-valuemax="100" ${orient === 'v' ? 'aria-orientation="vertical"' : ''}>
+      <div class="sl-track"><div class="sl-hover"></div><div class="sl-fill"></div>${extra}<div class="sl-thumb"></div></div>
+      <div class="sl-tip" aria-hidden="true"></div>
+    </div>`;
+  const xwave = (n) => `<div class="xwave" aria-hidden="true" data-bars="${n}">${'<i></i>'.repeat(n)}</div>`;
+  const transport = (inner) => inner ?? `
+    <div class="tp">
+      <button class="ib" type="button" aria-label="Previous track">${svg(ICON.prev)}</button>
+      <button class="ib play" type="button" data-act="toggle" aria-label="Pause">${svg(ICON.pause)}</button>
+      <button class="ib" type="button" aria-label="Next track">${svg(ICON.next)}</button>
+    </div>`;
+  const playBtn = () => `<button class="ib play" type="button" data-act="toggle" aria-label="Pause">${svg(ICON.pause)}</button>`;
+  const muteBtn = (cls = 'sm') => `<button class="ib ${cls} vol" type="button" data-act="mute" aria-label="Mute" aria-pressed="false"><span data-el="volicon">${svg(ICON.volHigh)}</span></button>`;
+  const head = `
+    <header class="car">
+      <div class="car-h"><span class="grab" aria-hidden="true"></span><span class="nb">&lsaquo; Weather</span><h3>Media</h3><span class="nb nx">Weather &rsaquo;</span><span></span></div>
+      <div class="dots" aria-hidden="true"><span class="dot on">${svg(ICON.note)}</span><span class="dot">${svg(ICON.cloud)}</span></div>
+    </header>`;
+  const meta = `
+    <div class="art" aria-hidden="true"></div>
+    <div class="meta">
+      <p class="title">Midnight Drive</p>
+      <p class="sub">Neon Coast</p>
+      <div class="src"><span class="appic">${svg(ICON.note)}</span><span>Music</span><span class="pz">Paused</span><span class="lv">LIVE</span></div>
+    </div>`;
+  const rings = `
+    <section class="sys" aria-label="System">
+      <div class="ring"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fl" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="23 100"/></svg><span class="rl">CPU</span><span class="rv">23%</span><span class="rd">16 threads</span></div>
+      <div class="ring ram"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="trk" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fl" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="41 100"/></svg><span class="rl">RAM</span><span class="rv">41%</span><span class="rd">13.1 of 32 GB</span></div>
+    </section>`;
+  const panel = (cls, hero) => `
+    <div class="panel ${cls}" role="dialog" aria-label="Media and weather" data-state="playing" data-source="seek" style="--art:${ART.replace(/"/g, '&quot;')}">
+      <div class="backdrop" aria-hidden="true"><div class="bd-art"></div><div class="bd-scrim"></div></div>
+      ${head}
+      <div class="tabpanel"><div class="tab"><section class="hero">${hero}</section>${rings}</div></div>
+    </div>`;
+
+  /* ---------- concepts ---------- */
+  const C = [];
+  C.push({ id: 0, name: 'Current (baseline)', tag: 'today', why: 'IslandMediaTab as shipped: cover, title, subtitle, app source, the 20px 32-bar strip, then the transport. No position, no volume.',
+    hero: `${meta}<div class="wave-cur" aria-hidden="true" data-bars="32">${'<i></i>'.repeat(32)}</div>${transport()}`,
+    spec: [['Scrubber', 'None.'], ['Volume', 'None.'], ['Waveform', '32 bars, 20px tall, 16rem wide at the compact tier, older bars fade from 0.3 to 1.']] });
+
+  C.push({ id: 1, name: 'Tide Line', tag: 'recommended', why: 'The seek bar is the waveform\'s baseline: the ambient bars rise from the exact line the strip sits on today, so the new control costs one row. Volume gets its own full-width row under the transport.',
+    hero: `${meta}
+      <div class="seekrow">
+        ${xwave(40)}
+        ${slider('seek')}
+        <div class="times"><span class="time hide-live gone-live" data-el="elapsed">0:00</span><span class="time gone-live" data-el="total">0:00</span><span class="live-badge">LIVE</span></div>
+      </div>
+      ${transport()}
+      <div class="volrow">${muteBtn()}${slider('vol')}<span class="time pct" data-el="volpct">70%</span></div>`,
+    spec: [['Scrubber', 'Full column width on the wave baseline; elapsed left, duration right. Hover thickens 4 to 6px, shows a thumb, a ghost fill and the time under the pointer; dragging previews the time in the label and the tooltip.'],
+      ['Volume', 'Mute button, slider, numeric percent. Discoverable and keyboard friendly; costs one 28px row.'],
+      ['Waveform', '40 bars, full-bleed (edge to edge of the panel), 156px tall, 26% opacity. Bars left of the playhead are brighter, so progress echoes in the backdrop.', 'r'],
+      ['Trade-off', 'Progress tint on a live history is decorative (bars are recent loudness, not track position). Panel gets denser at 600px tall but still fits.', 'w']] });
+
+  C.push({ id: 2, name: 'Popover Volume', why: 'Keeps the hero calm: seek sits below the transport with inline times, and volume lives behind a speaker button that opens a small vertical slider. The waveform rises straight from the transport.',
+    hero: `${meta}
+      <div class="tp-wrap anchor">
+        ${xwave(64)}
+        ${transport()}
+        <div class="tp-side">
+          <button class="ib sm vol" type="button" data-act="volpop" aria-label="Volume" aria-expanded="false" aria-haspopup="true"><span data-el="volicon">${svg(ICON.volHigh)}</span></button>
+          <div class="pop" role="group" aria-label="Volume">${slider('vol', { orient: 'v' })}<span class="pct" data-el="volpct">70%</span></div>
+        </div>
+      </div>
+      <div class="seekline"><span class="time hide-live" data-el="elapsed">0:00</span>${slider('seek')}<span class="time gone-live" data-el="total">0:00</span><span class="live-badge">LIVE</span></div>`,
+    spec: [['Scrubber', 'Inline row: elapsed, bar, duration. Familiar from every desktop player.'],
+      ['Volume', 'Speaker button at the right of the transport opens a 112px vertical popover (Esc or outside click closes, focus moves into it and back). Mouse wheel over the button also works.'],
+      ['Waveform', '64 thin bars, 190px tall, 20% opacity, baseline 8px above the transport.', 'r'],
+      ['Trade-off', 'Volume is one click away and the speaker breaks the transport\'s symmetry. Popover must stay inside the 380px window.', 'w']] });
+
+  C.push({ id: 3, name: 'Capsules', why: 'Big, touch-sized frosted capsules (Control Center style) with the times and the speaker drawn inside. The waveform becomes a tall haze that reaches behind the cover.',
+    hero: `${meta}
+      <div class="anchor">${xwave(72)}${transport()}</div>
+      <div class="caps">
+        ${slider('seek', { cls: 'cap', extra: '<div class="lab"><span class="hide-live gone-live" data-el="elapsed">0:00</span><span class="gone-live" data-el="total">0:00</span><span class="live-badge">LIVE</span></div>' })}
+        ${slider('vol', { cls: 'cap', extra: '<div class="lab"><span data-el="volicon">' + svg(ICON.volHigh) + '</span><span data-el="volpct">70%</span></div>' })}
+      </div>`,
+    spec: [['Scrubber', '32px capsule; the fill is the playhead, labels sit inside at the ends. Click anywhere to jump, drag to scrub; no thumb to aim at.'],
+      ['Volume', 'Matching capsule with the speaker glyph and percent inside. Click the glyph area to set low volume; there is no separate mute here.'],
+      ['Waveform', '72 bars, 250px tall (up behind the art), 14% opacity with a 0.6px blur.', 'r'],
+      ['Trade-off', 'Most comfortable hit targets, but two heavy bars pull the eye from the cover and add ~84px of height.', 'w']] });
+
+  C.push({ id: 4, name: 'Orbit', why: 'Volume becomes a 270-degree arc around the play button, echoing the CPU/RAM rings below. Drag around the ring, scroll over it, or use the arrow keys when it has focus. Seek sits under the transport.',
+    hero: `${meta}
+      <div class="anchor">${xwave(28)}
+        <div class="tp">
+          <button class="ib" type="button" aria-label="Previous track">${svg(ICON.prev)}</button>
+          <div class="orbit" data-wheel="vol">
+            <div class="arc sl" data-kind="vol" data-orient="arc" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100"><div class="sl-tip" aria-hidden="true"></div></div>
+            <svg class="ring-svg" viewBox="0 0 64 64" aria-hidden="true"><circle class="a-trk" cx="32" cy="32" r="29" pathLength="100" stroke-dasharray="75 100" transform="rotate(135 32 32)"/><circle class="a-fill" cx="32" cy="32" r="29" pathLength="100" stroke-dasharray="0 100" transform="rotate(135 32 32)"/></svg>
+            ${playBtn()}
+          </div>
+          <button class="ib" type="button" aria-label="Next track">${svg(ICON.next)}</button>
+        </div>
+      </div>
+      <div class="seekline"><span class="time hide-live" data-el="elapsed">0:00</span>${slider('seek')}<span class="time gone-live" data-el="total">0:00</span><span class="live-badge">LIVE</span></div>`,
+    spec: [['Scrubber', 'Inline times around the bar, under the transport.'],
+      ['Volume', 'Arc around the 40px play button, 4px stroke on a 64px ring, gap at the bottom. Percent tooltip while hovering or dragging.'],
+      ['Waveform', '28 wide, square-topped columns (5px gaps), 160px tall, 22% opacity: a chunkier equaliser look.', 'r'],
+      ['Trade-off', 'Compact and distinctive, but arc dragging is less precise and less discoverable; the ring\'s hit band is only 12px.', 'w']] });
+
+  C.push({ id: 5, name: 'Side Rail', why: 'A vertical volume rail stands at the right edge of the hero, like a fader on a mixing desk, leaving the centre column for cover, seek and transport.',
+    hero: `<div class="rail">${muteBtn()}${slider('vol', { orient: 'v' })}<span class="pct" data-el="volpct">70%</span></div>
+      ${meta}
+      <div class="anchor">${xwave(56)}${transport()}</div>
+      <div class="seekwrap">${slider('seek')}<div class="times"><span class="time hide-live gone-live" data-el="elapsed">0:00</span><span class="time gone-live" data-el="total">0:00</span><span class="live-badge">LIVE</span></div></div>`,
+    spec: [['Scrubber', 'Under the transport, times below the ends.'],
+      ['Volume', '132px vertical fader with mute on top and percent below, hugging the right edge.'],
+      ['Waveform', '56 bars, 200px tall, 18% opacity; the rail sits above it.', 'r'],
+      ['Trade-off', 'Always visible without a row of its own, but it narrows the centre column by 28px and the panel stops being symmetric.', 'w']] });
+
+  C.push({ id: 6, name: 'Glass Dock', why: 'All playback controls move into one frosted dock: seek across its top, then time, transport and a small volume slider in one row. The waveform rises from the dock\'s top edge and shows through the glass.',
+    hero: `${meta}
+      <div class="dock anchor" style="display:grid">
+        ${xwave(48)}
+        ${slider('seek')}
+        <div class="dock-row">
+          <span class="pair"><span class="hide-live gone-live"><b data-el="elapsed">0:00</b> / <span data-el="total">0:00</span></span><span class="live-badge">LIVE</span></span>
+          <div class="tp">
+            <button class="ib" type="button" aria-label="Previous track">${svg(ICON.prev)}</button>
+            ${playBtn()}
+            <button class="ib" type="button" aria-label="Next track">${svg(ICON.next)}</button>
+          </div>
+          <div class="vmini">${muteBtn()}${slider('vol')}</div>
+        </div>
+      </div>`,
+    spec: [['Scrubber', 'Full dock width on top, 16px hit area; the "1:23 / 3:45" pair sits left of the transport.'],
+      ['Volume', 'Mute plus a ~60px slider right of the transport.'],
+      ['Waveform', '48 bars, 220px tall, 30% opacity; the dock blurs its own lower part.', 'r'],
+      ['Trade-off', 'Tidy one-block grouping and the shortest total height, but the volume slider is short (coarse) and the dock adds a new surface type.', 'w']] });
+
+  C.push({ id: 7, name: 'Hairline', why: 'Minimal: a 2px hairline on the waveform baseline that only becomes a real control on hover, with the edge times fading in. Volume is a speaker knob: scroll or drag up/down, arrows when focused, Enter mutes.',
+    hero: `${meta}
+      <div class="seekrow">${xwave(80)}${slider('seek')}<span class="edge l hide-live" data-el="elapsed">0:00</span><span class="edge r gone-live" data-el="total">0:00</span></div>
+      <div class="tp-wrap">${transport()}
+        <div class="knob">
+          <div class="sl" data-kind="vol" data-orient="knob" data-wheel="vol" role="slider" tabindex="0" aria-label="Volume, Enter to mute" aria-valuemin="0" aria-valuemax="100">
+            <div style="display:grid;justify-items:center"><span data-el="volicon">${svg(ICON.volHigh)}</span><span class="ticks"><i></i><i></i><i></i><i></i><i></i></span></div>
+            <div class="sl-tip" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+      <div class="under"><span class="hide-live gone-live"><b data-el="elapsed">0:00</b> / <span data-el="total">0:00</span></span><span class="live-badge">LIVE</span></div>`,
+    spec: [['Scrubber', 'Hairline on the wave baseline; 5px with thumb and edge times on hover or focus. Time pair repeated small under the transport.'],
+      ['Volume', 'Speaker knob right of the transport with a 5-tick level readout; wheel or vertical drag, tooltip shows percent.'],
+      ['Waveform', '80 hairline bars, 150px tall, 24% opacity: the quietest, most textural backdrop.', 'r'],
+      ['Trade-off', 'Closest to today\'s look, but hidden affordances: volume by wheel/drag on a button is not obvious, and the hairline is a small mouse target.', 'w']] });
+
+  C.push({ id: 8, name: 'Level Meter', why: 'The volume slider is a segmented meter that also shows the live signal: set segments are dim, and the current peak lights them in the accent. Click the right-hand time to swap duration and remaining.',
+    hero: `${meta}
+      <div class="anchor">${xwave(36)}${transport()}</div>
+      <div class="seekline">${slider('seek')}<div class="times"><span class="time hide-live gone-live" data-el="elapsed">0:00</span><button class="time gone-live" type="button" data-act="remain" aria-label="Show remaining time" data-el="total">0:00</button><span class="live-badge">LIVE</span></div></div>
+      <div class="meter-row">${muteBtn()}${slider('vol', { cls: 'meter', extra: '<span class="seg-i"></span>'.repeat(14) })}<span class="time pct" data-el="volpct">70%</span></div>`,
+    spec: [['Scrubber', 'Under the transport; the right label toggles "3:45" and "-2:22" (remaining).'],
+      ['Volume', '14 segments; set level in white, live peak (scaled by volume) in the accent, so a muted or silent app is obvious at a glance.'],
+      ['Waveform', '36 rounded columns, 170px tall, 20% opacity.', 'r'],
+      ['Trade-off', 'Informative, but the meter moves constantly next to an already moving backdrop; 14 steps is coarse for drag (keys still move 5%).', 'w']] });
+
+  /* ---------- render page ---------- */
+  const root = document.getElementById('concepts');
+  for (const c of C) {
+    const isRec = c.tag === 'recommended';
+    root.insertAdjacentHTML('beforeend', `<section class="concept" id="opt-${c.id}" aria-labelledby="h-${c.id}">
+      <div class="concept-head"><span class="num">${c.id}</span><h2 id="h-${c.id}">${c.name}</h2>${c.tag ? `<span class="tag${isRec ? ' rec' : ''}">${c.tag}</span>` : ''}</div>
+      <p class="why">${c.why}</p>
+      <div class="layout">${panel('c' + c.id, c.hero)}<div class="spec">${c.spec.map(([h, t, k]) => `<div class="${k || ''}"><h4>${h}</h4>${t}</div>`).join('')}</div></div>
+    </section>`);
+    if (c.id === 1) {
+      root.insertAdjacentHTML('beforeend', `<section class="concept" id="states" aria-labelledby="h-states">
+        <div class="concept-head"><span class="num">1.x</span><h2 id="h-states">Scrubber states (Tide Line, static)</h2></div>
+        <p class="why">Frozen frames of the seek bar so each state can be reviewed without hovering. Times are for a 3:45 track.</p>
+        <div class="states">
+          ${stateCell('Rest', '', .37, null, '1:23', '3:45')}
+          ${stateCell('Hover (pointer at 2:30)', 'hover-f', .37, [.667, '2:30'], '1:23', '3:45', .667)}
+          ${stateCell('Dragging (preview 2:51)', 'drag-f', .76, [.76, '2:51'], '2:51', '3:45')}
+          ${stateCell('Keyboard focus', 'focus-f', .37, null, '1:23', '3:45', 0, 'Left / Right: 5 s. Page Up / Down: 30 s. Home / End.')}
+          ${stateCell('Cannot seek', '', .37, [.37, 'Music does not support seeking'], '1:23', '3:45', 0, 'Read-only progress, no thumb, not-allowed cursor.', true)}
+          ${stateCell('Live stream', 'dashed', 0, null, '', 'LIVE', 0, 'No duration: dashed track, LIVE badge, seek disabled.', true)}
+        </div>
+      </section>`);
+    }
+  }
+  root.insertAdjacentHTML('beforeend', `<section class="concept" id="rec" aria-labelledby="h-rec">
+    <div class="concept-head"><span class="num">&rarr;</span><h2 id="h-rec">Recommendation</h2></div>
+    <div class="notes" style="margin-top:4px">
+      <ul>
+        <li><b>Tide Line (1)</b> is the safest fit: the seek bar takes the strip\'s place as the waveform baseline, the transport stays symmetric, and volume is a plain labelled slider that works with keyboard and screen readers.</li>
+        <li>Borrow from <b>Glass Dock (6)</b> if height gets tight in the 600px window (it is the shortest), and from <b>Level Meter (8)</b> the remaining-time toggle on the right label.</li>
+        <li>The ambient waveform reads best at 20 to 26% opacity, full-bleed, 150 to 200px tall. Above ~250px (Capsules) it starts to compete with the cover; under reduced motion keep the bars but drop the frame blending, as the strip does today.</li>
+        <li>Needs a contract change first: position, duration, can-seek, and per-app volume/mute in the media session, plus seek and set-volume commands.</li>
+      </ul>
+    </div>
+  </section>`);
+
+  function stateCell(label, cls, val, tip, el, total, hov = 0, hint = '', disabled = false) {
+    const t = tip ? `<div class="sl-tip on" style="left:${tip[0] * 100}%">${tip[1]}</div>` : '';
+    const right = total === 'LIVE' ? '<span class="live-badge">LIVE</span>' : `<span class="time">${total}</span>`;
+    return `<div class="st-cell"><span class="state-label">${label}</span>
+      <div class="sl ${cls}" data-orient="h" data-kind="seek" ${disabled ? 'aria-disabled="true"' : ''} style="--val:${val};--hov:${hov}" aria-hidden="true">
+        <div class="sl-track"><div class="sl-hover"></div><div class="sl-fill"></div><div class="sl-thumb"></div></div>${t}</div>
+      <div class="times"><span class="time">${el}</span>${right}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+  }
+
+  /* ---------- state ---------- */
+  const DUR = 225;
+  const panels = [...document.querySelectorAll('.panel')].map((el, i) => ({
+    el, playing: true, pos: 83, dur: DUR, vol: 0.7, muted: false, source: 'seek', drag: null, remain: false,
+    hist: new Array(96).fill(0), seed: i * 1.7, t: i * 0.37,
+    waves: [...el.querySelectorAll('.wave-cur, .xwave')].map((w) => ({ w, bars: [...w.children] })),
+  }));
+  const byEl = new Map(panels.map((p) => [p.el, p]));
+
+  function effVol(p) { return p.muted ? 0 : p.vol; }
+  function volPath(v) { return v === 0 ? ICON.volOff : v < 0.34 ? ICON.volZero : v < 0.67 ? ICON.volLow : ICON.volHigh; }
+  function seekDisabled(p) { return p.source !== 'seek'; }
+
+  function render(p) {
+    const el = p.el;
+    const shown = p.drag ?? p.pos;
+    const live = p.source === 'live';
+    const frac = live ? 0 : shown / p.dur;
+    const v = effVol(p);
+    el.dataset.state = p.playing ? 'playing' : 'paused';
+    el.dataset.source = p.source;
+    el.querySelectorAll('[data-el="elapsed"]').forEach((n) => { n.textContent = fmt(shown); });
+    el.querySelectorAll('[data-el="total"]').forEach((n) => { n.textContent = p.remain ? '-' + fmt(p.dur - shown) : fmt(p.dur); });
+    el.querySelectorAll('[data-act="remain"]').forEach((n) => n.setAttribute('aria-label', p.remain ? 'Show duration' : 'Show remaining time'));
+    el.querySelectorAll('[data-el="volpct"]').forEach((n) => { n.textContent = Math.round(v * 100) + '%'; });
+    el.querySelectorAll('[data-el="volicon"]').forEach((n) => { n.innerHTML = svg(volPath(v)); });
+    el.querySelectorAll('[data-act="mute"]').forEach((n) => { n.setAttribute('aria-pressed', String(p.muted)); n.setAttribute('aria-label', p.muted ? 'Unmute' : 'Mute'); });
+    el.querySelectorAll('[data-act="toggle"]').forEach((n) => { n.innerHTML = svg(p.playing ? ICON.pause : ICON.play); n.setAttribute('aria-label', p.playing ? 'Pause' : 'Play'); });
+    el.querySelectorAll('.sl[data-kind="seek"]').forEach((s) => {
+      s.style.setProperty('--val', frac);
+      if (seekDisabled(p)) { s.setAttribute('aria-disabled', 'true'); s.tabIndex = -1; } else { s.removeAttribute('aria-disabled'); s.tabIndex = 0; }
+      s.setAttribute('aria-valuenow', Math.round(frac * 100));
+      s.setAttribute('aria-valuetext', live ? 'Live stream, seeking unavailable' : `${fmt(shown)} of ${fmt(p.dur)}${p.source === 'noseek' ? ', seeking not supported' : ''}`);
+    });
+    el.querySelectorAll('.sl[data-kind="vol"]').forEach((s) => {
+      s.style.setProperty('--val', v);
+      s.setAttribute('aria-valuenow', Math.round(v * 100));
+      s.setAttribute('aria-valuetext', p.muted ? `Muted (${Math.round(p.vol * 100)}%)` : `${Math.round(v * 100)}%`);
+      if (s.dataset.orient === 'arc') s.parentElement.querySelector('.a-fill').setAttribute('stroke-dasharray', `${(v * 75).toFixed(2)} 100`);
+      if (s.dataset.orient === 'knob') s.querySelectorAll('.ticks i').forEach((t, i) => t.classList.toggle('on', v > i / 5 + 0.001));
+      if (s.classList.contains('meter')) s.querySelectorAll('.seg-i').forEach((t, i, a) => t.classList.toggle('set', v > i / a.length + 0.001));
+    });
+  }
+
+  /* ---------- waveform feed (synthetic ~16 Hz, newest bar on the right) ---------- */
+  function level(p) {
+    p.t += 0.062;
+    const beat = Math.exp(-((p.t * 2.1) % 1) * 4.2);
+    const phrase = 0.55 + 0.25 * Math.sin(p.t * 0.35 + p.seed);
+    const n = (Math.sin(p.t * 17.3 + p.seed) + Math.sin(p.t * 9.1)) * 0.09;
+    return Math.min(1, Math.max(0, phrase * 0.55 + beat * 0.42 + n));
+  }
+  function tickWave() {
+    for (const p of panels) {
+      if (!p.playing) continue;
+      p.hist.push(level(p)); p.hist.shift();
+      const frac = p.source === 'live' ? 1 : (p.drag ?? p.pos) / p.dur;
+      for (const { w, bars } of p.waves) {
+        const n = bars.length, off = p.hist.length - n, cur = w.classList.contains('wave-cur');
+        const min = cur ? 0.16 : 0.08;
+        bars.forEach((b, i) => {
+          b.style.transform = `scaleY(${Math.max(min, p.hist[off + i]).toFixed(3)})`;
+          if (cur) b.style.opacity = (0.3 + (0.7 * i) / (n - 1)).toFixed(3);
+          else if (p.el.classList.contains('c1')) b.classList.toggle('played', i / n < frac);
+          else b.style.opacity = (0.35 + (0.65 * i) / (n - 1)).toFixed(3);
+        });
+      }
+      const meter = p.el.querySelector('.meter');
+      if (meter) {
+        const pk = p.hist[p.hist.length - 1] * effVol(p);
+        meter.querySelectorAll('.seg-i').forEach((t, i, a) => t.classList.toggle('hot', pk > i / a.length + 0.02));
+      }
+    }
+  }
+  setInterval(tickWave, 62);
+  setInterval(() => {
+    for (const p of panels) {
+      if (!p.playing || p.drag !== null) continue;
+      p.pos += 0.25;
+      if (p.source !== 'live' && p.pos >= p.dur) p.pos = 0;
+      render(p);
+    }
+  }, 250);
+
+  /* ---------- slider interaction ---------- */
+  const valueAt = (s, e) => {
+    const o = s.dataset.orient;
+    if (o === 'arc') {
+      const r = s.getBoundingClientRect();
+      let a = Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI;
+      let rel = ((a - 135) % 360 + 360) % 360;
+      if (rel > 270) rel = rel > 315 ? 0 : 270;
+      return rel / 270;
+    }
+    const r = s.querySelector('.sl-track')?.getBoundingClientRect() ?? s.getBoundingClientRect();
+    if (o === 'v') return Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height));
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  };
+  const tipFor = (s, p, v) => s.dataset.kind === 'seek' ? fmt(v * p.dur) : `${Math.round(v * 100)}%`;
+  function showTip(s, text, x) {
+    const t = s.querySelector('.sl-tip'); if (!t) return;
+    t.textContent = text; if (x !== undefined) s.style.setProperty('--tipx', x);
+    s.classList.add('show-tip');
+  }
+  const hideTip = (s) => s.classList.remove('show-tip');
+  function flashTip(s, p) { const v = s.dataset.kind === 'seek' ? (p.drag ?? p.pos) / p.dur : effVol(p); showTip(s, tipFor(s, p, v), s.dataset.orient === 'h' ? v : undefined); clearTimeout(s._tipTimer); s._tipTimer = setTimeout(() => hideTip(s), 900); }
+
+  function apply(s, p, v, commit) {
+    if (s.dataset.kind === 'seek') { if (commit) { p.pos = v * p.dur; p.drag = null; } else p.drag = v * p.dur; }
+    else { p.vol = v; p.muted = false; }
+    render(p);
+  }
+
+  let knobDrag = null;
+  document.addEventListener('pointerdown', (e) => {
+    const s = e.target.closest('.panel .sl[data-kind]');
+    if (!s || e.button !== 0) return;
+    const p = byEl.get(s.closest('.panel'));
+    if (s.getAttribute('aria-disabled') === 'true') { if (p.source === 'noseek') showTip(s, 'Music does not support seeking', p.pos / p.dur); return; }
+    if (s.dataset.orient === 'knob') { knobDrag = { s, p, y: e.clientY, v: p.muted ? 0 : p.vol, moved: false }; s.setPointerCapture(e.pointerId); s.focus({ focusVisible: false }); e.preventDefault(); return; }
+    e.preventDefault(); s.focus({ focusVisible: false }); s.setPointerCapture(e.pointerId); s.classList.add('is-drag');
+    s.closest('.seekrow')?.classList.add('dragging');
+    const v = valueAt(s, e); apply(s, p, v, false); showTip(s, tipFor(s, p, v), s.dataset.orient === 'h' ? v : undefined);
+    const move = (ev) => { const nv = valueAt(s, ev); apply(s, p, nv, false); showTip(s, tipFor(s, p, nv), s.dataset.orient === 'h' ? nv : undefined); };
+    const up = (ev) => {
+      const nv = valueAt(s, ev); apply(s, p, nv, true);
+      s.classList.remove('is-drag'); s.closest('.seekrow')?.classList.remove('dragging'); hideTip(s);
+      s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up);
+    };
+    s.addEventListener('pointermove', move); s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (knobDrag) {
+      const { s, p } = knobDrag; const dy = knobDrag.y - e.clientY;
+      if (Math.abs(dy) > 2) knobDrag.moved = true;
+      if (knobDrag.moved) { p.vol = Math.min(1, Math.max(0, knobDrag.v + dy / 120)); p.muted = false; render(p); showTip(s, `${Math.round(p.vol * 100)}%`); }
+      return;
+    }
+    const s = e.target.closest?.('.panel .sl[data-kind="seek"][data-orient="h"]');
+    document.querySelectorAll('.panel .sl[data-kind="seek"].hovering').forEach((o) => { if (o !== s) { o.classList.remove('hovering'); if (!o.classList.contains('is-drag')) hideTip(o); } });
+    if (!s || s.classList.contains('is-drag')) return;
+    const p = byEl.get(s.closest('.panel'));
+    if (s.getAttribute('aria-disabled') === 'true') { if (p.source === 'noseek') showTip(s, 'Music does not support seeking', p.pos / p.dur); return; }
+    const v = valueAt(s, e); s.classList.add('hovering'); s.style.setProperty('--hov', v); showTip(s, fmt(v * p.dur), v);
+  });
+  document.addEventListener('pointerup', () => {
+    if (!knobDrag) return;
+    const { s, p, moved } = knobDrag; knobDrag = null;
+    if (!moved) { p.muted = !p.muted; render(p); flashTip(s, p); } else setTimeout(() => hideTip(s), 600);
+  });
+  document.addEventListener('pointerout', (e) => {
+    const s = e.target.closest?.('.panel .sl[data-kind="vol"][data-orient="arc"]');
+    if (s && !s.contains(e.relatedTarget) && !s.classList.contains('is-drag')) hideTip(s);
+  });
+  document.addEventListener('pointerover', (e) => {
+    const s = e.target.closest?.('.panel .sl[data-kind="vol"][data-orient="arc"]');
+    if (s) { const p = byEl.get(s.closest('.panel')); showTip(s, `Volume ${Math.round(effVol(p) * 100)}%`); }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const s = e.target.closest?.('.panel .sl[data-kind]');
+    if (!s || s.getAttribute('aria-disabled') === 'true') {
+      if (e.key === 'Escape') closePops();
+      return;
+    }
+    const p = byEl.get(s.closest('.panel'));
+    const seek = s.dataset.kind === 'seek';
+    let v = seek ? p.pos / p.dur : effVol(p);
+    const step = seek ? 5 / p.dur : 0.05, big = seek ? 30 / p.dur : 0.1;
+    if (s.dataset.orient === 'knob' && (e.key === 'Enter' || e.key === ' ')) { p.muted = !p.muted; render(p); flashTip(s, p); e.preventDefault(); return; }
+    const map = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, PageUp: big, PageDown: -big };
+    if (e.key in map) v += map[e.key]; else if (e.key === 'Home') v = 0; else if (e.key === 'End') v = seek ? 0.999 : 1;
+    else { if (e.key === 'Escape') closePops(); return; }
+    e.preventDefault();
+    apply(s, p, Math.min(1, Math.max(0, v)), true);
+    flashTip(s, p);
+  });
+
+  document.addEventListener('wheel', (e) => {
+    const host = e.target.closest?.('.panel [data-wheel="vol"], .panel .sl[data-kind="vol"], .panel [data-act="volpop"]');
+    if (!host) return;
+    e.preventDefault();
+    const p = byEl.get(host.closest('.panel'));
+    p.vol = Math.min(1, Math.max(0, p.vol + (e.deltaY < 0 ? 0.05 : -0.05))); p.muted = false; render(p);
+    const s = host.matches('.sl') ? host : host.querySelector('.sl[data-kind="vol"]');
+    if (s) flashTip(s, p);
+  }, { passive: false });
+
+  /* ---------- buttons ---------- */
+  function closePops(except) {
+    document.querySelectorAll('.pop.open').forEach((pop) => {
+      if (pop === except) return;
+      pop.classList.remove('open');
+      const b = pop.parentElement.querySelector('[data-act="volpop"]');
+      b.setAttribute('aria-expanded', 'false');
+      if (pop.contains(document.activeElement)) b.focus();
+    });
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!e.target.closest('.tp-side')) closePops();
+    if (!b) return;
+    const panelEl = b.closest('.panel');
+    if (panelEl) {
+      const p = byEl.get(panelEl);
+      const act = b.dataset.act;
+      if (act === 'toggle') { p.playing = !p.playing; render(p); syncAll(); }
+      else if (act === 'mute') { p.muted = !p.muted; render(p); }
+      else if (act === 'remain') { p.remain = !p.remain; render(p); }
+      else if (act === 'volpop') {
+        const pop = b.parentElement.querySelector('.pop');
+        const open = !pop.classList.contains('open');
+        closePops(pop); pop.classList.toggle('open', open); b.setAttribute('aria-expanded', String(open));
+        if (open) pop.querySelector('.sl').focus();
+      }
+      return;
+    }
+    if (b.dataset.all) {
+      const play = b.dataset.all === 'play';
+      panels.forEach((p) => { p.playing = play; render(p); });
+      syncAll();
+    }
+    if (b.dataset.src) {
+      document.querySelectorAll('[data-src]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      panels.forEach((p) => { p.source = b.dataset.src; p.pos = p.source === 'live' ? 754 : 83; p.drag = null; render(p); });
+    }
+  });
+  function syncAll() {
+    const all = panels.every((p) => p.playing), none = panels.every((p) => !p.playing);
+    document.querySelector('[data-all="play"]').setAttribute('aria-pressed', String(all));
+    document.querySelector('[data-all="pause"]').setAttribute('aria-pressed', String(none));
+  }
+
+  /* prime: fill history so the waves start full */
+  for (const p of panels) { for (let i = 0; i < 96; i++) { p.hist.push(level(p)); p.hist.shift(); } render(p); }
+  tickWave();
+})();
+</script>
+</body>
+</html>

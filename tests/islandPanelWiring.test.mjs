@@ -7,7 +7,7 @@ import { UI_STATE_SECTIONS } from '../dist-tests/lib/uiState.js';
 import { resolveSurfaceFromLabel, shellSurfaceMetadata } from '../dist-tests/lib/shellSurface.js';
 
 // Island pill panel wiring contracts built from structured data (JSON, compiled modules, generated bindings). The
-// Rust-side registration guards live in src-tauri/tests/island_panel_wiring.rs and island_panel_placement.rs; the
+// Rust-side registration guards live in src-tauri/tests/island_panel_wiring.rs and panel_geometry_wiring.rs; the
 // pill and panel behaviour is asserted by tests/components/top-bar-island-pill.test.ts, island-panel-surface.test.ts and
 // tests/browser/specs/top-bar-island.spec.mjs.
 const exists = (relative) => existsSync(new URL(`../${relative}`, import.meta.url));
@@ -60,27 +60,34 @@ test('the generated bindings list the commands per window and both events', () =
   assert.deepEqual([...COMMAND_WINDOWS.show_island_panel], ['top-bar']);
   assert.deepEqual([...COMMAND_WINDOWS.hide_island_panel], ['island-panel', 'top-bar']);
   assert.deepEqual([...COMMAND_WINDOWS.media_control].sort(), ['island-panel', 'top-bar']);
+  for (const name of ['media_seek', 'media_set_volume', 'media_set_mute']) {
+    assert.deepEqual([...COMMAND_WINDOWS[name]], ['island-panel'], name);
+  }
   assert.equal(COMMAND_NAMES.showIslandPanel, 'show_island_panel');
   assert.equal(COMMAND_NAMES.hideIslandPanel, 'hide_island_panel');
   assert.equal(EVENTS.islandPanelOpen, 'island-panel:open');
   assert.equal(EVENTS.islandPanelClosed, 'island-panel:closed');
 });
 
-test('resize_island_panel is granted to the island panel only, on the main thread', () => {
-  const entry = commandList().find((command) => command.name === 'resize_island_panel');
-  assert.ok(entry, 'resize_island_panel missing from commands.json');
-  assert.deepEqual(entry.windows, ['island-panel']);
-  assert.equal(entry.path, 'island_panel::resize_island_panel');
+test('the island panel moves and resizes through set_panel_geometry; resize_island_panel is gone', () => {
+  const entry = commandList().find((command) => command.name === 'set_panel_geometry');
+  assert.ok(entry, 'set_panel_geometry missing from commands.json');
+  assert.ok(entry.windows.includes('island-panel'));
+  assert.equal(entry.path, 'panel_geometry::set_panel_geometry');
   assert.equal(entry.thread, 'main');
-  assert.deepEqual([...COMMAND_WINDOWS.resize_island_panel], ['island-panel']);
-  assert.equal(COMMAND_NAMES.resizeIslandPanel, 'resize_island_panel');
+  assert.ok(COMMAND_WINDOWS.set_panel_geometry.includes('island-panel'));
+  assert.equal(COMMAND_NAMES.setPanelGeometry, 'set_panel_geometry');
+  assert.equal(commandList().find((command) => command.name === 'resize_island_panel'), undefined);
+  assert.equal(COMMAND_WINDOWS.resize_island_panel, undefined);
+  assert.equal(COMMAND_NAMES.resizeIslandPanel, undefined);
 });
 
-test('the island panel capability holds the resize permission and the top bar does not', () => {
+test('the island panel capability holds the geometry permission and the top bar does not', () => {
   const panel = JSON.parse(readRepoFile('src-tauri/capabilities/generated/island-panel.json'));
   const bar = JSON.parse(readRepoFile('src-tauri/capabilities/generated/top-bar.json'));
-  assert.ok(panel.permissions.includes('allow-resize-island-panel'));
-  assert.ok(!bar.permissions.includes('allow-resize-island-panel'));
+  assert.ok(panel.permissions.includes('allow-set-panel-geometry'));
+  assert.ok(!panel.permissions.includes('allow-resize-island-panel'));
+  assert.ok(!bar.permissions.includes('allow-set-panel-geometry'));
 });
 
 test('islandPanel is a persisted UI-state section', () => {

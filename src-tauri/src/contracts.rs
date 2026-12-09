@@ -88,6 +88,7 @@ pub mod events {
         NOTIFICATION_CENTER_OPEN_COMMAND_PANEL = "notification-center:open-command-panel",
         ISLAND_PANEL_OPEN = "island-panel:open",
         ISLAND_PANEL_CLOSED = "island-panel:closed",
+        PANEL_GEOMETRY_PLACED = "panel-geometry:placed",
         NETWORK_CARD_OPEN = "network-card:open",
         NETWORK_CARD_CLOSED = "network-card:closed",
         NETWORK_CARD_HOVER = "network-card:hover",

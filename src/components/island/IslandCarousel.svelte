@@ -1,11 +1,15 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { IslandTab } from '../../features/island/carousel';
   import { Button } from '../../ui';
   import WeatherGlyph, { type GlyphName } from './WeatherGlyph.svelte';
 
   // Direction G carousel header: "‹ Previous" · <h2> title (tab icon, name, and the weather peek) · "Next ›", then a dot
   // tablist of icon-only tabs. The carousel never wraps (no neighbour button at the ends). Arrow/Home/End move selection
-  // and focus inside the tablist; a wheel gesture over the header steps once (the parent throttles).
+  // and focus inside the tablist; a wheel gesture over the header steps once (the parent throttles). The header is also the
+  // panel's move handle: the parent attaches the movable-panel handle to it (an attachment on this component lands on the
+  // header) and fills `lead` (grab dots, first). The island shows no state chip; the header's outer tracks are equal so the
+  // title sits on the same axis as the dot tablist below.
   interface Props {
     tabs: readonly IslandTab[];
     current: IslandTab;
@@ -18,8 +22,9 @@
     onselect: (tab: IslandTab, focus?: boolean) => void;
     onstep: (delta: -1 | 1) => void;
     onwheel: (deltaY: number) => void;
+    lead?: Snippet;
   }
-  let { tabs, current, titleId, panelId, idPrefix, peek, inert = false, onselect, onstep, onwheel }: Props = $props();
+  let { tabs, current, titleId, panelId, idPrefix, peek, inert = false, onselect, onstep, onwheel, lead, ...header }: Props = $props();
 
   const LABELS: Record<IslandTab, string> = { media: 'Media', weather: 'Weather' };
   const index = $derived(tabs.indexOf(current));
@@ -29,6 +34,8 @@
   const tabId = (tab: IslandTab) => `${idPrefix}-tab-${tab}`;
 
   function handleTabKey(event: KeyboardEvent) {
+    // Alt+arrows move / resize the panel (the movable-panel keyboard map); they never switch the tab.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const last = tabs.length - 1;
     const target = event.key === 'ArrowRight' ? Math.min(last, index + 1)
       : event.key === 'ArrowLeft' ? Math.max(0, index - 1)
@@ -42,7 +49,8 @@
 </script>
 
 <div class="island-carousel" {inert}>
-  <div class="island-carousel-header" data-testid="island-carousel-header" onwheel={(event) => onwheel(event.deltaY)}>
+  <div {...header} class="island-carousel-header" data-testid="island-carousel-header" onwheel={(event) => onwheel(event.deltaY)}>
+    {@render lead?.()}
     {#if previous}
       <Button class="island-carousel-neighbour is-previous" variant="ghost" size="sm" aria-label={`Previous: ${LABELS[previous]}`} onclick={() => onstep(-1)}>
         <WeatherGlyph name="chevron-left" size={14} />
@@ -101,8 +109,16 @@
     align-items: center;
     column-gap: var(--js-space-1-5);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    /* grab dots · previous · title · next · empty mirror of the grab-dots track. The outer tracks share one width (the
+       movable-panel kit's grab-dots width) so the two 1fr tracks are equal and the title centres on the header box, over
+       the dot tablist. */
+    grid-template-columns: var(--panel-grab-dots-width, 10px) minmax(0, 1fr) auto minmax(0, 1fr) var(--panel-grab-dots-width, 10px);
     min-height: var(--js-control-md);
+    /* The move handle's hover tint is drawn on the header box; round it like the controls inside. */
+    border-radius: var(--js-radius-md);
+    padding-inline: var(--js-space-1);
+    touch-action: none;
+    user-select: none;
   }
 
   .island-carousel-header :global(.island-carousel-neighbour) {

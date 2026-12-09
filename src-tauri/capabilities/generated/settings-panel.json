@@ -32,6 +32,7 @@
     "allow-save-shell-settings",
     "allow-save-standard-hotkeys",
     "allow-save-ui-state",
+    "allow-set-panel-geometry",
     "allow-subscribe-state",
     "allow-surface-closed-ack",
     "allow-surface-ready",

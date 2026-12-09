@@ -385,7 +385,7 @@ test('top-bar defers expensive search render work out of the input handler', () 
   assert.match(appActivationBranch, /await launchAppPath\(result\.path\)/);
   assert.doesNotMatch(appActivationBranch, /await openShellPath\(result\.path\)/);
   assert.match(source, /await openShellPath\(result\.path\)/);
-  assert.match(source, /if \(needsNativeShow\) \{[\s\S]*showCenteredSearchPanel\(readCenteredSearchPanelSize\(\)\)/);
+  assert.match(source, /if \(needsNativeShow\) \{[\s\S]*showCenteredSearchPanel\(\{\}\)/);
 });
 
 test('top-bar tracks and clears delayed rail scroll button updates', () => {

@@ -22,7 +22,7 @@ const VIEWPORT = { contextOptions: { viewport: { width: 380, height: 600 } } };
 const CITIES = '?cities=seattle,tokyo,london';
 const open = async (page, base, query = '') => {
   await page.goto(`${base}${query}`);
-  await page.waitForFunction("document.documentElement.dataset.ready === 'true'");
+  await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
 };
 const settle = (page, ms = 120) => page.evaluate((delay) => new Promise((resolve) => setTimeout(resolve, delay)), ms);
 const calls = (page, command) => page.evaluate((name) => window.fixture.calls(name).map((call) => call.args), command);
@@ -209,12 +209,12 @@ test('weather: renders hero, precipitation line, 24 h graph, five days and four 
     const graphGroup = page.getByRole('group', { name: /^Temperature, next 24 hours: from 20° now, high 21°, low 10°\./ });
     assert.equal(await graphGroup.count(), 1);
     assert.equal(await graphGroup.getAttribute('aria-roledescription'), 'interactive chart');
-    assert.equal(await page.getByRole('tablist', { name: 'Graph metric' }).getByRole('tab').count(), 7);
+    assert.equal(await page.getByRole('tablist', { name: 'Graph metric' }).getByRole('tab').count(), 8, '7 metrics + the Radar tab at 380x600');
     assert.equal(await page.getByTestId('weather-graph-readout').innerText().then((value) => value.replace(/\s+/g, ' ').trim()), 'Now 20° · Feels 18° · Rain');
     assert.equal(await page.getByRole('list', { name: '5-day forecast' }).count(), 1);
     assert.equal(await page.getByRole('list', { name: /^Next \d+ hours$/ }).count(), 0, 'no hour strip in the compact tier');
     assert.equal(await page.getByRole('dialog', { name: 'Media and weather' }).getAttribute('data-panel-tier'), 'compact');
-    assert.doesNotMatch(await page.getByRole('dialog', { name: 'Media and weather' }).innerText(), /radar/i);
+    assert.equal(await page.getByTestId('weather-radar').count(), 0, 'the radar card is not shown by default in the compact tier');
     assert.equal(await page.getByTestId('weather-day').count(), 5);
     for (const [id, label] of [['wind', /Wind/], ['uv', /UV/], ['sun', /Sun(set|rise)/], ['humidity', /Humidity/]]) {
       assert.match(await page.getByTestId(`weather-tile-${id}`).innerText(), label, id);
@@ -237,7 +237,7 @@ test('weather: renders hero, precipitation line, 24 h graph, five days and four 
       for (const id of ['weather-city', 'weather-temp', 'weather-condition', 'weather-precip', 'weather-tile-wind', 'weather-tile-uv', 'weather-tile-sun', 'weather-tile-humidity', 'weather-updated', 'weather-graph-readout']) check(id, document.querySelector(`[data-testid="${id}"]`));
       check('graph', document.querySelector('[aria-roledescription="interactive chart"]'));
       check('metric tablist', document.querySelector('[role="tablist"][aria-label="Graph metric"]'));
-      check('grip', document.querySelector('button[aria-label^="Resize panel"]'));
+      if (document.querySelector('.chip.state')) outside.push(['state chip must not exist on the island']);
       document.querySelectorAll('[data-testid="weather-day"]').forEach((row) => check('weather-day', row));
       check('city button', [...document.querySelectorAll('button')].find((button) => /Change city/.test(button.getAttribute('aria-label') ?? '')));
       if ([...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Cities')) outside.push(['footer Cities button still present']);
@@ -378,7 +378,7 @@ test('picker: typing filters the rows, ArrowDown and Enter pick the match, the c
     assert.equal((await calls(page, 'weather_search_cities')).length, 0, 'filtering is client side');
     assert.equal((await calls(page, 'save_ui_state')).length, 0);
     await page.reload();
-    await page.waitForFunction("document.documentElement.dataset.ready === 'true'");
+    await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
     await page.getByTestId('weather-temp').waitFor();
     assert.match(await page.getByTestId('weather-city').innerText(), /Tokyo/, 'the picked city is remembered');
     await openPicker(page);
@@ -740,14 +740,14 @@ test('persistence: the last tab and the saved cities survive a reload; the panel
     await expectSelected(page, /^Weather/);
     await page.waitForFunction(() => window.fixture.weatherState()?.lastTab === 'weather');
     await page.reload();
-    await page.waitForFunction("document.documentElement.dataset.ready === 'true'");
+    await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
     await expectSelected(page, /^Weather/);
     await page.getByTestId('weather-temp').waitFor();
     assert.equal((await weatherState(page)).cities.length, 2);
     await panelTab(page, /^Media/).click();
     await page.waitForFunction(() => window.fixture.weatherState()?.lastTab === 'media');
     await page.reload();
-    await page.waitForFunction("document.documentElement.dataset.ready === 'true'");
+    await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
     await expectSelected(page, /^Media/);
   });
 });

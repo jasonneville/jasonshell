@@ -109,6 +109,9 @@ const GALLERY: &str = "task-gallery";
 const PREVIEW: &str = "task-preview";
 const TRAY: &str = "tray-panel";
 const HISTORY: &str = "speech-history-panel";
+const CONTEXT_MENU: &str = "context-menu-overlay";
+const SPEECH_INDICATOR: &str = "speech-indicator";
+const QUICK_COMMAND_NOTIFICATION: &str = "quick-command-notification";
 
 fn set(labels: &[&str]) -> BTreeSet<String> {
     labels.iter().map(|label| (*label).to_owned()).collect()
@@ -137,14 +140,7 @@ fn boot(reg: &mut Registry<String>, label: &str, now: Millis) -> InstanceId {
 fn eager_and_lazy_sets_are_the_decided_partition() {
     assert_eq!(
         set(EAGER_LABELS),
-        set(&[
-            "top-bar",
-            "bottom-bar",
-            "search-panel",
-            "context-menu-overlay",
-            "speech-indicator",
-            "quick-command-notification",
-        ])
+        set(&["top-bar", "bottom-bar", "search-panel"])
     );
     assert_eq!(
         set(LAZY_LABELS),
@@ -164,6 +160,9 @@ fn eager_and_lazy_sets_are_the_decided_partition() {
             NOTIFICATIONS,
             ISLAND,
             NETWORK_CARD,
+            CONTEXT_MENU,
+            SPEECH_INDICATOR,
+            QUICK_COMMAND_NOTIFICATION,
         ])
     );
     assert_eq!(
@@ -186,21 +185,21 @@ fn only_stateless_flyouts_may_be_torn_down_when_idle() {
             TRAY,
             HISTORY,
             QUICK_LAUNCH,
+            // Hover surfaces and overlays: Rust replays everything they show on every open.
+            PREVIEW,
+            GALLERY,
+            NETWORK_CARD,
+            CONTEXT_MENU,
+            SPEECH_INDICATOR,
+            QUICK_COMMAND_NOTIFICATION,
+            // Tab lives in Rust; rows, filter and sort reset on every open; telemetry is vetoed.
+            PROCESS,
         ])
     );
     assert!(set(IDLE_TEARDOWN_LABELS).is_subset(&set(LAZY_LABELS)));
-    // H3: hover surfaces are prewarmed, so an idle teardown would destroy them again.
-    for stateful in [
-        TERMINAL,
-        STACK,
-        SETTINGS,
-        COMMAND,
-        PROCESS,
-        GALLERY,
-        PREVIEW,
-        // The network card stays alive like task-preview so later hovers skip the cold create.
-        NETWORK_CARD,
-    ] {
+    // The renderer owns state Rust cannot replay: a PTY session, a dirty editor, an unsaved command
+    // draft or prompt, a Settings draft.
+    for stateful in [TERMINAL, STACK, SETTINGS, COMMAND] {
         assert!(
             !IDLE_TEARDOWN_LABELS.contains(&stateful),
             "{stateful} holds state"
@@ -220,8 +219,8 @@ fn eager_and_unknown_labels_are_refused_and_never_stored() {
     let mut reg = registry();
     for label in [
         "top-bar",
+        "bottom-bar",
         "search-panel",
-        "quick-command-notification",
         "snip-overlay-7-m0",
         "nope",
         "",
@@ -741,7 +740,7 @@ fn idle_teardown_is_due_exactly_at_the_threshold_for_hidden_stateless_flyouts() 
 #[test]
 fn idle_teardown_never_applies_to_stateful_windows_or_visible_windows() {
     let mut reg = registry();
-    for label in [TERMINAL, STACK, SETTINGS, COMMAND, PROCESS] {
+    for label in [TERMINAL, STACK, SETTINGS, COMMAND] {
         hidden_flyout(&mut reg, label, 0);
     }
     let visible = boot(&mut reg, CALENDAR, 0);
@@ -942,6 +941,9 @@ fn every_lazy_surface_keeps_its_first_open_payload_until_the_renderer_is_ready()
         (PREVIEW, OpenRequest::Preview(0xBEEF)),
         (TRAY, OpenRequest::Plain),
         (HISTORY, OpenRequest::Plain),
+        (CONTEXT_MENU, OpenRequest::Plain),
+        (SPEECH_INDICATOR, OpenRequest::Plain),
+        (QUICK_COMMAND_NOTIFICATION, OpenRequest::Plain),
     ];
     assert_eq!(
         payloads.len(),

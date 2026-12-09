@@ -9,7 +9,9 @@ use std::path::PathBuf;
 
 fn source() -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/ui_state.rs");
-    fs::read_to_string(path).expect("read ui_state.rs").replace("\r\n", "\n")
+    fs::read_to_string(path)
+        .expect("read ui_state.rs")
+        .replace("\r\n", "\n")
 }
 
 #[test]
@@ -19,7 +21,10 @@ fn themes_section_cap_is_one_mebibyte() {
         .lines()
         .find(|line| line.contains("const MAX_THEMES_BYTES"))
         .expect("MAX_THEMES_BYTES is declared");
-    let compact: String = line.chars().filter(|c| !c.is_whitespace() && *c != '_').collect();
+    let compact: String = line
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '_')
+        .collect();
     assert!(
         compact.ends_with("usize=1024*1024;") || compact.ends_with("usize=1048576;"),
         "MAX_THEMES_BYTES must be 1 MiB, got: {line}"
@@ -29,8 +34,17 @@ fn themes_section_cap_is_one_mebibyte() {
 #[test]
 fn themes_section_size_error_names_the_new_cap_and_count_cap_is_kept() {
     let text = source();
-    assert!(!text.contains("Saved themes exceed 512KiB"), "stale 512KiB error message");
-    assert!(text.contains("Saved themes exceed 1MiB"), "error message names the 1MiB cap");
-    let count = text.lines().find(|l| l.contains("const MAX_CUSTOM_THEMES")).expect("MAX_CUSTOM_THEMES");
+    assert!(
+        !text.contains("Saved themes exceed 512KiB"),
+        "stale 512KiB error message"
+    );
+    assert!(
+        text.contains("Saved themes exceed 1MiB"),
+        "error message names the 1MiB cap"
+    );
+    let count = text
+        .lines()
+        .find(|l| l.contains("const MAX_CUSTOM_THEMES"))
+        .expect("MAX_CUSTOM_THEMES");
     assert!(count.contains("100"), "100-theme cap stays: {count}");
 }

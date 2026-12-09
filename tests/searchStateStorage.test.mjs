@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FIRST_PAINT_KEYS, UI_STATE_SECTIONS } from '../dist-tests/lib/uiState.js';
 import { collectLocalMigration } from '../dist-tests/lib/uiStateMigration.js';
-import { DEFAULT_CENTERED_SEARCH_PANEL_SIZE, readCenteredSearchPanelSize } from '../dist-tests/lib/searchPanel.js';
 import { createFakeRust, memoryStorage, started } from './support/fakeRustUiState.mjs';
 
 const LEGACY_USAGE_KEY = 'jasonshell.search.usage';
@@ -98,23 +97,23 @@ test('end to end: the first writer seeds Rust, a rival changes nothing and the o
 
 // ---- first-paint mirror keeps the legacy shapes (rollback safety) -----------------------------
 
-test('a confirmed save is mirrored into localStorage in the legacy shapes an older build reads', async () => {
+test('a confirmed save is mirrored into localStorage in the legacy usage shape an older build reads; searchPanel is not mirrored', async () => {
   const rust = createFakeRust();
   const win = rust.window(memoryStorage());
   await started(win);
   await win.client.save('searchUsage', { version: 1, counts: { 'app:code': 2 } }, 0);
   await win.client.save('searchPanel', { version: 1, width: 640, height: 480 }, 0);
   assert.deepEqual(JSON.parse(win.storage.values.get(LEGACY_USAGE_KEY)), { 'app:code': 2 });
-  assert.deepEqual(JSON.parse(win.storage.values.get(LEGACY_PANEL_KEY)), { width: 640, height: 480 });
+  assert.equal(win.storage.values.get(LEGACY_PANEL_KEY), undefined, 'the searchPanel section is no longer mirrored (the panel size lives in panelGeometry)');
 });
 
 test('a foreign legacy value is backed up before the mirror overwrites it', async () => {
-  const foreign = JSON.stringify({ width: 777, height: 555 });
+  const foreign = JSON.stringify({ 'app:foreign': 9 });
   const rust = createFakeRust();
-  const win = rust.window(memoryStorage([[LEGACY_PANEL_KEY, foreign]]));
+  const win = rust.window(memoryStorage([[LEGACY_USAGE_KEY, foreign]]));
   await started(win);
-  await win.client.save('searchPanel', { version: 1, width: 640, height: 480 }, 0);
-  assert.equal(win.storage.values.get(`${LEGACY_PANEL_KEY}.pre-rust`), foreign);
+  await win.client.save('searchUsage', { version: 1, counts: { 'app:code': 2 } }, 0);
+  assert.equal(win.storage.values.get(`${LEGACY_USAGE_KEY}.pre-rust`), foreign);
 });
 
 test('an empty store mirrors nothing and never deletes a legacy value', async () => {
@@ -126,24 +125,6 @@ test('an empty store mirrors nothing and never deletes a legacy value', async ()
 });
 
 // ---- readers ----------------------------------------------------------------------------------
-
-test('the panel size comes from Rust when confirmed, else from the first-paint cache, else the default', async () => {
-  const rust = createFakeRust();
-  const win = rust.window(memoryStorage([[LEGACY_PANEL_KEY, JSON.stringify({ width: 800, height: 600 })]]));
-  assert.deepEqual(readCenteredSearchPanelSize(win.client), { width: 800, height: 600 }, 'offline: first-paint cache');
-  await started(win);
-  await rust.window().client.save('searchPanel', { version: 1, width: 1000, height: 650 }, 0);
-  await win.client.load();
-  assert.deepEqual(readCenteredSearchPanelSize(win.client), { width: 1000, height: 650 }, 'Rust wins once confirmed');
-  const bare = rust.window(memoryStorage());
-  assert.deepEqual(readCenteredSearchPanelSize(bare.client), DEFAULT_CENTERED_SEARCH_PANEL_SIZE);
-});
-
-test('a hostile first-paint panel size is clamped, never trusted', () => {
-  const rust = createFakeRust();
-  const win = rust.window(memoryStorage([[LEGACY_PANEL_KEY, JSON.stringify({ width: 99999, height: -5 })]]));
-  assert.deepEqual(readCenteredSearchPanelSize(win.client), { width: 1200, height: 320 });
-});
 
 // The renderer no longer reads or ranks by usage (src/lib/searchUsage.ts and searchRanking.ts were removed): Rust owns the book and
 // the ranking boost (src-tauri/src/search/usage*.rs tests). What stays here is the migration and the legacy-shaped first-paint mirror.

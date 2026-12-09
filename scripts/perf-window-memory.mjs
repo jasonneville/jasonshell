@@ -6,6 +6,13 @@
 //   cargo build --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --example window_memory_harness
 //   (custom-protocol is required: a dev build points windows at devUrl, not at the embedded dist)
 //   node scripts/perf-window-memory.mjs [--reps 3] [--exe <path>] [--out <json>] [--only <scenario-name>,...]
+//                                       [--set-invisible] [--memory-target low|normal] [--renderer-limits 1,2,4]
+//
+//   --set-invisible / --memory-target: the harness applies the shell's hidden-window residency (controller
+//     SetIsVisible(false), MemoryUsageTargetLevel) after load, so a run can be compared with and without it.
+//   --renderer-limits: repeats every scenario once per N with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=
+//     --renderer-process-limit=N (audit WV2-03). The env var is also inherited as-is when the flag is absent.
+//   Every stage reports `byType` (browser, gpu, renderer, utility, crashpad): the per-process-type split.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +29,12 @@ const reps = Number(option('reps', '3'));
 const exe = option('exe', join(root, 'src-tauri', 'target', 'debug', 'examples', 'window_memory_harness.exe'));
 const outFile = option('out', null);
 const only = option('only', null)?.split(',');
+const setInvisible = args.includes('--set-invisible');
+const memoryTarget = option('memory-target', null);
+if (memoryTarget && !['low', 'normal'].includes(memoryTarget)) throw new Error('--memory-target is low or normal');
+const rendererLimits = option('renderer-limits', null)?.split(',').map((value) => Number(value));
+if (rendererLimits?.some((limit) => !Number.isInteger(limit) || limit < 1)) throw new Error('--renderer-limits needs positive integers');
+const residencyArgs = [...(setInvisible ? ['--set-invisible'] : []), ...(memoryTarget ? ['--memory-target', memoryTarget] : [])];
 const RUN_TIMEOUT_MS = 200_000;
 
 if (process.platform !== 'win32') throw new Error('the harness measures WebView2 and runs on Windows only');
@@ -52,10 +65,11 @@ function leftoversFor(profile) {
   return Number((out.stdout ?? '').trim()) || 0;
 }
 
-function runOnce(scenario) {
+function runOnce(scenario, rendererLimit) {
   return new Promise((resolve) => {
     const profile = mkdtempSync(join(tmpdir(), 'jasonshell-window-memory-'));
-    const child = spawn(exe, ['--profile', profile, '--scenario', scenario.name, ...scenario.args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const env = rendererLimit ? { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--renderer-process-limit=${rendererLimit}` } : process.env;
+    const child = spawn(exe, ['--profile', profile, '--scenario', scenario.name, ...scenario.args, ...residencyArgs], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -79,11 +93,14 @@ function runOnce(scenario) {
 const before = jasonShellCount();
 const runs = [];
 for (const scenario of SCENARIOS) {
-  for (let rep = 1; rep <= reps; rep += 1) {
-    const run = await runOnce(scenario);
-    runs.push({ scenario: scenario.name, rep, ...run });
-    const last = run.result?.stages?.at(-1);
-    console.error(`${scenario.name} #${rep}: exit=${run.code} loaded=${run.result?.allLoaded} stage=${last?.stage} private=${last ? (last.privateBytes / 1048576).toFixed(0) : '-'} MiB procs=${last?.processes ?? '-'} leftovers=${run.leftovers}`);
+  for (const rendererLimit of rendererLimits ?? [null]) {
+    for (let rep = 1; rep <= reps; rep += 1) {
+      const run = await runOnce(scenario, rendererLimit);
+      runs.push({ scenario: scenario.name, rep, rendererLimit, setInvisible, memoryTarget, ...run });
+      const last = run.result?.stages?.at(-1);
+      const split = Object.entries(last?.byType ?? {}).map(([type, value]) => `${type}=${value.count}/${(value.privateBytes / 1048576).toFixed(0)}`).join(' ');
+      console.error(`${scenario.name}${rendererLimit ? ` limit=${rendererLimit}` : ''} #${rep}: exit=${run.code} loaded=${run.result?.allLoaded} stage=${last?.stage} private=${last ? (last.privateBytes / 1048576).toFixed(0) : '-'} MiB procs=${last?.processes ?? '-'} [${split}] leftovers=${run.leftovers}`);
+    }
   }
 }
 const after = jasonShellCount();

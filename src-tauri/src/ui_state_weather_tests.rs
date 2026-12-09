@@ -11,7 +11,7 @@
 //!     `IpcErrorCode::Invalid`).
 //! Accepted shape (the renderer sends exactly this, camelCase):
 //!   `{ version: 1, cities: [WeatherCity; <=10], defaultCityId: string|null, activeCityId: string|null,
-//!      units: "auto"|"metric"|"imperial", lastTab: "media"|"weather" }`
+//!      units: "auto"|"metric"|"imperial", lastTab: "media"|"weather", radarSplit?: null | number in (0, 1) }`
 //!   `WeatherCity = { id: "om:<digits>", name: non-empty string, admin1: string|null, country: string,
 //!      countryCode: string, latitude: number in -90..=90, longitude: number in -180..=180, timezone: string }`
 //!   Strings are at most 100 chars and carry no control characters; ids are unique; `defaultCityId` / `activeCityId`
@@ -400,6 +400,58 @@ fn an_oversized_value_is_refused_by_the_byte_cap_even_if_the_rest_looks_valid() 
     let pad = "x".repeat(MAX_WEATHER_BYTES + 1);
     rejected(with_city(&state(vec![city(1)]), "timezone", json!(pad)));
     rejected(with(&state(vec![]), "units", json!(pad)));
+}
+
+// ---- radarSplit (optional radar/graph split share) ---------------------------------------------
+
+#[test]
+fn radar_split_is_optional_and_accepts_null_or_a_share_strictly_between_zero_and_one() {
+    // A legacy six-key file stays valid.
+    accepted(state(vec![]));
+    for share in [json!(null), json!(0.5), json!(0.0001), json!(0.9999)] {
+        accepted(with(&state(vec![city(1)]), "radarSplit", share));
+    }
+}
+
+#[test]
+fn radar_split_rejects_out_of_range_and_non_numbers_never_clamping() {
+    for bad in [
+        json!(0),
+        json!(0.0),
+        json!(1),
+        json!(1.0),
+        json!(-0.1),
+        json!(1.0001),
+        json!(42),
+        json!("0.5"),
+        json!(true),
+        json!([0.5]),
+        json!({}),
+    ] {
+        rejected(with(&state(vec![]), "radarSplit", bad));
+    }
+}
+
+#[test]
+fn radar_split_does_not_open_the_door_to_other_extra_keys() {
+    let mut value = with(&state(vec![]), "radarSplit", json!(0.4));
+    value["extra"] = json!(1);
+    rejected(value);
+    let mut missing = with(&state(vec![]), "radarSplit", json!(0.4));
+    missing.as_object_mut().unwrap().remove("units");
+    rejected(missing);
+}
+
+#[test]
+fn radar_split_survives_a_restart() {
+    let value = with(&state(vec![city(1)]), "radarSplit", json!(0.37));
+    let dir = TempDir::new("radar-split-restart");
+    {
+        let store = UiStateStore::new(dir.file());
+        store.save(save(0, value.clone())).unwrap();
+    }
+    let reopened = UiStateStore::new(dir.file());
+    assert_eq!(reopened.snapshot().unwrap().weather.value, Some(value));
 }
 
 // ---- store behaviour --------------------------------------------------------------------------

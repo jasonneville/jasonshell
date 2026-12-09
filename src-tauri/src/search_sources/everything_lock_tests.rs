@@ -28,7 +28,9 @@ fn held_sdk_lock_yields_bounded_busy_error_then_recovers() {
     let (held_tx, held_rx) = channel::<()>();
     let (release_tx, release_rx) = channel::<()>();
     let holder = thread::spawn(move || {
-        let _guard = EVERYTHING_SDK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = EVERYTHING_SDK_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         held_tx.send(()).unwrap();
         let _ = release_rx.recv();
     });
@@ -38,10 +40,16 @@ fn held_sdk_lock_yields_bounded_busy_error_then_recovers() {
     let result = with_serialized_sdk_access(|| Ok(()));
     let elapsed = started.elapsed();
 
-    assert!(elapsed < Duration::from_millis(350), "busy path not bounded: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_millis(350),
+        "busy path not bounded: {elapsed:?}"
+    );
     match result {
         Err(EverythingSdkError::QueryFailed(message)) => {
-            assert!(message.to_lowercase().contains("busy"), "message: {message}")
+            assert!(
+                message.to_lowercase().contains("busy"),
+                "message: {message}"
+            )
         }
         other => panic!("expected SDK busy error, got {other:?}"),
     }
@@ -55,7 +63,9 @@ fn held_sdk_lock_yields_bounded_busy_error_then_recovers() {
 fn poisoned_sdk_lock_recovers_instead_of_failing_forever() {
     let _serial = LOCK_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let poisoner = thread::spawn(|| {
-        let _guard = EVERYTHING_SDK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = EVERYTHING_SDK_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         panic!("poison the SDK lock (test-induced)");
     });
     assert!(poisoner.join().is_err());
@@ -65,6 +75,10 @@ fn poisoned_sdk_lock_recovers_instead_of_failing_forever() {
     let second = access_retrying_on_busy(2);
     EVERYTHING_SDK_LOCK.clear_poison(); // hygiene for other tests regardless of outcome
 
-    assert_eq!(first, Ok(1), "poisoned lock must be recovered, not reported as failure");
+    assert_eq!(
+        first,
+        Ok(1),
+        "poisoned lock must be recovered, not reported as failure"
+    );
     assert_eq!(second, Ok(2));
 }

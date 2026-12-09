@@ -195,7 +195,7 @@ fn clipboard_history_has_no_ipc_surface_of_its_own() {
 
 #[test]
 fn the_search_panel_window_cannot_write_ui_state() {
-    // The centered panel size is committed by Rust inside `resize_search_panel`; the panel needs no save grant.
+    // The centered panel geometry is committed by Rust inside `set_panel_geometry`; the panel needs no save grant.
     for command in ["save_ui_state", "migrate_ui_state_if_absent"] {
         let windows = inventory_windows(command);
         assert!(
@@ -211,8 +211,14 @@ fn the_search_panel_window_cannot_write_ui_state() {
 
 #[test]
 fn search_panel_keeps_its_read_and_resize_commands_and_nothing_new_that_can_act() {
-    let windows = inventory_windows("resize_search_panel");
+    let windows = inventory_windows("set_panel_geometry");
     assert!(windows.iter().any(|window| window == "search-panel"));
+    assert!(
+        inventory()
+            .iter()
+            .all(|entry| entry["name"] != "resize_search_panel"),
+        "the old centered-size command is replaced by set_panel_geometry"
+    );
     // No result-activation command may be reachable from the panel (activation goes through the top bar).
     for entry in inventory() {
         let name = entry["name"].as_str().unwrap();

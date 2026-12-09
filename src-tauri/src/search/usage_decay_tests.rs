@@ -55,7 +55,11 @@ fn boost_never_grows_with_age_and_never_goes_negative() {
         assert!(boost <= last, "age {age}");
         last = boost;
     }
-    assert_eq!(book.boost_on(KEY, DAY + 3650), 0, "ten years later: forgotten");
+    assert_eq!(
+        book.boost_on(KEY, DAY + 3650),
+        0,
+        "ten years later: forgotten"
+    );
 }
 
 #[test]
@@ -106,7 +110,10 @@ fn saved_shape_holds_count_and_last_used_day_and_round_trips() {
     assert_eq!(saved["counts"]["h1:other"], json!({ "n": 1, "d": DAY + 2 }));
     let restored = UsageBook::from_section_value_on(&saved, DAY + 500).expect("own output loads");
     assert_eq!(restored, book);
-    assert_eq!(restored.boost_on(KEY, DAY + 30), book.boost_on(KEY, DAY + 30));
+    assert_eq!(
+        restored.boost_on(KEY, DAY + 30),
+        book.boost_on(KEY, DAY + 30)
+    );
 }
 
 #[test]
@@ -118,7 +125,10 @@ fn legacy_count_only_books_load_as_used_today_and_then_decay() {
     let fresh = book_with(4, DAY);
     assert!((book.boost_on(KEY, DAY + 30) - fresh.boost_on(KEY, DAY)).abs() <= 1);
     // Migrated on the next save.
-    assert_eq!(book.to_section_value()["counts"][KEY], json!({ "n": 8, "d": DAY }));
+    assert_eq!(
+        book.to_section_value()["counts"][KEY],
+        json!({ "n": 8, "d": DAY })
+    );
 }
 
 #[test]
@@ -180,7 +190,10 @@ fn eviction_still_keeps_the_just_recorded_key_at_the_cap() {
         book.record_on(&key, DAY);
     }
     book.record_on("h1:fresh", DAY + 40);
-    let counts = book.to_section_value()["counts"].as_object().unwrap().clone();
+    let counts = book.to_section_value()["counts"]
+        .as_object()
+        .unwrap()
+        .clone();
     assert_eq!(counts.len(), MAX_USAGE_KEYS);
     assert!(counts.contains_key("h1:fresh"));
 }
@@ -194,8 +207,13 @@ fn a_last_used_day_far_in_the_future_is_clamped_to_today_on_load() {
     // Decays normally afterwards: ~half the count after 30 days, not frozen until day+1000.
     let half = book_with(16, DAY);
     assert!((book.boost_on(KEY, DAY + 30) - half.boost_on(KEY, DAY)).abs() <= 1);
-    let saved_day = book.to_section_value()["counts"][KEY]["d"].as_u64().unwrap();
-    assert!(saved_day <= u64::from(DAY), "stored day was clamped, got {saved_day}");
+    let saved_day = book.to_section_value()["counts"][KEY]["d"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        saved_day <= u64::from(DAY),
+        "stored day was clamped, got {saved_day}"
+    );
 }
 
 #[test]
@@ -204,7 +222,11 @@ fn recording_with_an_earlier_clock_keeps_the_later_stored_day() {
     book.record_on(KEY, DAY + 10);
     book.record_on(KEY, DAY); // clock set back
     let entry = &book.to_section_value()["counts"][KEY];
-    assert_eq!(entry["d"], json!(DAY + 10), "max(day), never overwritten by an earlier day");
+    assert_eq!(
+        entry["d"],
+        json!(DAY + 10),
+        "max(day), never overwritten by an earlier day"
+    );
     assert_eq!(entry["n"], json!(2));
 }
 
@@ -217,6 +239,10 @@ fn a_full_book_of_hashed_keys_with_max_values_stays_small_and_reloads() {
     }
     let saved = book.to_section_value();
     assert_eq!(saved["counts"].as_object().unwrap().len(), MAX_USAGE_KEYS);
-    assert!(saved.to_string().len() < 128 * 1024, "{}", saved.to_string().len());
+    assert!(
+        saved.to_string().len() < 128 * 1024,
+        "{}",
+        saved.to_string().len()
+    );
     assert!(UsageBook::from_section_value_on(&saved, u32::MAX).is_some());
 }

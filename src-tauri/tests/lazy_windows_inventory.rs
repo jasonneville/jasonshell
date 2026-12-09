@@ -12,31 +12,27 @@ use serde::Deserialize;
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 /// Decided in `lazy_windows_policy.rs` (`LAZY_LABELS`); repeated here so this file compiles today.
-const LAZY: [&str; 15] = [
+const LAZY: [&str; 18] = [
     "audio-panel",
     "calendar-panel",
     "command-panel",
+    "context-menu-overlay",
     "island-panel",
     "network-card",
     "notification-center",
     "process-manager",
+    "quick-command-notification",
     "quick-launch-panel",
     "settings-panel",
     "speech-history-panel",
+    "speech-indicator",
     "stack-popup",
     "task-gallery",
     "task-preview",
     "terminal-panel",
     "tray-panel",
 ];
-const EAGER: [&str; 6] = [
-    "bottom-bar",
-    "context-menu-overlay",
-    "quick-command-notification",
-    "search-panel",
-    "speech-indicator",
-    "top-bar",
-];
+const EAGER: [&str; 3] = ["bottom-bar", "search-panel", "top-bar"];
 
 #[derive(Deserialize)]
 struct Entry {

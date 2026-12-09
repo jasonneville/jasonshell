@@ -63,13 +63,13 @@ async function ready(size?: [number, number]) {
 }
 
 describe('metric carousel', () => {
-  it('lists seven metric tabs in order, Temperature selected, one tab stop (roving tabindex), each controlling the graph', async () => {
+  it('lists seven metric tabs plus the Radar tab (compact) in order, Temperature selected, one tab stop (roving tabindex), each controlling the graph', async () => {
     await ready();
     expect(tabs().map((node) => node.getAttribute('aria-label') ?? flat(node.textContent))).toEqual([
-      'Temperature', 'Precipitation', 'Wind', 'UV index', 'Humidity', 'Air quality', 'Cloud cover'
+      'Temperature', 'Precipitation', 'Wind', 'UV index', 'Humidity', 'Air quality', 'Cloud cover', 'Radar'
     ]);
     expect(selected()).toEqual(['Temperature']);
-    expect(tabs().map((node) => node.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1]);
+    expect(tabs().map((node) => node.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1]);
     const controlled = tabs().map((node) => node.getAttribute('aria-controls'));
     expect(new Set(controlled).size).toBe(1);
     expect(document.getElementById(controlled[0]!)).not.toBeNull();
@@ -111,10 +111,10 @@ describe('metric carousel', () => {
     expect(tab('Precipitation').tabIndex).toBe(0);
     expect(tab('Temperature').tabIndex).toBe(-1);
     await key(tab('Precipitation'), 'End');
-    await waitFor(() => expect(selected()).toEqual(['Cloud cover']));
-    await key(tab('Cloud cover'), 'ArrowRight');
-    expect(selected()).toEqual(['Cloud cover']);
-    await key(tab('Cloud cover'), 'Home');
+    await waitFor(() => expect(selected()).toEqual(['Radar']));
+    await key(tab('Radar'), 'ArrowRight');
+    expect(selected()).toEqual(['Radar']);
+    await key(tab('Radar'), 'Home');
     await waitFor(() => expect(selected()).toEqual(['Temperature']));
   });
 
@@ -278,7 +278,7 @@ describe('graph readout and keyboard', () => {
     await waitFor(() => expect(labels()).toContain('6PM')); // hour 4 at "every 4"
     expect(labels()).not.toContain('5PM');
     fire(758, 898);
-    await waitFor(() => expect(graph().querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 373 330'));
+    await waitFor(() => expect(graph().querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 373 281'));
   });
 
   it('with a graph wide enough shows the next-day label at midnight (>= 520 px wide)', async () => {
@@ -293,10 +293,10 @@ describe('graph readout and keyboard', () => {
 });
 
 describe('graph data edge cases', () => {
-  it('a forecast without air quality has six tabs and no AQI graph', async () => {
+  it('a forecast without air quality has six metric tabs plus Radar and no AQI graph', async () => {
     h.onForecast(() => forecastFor({ aqi: null }));
     await ready();
-    expect(tabs()).toHaveLength(6);
+    expect(tabs()).toHaveLength(7);
     expect(screen.queryByRole('tab', { name: 'Air quality' })).toBeNull();
     await fireEvent.click(tab('Cloud cover'));
     expect(screen.queryByRole('button', { name: /^Next metric/ })).toBeNull();

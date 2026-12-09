@@ -25,7 +25,7 @@ Reserved or planning-only behavior:
 
 Tier 3 runtime facts (details in `master_spec.md`; live smoke pending and consent-gated):
 
-- six of nineteen windows are created at startup; thirteen are lazy with a readiness-gated first open and eight stateless flyouts are torn down after 10 minutes hidden (`lazy_windows.rs`)
+- three windows (two bars, search) are created at startup; the other eighteen are lazy with a readiness-gated first open, nothing is prewarmed, and fourteen stateless surfaces (now including `process-manager`, vetoed while its telemetry runs) are torn down after 10 minutes hidden; hidden windows go WebView2-invisible after 2 s and LOW-memory after 60 s, restored before every open (`lazy_windows.rs`)
 - the speech model loads on first use and unloads at the end of every dictation/voice-command session (60 s idle fallback); status `unloaded` means installed but not loaded
 - search has `Ctrl+K` result actions, memory-only opt-in clipboard history, window snap, declarative plugins (`docs/search-plugins.md`), and Rust-owned usage and panel-size state
 - shared state reaches renderers through the state feed (12 topics: `settings`, `ui-state`, `stack-pins`, `taskbar-windows`, `taskbar-launchers`, `audio`, `tray-icons`, `quick-command-history`, `speech-status`, `speech-history`, `speech-model`, `updater`); the matching events and pull commands are gone. Process list, System Info, terminal output, quick-command output and search progress deliberately stay on their own paths (reasons in `master_spec.md`). Never save from a frame reaction unless the value truly differs

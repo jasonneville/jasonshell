@@ -1,0 +1,1082 @@
+{
+ "_doc": "Shared by src-tauri/tests/panel_geometry_math.rs (Rust math) and tests/panelGeometry.test.mjs (TypeScript mirror). Logical px; x relative to the top-bar monitor left. Margin 8. Regenerate only by hand-checking against the contract.",
+ "margin": 8,
+ "widthCases": [
+  {
+   "name": "inside range",
+   "requested": 500,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 500,
+   "maxWidth": 1600
+  },
+  {
+   "name": "below min",
+   "requested": 100,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 480,
+   "maxWidth": 1600
+  },
+  {
+   "name": "above max",
+   "requested": 3000,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 1600,
+   "maxWidth": 1600
+  },
+  {
+   "name": "at min",
+   "requested": 480,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 480,
+   "maxWidth": 1600
+  },
+  {
+   "name": "at max",
+   "requested": 1600,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 1600,
+   "maxWidth": 1600
+  },
+  {
+   "name": "work area narrower than max",
+   "requested": 1500,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 1000,
+   "expected": 984,
+   "maxWidth": 984
+  },
+  {
+   "name": "work area narrower than min",
+   "requested": 700,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 400,
+   "expected": 384,
+   "maxWidth": 384
+  },
+  {
+   "name": "work area narrower than min, tiny request",
+   "requested": 1,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 400,
+   "expected": 384,
+   "maxWidth": 384
+  },
+  {
+   "name": "degenerate work area",
+   "requested": 700,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "workLeft": 0,
+   "workRight": 10,
+   "expected": 1,
+   "maxWidth": 1
+  },
+  {
+   "name": "taskbar on the left",
+   "requested": 1900,
+   "bounds": {
+    "minWidth": 560,
+    "minHeight": 400,
+    "maxWidth": 1400,
+    "maxHeight": 900
+   },
+   "workLeft": 48,
+   "workRight": 1920,
+   "expected": 1400,
+   "maxWidth": 1400
+  },
+  {
+   "name": "exactly effective width",
+   "requested": 904,
+   "bounds": {
+    "minWidth": 560,
+    "minHeight": 400,
+    "maxWidth": 1400,
+    "maxHeight": 900
+   },
+   "workLeft": 0,
+   "workRight": 920,
+   "expected": 904,
+   "maxWidth": 904
+  }
+ ],
+ "heightCases": [
+  {
+   "name": "inside range",
+   "requested": 520,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "top": 40,
+   "workBottom": 1080,
+   "expected": 520,
+   "maxHeight": 1000
+  },
+  {
+   "name": "above max",
+   "requested": 5000,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "top": 40,
+   "workBottom": 1080,
+   "expected": 1000,
+   "maxHeight": 1000
+  },
+  {
+   "name": "below min",
+   "requested": 10,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "top": 40,
+   "workBottom": 1080,
+   "expected": 240,
+   "maxHeight": 1000
+  },
+  {
+   "name": "work area shorter than max",
+   "requested": 2000,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "top": 40,
+   "workBottom": 600,
+   "expected": 552,
+   "maxHeight": 552
+  },
+  {
+   "name": "work area shorter than min",
+   "requested": 900,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "top": 40,
+   "workBottom": 200,
+   "expected": 152,
+   "maxHeight": 152
+  },
+  {
+   "name": "degenerate",
+   "requested": 900,
+   "bounds": {
+    "minWidth": 480,
+    "minHeight": 240,
+    "maxWidth": 1600,
+    "maxHeight": 1000
+   },
+   "top": 90,
+   "workBottom": 100,
+   "expected": 2,
+   "maxHeight": 2
+  },
+  {
+   "name": "search eye line top",
+   "requested": 900,
+   "bounds": {
+    "minWidth": 420,
+    "minHeight": 320,
+    "maxWidth": 1200,
+    "maxHeight": 900
+   },
+   "top": 270,
+   "workBottom": 1032,
+   "expected": 754,
+   "maxHeight": 754
+  }
+ ],
+ "centerCases": [
+  {
+   "name": "inside",
+   "requested": 960,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 960
+  },
+  {
+   "name": "left margin",
+   "requested": 0,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 208
+  },
+  {
+   "name": "right margin",
+   "requested": 1920,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 1712
+  },
+  {
+   "name": "far left",
+   "requested": -50000,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 208
+  },
+  {
+   "name": "far right",
+   "requested": 99999,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 1712
+  },
+  {
+   "name": "exact left bound",
+   "requested": 208,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 208
+  },
+  {
+   "name": "exact right bound",
+   "requested": 1712,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 1712
+  },
+  {
+   "name": "taskbar left, clamped",
+   "requested": 100,
+   "width": 400,
+   "workLeft": 48,
+   "workRight": 1920,
+   "expected": 256
+  },
+  {
+   "name": "full width pins to the middle",
+   "requested": 300,
+   "width": 904,
+   "workLeft": 0,
+   "workRight": 920,
+   "expected": 460
+  },
+  {
+   "name": "fractional",
+   "requested": 207.4,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "expected": 208
+  }
+ ],
+ "dockCases": [
+  {
+   "name": "anchor inside",
+   "anchorCenter": 960,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 960,
+   "expectedDock": 960,
+   "docked": true
+  },
+  {
+   "name": "anchor left of the margin docks at the margin",
+   "anchorCenter": 130,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 208,
+   "expectedDock": 208,
+   "docked": true
+  },
+  {
+   "name": "anchor right of the margin",
+   "anchorCenter": 1900,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 1712,
+   "expectedDock": 1712,
+   "docked": true
+  },
+  {
+   "name": "process manager parks right (anchor == work right)",
+   "anchorCenter": 1920,
+   "width": 720,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 1552,
+   "expectedDock": 1552,
+   "docked": true
+  },
+  {
+   "name": "0.99 away is docked",
+   "anchorCenter": 960,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 960.99,
+   "expectedDock": 960,
+   "docked": true
+  },
+  {
+   "name": "exactly 1 away is not docked",
+   "anchorCenter": 960,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 961,
+   "expectedDock": 960,
+   "docked": false
+  },
+  {
+   "name": "0.99 left is docked",
+   "anchorCenter": 960,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 959.01,
+   "expectedDock": 960,
+   "docked": true
+  },
+  {
+   "name": "1.5 away is not docked",
+   "anchorCenter": 960,
+   "width": 400,
+   "workLeft": 0,
+   "workRight": 1920,
+   "centerX": 961.5,
+   "expectedDock": 960,
+   "docked": false
+  }
+ ],
+ "anchorCases": [
+  {
+   "name": "bar at monitor origin",
+   "barLeftPx": 0,
+   "monitorLeftPx": 0,
+   "scale": 1,
+   "itemLeft": 300,
+   "itemWidth": 60,
+   "workRight": 1920,
+   "expected": 330
+  },
+  {
+   "name": "scale 1.5",
+   "barLeftPx": 0,
+   "monitorLeftPx": 0,
+   "scale": 1.5,
+   "itemLeft": 300,
+   "itemWidth": 60,
+   "workRight": 1280,
+   "expected": 330
+  },
+  {
+   "name": "bar offset by the monitor origin, scale 1.25",
+   "barLeftPx": -1900,
+   "monitorLeftPx": -1920,
+   "scale": 1.25,
+   "itemLeft": 120,
+   "itemWidth": 40,
+   "workRight": 1536,
+   "expected": 156
+  },
+  {
+   "name": "negative monitor origin, same left",
+   "barLeftPx": -1920,
+   "monitorLeftPx": -1920,
+   "scale": 1,
+   "itemLeft": 500,
+   "itemWidth": 80,
+   "workRight": 1920,
+   "expected": 540
+  },
+  {
+   "name": "width 0 parks at work right",
+   "barLeftPx": 0,
+   "monitorLeftPx": 0,
+   "scale": 1,
+   "itemLeft": 0,
+   "itemWidth": 0,
+   "workRight": 1920,
+   "expected": 1920
+  },
+  {
+   "name": "width 0 ignores left",
+   "barLeftPx": 0,
+   "monitorLeftPx": 0,
+   "scale": 1,
+   "itemLeft": 700,
+   "itemWidth": 0,
+   "workRight": 1280,
+   "expected": 1280
+  }
+ ],
+ "pxCases": [
+  {
+   "name": "scale 1",
+   "monitorLeftPx": 0,
+   "centerX": 960,
+   "width": 400,
+   "height": 300,
+   "scale": 1,
+   "left": 760,
+   "widthPx": 400,
+   "heightPx": 300
+  },
+  {
+   "name": "scale 1.25",
+   "monitorLeftPx": 0,
+   "centerX": 960,
+   "width": 400,
+   "height": 300,
+   "scale": 1.25,
+   "left": 950,
+   "widthPx": 500,
+   "heightPx": 375
+  },
+  {
+   "name": "scale 1.5",
+   "monitorLeftPx": 0,
+   "centerX": 960,
+   "width": 400,
+   "height": 300,
+   "scale": 1.5,
+   "left": 1140,
+   "widthPx": 600,
+   "heightPx": 450
+  },
+  {
+   "name": "negative monitor origin 1.25",
+   "monitorLeftPx": -1920,
+   "centerX": 960.5,
+   "width": 401,
+   "height": 301,
+   "scale": 1.25,
+   "left": -970,
+   "widthPx": 501,
+   "heightPx": 376
+  },
+  {
+   "name": "scale 1.5 odd sizes",
+   "monitorLeftPx": 2560,
+   "centerX": 1000,
+   "width": 333,
+   "height": 277,
+   "scale": 1.5,
+   "left": 3810,
+   "widthPx": 500,
+   "heightPx": 416
+  }
+ ],
+ "searchTop": [
+  {
+   "name": "1080p",
+   "monitorTop": 0,
+   "monitorHeight": 1080,
+   "expected": 270
+  },
+  {
+   "name": "1440p",
+   "monitorTop": 0,
+   "monitorHeight": 1440,
+   "expected": 360
+  },
+  {
+   "name": "monitor above primary",
+   "monitorTop": -1080,
+   "monitorHeight": 1080,
+   "expected": -810
+  },
+  {
+   "name": "monitor with offset",
+   "monitorTop": 200,
+   "monitorHeight": 1200,
+   "expected": 500
+  }
+ ],
+ "gesture": {
+  "geo": {
+   "workLeft": 0,
+   "workRight": 1000,
+   "maxWidth": 900,
+   "maxHeight": 600,
+   "anchorCenterX": 500,
+   "anchorLabel": "Mic",
+   "bounds": {
+    "minWidth": 200,
+    "minHeight": 150,
+    "maxWidth": 900,
+    "maxHeight": 600,
+    "defaultWidth": 400,
+    "defaultHeight": 300
+   }
+  },
+  "moveCases": [
+   {
+    "name": "inside",
+    "rawCenter": 500,
+    "width": 400,
+    "expected": {
+     "centerX": 500,
+     "hitX": null
+    }
+   },
+   {
+    "name": "past the left wall",
+    "rawCenter": 100,
+    "width": 400,
+    "expected": {
+     "centerX": 208,
+     "hitX": "left"
+    }
+   },
+   {
+    "name": "exactly on the left wall",
+    "rawCenter": 208,
+    "width": 400,
+    "expected": {
+     "centerX": 208,
+     "hitX": null
+    }
+   },
+   {
+    "name": "0.4 inside the 0.5 tolerance",
+    "rawCenter": 207.6,
+    "width": 400,
+    "expected": {
+     "centerX": 208,
+     "hitX": null
+    }
+   },
+   {
+    "name": "just past the tolerance on the left",
+    "rawCenter": 207.4,
+    "width": 400,
+    "expected": {
+     "centerX": 208,
+     "hitX": "left"
+    }
+   },
+   {
+    "name": "exactly on the right wall",
+    "rawCenter": 792,
+    "width": 400,
+    "expected": {
+     "centerX": 792,
+     "hitX": null
+    }
+   },
+   {
+    "name": "0.4 inside the right tolerance",
+    "rawCenter": 792.4,
+    "width": 400,
+    "expected": {
+     "centerX": 792,
+     "hitX": null
+    }
+   },
+   {
+    "name": "just past the tolerance on the right",
+    "rawCenter": 792.6,
+    "width": 400,
+    "expected": {
+     "centerX": 792,
+     "hitX": "right"
+    }
+   },
+   {
+    "name": "past the right wall",
+    "rawCenter": 5000,
+    "width": 400,
+    "expected": {
+     "centerX": 792,
+     "hitX": "right"
+    }
+   },
+   {
+    "name": "wide panel pinned both sides, left raw",
+    "rawCenter": 300,
+    "width": 984,
+    "expected": {
+     "centerX": 500,
+     "hitX": "left"
+    }
+   },
+   {
+    "name": "wide panel pinned both sides, right raw",
+    "rawCenter": 700,
+    "width": 984,
+    "expected": {
+     "centerX": 500,
+     "hitX": "right"
+    }
+   }
+  ],
+  "resizeCases": [
+   {
+    "name": "r widens both edges",
+    "dir": "r",
+    "dx": 50,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 500,
+     "height": 300,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "l dragged outward widens both edges",
+    "dir": "l",
+    "dx": -50,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 500,
+     "height": 300,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "r dragged inward narrows",
+    "dir": "r",
+    "dx": -30,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 340,
+     "height": 300,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "l dragged inward narrows",
+    "dir": "l",
+    "dx": 30,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 340,
+     "height": 300,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "r beyond the max clamps to max",
+    "dir": "r",
+    "dx": 1000,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 900,
+     "height": 300,
+     "centerX": 500,
+     "hitW": "max",
+     "hitH": null
+    }
+   },
+   {
+    "name": "r below the min clamps to min",
+    "dir": "r",
+    "dx": -500,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 200,
+     "height": 300,
+     "centerX": 500,
+     "hitW": "min",
+     "hitH": null
+    }
+   },
+   {
+    "name": "off centre stays symmetric",
+    "dir": "r",
+    "dx": 40,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 300
+    },
+    "expected": {
+     "width": 480,
+     "height": 300,
+     "centerX": 300,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "wall hit beats max (edge overrides max)",
+    "dir": "r",
+    "dx": 300,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 300
+    },
+    "expected": {
+     "width": 584,
+     "height": 300,
+     "centerX": 300,
+     "hitW": "edge",
+     "hitH": null
+    }
+   },
+   {
+    "name": "wall hit at the left side",
+    "dir": "l",
+    "dx": -300,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 700
+    },
+    "expected": {
+     "width": 584,
+     "height": 300,
+     "centerX": 700,
+     "hitW": "edge",
+     "hitH": null
+    }
+   },
+   {
+    "name": "b taller",
+    "dir": "b",
+    "dx": 0,
+    "dy": 100,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 400,
+     "height": 400,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "b over max",
+    "dir": "b",
+    "dx": 0,
+    "dy": 500,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 400,
+     "height": 600,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": "max"
+    }
+   },
+   {
+    "name": "b under min",
+    "dir": "b",
+    "dx": 0,
+    "dy": -300,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 400,
+     "height": 150,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": "min"
+    }
+   },
+   {
+    "name": "b exactly max",
+    "dir": "b",
+    "dx": 0,
+    "dy": 300,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 400,
+     "height": 600,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "bl changes both",
+    "dir": "bl",
+    "dx": -50,
+    "dy": 40,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 500,
+     "height": 340,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "br changes both",
+    "dir": "br",
+    "dx": 50,
+    "dy": 40,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 500,
+     "height": 340,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "br width max and height min",
+    "dir": "br",
+    "dx": 5000,
+    "dy": -5000,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 900,
+     "height": 150,
+     "centerX": 500,
+     "hitW": "max",
+     "hitH": "min"
+    }
+   },
+   {
+    "name": "no movement",
+    "dir": "r",
+    "dx": 0,
+    "dy": 0,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "r ignores dy",
+    "dir": "r",
+    "dx": 10,
+    "dy": 999,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 420,
+     "height": 300,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   },
+   {
+    "name": "b ignores dx",
+    "dir": "b",
+    "dx": 999,
+    "dy": 10,
+    "start": {
+     "width": 400,
+     "height": 300,
+     "centerX": 500
+    },
+    "expected": {
+     "width": 400,
+     "height": 310,
+     "centerX": 500,
+     "hitW": null,
+     "hitH": null
+    }
+   }
+  ],
+  "relCases": [
+   {
+    "name": "on anchor",
+    "delta": 0,
+    "text": "on Mic",
+    "spoken": "docked under Mic"
+   },
+   {
+    "name": "plus 37",
+    "delta": 37,
+    "text": "+37 from Mic",
+    "spoken": "37 right of Mic"
+   },
+   {
+    "name": "minus 120",
+    "delta": -120,
+    "text": "−120 from Mic",
+    "spoken": "120 left of Mic"
+   },
+   {
+    "name": "rounds 0.4 to on",
+    "delta": 0.4,
+    "text": "on Mic",
+    "spoken": "docked under Mic"
+   },
+   {
+    "name": "rounds 0.5 up",
+    "delta": 0.5,
+    "text": "+1 from Mic",
+    "spoken": "1 right of Mic"
+   },
+   {
+    "name": "rounds -0.5 to on",
+    "delta": -0.5,
+    "text": "on Mic",
+    "spoken": "docked under Mic"
+   },
+   {
+    "name": "rounds -0.6",
+    "delta": -0.6,
+    "text": "−1 from Mic",
+    "spoken": "1 left of Mic"
+   },
+   {
+    "name": "rounds 36.6",
+    "delta": 36.6,
+    "text": "+37 from Mic",
+    "spoken": "37 right of Mic"
+   }
+  ]
+ }
+}

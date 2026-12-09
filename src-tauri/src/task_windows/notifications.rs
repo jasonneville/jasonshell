@@ -388,8 +388,12 @@ unsafe fn take_shell_string(value: windows::core::PWSTR) -> Option<String> {
 
 /// The window's own `System.AppUserModel.ID`, when it sets one.
 fn window_aumid(hwnd: &str) -> Option<String> {
-    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
-    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    use windows::Win32::System::Com::StructuredStorage::{
+        PropVariantClear, PropVariantToStringAlloc,
+    };
+    use windows::Win32::UI::Shell::PropertiesSystem::{
+        IPropertyStore, SHGetPropertyStoreForWindow,
+    };
     let hwnd = super::parse_hwnd(hwnd).ok()?;
     // SAFETY: plain shell queries on a window handle; a stale handle just fails.
     unsafe {
@@ -551,7 +555,8 @@ mod icon_tests {
     #[test]
     #[ignore = "needs the Calculator app installed and an interactive shell"]
     fn a_real_packaged_app_resolves_to_a_png() {
-        let png = app_shell_icon_png("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App").expect("icon");
+        let png =
+            app_shell_icon_png("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App").expect("icon");
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
     }
 }

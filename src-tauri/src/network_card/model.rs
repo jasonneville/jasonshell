@@ -12,7 +12,9 @@ pub const MAX_LABEL_CHARS: usize = 32;
 pub const MAX_VALUE_CHARS: usize = 128;
 pub const MAX_BARS: u8 = 4;
 
-const KINDS: &[&str] = &["wifi", "ethernet", "cellular", "other", "offline", "unknown"];
+const KINDS: &[&str] = &[
+    "wifi", "ethernet", "cellular", "other", "offline", "unknown",
+];
 const TONES: &[&str] = &["ok", "warn", "neutral"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -61,7 +63,12 @@ pub fn clamp_fit_height(height_logical: f64) -> Result<f64, String> {
 
 /// Height (physical px) for a show: an already visible window is never resized; a hidden one uses the remembered
 /// fitted height, or `default` before the first fit.
-pub fn show_height_physical(was_visible: bool, current: u32, remembered: Option<u32>, default: u32) -> u32 {
+pub fn show_height_physical(
+    was_visible: bool,
+    current: u32,
+    remembered: Option<u32>,
+    default: u32,
+) -> u32 {
     if was_visible {
         current
     } else {
@@ -102,7 +109,10 @@ impl ShowNetworkCardRequest {
         if !KINDS.contains(&card.kind.as_str()) {
             return Err("kind is not a known network card kind".to_string());
         }
-        if card.signal_bars.is_some_and(|bars| !(1..=MAX_BARS).contains(&bars)) {
+        if card
+            .signal_bars
+            .is_some_and(|bars| !(1..=MAX_BARS).contains(&bars))
+        {
             return Err("signalBars must be 1 to 4 or null".to_string());
         }
         if !bounded(&card.title, true, MAX_TITLE_CHARS) {
@@ -113,7 +123,9 @@ impl ShowNetworkCardRequest {
         }
         if let Some(chip) = &card.chip {
             if !TONES.contains(&chip.tone.as_str()) || !bounded(&chip.text, true, MAX_CHIP_CHARS) {
-                return Err("chip must have a known tone and 1 to 32 printable characters".to_string());
+                return Err(
+                    "chip must have a known tone and 1 to 32 printable characters".to_string(),
+                );
             }
         }
         if card.rows.len() > MAX_ROWS {

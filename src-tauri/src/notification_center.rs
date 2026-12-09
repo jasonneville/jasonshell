@@ -533,8 +533,8 @@ pub async fn activate_notification(
     if source == Some(NotificationSource::Windows) && access == AccessState::Granted {
         if let Some(toast_id) = parse_windows_toast_id(&id) {
             // Best effort: the app is already in front, so a toast Windows will not drop is not a failed click.
-            let _ = tauri::async_runtime::spawn_blocking(move || remove_windows_toast(toast_id))
-                .await;
+            let _ =
+                tauri::async_runtime::spawn_blocking(move || remove_windows_toast(toast_id)).await;
         }
     }
     {
@@ -640,7 +640,9 @@ fn launch_apps_folder_entry(app_id: &str) -> Result<(), String> {
         };
         let code = result.0 as isize;
         if code <= 32 {
-            return Err(format!("ShellExecuteW failed to open the app with code {code}"));
+            return Err(format!(
+                "ShellExecuteW failed to open the app with code {code}"
+            ));
         }
         Ok(())
     })
@@ -822,7 +824,11 @@ mod tests {
                     hash.len() == 32 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
                 });
         assert!(valid, "unexpected icon url {url:?}");
-        assert_eq!(url, jasonshell_icon_url(), "cached: the same url every time");
+        assert_eq!(
+            url,
+            jasonshell_icon_url(),
+            "cached: the same url every time"
+        );
         record_completion("Icon stamp unit", true);
         let center = center().lock_or_recover();
         let entry = center

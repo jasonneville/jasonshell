@@ -6,6 +6,12 @@ import IslandPanelSurface from '../../../src/components/IslandPanelSurface.svelt
 import { uiState } from '../../../src/lib/uiState';
 import { createBridgeFeed, NOT_HANDLED } from '../support/bridgeFeed';
 import { seedSectionOnce } from '../support/mockRustUiState';
+import { createFakePanelGeometry } from '../support/fakePanelGeometry';
+import { placeTile } from '../support/mvt';
+import { EVENTS } from '../../../src/ipc/events.js';
+// Fixture-only: until `npm run bindings:generate` lands the constant, name the event the way contracts.rs will. The real constant
+// wins (`??=`), and tests/movablePanelWiring.test.mjs pins that it exists in the generated bindings.
+(EVENTS as Record<string, string>).panelGeometryPlaced ??= 'panel-geometry:placed';
 import { LONDON, SEATTLE, TOKYO, forecastFor, geocode, numberedCity, weatherFailure, weatherState } from '../../support/weatherFixtures';
 
 // Island panel journey: the PRODUCTION IslandPanelSurface behind the real @tauri-apps/api transport, as window `island-panel`.
@@ -22,11 +28,13 @@ import { LONDON, SEATTLE, TOKYO, forecastFor, geocode, numberedCity, weatherFail
 //   behaviour (switchable at runtime with `fixture.setForecast(mode)`); `?aqi=null` drops the air quality; `?searchDelay=<ms>`.
 //   `fixture.weatherState()` returns the stored section value, `fixture.calls('weather_forecast' | 'weather_search_cities' |
 //   'save_weather_state')` the recorded arguments.
-// Resizable panel: `resize_island_panel { request: { width, height, commit } }` is validated like Rust (whole numbers, 380..760 x
-// 600..900, boolean commit; anything else rejects with `invalid`, which the spec treats as a defect) and recorded in
-// `fixture.resizes()` (accepted requests, in order) / `fixture.resizeRejected()`. Rust would then resize the OS window, so the
-// spec stands in for it: it exposes `window.__rustResize(width, height)` (page.exposeFunction -> page.setViewportSize) and the
-// harness calls it for every accepted request, exactly as the window follows `set_size`.
+// Movable + resizable panel: `set_panel_geometry { request: { centerX, width, height, commit } }` is answered by the fake Rust
+// in tests/browser/support/fakePanelGeometry.ts (clamps like the contract, rejects malformed requests with `invalid`, which the spec
+// treats as a defect). Accepted requests are in `fixture.requests()`, rejected ones in `fixture.rejected()`, the committed record in
+// `fixture.saved()`; `fixture.reopen()` re-places the panel from that record and emits `panel-geometry:placed`. Rust would resize the
+// OS window, so the spec stands in for it: `window.__rustResize(width, height)` (page.exposeFunction -> page.setViewportSize).
+// Radar: `weather_radar_frames` (`?radar=ok|offline|error|slow|none|notiles`) and `weather_map_resource { url }` (see mapResource below);
+// `fixture.calls('weather_map_resource')` records every jsmap:// url the map asked for.
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'base-dark';
 const metric = (name: string, fallback: number | null) => {
@@ -58,12 +66,55 @@ const cityParam = params.get('cities');
 const seededCities = cityParam === 'ten'
   ? Array.from({ length: 10 }, (_, index) => numberedCity(index + 1))
   : (cityParam ?? '').split(',').map((name) => CITY_BY_NAME[name.trim() as keyof typeof CITY_BY_NAME]).filter(Boolean);
-if (seededCities.length || params.get('tab') === 'weather' || params.get('units')) {
+// `?radarSplit=<n>` seeds the saved radar / graph split (any number, so 0 / 1.5 exercise the invalid-value path).
+const seededSplit = params.get('radarSplit');
+if (seededCities.length || params.get('tab') === 'weather' || params.get('units') || seededSplit !== null) {
   seedSectionOnce('weather', weatherState({
     cities: seededCities,
     units: (params.get('units') as 'auto' | 'metric' | 'imperial' | null) ?? 'metric',
-    lastTab: params.get('tab') === 'weather' ? 'weather' : 'media'
+    lastTab: params.get('tab') === 'weather' ? 'weather' : 'media',
+    ...(seededSplit !== null ? { radarSplit: Number(seededSplit) } : {})
   }));
+}
+
+// Radar map (MapLibre + OpenFreeMap vector tiles + RainViewer frames): every `jsmap://` request the map makes arrives as
+// `weather_map_resource { url }` and is answered with raw bytes, exactly like the Rust command (an ArrayBuffer or Uint8Array).
+// The planet TileJSON points at jsmap://ofm/planet/<ver>/{z}/{x}/{y}.pbf; every tile is the same tiny MVT with one `place`
+// feature named in several languages; glyph ranges are empty; rv/ tiles are solid magenta so the spec can find "rain" in a screenshot.
+// `?radar=notiles` makes every rv/ tile fail; `?webgl=off` makes `getContext('webgl2')` return null (no GPU).
+const radarMode = params.get('radar') ?? 'ok';
+if (params.get('webgl') === 'off') {
+  const original = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+    if (kind === 'webgl2' || kind === 'webgl' || kind === 'experimental-webgl') return null;
+    return (original as (...args: unknown[]) => unknown).call(this, kind, ...rest);
+  } as typeof original;
+}
+const OFM_VERSION = '20261201_000000_pt';
+const magentaPng = (async () => {
+  const canvas = new OffscreenCanvas(256, 256);
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = '#ff00ff';
+  context.fillRect(0, 0, 256, 256);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+})();
+const exact = (value: Uint8Array) => value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer;
+async function mapResource(url: string): Promise<ArrayBuffer | Uint8Array> {
+  if (!url.startsWith('jsmap://')) throw { code: 'invalid', message: 'bad map resource' };
+  const path = url.slice('jsmap://'.length);
+  if (path === 'ofm/planet') {
+    return exact(new TextEncoder().encode(JSON.stringify({
+      tilejson: '3.0.0', tiles: [`jsmap://ofm/planet/${OFM_VERSION}/{z}/{x}/{y}.pbf`], minzoom: 0, maxzoom: 14
+    })));
+  }
+  if (path.startsWith(`ofm/planet/${OFM_VERSION}/`) && /^ofm\/planet\/\d{8}_\d{6}_pt\/\d+\/\d+\/\d+\.pbf$/.test(path)) return exact(placeTile());
+  // Strict like Rust parse_map_resource: the font stack is percent-encoded (%20), a literal space is rejected.
+  if (/^ofm\/fonts\/Noto%20Sans%20(Regular|Bold)\/\d+-\d+\.pbf$/.test(path)) return new Uint8Array(0);
+  if (/^rv\/[0-9a-f]{1,32}\/\d+\/\d+\/\d+$/.test(path)) {
+    if (radarMode === 'notiles') throw weatherFailure('offline');
+    return exact(await magentaPng);
+  }
+  throw { code: 'invalid', message: `unexpected map resource ${url}` };
 }
 let forecastMode = params.get('forecast') ?? 'ok';
 const searchDelay = Number(params.get('searchDelay') ?? 0);
@@ -75,8 +126,12 @@ const { feed, handle } = createBridgeFeed('island-panel', {
 }, {});
 
 const ledger: Array<{ command: string; args: unknown }> = [];
-const resizes: Array<{ width: number; height: number; commit: boolean }> = [];
-const resizeRejected: unknown[] = [];
+const fake = createFakePanelGeometry({
+  label: 'island-panel', anchorLabel: 'Island', anchorCenterX: 960,
+  bounds: { minWidth: 380, minHeight: 600, maxWidth: 1600, maxHeight: 1200, defaultWidth: 380, defaultHeight: 600 },
+  // A tall work area, so the table maximum (1600x1200) is reachable; the real work area clamps below it.
+  workBottom: 1280
+});
 mockWindows('island-panel');
 mockIPC((command, args) => {
   const payload = (args ?? {}) as Record<string, any>;
@@ -88,18 +143,7 @@ mockIPC((command, args) => {
       if (params.get('controlFails') === '1') throw { code: 'unavailable', message: 'no session' };
       return undefined;
     case 'hide_island_panel': return undefined;
-    case 'resize_island_panel': {
-      const request = payload.request as { width?: unknown; height?: unknown; commit?: unknown } | undefined;
-      const { width, height, commit } = request ?? {};
-      const whole = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
-      if (!whole(width, 380, 760) || !whole(height, 600, 900) || typeof commit !== 'boolean') {
-        resizeRejected.push(structuredClone(payload.request));
-        throw { code: 'invalid', message: 'panel size out of range' };
-      }
-      resizes.push({ width: width as number, height: height as number, commit });
-      void (window as unknown as { __rustResize?: (w: number, h: number) => unknown }).__rustResize?.(width as number, height as number);
-      return undefined;
-    }
+    case 'set_panel_geometry': return fake.handle(payload as never);
     case 'weather_search_cities': {
       const result = geocode(String(payload.query ?? ''));
       return searchDelay > 0 ? new Promise((resolve) => setTimeout(() => resolve(result), searchDelay)) : result;
@@ -112,6 +156,15 @@ mockIPC((command, args) => {
       const forecast = forecastFor({ nowMs: Date.now(), offsetSeconds, timezone, aqi: params.get('aqi') === 'null' ? null : 41 });
       return forecastMode === 'slow' ? new Promise((resolve) => setTimeout(() => resolve(forecast), 1500)) : forecast;
     }
+    case 'weather_radar_frames': {
+      // ?radar=ok (default) | offline | error | slow (1.5 s) | none (no frames). `?radar=notiles` answers frames normally; its rv/ tiles throw.
+      if (radarMode === 'offline') throw weatherFailure('offline');
+      if (radarMode === 'error') throw weatherFailure('badResponse');
+      const now = Math.floor(Date.now() / 1000);
+      const frames = radarMode === 'none' ? [] : Array.from({ length: 6 }, (_, i) => ({ time: now - (5 - i) * 600, id: `a1b2c3d4e5f6${String(i).padStart(4, '0')}` }));
+      return radarMode === 'slow' ? new Promise((resolve) => setTimeout(() => resolve(frames), 1500)) : frames;
+    }
+    case 'weather_map_resource': return mapResource(String(payload.url ?? ''));
     default: return undefined;
   }
 }, { shouldMockEvents: true });
@@ -125,9 +178,13 @@ host.fixture = {
   publishMedia: (payload: unknown) => feed.publish('media', payload),
   publishStatus: (payload: unknown) => feed.publish('system-status', payload),
   failMedia: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('media', code),
-  /** Accepted `resize_island_panel` requests in order / requests the fake Rust rejected as out of range. */
-  resizes: () => resizes.map((request) => ({ ...request })),
-  resizeRejected: () => structuredClone(resizeRejected),
+  /** Accepted `set_panel_geometry` requests in order / requests the fake Rust rejected / the committed record / reopen. */
+  requests: () => fake.requests(),
+  rejected: () => fake.rejected(),
+  saved: () => fake.saved(),
+  seedSaved: (record: { width: number; height: number; centerX?: number } | null) => fake.seed(record),
+  setWorkArea: (left: number, right: number) => fake.setWorkArea(left, right),
+  reopen: () => fake.reopen(),
   /** The `audio-peak` feed: one linear peak per frame (what Rust sends at ~30 Hz while held). */
   publishPeak: (peak: unknown) => feed.publish('audio-peak', { peak }),
   failPeak: (code: 'unavailable' | 'too_large' | 'failed' | null) => feed.fail('audio-peak', code),
@@ -144,4 +201,5 @@ host.fixture = {
 mount(IslandPanelSurface, { target: document.querySelector<HTMLElement>('#surface')! });
 await new Promise((resolve) => setTimeout(resolve, 50));
 await emit('island-panel:open');
+await fake.placed();
 document.documentElement.dataset.ready = 'true';

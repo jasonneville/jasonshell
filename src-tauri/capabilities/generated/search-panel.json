@@ -13,7 +13,7 @@
     "allow-hide-search-panel",
     "allow-list-search-result-actions",
     "allow-relay-shell-event",
-    "allow-resize-search-panel",
+    "allow-set-panel-geometry",
     "allow-subscribe-state",
     "allow-surface-closed-ack",
     "allow-unsubscribe-state"

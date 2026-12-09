@@ -375,7 +375,7 @@ describe('terminal panel teardown', () => {
     const removeWin = vi.spyOn(window, 'removeEventListener');
     const view = await open();
     await advance(1500);
-    expect(h.totalListeners()).toBe(2);
+    expect(h.totalListeners()).toBe(3);
     const term = h.terminalFor(view.getByRole('log'));
     view.unmount();
     await settle();
