@@ -39,7 +39,7 @@ const text = (id: string) => flat(tid(id).textContent);
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const forecasts = () => h.calls('weather_forecast');
 const saves = () => h.calls('save_weather_state');
-const dialog = () => screen.getByRole('dialog', { name: 'Media and weather' });
+const dialog = () => screen.getByRole('dialog', { name: 'Island hub' });
 const cityTabs = () => within(screen.getByRole('tablist', { name: 'Saved cities' })).getAllByRole('tab');
 
 async function open(frames: { media?: unknown } = {}) {
@@ -606,7 +606,7 @@ describe('city picker (V3 slide-over)', () => {
       await waitFor(() => expect(document.activeElement).toBe(cityButton()));
       await settle(60);
       expect(hides()).toHaveLength(0);
-      await key(screen.getByRole('dialog', { name: 'Media and weather' }), 'Escape');
+      await key(screen.getByRole('dialog', { name: 'Island hub' }), 'Escape');
       await waitFor(() => expect(hides()).toHaveLength(1));
     });
 

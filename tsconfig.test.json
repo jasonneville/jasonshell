@@ -11,6 +11,7 @@
     "src/lib/*.ts",
     "src/features/**/*.ts",
     "src/ipc/**/*.ts",
-    "src/components/icons/**/*.ts"
+    "src/components/icons/**/*.ts",
+    "src/components/island/newsView.ts"
   ]
 }

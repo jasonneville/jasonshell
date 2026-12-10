@@ -209,6 +209,7 @@
     session,
     hasCity: glance?.hasCity ?? false,
     weather: glance?.weather ?? null,
+    news: glance?.news ?? null,
     units: glance?.units ?? 'metric'
   });
   const reading = $derived(weatherReading(glanceCtx.weather));
@@ -221,9 +222,10 @@
   const washes = $derived({
     media: pillWash('media', washCtx),
     weather: pillWash('weather', washCtx),
+    news: pillWash('news', washCtx),
     takeover: pillWash(page, { ...washCtx, takeover: alert ?? 'cpu' })
   });
-  const WASH_KEYS = ['media', 'weather', 'takeover'] as const;
+  const WASH_KEYS = ['media', 'weather', 'news', 'takeover'] as const;
   const activeWash = $derived<(typeof WASH_KEYS)[number]>(takeover && alert ? 'takeover' : page);
   const accent = $derived(washes[activeWash].accent);
 
@@ -415,7 +417,7 @@
         {#key page}
           <span class="top-bar-island-glance-row" data-page={page}>
             <span class="top-bar-island-glyph" aria-hidden="true">
-              <WeatherGlyph name={page === 'media' ? 'media' : skyGlyph} size={12} />
+              <WeatherGlyph name={page === 'media' ? 'media' : page === 'news' ? 'news' : skyGlyph} size={12} />
             </span>
             {#if tier === 'full'}
               <span class="top-bar-island-glance">

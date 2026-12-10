@@ -7,6 +7,10 @@
 //! minutes while subscribed, and when the chosen city changes. With no city there is no weather and no network. A
 //! failed fetch keeps the last reading for the same city until it is an hour old.
 //!
+//! `news` is the top story of the last fetched News feed (`news::glance_candidates`, filtered by the saved hidden outlets
+//! and muted topics), `None` without a feed. The glance never fetches news: a feed build calls `news_changed`, which only
+//! re-notifies the topic.
+//!
 //! Privacy: the refresher exists only between the first subscriber and the last unsubscribe (or the exit); the cache
 //! dies with it. Nothing here is logged or persisted.
 
@@ -18,8 +22,8 @@ use crate::ipc::IpcError;
 use crate::sync_ext::LockExt;
 use crate::weather::{self, WeatherTab, WeatherUnits};
 use policy::{
-    build_glance, choose_city, should_fetch, WeatherCity as PlainCity, WeatherGlance,
-    WeatherState as PlainState,
+    build_glance, choose_city, pick_news_glance, should_fetch, NewsCandidate,
+    WeatherCity as PlainCity, WeatherGlance, WeatherState as PlainState,
 };
 use serde::Serialize;
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
@@ -39,6 +43,16 @@ pub struct IslandGlance {
     pub units: WeatherUnits,
     pub has_city: bool,
     pub weather: Option<IslandGlanceWeather>,
+    /// The top story of the last fetched News feed (never fetched for the glance); `None` without a feed.
+    pub news: Option<IslandGlanceNews>,
+}
+
+/// The News page's glance: a headline (at most 120 characters) and its outlet (at most 40).
+#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct IslandGlanceNews {
+    pub headline: String,
+    pub outlet: String,
 }
 
 /// One current-conditions reading for the chosen city.
@@ -82,6 +96,54 @@ fn plain_page(page: WeatherTab) -> &'static str {
     match page {
         WeatherTab::Media => "media",
         WeatherTab::Weather => "weather",
+        WeatherTab::News => "news",
+    }
+}
+
+/// The user's hidden outlets and muted topics from the saved `news` section (an absent or unreadable section hides
+/// nothing). Only those two lists are read.
+fn news_filters(app: &AppHandle) -> (Vec<String>, Vec<String>) {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct Filters {
+        #[serde(default)]
+        hidden_outlets: Vec<String>,
+        #[serde(default)]
+        muted: Vec<String>,
+    }
+    let filters = crate::ui_state::store_for_app(app)
+        .and_then(|store| store.section(crate::ui_state::UiStateSectionName::News))
+        .ok()
+        .and_then(|section| section.value)
+        .and_then(|value| serde_json::from_value::<Filters>(value).ok())
+        .unwrap_or_default();
+    (filters.hidden_outlets, filters.muted)
+}
+
+fn news_glance(app: &AppHandle) -> Option<IslandGlanceNews> {
+    let candidates: Vec<NewsCandidate> = crate::news::glance_candidates()
+        .into_iter()
+        .map(|candidate| NewsCandidate {
+            headline: candidate.headline,
+            outlet_id: candidate.outlet_id,
+            outlet_name: candidate.outlet_name,
+            topic: candidate.topic.to_owned(),
+        })
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let (hidden, muted) = news_filters(app);
+    pick_news_glance(&candidates, &hidden, &muted).map(|glance| IslandGlanceNews {
+        headline: glance.headline,
+        outlet: glance.outlet,
+    })
+}
+
+/// A News feed was built: re-notifies the topic (when anyone listens) so the pill shows the new headline. Never fetches.
+pub(crate) fn news_changed(app: &AppHandle) {
+    if CONTROL.lock_or_recover().running {
+        notify(app);
     }
 }
 
@@ -122,10 +184,10 @@ pub(crate) fn snapshot(app: &AppHandle) -> Result<IslandGlance, IpcError> {
     let state = read_weather(app)?;
     let built = build_glance(&plain_state(&state), cached().as_ref(), weather::now_ms());
     Ok(IslandGlance {
-        page: if built.page == "weather" {
-            WeatherTab::Weather
-        } else {
-            WeatherTab::Media
+        page: match built.page.as_str() {
+            "weather" => WeatherTab::Weather,
+            "news" => WeatherTab::News,
+            _ => WeatherTab::Media,
         },
         units: match built.units.as_str() {
             "metric" => WeatherUnits::Metric,
@@ -140,6 +202,7 @@ pub(crate) fn snapshot(app: &AppHandle) -> Result<IslandGlance, IpcError> {
             is_day: glance.is_day,
             fetched_at_ms: glance.fetched_at_ms,
         }),
+        news: news_glance(app),
     })
 }
 

@@ -109,6 +109,7 @@ pub enum WeatherUnits {
 pub enum WeatherTab {
     Media,
     Weather,
+    News,
 }
 
 /// The persisted weather tab state (the `weather` UI-state section).

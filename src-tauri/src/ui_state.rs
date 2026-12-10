@@ -60,6 +60,13 @@ const ISLAND_PANEL_MAX_HEIGHT: u64 = 1_200;
 const MAX_WEATHER_BYTES: usize = 16 * 1024;
 const MAX_WEATHER_CITIES: usize = 10;
 const MAX_WEATHER_TEXT_CHARS: usize = 100;
+const MAX_NEWS_BYTES: usize = 16 * 1024;
+const MAX_NEWS_TOPICS: usize = 16;
+const MAX_NEWS_OUTLETS: usize = 32;
+const MAX_NEWS_DISMISSED: usize = 16;
+const MAX_NEWS_READ: usize = 200;
+/// A saved time may be at most this far ahead of the clock (clock skew, not a clamp).
+const NEWS_MAX_FUTURE_MS: i64 = 86_400_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +80,7 @@ pub enum UiStateSectionName {
     Weather,
     IslandPanel,
     PanelGeometry,
+    News,
 }
 
 impl UiStateSectionName {
@@ -87,6 +95,7 @@ impl UiStateSectionName {
             Self::Weather => "weather",
             Self::IslandPanel => "island panel",
             Self::PanelGeometry => "panel geometry",
+            Self::News => "news",
         }
     }
 }
@@ -124,6 +133,8 @@ struct Document {
     island_panel: UiStateSection,
     #[serde(default)]
     panel_geometry: UiStateSection,
+    #[serde(default)]
+    news: UiStateSection,
 }
 
 impl Document {
@@ -138,6 +149,7 @@ impl Document {
             UiStateSectionName::Weather => &self.weather,
             UiStateSectionName::IslandPanel => &self.island_panel,
             UiStateSectionName::PanelGeometry => &self.panel_geometry,
+            UiStateSectionName::News => &self.news,
         }
     }
 
@@ -152,6 +164,7 @@ impl Document {
             UiStateSectionName::Weather => &mut self.weather,
             UiStateSectionName::IslandPanel => &mut self.island_panel,
             UiStateSectionName::PanelGeometry => &mut self.panel_geometry,
+            UiStateSectionName::News => &mut self.news,
         }
     }
 }
@@ -180,6 +193,9 @@ pub struct UiStateSnapshot {
     pub island_panel: UiStateSection,
     /// Remembered size and place of the movable panels; written only by Rust (`set_panel_geometry` commits).
     pub panel_geometry: UiStateSection,
+    /// Learned weights, follows, hidden outlets, read ids and reader options of the island News tab; written only
+    /// through `save_news_state`.
+    pub news: UiStateSection,
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -224,6 +240,9 @@ pub struct MigrateUiStateRequest {
     #[serde(default)]
     #[specta(type = Option<specta_typescript::Unknown>)]
     pub weather: Option<Value>,
+    #[serde(default)]
+    #[specta(type = Option<specta_typescript::Unknown>)]
+    pub news: Option<Value>,
 }
 
 struct Inner {
@@ -339,6 +358,7 @@ impl UiStateStore {
             (UiStateSectionName::SearchUsage, request.search_usage),
             (UiStateSectionName::SearchPanel, request.search_panel),
             (UiStateSectionName::Weather, request.weather),
+            (UiStateSectionName::News, request.news),
         ] {
             let Some(value) = value else { continue };
             if next.section(name).revision != 0 {
@@ -402,6 +422,7 @@ fn snapshot_of(inner: &Inner) -> UiStateSnapshot {
         weather: document.weather.clone(),
         island_panel: document.island_panel.clone(),
         panel_geometry: document.panel_geometry.clone(),
+        news: document.news.clone(),
     }
 }
 
@@ -700,12 +721,263 @@ fn validate_weather(value: &Value) -> Result<(), IpcError> {
     );
     let tab_ok = matches!(
         object.get("lastTab").and_then(Value::as_str),
-        Some("media" | "weather")
+        Some("media" | "weather" | "news")
     );
     if units_ok && tab_ok {
         Ok(())
     } else {
         Err(bad("Weather units or tab are not supported"))
+    }
+}
+
+fn news_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// A saved epoch-ms time: an integer, not negative and at most a day ahead of the clock.
+fn news_time(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_i64)
+        .is_some_and(|at| at >= 0 && at <= news_now_ms().saturating_add(NEWS_MAX_FUTURE_MS))
+}
+
+/// The ids of the `customOutlets` list (absent is empty): at most 5 entries of exactly `{id, name, feedUrl}`, the URL a
+/// normalised https feed URL of at most 512 characters, the id `u` + 8 hex of `sha256(feedUrl)`, a name of 1 to 40
+/// characters without control characters, no duplicate id or URL. Rejects, never repairs.
+fn news_custom_outlets(value: Option<&Value>) -> Result<Vec<String>, IpcError> {
+    use crate::news::custom::{entry_valid, MAX_CUSTOM_OUTLETS};
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let list = value
+        .as_array()
+        .ok_or_else(|| IpcError::invalid("News custom outlets must be a list"))?;
+    if list.len() > MAX_CUSTOM_OUTLETS {
+        return Err(IpcError::invalid("News holds at most 5 custom outlets"));
+    }
+    let mut ids: Vec<String> = Vec::with_capacity(list.len());
+    let mut urls = std::collections::HashSet::new();
+    for entry in list {
+        let object = entry
+            .as_object()
+            .filter(|o| news_exact_keys(o, &["id", "name", "feedUrl"]))
+            .ok_or_else(|| IpcError::invalid("News custom outlets need id, name and feedUrl"))?;
+        let text = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);
+        let (Some(id), Some(name), Some(feed_url)) = (text("id"), text("name"), text("feedUrl"))
+        else {
+            return Err(IpcError::invalid("News custom outlets need text fields"));
+        };
+        let parsed = crate::news::NewsCustomOutlet { id, name, feed_url };
+        if !entry_valid(&parsed) {
+            return Err(IpcError::invalid(
+                "News custom outlets need an https feed address, its matching id and a name of up to 40 characters",
+            ));
+        }
+        if ids.contains(&parsed.id) || !urls.insert(parsed.feed_url.clone()) {
+            return Err(IpcError::invalid("News holds a duplicate custom outlet"));
+        }
+        ids.push(parsed.id);
+    }
+    Ok(ids)
+}
+
+/// Exactly the `keys`, no more and no fewer.
+fn news_exact_keys(object: &serde_json::Map<String, Value>, keys: &[&str]) -> bool {
+    object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
+}
+
+/// A list of unique ids, each accepted by `known`, at most `cap` long.
+fn news_id_list<'a>(
+    value: Option<&'a Value>,
+    label: &str,
+    cap: usize,
+    known: impl Fn(&str) -> bool,
+) -> Result<Vec<&'a str>, IpcError> {
+    let list = value
+        .and_then(Value::as_array)
+        .ok_or_else(|| IpcError::invalid(format!("News {label} must be a list")))?;
+    if list.len() > cap {
+        return Err(IpcError::invalid(format!(
+            "News {label} holds at most {cap} entries"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut ids = Vec::with_capacity(list.len());
+    for entry in list {
+        let id = entry
+            .as_str()
+            .filter(|id| known(id))
+            .ok_or_else(|| IpcError::invalid(format!("News {label} holds an unknown id")))?;
+        if !seen.insert(id) {
+            return Err(IpcError::invalid(format!("News {label} holds a duplicate")));
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// A map of `{ w, at }` weights keyed by known ids: `w` finite in -1..=1, `at` a valid time.
+fn news_weights(
+    value: Option<&Value>,
+    label: &str,
+    cap: usize,
+    known: impl Fn(&str) -> bool,
+) -> Result<(), IpcError> {
+    let map = value
+        .and_then(Value::as_object)
+        .ok_or_else(|| IpcError::invalid(format!("News {label} must be an object")))?;
+    if map.len() > cap {
+        return Err(IpcError::invalid(format!(
+            "News {label} holds at most {cap} entries"
+        )));
+    }
+    for (id, weight) in map {
+        if !known(id) {
+            return Err(IpcError::invalid(format!("News {label} holds an unknown id")));
+        }
+        let object = weight
+            .as_object()
+            .filter(|o| news_exact_keys(o, &["w", "at"]))
+            .ok_or_else(|| IpcError::invalid(format!("News {label} weights need w and at")))?;
+        let w_ok = object
+            .get("w")
+            .filter(|w| w.is_number())
+            .and_then(Value::as_f64)
+            .is_some_and(|w| w.is_finite() && (-1.0..=1.0).contains(&w));
+        if !w_ok {
+            return Err(IpcError::invalid(format!(
+                "News {label} weights must be between -1 and 1"
+            )));
+        }
+        if !news_time(object.get("at")) {
+            return Err(IpcError::invalid(format!(
+                "News {label} times must not be negative or in the future"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The `news` section: exact shape, ids from the fixed topic and outlet lists, caps, 16 KiB. Rejects; never clamps.
+fn validate_news(value: &Value) -> Result<(), IpcError> {
+    use crate::news::outlets::{is_builtin_outlet_id, NewsTopic};
+    let bad = |message: &str| IpcError::invalid(message.to_string());
+    if serialized_len(value) > MAX_NEWS_BYTES {
+        return Err(bad("News settings exceed 16KiB"));
+    }
+    let object = value
+        .as_object()
+        .filter(|o| {
+            // `customOutlets` is optional: sections written before user-added outlets lack it.
+            let mut keys = vec![
+                "version",
+                "learning",
+                "topics",
+                "outlets",
+                "followed",
+                "muted",
+                "hiddenOutlets",
+                "dismissed",
+                "read",
+                "reader",
+            ];
+            if o.contains_key("customOutlets") {
+                keys.push("customOutlets");
+            }
+            news_exact_keys(o, &keys) && o.get("version").and_then(Value::as_u64) == Some(1)
+        })
+        .ok_or_else(|| bad("Unsupported news settings schema"))?;
+    if !object.get("learning").is_some_and(Value::is_boolean) {
+        return Err(bad("News learning must be true or false"));
+    }
+    let topic = |id: &str| NewsTopic::from_id(id).is_some();
+    let custom_ids = news_custom_outlets(object.get("customOutlets"))?;
+    // Fixed ids, or the id of a custom outlet saved in this same value.
+    let is_outlet_id = |id: &str| is_builtin_outlet_id(id) || custom_ids.iter().any(|known| known == id);
+    news_weights(object.get("topics"), "topic weights", MAX_NEWS_TOPICS, topic)?;
+    news_weights(object.get("outlets"), "outlet weights", MAX_NEWS_OUTLETS, is_outlet_id)?;
+    let followed = news_id_list(object.get("followed"), "followed topics", MAX_NEWS_TOPICS, topic)?;
+    let muted = news_id_list(object.get("muted"), "muted topics", MAX_NEWS_TOPICS, topic)?;
+    if muted.iter().any(|id| followed.contains(id)) {
+        return Err(bad("A news topic cannot be both followed and muted"));
+    }
+    news_id_list(
+        object.get("hiddenOutlets"),
+        "hidden outlets",
+        MAX_NEWS_OUTLETS,
+        is_outlet_id,
+    )?;
+    let dismissed = object
+        .get("dismissed")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("News dismissed suggestions must be a list"))?;
+    if dismissed.len() > MAX_NEWS_DISMISSED {
+        return Err(bad("News holds at most 16 dismissed suggestions"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for entry in dismissed {
+        let entry = entry
+            .as_object()
+            .filter(|o| news_exact_keys(o, &["topic", "at"]))
+            .ok_or_else(|| bad("News dismissed suggestions need topic and at"))?;
+        let id = entry
+            .get("topic")
+            .and_then(Value::as_str)
+            .filter(|id| topic(id))
+            .ok_or_else(|| bad("News dismissed suggestions name an unknown topic"))?;
+        if !seen.insert(id) {
+            return Err(bad("News holds a duplicate dismissed suggestion"));
+        }
+        if !news_time(entry.get("at")) {
+            return Err(bad("News dismissed times must not be negative or in the future"));
+        }
+    }
+    let read = object
+        .get("read")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("News read history must be a list"))?;
+    if read.len() > MAX_NEWS_READ {
+        return Err(bad("News holds at most 200 read stories"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for entry in read {
+        let entry = entry
+            .as_object()
+            .filter(|o| news_exact_keys(o, &["id", "at"]))
+            .ok_or_else(|| bad("News read entries need id and at"))?;
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| {
+                id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+            .ok_or_else(|| bad("News read ids are 16 lowercase hex characters"))?;
+        if !seen.insert(id) {
+            return Err(bad("News holds a duplicate read story"));
+        }
+        if !news_time(entry.get("at")) {
+            return Err(bad("News read times must not be negative or in the future"));
+        }
+    }
+    let reader = object
+        .get("reader")
+        .and_then(Value::as_object)
+        .filter(|o| news_exact_keys(o, &["size", "width"]))
+        .ok_or_else(|| bad("News reader options need size and width"))?;
+    let size_ok = matches!(
+        reader.get("size").and_then(Value::as_str),
+        Some("s" | "m" | "l" | "xl")
+    );
+    let width_ok = matches!(
+        reader.get("width").and_then(Value::as_str),
+        Some("narrow" | "normal" | "wide")
+    );
+    if size_ok && width_ok {
+        Ok(())
+    } else {
+        Err(bad("News reader size or width is not supported"))
     }
 }
 
@@ -750,6 +1022,7 @@ fn validate_section(name: UiStateSectionName, value: &Value) -> Result<(), IpcEr
         UiStateSectionName::SearchUsage => validate_search_usage(value),
         UiStateSectionName::SearchPanel => validate_search_panel(value),
         UiStateSectionName::Weather => validate_weather(value),
+        UiStateSectionName::News => validate_news(value),
         UiStateSectionName::IslandPanel => validate_island_panel(value),
         UiStateSectionName::PanelGeometry => crate::panel_geometry::store::validate(value),
         UiStateSectionName::Preferences => {
@@ -909,6 +1182,11 @@ pub(crate) fn refuse_rust_owned_section(section: UiStateSectionName) -> Result<(
         UiStateSectionName::PanelGeometry => Err(IpcError::unauthorized(
             "Panel geometry is written by the shell only",
         )),
+        // The news section holds user-added feed URLs: only `save_news_state` (which keeps the saved list) and
+        // `news_add_outlet` / `news_remove_outlet` (which probe first) may write it.
+        UiStateSectionName::News => Err(IpcError::unauthorized(
+            "News settings are written by the news commands only",
+        )),
         _ => Ok(()),
     }
 }
@@ -944,9 +1222,12 @@ pub async fn save_ui_state(
 pub async fn migrate_ui_state_if_absent(
     window: tauri::WebviewWindow,
     app_handle: tauri::AppHandle,
-    request: MigrateUiStateRequest,
+    mut request: MigrateUiStateRequest,
 ) -> Result<MigrateUiStateResponse, IpcError> {
     crate::ipc::policy::authorize(&window, "migrate_ui_state_if_absent")?;
+    // The news section is Rust-owned (it can carry custom outlet URLs that only `news_add_outlet` may add): a renderer
+    // cannot seed it, whatever the request says.
+    request.news = None;
     let admission = crate::graceful_exit::admit_mutation(&app_handle)?;
     let notifier = app_handle.clone();
     let (snapshot, changed, skipped) =
@@ -1396,6 +1677,10 @@ mod atomic_tests;
 #[cfg(test)]
 #[path = "ui_state_weather_tests.rs"]
 mod weather_tests;
+
+#[cfg(test)]
+#[path = "ui_state_news_tests.rs"]
+mod news_tests;
 
 #[cfg(test)]
 #[path = "ui_state_island_panel_tests.rs"]

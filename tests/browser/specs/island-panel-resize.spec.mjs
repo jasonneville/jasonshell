@@ -29,7 +29,7 @@ const shot = async (page, name) => {
   mkdirSync(resultsPath('island-panel-resize'), { recursive: true });
   await page.screenshot({ path: resultsPath('island-panel-resize', `${name}.png`) });
 };
-const dialog = (page) => page.getByRole('dialog', { name: 'Media and weather' });
+const dialog = (page) => page.getByRole('dialog', { name: 'Island hub' });
 const handle = (page) => page.locator('.island-carousel-header');
 const rail = (page, dir) => page.locator(`.h.h-${dir}`);
 const chip = (page) => page.locator('.chip.state');

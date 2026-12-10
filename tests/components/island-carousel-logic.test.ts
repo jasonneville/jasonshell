@@ -22,8 +22,8 @@ import {
 //    ACCEPTED step, so a trackpad flick (many events) is one step.
 
 describe('ISLAND_TABS', () => {
-  it('is exactly Media then Weather', () => {
-    expect([...ISLAND_TABS]).toEqual(['media', 'weather']);
+  it('is exactly Media, Weather then News', () => {
+    expect([...ISLAND_TABS]).toEqual(['media', 'weather', 'news']);
   });
 });
 
@@ -31,15 +31,16 @@ describe('stepTab', () => {
   it('moves one tab and clamps at both ends without wrapping', () => {
     expect(stepTab(ISLAND_TABS, 'media', 1)).toBe('weather');
     expect(stepTab(ISLAND_TABS, 'weather', -1)).toBe('media');
-    expect(stepTab(ISLAND_TABS, 'weather', 1)).toBe('weather');
+    expect(stepTab(ISLAND_TABS, 'weather', 1)).toBe('news');
+    expect(stepTab(ISLAND_TABS, 'news', 1)).toBe('news');
     expect(stepTab(ISLAND_TABS, 'media', -1)).toBe('media');
   });
 
   it('a zero delta stays and large deltas clamp', () => {
     expect(stepTab(ISLAND_TABS, 'media', 0)).toBe('media');
     expect(stepTab(ISLAND_TABS, 'weather', 0)).toBe('weather');
-    expect(stepTab(ISLAND_TABS, 'media', 99)).toBe('weather');
-    expect(stepTab(ISLAND_TABS, 'weather', -99)).toBe('media');
+    expect(stepTab(ISLAND_TABS, 'media', 99)).toBe('news');
+    expect(stepTab(ISLAND_TABS, 'news', -99)).toBe('media');
   });
 
   it('is generic over the tab list (a longer list steps through the middle)', () => {
@@ -51,12 +52,13 @@ describe('stepTab', () => {
 });
 
 describe('tabForDigit', () => {
-  it('maps 1 and 2 to the two tabs', () => {
+  it('maps 1, 2 and 3 to the three tabs', () => {
     expect(tabForDigit(ISLAND_TABS, '1')).toBe('media');
     expect(tabForDigit(ISLAND_TABS, '2')).toBe('weather');
+    expect(tabForDigit(ISLAND_TABS, '3')).toBe('news');
   });
 
-  it.each(['0', '3', '9', 'a', 'A', '', ' ', '12', '1 ', '-1', '٢', 'Enter', 'ArrowRight', '[', ']'])('%j is not a tab', (key) => {
+  it.each(['0', '4', '9', 'a', 'A', '', ' ', '12', '1 ', '-1', '٢', 'Enter', 'ArrowRight', '[', ']'])('%j is not a tab', (key) => {
     expect(tabForDigit(ISLAND_TABS, key)).toBeNull();
   });
 });
@@ -110,7 +112,9 @@ describe('openingTab', () => {
   });
 
   it('an unknown remembered tab opens on Media', () => {
-    for (const junk of ['news', '', null, undefined, 3]) expect(openingTab(junk as never, false)).toBe('media');
+    expect(openingTab('news', false)).toBe('news');
+    expect(openingTab('news', true)).toBe('media');
+    for (const junk of ['maps', '', null, undefined, 3]) expect(openingTab(junk as never, false)).toBe('media');
   });
 });
 
@@ -120,6 +124,8 @@ describe('slideDirection', () => {
     expect(slideDirection(ISLAND_TABS, 'weather', 'media')).toBe('right');
     expect(slideDirection(ISLAND_TABS, 'media', 'media')).toBeNull();
     expect(slideDirection(ISLAND_TABS, 'weather', 'weather')).toBeNull();
+    expect(slideDirection(ISLAND_TABS, 'weather', 'news')).toBe('left');
+    expect(slideDirection(ISLAND_TABS, 'news', 'media')).toBe('right');
   });
 });
 

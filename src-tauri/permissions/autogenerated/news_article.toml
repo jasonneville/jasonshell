@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-news-article"
+description = "Enables the news_article command without any pre-configured scope."
+commands.allow = ["news_article"]
+
+[[permission]]
+identifier = "deny-news-article"
+description = "Denies the news_article command without any pre-configured scope."
+commands.deny = ["news_article"]

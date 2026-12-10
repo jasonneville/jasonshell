@@ -1,10 +1,10 @@
 /**
- * Pure helpers of the island panel carousel (Media, Weather). No DOM state, no timers, no IPC: the surface owns
+ * Pure helpers of the island panel carousel (Media, Weather, News). No DOM state, no timers, no IPC: the surface owns
  * the clock and the elements, this module owns the rules so they can be tested alone.
  */
 
 /** The carousel order. Tabs never wrap: the first and last tab are the ends. */
-export const ISLAND_TABS = ['media', 'weather'] as const;
+export const ISLAND_TABS = ['media', 'weather', 'news'] as const;
 export type IslandTab = (typeof ISLAND_TABS)[number];
 
 /** The tab `delta` steps from `current`, clamped to the ends (never wraps). An unknown `current` counts as the first tab. */
@@ -37,7 +37,7 @@ export function openingTab(lastTab: IslandTab, mediaStartedSinceClose: boolean):
 }
 
 /**
- * The tab an `island-panel:open` event asks for: `{ tab: 'media' | 'weather' }` (the pill's current page). Anything
+ * The tab an `island-panel:open` event asks for: `{ tab: 'media' | 'weather' | 'news' }` (the pill's current page). Anything
  * else (no payload, `{ tab: null }`, an unknown tab, a bare string) is `null`, so the panel keeps its own rule.
  */
 export function requestedTab(event: unknown): IslandTab | null {

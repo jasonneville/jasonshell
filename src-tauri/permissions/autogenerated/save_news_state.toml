@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-news-state"
+description = "Enables the save_news_state command without any pre-configured scope."
+commands.allow = ["save_news_state"]
+
+[[permission]]
+identifier = "deny-save-news-state"
+description = "Denies the save_news_state command without any pre-configured scope."
+commands.deny = ["save_news_state"]

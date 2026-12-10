@@ -58,7 +58,7 @@ afterEach(() => {
 });
 
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
-const dialog = () => screen.getByRole('dialog', { name: 'Media and weather' });
+const dialog = () => screen.getByRole('dialog', { name: 'Island hub' });
 const backdrop = () => screen.queryByTestId('island-backdrop');
 const strip = () => screen.queryByTestId('island-waveform') as HTMLElement | null;
 const bars = () => Array.from(strip()?.querySelectorAll('i') ?? []) as HTMLElement[];

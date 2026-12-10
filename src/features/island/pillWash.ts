@@ -5,6 +5,7 @@
  *
  *  - Media: the panel's D1 duotone (`duotonePalette`) of the session's art colours, seeded from the app name without art.
  *  - Media with nothing playing, or Weather without a reading: a neutral slate.
+ *  - News: a fixed neutral warm-to-cool wash (`NEWS_WASH`).
  *  - Weather: the condition sky of the panel (the same hues as IslandPanelSurface's `data-sky` tints: glow -> hi,
  *    base -> lo), keyed like `glyphFor` (clear / night / partly / partly-night / cloudy / fog / drizzle / rain / snow / storm).
  *  - Takeover: dark red (cpu, both) or dark amber (memory).
@@ -43,6 +44,9 @@ export const PILL_SKY_WASH: Readonly<Record<PillSkyKey, PillWash>> = {
   storm: { hi: '#3a2a62', lo: '#130e23', accent: '#cdb8ff' }
 };
 
+/** News: a neutral warm-to-cool wash (warm paper hi, cool slate lo), always inside the contrast floor via `safe`. */
+export const NEWS_WASH: PillWash = { hi: '#3a2f2a', lo: '#12182a', accent: '#ffcf9a' };
+
 const NEUTRAL: PillWash = { hi: '#1a1f2c', lo: '#0b0e16', accent: '#8aa7ff' };
 
 const TAKEOVER: Readonly<Record<IslandAlert, PillWash>> = {
@@ -69,6 +73,7 @@ const safe = (wash: PillWash): PillWash => ({
 
 export function pillWash(page: IslandTab, ctx: PillWashContext): PillWash {
   if (ctx.takeover) return safe(TAKEOVER[ctx.takeover] ?? TAKEOVER.cpu);
+  if (page === 'news') return safe(NEWS_WASH);
   if (page === 'weather') {
     const weather = ctx.weather;
     if (!weather || typeof weather !== 'object') return safe(NEUTRAL);

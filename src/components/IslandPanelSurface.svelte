@@ -22,14 +22,16 @@
   import { panelEnter, panelExit } from '../ui';
   import IslandCarousel from './island/IslandCarousel.svelte';
   import IslandMediaTab from './island/IslandMediaTab.svelte';
+  import IslandNewsTab from './island/IslandNewsTab.svelte';
   import IslandWeatherTab from './island/IslandWeatherTab.svelte';
   import type { GraphView } from './island/WeatherMetricCarousel.svelte';
   import { RadarController } from './island/radarController.svelte';
+  import { NewsController } from './island/newsController.svelte';
   import { REFRESH_MS, WeatherController } from './island/weatherController.svelte';
   import { glyphFor } from './island/weatherView';
 
   // Island panel (window `island-panel`): the flyout under the top-bar island pill (380x600 by default, up to 760x900), a
-  // two-tab carousel (direction G): Media and Weather. Rust places and sizes the window and owns every piece of state. The
+  // three-tab carousel (direction G): Media, Weather and News. Rust places and sizes the window and owns every piece of state. The
   // panel moves and resizes like the other top-bar panels (src/ui/movablePanel: the carousel header is the move handle, five
   // symmetric rails resize, every step asks Rust through `set_panel_geometry`). The panel measures its own box
   // (ResizeObserver on the root) and lays the tabs out for it (src/features/island/panelLayout.ts, plus @container rules
@@ -37,7 +39,8 @@
   // `media` and `system-status` feeds only while open (the open event subscribes afresh, the closed event and unmount
   // release); `audio-peak` is held only while open, on the Media tab, playing and with motion allowed. Weather settings
   // come from the `weather` UI-state section and are written only with `save_weather_state`; forecasts come from the
-  // `weather_forecast` command (see ./island/weatherController.svelte.ts). Track and city text is untrusted and only
+  // `weather_forecast` command (see ./island/weatherController.svelte.ts). News follows the same rules: the `news` section is
+  // written only with `save_news_state`, the feed comes from `news_feed` while open on the News tab (./island/newsController.svelte.ts). Track and city text is untrusted and only
   // rendered as text. D1 duotone: on the Media tab, while a session exists, the panel sits on a two-stop gradient map of
   // the cover art (or of a large faint app icon / initial); the stops are clamped dark (src/features/island/duotone.ts),
   // so white text keeps >= 6.3:1 on any cover. On the Weather tab an ambient sky tinted by the condition replaces it.
@@ -67,6 +70,7 @@
   let persistedPending = false;
   const wheelStep = createWheelStepper(250);
   const weather = new WeatherController();
+  const news = new NewsController();
   const radar = new RadarController();
   let weatherTab: { stepCity: (delta: -1 | 1) => void; closePicker: () => void } | undefined = $state();
   /** The Weather graph's metric and keyboard cursor: UI state only, reset on every open. */
@@ -264,13 +268,20 @@
     };
   });
 
+  // While open on the News tab: fetch unless the feed is fresh, keep the clock current, refresh every 15 minutes. Leaving the
+  // tab or closing the panel stops all of it (no background refresh).
+  $effect(() => {
+    if (!panelOpen || tab !== 'news') return;
+    return untrack(() => news.start());
+  });
+
   // The first open can come before the `weather` section arrived: apply its remembered tab once it does.
   $effect(() => {
     if (!weather.loaded || !panelOpen) return;
     untrack(() => {
       if (!persistedPending) return;
       persistedPending = false;
-      if (memoryTab === null && weather.state.lastTab === 'weather') selectTab('weather', { persist: false, animate: false });
+      if (memoryTab === null && weather.state.lastTab !== 'media') selectTab(weather.state.lastTab, { persist: false, animate: false });
     });
   });
 
@@ -323,7 +334,7 @@
       setContent(start.width - BORDER, start.height - BORDER);
     }
     weather.tick();
-    const persisted: IslandTab | null = weather.loaded ? (weather.state.lastTab === 'weather' ? 'weather' : 'media') : null;
+    const persisted: IslandTab | null = weather.loaded ? weather.state.lastTab : null;
     persistedPending = memoryTab === null && persisted === null;
     // The pill asks for its current page: that explicit tab beats the remembered one and the new-track rule.
     const requested = requestedTab(event);
@@ -336,7 +347,7 @@
       // The resubscribe answers with the current media snapshot; it decides whether a new track brings Media forward.
       mediaCheckUntil = performance.now() + 1500;
     }
-    // Focus lands on the dialog itself so it announces "Media and weather, dialog"; Tab then reaches the controls. A pill
+    // Focus lands on the dialog itself so it announces "Island hub, dialog"; Tab then reaches the controls. A pill
     // click opens it, so the movable-panel keyboard ring stays off until the user actually uses the keyboard here.
     dialog?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
   }
@@ -347,6 +358,7 @@
     managerOpen = false;
     pickerOpen = false;
     mediaCheckUntil = 0;
+    news.release();
     movable.flush();
     radar.release();
     releaseFeeds?.();
@@ -407,7 +419,8 @@
     }
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     const digit = tabForDigit(ISLAND_TABS, event.key);
-    if (digit) {
+    // Digits are ignored while the News reader is open.
+    if (digit && !(tab === 'news' && news.readerOpen)) {
       selectTab(digit);
       return;
     }
@@ -439,7 +452,7 @@
   class={['island-panel', (showDuotone || sky) && 'has-backdrop']}
   id="island-panel"
   role="dialog"
-  aria-label="Media and weather"
+  aria-label="Island hub"
   tabindex="-1"
   data-tab={tab}
   data-sky={sky ?? undefined}
@@ -523,6 +536,8 @@
           onmute={setMute}
           onscrubchange={(active) => (scrubbing = active)}
         />
+      {:else if tab === 'news'}
+        <IslandNewsTab controller={news} {layout} open={panelOpen} />
       {:else}
         <IslandWeatherTab
           bind:this={weatherTab}

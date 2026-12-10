@@ -334,7 +334,7 @@ describe('closing and focus', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Manage cities' })).toBeNull());
     expect(h.ipc.callsOf('hide_island_panel' as never)).toHaveLength(0);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Change city/ })));
-    await fireEvent.keyDown(screen.getByRole('dialog', { name: 'Media and weather' }), { key: 'Escape' });
+    await fireEvent.keyDown(screen.getByRole('dialog', { name: 'Island hub' }), { key: 'Escape' });
     await waitFor(() => expect(h.ipc.callsOf('hide_island_panel' as never)).toHaveLength(1));
   });
 

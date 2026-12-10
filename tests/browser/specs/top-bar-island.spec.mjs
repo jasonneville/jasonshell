@@ -42,7 +42,7 @@ const shot = async (page, name) => {
   mkdirSync(resultsPath('top-bar-island'), { recursive: true });
   await page.screenshot({ path: resultsPath('top-bar-island', `${name}.png`) });
 };
-const pill = (page) => page.getByRole('button', { name: /^(Media|Weather), \d of \d: / });
+const pill = (page) => page.getByRole('button', { name: /^(Media|Weather|News), \d of \d: / });
 const pillAttr = (page, name) => pill(page).getAttribute(name);
 const BAR_VIEWPORT = { contextOptions: { viewport: { width: 1400, height: 120 } } };
 // 380x600 logical px: the fixed carousel + weather flyout (src-tauri island_panel/placement.rs PANEL_HEIGHT_LOGICAL).
@@ -58,7 +58,7 @@ test('the pill is a centered popup button that sits outside the controls and nev
     assert.equal(await pillAttr(page, 'aria-controls'), 'island-panel');
     assert.equal(await pillAttr(page, 'aria-expanded'), 'false');
     assert.equal(await pillAttr(page, 'data-state'), 'playing');
-    assert.equal(await pillAttr(page, 'aria-label'), 'Media, 1 of 2: Playing Song by Artist. Opens the island hub.');
+    assert.equal(await pillAttr(page, 'aria-label'), 'Media, 1 of 3: Playing Song by Artist. Opens the island hub.');
     assert.equal(await pillAttr(page, 'aria-keyshortcuts'), 'ArrowLeft ArrowRight Home End');
     assert.equal(await page.locator('[aria-controls="island-panel"]').count(), 1);
     assert.equal(await page.locator('[data-top-bar-control] [aria-controls="island-panel"]').count(), 0, 'not a reorderable control');
@@ -107,7 +107,7 @@ test('data-state follows the media feed and data-alert arms at 85 and clears onl
     await publishMedia(page, { session: null });
     await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.state === 'idle'");
     // A shared Media page while idle rests on Weather.
-    assert.match(await pillAttr(page, 'aria-label'), /^Weather, 2 of 2: 18 degrees, cloudy\./);
+    assert.match(await pillAttr(page, 'aria-label'), /^Weather, 2 of 3: 18 degrees, cloudy\./);
     await shot(page, 'pill-idle');
 
     await publishStatus(page, status({ cpuPercent: 84, memoryPercent: 84 }));
@@ -340,7 +340,7 @@ test('paging: arrows, Home/End clamp, wheel steps and set_island_page, in a real
     await open(page, base);
     await pill(page).waitFor();
     assert.equal(await capAttr(page, 'data-page'), 'media');
-    assert.equal(await page.locator('.top-bar-island-pips i').count(), 2);
+    assert.equal(await page.locator('.top-bar-island-pips i').count(), 3);
     assert.equal(await activePip(page), 0);
     assert.equal(await page.locator('.top-bar-island-live').getAttribute('aria-live'), 'polite');
     assert.equal((await page.locator('.top-bar-island-live').textContent()).trim(), '', 'silent before the user pages');
@@ -348,18 +348,21 @@ test('paging: arrows, Home/End clamp, wheel steps and set_island_page, in a real
     await pill(page).focus();
     await page.keyboard.press('ArrowRight');
     await waitPage(page, 'weather');
-    assert.match(await pillAttr(page, 'aria-label'), /^Weather, 2 of 2: 18 degrees, cloudy\./);
+    assert.match(await pillAttr(page, 'aria-label'), /^Weather, 2 of 3: 18 degrees, cloudy\./);
     assert.equal(await activePip(page), 1);
     assert.match(await page.locator('.top-bar-island-glance').innerText(), /18°/);
     assert.deepEqual(await pageCalls(page), [{ page: 'weather' }]);
-    await until(page, "document.querySelector('.top-bar-island-live')?.textContent.trim() === 'Weather, 2 of 2: 18 degrees, cloudy'");
+    await until(page, "document.querySelector('.top-bar-island-live')?.textContent.trim() === 'Weather, 2 of 3: 18 degrees, cloudy'");
     await shot(page, 'pill-weather-page');
 
     await page.keyboard.press('End');
+    await waitPage(page, 'news');
+    assert.equal(await pillAttr(page, 'aria-label'), 'News, 3 of 3: Top stories. Opens the island hub.');
+    assert.equal(await activePip(page), 2);
     await page.keyboard.press('ArrowRight');
     await settle(page);
-    assert.equal(await capAttr(page, 'data-page'), 'weather', 'clamped at the last page, no wrap');
-    assert.equal((await pageCalls(page)).length, 1, 'a clamp is not a user step');
+    assert.equal(await capAttr(page, 'data-page'), 'news', 'clamped at the last page, no wrap');
+    assert.equal((await pageCalls(page)).length, 2, 'a clamp is not a user step');
 
     await page.keyboard.press('Home');
     await waitPage(page, 'media');
@@ -367,7 +370,7 @@ test('paging: arrows, Home/End clamp, wheel steps and set_island_page, in a real
     await page.keyboard.press('ArrowLeft');
     await settle(page);
     assert.equal(await capAttr(page, 'data-page'), 'media');
-    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'media']);
+    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'news', 'media']);
     assert.equal((await calls(page, 'show_island_panel')).length, 0, 'arrows never open the panel');
 
     // Wheel over the capsule: one step per gesture (250 ms throttle), vertical or horizontal.
@@ -384,7 +387,7 @@ test('paging: arrows, Home/End clamp, wheel steps and set_island_page, in a real
     await settle(page, 320);
     await page.mouse.wheel(120, 0);
     await waitPage(page, 'weather');
-    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'media', 'weather', 'media', 'weather']);
+    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'news', 'media', 'weather', 'media', 'weather']);
   });
 });
 
@@ -540,8 +543,8 @@ test('width tiers step full -> compact -> minimal before the crowded hide, and a
       last = order[row.tier];
       if (row.crowded) assert.equal(row.tier, 'minimal', 'the crowded hide comes only after Minimal (' + row.width + ')');
       if (!row.hidden) assert.equal(row.icons, 1, 'the alert icon is dropped last (' + row.width + ')');
-      if (row.tier === 'full' && !row.hidden) { assert.equal(row.pips, 2); assert.ok(row.glance > 0); }
-      if (row.tier === 'compact' && !row.hidden) assert.equal(row.pips, 2, 'compact keeps the pips');
+      if (row.tier === 'full' && !row.hidden) { assert.equal(row.pips, 3); assert.ok(row.glance > 0); }
+      if (row.tier === 'compact' && !row.hidden) assert.equal(row.pips, 3, 'compact keeps the pips');
       if (row.tier === 'minimal' && !row.hidden) { assert.equal(row.pips, 0, 'minimal has no pips'); assert.equal(row.glance, 0, 'minimal has no glance text'); }
     }
     const tiers = new Set(seen.filter((row) => !row.hidden).map((row) => row.tier));
@@ -700,7 +703,7 @@ test('with the island off the pin rail is not capped', async () => {
 
 // ---------------------------------------------------------------------------------------------------- the panel window
 
-const dialog = (page) => page.getByRole('dialog', { name: 'Media and weather' });
+const dialog = (page) => page.getByRole('dialog', { name: 'Island hub' });
 const ring = (page, kind) => page.getByTestId(`island-ring-${kind}`);
 const transport = (page, name) => dialog(page).getByRole('button', { name, exact: true });
 const panelShot = async (page, name) => {

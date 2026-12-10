@@ -1052,7 +1052,7 @@ fn the_state_type_rejects_unknown_keys_missing_keys_and_bad_enums() {
     assert!(serde_json::from_value::<WeatherState>(missing).is_err());
     for (key, bad) in [
         ("units", json!("kelvin")),
-        ("lastTab", json!("news")),
+        ("lastTab", json!("News")),
         ("cities", json!("x")),
     ] {
         let mut value = ok.clone();

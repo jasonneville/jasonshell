@@ -26,7 +26,7 @@
   }
   let { tabs, current, titleId, panelId, idPrefix, peek, inert = false, onselect, onstep, onwheel, lead, ...header }: Props = $props();
 
-  const LABELS: Record<IslandTab, string> = { media: 'Media', weather: 'Weather' };
+  const LABELS: Record<IslandTab, string> = { media: 'Media', weather: 'Weather', news: 'News' };
   const index = $derived(tabs.indexOf(current));
   const previous = $derived(index > 0 ? tabs[index - 1] : null);
   const next = $derived(index >= 0 && index < tabs.length - 1 ? tabs[index + 1] : null);

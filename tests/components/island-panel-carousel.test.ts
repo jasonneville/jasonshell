@@ -7,8 +7,8 @@ import { NOW_MS, SEATTLE, TOKYO } from '../support/weatherFixtures';
 import IslandPanelSurface from '../../src/components/IslandPanelSurface.svelte';
 import { useDefaultWindow } from '../support/panelSize';
 
-// Island panel carousel (direction G): Media + Weather tabs in the fixed 380x600 `island-panel` window.
-//  * role="dialog" aria-label="Media and weather". Header row (`data-testid="island-carousel-header"`): neighbour button
+// Island panel carousel (direction G): Media, Weather + News tabs in the fixed 380x600 `island-panel` window.
+//  * role="dialog" aria-label="Island hub". Header row (`data-testid="island-carousel-header"`): neighbour button
 //    "Previous: Media" (absent on the first tab) | <h2> title (icon + tab name; the weather title also carries the active
 //    city's current temperature, e.g. "20°") | "Next: Weather" (absent on the last tab). The carousel does not wrap.
 //  * Below it `role="tablist" aria-label="Panel"` with one `role="tab"` per tab: accessible name "Media" / "Weather" (weather
@@ -36,10 +36,12 @@ afterEach(() => {
   setUiStateClientForTests(null);
 });
 
-const dialog = () => screen.getByRole('dialog', { name: 'Media and weather' });
+const dialog = () => screen.getByRole('dialog', { name: 'Island hub' });
 const panelTabs = () => within(screen.getByRole('tablist', { name: 'Panel' }));
 const mediaTab = () => panelTabs().getByRole('tab', { name: /^Media/ });
 const weatherTab = () => panelTabs().getByRole('tab', { name: /^Weather/ });
+const newsTab = () => panelTabs().getByRole('tab', { name: /^News/ });
+const isNews = () => newsTab().getAttribute('aria-selected') === 'true';
 const selected = () => panelTabs().getAllByRole('tab').filter((tab) => tab.getAttribute('aria-selected') === 'true').map((tab) => tab.textContent?.trim() || tab.getAttribute('aria-label'));
 const isMedia = () => mediaTab().getAttribute('aria-selected') === 'true';
 const isWeather = () => weatherTab().getAttribute('aria-selected') === 'true';
@@ -61,14 +63,15 @@ const reopen = async () => {
 };
 
 describe('structure and semantics', () => {
-  it('is one dialog named "Media and weather" with a Panel tablist of exactly Media and Weather', async () => {
+  it('is one dialog named "Island hub" with a Panel tablist of exactly Media, Weather and News', async () => {
     await open();
     await screen.findByText('Song');
     expect(dialog()).toBeTruthy();
     const tabs = panelTabs().getAllByRole('tab');
-    expect(tabs).toHaveLength(2);
+    expect(tabs).toHaveLength(3);
     expect(tabs[0].getAttribute('aria-label') ?? tabs[0].textContent).toMatch(/^Media/);
     expect(tabs[1].getAttribute('aria-label') ?? tabs[1].textContent).toMatch(/^Weather/);
+    expect(tabs[2].getAttribute('aria-label') ?? tabs[2].textContent).toMatch(/^News/);
     expect(tabs.every((tab) => tab.tagName === 'BUTTON' || tab.getAttribute('role') === 'tab')).toBe(true);
   });
 
@@ -77,6 +80,7 @@ describe('structure and semantics', () => {
     await screen.findByText('Song');
     expect(mediaTab().getAttribute('title')).toBe('Media (1)');
     expect(weatherTab().getAttribute('title')).toBe('Weather (2)');
+    expect(newsTab().getAttribute('title')).toBe('News (3)');
     expect(mediaTab().getAttribute('aria-selected')).toBe('true');
     expect(weatherTab().getAttribute('aria-selected')).toBe('false');
     expect(selected()).toHaveLength(1);
@@ -123,15 +127,21 @@ describe('structure and semantics', () => {
 });
 
 describe('neighbour buttons', () => {
-  it('Media shows only "Next: Weather"; Weather shows only "Previous: Media" (no wrapping)', async () => {
+  it('Media shows only "Next: Weather"; Weather shows both neighbours; News only "Previous: Weather" (no wrapping)', async () => {
     await open();
     await screen.findByText('Song');
     expect(within(header()).queryByRole('button', { name: /^Previous/ })).toBeNull();
     expect(within(header()).getByRole('button', { name: 'Next: Weather' })).toBeTruthy();
     await fireEvent.click(within(header()).getByRole('button', { name: 'Next: Weather' }));
     await waitFor(() => expect(isWeather()).toBe(true));
-    expect(within(header()).queryByRole('button', { name: /^Next/ })).toBeNull();
+    expect(within(header()).getByRole('button', { name: 'Next: News' })).toBeTruthy();
     expect(within(header()).getByRole('button', { name: 'Previous: Media' })).toBeTruthy();
+    await fireEvent.click(within(header()).getByRole('button', { name: 'Next: News' }));
+    await waitFor(() => expect(isNews()).toBe(true));
+    expect(within(header()).queryByRole('button', { name: /^Next/ })).toBeNull();
+    expect(within(header()).getByRole('button', { name: 'Previous: Weather' })).toBeTruthy();
+    await fireEvent.click(within(header()).getByRole('button', { name: 'Previous: Weather' }));
+    await waitFor(() => expect(isWeather()).toBe(true));
     await fireEvent.click(within(header()).getByRole('button', { name: 'Previous: Media' }));
     await waitFor(() => expect(isMedia()).toBe(true));
     expect(within(header()).queryByRole('button', { name: /^Previous/ })).toBeNull();
@@ -161,24 +171,31 @@ describe('switching', () => {
     await waitFor(() => expect(isWeather()).toBe(true));
     await waitFor(() => expect(document.activeElement).toBe(weatherTab()));
     await fireEvent.keyDown(weatherTab(), { key: 'ArrowRight' });
-    expect(isWeather()).toBe(true);
-    await fireEvent.keyDown(weatherTab(), { key: 'Home' });
+    await waitFor(() => expect(isNews()).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(newsTab()));
+    await fireEvent.keyDown(newsTab(), { key: 'ArrowRight' });
+    expect(isNews()).toBe(true);
+    await fireEvent.keyDown(newsTab(), { key: 'Home' });
     await waitFor(() => expect(isMedia()).toBe(true));
     await waitFor(() => expect(document.activeElement).toBe(mediaTab()));
     await fireEvent.keyDown(mediaTab(), { key: 'End' });
+    await waitFor(() => expect(isNews()).toBe(true));
+    await fireEvent.keyDown(newsTab(), { key: 'ArrowLeft' });
     await waitFor(() => expect(isWeather()).toBe(true));
     await fireEvent.keyDown(weatherTab(), { key: 'ArrowLeft' });
     await waitFor(() => expect(isMedia()).toBe(true));
   });
 
-  it('digit keys 1 and 2 jump to the tab; other digits do nothing', async () => {
+  it('digit keys 1, 2 and 3 jump to the tab; other digits do nothing', async () => {
     await open();
     await screen.findByText('Song');
     await fireEvent.keyDown(dialog(), { key: '2' });
     await waitFor(() => expect(isWeather()).toBe(true));
+    await fireEvent.keyDown(dialog(), { key: '3' });
+    await waitFor(() => expect(isNews()).toBe(true));
     await fireEvent.keyDown(dialog(), { key: '1' });
     await waitFor(() => expect(isMedia()).toBe(true));
-    for (const key of ['0', '3', '9']) {
+    for (const key of ['0', '4', '9']) {
       await fireEvent.keyDown(dialog(), { key });
       expect(isMedia(), key).toBe(true);
     }
@@ -192,7 +209,11 @@ describe('switching', () => {
     await fireEvent.keyDown(dialog(), { key: 'PageDown', ctrlKey: true });
     await waitFor(() => expect(isWeather()).toBe(true));
     await fireEvent.keyDown(dialog(), { key: 'PageDown', ctrlKey: true });
-    expect(isWeather()).toBe(true);
+    await waitFor(() => expect(isNews()).toBe(true));
+    await fireEvent.keyDown(dialog(), { key: 'PageDown', ctrlKey: true });
+    expect(isNews()).toBe(true);
+    await fireEvent.keyDown(dialog(), { key: 'PageUp', ctrlKey: true });
+    await waitFor(() => expect(isWeather()).toBe(true));
     await fireEvent.keyDown(dialog(), { key: 'PageUp', ctrlKey: true });
     await waitFor(() => expect(isMedia()).toBe(true));
     await fireEvent.keyDown(dialog(), { key: 'PageUp', ctrlKey: true });
@@ -328,10 +349,21 @@ describe('remembered tab', () => {
   });
 
   it('a corrupt lastTab in the section opens on Media', async () => {
-    h.seed({ ...stateWith([SEATTLE]), lastTab: 'news' } as never);
+    h.seed({ ...stateWith([SEATTLE]), lastTab: 'maps' } as never);
     await open();
     await screen.findByText('Song');
     expect(isMedia()).toBe(true);
+  });
+
+  it('lastTab news opens on News, and choosing News persists it through save_weather_state', async () => {
+    h.seed(stateWith([SEATTLE], { units: 'metric', lastTab: 'news' }));
+    await open();
+    await waitFor(() => expect(isNews()).toBe(true));
+    await fireEvent.click(mediaTab());
+    await waitFor(() => expect(isMedia()).toBe(true));
+    await fireEvent.click(newsTab());
+    await waitFor(() => expect(isNews()).toBe(true));
+    await waitFor(() => expect(saves().at(-1)?.value?.lastTab).toBe('news'));
   });
 });
 
@@ -524,7 +556,7 @@ describe('open payload tab', () => {
     await waitFor(() => expect(isMedia()).toBe(true));
   });
 
-  it.each([[{ tab: 'news' }], [{ tab: 7 }], [{ tab: '' }], ['weather']])('a corrupt payload %j is ignored (lastTab media -> Media)', async (payload) => {
+  it.each([[{ tab: 'maps' }], [{ tab: 7 }], [{ tab: '' }], ['weather']])('a corrupt payload %j is ignored (lastTab media -> Media)', async (payload) => {
     h.seed(stateWith([SEATTLE], { units: 'metric', lastTab: 'media' }));
     await waitFor(() => expect(uiState().section('weather' as never)?.revision).toBe(h.revision()));
     await openWith(payload);

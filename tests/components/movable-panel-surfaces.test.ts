@@ -154,7 +154,7 @@ describe('island-panel', () => {
     render(IslandPanelSurface);
     await waitFor(() => expect(h.events.listenerCount('island-panel:open')).toBe(1));
     await h.events.emit('island-panel:open');
-    expect(screen.getByRole('dialog', { name: 'Media and weather' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Island hub' })).toBeTruthy();
     const { handle } = expectMovable('#island-panel', 'island-panel', { noChip: true });
     expect(handle.classList.contains('island-carousel-header')).toBe(true);
     expect(document.querySelector('button[aria-label^="Resize panel"]')).toBeNull();

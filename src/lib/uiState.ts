@@ -30,7 +30,7 @@ import type {
 
 export type { UiStateSection, UiStateSectionName, UiStateSnapshot };
 
-export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather', 'islandPanel', 'panelGeometry'] as const satisfies readonly UiStateSectionName[];
+export const UI_STATE_SECTIONS = ['preferences', 'themes', 'launcherOrder', 'controlOrder', 'searchUsage', 'searchPanel', 'weather', 'islandPanel', 'panelGeometry', 'news'] as const satisfies readonly UiStateSectionName[];
 
 /** localStorage keys of the first-paint cache (also the migration source). */
 export const FIRST_PAINT_KEYS = {
@@ -44,7 +44,9 @@ export const FIRST_PAINT_KEYS = {
   /** Legacy centered-search size (`{width, height}`): read once by the localStorage migration, never mirrored. */
   searchPanel: 'jasonshell.search.centeredPanelSize',
   /** Mirrored as the saved weather state object (cities, units, last tab). */
-  weather: 'jasonshell.island.weather.v1'
+  weather: 'jasonshell.island.weather.v1',
+  /** Mirrored as the saved News state object (weights, follows, hidden outlets, read ids, reader options). */
+  news: 'jasonshell.island.news.v1'
 } as const;
 
 export interface StorageLike {
@@ -152,6 +154,7 @@ export function mirrorToFirstPaintCache(
   const usage = snapshot.searchUsage.value as { counts?: unknown } | null;
   if (changed.has('searchUsage') && usage?.counts && typeof usage.counts === 'object') put(FIRST_PAINT_KEYS.searchUsage, usage.counts);
   if (changed.has('weather') && snapshot.weather?.value != null) put(FIRST_PAINT_KEYS.weather, snapshot.weather.value);
+  if (changed.has('news') && snapshot.news?.value != null) put(FIRST_PAINT_KEYS.news, snapshot.news.value);
 }
 
 /**

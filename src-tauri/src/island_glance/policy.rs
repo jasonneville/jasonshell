@@ -5,6 +5,10 @@
 // Included by path in test binaries that exercise only part of the API.
 #![allow(dead_code)]
 
+/// The News glance is a headline of at most this many characters and an outlet name of at most the second constant.
+pub const GLANCE_NEWS_HEADLINE_MAX_CHARS: usize = 120;
+pub const GLANCE_NEWS_OUTLET_MAX_CHARS: usize = 40;
+
 /// A cached reading older than this (or exactly this old) is never shown.
 pub const GLANCE_MAX_AGE_MS: i64 = 3_600_000;
 
@@ -14,7 +18,8 @@ pub struct WeatherCity {
     pub name: String,
 }
 
-/// The parts of the saved weather section the glance needs. `units`: auto | metric | imperial; `last_tab`: media | weather.
+/// The parts of the saved weather section the glance needs. `units`: auto | metric | imperial; `last_tab`: media |
+/// weather | news.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WeatherState {
     pub cities: Vec<WeatherCity>,
@@ -96,4 +101,69 @@ pub fn should_fetch(
         None => false,
         Some(chosen) => last_attempted_city_id != Some(chosen) || now_ms >= due_ms,
     }
+}
+
+/// One top-story candidate of the news cache, as plain strings (topic and outlet are their ids).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewsCandidate {
+    pub headline: String,
+    pub outlet_id: String,
+    pub outlet_name: String,
+    pub topic: String,
+}
+
+/// The headline and outlet the pill shows on its News page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewsGlance {
+    pub headline: String,
+    pub outlet: String,
+}
+
+/// Control characters become spaces, whitespace collapses, the text is trimmed and cut to `max_chars` characters (an
+/// ellipsis replaces the last one when cut). Empty text is `None`.
+pub fn clamp_glance_text(text: &str, max_chars: usize) -> Option<String> {
+    let mut collapsed = String::new();
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            pending_space = !collapsed.is_empty();
+            continue;
+        }
+        if pending_space {
+            collapsed.push(' ');
+            pending_space = false;
+        }
+        collapsed.push(ch);
+    }
+    if collapsed.is_empty() || max_chars == 0 {
+        return None;
+    }
+    if collapsed.chars().count() <= max_chars {
+        return Some(collapsed);
+    }
+    let mut cut: String = collapsed.chars().take(max_chars - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('\u{2026}');
+    Some(cut)
+}
+
+/// The first candidate whose outlet is not hidden and whose topic is not muted, clamped to the payload limits
+/// (headline 120 characters, outlet 40). `None` when nothing qualifies.
+pub fn pick_news_glance(
+    candidates: &[NewsCandidate],
+    hidden_outlets: &[String],
+    muted_topics: &[String],
+) -> Option<NewsGlance> {
+    candidates
+        .iter()
+        .find(|candidate| {
+            !hidden_outlets.contains(&candidate.outlet_id)
+                && !muted_topics.contains(&candidate.topic)
+        })
+        .and_then(|candidate| {
+            Some(NewsGlance {
+                headline: clamp_glance_text(&candidate.headline, GLANCE_NEWS_HEADLINE_MAX_CHARS)?,
+                outlet: clamp_glance_text(&candidate.outlet_name, GLANCE_NEWS_OUTLET_MAX_CHARS)?,
+            })
+        })
 }

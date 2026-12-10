@@ -159,6 +159,26 @@ export const commands = {
 	newStackFolder: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_folder", { parent, name }, options),
 	newStackTextFile: (parent: string, options?: InvokeOptions) => __TAURI_INVOKE<StackItem>("new_stack_text_file", { parent }, options),
 	/**
+	 *  Adds one outlet the user typed. Island panel only. Rust validates the address (https, port 443, a real DNS name that
+	 *  resolves only to public addresses), fetches it with the News client (512 KiB, same-host https redirects), requires an
+	 *  RSS or Atom feed with at least one story from the last 48 hours on its own domain, names it from the feed title and
+	 *  stores `{id, name, feedUrl}` in the `news` section. The renderer receives the outlet, never another URL.
+	 */
+	newsAddOutlet: (feedUrl: string, options?: InvokeOptions) => __TAURI_INVOKE<NewsOutlet>("news_add_outlet", { feedUrl }, options),
+	/**  One story's article for the reader. Island panel only; `storyId` must be in the current cache. */
+	newsArticle: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<NewsArticle>("news_article", { storyId }, options),
+	/**  Writes the story's own cached link to the clipboard. Island panel only; the renderer cannot supply a URL. */
+	newsCopyLink: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("news_copy_link", { storyId }, options),
+	/**  The cached or freshly fetched feed. Island panel only. `force` is honoured at most once a minute. */
+	newsFeed: (force: boolean, options?: InvokeOptions) => __TAURI_INVOKE<NewsFeed>("news_feed", { force }, options),
+	/**  Opens the story's own cached link in the default browser. Island panel only; the renderer cannot supply a URL. */
+	newsOpenOriginal: (storyId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("news_open_original", { storyId }, options),
+	/**
+	 *  Removes one user-added outlet by id. Island panel only. The saved outlet, its learned weight and its hidden flag go in
+	 *  one write; the in-memory caches (feeds, articles, images) are dropped so nothing of it outlives the removal.
+	 */
+	newsRemoveOutlet: (outletId: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("news_remove_outlet", { outletId }, options),
+	/**
 	 *  The default Enter activation of a row counts as one use of it. Top bar only: the row is resolved in
 	 *  the registry, so the renderer can name a row but never a usage key.
 	 */
@@ -221,6 +241,11 @@ export const commands = {
 	runSearchQuickCommand: (request: RunSearchQuickCommandRequest, options?: InvokeOptions) => __TAURI_INVOKE<SearchQuickCommandRunResult>("run_search_quick_command", { request }, options),
 	runSearchResultAction: (request: SearchActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<RunSearchResultActionResponse>("run_search_result_action", { request }, options),
 	runTaskWindowAction: (request: RunTaskWindowActionRequest, options?: InvokeOptions) => __TAURI_INVOKE<void>("run_task_window_action", { request }, options),
+	/**
+	 *  Saves the News state (learned weights, follows, hidden outlets, read ids, reader options) to the `news` UI-state
+	 *  section only.
+	 */
+	saveNewsState: (value: NewsState, expectedRevision: number | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("save_news_state", { value, expectedRevision }, options),
 	saveQuickCommandsSettings: (quickCommands: QuickCommandsSettings, options?: InvokeOptions) => __TAURI_INVOKE<QuickCommandsSettings>("save_quick_commands_settings", { quickCommands }, options),
 	saveShellBarHeight: (request: SaveShellBarHeightRequest, options?: InvokeOptions) => __TAURI_INVOKE<ShellBarSettingsResponse>("save_shell_bar_height", { request }, options),
 	saveShellBarLock: (request: SaveShellBarLockRequest, options?: InvokeOptions) => __TAURI_INVOKE<ShellBarSettingsResponse>("save_shell_bar_lock", { request }, options),
@@ -883,6 +908,14 @@ export type IslandGlance = {
 	units: WeatherUnits,
 	hasCity: boolean,
 	weather: IslandGlanceWeather | null,
+	/**  The top story of the last fetched News feed (never fetched for the glance); `None` without a feed. */
+	news: IslandGlanceNews | null,
+};
+
+/**  The News page's glance: a headline (at most 120 characters) and its outlet (at most 40). */
+export type IslandGlanceNews = {
+	headline: string,
+	outlet: string,
 };
 
 /**  One current-conditions reading for the chosen city. */
@@ -996,6 +1029,7 @@ export type MigrateUiStateRequest = {
 	searchUsage?: unknown | null,
 	searchPanel?: unknown | null,
 	weather?: unknown | null,
+	news?: unknown | null,
 };
 
 /**  Result of a migration attempt: the store afterwards and the sections that were not accepted. */
@@ -1100,6 +1134,148 @@ export type NetworkDetails = {
 export type NetworkKind = "ethernet" | "wifi" | "cellular" | "other";
 
 export type NetworkState = "connected" | "offline" | "unknown";
+
+export type NewsArticle = {
+	status: NewsArticleStatus,
+	title: string,
+	byline: string | null,
+	/**  The page's own description, shown under the headline. */
+	dek: string | null,
+	publishedMs: number | null,
+	readMinutes: number,
+	/**  "In short": up to 3 sentences the article already contains. */
+	summary: string[],
+	blocks: NewsBlock[],
+	heroImageId: string | null,
+	/**
+	 *  True when only the feed's own summary could be shown (the page and the feed carried no article text): the
+	 *  reader then offers "Open in browser for the full story". Always false for a full article.
+	 */
+	partial: boolean,
+};
+
+export type NewsArticleStatus = "ok" | "paywall" | "unsupported";
+
+export type NewsBlock = { kind: "paragraph"; spans: NewsSpan[] } | 
+/**  `level` is 2 or 3. */
+{ kind: "heading"; level: number; text: string } | { kind: "quote"; text: string } | { kind: "list"; ordered: boolean; items: string[] } | { kind: "image"; imageId: string; alt: string; caption: string | null };
+
+export type NewsCluster = {
+	/**  The lead story's id. */
+	id: string,
+	leadId: string,
+	/**  Every member including the lead, newest first. */
+	memberIds: string[],
+	/**  Distinct outlets among the members (the coverage breadth). */
+	outletCount: number,
+	topic: NewsTopic,
+	local: boolean,
+};
+
+/**
+ *  A user-added outlet as stored in the `news` section (P3-B): its id (`u` + 8 hex of `sha256(feedUrl)`), the name derived
+ *  from the feed title and the https feed URL the user typed (normalised). The only URLs in the section; Rust is the only
+ *  writer (`news_add_outlet`, `news_remove_outlet`), `save_news_state` keeps the stored list whatever the renderer sends.
+ */
+export type NewsCustomOutlet = {
+	id: string,
+	name: string,
+	feedUrl: string,
+};
+
+export type NewsDismissed = {
+	topic: NewsTopic,
+	at: number | null,
+};
+
+export type NewsFeed = {
+	/**  Newest first. */
+	stories: NewsStory[],
+	clusters: NewsCluster[],
+	outlets: NewsOutlet[],
+	fetchedAtMs: number | null,
+	/**  Outlets with at least one source that failed in the latest attempt. */
+	failedOutlets: string[],
+	/**  True when every fetch failed and this is the previous feed again. */
+	stale: boolean,
+	/**  The Local section's region name (from the Weather default city); `None` hides Local. */
+	localRegion: string | null,
+};
+
+export type NewsLineWidth = "narrow" | "normal" | "wide";
+
+export type NewsOutlet = {
+	id: string,
+	name: string,
+	/**  Opaque id for `news_image` (the outlet favicon). */
+	iconId: string | null,
+	/**  True for an outlet the user added (it can be removed); false for the fixed allowlist and regional outlets. */
+	custom: boolean,
+};
+
+export type NewsReadEntry = {
+	/**  16 lowercase hex characters (a story id). */
+	id: string,
+	at: number | null,
+};
+
+export type NewsReaderPrefs = {
+	size: NewsTextSize,
+	width: NewsLineWidth,
+};
+
+export type NewsSpan = { kind: "text"; text: string } | { kind: "em"; text: string } | { kind: "strong"; text: string } | 
+/**  A link is shown by its label and host only; the renderer never receives the address. */
+{ kind: "link"; text: string; host: string };
+
+/**  The persisted News state (the `news` UI-state section). Ids and numbers, plus `custom_outlets` (the only URLs and names; written only by the outlet commands). */
+export type NewsState = {
+	version: number,
+	learning: boolean,
+	/**  Keys are topic ids. */
+	topics: { [key in string]: NewsWeight },
+	/**  Keys are outlet ids. */
+	outlets: { [key in string]: NewsWeight },
+	followed: NewsTopic[],
+	muted: NewsTopic[],
+	hiddenOutlets: string[],
+	dismissed: NewsDismissed[],
+	read: NewsReadEntry[],
+	reader: NewsReaderPrefs,
+	/**
+	 *  User-added outlets (at most 5). Absent in sections written before P3-B, which read as empty; an older build
+	 *  rejects a section that has the key (the same accepted forward-compatibility limit as `weather.lastTab: "news"`).
+	 */
+	customOutlets?: NewsCustomOutlet[],
+};
+
+/**  One story. `cluster_id` is the id of the story's cluster (its lead's id). */
+export type NewsStory = {
+	id: string,
+	outletId: string,
+	outletName: string,
+	title: string,
+	/**  Plain text, at most 600 characters; empty when the feed had none. */
+	summary: string,
+	publishedMs: number | null,
+	topic: NewsTopic,
+	/**  From a feed bound to the chosen region; such a story never appears in Top stories. */
+	local: boolean,
+	clusterId: string,
+	/**  Opaque id for `news_image`; `None` when the feed carried no allowed thumbnail. */
+	imageId: string | null,
+};
+
+export type NewsTextSize = "s" | "m" | "l" | "xl";
+
+/**  The fixed topics, in pill order. The wire form is the lowercase id. */
+export type NewsTopic = "tech" | "science" | "space" | "world" | "business" | "climate" | "health" | "sports";
+
+/**  A learned weight in `[-1, 1]` and the time of its last write. */
+export type NewsWeight = {
+	w: number | null,
+	at: number | null,
+};
 
 export type NoteSearchActivationRequest = {
 	sequence: number,
@@ -2745,7 +2921,7 @@ export type UiStateSection = {
 	value?: unknown | null,
 };
 
-export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel" | "weather" | "islandPanel" | "panelGeometry";
+export type UiStateSectionName = "preferences" | "themes" | "launcherOrder" | "controlOrder" | "searchUsage" | "searchPanel" | "weather" | "islandPanel" | "panelGeometry" | "news";
 
 /**  What every renderer sees: the sections plus how trustworthy they are. */
 export type UiStateSnapshot = {
@@ -2771,6 +2947,11 @@ export type UiStateSnapshot = {
 	islandPanel: UiStateSection,
 	/**  Remembered size and place of the movable panels; written only by Rust (`set_panel_geometry` commits). */
 	panelGeometry: UiStateSection,
+	/**
+	 *  Learned weights, follows, hidden outlets, read ids and reader options of the island News tab; written only
+	 *  through `save_news_state`.
+	 */
+	news: UiStateSection,
 };
 
 export type UpdaterStatus = { state: "disabled"; currentVersion: string; reason: DisabledReason; message: string } | { state: "idle"; currentVersion: string } | { state: "checking" } | { state: "upToDate"; currentVersion: string } | { state: "available"; currentVersion: string; version: string; notes: string | null; sizeBytes: number | null } | { state: "downloading"; currentVersion: string; version: string; downloadedBytes: number; totalBytes: number | null } | { state: "readyToInstall"; currentVersion: string; version: string } | { state: "installing"; currentVersion: string; version: string } | { state: "error"; currentVersion: string; code: ErrorCode; message: string };
@@ -2832,7 +3013,7 @@ export type WeatherState = {
 	radarSplit?: number | null,
 };
 
-export type WeatherTab = "media" | "weather";
+export type WeatherTab = "media" | "weather" | "news";
 
 export type WeatherUnits = "auto" | "metric" | "imperial";
 
@@ -3027,6 +3208,13 @@ export const COMMAND_NAMES = {
 	migrateUiStateIfAbsent: "migrate_ui_state_if_absent",
 	newStackFolder: "new_stack_folder",
 	newStackTextFile: "new_stack_text_file",
+	newsAddOutlet: "news_add_outlet",
+	newsArticle: "news_article",
+	newsCopyLink: "news_copy_link",
+	newsFeed: "news_feed",
+	newsImage: "news_image",
+	newsOpenOriginal: "news_open_original",
+	newsRemoveOutlet: "news_remove_outlet",
 	noteSearchActivation: "note_search_activation",
 	openQuickCommandArtifactLocation: "open_quick_command_artifact_location",
 	openQuickCommandUrl: "open_quick_command_url",
@@ -3069,6 +3257,7 @@ export const COMMAND_NAMES = {
 	runSearchQuickCommand: "run_search_quick_command",
 	runSearchResultAction: "run_search_result_action",
 	runTaskWindowAction: "run_task_window_action",
+	saveNewsState: "save_news_state",
 	saveQuickCommandsSettings: "save_quick_commands_settings",
 	saveShellBarHeight: "save_shell_bar_height",
 	saveShellBarLock: "save_shell_bar_lock",
@@ -3270,6 +3459,13 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"migrate_ui_state_if_absent": ["bottom-bar", "settings-panel", "top-bar"],
 	"new_stack_folder": ["stack-popup"],
 	"new_stack_text_file": ["stack-popup"],
+	"news_add_outlet": ["island-panel"],
+	"news_article": ["island-panel"],
+	"news_copy_link": ["island-panel"],
+	"news_feed": ["island-panel"],
+	"news_image": ["island-panel"],
+	"news_open_original": ["island-panel"],
+	"news_remove_outlet": ["island-panel"],
 	"note_search_activation": ["top-bar"],
 	"open_quick_command_artifact_location": ["command-panel"],
 	"open_quick_command_url": ["command-panel"],
@@ -3312,6 +3508,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"run_search_quick_command": ["top-bar"],
 	"run_search_result_action": ["top-bar"],
 	"run_task_window_action": ["bottom-bar"],
+	"save_news_state": ["island-panel"],
 	"save_quick_commands_settings": ["command-panel"],
 	"save_shell_bar_height": ["bottom-bar", "top-bar"],
 	"save_shell_bar_lock": ["settings-panel"],

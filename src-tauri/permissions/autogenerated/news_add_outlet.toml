@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-news-add-outlet"
+description = "Enables the news_add_outlet command without any pre-configured scope."
+commands.allow = ["news_add_outlet"]
+
+[[permission]]
+identifier = "deny-news-add-outlet"
+description = "Denies the news_add_outlet command without any pre-configured scope."
+commands.deny = ["news_add_outlet"]

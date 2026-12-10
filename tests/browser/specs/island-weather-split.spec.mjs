@@ -26,7 +26,7 @@ const shot = async (page, name) => {
   await page.screenshot({ path: resultsPath('island-weather-split', `${name}.png`) });
 };
 const sep = (page) => page.getByRole('separator', { name: 'Resize radar and graph' });
-const dialog = (page) => page.getByRole('dialog', { name: 'Media and weather' });
+const dialog = (page) => page.getByRole('dialog', { name: 'Island hub' });
 const slot = (page) => page.locator('.weather-radar-slot');
 const creditsButton = (page) => page.getByRole('button', { name: 'Map credits' });
 const credit = (page) => page.getByTestId('weather-radar-credit');

@@ -29,8 +29,9 @@ use std::path::PathBuf;
 mod policy;
 
 use policy::{
-    build_glance, choose_city, glance_is_fresh, should_fetch, IslandGlance, WeatherCity,
-    WeatherGlance, WeatherState, GLANCE_MAX_AGE_MS,
+    build_glance, choose_city, clamp_glance_text, glance_is_fresh, pick_news_glance, should_fetch,
+    IslandGlance, NewsCandidate, WeatherCity, WeatherGlance, WeatherState, GLANCE_MAX_AGE_MS,
+    GLANCE_NEWS_HEADLINE_MAX_CHARS, GLANCE_NEWS_OUTLET_MAX_CHARS,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -236,4 +237,67 @@ fn extreme_values_never_panic() {
         let _ = should_fetch(Some("a"), None, now, due);
         let _ = should_fetch(None, None, now, due);
     }
+}
+
+// ---- news glance -----------------------------------------------------------------------------------------------
+
+fn candidate(headline: &str, outlet_id: &str, topic: &str) -> NewsCandidate {
+    NewsCandidate {
+        headline: headline.to_string(),
+        outlet_id: outlet_id.to_string(),
+        outlet_name: format!("Outlet {outlet_id}"),
+        topic: topic.to_string(),
+    }
+}
+
+#[test]
+fn the_news_page_is_a_page_the_glance_mirrors_and_the_news_glance_never_enters_the_weather_build() {
+    let mut s = state(&["a"], None, None);
+    s.last_tab = "news".to_string();
+    let built: IslandGlance = build_glance(&s, None, NOW);
+    assert_eq!(built.page, "news");
+    assert!(built.weather.is_none());
+}
+
+#[test]
+fn the_news_glance_is_the_first_candidate_that_is_not_hidden_or_muted() {
+    let list = vec![
+        candidate("First story", "a", "tech"),
+        candidate("Second story", "b", "world"),
+        candidate("Third story", "c", "sports"),
+    ];
+    let pick = |hidden: &[&str], muted: &[&str]| {
+        let hidden: Vec<String> = hidden.iter().map(|s| s.to_string()).collect();
+        let muted: Vec<String> = muted.iter().map(|s| s.to_string()).collect();
+        pick_news_glance(&list, &hidden, &muted).map(|g| g.headline)
+    };
+    assert_eq!(pick(&[], &[]).as_deref(), Some("First story"));
+    assert_eq!(pick(&["a"], &[]).as_deref(), Some("Second story"));
+    assert_eq!(pick(&[], &["tech"]).as_deref(), Some("Second story"));
+    assert_eq!(pick(&["a"], &["world"]).as_deref(), Some("Third story"));
+    assert_eq!(pick(&["a", "b", "c"], &[]), None);
+    assert_eq!(pick(&[], &["tech", "world", "sports"]), None);
+    assert!(pick_news_glance(&[], &[], &[]).is_none(), "no cache, no glance");
+}
+
+#[test]
+fn the_news_glance_is_clamped_to_the_payload_limits_and_cleaned() {
+    assert_eq!(GLANCE_NEWS_HEADLINE_MAX_CHARS, 120);
+    assert_eq!(GLANCE_NEWS_OUTLET_MAX_CHARS, 40);
+    let long = candidate(&"w".repeat(500), "a", "tech");
+    let glance = pick_news_glance(&[long], &[], &[]).unwrap();
+    assert_eq!(glance.headline.chars().count(), 120);
+    assert!(glance.headline.ends_with('\u{2026}'));
+    let mut named = candidate("Short", "a", "tech");
+    named.outlet_name = "N".repeat(100);
+    let glance = pick_news_glance(&[named], &[], &[]).unwrap();
+    assert_eq!(glance.outlet.chars().count(), 40);
+    assert_eq!(clamp_glance_text("  a \n\t b\u{0}c  ", 50).as_deref(), Some("a b c"));
+    assert_eq!(clamp_glance_text("exactly10!", 10).as_deref(), Some("exactly10!"));
+    assert_eq!(clamp_glance_text("", 10), None);
+    assert_eq!(clamp_glance_text(" \n ", 10), None);
+    assert_eq!(clamp_glance_text("abc", 0), None);
+    assert_eq!(clamp_glance_text(&"\u{e9}".repeat(300), 120).unwrap().chars().count(), 120);
+    // An empty headline or outlet name yields no glance rather than an empty pill.
+    assert!(pick_news_glance(&[candidate("   ", "a", "tech")], &[], &[]).is_none());
 }

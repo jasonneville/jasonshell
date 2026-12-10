@@ -10,7 +10,7 @@ import { installTopBarEnv, type TopBarEnv } from '../support/topBarHarness';
 //    `.top-bar-island-live` (filled only by USER paging).
 //  * Main button, outside `[data-top-bar-control]`: aria-haspopup="dialog", aria-controls="island-panel", aria-expanded,
 //    aria-keyshortcuts="ArrowLeft ArrowRight Home End", name from islandAriaLabel
-//    ("Media, 1 of 2: Playing Song by Artist. Opens the island hub." | "Weather, 2 of 2: 18 degrees, cloudy. ...").
+//    ("Media, 1 of 3: Playing Song by Artist. Opens the island hub." | "Weather, 2 of 3: 18 degrees, cloudy. ...").
 //    NEVER a CPU/memory percentage (visible or in the name); an active alert adds "Alert: CPU high." etc.
 //  * `data-state` = idle | playing | paused; `data-alert` = cpu | memory | both, hysteresis-tracked (arm >= 85, clear < 80).
 //    `.top-bar-island-pips[aria-hidden]` one <i> per page (data-active, data-empty for an inactive idle Media page);
@@ -44,7 +44,7 @@ const status = (over: Record<string, unknown> = {}) => ({
 const glanceWeather = (over: Record<string, unknown> = {}) => ({ cityName: 'Seattle', tempC: 18, weatherCode: 3, isDay: true, fetchedAtMs: 1_700_000_000_000, ...over });
 const glance = (over: Record<string, unknown> = {}) => ({ page: 'media', units: 'metric', hasCity: true, weather: glanceWeather(), ...over });
 const PILL_RECT = { left: 412, width: 72 };
-const MEDIA_NAME = 'Media, 1 of 2: Playing Song by Artist. Opens the island hub.';
+const MEDIA_NAME = 'Media, 1 of 3: Playing Song by Artist. Opens the island hub.';
 
 let env: TopBarEnv;
 let restoreRect: () => void;
@@ -76,7 +76,7 @@ async function mount(opts: { media?: unknown; status?: unknown; glance?: unknown
   await waitFor(() => expect(env.feed.ackCalls.some((ack) => ack.topic === 'settings')).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, 40));
 }
-const pill = () => screen.queryByRole('button', { name: /^(Media|Weather), \d of \d: / }) as HTMLButtonElement | null;
+const pill = () => screen.queryByRole('button', { name: /^(Media|Weather|News), \d of \d: / }) as HTMLButtonElement | null;
 const capsuleEl = () => document.querySelector('.top-bar-island-capsule') as HTMLElement | null;
 const pageCalls = () => env.ipc.argsOf('set_island_page' as never) as Array<{ page: string }>;
 const glanceSubs = () => env.feed.subscribers('island-glance').map((sub) => sub.label);
@@ -118,7 +118,7 @@ describe('structure and accessibility', () => {
   it('a shared Media page while the session is idle rests on Weather with the weather name', async () => {
     await mount({ media: media(null) });
     await waitFor(() => expect(pill()).toBeTruthy());
-    expect(pill()!.getAttribute('aria-label')).toBe('Weather, 2 of 2: 18 degrees, cloudy. Opens the island hub.');
+    expect(pill()!.getAttribute('aria-label')).toBe('Weather, 2 of 3: 18 degrees, cloudy. Opens the island hub.');
     expect(pill()!.getAttribute('data-state')).toBe('idle');
     expect(capsuleEl()!.getAttribute('data-page')).toBe('weather');
   });
@@ -161,7 +161,7 @@ describe('resting states and alert', () => {
     await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('idle'));
     env.feed.publish('media', media({ title: 'Back' }));
     await waitFor(() => expect(pill()?.getAttribute('data-state')).toBe('playing'));
-    expect(pill()!.getAttribute('aria-label')).toMatch(/^Media, 1 of 2: Playing Back by Artist\./);
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Media, 1 of 3: Playing Back by Artist\./);
   });
 
   it('is an idle dot before any media frame arrives and keeps the metrics in its name', async () => {
@@ -221,7 +221,7 @@ describe('resting states and alert', () => {
   it('the name carries the alert in words, never the number', async () => {
     await mount({ status: status({ cpuPercent: 91, memoryPercent: 40 }) });
     await waitFor(() => expect(pill()?.getAttribute('data-alert')).toBe('cpu'));
-    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 2: Playing Song by Artist. Alert: CPU high. Opens the island hub.');
+    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 3: Playing Song by Artist. Alert: CPU high. Opens the island hub.');
     env.feed.publish('system-status', status({ cpuPercent: 40, memoryPercent: 90 }));
     await waitFor(() => expect(pill()!.getAttribute('data-alert')).toBe('memory'));
     expect(pill()!.getAttribute('aria-label')).toMatch(/Alert: memory high\. Opens the island hub\.$/);
@@ -661,7 +661,7 @@ describe('pips', () => {
     await mount();
     await waitFor(() => expect(pill()).toBeTruthy());
     expect(document.querySelector('.top-bar-island-pips')?.getAttribute('aria-hidden')).toBe('true');
-    expect(pips()).toHaveLength(2);
+    expect(pips()).toHaveLength(3);
     expect(activePip()).toBe(0);
     expect(pips().filter((pip) => flagged(pip, 'data-active'))).toHaveLength(1);
     expect(pips().some((pip) => flagged(pip, 'data-empty'))).toBe(false);
@@ -689,7 +689,7 @@ describe('weather glance', () => {
     await waitFor(() => expect(pageOf()).toBe('weather'));
     expect(glanceText()).toContain('18°');
     expect(glanceText()).toContain('Cloudy');
-    expect(pill()!.getAttribute('aria-label')).toBe('Weather, 2 of 2: 18 degrees, cloudy. Opens the island hub.');
+    expect(pill()!.getAttribute('aria-label')).toBe('Weather, 2 of 3: 18 degrees, cloudy. Opens the island hub.');
     expect(activePip()).toBe(1);
   });
 
@@ -710,9 +710,9 @@ describe('weather glance', () => {
 
   it('no city: "Add a city"; city without data: "Unavailable"', async () => {
     await mount({ glance: glance({ page: 'weather', hasCity: false, weather: null }) });
-    await waitFor(() => expect(pill()?.getAttribute('aria-label')).toBe('Weather, 2 of 2: Add a city. Opens the island hub.'));
+    await waitFor(() => expect(pill()?.getAttribute('aria-label')).toBe('Weather, 2 of 3: Add a city. Opens the island hub.'));
     env.feed.publish('island-glance', glance({ page: 'weather', hasCity: true, weather: null }));
-    await waitFor(() => expect(pill()?.getAttribute('aria-label')).toBe('Weather, 2 of 2: Unavailable. Opens the island hub.'));
+    await waitFor(() => expect(pill()?.getAttribute('aria-label')).toBe('Weather, 2 of 3: Unavailable. Opens the island hub.'));
     expect(pill()!.getAttribute('aria-label')).not.toMatch(/NaN|undefined|null/);
   });
 
@@ -742,7 +742,7 @@ describe('weather glance', () => {
     expect(glanceText()).toContain('Song');
     env.feed.publish('media', media({ status: 'paused' }));
     await waitFor(() => expect(glanceText()).toContain('Paused'));
-    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 2: Paused Song by Artist. Opens the island hub.');
+    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 3: Paused Song by Artist. Opens the island hub.');
   });
 
   it('keeps the play button on the weather page while a session exists, and drops it when idle', async () => {
@@ -770,7 +770,7 @@ describe('keyboard paging', () => {
     await waitFor(() => expect(pageOf()).toBe('weather'));
     expect(pageCalls()).toEqual([{ page: 'weather' }]);
     expect(activePip()).toBe(1);
-    expect(pill()!.getAttribute('aria-label')).toMatch(/^Weather, 2 of 2: 18 degrees, cloudy\./);
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Weather, 2 of 3: 18 degrees, cloudy\./);
     await key('ArrowLeft');
     await waitFor(() => expect(pageOf()).toBe('media'));
     await key('ArrowDown');
@@ -786,10 +786,10 @@ describe('keyboard paging', () => {
     await waitFor(() => expect(pill()).toBeTruthy());
     env.ipc.reset();
     expect(await key('End')).toBe(false);
-    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await waitFor(() => expect(pageOf()).toBe('news'));
     expect(await key('Home')).toBe(false);
     await waitFor(() => expect(pageOf()).toBe('media'));
-    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'media']);
+    expect(pageCalls().map((call) => call.page)).toEqual(['news', 'media']);
   });
 
   it('clamps at both ends with no wrap and no set_island_page for a no-op', async () => {
@@ -802,13 +802,13 @@ describe('keyboard paging', () => {
     expect(pageOf()).toBe('media');
     expect(pageCalls()).toEqual([]);
     await key('End');
-    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await waitFor(() => expect(pageOf()).toBe('news'));
     await key('ArrowRight');
     await key('End');
     await key('ArrowDown');
     await settle(40);
-    expect(pageOf()).toBe('weather');
-    expect(pageCalls()).toEqual([{ page: 'weather' }]);
+    expect(pageOf()).toBe('news');
+    expect(pageCalls()).toEqual([{ page: 'news' }]);
   });
 
   it('other keys and modified arrows do not page and are not swallowed', async () => {
@@ -844,6 +844,30 @@ describe('keyboard paging', () => {
     await key('ArrowLeft');
     await settle(40);
     expect(pill()).toBeTruthy();
+  });
+});
+
+describe('news page', () => {
+  it('page 3 shows the cached headline, names it in full, has the News glyph and a third active pip', async () => {
+    await mount({ glance: glance({ page: 'news', news: { headline: 'Council approves the harbour tunnel plan after a long debate', outlet: 'Northwind Daily' } }) });
+    await waitFor(() => expect(pageOf()).toBe('news'));
+    expect(glanceText()).toContain('Council approves the harbour tunnel plan');
+    expect(pill()!.getAttribute('aria-label')).toBe('News, 3 of 3: Council approves the harbour tunnel plan after a long debate. Opens the island hub.');
+    expect(activePip()).toBe(2);
+  });
+
+  it('without a cached feed the glance reads Top stories (and nothing is fetched)', async () => {
+    await mount({ glance: glance({ page: 'news', news: null }) });
+    await waitFor(() => expect(pageOf()).toBe('news'));
+    expect(glanceText()).toContain('Top stories');
+    expect(pill()!.getAttribute('aria-label')).toBe('News, 3 of 3: Top stories. Opens the island hub.');
+    expect(count('news_feed')).toBe(0);
+  });
+
+  it('a payload without the news field still renders the fallback', async () => {
+    await mount({ glance: glance({ page: 'news' }) });
+    await waitFor(() => expect(pageOf()).toBe('news'));
+    expect(pill()!.getAttribute('aria-label')).toBe('News, 3 of 3: Top stories. Opens the island hub.');
   });
 });
 
@@ -892,7 +916,7 @@ describe('live region', () => {
     expect(live.getAttribute('aria-live')).toBe('polite');
     expect(liveText()).toBe('');
     await key('ArrowRight');
-    await waitFor(() => expect(liveText()).toBe('Weather, 2 of 2: 18 degrees, cloudy'));
+    await waitFor(() => expect(liveText()).toBe('Weather, 2 of 3: 18 degrees, cloudy'));
     expect(liveText()).not.toMatch(/Opens the island hub/);
   });
 
@@ -978,7 +1002,7 @@ describe('shared page sync and the lead rule', () => {
     await waitFor(() => expect(pageOf()).toBe('weather'));
     await key('ArrowLeft');
     await waitFor(() => expect(pageOf()).toBe('media'));
-    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 2: Nothing playing. Opens the island hub.');
+    expect(pill()!.getAttribute('aria-label')).toBe('Media, 1 of 3: Nothing playing. Opens the island hub.');
     expect(glanceText()).toContain('Nothing playing');
   });
 });
@@ -1105,7 +1129,7 @@ describe('quick back-and-forth paging and echoes', () => {
     // The panel pages to Weather: the pill must follow, not stay pinned to its own last step.
     env.feed.publish('island-glance', glance({ page: 'weather' }));
     await waitFor(() => expect(pageOf()).toBe('weather'));
-    expect(pill()!.getAttribute('aria-label')).toMatch(/^Weather, 2 of 2/);
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Weather, 2 of 3/);
     expect(activePip()).toBe(1);
   });
 
@@ -1124,7 +1148,7 @@ describe('quick back-and-forth paging and echoes', () => {
     watch.disconnect();
     expect(pageOf()).toBe('media');
     expect(seen.at(-1) ?? 'media').toBe('media');
-    expect(pill()!.getAttribute('aria-label')).toMatch(/^Media, 1 of 2/);
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Media, 1 of 3/);
     // and the shared value stays authoritative afterwards
     env.feed.publish('island-glance', glance({ page: 'weather' }));
     await waitFor(() => expect(pageOf()).toBe('weather'));

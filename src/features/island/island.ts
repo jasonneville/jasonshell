@@ -3,6 +3,7 @@
 // TopBarIslandPill.svelte and IslandPanelSurface.svelte own those.
 import type { MediaSession } from '../../ipc/bindings.js';
 import type { IslandTab } from './carousel.js';
+import { newsGlanceSay, newsGlanceText, parseNewsGlance, type NewsGlance } from './newsFormat.js';
 import { conditionFromCode, conditionLabel, formatTemp, resolveUnits, tempValue, type Units } from './weatherModel.js';
 
 /** CPU or memory at or above this whole percent turns the pill and the panel ring into an alert. */
@@ -132,6 +133,8 @@ export interface IslandGlanceContext {
   session: MediaSession | null;
   hasCity: boolean;
   weather: IslandGlanceWeatherLike | null;
+  /** The last fetched News feed's top story (never fetched for the glance); absent or null reads "Top stories". */
+  news?: NewsGlance | null;
   /** Already resolved (`auto` is decided by the caller with `resolveUnits`). */
   units: Units;
 }
@@ -158,6 +161,7 @@ const weatherWord = (reading: IslandWeatherReading) => conditionLabel(conditionF
 
 /** What the glance says, for the accessible name and the live region. */
 export function islandGlanceSay(page: IslandTab, ctx: IslandGlanceContext): string {
+  if (page === 'news') return newsGlanceSay(ctx.news);
   if (page === 'weather') {
     if (!ctx.hasCity) return 'Add a city';
     const reading = weatherReading(ctx.weather);
@@ -184,6 +188,7 @@ export interface IslandGlanceText {
 
 /** The visible glance pieces of a page. Never a percentage, NaN or undefined. */
 export function islandGlanceText(page: IslandTab, ctx: IslandGlanceContext): IslandGlanceText {
+  if (page === 'news') return newsGlanceText(ctx.news);
   if (page === 'weather') {
     if (!ctx.hasCity) return { main: '', secondary: 'Add a city', prefix: '', short: '' };
     const reading = weatherReading(ctx.weather);
@@ -203,7 +208,7 @@ export function islandGlanceText(page: IslandTab, ctx: IslandGlanceContext): Isl
   };
 }
 
-const PAGE_TITLES: Record<IslandTab, string> = { media: 'Media', weather: 'Weather' };
+const PAGE_TITLES: Record<IslandTab, string> = { media: 'Media', weather: 'Weather', news: 'News' };
 
 const position = (page: IslandTab, pages: readonly IslandTab[]) => `${PAGE_TITLES[page] ?? 'Media'}, ${Math.max(0, pages.indexOf(page)) + 1} of ${pages.length}`;
 
@@ -235,15 +240,17 @@ export interface IslandGlanceFrame {
   units: Units;
   hasCity: boolean;
   weather: IslandGlanceWeatherLike | null;
+  /** The cached top story, or null (no feed yet). */
+  news: NewsGlance | null;
 }
 
 /** Reads an `island-glance` payload defensively: a bad page is null (keep the last one), bad units resolve as `auto`. */
 export function parseIslandGlance(value: unknown, locale: string): IslandGlanceFrame | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  const page = record.page === 'media' || record.page === 'weather' ? record.page : null;
+  const page = record.page === 'media' || record.page === 'weather' || record.page === 'news' ? record.page : null;
   const pref = record.units === 'metric' || record.units === 'imperial' ? record.units : 'auto';
   const weather = typeof record.weather === 'object' && record.weather !== null && !Array.isArray(record.weather)
     ? (record.weather as IslandGlanceWeatherLike) : null;
-  return { page, units: resolveUnits(pref, locale), hasCity: record.hasCity === true, weather };
+  return { page, units: resolveUnits(pref, locale), hasCity: record.hasCity === true, weather, news: parseNewsGlance(record.news) };
 }

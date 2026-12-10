@@ -366,7 +366,8 @@ test('parseWeatherState drops duplicate ids (first wins) and malformed cities', 
 test('parseWeatherState repairs bad units, lastTab and dangling ids', () => {
   assert.equal(parseWeatherState(state({ units: 'kelvin' })).units, 'auto');
   assert.equal(parseWeatherState(state({ units: null })).units, 'auto');
-  assert.equal(parseWeatherState(state({ lastTab: 'news' })).lastTab, 'media');
+  assert.equal(parseWeatherState(state({ lastTab: 'news' })).lastTab, 'news');
+  assert.equal(parseWeatherState(state({ lastTab: 'maps' })).lastTab, 'media');
   assert.equal(parseWeatherState(state({ lastTab: 7 })).lastTab, 'media');
   const dangling = parseWeatherState(state({ cities: [city(1)], defaultCityId: 'om:404', activeCityId: 'om:405' }));
   assert.equal(dangling.defaultCityId, null);

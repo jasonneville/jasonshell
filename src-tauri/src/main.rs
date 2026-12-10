@@ -63,6 +63,7 @@ mod native_release;
 #[path = "native_release_tests.rs"]
 mod native_release_tests;
 mod network_card;
+mod news;
 mod notification_center;
 mod observability;
 mod panel_geometry;

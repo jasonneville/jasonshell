@@ -40,6 +40,30 @@ describe('island renderer source guard', () => {
     for (const file of sources) expect(strip(readFileSync(file, 'utf8')), file).not.toMatch(pattern);
   });
 
+  // Plan 8.1: article blocks and feed text render from typed data only. No News component (or the News tab) may render HTML.
+  it('News components render no HTML from data: no {@html and no innerHTML in News*.svelte or IslandNewsTab.svelte', () => {
+    const news = walk(join(root, 'src/components/island'), '.svelte').filter((file) => /[\\/](?:News[^\\/]*|IslandNewsTab)\.svelte$/.test(file));
+    const names = news.map((file) => file.replace(/\\/g, '/').split('/').pop());
+    for (const name of ['IslandNewsTab.svelte', 'NewsStoryRow.svelte', 'NewsClusterCard.svelte', 'NewsStoryMenu.svelte', 'NewsFullCoverage.svelte', 'NewsFollowing.svelte', 'NewsReader.svelte', 'NewsReaderTextMenu.svelte']) {
+      expect(names, name).toContain(name);
+    }
+    for (const file of news) {
+      const text = readFileSync(file, 'utf8');
+      expect(text, file).not.toMatch(/\{@html/);
+      expect(text, file).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/);
+    }
+    for (const file of ['newsController.svelte.ts', 'newsView.ts', 'newsKeys.ts'].map((name) => join(root, 'src/components/island', name)).filter(existsSync)) {
+      expect(readFileSync(file, 'utf8'), file).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/);
+    }
+  });
+
+  it('news work goes through the dedicated news commands and images arrive as bytes (news_image), never as URLs', () => {
+    const text = sources.map((file) => readFileSync(file, 'utf8')).join('\n');
+    for (const name of ['newsFeed', 'newsArticle', 'newsOpenOriginal', 'newsCopyLink', 'saveNewsState']) expect(text, name).toMatch(new RegExp(`IPC_COMMANDS\\.${name}\\b`));
+    expect(text).toMatch(/newsImage\(/);
+    expect(text).toMatch(/URL\.createObjectURL/);
+  });
+
   it('weather work goes through the three dedicated commands', () => {
     const text = sources.map((file) => readFileSync(file, 'utf8')).join('\n');
     expect(text).toMatch(/saveWeatherState/);
@@ -97,6 +121,20 @@ describe('container query thresholds match the TypeScript tiers', () => {
     expect([...numbers].every((value) => [517, 518, 677, 678, 1037, 1038].includes(value)), `thresholds used: ${[...numbers].join(', ')}`).toBe(true);
     expect(numbers.has(678), 'a 678 query').toBe(true);
     expect(numbers.has(1038), 'a 1038 (xwide, three-column) query').toBe(true);
+  });
+
+  // Plan 2.4: the News tab uses the same three content-box thresholds. Home is one column below 678, two from 678 (wide) and
+  // three from 1038 (xwide), with sticky column labels; the side padding grows at 518 (medium).
+  it('the News tab has a rule at each tier (518 / 678 / 1038) and its Home grid has two then three columns', () => {
+    const tab = readFileSync(join(root, 'src/components/island/IslandNewsTab.svelte'), 'utf8');
+    for (const width of [constant('TIER_MEDIUM_MIN'), constant('TIER_WIDE_MIN'), constant('TIER_XWIDE_MIN')]) {
+      expect(tab, `${width}px`).toContain(`@container island (min-width: ${width}px)`);
+    }
+    expect(tab).toMatch(/@container island \(min-width: 678px\)[\s\S]*?\.news-cols \{[\s\S]*?grid-template-columns: minmax\(0, 1\.2fr\) minmax\(0, 1fr\)/);
+    expect(tab).toMatch(/@container island \(min-width: 1038px\)[\s\S]*?\.news-cols \{[\s\S]*?grid-template-columns: minmax\(0, 1\.25fr\) minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+    expect(tab).toMatch(/position: sticky/);
+    const news = queries().filter(({ file }) => /[\\/](?:News[^\\/]*|IslandNewsTab)\.svelte$/.test(file));
+    expect(news.length).toBeGreaterThanOrEqual(3);
   });
 
   it('no media or viewport query decides the tier (the window is not the container)', () => {

@@ -1,6 +1,6 @@
 # Island News tab: implementation handoff
 
-Status: approved design, not started. Visual reference: `docs/mockups/island-news-tab-final.html`. Open it, use **Show component names**, and match the names in section 4. Earlier explorations, for history only: `docs/mockups/island-news-tab-mockups.html`, `-v2.html` and `-v3.html`.
+Status: implemented (P1 + P2; P3-A, P3-B and P3-C1 backend/model/controller done, P3-B Following UI done, P3-D pending). Where this document and the source differ, the source wins; see "Implementation reconciliation" at the end of section 13 and `docs/architecture/island-news.md`. Visual reference: `docs/mockups/island-news-tab-final.html`. Open it, use **Show component names**, and match the names in section 4. Earlier explorations, for history only: `docs/mockups/island-news-tab-mockups.html`, `-v2.html` and `-v3.html`.
 
 This document is written for an agent with no prior context. Read it in full, then read the files in section 14 before editing. Runtime source and tests outrank this document. If they disagree, follow the source and fix this file.
 
@@ -233,7 +233,7 @@ After a menu change, For you re-ranks **only rows below the acted row**, so the 
 | State | UI |
 |---|---|
 | loading | Skeleton hero and lines, `aria-busy`, with the source and headline already shown |
-| unsupported (couldn't extract) | Hero, source and headline, then NewsReaderFallback: "This story can't be shown here", "{Outlet} uses a page layout the reader can't simplify." Buttons: **Back to stories** (primary) and **Open in browser** |
+| unsupported (couldn't extract) | Hero, source and headline, then NewsReaderFallback: "This story can't be shown here", "The reader can't show stories from {Outlet}. Open the original to read it." (one neutral wording for both policy and extraction failure). Buttons: **Back to stories** (primary) and **Open in browser** |
 | paywall | Hero, head, dek and the first paragraph fading out (`aria-hidden`), then "{Outlet} keeps this story for subscribers". Same two buttons |
 | error (offline or timeout) | Same card with "Couldn't load this story" and **Try again** in place of Back as the primary action |
 
@@ -462,7 +462,7 @@ After each successful feed build, store `{ headline, outlet }` of `topStories()[
 1. **Fetch** the story link: allowlisted host, 3 MiB cap, same redirect policy.
 2. **Paywall checks** run before extraction:
    - HTTP 401, 402 or 403;
-   - JSON-LD with `isAccessibleForFree: false`;
+   - JSON-LD with `isAccessibleForFree: false` (ignored for outlets with `ignore_jsonld_paywall`, The Verge only; see section 15);
    - a per-outlet marker selector in `outlets.rs`.
 
    Any of these gives `status: "paywall"` with the title, byline and dek, and at most the first paragraph.
@@ -843,6 +843,19 @@ In P1, before the reader exists, a row click opens Full coverage for multi-sourc
 
 13.5 **Parser crates.** XML (for example `quick-xml`) and HTML (for example `html5ever` or `scraper`) are new dependencies; confirm them.
 
+### Decisions taken and implementation reconciliation
+
+- **13.1 taken:** allowlist is BBC News, NPR, The Guardian, Ars Technica, The Verge, NASA, ESPN. Licensing of each outlet's RSS and extraction terms is still a pending human check. **Overridden by the user's P3 decision (section 15):** `extract` is now `true` for every outlet (it was `false` for all until licensing was confirmed); the flag mechanism stays as the policy switch, and for an outlet with it off the reader offers only the feed summary and Open in browser. Paywalls are still never worked around.
+- **13.2:** superseded by P3-B (section 15): the user may add up to five outlets by feed address.
+- **13.3 taken:** Local uses the Weather default city (else the first saved city) mapped to a region feed; Local is hidden when none matches.
+- **13.4 taken:** `news_image` and its proxy ship with the P1 backend.
+- **13.5 taken:** `quick-xml` and `scraper` (html5ever) are the parser crates.
+- **Toast:** NewsToast uses the panel's single polite live region; it has no separate `role=status` (this supersedes section 3.7).
+- **Pause learning** keeps a fixed label ("Pause learning") and exposes state with `aria-pressed`.
+- **No gradients:** repo policy forbids them; the pill wash and surfaces use solid fills and inset shadows (this supersedes the gradient wash in 3.13).
+- **Caption floor:** the smallest text is 12px (the 11px source line in 3.3 is 12px).
+- **Inline article links** are shown as label plus host and are not clickable; the address never reaches the renderer (this supersedes the link handling in 5.8).
+
 ## 14. Pointers
 
 **Mockup:** `docs/mockups/island-news-tab-final.html`.
@@ -857,3 +870,22 @@ In P1, before the reader exists, a row click opens Full coverage for multi-sourc
 | Backend pattern | `src-tauri/src/weather.rs`, `src-tauri/src/weather_radar.rs`, `src-tauri/src/island_glance.rs`, `src-tauri/src/island_glance/policy.rs`, `src-tauri/src/island_panel.rs`, `src-tauri/src/ui_state.rs`, `src-tauri/src/ipc/error.rs`, `src-tauri/src/ipc/policy.rs`, `src-tauri/src/ipc/blocking.rs`, `src-tauri/src/ipc/bindings.rs`, `src-tauri/src/graceful_exit.rs`, `src-tauri/src/search_panel.rs`, `src-tauri/src/main.rs`, `src-tauri/src/contracts.rs`, `src-tauri/build.rs`, `src-tauri/ipc/commands.json`, `src-tauri/capabilities/generated/island-panel.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` |
 | Tests to copy | `tests/components/island-source-guard.test.ts`, `tests/components/island-weather-tab.test.ts`, `tests/components/island-panel-carousel.test.ts`, `tests/components/top-bar-island-pill.test.ts`, `tests/weatherWiring.test.mjs`, `tests/weatherUiState.test.mjs`, `tests/weatherModel.test.mjs`, `tests/islandPanelLayout.test.mjs`, `tests/browser/specs/island-carousel.spec.mjs`, `tests/browser/specs/top-bar-island.spec.mjs`, `tests/browser/island-panel/main.ts`, `tests/browser/support/mockRustUiState.ts`, `src-tauri/src/weather_tests.rs`, `src-tauri/src/ui_state_weather_tests.rs`, `src-tauri/tests/weather_wiring.rs`, `src-tauri/tests/island_panel_wiring.rs`, `src-tauri/tests/island_glance_policy.rs`, `src-tauri/src/ipc/auth_guard_tests.rs`, `src-tauri/src/ipc/inventory_guard_tests.rs` |
 | Docs | `master_spec.md` ("Island pill and panel"), `README.md`, `docs/architecture/island-weather-radar.md`, `scripts/docs-check.mjs`, `scripts/bindings.mjs`, `scripts/run-browser-tests.mjs` |
+
+---
+
+## 15. P3 acceptance criteria (added before work starts, per section 12)
+
+User decision (overrides 13.1 policy flags): articles must open in the in-panel reader. Extraction is enabled for every outlet. No paywall circumvention: paywalled pages still show the paywall card.
+
+User decision (2026-12-10): The Verge stories must open in the reader. Its JSON-LD `isAccessibleForFree: false` is on nearly every page, so a per-outlet flag `ignore_jsonld_paywall` (`outlets.rs`, true for The Verge only) makes that one marker non-decisive for it. HTTP 401-403 and per-outlet marker selectors still give the paywall card; the marker on any other outlet still does; a Verge page with a body under the minimum text falls down the ladder (feed text, then summary). No cookie/header tricks or archive services.
+
+| # | Criterion | Test |
+|---|---|---|
+| P3-A1 | Every outlet has `extract: true`. Reader tries, in order: page extraction, then article text embedded in the feed item (`content:encoded` or Atom `content`), then the feed summary shown as a short reader page with **Open in browser**. "Unsupported" is shown only when all three yield nothing | `news_tests.rs` fixtures per outlet layout (JSON-LD, `<article>`, density, JS shell with embedded feed content) |
+| P3-A2 | Extraction survives real layouts: reader sends a plain browser-like `Accept`/`Accept-Language` and the fixed UA, follows only same-host https redirects, reads `__NEXT_DATA__` / JSON-LD `articleBody` when the DOM has no article text | Rust fixtures |
+| P3-A3 | Row click opens the reader for every story in the browser fixture; the "can't be shown" card is rare and always offers Open in browser | E2E |
+| P3-B1 | Following gets "Add an outlet": the user pastes an https feed URL. Rust (`news_add_outlet`) validates it: https, port 443, no userinfo, no IP literal, no localhost/private/link-local/loopback resolution (checked at add time and again at each fetch), feed parses within the 512 KiB cap. Article hosts = the feed host plus subdomains of its registrable domain; links elsewhere are dropped **Implemented 2026-12-09 (Rust, model, controller; the Following "Add an outlet" UI is done).** `src-tauri/src/news/custom.rs`, `news_custom_tests.rs`. The DNS check runs inside the client's resolver, so the address checked is the address connected to; residual risks are listed in the threat review. A feed needs at least one story from the last 48 hours on its own domain. | `news_tests.rs`, `news_wiring.rs`, component, E2E |
+| P3-B2 | At most 5 custom outlets. `news_remove_outlet` removes one. Custom outlets live in the `news` section as `customOutlets: [{id, name, feedUrl}]` (id = `u` + 8 hex of sha256(feedUrl)); validation rejects bad shapes, over-cap and duplicates; the renderer never receives or sends another URL **Implemented 2026-12-09.** The renderer does read the saved entries (name and address) through the `ui-state` feed, as it does every section, but only `news_add_outlet` (the typed address) and `news_remove_outlet` (an id) change them: `save_news_state` keeps the saved list whatever it sends. Controller: `addOutlet(url)`, `removeOutlet(id)` (Undo re-adds the address). | `ui_state_news_tests.rs`, `newsModel` tests |
+| P3-B3 | Threat review: recorded in `docs/architecture/island-news.md` (SSRF by DNS rebinding, redirect, size, XML, link host spoofing). Custom outlets use the same client, caps and DOCTYPE rejection **Implemented 2026-12-09** (`docs/architecture/island-news.md`, "P3-B threat review"). | doc + Rust tests |
+| P3-C1 | Extra regions: region table extended (at least Canada, Australia, Ireland, India, Germany-English, plus existing UK nations and US); Local hidden when no city or no feed **Implemented 2026-12-09:** CBC (Canada), ABC News (Australia), RTE News (Ireland), The Hindu (India), Deutsche Welle (Germany, English) in `REGION_OUTLETS`; every feed URL was fetched live and answered 200 with a valid feed under 512 KiB. | `news_tests.rs` |
+| P3-D1 | Keyboard shortcuts on the News tab, ignored in editable fields, with modifiers, and while a menu or popover is open: `j`/`k` next/previous row, `m` open the focused row's menu, `r` refresh, `[` / `]` previous/next pill. Listed in Following under "Keyboard" | component + E2E |

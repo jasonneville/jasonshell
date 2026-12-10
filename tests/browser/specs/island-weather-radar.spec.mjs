@@ -85,7 +85,7 @@ for (const [w, h, tier] of [[760, 900, 'wide'], [1000, 1100, 'wide'], [1400, 100
       await page.keyboard.press('Escape');
       await page.getByTestId('weather-radar-credit').waitFor({ state: 'hidden' });
       assert.equal(await credits.getAttribute('aria-expanded'), 'false');
-      assert.ok(await page.getByRole('dialog', { name: 'Media and weather' }).isVisible(), 'Escape closed the credit, not the panel');
+      assert.ok(await page.getByRole('dialog', { name: 'Island hub' }).isVisible(), 'Escape closed the credit, not the panel');
       const m = await fits(page);
       assert.equal(m.overflow, false, 'no scrolling');
       assert.equal(m.inside, true, 'the card lies inside the window');

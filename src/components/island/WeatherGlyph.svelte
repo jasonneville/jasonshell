@@ -1,7 +1,7 @@
 <script lang="ts" module>
   export type GlyphName =
     | 'clear' | 'night' | 'partly' | 'partly-night' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm'
-    | 'media' | 'weather' | 'chevron-left' | 'chevron-right' | 'star' | 'star-outline' | 'up' | 'down' | 'close'
+    | 'media' | 'weather' | 'news' | 'chevron-left' | 'chevron-right' | 'star' | 'star-outline' | 'up' | 'down' | 'close'
     | 'search' | 'offline' | 'plus' | 'drop'
     | 'm-temp' | 'm-precip' | 'm-wind' | 'm-uv' | 'm-hum' | 'm-aqi' | 'm-cloud' | 'm-radar';
 </script>
@@ -65,6 +65,10 @@
     <path class="stroke" d="M6 12.5V4l7-1.5v8" />
     <circle cx="4.5" cy="12.5" r="1.8" fill="currentColor" />
     <circle cx="11.5" cy="11" r="1.8" fill="currentColor" />
+  {:else if name === 'news'}
+    <path class="stroke" d="M3 3.5h8v9H4.5A1.5 1.5 0 0 1 3 11z" />
+    <path class="stroke" d="M11 6h2v5.5a1 1 0 0 1-1 1" />
+    <path class="stroke" d="M5 6h4M5 8h4M5 10h2.5" />
   {:else if name === 'weather'}
     <path class="stroke" d="M4.5 13h7.2a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.4 7.6 2.7 2.7 0 0 0 4.5 13z" />
   {:else if name === 'chevron-left'}

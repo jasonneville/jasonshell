@@ -219,7 +219,7 @@ fn each_enumerated_value_is_accepted() {
     for units in ["auto", "metric", "imperial"] {
         accepted(with(&state(vec![]), "units", json!(units)));
     }
-    for tab in ["media", "weather"] {
+    for tab in ["media", "weather", "news"] {
         accepted(with(&state(vec![]), "lastTab", json!(tab)));
     }
 }
@@ -382,7 +382,7 @@ fn units_and_last_tab_accept_only_their_enumerations() {
         rejected(with(&state(vec![]), "units", bad));
     }
     for bad in [
-        json!("news"),
+        json!("News"),
         json!("Media"),
         json!(""),
         json!(null),

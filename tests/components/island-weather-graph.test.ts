@@ -38,7 +38,7 @@ afterEach(() => {
 
 const flat = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
-const dialog = () => screen.getByRole('dialog', { name: 'Media and weather' });
+const dialog = () => screen.getByRole('dialog', { name: 'Island hub' });
 const tabs = () => within(screen.getByRole('tablist', { name: 'Graph metric' })).getAllByRole('tab');
 const tab = (name: string) => screen.getByRole('tab', { name });
 const selected = () => tabs().filter((node) => node.getAttribute('aria-selected') === 'true').map((node) => node.getAttribute('aria-label') ?? flat(node.textContent));

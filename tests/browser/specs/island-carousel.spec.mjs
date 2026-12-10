@@ -31,7 +31,7 @@ const shot = async (page, name) => {
   mkdirSync(resultsPath('island-carousel'), { recursive: true });
   await page.screenshot({ path: resultsPath('island-carousel', `${name}.png`) });
 };
-const dialog = (page) => page.getByRole('dialog', { name: 'Media and weather' });
+const dialog = (page) => page.getByRole('dialog', { name: 'Island hub' });
 const panelTab = (page, name) => page.getByRole('tablist', { name: 'Panel' }).getByRole('tab', { name });
 const expectSelected = async (page, pattern) => {
   await page.waitForFunction(({ source }) => {
@@ -63,10 +63,11 @@ test('carousel: the panel is one dialog with a Panel tablist, one tabpanel and h
   await withFixture(PANEL, 'structure', VIEWPORT, async ({ page, base }) => {
     await open(page, base, CITIES);
     await dialog(page).waitFor();
-    assert.equal(await page.getByRole('tablist', { name: 'Panel' }).getByRole('tab').count(), 2);
+    assert.equal(await page.getByRole('tablist', { name: 'Panel' }).getByRole('tab').count(), 3);
     assert.equal(await page.getByRole('tabpanel').count(), 1);
     assert.equal(await panelTab(page, /^Media/).getAttribute('title'), 'Media (1)');
     assert.equal(await panelTab(page, /^Weather/).getAttribute('title'), 'Weather (2)');
+    assert.equal(await panelTab(page, /^News/).getAttribute('title'), 'News (3)');
     assert.equal(await panelTab(page, /^Media/).getAttribute('tabindex'), '0');
     assert.equal(await panelTab(page, /^Weather/).getAttribute('tabindex'), '-1');
     assert.equal(await page.getByRole('button', { name: 'Previous: Media' }).count(), 0, 'no previous on the first tab');
@@ -84,7 +85,11 @@ test('carousel: click, neighbour buttons, arrows, digits, Ctrl+Page keys and the
 
     await panelTab(page, /^Weather/).click();
     await expectSelected(page, /^Weather/);
+    await page.getByRole('button', { name: 'Next: News' }).click();
+    await expectSelected(page, /^News/);
     assert.equal(await page.getByTestId('island-carousel-header').getByRole('button', { name: /^Next/ }).count(), 0, 'no next on the last tab');
+    await page.getByRole('button', { name: 'Previous: Weather' }).click();
+    await expectSelected(page, /^Weather/);
     await page.getByRole('button', { name: 'Previous: Media' }).click();
     await expectSelected(page, /^Media/);
     await page.getByRole('button', { name: 'Next: Weather' }).click();
@@ -95,7 +100,11 @@ test('carousel: click, neighbour buttons, arrows, digits, Ctrl+Page keys and the
     await page.keyboard.press('2');
     await expectSelected(page, /^Weather/);
     await page.keyboard.press('3');
+    await expectSelected(page, /^News/);
     await page.keyboard.press('0');
+    await page.keyboard.press('4');
+    await expectSelected(page, /^News/);
+    await page.keyboard.press('Control+PageUp');
     await expectSelected(page, /^Weather/);
     await page.keyboard.press('Control+PageUp');
     await expectSelected(page, /^Media/);
@@ -104,16 +113,20 @@ test('carousel: click, neighbour buttons, arrows, digits, Ctrl+Page keys and the
     await page.keyboard.press('Control+PageDown');
     await expectSelected(page, /^Weather/);
     await page.keyboard.press('Control+PageDown');
-    await expectSelected(page, /^Weather/);
+    await expectSelected(page, /^News/);
+    await page.keyboard.press('Control+PageDown');
+    await expectSelected(page, /^News/);
 
-    await panelTab(page, /^Weather/).focus();
+    await panelTab(page, /^News/).focus();
+    await page.keyboard.press('ArrowLeft');
+    await expectSelected(page, /^Weather/);
+    assert.equal(await isFocused(panelTab(page, /^Weather/)), true, 'focus follows the selection');
     await page.keyboard.press('ArrowLeft');
     await expectSelected(page, /^Media/);
-    assert.equal(await isFocused(panelTab(page, /^Media/)), true, 'focus follows the selection');
     await page.keyboard.press('ArrowLeft');
     await expectSelected(page, /^Media/);
     await page.keyboard.press('End');
-    await expectSelected(page, /^Weather/);
+    await expectSelected(page, /^News/);
     await page.keyboard.press('Home');
     await expectSelected(page, /^Media/);
     await page.keyboard.press('ArrowRight');
@@ -125,10 +138,15 @@ test('carousel: click, neighbour buttons, arrows, digits, Ctrl+Page keys and the
     await settle(page, 320);
     await page.mouse.wheel(0, 120);
     await expectSelected(page, /^Weather/);
-    await page.mouse.wheel(0, -120);
+    await settle(page, 320);
+    await page.mouse.wheel(0, 120);
+    await expectSelected(page, /^News/);
+    await settle(page, 320);
+    await page.mouse.wheel(0, 120);
     await settle(page, 60);
-    await expectSelected(page, /^Weather/);
-    assert.equal(await page.getByRole('tabpanel').count(), 1);
+    await expectSelected(page, /^News/);
+    // One carousel pane (News adds its own section tabpanel inside it: docs/plans/island-news-tab.md 3.12).
+    assert.equal(await page.locator('.island-tabpanel[role="tabpanel"]').count(), 1);
   });
 });
 
@@ -213,7 +231,7 @@ test('weather: renders hero, precipitation line, 24 h graph, five days and four 
     assert.equal(await page.getByTestId('weather-graph-readout').innerText().then((value) => value.replace(/\s+/g, ' ').trim()), 'Now 20° · Feels 18° · Rain');
     assert.equal(await page.getByRole('list', { name: '5-day forecast' }).count(), 1);
     assert.equal(await page.getByRole('list', { name: /^Next \d+ hours$/ }).count(), 0, 'no hour strip in the compact tier');
-    assert.equal(await page.getByRole('dialog', { name: 'Media and weather' }).getAttribute('data-panel-tier'), 'compact');
+    assert.equal(await page.getByRole('dialog', { name: 'Island hub' }).getAttribute('data-panel-tier'), 'compact');
     assert.equal(await page.getByTestId('weather-radar').count(), 0, 'the radar card is not shown by default in the compact tier');
     assert.equal(await page.getByTestId('weather-day').count(), 5);
     for (const [id, label] of [['wind', /Wind/], ['uv', /UV/], ['sun', /Sun(set|rise)/], ['humidity', /Humidity/]]) {
@@ -651,7 +669,7 @@ test('cities: a typed search adds a city, no location control exists, and the ne
     await manager.waitFor({ state: 'detached' });
     await page.getByTestId('weather-temp').waitFor();
     assert.match(await page.getByTestId('weather-city').innerText(), /Springfield/);
-    assert.equal(await page.evaluate(() => document.activeElement !== document.body && !!document.activeElement.closest('[role="dialog"][aria-label="Media and weather"]')), true, 'focus is kept inside the panel (the city button now exists)');
+    assert.equal(await page.evaluate(() => document.activeElement !== document.body && !!document.activeElement.closest('[role="dialog"][aria-label="Island hub"]')), true, 'focus is kept inside the panel (the city button now exists)');
   });
 });
 
@@ -749,6 +767,37 @@ test('persistence: the last tab and the saved cities survive a reload; the panel
     await page.reload();
     await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
     await expectSelected(page, /^Media/);
+  });
+});
+
+test('news tab: opens on the remembered News tab, fetches the feed only there, and persists lastTab through save_weather_state', async () => {
+  await withFixture(PANEL, 'news-tab', VIEWPORT, async ({ page, base }) => {
+    await open(page, base, '?cities=seattle');
+    await dialog(page).waitFor();
+    assert.equal((await calls(page, 'news_feed')).length, 0, 'no fetch while another tab is shown');
+    await panelTab(page, /^News/).click();
+    await expectSelected(page, /^News/);
+    await page.getByTestId('island-news').waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-testid="island-news"]')?.getAttribute('data-feed-state') === 'ready');
+    assert.deepEqual(await calls(page, 'news_feed'), [{ force: false }]);
+    await page.waitForFunction(() => window.fixture.weatherState()?.lastTab === 'news');
+    await page.reload();
+    await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
+    await expectSelected(page, /^News/);
+    assert.equal(await dialog(page).getAttribute('data-tab'), 'news');
+  });
+});
+
+test('news tab: the feed states loading and failed come from the mocked news_feed', async () => {
+  await withFixture(PANEL, 'news-states', VIEWPORT, async ({ page, base }) => {
+    await open(page, base, '?cities=seattle&tab=news&news=loading');
+    await page.waitForFunction(() => document.querySelector('[data-testid="island-news"]')?.getAttribute('data-feed-state') === 'loading');
+    await page.evaluate(() => window.fixture.setNews('ok'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="island-news"]')?.getAttribute('data-feed-state') === 'ready');
+  });
+  await withFixture(PANEL, 'news-failed', VIEWPORT, async ({ page, base }) => {
+    await open(page, base, '?cities=seattle&tab=news&news=failed');
+    await page.waitForFunction(() => document.querySelector('[data-testid="island-news"]')?.getAttribute('data-feed-state') === 'failed');
   });
 });
 

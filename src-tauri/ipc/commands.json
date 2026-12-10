@@ -940,6 +940,70 @@
     "note": "rustGuard wider than callers: terminal-panel."
   },
   {
+    "name": "news_add_outlet",
+    "path": "news::news_add_outlet",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Adds one user-typed outlet. Rust authorizes first and refuses once the exit is accepted; the address must be https on port 443 with no user info, no IP literal and a real public DNS name that resolves only to public addresses (checked in the client's resolver at add time and at every fetch), the feed is fetched with the News client (512 KiB cap, 8 s timeout, same-host https redirects, DOCTYPE rejected), at most five outlets, no duplicates; the write goes through the revision-checked news section update; the reply is the outlet, never another URL; nothing is logged."
+  },
+  {
+    "name": "news_article",
+    "path": "news::news_article",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "One cached story's article for the in-panel reader. Rust authorizes first and refuses once the exit is accepted; the story id must be in the current cache and only that story's own allowlisted https link is fetched (8 s timeout, 3 MiB cap, same-host https redirects, two at a time); the reply is typed blocks, never HTML; nothing about the story or the request is logged or stored."
+  },
+  {
+    "name": "news_copy_link",
+    "path": "news::news_copy_link",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Writes one cached story's own link to the clipboard. The renderer names a story id only and never supplies or receives a URL; refused once the exit is accepted; nothing is logged."
+  },
+  {
+    "name": "news_feed",
+    "path": "news::news_feed",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "The clustered news feed from the fixed outlet allowlist (constant https feed URLs, 512 KiB cap, 8 s timeout, same-host https redirects, four fetches at a time, no cookies). Served from memory when younger than 10 minutes; force is honoured once a minute. Rust authorizes first and refuses once the exit is accepted; stories live in memory only and are dropped 30 minutes after the last view; nothing is logged or stored."
+  },
+  {
+    "name": "news_image",
+    "path": "news::news_image",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "raw_response": "image bytes via tauri::ipc::Response; tauri 2.10 has no specta Type for it, so it is registered in the handler but typed by hand in src/ipc/rawCommands.ts",
+    "note": "Bytes of one registered news image (thumbnail, article image or outlet favicon) by opaque id; the renderer never names a URL. Rust authorizes first and refuses once the exit is accepted, fetches only from the owning outlet's image hosts without cookies, sniffs the type (jpeg, png, webp, gif), checks header dimensions (4096 px, 16 MP) and size caps (1.5 MiB, 64 KiB favicon), and returns the bytes unchanged; nothing is logged or stored."
+  },
+  {
+    "name": "news_open_original",
+    "path": "news::news_open_original",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Opens one cached story's own allowlisted link in the default browser on the interactive worker. The renderer names a story id only, never a URL; refused once the exit is accepted; nothing is logged."
+  },
+  {
+    "name": "news_remove_outlet",
+    "path": "news::news_remove_outlet",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Removes one user-added outlet by id (u plus 8 hex). Rust authorizes first and refuses once the exit is accepted as a guarded mutation; the outlet, its learned weight and its hidden flag leave the news section in one revision-checked write and the in-memory news caches are dropped; no URL crosses IPC; nothing is logged."
+  },
+  {
     "name": "note_search_activation",
     "path": "search::actions::note_search_activation",
     "windows": [
@@ -1318,6 +1382,15 @@
       "bottom-bar"
     ],
     "thread": "async"
+  },
+  {
+    "name": "save_news_state",
+    "path": "news::save_news_state",
+    "windows": [
+      "island-panel"
+    ],
+    "thread": "async",
+    "note": "Writes only the news UI-state section (learned weights, follows, hidden outlets, read ids, reader options; ids and numbers only): shape validated and rejected, never clamped; optional compare-and-swap revision; refused once the exit is accepted; the island panel has no generic UI-state writer."
   },
   {
     "name": "save_quick_commands_settings",

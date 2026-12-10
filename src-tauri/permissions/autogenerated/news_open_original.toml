@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-news-open-original"
+description = "Enables the news_open_original command without any pre-configured scope."
+commands.allow = ["news_open_original"]
+
+[[permission]]
+identifier = "deny-news-open-original"
+description = "Denies the news_open_original command without any pre-configured scope."
+commands.deny = ["news_open_original"]

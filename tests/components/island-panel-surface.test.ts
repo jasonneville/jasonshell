@@ -9,7 +9,7 @@ import { installPanelObserver, setWindowSize, useDefaultWindow } from '../suppor
 
 // Island panel (window `island-panel`, src/components/IslandPanelSurface.svelte). Rust owns the data; the surface follows
 // the `media` and `system-status` feeds only while open.
-//  * role="dialog" named "Media and weather" (carousel: Media + Weather tabs, see island-panel-carousel.test.ts); the media
+//  * role="dialog" named "Island hub" (carousel: Media + Weather tabs, see island-panel-carousel.test.ts); the media
 //    card below is the Media tabpanel and keeps every behaviour it had. `island-panel:open` starts the feeds, `island-panel:closed` and unmount
 //    release them (no subscription before the first open).
 //  * Media card: art tile `data-testid="island-art"` (first letter of the app name), title, "Artist · Album" (album and
@@ -53,7 +53,7 @@ afterEach(() => {
 
 const calls = (command: string) => ipc.callsOf(command as never);
 const args = (command: string) => ipc.argsOf(command as never);
-const dialog = () => screen.getByRole('dialog', { name: 'Media and weather' });
+const dialog = () => screen.getByRole('dialog', { name: 'Island hub' });
 const ring = (kind: 'cpu' | 'ram') => screen.getByTestId(`island-ring-${kind}`);
 const button = (name: string) => within(dialog()).getByRole('button', { name }) as HTMLButtonElement;
 // The carousel header adds its own buttons ("Next: Weather"); the transport lives in the Media tabpanel.

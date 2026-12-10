@@ -274,7 +274,7 @@ export function parseWeatherState(value: unknown): WeatherState {
     defaultCityId: known(value.defaultCityId),
     activeCityId: known(value.activeCityId),
     units: value.units === 'metric' || value.units === 'imperial' ? value.units : 'auto',
-    lastTab: value.lastTab === 'weather' ? 'weather' : 'media'
+    lastTab: (value.lastTab === 'weather' || value.lastTab === 'news' ? value.lastTab : 'media') as WeatherState['lastTab']
   };
   const split = parseRadarSplit(value.radarSplit);
   // Absent (never null) when unset, so a legacy state and a never-resized state are the same value on the wire.

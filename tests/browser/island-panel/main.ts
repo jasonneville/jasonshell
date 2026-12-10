@@ -13,6 +13,7 @@ import { EVENTS } from '../../../src/ipc/events.js';
 // wins (`??=`), and tests/movablePanelWiring.test.mjs pins that it exists in the generated bindings.
 (EVENTS as Record<string, string>).panelGeometryPlaced ??= 'panel-geometry:placed';
 import { LONDON, SEATTLE, TOKYO, forecastFor, geocode, numberedCity, weatherFailure, weatherState } from '../../support/weatherFixtures';
+import { PNG_1X1, newsArticle, newsFailure, newsFeed, newsState } from '../../support/newsFixtures';
 
 // Island panel journey: the PRODUCTION IslandPanelSurface behind the real @tauri-apps/api transport, as window `island-panel`.
 // Mocked: the `media` and `system-status` feeds (frames pushed by the spec through `window.fixture`) and every command (recorded
@@ -28,6 +29,17 @@ import { LONDON, SEATTLE, TOKYO, forecastFor, geocode, numberedCity, weatherFail
 //   behaviour (switchable at runtime with `fixture.setForecast(mode)`); `?aqi=null` drops the air quality; `?searchDelay=<ms>`.
 //   `fixture.weatherState()` returns the stored section value, `fixture.calls('weather_forecast' | 'weather_search_cities' |
 //   'save_weather_state')` the recorded arguments.
+// News tab (`?tab=news` opens on it): `news_feed` answers by `?news=ok|offline|failed|empty|loading|stale|partial|garbage|nolocal`
+//   (`loading` never answers until `fixture.setNews(mode)` is called; `stale` is the previous feed with `stale: true`; `partial` lists a
+//   failed outlet; also switchable at runtime with `fixture.setNews(mode)`). `news_article` answers by `?article=ok|partial|mixed|paywall|
+//   unsupported|offline|slow` (`partial` = the feed summary only, with `partial: true`; `mixed` = full, partial and a rare unsupported
+//   by story id; runtime `fixture.setArticle(mode)`), `news_image` a 1x1 PNG, `news_open_original` / `news_copy_link` only record.
+//   `?newsState=<json>` seeds the saved `news` section; `fixture.newsState()` returns it; `fixture.calls('news_feed' | 'news_article' |
+//   'news_image' | 'news_open_original' | 'news_copy_link' | 'save_news_state' | 'news_add_outlet' | 'news_remove_outlet')` the recorded
+//   arguments. `news_add_outlet(feedUrl)` and `news_remove_outlet(outletId)` are answered by the fake Rust in
+//   tests/browser/support/mockRustUiState.ts (they write the saved `customOutlets`): the address picks the outcome (not https or a
+//   host containing "blocked" = invalidInput, "unreachable" = unreachable, "notafeed" = notAFeed, "slow" = 1.5 s, a repeat =
+//   duplicateOutlet, a sixth = tooManyOutlets); the feed then lists the saved custom outlets as `custom: true`.
 // Movable + resizable panel: `set_panel_geometry { request: { centerX, width, height, commit } }` is answered by the fake Rust
 // in tests/browser/support/fakePanelGeometry.ts (clamps like the contract, rejects malformed requests with `invalid`, which the spec
 // treats as a defect). Accepted requests are in `fixture.requests()`, rejected ones in `fixture.rejected()`, the committed record in
@@ -68,11 +80,11 @@ const seededCities = cityParam === 'ten'
   : (cityParam ?? '').split(',').map((name) => CITY_BY_NAME[name.trim() as keyof typeof CITY_BY_NAME]).filter(Boolean);
 // `?radarSplit=<n>` seeds the saved radar / graph split (any number, so 0 / 1.5 exercise the invalid-value path).
 const seededSplit = params.get('radarSplit');
-if (seededCities.length || params.get('tab') === 'weather' || params.get('units') || seededSplit !== null) {
+if (seededCities.length || params.get('tab') === 'weather' || params.get('tab') === 'news' || params.get('units') || seededSplit !== null) {
   seedSectionOnce('weather', weatherState({
     cities: seededCities,
     units: (params.get('units') as 'auto' | 'metric' | 'imperial' | null) ?? 'metric',
-    lastTab: params.get('tab') === 'weather' ? 'weather' : 'media',
+    lastTab: params.get('tab') === 'weather' ? 'weather' : params.get('tab') === 'news' ? 'news' : 'media',
     ...(seededSplit !== null ? { radarSplit: Number(seededSplit) } : {})
   }));
 }
@@ -117,6 +129,36 @@ async function mapResource(url: string): Promise<ArrayBuffer | Uint8Array> {
   throw { code: 'invalid', message: `unexpected map resource ${url}` };
 }
 let forecastMode = params.get('forecast') ?? 'ok';
+// News fixtures: see the header comment (`?news=`, `?article=`, `?newsState=`).
+let newsMode = params.get('news') ?? 'ok';
+let articleMode = params.get('article') ?? 'ok';
+/** What Rust returns when only the feed summary could be shown: status ok, `partial`, one paragraph (plan 15, P3-A1). */
+const PARTIAL_ARTICLE = {
+  partial: true,
+  byline: null,
+  dek: null,
+  summary: [],
+  readMinutes: 1,
+  blocks: [{ kind: 'paragraph' as const, spans: [{ kind: 'text' as const, text: 'The council approved the tunnel plan on Tuesday after a long debate about cost and traffic.' }] }]
+};
+let releaseNews: Array<() => void> = [];
+const seededNews = params.get('newsState');
+if (seededNews) seedSectionOnce('news', newsState(JSON.parse(seededNews)));
+const newsAnswer = (): unknown => {
+  const nowMs = Date.now();
+  const saved = (uiState().section('news') as { value: { customOutlets?: Array<{ id: string; name: string }> } | null } | null)?.value;
+  const customOutlets = (saved?.customOutlets ?? []).map(({ id, name }) => ({ id, name }));
+  switch (newsMode) {
+    case 'offline': throw newsFailure('offline');
+    case 'failed': throw newsFailure('badResponse');
+    case 'garbage': return { stories: 'none' };
+    case 'empty': return newsFeed({ nowMs, only: [], customOutlets });
+    case 'stale': return newsFeed({ nowMs: nowMs - 25 * 60_000, stale: true, customOutlets });
+    case 'partial': return newsFeed({ nowMs, failedOutlets: ['orbit'], customOutlets });
+    case 'nolocal': return newsFeed({ nowMs, localRegion: null, only: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14], customOutlets });
+    default: return newsFeed({ nowMs, customOutlets });
+  }
+};
 const searchDelay = Number(params.get('searchDelay') ?? 0);
 const offsets: Array<[number, number, string]> = [[SEATTLE.latitude, -28800, SEATTLE.timezone], [TOKYO.latitude, 32400, TOKYO.timezone], [LONDON.latitude, 0, LONDON.timezone]];
 
@@ -165,6 +207,25 @@ mockIPC((command, args) => {
       return radarMode === 'slow' ? new Promise((resolve) => setTimeout(() => resolve(frames), 1500)) : frames;
     }
     case 'weather_map_resource': return mapResource(String(payload.url ?? ''));
+    case 'news_feed': {
+      if (newsMode === 'loading') return new Promise((resolve, reject) => releaseNews.push(() => { try { resolve(newsAnswer()); } catch (error) { reject(error); } }));
+      return newsAnswer();
+    }
+    case 'news_article': {
+      if (articleMode === 'offline') throw newsFailure('offline');
+      if (articleMode === 'slow') return new Promise((resolve) => setTimeout(() => resolve(newsArticle('ok')), 1500));
+      if (articleMode === 'partial') return newsArticle('ok', PARTIAL_ARTICLE);
+      if (articleMode === 'mixed') {
+        // The ladder's real mix (plan 15, P3-A3): most stories are full, some only the feed's text, a rare one nothing at all.
+        const n = Number.parseInt(String(payload.storyId ?? '0'), 16);
+        if (n % 6 === 0) return newsArticle('unsupported');
+        return n % 3 === 0 ? newsArticle('ok', PARTIAL_ARTICLE) : newsArticle('ok');
+      }
+      return newsArticle(articleMode === 'paywall' || articleMode === 'unsupported' ? articleMode : 'ok');
+    }
+    case 'news_image': return PNG_1X1;
+    case 'news_open_original':
+    case 'news_copy_link': return undefined;
     default: return undefined;
   }
 }, { shouldMockEvents: true });
@@ -193,6 +254,12 @@ host.fixture = {
   weatherState: () => (uiState().section('weather' as never) as { value: unknown } | null)?.value ?? null,
   /** Switch the forecast behaviour at runtime: ok | offline | error | slow | garbage. */
   setForecast: (mode: string) => { forecastMode = mode; },
+  /** The `news` section value Rust holds (what the panel saved). */
+  newsState: () => (uiState().section('news') as { value: unknown } | null)?.value ?? null,
+  /** Switch the feed behaviour at runtime (and answer every pending `loading` request): ok | offline | failed | empty | loading | stale | partial | garbage | nolocal. */
+  setNews: (mode: string) => { newsMode = mode; const pending = releaseNews; releaseNews = []; pending.forEach((answer) => answer()); },
+  /** Switch the article behaviour at runtime: ok | partial | mixed | paywall | unsupported | offline | slow. */
+  setArticle: (mode: string) => { articleMode = mode; },
   /** Mirrors Rust showing / hiding the window. */
   open: () => emit('island-panel:open'),
   closed: () => emit('island-panel:closed')

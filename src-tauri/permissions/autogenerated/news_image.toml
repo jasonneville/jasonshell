@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-news-image"
+description = "Enables the news_image command without any pre-configured scope."
+commands.allow = ["news_image"]
+
+[[permission]]
+identifier = "deny-news-image"
+description = "Denies the news_image command without any pre-configured scope."
+commands.deny = ["news_image"]
