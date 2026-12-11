@@ -37,7 +37,7 @@ reqwest = { version = "=0.13.2", default-features = false, features = ["native-t
 # Already in the tree via tauri/reqwest (same locked version); named for async timers (speech unload, download cancel-poll) and select!.
 tokio = { version = "=1.51.0", default-features = false, features = ["time", "macros"] }
 libloading = "0.8"
-parakeet-rs = "0.3.7"
+parakeet-rs = "0.4.4"
 png = "0.17"
 portable-pty = "0.8"
 raw-window-handle = "0.6"
