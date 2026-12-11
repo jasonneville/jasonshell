@@ -14,7 +14,7 @@ import { GL_ARGS, MAP, cspViolations, frameCalls, glyphUrls, matchesGrammar, res
 //   * card content: ONE map canvas inside `[data-testid="weather-radar-map"]` (no tile <img> markup), a location marker
 //     (`.weather-radar-marker`), a frame label (`weather-radar-time`), Play / Pause, the attribution text; loading and "Radar unavailable".
 //   * the frame list is requested once per open, only while the Weather tab shows the radar; every map request is a `jsmap://` url
-//     of the closed grammar; no CSP violation; no autoplay under prefers-reduced-motion; nothing overflows.
+//     of the closed grammar; no CSP violation; the loop never autoplays (default paused on the newest frame, any motion preference, not persisted across reopen); nothing overflows.
 useBrowser({ args: GL_ARGS });
 
 const PANEL = 'island-panel';
@@ -134,32 +134,69 @@ test('radar: forced colors keep the map and its controls usable (no tile filters
   });
 });
 
-test('radar: Play and Pause toggle the label, and the frame label changes while playing', async () => {
-  await withFixture(PANEL, 'radar-play', viewportOf(1400, 1000), async ({ page, base }) => {
+const label = (button) => button.getAttribute('aria-label');
+const timeText = async (page) => (await page.getByTestId('weather-radar-time').innerText()).trim();
+const settleFor = (page, ms) => page.evaluate((delay) => new Promise((resolve) => setTimeout(resolve, delay)), ms);
+
+for (const [name, extra] of [['default motion', {}], ['prefers-reduced-motion', { reducedMotion: 'reduce' }]]) {
+  test(`radar (${name}): opens paused on the newest frame, never advances on its own, Play starts the loop, Pause stops it`, async () => {
+    await withFixture(PANEL, `radar-paused-${name.replace(/\W/g, '')}`, viewportOf(1400, 1000, extra), async ({ page, base }) => {
+      await open(page, base);
+      await setWindow(page, 1400, 1000, 'xwide');
+      await ready(page);
+      const button = playButton(page);
+      assert.match(await label(button) ?? '', /^Play radar loop/, 'default state offers Play');
+      const newest = await timeText(page);
+      await settleFor(page, 2500);
+      assert.equal(await timeText(page), newest, 'the shown frame stays the newest and does not advance while paused');
+      assert.match(await label(button) ?? '', /^Play radar loop/);
+      await button.click();
+      assert.match(await label(button) ?? '', /^Pause/);
+      await page.waitForFunction((before) => document.querySelector('[data-testid="weather-radar-time"]')?.textContent?.trim() !== before, newest, { timeout: 15000 });
+      await button.click();
+      assert.match(await label(button) ?? '', /^Play radar loop/);
+      const stopped = await timeText(page);
+      await settleFor(page, 2500);
+      assert.equal(await timeText(page), stopped, 'Pause stops the loop');
+    });
+  });
+}
+
+test('radar: the played state is not persisted; leaving the radar (Media tab) and returning reads Play again, paused', async () => {
+  await withFixture(PANEL, 'radar-play-not-persisted', viewportOf(1400, 1000), async ({ page, base }) => {
     await open(page, base);
     await setWindow(page, 1400, 1000, 'xwide');
     await ready(page);
-    const button = playButton(page);
-    if (/^Pause/.test(await button.getAttribute('aria-label') ?? await button.innerText())) await button.click();
-    assert.match(await button.getAttribute('aria-label') ?? await button.innerText(), /^Play/);
-    const paused = await page.getByTestId('weather-radar-time').innerText();
-    await button.click();
-    assert.match(await button.getAttribute('aria-label') ?? await button.innerText(), /^Pause/);
-    await page.waitForFunction((before) => document.querySelector('[data-testid="weather-radar-time"]')?.textContent?.trim() !== before, paused.trim(), { timeout: 15000 });
-    await button.click();
-    assert.match(await button.getAttribute('aria-label') ?? await button.innerText(), /^Play/);
+    await playButton(page).click();
+    assert.match(await label(playButton(page)) ?? '', /^Pause/);
+    await page.getByRole('tablist', { name: 'Panel' }).getByRole('tab', { name: /Media/ }).click();
+    await radar(page).waitFor({ state: 'detached' });
+    await page.getByRole('tablist', { name: 'Panel' }).getByRole('tab', { name: /Weather/ }).click();
+    await ready(page);
+    assert.match(await label(playButton(page)) ?? '', /^Play radar loop/, 'reopened radar is paused again');
+    const newest = await timeText(page);
+    await settleFor(page, 2500);
+    assert.equal(await timeText(page), newest, 'and does not advance');
   });
 });
 
-test('radar: under prefers-reduced-motion it never autoplays (the frame label stays put, the button reads Play)', async () => {
-  await withFixture(PANEL, 'radar-reduced', viewportOf(1400, 1000, { reducedMotion: 'reduce' }), async ({ page, base }) => {
+test('radar: pressing Play, closing the panel and reopening it reads Play again, paused, and does not advance', async () => {
+  await withFixture(PANEL, 'radar-close-reopen', viewportOf(1400, 1000), async ({ page, base }) => {
     await open(page, base);
     await setWindow(page, 1400, 1000, 'xwide');
     await ready(page);
-    assert.match(await playButton(page).getAttribute('aria-label') ?? await playButton(page).innerText(), /^Play/);
-    const before = await page.getByTestId('weather-radar-time').innerText();
-    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 2500)));
-    assert.equal(await page.getByTestId('weather-radar-time').innerText(), before);
+    await playButton(page).click();
+    assert.match(await label(playButton(page)) ?? '', /^Pause/);
+    await page.evaluate(() => window.fixture.closed());
+    await page.waitForFunction(() => document.querySelectorAll('canvas.maplibregl-canvas').length === 0, null, { timeout: 5000 });
+    await page.evaluate(() => window.fixture.open());
+    await ready(page);
+    assert.match(await label(playButton(page)) ?? '', /^Play radar loop/, 'reopened radar is paused again');
+    const newest = await timeText(page);
+    await settleFor(page, 2500);
+    assert.equal(await timeText(page), newest, 'and does not advance');
+    const ids = new Set((await page.evaluate(() => window.fixture.calls('weather_map_resource').map((c) => c.args.url))).map((u) => /^jsmap:\/\/rv\/([0-9a-f]+)\//.exec(u)?.[1]).filter(Boolean));
+    assert.ok(ids.size >= 1);
   });
 });
 
