@@ -428,3 +428,215 @@ describe('repeated local hour (DST fall-back)', () => {
     expect(errors.mock.calls.map((call) => String(call[0]))).toEqual([]);
   });
 });
+
+// Fix #8: axis labels. Contract: every graph has a y-axis with 3 `text.g-ytick` (end anchored, in the left gutter, x <= 26) and one
+// `text.g-unit`; value labels sit clear of bars / arrows / each other; hour labels stay inside [0, width]. jsdom has no layout, so
+// the text boxes are estimated from the x / text-anchor attributes at 7 px per character (real bounding boxes: the browser spec).
+describe('graph axes and label placement (fix #8)', () => {
+  const svg = () => graph().querySelector('svg')!;
+  const sizeOf = () => { const [, , w, hh] = svg().getAttribute('viewBox')!.split(' ').map(Number); return { w, h: hh }; };
+  const q = (selector: string) => [...svg().querySelectorAll<SVGTextElement>(selector)];
+  const unitText = () => flat(svg().querySelector('text.g-unit')?.textContent);
+  const yTickTexts = () => q('text.g-ytick').map((node) => flat(node.textContent));
+  const box = (node: Element) => {
+    const text = flat(node.textContent);
+    const x = Number(node.getAttribute('x'));
+    const y = Number(node.getAttribute('y'));
+    const anchor = node.getAttribute('text-anchor') ?? 'start';
+    const width = text.length * 7;
+    const left = anchor === 'middle' ? x - width / 2 : anchor === 'end' ? x - width : x;
+    return { left, right: left + width, top: y - 9.6, bottom: y + 2.4 };
+  };
+  const hit = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const select = async (name: string) => {
+    await fireEvent.click(tab(name));
+    await waitFor(() => expect(selected()).toEqual([name]));
+  };
+
+  const UNITS: [string, string, string][] = [
+    ['Temperature', '°C', '°F'], ['Precipitation', '%', '%'], ['Wind', 'km/h', 'mph'], ['UV index', 'UV', 'UV'],
+    ['Humidity', '%', '%'], ['Air quality', 'AQI', 'AQI'], ['Cloud cover', '%', '%']
+  ];
+
+  it('every metric draws three end-anchored y ticks in the left gutter and one unit label', async () => {
+    await ready();
+    for (const [name, metric] of UNITS) {
+      await select(name);
+      await waitFor(() => expect(unitText(), `${name} unit`).toBe(metric));
+      const ticks = q('text.g-ytick');
+      expect(ticks, `${name} ticks`).toHaveLength(3);
+      expect(q('text.g-unit'), `${name} unit count`).toHaveLength(1);
+      for (const node of ticks) {
+        expect(node.getAttribute('text-anchor'), name).toBe('end');
+        expect(Number(node.getAttribute('x')), `${name} tick x within the gutter`).toBeLessThanOrEqual(26);
+        expect(flat(node.textContent), name).not.toMatch(/NaN|undefined|Infinity/);
+        expect(flat(node.textContent)).not.toBe('');
+      }
+      const ys = ticks.map((node) => Number(node.getAttribute('y')));
+      expect(ys[0] > ys[1] && ys[1] > ys[2] || ys[0] < ys[1] && ys[1] < ys[2], `${name} ticks are ordered vertically`).toBe(true);
+      expect(Math.max(...ys), `${name} lowest tick sits on the baseline band`).toBeLessThanOrEqual(sizeOf().h);
+      expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('the y tick labels span the domain: temperature ticks bracket the data, percent metrics read 0 to 100', async () => {
+    await ready();
+    const asNumbers = () => yTickTexts().map((text) => Number(text.replace('−', '-').replace(/[^0-9.-]/g, '')));
+    const t = asNumbers().sort((a, b) => a - b);
+    expect(t[0]).toBeLessThanOrEqual(10);
+    expect(t[2]).toBeGreaterThanOrEqual(21);
+    expect(t[1]).toBeGreaterThan(t[0]);
+    expect(t[1]).toBeLessThan(t[2]);
+    await select('Humidity');
+    expect(asNumbers().sort((a, b) => a - b)).toEqual([0, 50, 100]);
+    await select('Cloud cover');
+    expect(asNumbers().sort((a, b) => a - b)).toEqual([0, 50, 100]);
+  });
+
+  it('switching the units switches the unit label and the tick values (°C to °F, km/h to mph)', async () => {
+    h.seed(stateWith([SEATTLE], { units: 'imperial', lastTab: 'weather' }));
+    await ready();
+    expect(unitText()).toBe('°F');
+    const fahrenheit = yTickTexts().map((text) => Number(text.replace(/[^0-9-]/g, '')));
+    expect(Math.max(...fahrenheit)).toBeGreaterThanOrEqual(70);
+    await select('Wind');
+    await waitFor(() => expect(unitText()).toBe('mph'));
+    await select('Precipitation');
+    await waitFor(() => expect(unitText()).toBe('%'));
+  });
+
+  it('the unit label is clear of the y ticks and inside the viewBox', async () => {
+    await ready();
+    for (const [name] of UNITS) {
+      await select(name);
+      const unit = box(svg().querySelector('text.g-unit')!);
+      for (const node of q('text.g-ytick')) expect(hit(unit, box(node)), `${name} unit vs tick ${node.textContent}`).toBe(false);
+      expect(unit.left, name).toBeGreaterThanOrEqual(-1);
+      expect(unit.top, name).toBeGreaterThanOrEqual(-1);
+    }
+  });
+
+  it('UV, air quality and cloud cover now carry value labels (bars and area, same cadence as the line charts)', async () => {
+    await ready();
+    for (const name of ['UV index', 'Air quality', 'Cloud cover']) {
+      await select(name);
+      await waitFor(() => expect(q('text.g-value').length, `${name} value labels`).toBeGreaterThan(0));
+      for (const node of q('text.g-value')) expect(flat(node.textContent), name).not.toMatch(/NaN|undefined|^$/);
+    }
+    await select('Cloud cover');
+    expect(q('text.g-value').some((node) => flat(node.textContent).endsWith('%'))).toBe(true);
+  });
+
+  it('no value label of any metric overlaps another label, a wind arrow, or leaves the viewBox', async () => {
+    await ready();
+    for (const size of [undefined, [558, 698], [758, 898]] as ([number, number] | undefined)[]) {
+      if (size) fire(size[0], size[1]);
+      for (const [name] of UNITS) {
+        await select(name);
+        const { w, h: height } = sizeOf();
+        const labels = [...q('text.g-value'), ...q('text.g-ytick'), ...q('text.g-unit'), ...q('text.g-hour'), ...q('text.g-small')];
+        const boxes = labels.map((node) => ({ node, b: box(node) }));
+        for (const { node, b } of boxes) {
+          const where = `${name} @${w} "${flat(node.textContent)}"`;
+          expect(b.left, where).toBeGreaterThanOrEqual(-1);
+          expect(b.right, where).toBeLessThanOrEqual(w + 1);
+          expect(b.top, where).toBeGreaterThanOrEqual(-1);
+          expect(b.bottom, where).toBeLessThanOrEqual(height + 1);
+        }
+        for (let i = 0; i < boxes.length; i += 1) {
+          for (let j = i + 1; j < boxes.length; j += 1) {
+            expect(hit(boxes[i].b, boxes[j].b), `${name} @${w}: "${flat(boxes[i].node.textContent)}" vs "${flat(boxes[j].node.textContent)}"`).toBe(false);
+          }
+        }
+        if (name === 'Wind') {
+          // arrows: translate(x 11) rotate(r), path spans y 5..17 and x +-4 around x
+          for (const arrow of svg().querySelectorAll('[data-wind-arrow]')) {
+            const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(arrow.getAttribute('transform') ?? '')!;
+            const ax = Number(m[1]); const ay = Number(m[2]);
+            const rect = { left: ax - 6, right: ax + 6, top: ay - 6, bottom: ay + 6 };
+            for (const { node, b } of boxes) expect(hit(rect, b), `wind arrow at ${ax} vs "${flat(node.textContent)}"`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('inside-bar value labels carry is-inside and sit inside a bar; every other label of every bar metric clears every bar', async () => {
+    await ready();
+    for (const name of ['Precipitation', 'UV index', 'Air quality']) {
+      await select(name);
+      const bars = [...svg().querySelectorAll<SVGRectElement>('rect.g-bar')];
+      expect(bars.length, name).toBeGreaterThan(0);
+      const rectOf = (bar: SVGRectElement) => {
+        const x = Number(bar.getAttribute('x')); const y = Number(bar.getAttribute('y'));
+        return { left: x, right: x + Number(bar.getAttribute('width')), top: y, bottom: y + Number(bar.getAttribute('height')) };
+      };
+      for (const node of q('text.g-value.is-inside')) {
+        const b = box(node);
+        const host = bars.map(rectOf).find((r) => b.left >= r.left - 2 && b.right <= r.right + 2 && b.top >= r.top - 1 && b.bottom <= r.bottom + 1);
+        expect(host, `${name}: inside label "${flat(node.textContent)}" lies within a bar`).toBeTruthy();
+      }
+      for (const node of q('text.g-value:not(.is-inside), text.g-ytick, text.g-unit, text.g-hour, text.g-small')) {
+        for (const bar of bars) expect(hit(box(node), rectOf(bar)), `${name}: "${flat(node.textContent)}" vs bar`).toBe(false);
+      }
+    }
+  });
+
+  it('every ytick text is distinct, also for the narrowest reachable domains', async () => {
+    await ready();
+    for (const [name] of UNITS) {
+      await select(name);
+      const texts = yTickTexts();
+      expect(new Set(texts).size, `${name}: ${texts.join(' / ')}`).toBe(3);
+    }
+  });
+
+  it('a flat temperature day (domain spans only a couple of degrees) still has three distinct y tick texts', async () => {
+    h.onForecast(() => { const wire = forecastFor(); for (const hour of wire.hourly) Object.assign(hour, { tempC: 15, feelsC: 15 }); return wire; });
+    await ready();
+    const texts = yTickTexts();
+    expect(new Set(texts).size, texts.join(' / ')).toBe(3);
+    expect(texts.join(' ')).not.toMatch(/NaN|undefined/);
+  });
+
+  it('hour labels stay inside the viewBox: first starts at the gutter edge or later, the last is end anchored when it would spill', async () => {
+    await ready();
+    for (const size of [undefined, [558, 698]] as ([number, number] | undefined)[]) {
+      if (size) fire(size[0], size[1]);
+      await select('Temperature');
+      const { w } = sizeOf();
+      const hours = q('text.g-hour');
+      expect(hours.length).toBeGreaterThan(2);
+      for (const node of hours) {
+        const b = box(node);
+        expect(b.left, `${flat(node.textContent)} @${w}`).toBeGreaterThanOrEqual(-1);
+        expect(b.right, `${flat(node.textContent)} @${w}`).toBeLessThanOrEqual(w + 1);
+      }
+      const lastNode = hours[hours.length - 1];
+      const rightEdge = Number(lastNode.getAttribute('x')) + (flat(lastNode.textContent).length * 7) / 2;
+      if (rightEdge > w) expect(lastNode.getAttribute('text-anchor')).toBe('end');
+      // the first label keeps the existing start anchoring
+      expect(hours[0].getAttribute('text-anchor')).not.toBe('end');
+    }
+  });
+
+  it('hour labels never overlap the y ticks', async () => {
+    await ready();
+    for (const [name] of UNITS) {
+      await select(name);
+      for (const hour of q('text.g-hour')) for (const tickNode of q('text.g-ytick')) expect(hit(box(hour), box(tickNode)), name).toBe(false);
+    }
+  });
+
+  it('a short hourly list (3 hours) and hostile numbers keep axes finite and never print NaN', async () => {
+    h.onForecast(() => { const wire = forecastFor(); wire.hourly = wire.hourly.slice(0, 3); return wire; });
+    await ready();
+    expect(q('text.g-ytick')).toHaveLength(3);
+    expect(svg().textContent).not.toMatch(/NaN|undefined|Infinity/);
+    for (const name of ['Wind', 'UV index', 'Cloud cover']) {
+      await select(name);
+      expect(q('text.g-ytick')).toHaveLength(3);
+      expect(svg().textContent, name).not.toMatch(/NaN|undefined|Infinity/);
+    }
+  });
+});

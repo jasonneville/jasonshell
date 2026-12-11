@@ -1,13 +1,17 @@
 <script lang="ts">
   import type { Units } from '../../features/island/weatherModel';
   import {
-    metricDomain, metricInfo, metricRead, metricSeries, metricSummary, windGustSeries, type MetricHour, type MetricId
+    metricDomain, metricInfo, metricRead, metricSeries, metricSummary, metricUnit, windGustSeries, type MetricHour, type MetricId
   } from '../../features/island/weatherMetrics';
-  import { areaPath, bandPath, chartGeometry, segments, smoothPath } from './weatherChart';
+  import {
+    areaPath, bandPath, barSkyline, chartGeometry, hourAnchor, placeLabels, placeThreshold, segments, smoothPath, textBox, yTicks,
+    type LabelRequest, type Rect
+  } from './weatherChart';
   import { dayLabel, hourLabel } from './weatherView';
 
   // The interactive 24 hour graph of the Weather tab (V3 mockup chart()): night bands, a midnight divider when there is
-  // room, threshold rules, the metric's marks, sparse value labels and an hour axis, drawn at the measured box (viewBox =
+  // room, threshold rules, a y axis (three ticks and the unit in the left gutter), the metric's marks, sparse value labels
+  // placed clear of every mark and other text, and an hour axis kept inside the box, drawn at the measured box (viewBox =
   // width x height, so one unit is one CSS px). A readout line above names the hour under the cursor. The chart area is
   // one tab stop: Left / Right read each hour (Shift 3), Home / End jump, Escape clears; hovering previews an hour.
   interface Props {
@@ -53,10 +57,21 @@
 
   const f1 = (value: number) => Math.round(value * 10) / 10;
   const MINUS = '−';
+  /** Estimated advance of one caption character (12 px Segoe UI Variable runs about 6-7 px; % and M a little wider). */
+  const CHAR = 7;
+  /** Box height of a caption line as the browser measures it (12 px text, about 13 px above the baseline and 3 below):
+   *  placement boxes use 16 px so 0.8 / 0.2 of it match the real glyph box. */
+  const FONT = 16;
+  const signed = (value: number) => `${value < 0 ? MINUS : ''}${Math.abs(value)}`;
+  /** A y tick: whole numbers as they are, anything else to one decimal. */
+  const tickText = (value: number) => {
+    const rounded = Number.isInteger(value) ? value : Math.round(value * 10) / 10;
+    return signed(rounded === 0 ? 0 : rounded);
+  };
   const valueText = (value: number) => {
     const rounded = Math.round(value);
     const whole = rounded === 0 ? 0 : rounded;
-    if (metric === 'temp') return `${whole < 0 ? MINUS : ''}${Math.abs(whole)}°`;
+    if (metric === 'temp') return `${signed(whole)}°`;
     if (metric === 'hum' || metric === 'cloud') return `${whole}%`;
     return String(whole);
   };
@@ -69,7 +84,7 @@
       const night = index < n && hours[index]?.isDay === false;
       if (night && start < 0) start = index;
       if (!night && start >= 0) {
-        const left = Math.max(0, g.x(start) - g.step / 2);
+        const left = Math.max(g.gutter, g.x(start) - g.step / 2);
         const right = Math.min(width, g.x(index - 1) + g.step / 2);
         if (right > left) bands.push({ x: f1(left), width: f1(right - left) });
         start = -1;
@@ -88,19 +103,38 @@
     return null;
   });
 
-  /** Threshold rules from the top down; a label only where it does not crowd the one above. */
+  const boxOf = (x: number, baseline: number, text: string, anchor: 'start' | 'middle' | 'end'): Rect => textBox(x, baseline, text, anchor, CHAR, FONT);
+
+  /** Threshold rules from the top down; a label only where it does not crowd the one above, at the right end or, when a
+   *  bar is in the way there, the first free spot further left (else the rule goes unlabelled). */
   const thresholds = $derived.by(() => {
-    const rules: { y: number; text: string | null }[] = [];
+    const rules: { y: number; text: string | null; x: number }[] = [];
+    const blocked: Rect[] = [...barRects];
+    if (midnight) blocked.push(boxOf(midnight.x + 3, g.top - 4, midnight.day, 'start'));
     let lastLabel = -99;
     for (const [at, text] of [...info.thresholds].reverse()) {
       if (at > domain[1]) continue;
       const y = g.y(at);
-      const labelled = y - lastLabel >= 13;
-      if (labelled) lastLabel = y;
-      rules.push({ y: f1(y), text: labelled ? text : null });
+      const spot = y - lastLabel >= 13
+        ? placeThreshold(text, y - 3, { left: g.gutter, right: width - g.inset, top: 1, charWidth: CHAR, fontSize: FONT, step: Math.max(4, g.step), blocked })
+        : null;
+      if (spot) {
+        lastLabel = y;
+        blocked.push(spot.box);
+      }
+      rules.push({ y: f1(y), text: spot ? text : null, x: spot ? f1(spot.x) : 0 });
     }
     return rules;
   });
+
+  const unit = $derived(metricUnit(metric, units));
+  /** Three y ticks: the bottom one sits on the baseline (clear of the unit below it), the others centred on their value. */
+  const yAxis = $derived(yTicks(domain).map((value, index) => {
+    const y = g.y(value);
+    return { key: index, y: f1(y), baseline: f1(index === 0 ? Math.min(y, g.bottom) : y + 4), text: tickText(value) };
+  }));
+  /** Faint guides at the upper two ticks (the baseline is already drawn). */
+  const guides = $derived(yAxis.slice(1).filter((tick) => tick.y < g.bottom - 1));
 
   const runs = $derived(segments(g.points));
   const gustRuns = $derived.by(() => {
@@ -123,27 +157,7 @@
       opacity: metric === 'precip' ? (0.4 + (0.6 * Math.max(0, Math.min(100, value))) / 100).toFixed(2) : '0.85'
     }];
   }));
-
-  /** Value labels: every labelled hour on lines and areas, the local peaks of 50% or more on precipitation. */
-  const labels = $derived.by(() => {
-    const out: { key: number; x: number; y: number; dotY: number | null; text: string }[] = [];
-    if (info.kind === 'bars') {
-      if (metric !== 'precip') return out;
-      values.forEach((value, index) => {
-        if (value === null || value < 50) return;
-        const before = values[index - 1] ?? 0;
-        const after = values[index + 1] ?? 0;
-        if (before <= value && after < value) out.push({ key: index, x: f1(g.x(index)), y: f1(g.y(value) - 4), dotY: null, text: `${Math.round(value)}%` });
-      });
-      return out;
-    }
-    for (let index = 0; index < n; index += axisEvery) {
-      const value = values[index];
-      if (value === null || value === undefined) continue;
-      out.push({ key: index, x: f1(Math.max(14, Math.min(width - 14, g.x(index)))), y: f1(g.y(value) - 6), dotY: f1(g.y(value)), text: valueText(value) });
-    }
-    return out;
-  });
+  const barRects = $derived(bars.map((bar): Rect => ({ left: bar.x, right: bar.x + barWidth, top: bar.y, bottom: bar.y + bar.height })));
 
   const arrows = $derived.by(() => {
     if (info.kind !== 'wind') return [];
@@ -155,12 +169,77 @@
     return out;
   });
 
+  /** Everything a value label must stay clear of: threshold and day text, wind arrows and every bar. */
+  const obstacles = $derived.by(() => {
+    const out: Rect[] = [];
+    for (const rule of thresholds) if (rule.text) out.push(boxOf(rule.x, rule.y - 3, rule.text, 'end'));
+    if (midnight) out.push(boxOf(midnight.x + 3, g.top - 4, midnight.day, 'start'));
+    for (const arrow of arrows) out.push({ left: arrow.x - 7, right: arrow.x + 7, top: 4, bottom: 18 });
+    out.push(...barRects);
+    return out;
+  });
+
+  /** Value labels: every labelled hour on lines, areas, wind and the UV / AQI bars; the local peaks of 50% or more on
+   *  precipitation. Placed above the mark, else below a line's dot or inside a tall bar, else left out. */
+  const labels = $derived.by(() => {
+    const requests: LabelRequest[] = [];
+    if (info.kind === 'bars') {
+      const byIndex = new Map(bars.map((bar) => [bar.index, bar]));
+      const wanted = (index: number) => {
+        const value = values[index];
+        if (value === null || value === undefined) return false;
+        if (metric !== 'precip') return index % axisEvery === 0;
+        return value >= 50 && (values[index - 1] ?? 0) <= value && (values[index + 1] ?? 0) < value;
+      };
+      for (let index = 0; index < n; index += 1) {
+        const bar = byIndex.get(index);
+        if (!bar || !wanted(index)) continue;
+        const text = metric === 'precip' ? `${Math.round(values[index] as number)}%` : valueText(values[index] as number);
+        // Second choice: just above the tallest neighbouring bar the text spans (a rising run would block its own bar's spot).
+        const skyline = barSkyline(barRects, g.x(index), (text.length * CHAR) / 2 + 6) ?? bar.y;
+        requests.push({
+          key: index, x: g.x(index), y: bar.y - 4, alt: skyline - 4, text,
+          bar: { top: bar.y, bottom: g.bottom, left: bar.x, right: bar.x + barWidth }
+        });
+      }
+    } else {
+      const gusts = info.kind === 'wind' ? windGustSeries(hours, units) : [];
+      for (let index = 0; index < n; index += axisEvery) {
+        const value = values[index];
+        if (value === null || value === undefined) continue;
+        const y = g.y(value);
+        const above = y - 6;
+        const below = y + 6 + FONT * 0.8;
+        if (info.kind === 'wind') {
+          // The gust band sits above the wind line: read the wind under its dot, else above the gust edge.
+          const gust = gusts[index];
+          const over = (typeof gust === 'number' && Number.isFinite(gust) ? Math.min(y, g.y(gust)) : y) - 6;
+          requests.push({ key: index, x: g.x(index), y: below, alt: over, text: valueText(value) });
+        } else {
+          requests.push({ key: index, x: g.x(index), y: above, alt: below, text: valueText(value) });
+        }
+      }
+    }
+    // Left bound a little right of the gutter, so a clamped first label does not run into the y tick text.
+    const placed = placeLabels(requests, {
+      left: g.gutter + 4, right: width, top: 1, bottom: g.bottom, minGap: 6, charWidth: CHAR, fontSize: FONT, avoid: obstacles
+    });
+    const text = new Map(requests.map((request) => [request.key, request.text]));
+    return placed.map((label) => ({
+      key: label.key, x: f1(label.x), y: f1(label.y), anchor: label.anchor, inside: label.inside, text: text.get(label.key) ?? '',
+      dotY: info.kind === 'bars' ? null : f1(g.y(values[label.key] as number))
+    }));
+  });
+
   const ticks = $derived.by(() => {
-    const out: { key: number; x: number; tick: boolean; text: string | null; anchor: 'start' | 'middle' }[] = [];
+    const out: { key: number; x: number; tick: boolean; text: string | null; anchor: 'start' | 'middle' | 'end' }[] = [];
     for (let index = 0; index < n; index += 1) {
       const tick = index % tickEvery === 0;
       const text = index % axisEvery === 0 ? hourName(index) : null;
-      if (tick || text) out.push({ key: index, x: f1(g.x(index)), tick, text, anchor: index === 0 ? 'start' : 'middle' });
+      const x = g.x(index);
+      // Kept inside the plot: right of the gutter (the unit sits under it) and inside the right edge.
+      const anchor = text ? hourAnchor(x, text.length * CHAR, g.gutter, width) : 'middle';
+      if (tick || text) out.push({ key: index, x: f1(x), tick, text, anchor });
     }
     return out;
   });
@@ -264,7 +343,14 @@
     onkeydown={keydown}
     onpointermove={follow}
   >
-    <svg bind:this={svg} viewBox={`0 0 ${width} ${height}`} data-kind={info.kind} aria-hidden="true" focusable="false">
+    <svg
+      bind:this={svg}
+      viewBox={`0 0 ${width} ${height}`}
+      data-kind={info.kind}
+      aria-hidden="true"
+      focusable="false"
+      style:--g-bar={metric === 'precip' ? 'var(--island-rain)' : 'var(--island-curve)'}
+    >
       {#each nights as band (band.x)}
         <rect class="g-night" x={band.x} y={g.top - 12} width={band.width} height={g.bottom - g.top + 12} rx="3" />
       {/each}
@@ -273,10 +359,17 @@
         <text class="g-small" x={midnight.x + 3} y={g.top - 4}>{midnight.day}</text>
       {/if}
       {#each thresholds as rule (rule.y)}
-        <line class="g-grid is-dashed" x1={g.inset} x2={width - g.inset} y1={rule.y} y2={rule.y} />
-        {#if rule.text}<text class="g-small" x={width - g.inset} y={rule.y - 3} text-anchor="end">{rule.text}</text>{/if}
+        <line class="g-grid is-dashed" x1={g.gutter} x2={width - g.inset} y1={rule.y} y2={rule.y} />
+        {#if rule.text}<text class="g-small" x={rule.x} y={rule.y - 3} text-anchor="end">{rule.text}</text>{/if}
       {/each}
-      <line class="g-grid" x1={g.inset - 6} x2={width - g.inset + 6} y1={g.bottom} y2={g.bottom} />
+      {#each guides as tick (tick.key)}
+        <line class="g-grid is-guide" x1={g.gutter} x2={width - g.inset + 6} y1={tick.y} y2={tick.y} />
+      {/each}
+      <line class="g-grid" x1={g.gutter} x2={width - g.inset + 6} y1={g.bottom} y2={g.bottom} />
+      {#each yAxis as tick (tick.key)}
+        <text class="g-ytick" x={g.gutter - 2} y={tick.baseline} text-anchor="end">{tick.text}</text>
+      {/each}
+      <text class="g-unit" x="2" y={g.axisY}>{unit}</text>
 
       {#if info.kind === 'line' || info.kind === 'area'}
         {#each runs as run, index (index)}
@@ -301,7 +394,7 @@
 
       {#each labels as item (item.key)}
         {#if item.dotY !== null}<circle class="g-dot" cx={g.x(item.key)} cy={item.dotY} r="2.4" />{/if}
-        <text class="g-value" x={item.x} y={item.y} text-anchor="middle">{item.text}</text>
+        <text class={['g-value', item.inside && 'is-inside']} x={item.x} y={item.y} text-anchor={item.anchor}>{item.text}</text>
       {/each}
 
       {#each ticks as tick (tick.key)}
@@ -395,6 +488,10 @@
     stroke-width: 1;
   }
 
+  .g-grid.is-guide {
+    opacity: 0.6;
+  }
+
   .g-grid.is-dashed {
     stroke-dasharray: 2 3;
   }
@@ -456,15 +553,34 @@
 
   .g-value,
   .g-hour,
-  .g-small {
+  .g-small,
+  .g-ytick,
+  .g-unit {
     font: var(--js-type-caption);
+    font-variant-numeric: tabular-nums;
   }
 
+  /* A halo in the sky colour keeps a value readable where it crosses the line, the area or a guide. */
   .g-value {
-    fill: var(--js-fg);
+    fill: var(--js-fg-strong);
+    paint-order: stroke;
+    stroke: var(--island-sky-base, var(--js-surface-flyout));
+    stroke-linejoin: round;
+    stroke-width: 3px;
+  }
+
+  /* Inside a bar: dark text on a halo of the bar's own colour at full strength. */
+  .g-value.is-inside {
+    fill: var(--island-sky-base, var(--js-surface-flyout));
+    stroke: var(--g-bar, var(--island-curve));
   }
 
   .g-hour,
+  .g-ytick,
+  .g-unit {
+    fill: var(--js-fg-muted);
+  }
+
   .g-small {
     fill: var(--js-fg-subtle);
   }
@@ -504,9 +620,20 @@
     .g-value,
     .g-hour,
     .g-small,
+    .g-ytick,
+    .g-unit,
     .g-cursor circle {
       fill: CanvasText;
       forced-color-adjust: none;
+    }
+
+    .g-value {
+      stroke: Canvas;
+    }
+
+    .g-value.is-inside {
+      fill: Canvas;
+      stroke: CanvasText;
     }
 
     .g-area,
