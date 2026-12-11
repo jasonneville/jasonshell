@@ -4,6 +4,7 @@
   import { EVENTS } from '../ipc/events';
   import { invoke } from '../ipc/invoke';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { createLauncherPressGuard } from '../lib/launcherPress';
   import { getInitialShellPreferences } from '../lib/shellPreferences';
   import { stateFeed } from '../lib/stateFeed.svelte';
   import { createWheelStepper, ISLAND_TABS, stepTab, type IslandTab } from '../features/island/carousel';
@@ -74,7 +75,7 @@
       // The pill leaves with its expanded state; the panel closes on its own (focus loss).
       if (!enabled) open = false;
     }, 'Top bar island');
-    const stopListening = subscribeAll([() => listenHere(EVENTS.islandPanelClosed, () => { open = false; })]);
+    const stopListening = subscribeAll([() => listenHere(EVENTS.islandPanelClosed, () => { open = false; launcherPress.markClosed(); })]);
     return () => {
       stopPreferences();
       stopListening();
@@ -285,7 +286,18 @@
   };
 
   // ---------------------------------------------------------------------------------------------- panel + media
+  // A press on the open pill closes it at once and swallows the click, so the blur dismissal cannot turn it into a reopen.
+  const launcherPress = createLauncherPressGuard({
+    isOpen: () => open,
+    close: () => {
+      open = false;
+      void invoke(IPC_COMMANDS.hideIslandPanel).catch((error) => console.error('Failed to hide the island panel', error));
+    },
+    now: () => performance.now()
+  });
+
   async function toggle(event: MouseEvent) {
+    if (launcherPress.consumeClick(event)) return;
     if (open) {
       open = false;
       await invoke(IPC_COMMANDS.hideIslandPanel).catch((error) => console.error('Failed to hide the island panel', error));
@@ -403,6 +415,8 @@
       aria-expanded={open}
       aria-keyshortcuts="ArrowLeft ArrowRight Home End"
       aria-label={label}
+      onpointerdown={launcherPress.pointerdown}
+      onpointerup={launcherPress.pointerup}
       onclick={(event) => void toggle(event)}
       onauxclick={middleClick}
       onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}

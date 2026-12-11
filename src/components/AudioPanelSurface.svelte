@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { createLatest } from '../lib/latest';
+  import { handlePanelEscape } from '../lib/panelEscape';
   import type { AudioState as AudioFeedState } from '../ipc/bindings.js';
   import { stateFeed } from '../lib/stateFeed.svelte';
   import {
@@ -160,9 +161,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      closeAudioPanel();
-    }
+    handlePanelEscape(event, closeAudioPanel);
   }
 
   onMount(() => {

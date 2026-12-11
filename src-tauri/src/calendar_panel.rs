@@ -25,10 +25,16 @@ pub async fn show_calendar_panel(
     app_handle: AppHandle,
     request: ShowCalendarPanelRequest,
 ) -> Result<(), IpcError> {
+    // The press that blurred this panel a moment ago is completing as a click: show nothing, settle the top bar.
+    if crate::surface_hide::refuse_show(&app_handle, CALENDAR_PANEL_LABEL) {
+        let _ = emit_calendar_panel_closed_to_top_bar(&app_handle);
+        return Ok(());
+    }
     // A hide that arrived after this show (IPC order) means it must not open anything.
     let Some(intent) = crate::lazy_windows::begin_intent(&app_handle, CALENDAR_PANEL_LABEL) else {
         return Ok(());
     };
+    crate::flyouts::close_other_flyouts(&app_handle, CALENDAR_PANEL_LABEL);
     crate::lazy_windows::open_for(&app_handle, intent, move |panel| {
         place_and_show(panel, &request)
     })

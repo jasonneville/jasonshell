@@ -151,3 +151,49 @@ for (const barHeight of [18, 23.4]) {
     });
   });
 }
+
+// DISMISS-01 (fix #3): the launcher-press race with REAL trusted pointer events in Chromium. The press blurs the open
+// flyout, native hides it and emits `<panel>:closed` to the bar BEFORE the mouseup/click; the click must then not
+// re-open it. `fixture.emitNative` stands in for that native closed event (global event bus of the mocked transport).
+const pressWithNativeCloseBetween = async (page, control, closedEvent) => {
+  const box = await control.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.evaluate((name) => window.fixture.emitNative(name), closedEvent);
+  await page.waitForTimeout(40);
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+};
+const LAUNCHERS = [
+  { name: 'bell', control: (page) => bell(page), show: 'show_notification_center', closed: 'notification-center:closed' },
+  { name: 'clock', control: (page) => page.getByRole('button', { name: /^Open calendar/ }), show: 'show_calendar_panel', closed: 'calendar-panel:closed' },
+  { name: 'sound', control: (page) => page.getByRole('button', { name: 'Open sound controls' }), show: 'show_audio_panel', closed: 'audio-panel:closed' }
+];
+for (const launcher of LAUNCHERS) {
+  test(`${launcher.name}: pressing an open launcher, native closing it mid-press, does not re-open it on release`, async () => {
+    await withFixture(NAME, `press-race-${launcher.name}`, {}, async ({ page, base }) => {
+      await open(page, base);
+      await launcher.control(page).click();
+      await until(page, `window.fixture.calls('${launcher.show}').length === 1`);
+      await pressWithNativeCloseBetween(page, launcher.control(page), launcher.closed);
+      const shows = await page.evaluate((command) => window.fixture.calls(command).length, launcher.show);
+      assert.equal(shows, 1, `${launcher.show} must not be invoked a second time after the press-close`);
+      assert.equal(await launcher.control(page).getAttribute('aria-expanded'), 'false');
+    });
+  });
+  test(`${launcher.name}: a later ordinary click and a keyboard activation still open it`, async () => {
+    await withFixture(NAME, `press-reopen-${launcher.name}`, {}, async ({ page, base }) => {
+      await open(page, base);
+      await launcher.control(page).click();
+      await until(page, `window.fixture.calls('${launcher.show}').length === 1`);
+      await pressWithNativeCloseBetween(page, launcher.control(page), launcher.closed);
+      await page.waitForTimeout(450);
+      await launcher.control(page).click();
+      await until(page, `window.fixture.calls('${launcher.show}').length === 2`);
+      await page.evaluate((name) => window.fixture.emitNative(name), launcher.closed);
+      await launcher.control(page).focus();
+      await page.keyboard.press('Enter');
+      await until(page, `window.fixture.calls('${launcher.show}').length === 3`);
+    });
+  });
+}

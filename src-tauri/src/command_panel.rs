@@ -75,10 +75,21 @@ pub async fn show_command_panel(
     app_handle: AppHandle,
     request: ShowCommandPanelRequest,
 ) -> Result<(), IpcError> {
+    // The press that blurred this panel a moment ago is completing as a click: show nothing, settle the top bar.
+    // Only a plain launcher open is refused; a notification or saved-command reveal is never a launcher click.
+    if request.notification_id.is_none()
+        && request.center_notification_id.is_none()
+        && request.command_id.is_none()
+        && crate::surface_hide::refuse_show(&app_handle, COMMAND_PANEL_LABEL)
+    {
+        let _ = app_handle.emit_to(TOP_BAR_LABEL, COMMAND_PANEL_CLOSED_EVENT, ());
+        return Ok(());
+    }
     // A hide that arrived after this show (IPC order) means it must not claim or open anything.
     let Some(intent) = crate::lazy_windows::begin_intent(&app_handle, COMMAND_PANEL_LABEL) else {
         return Ok(());
     };
+    crate::flyouts::close_other_flyouts(&app_handle, COMMAND_PANEL_LABEL);
     #[cfg(windows)]
     let target = match (
         request.center_notification_id.as_deref(),

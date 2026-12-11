@@ -41,6 +41,7 @@ mod custom_hotkeys;
 #[path = "custom_hotkeys_tier3_tests.rs"]
 mod custom_hotkeys_tier3_tests;
 mod diagnostics;
+mod flyouts;
 mod foreground_privilege;
 #[cfg(test)]
 #[path = "foreground_privilege_tests.rs"]

@@ -349,11 +349,17 @@ pub async fn show_notification_center(
     if request.toggle && open {
         return hide_notification_center_for(&app_handle, Reason::ToggleOff);
     }
+    // The press that blurred this flyout a moment ago is completing as a click: show nothing, settle the top bar.
+    if crate::surface_hide::refuse_show(&app_handle, NOTIFICATION_CENTER_LABEL) {
+        let _ = app_handle.emit_to(TOP_BAR_LABEL, NOTIFICATION_CENTER_CLOSED_EVENT, ());
+        return Ok(());
+    }
     // A hide that arrived after this show (IPC order) means it must not open anything.
     let Some(intent) = crate::lazy_windows::begin_intent(&app_handle, NOTIFICATION_CENTER_LABEL)
     else {
         return Ok(());
     };
+    crate::flyouts::close_other_flyouts(&app_handle, NOTIFICATION_CENTER_LABEL);
     crate::lazy_windows::open_for(&app_handle, intent, move |panel| {
         place_and_show(panel, &request)
     })

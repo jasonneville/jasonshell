@@ -7,6 +7,7 @@
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { stateFeed } from '../lib/stateFeed.svelte';
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
+  import { handlePanelEscape } from '../lib/panelEscape';
   import {
     focusAssistLabel,
     groupByApp,
@@ -235,7 +236,7 @@
   const hide = () => call(IPC_COMMANDS.hideNotificationCenter, undefined, 'hide');
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') hide();
+    handlePanelEscape(event, hide);
   }
 
   onMount(() => {

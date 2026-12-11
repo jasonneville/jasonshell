@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
   import { createLatest } from '../lib/latest';
+  import { handlePanelEscape } from '../lib/panelEscape';
   import { stateFeed } from '../lib/stateFeed.svelte';
   import type { SpeechHistoryEntry } from '../ipc/events';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
@@ -87,11 +88,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closePanel();
-    }
+    if (handlePanelEscape(event, closePanel)) event.stopPropagation();
   }
 
   function handleFocusLoss() {

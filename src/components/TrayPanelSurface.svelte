@@ -2,6 +2,7 @@
   import './TrayPanelSurface.css';
   import { onMount } from 'svelte';
   import { iconSrc, markIconFailed } from '../lib/iconFailures.svelte';
+  import { handlePanelEscape } from '../lib/panelEscape';
   import AnchoredPanelCloseButton from './AnchoredPanelCloseButton.svelte';
   import { IconButton, InlineStatus, panelEnter, panelExit } from '../ui';
   import {
@@ -98,11 +99,7 @@
   }
 
   function handleTrayPanelKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      void closeTrayPanel();
-    }
+    if (handlePanelEscape(event, closeTrayPanel)) event.stopPropagation();
   }
 
   function handleTrayIconKeydown(event: KeyboardEvent, icon: SystemTrayIconSnapshot) {

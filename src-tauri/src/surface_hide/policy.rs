@@ -24,6 +24,14 @@ pub const EXIT_MOTION_MAX_MS: u64 = 140;
 /// Native hides this long after the closing began even without an acknowledgement.
 pub const ACK_TIMEOUT_MS: u64 = 180;
 
+/// A show requested this soon after the label's blur dismissal is the click of the press that caused the blur.
+pub const REOPEN_REFUSAL_MS: Millis = 300;
+
+/// True only when a blur dismissal instant exists and `now` is less than [`REOPEN_REFUSAL_MS`] after it.
+pub fn refuse_reopen(now: Millis, last_focus_loss_at: Option<Millis>) -> bool {
+    last_focus_loss_at.is_some_and(|at| now.saturating_sub(at) < REOPEN_REFUSAL_MS)
+}
+
 /// The panels that play an exit before their native hide.
 pub const PARTICIPANTS: &[&str] = &[
     "search-panel",
@@ -161,6 +169,8 @@ pub struct Machine {
     timeout_ms: u64,
     closings: Vec<Closing>,
     exiting: bool,
+    /// Per participant, the instant of its last `Reason::FocusLoss` dismissal.
+    focus_losses: Vec<(&'static str, Millis)>,
 }
 
 impl Default for Machine {
@@ -190,6 +200,7 @@ impl Machine {
             timeout_ms,
             closings: Vec::new(),
             exiting: false,
+            focus_losses: Vec::new(),
         }
     }
 
@@ -204,10 +215,34 @@ impl Machine {
         self.position(label).is_some()
     }
 
+    /// A show of `label` at `now` is refused: the label was dismissed by a blur less than
+    /// [`REOPEN_REFUSAL_MS`] ago, so the show is the click that completes the press that caused the blur.
+    pub fn refuse_show(&self, label: &str, now: Millis) -> bool {
+        let last = self
+            .focus_losses
+            .iter()
+            .find(|(known, _)| *known == label)
+            .map(|(_, at)| *at);
+        refuse_reopen(now, last)
+    }
+
+    fn record_focus_loss(&mut self, label: &'static str, now: Millis) {
+        match self.focus_losses.iter_mut().find(|(known, _)| *known == label) {
+            Some((_, at)) => *at = now,
+            None => self.focus_losses.push((label, now)),
+        }
+    }
+
     pub fn request(&mut self, label: &str, reason: Reason, now: Millis, ctx: Ctx) -> HideStep {
         let Some(label) = participant(label) else {
             return HideStep::HideNow;
         };
+        // Recorded for every step below, the immediate hide (motion off) included: the press race is the same.
+        // Only a window that was visible was dismissed by the blur; a Focused(false) for one a prior hide
+        // already took off screen must not arm the refusal.
+        if reason == Reason::FocusLoss && ctx.visible {
+            self.record_focus_loss(label, now);
+        }
         if self.exiting || !reason.is_animated() || !ctx.motion_allowed {
             self.retire(label);
             return HideStep::HideNow;

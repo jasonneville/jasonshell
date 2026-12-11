@@ -52,10 +52,16 @@ pub async fn show_island_panel(
     if request.toggle && open {
         return hide_island_panel_for(&app_handle, Reason::ToggleOff);
     }
+    // The press that blurred this panel a moment ago is completing as a click: show nothing, settle the top bar.
+    if crate::surface_hide::refuse_show(&app_handle, ISLAND_PANEL_LABEL) {
+        let _ = app_handle.emit_to(TOP_BAR_LABEL, ISLAND_PANEL_CLOSED_EVENT, ());
+        return Ok(());
+    }
     // A hide that arrived after this show (IPC order) means it must not open anything.
     let Some(intent) = crate::lazy_windows::begin_intent(&app_handle, ISLAND_PANEL_LABEL) else {
         return Ok(());
     };
+    crate::flyouts::close_other_flyouts(&app_handle, ISLAND_PANEL_LABEL);
     crate::lazy_windows::open_for(&app_handle, intent, move |panel| {
         place_and_show(panel, &request)
     })

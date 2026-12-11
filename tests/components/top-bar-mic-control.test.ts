@@ -98,6 +98,8 @@ it('context menu and the keyboard menu keys open speech history anchored to the 
   const button = mic('Start recording and transcribe');
   await fireEvent.contextMenu(button);
   await waitFor(() => expect(ipc.callsOf('show_speech_history_panel')).toHaveLength(1));
+  // The panel closes (native closed event) before the next gesture; while open the gesture would toggle it closed.
+  await events.emit('speech-history-panel:closed');
   await fireEvent.keyDown(button, { key: 'F10', shiftKey: true });
   await waitFor(() => expect(ipc.callsOf('show_speech_history_panel')).toHaveLength(2));
   const request = (ipc.argsOf('show_speech_history_panel')[0].request as { anchorLeft: number; anchorWidth: number });

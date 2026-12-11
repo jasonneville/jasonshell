@@ -4,6 +4,7 @@
   import { EVENTS } from '../ipc/events';
   import { invoke } from '../ipc/invoke';
   import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { createLauncherPressGuard } from '../lib/launcherPress';
   import { stateFeed } from '../lib/stateFeed.svelte';
   import { badgeText, bellAriaLabel, parseNotificationCenterSnapshot } from '../features/notifications/notificationCenter';
   import StatusGlyph from './icons/StatusGlyph.svelte';
@@ -21,14 +22,25 @@
 
   onMount(() => {
     const release = feed.start();
-    const unsubscribe = subscribeAll([() => listenHere(EVENTS.notificationCenterClosed, () => { open = false; })]);
+    const unsubscribe = subscribeAll([() => listenHere(EVENTS.notificationCenterClosed, () => { open = false; launcherPress.markClosed(); })]);
     return () => {
       release();
       unsubscribe();
     };
   });
 
+  // A press on the open bell closes it at once and swallows the click, so the blur dismissal cannot turn it into a reopen.
+  const launcherPress = createLauncherPressGuard({
+    isOpen: () => open,
+    close: () => {
+      open = false;
+      void invoke(IPC_COMMANDS.hideNotificationCenter).catch((error) => console.error('Failed to hide notifications', error));
+    },
+    now: () => performance.now()
+  });
+
   async function toggle(event: MouseEvent) {
+    if (launcherPress.consumeClick(event)) return;
     if (open) {
       open = false;
       await invoke(IPC_COMMANDS.hideNotificationCenter).catch((error) => console.error('Failed to hide notifications', error));
@@ -55,6 +67,8 @@
   ariaExpanded={open}
   ariaControls="notification-center"
   tooltip="Notifications"
+  onPointerDown={launcherPress.pointerdown}
+  onPointerUp={launcherPress.pointerup}
   onClick={(event) => void toggle(event)}
 >
   <StatusGlyph name={snapshot?.doNotDisturb ? 'bell_off' : 'bell'} />
