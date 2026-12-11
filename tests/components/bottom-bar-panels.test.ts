@@ -370,3 +370,71 @@ describe('bar height resize handle', () => {
     await waitFor(() => expect(saves().at(-1)).toEqual({ edge: 'bottom', heightLogical: 24 }));
   });
 });
+
+// Menu-open latency (fix #2): hovering or focusing Quick Launch warms its lazy window; it never opens anything and
+// never fires while the panel is marked open.
+describe('Quick Launch prewarm on hover and focus', () => {
+  const button = () => screen.getByRole('button', { name: 'Quick Launch' });
+  const prewarms = () => env.ipc.argsOf('prewarm_panel' as never).map((args) => {
+    const record = args as { panel?: string; request?: { panel?: string } };
+    return record.panel ?? record.request?.panel;
+  });
+  const enter = () => button().dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }));
+  const idle = () => env.ipc.on('prewarm_panel' as never, (() => undefined) as never);
+
+  it('pointer enter warms the quick launch window and shows nothing', async () => {
+    await mount();
+    idle();
+    enter();
+    await waitFor(() => expect(prewarms()).toEqual(['quickLaunch']));
+    expect(count('show_quick_launch_panel')).toBe(0);
+  });
+
+  it('keyboard focus warms it as well', async () => {
+    await mount();
+    idle();
+    button().focus();
+    await waitFor(() => expect(prewarms()).toEqual(['quickLaunch']));
+    expect(count('show_quick_launch_panel')).toBe(0);
+  });
+
+  it('enter plus focus while a prewarm is in flight issue one request', async () => {
+    await mount();
+    let release!: () => void;
+    env.ipc.on('prewarm_panel' as never, (() => new Promise<void>((resolve) => { release = resolve; })) as never);
+    enter();
+    await waitFor(() => expect(prewarms()).toHaveLength(1));
+    enter();
+    button().focus();
+    await settle(40);
+    expect(prewarms()).toHaveLength(1);
+    release();
+  });
+
+  it('no prewarm while the panel is marked open', async () => {
+    await mount();
+    idle();
+    await fireEvent.click(button());
+    await waitFor(() => expect(button().getAttribute('aria-expanded')).toBe('true'));
+    env.ipc.reset();
+    idle();
+    enter();
+    button().focus();
+    await settle(60);
+    expect(prewarms()).toEqual([]);
+  });
+
+  it('a failing prewarm is swallowed: no error is logged and the click still opens the panel', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await mount();
+    env.ipc.on('prewarm_panel' as never, (() => { throw new Error('exiting'); }) as never);
+    enter();
+    await waitFor(() => expect(prewarms()).toHaveLength(1));
+    await settle(20);
+    expect(errors).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await fireEvent.click(button());
+    await waitFor(() => expect(button().getAttribute('aria-expanded')).toBe('true'));
+    errors.mockRestore();
+  });
+});

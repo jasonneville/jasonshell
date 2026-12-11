@@ -139,7 +139,7 @@
   <TopBarStatusWidgets onOpenProcessManager={(target) => panels.openProcessManager(target)} />
   <TopBarDesktopIndicator />
   <TopBarNotificationBell />
-  <TopBarClock open={panels.calendarOpen} ontoggle={(target) => void panels.toggle('calendar', target)} />
+  <TopBarClock open={panels.calendarOpen} ontoggle={(target) => void panels.toggle('calendar', target)} onwarm={() => panels.prewarm('calendar')} />
   <div class="search-control" {@attach trackRef(refs, 'search')}>
     <MeltActionButton
       class="search-button"

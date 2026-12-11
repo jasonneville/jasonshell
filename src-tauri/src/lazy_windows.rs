@@ -39,10 +39,13 @@
 //! everything is shown, ready or absent), re-checks on the UI thread that the window is
 //! hidden and no surface-specific hold is active, and stops when graceful exit begins.
 //!
-//! Nothing is prewarmed: a surface the user never opens costs no renderer, and the first open
-//! pays one cold build (about 150-250 ms). [`prepare`] builds a window without opening it for
+//! Nothing is built at startup: a surface the user never approaches costs no renderer, and a cold
+//! open pays one build (about 150-250 ms). [`prepare`] builds a window without opening it for
 //! the callers that must not stretch a lock with the build, and for state that is only
-//! consumed once a renderer has registered (the Quick Command banner).
+//! consumed once a renderer has registered (the Quick Command banner). The `prewarm_panel`
+//! command calls it when the pointer or focus reaches a launcher button, for the audio,
+//! calendar, tray and quick-launch panels only; a prepared window that is never opened is torn
+//! down by the same idle clock as any other.
 //!
 //! # Locks
 //!
@@ -61,7 +64,7 @@ use policy::{
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
@@ -265,6 +268,8 @@ where
 {
     let shared = shared(app)?;
     let run = Arc::new(run);
+    // Open-to-shown trace: when this open began (a teardown wait before a retry counts).
+    let began = Instant::now();
     for _ in 0..OPEN_ATTEMPTS {
         rebuild_if_stale(app, &shared, label).await;
         let (done, mut outcome) = tauri::async_runtime::channel::<Result<T, IpcError>>(1);
@@ -272,10 +277,13 @@ where
         // thread, so a hide (or a failed sibling) that landed after `ready()` or the fallback took the
         // job, but before it ran, still cancels it.
         let registered_at = Arc::new(AtomicU64::new(0));
+        // Open-to-shown trace: whether this open had to wait for a window build (not a ready window).
+        let cold = Arc::new(AtomicBool::new(false));
         let job: Job<R> = {
             let run = run.clone();
             let shared = shared.clone();
             let registered_at = registered_at.clone();
+            let cold = cold.clone();
             Box::new(move |window| {
                 let generation = registered_at.load(Ordering::Acquire);
                 if !shared.lock().open_is_current(label, generation) {
@@ -290,6 +298,13 @@ where
                     // A failed open must not leave visible intent behind: toggles read it.
                     shared.update(|registry, now| registry.open_failed(label, generation, now));
                 }
+                tracing::debug!(
+                    label,
+                    open_to_shown_ms =
+                        u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    cold = cold.load(Ordering::Acquire),
+                    "lazy window open"
+                );
                 let _ = done.try_send(result);
             })
         };
@@ -305,8 +320,15 @@ where
             return Ok(None);
         };
         match step {
-            OpenStep::Create { instance } => create(app, &shared, label, instance).await?,
-            OpenStep::Queued { superseded, .. } => drop(superseded),
+            OpenStep::Create { instance } => {
+                cold.store(true, Ordering::Release);
+                create(app, &shared, label, instance).await?
+            }
+            OpenStep::Queued { superseded, .. } => {
+                // Queued only while the slot is still building or awaiting its renderer.
+                cold.store(true, Ordering::Release);
+                drop(superseded);
+            }
             OpenStep::Deliver { payload, .. } => dispatch(app, label, payload),
             OpenStep::Destroying { .. } => {
                 wait_for_teardown(&shared, label).await;
@@ -665,6 +687,58 @@ pub(crate) async fn prepare<R: Runtime>(
     Err(IpcError::unavailable(format!(
         "{label} window is still closing"
     )))
+}
+
+/// The panels a launcher button may warm on hover or focus.
+#[derive(Debug, Clone, Copy, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PrewarmPanel {
+    Audio,
+    Calendar,
+    Tray,
+    QuickLaunch,
+}
+
+/// The label `caller` may warm for `panel`: the top bar warms its three flyouts, the bottom bar
+/// warms Quick Launch. Every other pairing is unauthorized.
+pub(crate) fn authorize_prewarm(
+    caller: &str,
+    panel: PrewarmPanel,
+) -> Result<&'static str, IpcError> {
+    use crate::shell_windows::{
+        AUDIO_PANEL_LABEL, BOTTOM_BAR_LABEL, CALENDAR_PANEL_LABEL, QUICK_LAUNCH_PANEL_LABEL,
+        TOP_BAR_LABEL, TRAY_PANEL_LABEL,
+    };
+    match (caller, panel) {
+        (TOP_BAR_LABEL, PrewarmPanel::Audio) => Ok(AUDIO_PANEL_LABEL),
+        (TOP_BAR_LABEL, PrewarmPanel::Calendar) => Ok(CALENDAR_PANEL_LABEL),
+        (TOP_BAR_LABEL, PrewarmPanel::Tray) => Ok(TRAY_PANEL_LABEL),
+        (BOTTOM_BAR_LABEL, PrewarmPanel::QuickLaunch) => Ok(QUICK_LAUNCH_PANEL_LABEL),
+        _ => Err(IpcError::unauthorized(format!(
+            "{caller} may not prewarm {panel:?}"
+        ))),
+    }
+}
+
+/// [`prepare`] for a launcher: builds the panel's hidden window without opening it. Idempotent.
+pub(crate) async fn prewarm<R: Runtime>(
+    app: &AppHandle<R>,
+    caller: &str,
+    panel: PrewarmPanel,
+) -> Result<(), IpcError> {
+    prepare(app, authorize_prewarm(caller, panel)?).await
+}
+
+/// Hover/focus prewarm: the button builds its hidden panel so the click finds a ready window.
+#[tauri::command]
+#[specta::specta]
+pub async fn prewarm_panel(
+    window: tauri::WebviewWindow,
+    app_handle: AppHandle,
+    panel: PrewarmPanel,
+) -> Result<(), IpcError> {
+    let label = authorize_prewarm(window.label(), panel)?;
+    prepare(&app_handle, label).await
 }
 
 /// Waits (off the async threads) until `label` is no longer being destroyed.

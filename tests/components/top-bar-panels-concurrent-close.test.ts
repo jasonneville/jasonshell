@@ -46,12 +46,14 @@ let hides: Record<Kind, Deferred[]>;
 let log: string[];
 let closeSearch: ReturnType<typeof vi.fn>;
 let searchGate: Deferred | null;
+let searchOpen = false;
 let panels: PanelsController;
 const target = () => document.createElement('button');
 
 beforeEach(() => {
   log = [];
   searchGate = null;
+  searchOpen = false;
   hides = { audio: [], tray: [], terminal: [], command: [], calendar: [] };
   for (const kind of mocks.names) {
     mocks.hide[kind].mockReset().mockImplementation(() => {
@@ -74,7 +76,7 @@ beforeEach(() => {
   const deps: PanelsDeps = {
     refs: {} as PanelsDeps['refs'],
     closeSearch: closeSearch as unknown as PanelsDeps['closeSearch'],
-    isSearchOpen: () => false,
+    isSearchOpen: () => searchOpen,
     reportSearchActionFailure: vi.fn(),
     searchActionErrorMessage: (prefix, error) => `${prefix}: ${String(error)}`,
     firstPinPath: () => undefined,
@@ -209,8 +211,13 @@ it('opening the stack browser closes search first, then every panel hide runs to
 
 // -------------------------------------------------------------------------------------------- planned toggles
 
-it('opening the tray closes search first, then the other four panels together, then shows', async () => {
+it('opening the tray closes an open search first, then the open panels together, then shows', async () => {
   searchGate = deferred();
+  searchOpen = true;
+  panels.audioOpen = true;
+  panels.commandOpen = true;
+  panels.terminalOpen = true;
+  panels.calendarOpen = true;
   const closes: readonly Kind[] = ['audio', 'command', 'terminal', 'calendar'];
   const toggling = panels.toggle('tray', target());
   await flush();
@@ -225,7 +232,11 @@ it('opening the tray closes search first, then the other four panels together, t
   expect(panels.trayOpen).toBe(true);
 });
 
-it('opening the calendar closes the other panels together and shows after all settle', async () => {
+it('opening the calendar closes the open panels together and shows after all settle', async () => {
+  panels.audioOpen = true;
+  panels.trayOpen = true;
+  panels.commandOpen = true;
+  panels.terminalOpen = true;
   const closes: readonly Kind[] = ['audio', 'tray', 'command', 'terminal'];
   const toggling = panels.toggle('calendar', target());
   await flush();
@@ -240,6 +251,7 @@ it('opening the calendar closes the other panels together and shows after all se
 
 it('opening Sound hides only the panels marked open, together, then closes search, then shows', async () => {
   searchGate = deferred();
+  searchOpen = true;
   panels.trayOpen = true;
   panels.calendarOpen = true;
   const open: readonly Kind[] = ['tray', 'calendar'];
@@ -256,4 +268,16 @@ it('opening Sound hides only the panels marked open, together, then closes searc
   await toggling;
   expect(mocks.show.audio).toHaveBeenCalledTimes(1);
   expect(log.indexOf('closeSearch:start')).toBeGreaterThan(Math.max(log.indexOf('hide:tray'), log.indexOf('hide:calendar')));
+});
+
+it('with search closed and nothing open, a planned toggle starts no hide and never touches search', async () => {
+  for (const kind of ['tray', 'calendar', 'terminal'] as const) {
+    await panels.toggle(kind, target());
+    panels.markClosed(kind);
+  }
+  expect(closeSearch).not.toHaveBeenCalled();
+  for (const kind of mocks.names) expect(mocks.hide[kind], kind).not.toHaveBeenCalled();
+  expect(mocks.show.tray).toHaveBeenCalledTimes(1);
+  expect(mocks.show.calendar).toHaveBeenCalledTimes(1);
+  expect(mocks.show.terminal).toHaveBeenCalledTimes(1);
 });

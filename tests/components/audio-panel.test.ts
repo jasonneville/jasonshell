@@ -49,10 +49,12 @@ async function open() {
   await screen.findByRole('slider', { name: 'Master volume' });
 }
 
-it('does not subscribe until the panel is opened, then shows master, devices and per-app sliders', async () => {
+it('does not follow the feed until the panel is opened, then shows master, devices and per-app sliders', async () => {
   render(AudioPanelSurface);
   await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
-  expect(server.subscribeCalls).toHaveLength(0);
+  // Mount (a prewarm, before any open) may read ONE snapshot, but never keeps following.
+  await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
+  expect(server.subscribeCalls.length).toBeLessThanOrEqual(1);
   expect(screen.getByRole('dialog', { name: 'Sound controls' })).toBeTruthy();
   await events.emit('audio-panel:open');
   expect((await screen.findByRole('slider', { name: 'Master volume' }) as HTMLInputElement).value).toBe('40');
@@ -148,9 +150,10 @@ it('a failed update reports the error; the next feed snapshot restores the contr
 
 it('refresh subscribes again; Escape and the close button hide the panel and release the feed', async () => {
   await open();
+  const before = server.subscribeCalls.length;
   await fireEvent.click(screen.getByRole('button', { name: 'Refresh sound devices' }));
-  await waitFor(() => expect(server.subscribeCalls).toHaveLength(2));
-  expect(server.subscribeCalls[1].owner).toBeGreaterThan(server.subscribeCalls[0].owner);
+  await waitFor(() => expect(server.subscribeCalls).toHaveLength(before + 1));
+  expect(server.subscribeCalls[before].owner).toBeGreaterThan(server.subscribeCalls[before - 1].owner);
   await fireEvent.keyDown(window, { key: 'Escape' });
   await waitFor(() => expect(ipc.callsOf('hide_audio_panel')).toHaveLength(1));
   await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
@@ -207,6 +210,7 @@ it('a frame that arrives before the command resolves is held; the first frame of
 
 it('frames held back while a command is pending are dropped; once it settles the panel shows what Rust holds then', async () => {
   await open();
+  const subscribesAtStart = server.subscribeCalls.length;
   let settle!: () => void;
   const gate = new Promise<void>((resolve) => { settle = resolve; });
   ipc.on('set_master_volume', async () => { await gate; return state(63); });
@@ -220,6 +224,73 @@ it('frames held back while a command is pending are dropped; once it settles the
   settle();
   await waitFor(() => expect(master().value).toBe('70'));
   // The authoritative value came from a fresh subscription (the first frame is read after the mutation).
-  expect(server.subscribeCalls).toHaveLength(2);
-  expect(server.subscribeCalls[1].owner).toBeGreaterThan(server.subscribeCalls[0].owner);
+  expect(server.subscribeCalls).toHaveLength(subscribesAtStart + 1);
+  expect(server.subscribeCalls[subscribesAtStart].owner).toBeGreaterThan(server.subscribeCalls[subscribesAtStart - 1].owner);
+});
+
+// Menu-open latency (fix #2, D4): stale-while-revalidate. Mount (which now happens at prewarm, before any open) reads
+// one snapshot so the first open already has data; a reopen shows the previous state at once while the follow refreshes.
+const loadingText = () => screen.queryByText('Loading audio controls…');
+
+it('mount reads one snapshot without following, so the first open already has data', async () => {
+  render(AudioPanelSurface);
+  await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
+  await waitFor(() => expect(server.subscribeCalls).toHaveLength(1));
+  await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
+  server.hold('audio'); // the follow started by the open has not delivered a frame yet
+  await events.emit('audio-panel:open');
+  await waitFor(() => expect(server.subscribeCalls).toHaveLength(2));
+  expect(loadingText()).toBeNull();
+  expect(master().value).toBe('40');
+  expect((screen.getByRole('combobox', { name: 'Output audio device' }) as HTMLSelectElement).value).toBe('out-1');
+});
+
+it('a reopen after close shows the previous state immediately, without the loading skeleton, then refreshes', async () => {
+  await open();
+  await events.emit('audio-panel:closed');
+  await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
+  server.project('audio', () => state(55));
+  server.hold('audio');
+  await events.emit('audio-panel:open');
+  await waitFor(() => expect(server.subscribers('audio')).toHaveLength(1));
+  expect(loadingText()).toBeNull();
+  expect(master().value).toBe('40'); // the stale state, not a skeleton
+  server.release('audio');
+  await waitFor(() => expect(master().value).toBe('55'));
+});
+
+it('the skeleton shows only while no state was ever received, and gives way to the first frame', async () => {
+  server.hold('audio'); // the mount snapshot never arrives
+  render(AudioPanelSurface);
+  await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
+  await events.emit('audio-panel:open');
+  expect(await screen.findByText('Loading audio controls…')).toBeTruthy();
+  expect(screen.queryByRole('slider', { name: 'Master volume' })).toBeNull();
+  server.release('audio');
+  expect((await screen.findByRole('slider', { name: 'Master volume' }) as HTMLInputElement).value).toBe('40');
+  expect(loadingText()).toBeNull();
+});
+
+it('errors are unchanged: a failing mount read leaves no unhandled rejection, the open reports it, Refresh recovers', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  server.fail('audio', 'failed');
+  render(AudioPanelSurface);
+  await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
+  await events.emit('audio-panel:open');
+  expect(await screen.findByText('Audio controls unavailable')).toBeTruthy();
+  server.clearFailures();
+  await fireEvent.click(screen.getByRole('button', { name: 'Refresh sound devices' }));
+  expect((await screen.findByRole('slider', { name: 'Master volume' }) as HTMLInputElement).value).toBe('40');
+});
+
+it('a stale state is not hidden behind an error banner once a later frame fails: the old controls stay', async () => {
+  await open();
+  await events.emit('audio-panel:closed');
+  await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
+  server.fail('audio', 'failed');
+  await events.emit('audio-panel:open');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  // Pins today's behaviour: with a state held, a feed failure does not replace the controls.
+  expect(screen.queryByText('Audio controls unavailable')).toBeNull();
+  expect(master().value).toBe('40');
 });

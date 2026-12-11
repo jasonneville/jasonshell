@@ -171,7 +171,12 @@
       () => listenHere(AUDIO_PANEL_OPEN_EVENT, followAudioState),
       () => listenHere(AUDIO_PANEL_CLOSED_EVENT, stopFollowingAudioState)
     ]);
+    // The window may be built hidden ahead of a click (launcher prewarm): one snapshot read now, released as
+    // soon as it lands, so the first open already has data and a hidden panel keeps no subscriber in Rust.
+    const releaseMountRead = audioFeed.start();
+    audioFeed.next().then(releaseMountRead, releaseMountRead);
     return () => {
+      releaseMountRead();
       stopFollowingAudioState();
       stopSnapshots();
       unsubscribe();

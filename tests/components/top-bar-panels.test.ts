@@ -50,7 +50,7 @@ describe('TopBar panel toggles', () => {
   ];
 
   for (const [name, show, ownHide] of panels) {
-    it(`${String(name)} shows its panel anchored to the button, expands the control and closes the other panels`, async () => {
+    it(`${String(name)} shows its panel anchored to the button, expands the control and hides nothing that is closed`, async () => {
       await mount();
       const button = screen.getByRole('button', { name });
       await fireEvent.click(button);
@@ -59,11 +59,34 @@ describe('TopBar panel toggles', () => {
       expect(typeof request.anchorLeft).toBe('number');
       expect(typeof request.anchorWidth).toBe('number');
       expect(button.getAttribute('aria-expanded')).toBe('true');
-      for (const hide of ALL_PANEL_HIDES.filter((candidate) => candidate !== ownHide)) {
-        // Mutual exclusion. Audio only dismisses panels that are open (it is stateful), the others dismiss every sibling.
-        if (name !== 'Open sound controls') expect(commands(), `${hide} on ${String(name)}`).toContain(hide);
-      }
+      // Siblings that are not open are not asked to hide (no needless native round trips).
+      // (Quick Commands keeps its unconditional sibling hides: its open path is serialised and out of this change.)
+      if (name !== 'Open quick commands') for (const hide of ALL_PANEL_HIDES) expect(commands(), `${hide} on ${String(name)}`).not.toContain(hide);
       expect(commands()).not.toContain(ownHide);
+    });
+  }
+
+  // Mutual exclusion where the sibling IS open: [opened first, opened second, hide the second must issue].
+  const exclusions: Array<[string | RegExp, string | RegExp, string]> = [
+    ['Open notification area icons', 'Open persistent terminal', 'hide_tray_panel'],
+    [/^Open calendar/, 'Open notification area icons', 'hide_calendar_panel'],
+    ['Open notification area icons', /^Open calendar/, 'hide_tray_panel'],
+    ['Open sound controls', 'Open quick commands', 'hide_audio_panel'],
+    ['Open notification area icons', 'Open sound controls', 'hide_tray_panel'],
+    ['Open persistent terminal', 'Open notification area icons', 'hide_terminal_panel'],
+  ];
+  for (const [first, second, hide] of exclusions) {
+    it(`opening ${String(second)} while ${String(first)} is open hides only the open one`, async () => {
+      await mount();
+      await fireEvent.click(screen.getByRole('button', { name: first }));
+      await waitFor(() => expect(screen.getByRole('button', { name: first }).getAttribute('aria-expanded')).toBe('true'));
+      tauriMocks().invoke.mockClear();
+      await fireEvent.click(screen.getByRole('button', { name: second }));
+      await waitFor(() => expect(screen.getByRole('button', { name: second }).getAttribute('aria-expanded')).toBe('true'));
+      const hidden = commands().filter((name) => name.startsWith('hide_') && name !== 'hide_search_panel');
+      if (second === 'Open quick commands') expect(hidden).toContain(hide);
+      else expect(hidden).toEqual([hide]);
+      expect(screen.getByRole('button', { name: first }).getAttribute('aria-expanded')).toBe('false');
     });
   }
 

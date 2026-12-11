@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prewarm-panel"
+description = "Enables the prewarm_panel command without any pre-configured scope."
+commands.allow = ["prewarm_panel"]
+
+[[permission]]
+identifier = "deny-prewarm-panel"
+description = "Denies the prewarm_panel command without any pre-configured scope."
+commands.deny = ["prewarm_panel"]

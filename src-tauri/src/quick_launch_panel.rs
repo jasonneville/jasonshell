@@ -211,14 +211,18 @@ pub async fn show_quick_launch_panel(
         .iter()
         .map(|row| row.shortcut_path.clone())
         .collect::<Vec<_>>();
-    let allowed_shortcuts =
+    // The window build runs alongside the canonicalization, so a cold open pays the longer of the two.
+    // A failed prepare is not reported here: the open below meets the same refusal and reports it.
+    let (_, allowed_shortcuts) = futures_util::future::join(
+        crate::lazy_windows::prepare(&app_handle, QUICK_LAUNCH_PANEL_LABEL),
         crate::ipc::blocking::run_blocking("show_quick_launch_panel", move || {
             canonical_rows
                 .iter()
                 .map(|path| canonicalize_pinned_taskbar_shortcut_path(path))
                 .collect::<Result<BTreeSet<_>, _>>()
-        })
-        .await;
+        }),
+    )
+    .await;
     let allowed_shortcuts = match allowed_shortcuts {
         Ok(allowed) => allowed,
         Err(error) => {
@@ -562,5 +566,133 @@ mod tests {
         assert!(state.pending_nonce.is_none());
         // An abandoned (timed-out) show can no longer apply.
         assert!(!state.apply_show(second, "B", allowed(&[])));
+    }
+}
+
+/// `show_quick_launch_panel` must not build the window strictly after the shortcut
+/// canonicalization. The command is parsed (not matched as text): a `prepare` of the panel and the
+/// canonicalization's `run_blocking` must both sit inside one join-like construct (or the prepare is spawned).
+#[cfg(test)]
+mod prepare_concurrency_tests {
+    use syn::visit::Visit;
+
+    #[derive(Default)]
+    struct Shape {
+        joined: bool,
+        spawned_prepare: bool,
+        prepare_calls: usize,
+    }
+
+    fn mentions(tokens: &str, needle: &str) -> bool {
+        tokens.replace(' ', "").contains(needle)
+    }
+
+    impl<'ast> Visit<'ast> for Shape {
+        fn visit_expr_macro(&mut self, expression: &'ast syn::ExprMacro) {
+            let name = expression
+                .mac
+                .path
+                .segments
+                .last()
+                .map(|s| s.ident.to_string())
+                .unwrap_or_default();
+            let tokens = expression.mac.tokens.to_string();
+            if (name == "join" || name == "try_join")
+                && mentions(&tokens, "prepare(")
+                && mentions(&tokens, "run_blocking(")
+            {
+                self.joined = true;
+            }
+            syn::visit::visit_expr_macro(self, expression);
+        }
+
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            let callee = match &*call.func {
+                syn::Expr::Path(path) => path
+                    .path
+                    .segments
+                    .last()
+                    .map(|s| s.ident.to_string())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            if callee == "prepare" {
+                self.prepare_calls += 1;
+            }
+            if callee == "join" || callee == "try_join" {
+                let mut inner = Shape::default();
+                for argument in &call.args {
+                    inner.visit_expr(argument);
+                }
+                if inner.prepare_calls > 0 {
+                    self.joined = true;
+                }
+            }
+            if callee == "spawn" {
+                let mut inner = Shape::default();
+                for argument in &call.args {
+                    inner.visit_expr(argument);
+                }
+                if inner.prepare_calls > 0 {
+                    self.spawned_prepare = true;
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    #[test]
+    fn show_quick_launch_panel_prepares_the_window_concurrently_with_the_canonicalization() {
+        let file = syn::parse_file(include_str!("quick_launch_panel.rs")).expect("parse");
+        let command = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Fn(function) if function.sig.ident == "show_quick_launch_panel" => {
+                    Some(function)
+                }
+                _ => None,
+            })
+            .expect("show_quick_launch_panel");
+        let mut shape = Shape::default();
+        shape.visit_block(&command.block);
+        assert!(
+            shape.prepare_calls > 0 || shape.joined,
+            "the command prepares the quick launch window itself, before the open"
+        );
+        assert!(
+            shape.joined || shape.spawned_prepare,
+            "prepare runs concurrently with the canonicalization (join!/join(...) or a spawned prepare), not after it"
+        );
+    }
+
+    // The command itself is bound to the Wry runtime and canonicalizes real taskbar pins, so the claim
+    // semantics around the join are pinned on the state machine it drives.
+
+    #[test]
+    fn a_canonicalization_error_gives_the_claim_back_so_nothing_queued_can_appear() {
+        let mut state = super::QuickLaunchPanelRuntimeState::default();
+        let generation = state.claim_show("A");
+        state.abandon_show(generation);
+        assert!(state.pending_nonce.is_none() && state.nonce.is_none());
+        assert!(!state.apply_show(generation, "A", Default::default()));
+        assert!(state.nonce.is_none() && state.allowed_shortcuts.is_empty());
+    }
+
+    #[test]
+    fn a_hide_during_the_prepare_and_canonicalization_leaves_no_show_and_abandon_does_not_clobber_it(
+    ) {
+        let mut state = super::QuickLaunchPanelRuntimeState::default();
+        let generation = state.claim_show("A");
+        assert_eq!(state.take_hide().as_deref(), Some("A"));
+        let after_hide = state.generation;
+        // The open path abandons its (already superseded) claim: the newer generation stays.
+        state.abandon_show(generation);
+        assert_eq!(state.generation, after_hide);
+        assert!(!state.apply_show(generation, "A", Default::default()));
+        assert!(state.nonce.is_none());
+        // A later show is unaffected.
+        let next = state.claim_show("B");
+        assert!(state.apply_show(next, "B", Default::default()));
     }
 }

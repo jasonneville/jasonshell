@@ -296,3 +296,18 @@ test('fit_network_card is callable only from the network-card window and relay_s
   assert.ok(relay.windows.includes('network-card') && relay.windows.includes('top-bar'));
   for (const label of ['bottom-bar', 'task-preview', 'tray-panel', 'search-panel']) assert.ok(relay.windows.includes(label), `${label} keeps the relay`);
 });
+
+test('prewarm_panel (menu open latency) is an async typed command granted to exactly the top bar and the bottom bar', () => {
+  const entry = commands.find((command) => command.name === 'prewarm_panel');
+  assert.ok(entry, 'prewarm_panel is registered in src-tauri/ipc/commands.json');
+  assert.deepEqual([...entry.windows].sort(), ['bottom-bar', 'top-bar']);
+  assert.equal(entry.thread, 'async');
+  assert.ok(entry.path.endsWith('::prewarm_panel'), entry.path);
+  assert.ok(!entry.raw_response, 'typed in the generated bindings');
+  for (const file of readdirSync(generatedDir)) {
+    const label = file.replace(/\.json$/, '');
+    const granted = readJson(path.join(generatedDir, file)).permissions.includes(permissionId('prewarm_panel'));
+    assert.equal(granted, label === 'top-bar' || label === 'bottom-bar', `${file}: only the two bars warm a panel`);
+  }
+  assert.equal(generatedCommandNames.get('prewarmPanel'), 'prewarm_panel');
+});

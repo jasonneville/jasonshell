@@ -207,6 +207,8 @@ export const commands = {
 	 *  or missing audio device never blocks the IPC reply or the UI.
 	 */
 	previewCompletionSound: (sound: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_completion_sound", { sound }, options),
+	/**  Hover/focus prewarm: the button builds its hidden panel so the click finds a ready window. */
+	prewarmPanel: (panel: PrewarmPanel, options?: InvokeOptions) => __TAURI_INVOKE<void>("prewarm_panel", { panel }, options),
 	publishSearchPanel: (payload: SearchPanelPayload, options?: InvokeOptions) => __TAURI_INVOKE<void>("publish_search_panel", { payload }, options),
 	/**
 	 *  Arrow keys and pointer selection move only the highlight: this sends the tiny event instead of a full
@@ -1417,6 +1419,9 @@ export type PluginStatus = {
 export type PreparedStackLocalDrop = {
 	requestId: string,
 };
+
+/**  The panels a launcher button may warm on hover or focus. */
+export type PrewarmPanel = "audio" | "calendar" | "tray" | "quickLaunch";
 
 export type ProcessInfo = {
 	pid: number,
@@ -3232,6 +3237,7 @@ export const COMMAND_NAMES = {
 	pinStackFolder: "pin_stack_folder",
 	prepareStackLocalDrop: "prepare_stack_local_drop",
 	previewCompletionSound: "preview_completion_sound",
+	prewarmPanel: "prewarm_panel",
 	publishSearchPanel: "publish_search_panel",
 	publishSearchPanelSelection: "publish_search_panel_selection",
 	readStackBasicTextFile: "read_stack_basic_text_file",
@@ -3483,6 +3489,7 @@ export const COMMAND_WINDOWS: Record<CommandName, readonly string[]> = {
 	"pin_stack_folder": ["stack-popup", "top-bar"],
 	"prepare_stack_local_drop": ["stack-popup"],
 	"preview_completion_sound": ["settings-panel"],
+	"prewarm_panel": ["top-bar", "bottom-bar"],
 	"publish_search_panel": ["top-bar"],
 	"publish_search_panel_selection": ["top-bar"],
 	"read_stack_basic_text_file": ["stack-popup"],

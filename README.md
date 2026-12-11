@@ -188,6 +188,7 @@ Quick Command launch requires Windows job assignment at process creation, availa
 
 ### Panel motion and backdrop
 
+- Sound, Calendar, Tray and Quick Launch start building their panel when you hover or focus their launcher, so the click usually finds the panel ready; Sound shows its last known state at once and refreshes it. An unused panel is still freed after 10 minutes hidden.
 - Search, audio, calendar, notification center, island panel, tray, Quick Launch, speech history, Quick Commands, Settings and Process Manager play a short (at most 140 ms) exit when you dismiss them with Escape, the close button, their launcher or by clicking away; the bars, menus, task gallery/preview, Stack Browser, terminal and speech indicator hide at once. Reduced motion or Windows animations off hide panels without motion.
 - **Settings → Appearance → Panel backdrop** (`Auto`, `On (experimental on Windows 10)`, `Off`): on Windows 11 22H2 or later, `Auto` shows an acrylic or mica backdrop behind those panels; on Windows 10 only `On` tries a blur and falls back to opaque on failure. High contrast, transparency effects off, battery saver, remote sessions and `Off` always give opaque panels, and only themes whose text keeps its contrast (about half of the built-ins) become translucent. Settings, Quick Commands, Process Manager and Search that were built opaque pick up a newly allowed backdrop after the shell restarts; Settings says so.
 

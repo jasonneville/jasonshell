@@ -1,4 +1,5 @@
 import { EVENTS } from '../../ipc/events.js';
+import { prewarmPanel } from '../../lib/prewarmPanel';
 import { hideQuickLaunchPanel, showQuickLaunchPanel } from '../../lib/quickLaunchPanel';
 import type { PinnedTaskbarLauncher } from '../../lib/taskbarLaunchers';
 import type { TaskStripController } from './taskStrip.svelte';
@@ -73,6 +74,11 @@ export class QuickLaunchController {
       this.#openInFlight = false;
     }
   }
+
+  /** Hover or focus on the button: build the hidden panel window ahead of the click, unless it is open. */
+  prewarm = () => {
+    if (!this.panelOpen) prewarmPanel('quickLaunch');
+  };
 
   handlePointerDown = (event: PointerEvent) => {
     if (event.button !== 0 || !this.panelOpen) return;

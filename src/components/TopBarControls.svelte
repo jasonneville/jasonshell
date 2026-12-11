@@ -62,10 +62,10 @@
         <div
           class="tray-control"
           {@attach trackRef(refs, 'tray')}
-          onpointerenter={(event) => panels.hoverEnterTray(event.currentTarget)}
+          onpointerenter={(event) => { panels.prewarm('tray'); panels.hoverEnterTray(event.currentTarget); }}
           onpointerleave={() => panels.hoverLeaveTray()}
         >
-          <MeltActionButton class="tray-button" ariaLabel="Open notification area icons" ariaHaspopup="dialog" ariaExpanded={panels.trayOpen} ariaControls="tray-panel" tooltip="Notification area icons" onClick={toggle('tray')}>
+          <MeltActionButton class="tray-button" ariaLabel="Open notification area icons" ariaHaspopup="dialog" ariaExpanded={panels.trayOpen} ariaControls="tray-panel" tooltip="Notification area icons" onFocus={() => panels.prewarm('tray')} onClick={toggle('tray')}>
             <span class="tray-arrow" aria-hidden="true">▾</span>
           </MeltActionButton>
         </div>
@@ -87,7 +87,7 @@
         </div>
       {:else if id === 'sound'}
         <div class="sound-control" {@attach trackRef(refs, 'sound')}>
-          <MeltActionButton class="sound-button" ariaLabel="Open sound controls" ariaHaspopup="dialog" ariaExpanded={panels.audioOpen} ariaControls="audio-panel" tooltip="Sound controls" onClick={toggle('audio')}>
+          <MeltActionButton class="sound-button" ariaLabel="Open sound controls" ariaHaspopup="dialog" ariaExpanded={panels.audioOpen} ariaControls="audio-panel" tooltip="Sound controls" onPointerEnter={() => panels.prewarm('audio')} onFocus={() => panels.prewarm('audio')} onClick={toggle('audio')}>
             <MaterialSymbolIcon name="speaker" />
           </MeltActionButton>
         </div>
