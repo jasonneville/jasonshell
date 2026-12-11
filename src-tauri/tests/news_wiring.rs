@@ -402,7 +402,8 @@ fn save_news_state_is_a_guarded_mutation_that_writes_only_the_news_section() {
 }
 
 #[test]
-fn the_outlet_commands_are_guarded_mutations_that_never_take_a_url_from_the_renderer_except_the_typed_address() {
+fn the_outlet_commands_are_guarded_mutations_that_never_take_a_url_from_the_renderer_except_the_typed_address(
+) {
     let source = all_news_source();
     let add = fn_body(
         &source[source.find("pub async fn news_add_outlet").unwrap()..],
@@ -419,15 +420,29 @@ fn the_outlet_commands_are_guarded_mutations_that_never_take_a_url_from_the_rend
     }
     // The address is validated and probed before the write is admitted; the probe never runs inside the admission.
     assert!(add.find("custom::probe").unwrap() < add.find("admit_mutation").unwrap());
-    assert!(add.contains("feed_url: String"), "the typed address is the only renderer input");
+    assert!(
+        add.contains("feed_url: String"),
+        "the typed address is the only renderer input"
+    );
     let remove = fn_body(
         &source[source.find("pub async fn news_remove_outlet").unwrap()..],
         "pub async fn news_remove_outlet",
     );
-    for needed in ["admit_mutation", "run_blocking_ipc", "edit_custom_outlets", "clear_cache"] {
-        assert!(remove.contains(needed), "news_remove_outlet must use {needed}");
+    for needed in [
+        "admit_mutation",
+        "run_blocking_ipc",
+        "edit_custom_outlets",
+        "clear_cache",
+    ] {
+        assert!(
+            remove.contains(needed),
+            "news_remove_outlet must use {needed}"
+        );
     }
-    assert!(!remove.contains("reqwest") && !remove.contains("fetch"), "removal never touches the network");
+    assert!(
+        !remove.contains("reqwest") && !remove.contains("fetch"),
+        "removal never touches the network"
+    );
     // save_news_state never lets the renderer write the list: the saved one is kept.
     assert!(
         source.contains("keep_saved_custom_outlets"),
@@ -445,7 +460,9 @@ fn the_outlet_commands_are_guarded_mutations_that_never_take_a_url_from_the_rend
 fn the_generic_ui_state_commands_cannot_write_the_news_section() {
     let ui_state = read("src/ui_state.rs");
     let refuse = fn_body(
-        &ui_state[ui_state.find("pub(crate) fn refuse_rust_owned_section").unwrap()..],
+        &ui_state[ui_state
+            .find("pub(crate) fn refuse_rust_owned_section")
+            .unwrap()..],
         "pub(crate) fn refuse_rust_owned_section",
     );
     assert!(
@@ -456,9 +473,14 @@ fn the_generic_ui_state_commands_cannot_write_the_news_section() {
         &ui_state[ui_state.find("pub async fn save_ui_state").unwrap()..],
         "pub async fn save_ui_state",
     );
-    assert!(save.contains("refuse_rust_owned_section"), "save_ui_state refuses rust-owned sections");
+    assert!(
+        save.contains("refuse_rust_owned_section"),
+        "save_ui_state refuses rust-owned sections"
+    );
     let migrate = fn_body(
-        &ui_state[ui_state.find("pub async fn migrate_ui_state_if_absent").unwrap()..],
+        &ui_state[ui_state
+            .find("pub async fn migrate_ui_state_if_absent")
+            .unwrap()..],
         "pub async fn migrate_ui_state_if_absent",
     );
     assert!(
@@ -468,7 +490,8 @@ fn the_generic_ui_state_commands_cannot_write_the_news_section() {
 }
 
 #[test]
-fn every_news_request_resolves_through_the_public_only_resolver_and_custom_hosts_follow_the_registrable_rule() {
+fn every_news_request_resolves_through_the_public_only_resolver_and_custom_hosts_follow_the_registrable_rule(
+) {
     let source = all_news_source();
     assert!(
         source.contains(".dns_resolver(custom::resolver())"),
@@ -484,12 +507,23 @@ fn every_news_request_resolves_through_the_public_only_resolver_and_custom_hosts
         .find(|(name, _)| name == "custom.rs")
         .expect("news/custom.rs")
         .1;
-    for needed in ["impl reqwest::dns::Resolve for PublicResolver", "fn is_blocked_ip", "fn registrable_domain", "THREE_LABEL_SUFFIXES"] {
+    for needed in [
+        "impl reqwest::dns::Resolve for PublicResolver",
+        "fn is_blocked_ip",
+        "fn registrable_domain",
+        "THREE_LABEL_SUFFIXES",
+    ] {
         assert!(custom.contains(needed), "custom.rs must contain {needed}");
     }
-    assert!(!custom.contains("danger_accept"), "no certificate or hostname shortcuts");
+    assert!(
+        !custom.contains("danger_accept"),
+        "no certificate or hostname shortcuts"
+    );
     let cargo = read("Cargo.toml");
-    assert!(!cargo.contains("danger_accept_invalid"), "TLS verification stays on");
+    assert!(
+        !cargo.contains("danger_accept_invalid"),
+        "TLS verification stays on"
+    );
 }
 
 #[test]
@@ -510,7 +544,11 @@ fn the_unit_test_files_are_wired_into_the_binary_so_they_actually_run() {
 modcustom_tests;"),
         "news.rs must include src/news_custom_tests.rs under #[cfg(test)] #[path = \"news_custom_tests.rs\"] mod custom_tests;"
     );
-    for file in ["src/news_tests.rs", "src/ui_state_news_tests.rs", "src/news_custom_tests.rs"] {
+    for file in [
+        "src/news_tests.rs",
+        "src/ui_state_news_tests.rs",
+        "src/news_custom_tests.rs",
+    ] {
         assert!(read(file).contains("#[test]"), "{file} holds tests");
     }
 }
@@ -622,7 +660,10 @@ fn the_client_has_a_timeout_caps_a_same_host_redirect_policy_a_fixed_user_agent_
     );
     assert!(compact.contains("512*1024"), "512 KiB feed cap");
     assert!(compact.contains("3*1024*1024"), "3 MiB article cap");
-    assert!(compact.contains("1536*1024"), "1.5 MiB image cap");
+    assert!(
+        compact.contains("constMAXIMAGEBYTES:usize=3*1024*1024;"),
+        "3 MiB image cap"
+    );
     assert!(compact.contains("64*1024"), "64 KiB favicon cap");
     assert!(source.contains("https_only(true)"), "https only");
     assert!(source.contains("redirect"), "explicit redirect policy");
@@ -672,7 +713,8 @@ fn nothing_is_logged_or_persisted_that_carries_a_url_a_title_an_id_or_a_timing()
         for line in code_lines(&text) {
             if line.contains("Instant::now") {
                 assert!(
-                    name == "reader.rs" && (line.contains("deadline") || line.contains("CONTENT_BUDGET")),
+                    name == "reader.rs"
+                        && (line.contains("deadline") || line.contains("CONTENT_BUDGET")),
                     "only reader.rs's content budget may read the clock: {name}: {line}"
                 );
             }

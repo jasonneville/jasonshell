@@ -380,7 +380,7 @@ fn a_redirect_may_only_stay_on_the_first_host_over_https_without_credentials_for
 fn the_documented_caps_are_the_constants() {
     assert_eq!(MAX_FEED_BYTES, 512 * 1024);
     assert_eq!(reader::MAX_HTML_BYTES, 3 * 1024 * 1024);
-    assert_eq!(image::MAX_IMAGE_BYTES, 1536 * 1024);
+    assert_eq!(image::MAX_IMAGE_BYTES, 3 * 1024 * 1024);
     assert_eq!(image::MAX_FAVICON_BYTES, 64 * 1024);
     assert_eq!(MAX_STORIES, 300);
     assert_eq!(cluster::MAX_CLUSTER_MEMBERS, 12);
@@ -1875,7 +1875,12 @@ fn the_same_not_free_json_ld_on_another_outlet_still_gives_the_paywall_card() {
     assert_eq!(paragraphs_of(&article).len(), 1);
     assert!(!texts(&article).contains("second paragraph"));
     for outlet in outlets::OUTLETS.iter().chain(outlets::REGION_OUTLETS) {
-        assert_eq!(outlet.ignore_jsonld_paywall, outlet.id == "verge", "{}", outlet.id);
+        assert_eq!(
+            outlet.ignore_jsonld_paywall,
+            outlet.id == "verge",
+            "{}",
+            outlet.id
+        );
     }
 }
 
@@ -1903,7 +1908,12 @@ fn verge_keeps_its_own_selector_markers_and_http_403_paywall() {
     assert!(!reader::is_paywalled(&document, &FLAGGED));
     // HTTP 403 stays the paywall card for the Verge.
     let blocked = resolve_article(
-        &story_ref("verge", "Summary of the story from the feed.", None, Some(&paras(16))),
+        &story_ref(
+            "verge",
+            "Summary of the story from the feed.",
+            None,
+            Some(&paras(16)),
+        ),
         PageResult::Paywall,
     )
     .unwrap();
@@ -1917,15 +1927,17 @@ fn verge_page_with_the_marker_and_only_a_teaser_falls_down_the_ladder() {
         "<p class=\"duet--article--dangerously-set-cms-markup\">A second paragraph that a paywall card must never include, because only the first paragraph may be shown, even when the whole page is present in the HTML we receive.</p>",
         "",
     );
-    assert_eq!(page("verge", &teaser).status, NewsArticleStatus::Unsupported);
+    assert_eq!(
+        page("verge", &teaser).status,
+        NewsArticleStatus::Unsupported
+    );
     let story = story_ref(
         "verge",
         "Summary of the story from the feed.",
         None,
         Some(&paras(16)),
     );
-    let from_feed =
-        resolve_article(&story, PageResult::Html(teaser.as_bytes().to_vec())).unwrap();
+    let from_feed = resolve_article(&story, PageResult::Html(teaser.as_bytes().to_vec())).unwrap();
     assert_eq!(from_feed.status, NewsArticleStatus::Ok);
     assert!(texts(&from_feed).contains("Paragraph 0 of the story"));
     let no_content = story_ref("verge", "Summary of the story from the feed.", None, None);
@@ -2110,6 +2122,240 @@ fn tracking_pixels_and_foreign_images_never_become_image_blocks() {
         1,
         "only the srcset figure: {}",
         texts(&article)
+    );
+}
+
+fn image_ids_of(article: &NewsArticle) -> Vec<String> {
+    article
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            NewsBlock::Image { image_id, .. } => Some(image_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn one_image_page(img: &str) -> NewsArticle {
+    let body = format!(
+        "<article>{img}{}{}{}</article>",
+        paragraph("Alpha"),
+        paragraph("Beta"),
+        paragraph("Gamma")
+    );
+    page("bbc", &article_page("", &body))
+}
+
+#[test]
+fn srcset_picks_the_largest_valid_candidate_by_width_or_density() {
+    let bbc = outlet("bbc");
+    let big = image::register(bbc, "https://ichef.bbci.co.uk/img/big.jpg", false).unwrap();
+    let by_width = one_image_page(
+        "<img src=\"https://ichef.bbci.co.uk/img/tiny.jpg\" srcset=\"https://ichef.bbci.co.uk/img/small.jpg 320w, https://ichef.bbci.co.uk/img/big.jpg 1280w, https://ichef.bbci.co.uk/img/mid.jpg 640w\" alt=\"x\">",
+    );
+    assert_eq!(image_ids_of(&by_width), vec![big.clone()]);
+    let by_density = one_image_page(
+        "<img src=\"https://ichef.bbci.co.uk/img/tiny.jpg\" srcset=\"https://ichef.bbci.co.uk/img/small.jpg 1x, https://ichef.bbci.co.uk/img/big.jpg 2x\" alt=\"x\">",
+    );
+    assert_eq!(image_ids_of(&by_density), vec![big.clone()]);
+    // The largest entry is off the outlet's hosts: the largest VALID one wins.
+    let foreign_largest = one_image_page(
+        "<img srcset=\"https://evil.example.com/huge.jpg 4000w, https://ichef.bbci.co.uk/img/big.jpg 1280w, https://ichef.bbci.co.uk/img/small.jpg 320w\" alt=\"x\">",
+    );
+    assert_eq!(image_ids_of(&foreign_largest), vec![big]);
+    // No srcset: src.
+    let plain = image::register(bbc, "https://ichef.bbci.co.uk/img/plain.jpg", false).unwrap();
+    let only_src = one_image_page("<img src=\"https://ichef.bbci.co.uk/img/plain.jpg\" alt=\"x\">");
+    assert_eq!(image_ids_of(&only_src), vec![plain]);
+}
+
+#[test]
+fn srcset_prefers_the_largest_within_the_ceiling_and_handles_odd_descriptors() {
+    let bbc = outlet("bbc");
+    let id = |name: &str| {
+        image::register(
+            bbc,
+            &format!("https://ichef.bbci.co.uk/img/{name}.jpg"),
+            false,
+        )
+        .unwrap()
+    };
+    let pick = |set: &str| {
+        image_ids_of(&one_image_page(&format!(
+            "<img srcset=\"{set}\" alt=\"x\">"
+        )))
+    };
+    let u = |name: &str| format!("https://ichef.bbci.co.uk/img/{name}.jpg");
+    // 4000w loses to 1280w (ceiling 1600w).
+    assert_eq!(
+        pick(&format!(
+            "{} 4000w, {} 1280w, {} 320w",
+            u("huge"),
+            u("big"),
+            u("small")
+        )),
+        vec![id("big")]
+    );
+    // Only oversize entries: the smallest of them.
+    assert_eq!(
+        pick(&format!("{} 5000w, {} 3000w", u("huger"), u("huge"))),
+        vec![id("huge")]
+    );
+    // Density: 3x is over the ceiling, 2x wins.
+    assert_eq!(
+        pick(&format!("{} 1x, {} 2x, {} 3x", u("a"), u("b"), u("c"))),
+        vec![id("b")]
+    );
+    // Unreadable descriptors rank last; a missing descriptor is 1x; a trailing comma is harmless.
+    assert_eq!(
+        pick(&format!(
+            "{} 100h, {} inf, {} NaN, {} 200w,",
+            u("h"),
+            u("i"),
+            u("n"),
+            u("w")
+        )),
+        vec![id("w")]
+    );
+    assert_eq!(
+        pick(&format!("{} 100h, {},", u("h"), u("none"))),
+        vec![id("none")]
+    );
+    // Equal ranks keep document order.
+    assert_eq!(
+        pick(&format!("{} 640w, {} 640w", u("first"), u("second"))),
+        vec![id("first")]
+    );
+}
+
+#[test]
+fn http_and_mixed_case_urls_normalise_before_upgrade_and_feed_and_reader_share_one_id() {
+    use image::upgrade_image_url as up;
+    let bbc = outlet("bbc");
+    let feed_id = image::register(bbc, "http://ichef.bbci.co.uk/news/240/a/b.jpg", false).unwrap();
+    let mixed = image::register(bbc, "HTTPS://ICHEF.bbci.co.uk/news/240/a/b.jpg", false).unwrap();
+    let upgraded =
+        image::register(bbc, "https://ichef.bbci.co.uk/news/976/a/b.jpg", false).unwrap();
+    assert_eq!(feed_id, upgraded);
+    assert_eq!(mixed, upgraded);
+    let reader_id = image_ids_of(&one_image_page(
+        "<img src=\"https://ichef.bbci.co.uk/news/240/a/b.jpg\" alt=\"x\">",
+    ));
+    assert_eq!(reader_id, vec![upgraded]);
+    // Query and fragment after the BBC size path survive.
+    assert_eq!(
+        up("https://ichef.bbci.co.uk/news/240/a/b.jpg?x=1#f"),
+        "https://ichef.bbci.co.uk/news/976/a/b.jpg?x=1#f"
+    );
+    // Guardian: width as the last param, with a fragment.
+    assert_eq!(
+        up("https://i.guim.co.uk/img/a.jpg?quality=85&width=140#top"),
+        "https://i.guim.co.uk/img/a.jpg?quality=85&width=1200#top"
+    );
+}
+
+#[test]
+fn a_failed_upgraded_image_falls_back_once_to_the_validated_original() {
+    let bbc = outlet("bbc");
+    let up = "https://ichef.bbci.co.uk/news/976/a.jpg";
+    let orig = "https://ichef.bbci.co.uk/news/240/a.jpg";
+    for error in [NewsError::NotFound, NewsError::BadResponse] {
+        assert_eq!(
+            image::fallback_url(up, orig, bbc, false, &error).as_deref(),
+            Some(orig)
+        );
+    }
+    for error in [
+        NewsError::Offline,
+        NewsError::Timeout,
+        NewsError::ShuttingDown,
+    ] {
+        assert_eq!(image::fallback_url(up, orig, bbc, false, &error), None);
+    }
+    assert_eq!(
+        image::fallback_url(orig, orig, bbc, false, &NewsError::NotFound),
+        None,
+        "no change, no retry"
+    );
+    assert_eq!(
+        image::fallback_url(
+            up,
+            "https://evil.example.com/a.jpg",
+            bbc,
+            false,
+            &NewsError::NotFound
+        ),
+        None,
+        "the original is re-validated"
+    );
+}
+
+#[test]
+fn bbc_ichef_sizes_are_raised_to_976_and_nothing_else_changes() {
+    use image::upgrade_image_url as up;
+    assert_eq!(
+        up("https://ichef.bbci.co.uk/news/240/cpsprodpb/a/b.jpg"),
+        "https://ichef.bbci.co.uk/news/976/cpsprodpb/a/b.jpg"
+    );
+    assert_eq!(
+        up("https://ichef.bbci.co.uk/ace/standard/240/cpsprodpb/a/b.jpg.webp"),
+        "https://ichef.bbci.co.uk/ace/standard/976/cpsprodpb/a/b.jpg.webp"
+    );
+    assert_eq!(
+        up("https://ichef.bbci.co.uk/ace/branded_news/320/cpsprodpb/a/b.jpg"),
+        "https://ichef.bbci.co.uk/ace/branded_news/976/cpsprodpb/a/b.jpg"
+    );
+    for same in [
+        "https://ichef.bbci.co.uk/news/976/cpsprodpb/a/b.jpg",
+        "https://ichef.bbci.co.uk/ace/branded_news/1200/cpsprodpb/a/b.jpg",
+        "https://ichef.bbci.co.uk/a.jpg",
+        "https://news.bbcimg.co.uk/news/240/a.jpg",
+        "https://example.com/news/240/a.jpg",
+        "not a url",
+        "",
+    ] {
+        assert_eq!(up(same), same);
+    }
+}
+
+#[test]
+fn guardian_unsigned_width_is_raised_to_1200_and_signed_urls_are_untouched() {
+    use image::upgrade_image_url as up;
+    assert_eq!(
+        up("https://i.guim.co.uk/img/media/x/master/1.jpg?width=140&quality=85&fit=max"),
+        "https://i.guim.co.uk/img/media/x/master/1.jpg?width=1200&quality=85&fit=max"
+    );
+    assert_eq!(
+        up("https://i.guim.co.uk/img/a.jpg?width=620"),
+        "https://i.guim.co.uk/img/a.jpg?width=1200"
+    );
+    for same in [
+        "https://i.guim.co.uk/img/a.jpg?width=140&s=abc123",
+        "https://i.guim.co.uk/img/a.jpg?s=abc&width=140",
+        "https://i.guim.co.uk/img/a.jpg?width=1200",
+        "https://i.guim.co.uk/img/a.jpg?width=2000",
+        "https://i.guim.co.uk/img/a.jpg",
+        "https://i.guim.co.uk/img/a.jpg?width=abc",
+        "https://media.guim.co.uk/a.jpg?width=140",
+        "https://other.example.com/a.jpg?width=140",
+    ] {
+        assert_eq!(up(same), same);
+    }
+}
+
+#[test]
+fn upgraded_urls_still_register_on_the_right_outlet_only() {
+    let bbc = outlet("bbc");
+    let small = image::register(bbc, "https://ichef.bbci.co.uk/news/240/a/b.jpg", false).unwrap();
+    let large = image::register(bbc, "https://ichef.bbci.co.uk/news/976/a/b.jpg", false).unwrap();
+    assert_eq!(small, large, "both resolve to the upgraded url");
+    let guardian = outlet("guardian");
+    assert!(image::register(guardian, "https://i.guim.co.uk/img/a.jpg?width=140", false).is_some());
+    assert!(image::register(bbc, "https://i.guim.co.uk/img/a.jpg?width=140", false).is_none());
+    assert!(image::register(bbc, "https://evil.example.com/news/240/a.jpg", false).is_none());
+    assert!(
+        image::register(bbc, "https://www.bbc.com/news/240/a.jpg", true).is_some(),
+        "favicons are never rewritten but still validate"
     );
 }
 
@@ -2513,10 +2759,19 @@ fn markup_inside_script_style_and_comments_does_not_count_as_nesting() {
     assert_eq!(article.status, NewsArticleStatus::Ok);
     // Unescaped opens only inside a script, no closing tag: still not nesting.
     let unclosed = format!("<script>{}</script>", "<div>".repeat(2000));
-    let article = reader::extract(&article_page(&unclosed, &body), outlet("nasa"), "Fallback", NOW);
+    let article = reader::extract(
+        &article_page(&unclosed, &body),
+        outlet("nasa"),
+        "Fallback",
+        NOW,
+    );
     assert_eq!(article.status, NewsArticleStatus::Ok);
     // Real nesting past the cap is still refused, also after a script.
-    let deep = format!("<html><body><script>1</script>{}{}", "<div>".repeat(600), body);
+    let deep = format!(
+        "<html><body><script>1</script>{}{}",
+        "<div>".repeat(600),
+        body
+    );
     assert_eq!(
         reader::extract(&deep, outlet("nasa"), "Fallback", NOW).status,
         NewsArticleStatus::Unsupported
@@ -2547,7 +2802,11 @@ fn hostile_pages_are_extracted_in_bounded_time_and_still_find_the_story() {
     wide.push_str("</article></body></html>");
     let wide_article = reader::extract(&wide, outlet("nasa"), "Fallback", NOW);
     // Never panics or overflows the stack, whatever the status; a normal page next to them still works.
-    assert_eq!(deep_article.status, NewsArticleStatus::Unsupported, "a page nested thousands deep is not parsed");
+    assert_eq!(
+        deep_article.status,
+        NewsArticleStatus::Unsupported,
+        "a page nested thousands deep is not parsed"
+    );
     // Nesting just under the cap still parses and finds its story.
     let mut modest = String::from("<html><body>");
     for _ in 0..300 {
@@ -2556,8 +2815,15 @@ fn hostile_pages_are_extracted_in_bounded_time_and_still_find_the_story() {
     modest.push_str(&paragraph("Modest"));
     modest.push_str(&paragraph("Modest two"));
     modest.push_str(&paragraph("Modest three"));
-    assert_eq!(reader::extract(&modest, outlet("nasa"), "Fallback", NOW).status, NewsArticleStatus::Ok);
-    assert_eq!(wide_article.status, NewsArticleStatus::Ok, "an <article> is found past the container flood");
+    assert_eq!(
+        reader::extract(&modest, outlet("nasa"), "Fallback", NOW).status,
+        NewsArticleStatus::Ok
+    );
+    assert_eq!(
+        wide_article.status,
+        NewsArticleStatus::Ok,
+        "an <article> is found past the container flood"
+    );
     assert!(
         started.elapsed() < std::time::Duration::from_secs(20),
         "hostile pages took {:?}",

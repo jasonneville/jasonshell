@@ -557,11 +557,45 @@ struct Collector {
     stopped: bool,
 }
 
-/// The first URL of a `srcset` value.
-fn srcset_urls(value: &str) -> impl Iterator<Item = &str> {
-    value
-        .split(',')
-        .filter_map(|entry| entry.split_whitespace().next())
+/// Widest `srcset` width worth fetching (the image proxy rejects over 4096 px or 3 MiB), and the density equivalent.
+const SRCSET_CEILING_WIDTH: f64 = 1600.0;
+const SRCSET_CEILING_DENSITY: f64 = 2.0;
+
+/// The URLs of a `srcset` value in preference order: the largest entry at or under the ceiling first, then smaller ones,
+/// and any over-ceiling entries last, smallest first (so an only-oversize set still yields its least oversize image).
+/// A width (`640w`) or density (`2x`) descriptor ranks an entry; none means `1x`; an unreadable one ranks last.
+/// Equal ranks keep document order.
+fn srcset_urls(value: &str) -> Vec<&str> {
+    let mut within: Vec<(&str, f64)> = Vec::new();
+    let mut over: Vec<(&str, f64)> = Vec::new();
+    for entry in value.split(',') {
+        let mut parts = entry.split_whitespace();
+        let Some(url) = parts.next() else { continue };
+        let (rank, ceiling) = match parts.next() {
+            None => (1.0, SRCSET_CEILING_DENSITY),
+            Some(descriptor) => {
+                let ceiling = if descriptor.ends_with('w') {
+                    SRCSET_CEILING_WIDTH
+                } else {
+                    SRCSET_CEILING_DENSITY
+                };
+                let rank = descriptor
+                    .strip_suffix(['w', 'x'])
+                    .and_then(|number| number.parse::<f64>().ok())
+                    .filter(|number| number.is_finite())
+                    .map_or(0.0, |number| number.max(0.0));
+                (rank, ceiling)
+            }
+        };
+        if rank <= ceiling {
+            within.push((url, rank));
+        } else {
+            over.push((url, rank));
+        }
+    }
+    within.sort_by(|a, b| b.1.total_cmp(&a.1));
+    over.sort_by(|a, b| a.1.total_cmp(&b.1));
+    within.into_iter().chain(over).map(|(url, _)| url).collect()
 }
 
 impl Collector {
@@ -613,10 +647,8 @@ impl Collector {
         if tiny("width") || tiny("height") {
             return;
         }
+        // Largest srcset entry first (each set ranked on its own), then the plain `src` forms as the fallback.
         let mut candidates: Vec<&str> = Vec::new();
-        for key in ["src", "data-src", "data-lazy-src"] {
-            candidates.extend(value.attr(key));
-        }
         for key in ["srcset", "data-srcset"] {
             if let Some(set) = value.attr(key) {
                 candidates.extend(srcset_urls(set));
@@ -628,6 +660,9 @@ impl Collector {
                     candidates.extend(srcset_urls(set));
                 }
             }
+        }
+        for key in ["src", "data-src", "data-lazy-src"] {
+            candidates.extend(value.attr(key));
         }
         let valid = candidates
             .into_iter()
@@ -799,8 +834,9 @@ const MAX_PARSE_DEPTH: usize = 512;
 /// and the elements HTML allows to stay open (`p`, `li`, `td` ...). Over-counts nothing a real page needs.
 fn too_deep(markup: &str) -> bool {
     const VOID: &[&str] = &[
-        "br", "img", "meta", "link", "input", "hr", "source", "wbr", "area", "base", "col", "embed", "param", "track",
-        "p", "li", "dt", "dd", "tr", "td", "th", "option", "tbody", "thead", "tfoot", "colgroup", "html", "body", "head",
+        "br", "img", "meta", "link", "input", "hr", "source", "wbr", "area", "base", "col",
+        "embed", "param", "track", "p", "li", "dt", "dd", "tr", "td", "th", "option", "tbody",
+        "thead", "tfoot", "colgroup", "html", "body", "head",
     ];
     let bytes = markup.as_bytes();
     let mut depth = 0_usize;
@@ -940,7 +976,10 @@ fn subtree_stats(document: &Html, deadline: Instant) -> Option<HashMap<usize, St
     }
 }
 
-fn cached_selector(cell: &'static OnceLock<Option<Selector>>, css: &str) -> Option<&'static Selector> {
+fn cached_selector(
+    cell: &'static OnceLock<Option<Selector>>,
+    css: &str,
+) -> Option<&'static Selector> {
     cell.get_or_init(|| selector(css)).as_ref()
 }
 
@@ -961,9 +1000,12 @@ fn content_root(document: &Html) -> Option<ElementRef<'_>> {
     static CONTAINERS: OnceLock<Option<Selector>> = OnceLock::new();
     let deadline = Instant::now() + CONTENT_BUDGET;
     let stats = subtree_stats(document, deadline)?;
-    let of = |element: &ElementRef<'_>| stats.get(&node_key(*element)).copied().unwrap_or((0, 0, 0));
+    let of =
+        |element: &ElementRef<'_>| stats.get(&node_key(*element)).copied().unwrap_or((0, 0, 0));
     for (cell, css) in GROUPS {
-        let Some(css) = cached_selector(cell, css) else { continue };
+        let Some(css) = cached_selector(cell, css) else {
+            continue;
+        };
         let best = document
             .select(css)
             .take(MAX_CANDIDATES)

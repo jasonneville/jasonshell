@@ -11,13 +11,13 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-pub(crate) const MAX_IMAGE_BYTES: usize = 1536 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024;
 pub(crate) const MAX_FAVICON_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_DIMENSION: u32 = 4096;
 pub(crate) const MAX_PIXELS: u64 = 16_000_000;
 const MAX_REGISTERED: usize = 4096;
 const MAX_CACHED_IMAGES: usize = 48;
-const MAX_CACHED_BYTES: usize = 12 * 1024 * 1024;
+const MAX_CACHED_BYTES: usize = 24 * 1024 * 1024;
 const IMAGE_CONCURRENCY: usize = 4;
 
 static IMAGE_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(IMAGE_CONCURRENCY);
@@ -178,7 +178,10 @@ pub(crate) fn validate(bytes: &[u8], favicon: bool) -> Result<Kind, NewsError> {
 #[derive(Debug, Clone)]
 struct Entry {
     outlet: &'static Outlet,
+    /// The URL fetched first (the upgraded one for a thumbnail).
     url: String,
+    /// The validated URL as the feed or page gave it; the fallback when the upgraded one fails.
+    original: String,
     favicon: bool,
 }
 
@@ -211,10 +214,76 @@ fn allowed_hosts(outlet: &Outlet, favicon: bool) -> Vec<&'static str> {
     hosts
 }
 
+const BBC_TARGET_WIDTH: u32 = 976;
+const GUARDIAN_TARGET_WIDTH: u32 = 1200;
+
+/// Asks the same host for a larger rendition of a known thumbnail URL; everything else (other hosts, signed URLs,
+/// unparseable input) is returned unchanged. The scheme, host and path shape never change.
+pub(crate) fn upgrade_image_url(url: &str) -> String {
+    upgraded(url).unwrap_or_else(|| url.to_owned())
+}
+
+fn upgraded(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let authority_end = rest.find(['/', '?', '#'])?;
+    let (host, tail) = rest.split_at(authority_end);
+    if host.eq_ignore_ascii_case("ichef.bbci.co.uk") {
+        let (path, suffix) = tail.split_at(tail.find(['?', '#']).unwrap_or(tail.len()));
+        // A size segment is purely numeric and sits within the first few segments (`/news/240/`, `/ace/standard/240/`).
+        let mut segments: Vec<&str> = path.split('/').collect();
+        let slot = segments
+            .iter()
+            .enumerate()
+            .skip(2)
+            .take(3)
+            .find(|(_, segment)| {
+                (2..=4).contains(&segment.len())
+                    && segment.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .map(|(index, _)| index)?;
+        let size = segments[slot].parse::<u32>().ok()?;
+        if size >= BBC_TARGET_WIDTH {
+            return None;
+        }
+        let target = BBC_TARGET_WIDTH.to_string();
+        segments[slot] = &target;
+        return Some(format!("https://{host}{}{suffix}", segments.join("/")));
+    }
+    if host.eq_ignore_ascii_case("i.guim.co.uk") {
+        let (before_fragment, fragment) = tail.split_at(tail.find('#').unwrap_or(tail.len()));
+        let (path, query) = before_fragment.split_once('?')?;
+        let mut params: Vec<String> = query.split('&').map(str::to_owned).collect();
+        // A `s=` signature covers the other parameters: a signed URL is never edited.
+        if params.iter().any(|param| param.starts_with("s=")) {
+            return None;
+        }
+        let param = params
+            .iter_mut()
+            .find(|param| param.starts_with("width="))?;
+        let width = param["width=".len()..].parse::<u32>().ok()?;
+        if width >= GUARDIAN_TARGET_WIDTH {
+            return None;
+        }
+        *param = format!("width={GUARDIAN_TARGET_WIDTH}");
+        return Some(format!(
+            "https://{host}{path}?{}{fragment}",
+            params.join("&")
+        ));
+    }
+    None
+}
+
 /// Registers an image URL of `outlet` and returns its opaque id; `None` unless it is https on one of the outlet's image
-/// hosts (a favicon may also sit on an article host).
+/// hosts (a favicon may also sit on an article host). A non-favicon URL is first upgraded to a larger rendition.
 pub(crate) fn register(outlet: &'static Outlet, url: &str, favicon: bool) -> Option<String> {
-    let valid = validate_url(url, &allowed_hosts(outlet, favicon))?;
+    let hosts = allowed_hosts(outlet, favicon);
+    // Normalise first (scheme case, http to https), then upgrade, then validate the result again.
+    let original = validate_url(url, &hosts)?;
+    let valid = if favicon {
+        original.clone()
+    } else {
+        validate_url(&upgrade_image_url(&original.link), &hosts).unwrap_or_else(|| original.clone())
+    };
     let id = image_id(outlet, &valid.link, favicon);
     let mut guard = registry();
     let registry = guard.get_or_insert_with(Registry::default);
@@ -230,6 +299,7 @@ pub(crate) fn register(outlet: &'static Outlet, url: &str, favicon: bool) -> Opt
             Entry {
                 outlet,
                 url: valid.link,
+                original: original.link,
                 favicon,
             },
         );
@@ -308,7 +378,28 @@ pub(crate) async fn load(id: &str) -> Result<Vec<u8>, NewsError> {
     } else {
         MAX_IMAGE_BYTES
     };
-    let fetched = super::fetch_bytes(&entry.url, cap).await?;
+    let body = match fetch_checked(&entry.url, cap, entry.favicon).await {
+        Ok(body) => body,
+        Err(error) => {
+            let Some(original) = fallback_url(
+                &entry.url,
+                &entry.original,
+                entry.outlet,
+                entry.favicon,
+                &error,
+            ) else {
+                return Err(error);
+            };
+            fetch_checked(&original, cap, entry.favicon).await?
+        }
+    };
+    remember(id, Arc::new(body.clone()));
+    Ok(body)
+}
+
+/// One fetch with the status and byte checks applied.
+async fn fetch_checked(url: &str, cap: usize, favicon: bool) -> Result<Vec<u8>, NewsError> {
+    let fetched = super::fetch_bytes(url, cap).await?;
     if !fetched.is_success() {
         return Err(if fetched.status == 404 || fetched.status == 410 {
             NewsError::NotFound
@@ -316,7 +407,21 @@ pub(crate) async fn load(id: &str) -> Result<Vec<u8>, NewsError> {
             NewsError::BadResponse
         });
     }
-    validate(&fetched.body, entry.favicon)?;
-    remember(id, Arc::new(fetched.body.clone()));
+    validate(&fetched.body, favicon)?;
     Ok(fetched.body)
+}
+
+/// The original URL to retry once when the upgraded one is missing or unusable; `None` when there is nothing different
+/// to try or the failure is not about the image itself (offline, timeout). Re-validated against the allowlist.
+pub(crate) fn fallback_url(
+    url: &str,
+    original: &str,
+    outlet: &Outlet,
+    favicon: bool,
+    error: &NewsError,
+) -> Option<String> {
+    if !matches!(error, NewsError::NotFound | NewsError::BadResponse) || original == url {
+        return None;
+    }
+    validate_url(original, &allowed_hosts(outlet, favicon)).map(|valid| valid.link)
 }
