@@ -73,6 +73,17 @@ const toTemp = (c: number, units: Units) => (units === 'imperial' ? (c * 9) / 5 
 const toSpeed = (kmh: number, units: Units) => (units === 'imperial' ? kmh * 0.621371 : kmh);
 const speedUnit = (units: Units) => (units === 'imperial' ? 'mph' : 'km/h');
 
+/** The y axis unit label of the metric's graph, e.g. `°C`, `km/h`, `%`, `UV`, `AQI`. */
+export function metricUnit(id: MetricId, units: Units): string {
+  switch (id) {
+    case 'temp': return units === 'imperial' ? '°F' : '°C';
+    case 'wind': return speedUnit(units);
+    case 'uv': return 'UV';
+    case 'aqi': return 'AQI';
+    default: return '%';
+  }
+}
+
 /** One number per hour, null where there is no reading (drawn as a gap). */
 export function metricSeries(id: MetricId, hours: readonly MetricHour[], units: Units): (number | null)[] {
   return hours.map((hour) => {

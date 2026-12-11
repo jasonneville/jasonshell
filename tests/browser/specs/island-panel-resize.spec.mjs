@@ -593,14 +593,17 @@ const cursorState = (page) => page.evaluate(() => {
   const shown = style.display !== 'none' && style.visibility !== 'hidden' && !cursor.hasAttribute('hidden') && r.width + r.height > 0;
   return { shown, x: r.left + r.width / 2 };
 });
-/** Page x of hour `index` on the drawn graph (viewBox -> pixels, inset 12, 24 hours). */
-const hourX = (page, index) => page.evaluate((i) => {
+// Graph plot geometry (weatherChart.ts): the first hour sits at gutter 28 + 7 (max bar half-width), the last 12 px inside the right edge.
+const PLOT_LEFT = 28 + 7;
+const PLOT_RIGHT_INSET = 12;
+/** Page x of hour `index` on the drawn graph (viewBox -> pixels, 24 hours). */
+const hourX = (page, index) => page.evaluate(({ i, left, rightInset }) => {
   const svg = document.querySelector('[aria-roledescription="interactive chart"] svg');
   const r = svg.getBoundingClientRect();
   const [, , vw] = svg.getAttribute('viewBox').split(' ').map(Number);
-  const step = (vw - 24) / 23;
-  return { x: r.left + ((12 + i * step) / vw) * r.width, y: r.top + r.height * 0.5, step: (step / vw) * r.width };
-}, index);
+  const step = (vw - left - rightInset) / 23;
+  return { x: r.left + ((left + i * step) / vw) * r.width, y: r.top + r.height * 0.5, step: (step / vw) * r.width };
+}, { i: index, left: PLOT_LEFT, rightInset: PLOT_RIGHT_INSET });
 
 for (const [w, h] of [[380, 600], [760, 900]]) {
   test(`graph ${w}x${h}: hover shows a crosshair and the readout of the nearest hour, leaving restores Now`, async () => {
