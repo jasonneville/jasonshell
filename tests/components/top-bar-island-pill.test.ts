@@ -6,8 +6,13 @@ import { installTopBarEnv, type TopBarEnv } from '../support/topBarHarness';
 // Island pill, "Pager + Wash" (replaces the PRD-33 "Now playing" widget and the PRD-34 CPU/memory chips in the top bar).
 // Contract (src/components/TopBarIslandPill.svelte, rendered by TopBar.svelte; docs/mockups/topbar-island-pager-wash-mockup.html):
 //  * `.top-bar-island-capsule` (non-button wrapper): data-page media|weather, data-takeover only during the 4 s takeover.
-//    Inside: `button.top-bar-island-play`, the main `button.top-bar-island`, a visually hidden polite live region
-//    `.top-bar-island-live` (filled only by USER paging).
+//    Inside, in DOM order: `button.top-bar-island-play` (only while a session exists), `button.top-bar-island-arrow[data-dir=prev]`
+//    ("Previous island page"), the main `button.top-bar-island`, `button.top-bar-island-arrow[data-dir=next]` ("Next island page"),
+//    then a visually hidden polite live region `.top-bar-island-live` (filled only by USER paging).
+//  * arrows: sibling type=button controls, never nested in the main button, no aria-controls/haspopup/expanded. A click is one user
+//    step exactly like ArrowLeft/ArrowRight (set_island_page, live region, rollback). At an end the arrow is aria-disabled="true"
+//    (never the `disabled` attribute); clicking it makes no write, no announcement and nudges the main button (data-nudge start|end).
+//    An arrow click never shows or hides the panel and never changes aria-expanded. Not rendered in the minimal tier (browser spec).
 //  * Main button, outside `[data-top-bar-control]`: aria-haspopup="dialog", aria-controls="island-panel", aria-expanded,
 //    aria-keyshortcuts="ArrowLeft ArrowRight Home End", name from islandAriaLabel
 //    ("Media, 1 of 3: Playing Song by Artist. Opens the island hub." | "Weather, 2 of 3: 18 degrees, cloudy. ...").
@@ -85,6 +90,8 @@ const statusSubs = () => env.feed.subscribers('system-status').map((sub) => sub.
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const count = (command: string) => env.ipc.callsOf(command as never).length;
 const mediaCalls = () => env.ipc.argsOf('media_control' as never);
+const prevArrow = () => screen.queryByRole('button', { name: 'Previous island page' }) as HTMLButtonElement | null;
+const nextArrow = () => screen.queryByRole('button', { name: 'Next island page' }) as HTMLButtonElement | null;
 const ALL_ON = { battery: true, network: true, cpu: true, memory: true, disk: true };
 const ALL_OFF = { battery: false, network: false, cpu: false, memory: false, disk: false };
 
@@ -522,7 +529,8 @@ describe('play/pause button and capsule', () => {
     expect(capsule()).toBeTruthy();
     expect(capsule()!.tagName).not.toBe('BUTTON');
     const buttons = Array.from(capsule()!.querySelectorAll(':scope > button'));
-    expect(buttons).toEqual([play(), pill()]);
+    expect(buttons).toEqual([play(), prevArrow(), pill(), nextArrow()]);
+    expect(capsule()!.lastElementChild).toBe(document.querySelector('.top-bar-island-live'));
     expect(pill()!.closest('button.top-bar-island-play')).toBeNull();
     expect(document.querySelector('.top-bar-island-art')).toBeNull();
     expect(capsule()!.closest('[data-top-bar-control]')).toBeNull();
@@ -1152,5 +1160,221 @@ describe('quick back-and-forth paging and echoes', () => {
     // and the shared value stays authoritative afterwards
     env.feed.publish('island-glance', glance({ page: 'weather' }));
     await waitFor(() => expect(pageOf()).toBe('weather'));
+  });
+});
+
+// Prev / Next arrow buttons (docs/mockups/topbar-island-hub-pill-mockups.html direction D): page the pill without opening the panel.
+describe('prev / next arrow buttons', () => {
+  const liveRegion = () => document.querySelector('.top-bar-island-live') as HTMLElement;
+
+  it('renders two native type=button siblings of the main button, never nested, with the exact accessible names', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    for (const [arrow, dir] of [[prevArrow(), 'prev'], [nextArrow(), 'next']] as const) {
+      expect(arrow).toBeTruthy();
+      expect(arrow!.tagName).toBe('BUTTON');
+      expect(arrow!.getAttribute('type')).toBe('button');
+      expect(arrow!.getAttribute('data-dir')).toBe(dir);
+      expect(arrow!.classList.contains('top-bar-island-arrow')).toBe(true);
+      expect(arrow!.parentElement).toBe(capsuleEl());
+      expect(pill()!.contains(arrow)).toBe(false);
+      expect(arrow!.closest('[data-top-bar-control]')).toBeNull();
+      expect(arrow!.hasAttribute('disabled')).toBe(false);
+    }
+    expect(Array.from(capsuleEl()!.querySelectorAll(':scope > button'))).toEqual([
+      document.querySelector('button.top-bar-island-play'), prevArrow(), pill(), nextArrow()
+    ]);
+    expect(pill()!.closest('button')).toBe(pill());
+  });
+
+  it('order without a session is prev, main, next, live region (no play button)', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pill()).toBeTruthy());
+    expect(document.querySelector('button.top-bar-island-play')).toBeNull();
+    expect(Array.from(capsuleEl()!.querySelectorAll(':scope > button'))).toEqual([prevArrow(), pill(), nextArrow()]);
+    expect(capsuleEl()!.lastElementChild).toBe(liveRegion());
+  });
+
+  it('arrows carry no popup semantics; the main button stays the single aria-controls element', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    for (const arrow of [prevArrow()!, nextArrow()!]) {
+      for (const attr of ['aria-controls', 'aria-haspopup', 'aria-expanded']) expect(arrow.hasAttribute(attr)).toBe(false);
+    }
+    expect(document.querySelectorAll('[aria-controls="island-panel"]')).toEqual(expect.objectContaining({ length: 1 }));
+    expect(document.querySelector('[aria-controls="island-panel"]')).toBe(pill());
+    expect(capsuleEl()!.querySelectorAll('[aria-haspopup]')).toHaveLength(1);
+    expect(capsuleEl()!.querySelector('[aria-haspopup]')).toBe(pill());
+  });
+
+  it('aria-disabled follows the page: prev on the first, next on the last, neither in the middle (never the disabled attribute)', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    expect(prevArrow()!.getAttribute('aria-disabled')).toBe('true');
+    expect(nextArrow()!.getAttribute('aria-disabled')).not.toBe('true');
+    await key('ArrowRight');
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(prevArrow()!.getAttribute('aria-disabled')).not.toBe('true');
+    expect(nextArrow()!.getAttribute('aria-disabled')).not.toBe('true');
+    await key('End');
+    await waitFor(() => expect(pageOf()).toBe('news'));
+    expect(prevArrow()!.getAttribute('aria-disabled')).not.toBe('true');
+    expect(nextArrow()!.getAttribute('aria-disabled')).toBe('true');
+    for (const arrow of [prevArrow()!, nextArrow()!]) expect(arrow.hasAttribute('disabled')).toBe(false);
+    // feed-driven moves update it too
+    env.feed.publish('island-glance', glance({ page: 'media' }));
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(prevArrow()!.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('next / prev clicks are user steps: set_island_page with the stepped page, optimistic page, pips and live region', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    await fireEvent.click(nextArrow()!);
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(pageCalls()).toEqual([{ page: 'weather' }]);
+    expect(activePip()).toBe(1);
+    expect(pill()!.getAttribute('aria-label')).toMatch(/^Weather, 2 of 3: 18 degrees, cloudy\./);
+    await waitFor(() => expect(liveText()).toBe('Weather, 2 of 3: 18 degrees, cloudy'));
+    await fireEvent.click(nextArrow()!);
+    await waitFor(() => expect(pageOf()).toBe('news'));
+    await fireEvent.click(prevArrow()!);
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await fireEvent.click(prevArrow()!);
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'news', 'weather', 'media']);
+    expect(count('show_island_panel')).toBe(0);
+    expect(count('hide_island_panel')).toBe(0);
+  });
+
+  it('an arrow click never opens the panel or flips aria-expanded', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    await fireEvent.click(nextArrow()!);
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    await fireEvent.click(prevArrow()!);
+    await settle(40);
+    expect(count('show_island_panel')).toBe(0);
+    expect(count('hide_island_panel')).toBe(0);
+    expect(pill()!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('with the panel open an arrow click pages and calls neither hide nor show; the pill stays expanded', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    await fireEvent.click(pill()!);
+    await waitFor(() => expect(pill()!.getAttribute('aria-expanded')).toBe('true'));
+    env.ipc.reset();
+    await fireEvent.click(nextArrow()!);
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+    expect(pageCalls()).toEqual([{ page: 'weather' }]);
+    expect(count('hide_island_panel')).toBe(0);
+    expect(count('show_island_panel')).toBe(0);
+    expect(pill()!.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('clicking the aria-disabled prev on the first page: no write, no announcement, nudge start', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    await fireEvent.click(prevArrow()!);
+    await waitFor(() => expect(pill()!.getAttribute('data-nudge')).toBe('start'));
+    expect(pageCalls()).toEqual([]);
+    expect(liveText()).toBe('');
+    expect(pageOf()).toBe('media');
+    expect(count('show_island_panel')).toBe(0);
+    expect(count('hide_island_panel')).toBe(0);
+    await waitFor(() => expect(pill()!.hasAttribute('data-nudge')).toBe(false));
+  });
+
+  it('clicking the aria-disabled next on the last page: no write, no announcement, nudge end, no wrap', async () => {
+    await mount({ glance: glance({ page: 'news' }) });
+    await waitFor(() => expect(pageOf()).toBe('news'));
+    env.ipc.reset();
+    await fireEvent.click(nextArrow()!);
+    await waitFor(() => expect(pill()!.getAttribute('data-nudge')).toBe('end'));
+    await settle(40);
+    expect(pageCalls()).toEqual([]);
+    expect(liveText()).toBe('');
+    expect(pageOf()).toBe('news');
+    expect(count('show_island_panel')).toBe(0);
+  });
+
+  it('quick repeated next clicks walk forward one page each and clamp on the last without wrapping', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.on('set_island_page' as never, (() => 1) as never); // no echo, like the coalesced-echo tests
+    env.ipc.reset();
+    await fireEvent.click(nextArrow()!);
+    await fireEvent.click(nextArrow()!);
+    await fireEvent.click(nextArrow()!);
+    await settle(60);
+    expect(pageOf()).toBe('news');
+    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'news']);
+  });
+
+  it('quick next then prev settles on the first page with both writes sent in order', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.on('set_island_page' as never, (() => 1) as never);
+    env.ipc.reset();
+    await fireEvent.click(nextArrow()!);
+    await fireEvent.click(prevArrow()!);
+    await settle(60);
+    expect(pageCalls().map((call) => call.page)).toEqual(['weather', 'media']);
+    expect(pageOf()).toBe('media');
+    // Same pending-echo rule as keyboard paging: both echoes in order settle on Media without flicker.
+    env.feed.publish('island-glance', glance({ page: 'weather' }));
+    env.feed.publish('island-glance', glance({ page: 'media' }));
+    await settle(80);
+    expect(pageOf()).toBe('media');
+    // Afterwards the shared value is authoritative again (a panel move is followed).
+    env.feed.publish('island-glance', glance({ page: 'weather' }));
+    await waitFor(() => expect(pageOf()).toBe('weather'));
+  });
+
+  it('a failing set_island_page is logged and the optimistic page rolls back to the shared page', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.on('set_island_page' as never, (() => Promise.reject({ code: 'failed', message: 'nope' })) as never);
+    await fireEvent.click(nextArrow()!);
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    await waitFor(() => expect(pageOf()).toBe('media'));
+    expect(pill()).toBeTruthy();
+    expect(prevArrow()!.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('arrows are focusable and the Tab order is prev, main, next (real key activation is covered in the browser spec)', async () => {
+    await mount({ media: media(null) });
+    await waitFor(() => expect(pill()).toBeTruthy());
+    for (const arrow of [prevArrow()!, nextArrow()!]) {
+      expect(arrow.tabIndex).toBeGreaterThanOrEqual(0);
+      arrow.focus();
+      expect(document.activeElement).toBe(arrow);
+    }
+    const focusables = Array.from(capsuleEl()!.querySelectorAll<HTMLElement>('button')).filter((el) => el.tabIndex >= 0);
+    expect(focusables).toEqual([prevArrow(), pill(), nextArrow()]);
+  });
+
+  it('mousedown of the primary and middle button is default-prevented on both arrows (keeps focus, blocks autoscroll); the right button is not', async () => {
+    await mount();
+    await waitFor(() => expect(pill()).toBeTruthy());
+    env.ipc.reset();
+    for (const arrow of [prevArrow()!, nextArrow()!]) {
+      for (const [button, prevented] of [[0, true], [1, true], [2, false]] as const) {
+        const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button });
+        arrow.dispatchEvent(event);
+        expect(event.defaultPrevented, `${arrow.getAttribute('data-dir')} button ${button}`).toBe(prevented);
+      }
+    }
+    const aux = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+    nextArrow()!.dispatchEvent(aux);
+    await settle(40);
+    expect(mediaCalls()).toEqual([]);
+    expect(count('show_island_panel')).toBe(0);
+    expect(pageCalls()).toEqual([]);
   });
 });

@@ -37,9 +37,14 @@
   // page: the art duotone for media, the condition sky for weather, a dark red/amber wash during an alert takeover.
   // The capsule is a plain wrapper around the play/pause button (while a session exists, on every page) and the main
   // button, which pages with the arrow keys and the wheel (each user step writes the shared page through
-  // `set_island_page`) and opens the `island-panel` window on the page shown. CPU/memory alerts are icons and words,
-  // never numbers (the numbers live in the panel rings). The `media`, `system-status` and `island-glance` feeds are held
-  // only while the `mediaWidget` preference is on, decided from the confirmed preference.
+  // `set_island_page`) and opens the `island-panel` window on the page shown. Prev/Next chevron buttons (mockup
+  // direction D) flank the main button outside the minimal tier: siblings, never nested, each click one clamped user
+  // step through `goTo` (aria-disabled at the ends, still nudging), never opening or closing the panel. They are
+  // revealed on capsule hover/focus by opacity only; their width is always reserved so the cached tier widths never
+  // depend on hover.
+  // CPU/memory alerts are icons and words, never numbers (the numbers live in the panel rings). The `media`,
+  // `system-status` and `island-glance` feeds are held only while the `mediaWidget` preference is on, decided from the
+  // confirmed preference.
   const media = stateFeed('media');
   const system = stateFeed('system-status');
   const glanceFeed = stateFeed('island-glance');
@@ -331,6 +336,12 @@
     void invoke(IPC_COMMANDS.mediaControl, { action: 'playPause' }).catch((error) => console.error('Island play/pause failed', error));
   }
 
+  // Arrow presses keep focus where it is (no lingering :focus-within reveal after the pointer leaves, no stolen focus
+  // from the main button) and a middle press never autoscrolls; keyboard focus and activation stay native.
+  function arrowMousedown(event: MouseEvent) {
+    if (event.button === 0 || event.button === 1) event.preventDefault();
+  }
+
   function middleClick(event: MouseEvent) {
     if (event.button !== 1) return;
     event.preventDefault();
@@ -352,6 +363,23 @@
       <path d="M2.5 8.5v2M4.5 8.5v2M7.5 8.5v2M9.5 8.5v2" stroke="currentColor" stroke-width="1" />
     </svg>
   {/if}
+{/snippet}
+
+{#snippet arrow(dir: 'prev' | 'next')}
+  {@const atEnd = dir === 'prev' ? pageIndex <= 0 : pageIndex >= PAGES.length - 1}
+  <button
+    type="button"
+    class="top-bar-island-arrow"
+    data-dir={dir}
+    aria-label={dir === 'prev' ? 'Previous island page' : 'Next island page'}
+    aria-disabled={atEnd ? 'true' : undefined}
+    onclick={() => goTo(stepTab(PAGES, page, dir === 'prev' ? -1 : 1))}
+    onmousedown={arrowMousedown}
+  >
+    <svg viewBox="0 0 8 8" width="8" height="8" aria-hidden="true" focusable="false">
+      <path d={dir === 'prev' ? 'M5 1.5 2.5 4 5 6.5' : 'M3 1.5 5.5 4 3 6.5'} fill="none" stroke="currentColor" />
+    </svg>
+  </button>
 {/snippet}
 
 {#if ready && enabled}
@@ -402,6 +430,7 @@
         </svg>
       </button>
     {/if}
+    {#if tier !== 'minimal'}{@render arrow('prev')}{/if}
     <button
       type="button"
       class="top-bar-island"
@@ -452,6 +481,7 @@
         </span>
       {/if}
     </button>
+    {#if tier !== 'minimal'}{@render arrow('next')}{/if}
     <span class="top-bar-island-live" aria-live="polite">{announcement}</span>
   </div>
 {/if}
@@ -598,6 +628,68 @@
   .top-bar-island-play:disabled {
     cursor: default;
     opacity: 0.4;
+  }
+
+  /* Prev/Next chevrons (mockup direction D): an 8px stroked chevron in a narrow round hit target either side of the main
+     button. Revealed on capsule hover or focus-within by opacity only; the box is always laid out (never display,
+     visibility or width toggles) so the capsule width, and so the cached tier widths, are the same hovered or not. */
+  .top-bar-island-arrow {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-radius: var(--js-radius-full);
+    color: var(--island-glance-quiet);
+    cursor: pointer;
+    display: inline-flex;
+    flex: 0 0 auto;
+    height: 1.1rem;
+    justify-content: center;
+    margin: 0;
+    opacity: 0;
+    padding: 0;
+    position: relative;
+    transition-property: opacity;
+    transition-duration: var(--js-duration-fast);
+    transition-timing-function: var(--js-ease-standard);
+    width: 0.75rem;
+  }
+
+  .top-bar-island-arrow svg {
+    display: block;
+    flex: 0 0 auto;
+    height: 8px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.6;
+    width: 8px;
+  }
+
+  .top-bar-island-capsule:hover .top-bar-island-arrow,
+  .top-bar-island-capsule:focus-within .top-bar-island-arrow {
+    opacity: 1;
+  }
+
+  /* Keyboard focus shows the pair at once (the focus ring must not fade in); leaving still fades. */
+  .top-bar-island-capsule:focus-within .top-bar-island-arrow {
+    transition-duration: 0s;
+  }
+
+  .top-bar-island-arrow:hover:not([aria-disabled='true']) {
+    color: var(--island-glance-text);
+  }
+
+  .top-bar-island-arrow:focus-visible {
+    box-shadow: var(--js-focus-ring);
+    outline: none;
+  }
+
+  /* At an end the chevron dims but the button stays enabled: a press only nudges the main button. */
+  .top-bar-island-arrow[aria-disabled='true'] {
+    cursor: default;
+  }
+
+  .top-bar-island-arrow[aria-disabled='true'] svg {
+    opacity: 0.35;
   }
 
   .top-bar-island {
@@ -750,6 +842,7 @@
     .top-bar-island-capsule,
     .top-bar-island-capsule :global(*),
     .top-bar-island-pips i,
+    .top-bar-island-arrow,
     .top-bar-island-wash,
     .top-bar-island[data-nudge] {
       animation: none;
@@ -789,7 +882,18 @@
       color: ButtonText;
     }
 
+    .top-bar-island-arrow {
+      background: transparent;
+      color: ButtonText;
+    }
+
+    .top-bar-island-arrow[aria-disabled='true'] svg {
+      color: GrayText;
+      opacity: 1;
+    }
+
     .top-bar-island-play:focus-visible,
+    .top-bar-island-arrow:focus-visible,
     .top-bar-island:focus-visible {
       box-shadow: none;
       outline: 2px solid Highlight;

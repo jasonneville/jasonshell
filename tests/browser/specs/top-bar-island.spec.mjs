@@ -1139,3 +1139,309 @@ test('panel D1: a pure-white cover keeps every text region at >= 6:1 against whi
     assert.ok(worst >= 6, `white text over the white-cover backdrop: worst contrast ${worst.toFixed(2)}:1 at ${where}`);
   });
 });
+
+// ------------------------------------------------------------------------------------------------ prev / next arrows
+// docs/mockups/topbar-island-hub-pill-mockups.html direction D: hover-revealed chevrons beside the main button. Contract:
+// `button.top-bar-island-arrow[data-dir=prev|next]` named "Previous island page" / "Next island page", siblings of the main button
+// inside the capsule (DOM order play, prev, main, next, live region), opacity 0 until the capsule is :hover / :focus-within with an
+// opacity-only reveal, width ALWAYS reserved, absent in the minimal tier, no transition under reduced motion, system colours when forced.
+
+const prevArrow = (page) => page.getByRole('button', { name: 'Previous island page' });
+const nextArrow = (page) => page.getByRole('button', { name: 'Next island page' });
+const AWAY = { x: 6, y: 100 };
+const arrowOpacity = (page) => page.evaluate(() => Array.from(document.querySelectorAll('button.top-bar-island-arrow')).map((arrow) => Number(getComputedStyle(arrow).opacity)));
+const arrowRects = (page) => page.evaluate(() => Array.from(document.querySelectorAll('button.top-bar-island-arrow')).map((arrow) => { const r = arrow.getBoundingClientRect(); return { dir: arrow.dataset.dir, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; }));
+
+test('arrows: sibling buttons in order, named, clamped with aria-disabled, never nested or popup-flagged', async () => {
+  await withFixture(BAR, 'arrows-structure', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    assert.equal(await prevArrow(page).count(), 1);
+    assert.equal(await nextArrow(page).count(), 1);
+    const shape = await page.evaluate(() => {
+      const capsule = document.querySelector('.top-bar-island-capsule');
+      const main = document.querySelector('[aria-controls="island-panel"]');
+      return {
+        order: Array.from(capsule.children).map((el) => el.tagName === 'BUTTON' ? (el.dataset.dir ? 'arrow-' + el.dataset.dir : el.classList.contains('top-bar-island-play') ? 'play' : 'main') : el.className.includes('top-bar-island-live') ? 'live' : el.tagName.toLowerCase()).filter((name) => ['play', 'arrow-prev', 'main', 'arrow-next', 'live'].includes(name)),
+        nested: main.querySelectorAll('button').length,
+        popupAttrs: Array.from(document.querySelectorAll('button.top-bar-island-arrow')).map((arrow) => ['aria-controls', 'aria-haspopup', 'aria-expanded'].filter((name) => arrow.hasAttribute(name))),
+        types: Array.from(document.querySelectorAll('button.top-bar-island-arrow')).map((arrow) => arrow.getAttribute('type')),
+        controls: document.querySelectorAll('[aria-controls="island-panel"]').length
+      };
+    });
+    assert.deepEqual(shape.order, ['play', 'arrow-prev', 'main', 'arrow-next', 'live']);
+    assert.equal(shape.nested, 0);
+    assert.deepEqual(shape.popupAttrs, [[], []]);
+    assert.deepEqual(shape.types, ['button', 'button']);
+    assert.equal(shape.controls, 1);
+    assert.equal(await prevArrow(page).getAttribute('aria-disabled'), 'true', 'prev clamps on the first page');
+    assert.notEqual(await nextArrow(page).getAttribute('aria-disabled'), 'true');
+    assert.equal(await prevArrow(page).getAttribute('disabled'), null, 'aria-disabled, never the disabled attribute');
+    await pill(page).focus();
+    await page.keyboard.press('End');
+    await waitPage(page, 'news');
+    assert.equal(await nextArrow(page).getAttribute('aria-disabled'), 'true', 'next clamps on the last page');
+    assert.notEqual(await prevArrow(page).getAttribute('aria-disabled'), 'true');
+    assert.equal(await nextArrow(page).getAttribute('disabled'), null);
+  });
+});
+
+test('arrows: hidden until hover or focus-within, opacity-only reveal, width always reserved', async () => {
+  await withFixture(BAR, 'arrows-reveal', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await page.mouse.move(AWAY.x, AWAY.y);
+    await until(page, "Array.from(document.querySelectorAll('button.top-bar-island-arrow')).length === 2 && Array.from(document.querySelectorAll('button.top-bar-island-arrow')).every((a) => Number(getComputedStyle(a).opacity) === 0)");
+    await settle(page, 400); // pip width transition
+    const restWidth = await capsuleWidth(page);
+    const restRects = await arrowRects(page);
+    assert.equal(restRects.length, 2);
+    for (const rect of restRects) assert.ok(rect.width > 0 && rect.height > 0, 'a hidden arrow still reserves its box: ' + JSON.stringify(rect));
+    const transitions = await page.evaluate(() => Array.from(document.querySelectorAll('button.top-bar-island-arrow')).map((arrow) => { const s = getComputedStyle(arrow); return { property: s.transitionProperty, display: s.display, visibility: s.visibility }; }));
+    for (const t of transitions) {
+      assert.notEqual(t.display, 'none', 'hidden by opacity, not display');
+      assert.notEqual(t.visibility, 'hidden', 'hidden by opacity, not visibility');
+      assert.ok(!/\b(all|width|max-width|margin|padding|flex|left|right)\b/.test(t.property), 'opacity-only reveal: ' + t.property);
+    }
+
+    await pill(page).hover();
+    await until(page, "Array.from(document.querySelectorAll('button.top-bar-island-arrow')).every((a) => Number(getComputedStyle(a).opacity) === 1)");
+    assert.equal(await capsuleWidth(page), restWidth, 'capsule width is identical hovered and not');
+    assert.deepEqual(await arrowRects(page), restRects, 'arrow boxes do not move on reveal');
+    await shot(page, 'pill-arrows-hover');
+
+    await page.mouse.move(AWAY.x, AWAY.y);
+    await until(page, "Array.from(document.querySelectorAll('button.top-bar-island-arrow')).every((a) => Number(getComputedStyle(a).opacity) === 0)");
+    await pill(page).focus(); // :focus-within on the capsule reveals them without a pointer
+    await until(page, "Array.from(document.querySelectorAll('button.top-bar-island-arrow')).every((a) => Number(getComputedStyle(a).opacity) === 1)");
+    assert.equal(await capsuleWidth(page), restWidth, 'width unchanged under focus-within');
+    await page.evaluate(() => document.activeElement.blur());
+    await until(page, "Array.from(document.querySelectorAll('button.top-bar-island-arrow')).every((a) => Number(getComputedStyle(a).opacity) === 0)");
+    await nextArrow(page).focus(); // focusing an arrow itself also reveals the pair
+    assert.deepEqual(await arrowOpacity(page), [1, 1]);
+  });
+});
+
+test('arrows: sit inside the capsule, left and right of the main button, without overlapping it or any bar control', async () => {
+  await withFixture(BAR, 'arrows-geometry', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    const g = await page.evaluate(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+      const capsule = document.querySelector('.top-bar-island-capsule');
+      return {
+        capsule: box(capsule), main: box(document.querySelector('[aria-controls="island-panel"]')),
+        prev: box(document.querySelector('button.top-bar-island-arrow[data-dir="prev"]')),
+        next: box(document.querySelector('button.top-bar-island-arrow[data-dir="next"]')),
+        play: box(document.querySelector('button.top-bar-island-play')),
+        others: Array.from(document.querySelectorAll('button, [role="group"]')).filter((el) => !capsule.contains(el)).map(box).filter((r) => r.width > 0 && r.height > 0),
+        viewport: window.innerWidth
+      };
+    });
+    const eps = 0.5;
+    assert.ok(g.prev.left >= g.capsule.left - eps && g.next.right <= g.capsule.right + eps, 'arrows are inside the capsule');
+    assert.ok(g.prev.right <= g.main.left + eps, 'prev sits left of the main button');
+    assert.ok(g.next.left >= g.main.right - eps, 'next sits right of the main button');
+    assert.ok(g.play.right <= g.prev.left + eps, 'play button leads, before prev');
+    assert.ok(g.prev.width >= 8 && g.prev.height >= 8 && g.next.width >= 8 && g.next.height >= 8, 'arrows have a usable hit box');
+    assert.ok(Math.abs((g.capsule.left + g.capsule.right) / 2 - g.viewport / 2) <= 1.5, 'capsule stays centered');
+    for (const other of g.others) {
+      for (const arrow of [g.prev, g.next]) {
+        const overlap = arrow.left < other.right - eps && arrow.right > other.left + eps && arrow.top < other.bottom - eps && arrow.bottom > other.top + eps;
+        assert.equal(overlap, false, 'arrow overlaps ' + JSON.stringify(other));
+      }
+    }
+    // Hit-testing: the arrow centres are the arrows (not covered by the washes / main button).
+    await pill(page).hover();
+    const hits = await page.evaluate(() => ['prev', 'next'].map((dir) => {
+      const arrow = document.querySelector('button.top-bar-island-arrow[data-dir="' + dir + '"]');
+      const r = arrow.getBoundingClientRect();
+      const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      return hit === arrow || arrow.contains(hit);
+    }));
+    assert.deepEqual(hits, [true, true]);
+  });
+});
+
+test('arrows: clicking next / prev pages the pill and never opens the panel; ends nudge without a write', async () => {
+  await withFixture(BAR, 'arrows-paging', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await pill(page).hover();
+    await nextArrow(page).click();
+    await waitPage(page, 'weather');
+    assert.match(await pillAttr(page, 'aria-label'), /^Weather, 2 of 3: 18 degrees, cloudy\./);
+    assert.equal(await activePip(page), 1);
+    assert.deepEqual(await pageCalls(page), [{ page: 'weather' }]);
+    await until(page, "document.querySelector('.top-bar-island-live')?.textContent.trim() === 'Weather, 2 of 3: 18 degrees, cloudy'");
+    await nextArrow(page).click();
+    await waitPage(page, 'news');
+    assert.equal(await nextArrow(page).getAttribute('aria-disabled'), 'true');
+    // Clamp: no wrap, no write, no new announcement, main button nudges toward the end.
+    const liveBefore = (await page.locator('.top-bar-island-live').textContent()).trim();
+    await nextArrow(page).click({ force: true }); // aria-disabled is not 'enabled' to Playwright
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.nudge === 'end'");
+    await settle(page);
+    assert.equal(await capAttr(page, 'data-page'), 'news');
+    assert.equal((await pageCalls(page)).length, 2, 'a clamped click is not a user step');
+    assert.equal((await page.locator('.top-bar-island-live').textContent()).trim(), liveBefore);
+    await prevArrow(page).click();
+    await waitPage(page, 'weather');
+    await prevArrow(page).click();
+    await waitPage(page, 'media');
+    await prevArrow(page).click({ force: true });
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.nudge === 'start'");
+    assert.equal(await capAttr(page, 'data-page'), 'media');
+    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'news', 'weather', 'media']);
+    assert.equal((await calls(page, 'show_island_panel')).length, 0, 'arrows never open the panel');
+    assert.equal((await calls(page, 'hide_island_panel')).length, 0);
+    assert.equal(await pillAttr(page, 'aria-expanded'), 'false');
+    await shot(page, 'pill-arrows-paged');
+  });
+});
+
+test('arrows: with the panel open a click pages without hide/show and aria-expanded stays', async () => {
+  await withFixture(BAR, 'arrows-open-panel', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await pill(page).click();
+    await until(page, "window.fixture.calls('show_island_panel').length === 1");
+    assert.equal(await pillAttr(page, 'aria-expanded'), 'true');
+    await nextArrow(page).click();
+    await waitPage(page, 'weather');
+    assert.equal((await calls(page, 'show_island_panel')).length, 1, 'no second show');
+    assert.equal((await calls(page, 'hide_island_panel')).length, 0, 'no hide');
+    assert.equal(await pillAttr(page, 'aria-expanded'), 'true');
+  });
+});
+
+test('arrows: the capsule stays within 12rem hovered, during every alert takeover, with hostile long text', async () => {
+  await withFixture(BAR, 'arrows-max-width', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    const limit = await capsuleWidthLimit(page);
+    await publishMedia(page, session({ title: 'T'.repeat(240), artist: 'A'.repeat(120) }));
+    await pill(page).hover();
+    for (const [kind, over] of [['cpu', { cpuPercent: 99, memoryPercent: 10 }], ['both', { cpuPercent: 99, memoryPercent: 99 }]]) {
+      await publishStatus(page, status());
+      await until(page, "!document.querySelector('[aria-controls=\"island-panel\"]')?.hasAttribute('data-alert')");
+      await publishStatus(page, status(over));
+      await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.alert === '" + kind + "'");
+      await settle(page, 220);
+      const width = await capsuleWidth(page);
+      assert.ok(width <= limit + 0.5, kind + ' takeover hovered: ' + width + 'px > ' + limit + 'px');
+      const rects = await arrowRects(page);
+      assert.equal(rects.length, 2, kind + ': both arrows are rendered while hovered in a takeover');
+      const capsule = await page.locator(CAPSULE).boundingBox();
+      for (const rect of rects) assert.ok(rect.left >= capsule.x - 0.5 && rect.right <= capsule.x + capsule.width + 0.5, kind + ': arrow inside capsule ' + JSON.stringify(rect));
+      await takeoverGone(page);
+    }
+    await publishGlance(page, glance({ page: 'weather', weather: { cityName: 'C'.repeat(200), tempC: -12.6, weatherCode: 95, isDay: false, fetchedAtMs: 1 } }));
+    await waitPage(page, 'weather');
+    await settle(page, 220);
+    assert.ok((await capsuleWidth(page)) <= limit + 0.5, 'weather page hovered');
+  });
+});
+
+test('arrows: rendered in full and compact, absent in minimal, and the tier never depends on hover', async () => {
+  await withFixture(BAR, 'arrows-tiers', { contextOptions: { viewport: { width: 1400, height: 120 } } }, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    const sample = () => page.evaluate(() => {
+      const capsule = document.querySelector('.top-bar-island-capsule');
+      return { tier: capsule?.dataset.tier ?? null, crowded: capsule?.hasAttribute('data-crowded') ?? false, arrows: capsule?.querySelectorAll('button.top-bar-island-arrow').length ?? 0, width: capsule?.getBoundingClientRect().width ?? 0 };
+    });
+    const seen = [];
+    for (let width = 1400; width >= 760; width -= 20) {
+      await page.setViewportSize({ width, height: 120 });
+      await page.mouse.move(AWAY.x, AWAY.y);
+      await settle(page, 140);
+      const rest = await sample();
+      const hidden = await page.locator(CAPSULE).evaluate((el) => getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden');
+      let hovered = rest;
+      if (!hidden && (await pill(page).isVisible())) { await pill(page).hover(); await settle(page, 140); hovered = await sample(); }
+      seen.push({ width, rest, hovered, hidden });
+    }
+    for (const row of seen) {
+      if (row.hidden) continue;
+      assert.equal(row.hovered.tier, row.rest.tier, 'tier does not flap on hover at ' + row.width);
+      assert.equal(row.hovered.width, row.rest.width, 'capsule width identical on hover at ' + row.width);
+      if (row.rest.tier === 'minimal') assert.equal(row.rest.arrows, 0, 'minimal renders no arrows at ' + row.width);
+      else assert.equal(row.rest.arrows, 2, row.rest.tier + ' renders both arrows at ' + row.width);
+    }
+    const tiers = new Set(seen.filter((row) => !row.hidden).map((row) => row.rest.tier));
+    assert.ok(tiers.has('full') && tiers.has('compact') && tiers.has('minimal'), 'the sweep hits every tier: ' + JSON.stringify([...tiers]));
+    assert.equal(seen[0].rest.tier, 'full');
+  });
+});
+
+test('arrows: reduced motion starts no transition or animation on them', async () => {
+  await withFixture(BAR, 'arrows-reduced-motion', BAR_VIEWPORT, async ({ page, base }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, base);
+    await pill(page).waitFor();
+    await page.mouse.move(AWAY.x, AWAY.y);
+    const durations = () => page.evaluate(() => Array.from(document.querySelectorAll('button.top-bar-island-arrow')).flatMap((arrow) => [arrow, ...arrow.querySelectorAll('*')].flatMap((node) => getComputedStyle(node).transitionDuration.split(',').map((v) => parseFloat(v)))));
+    const values = await durations();
+    assert.ok(values.length >= 2, 'arrows exist');
+    assert.ok(values.every((v) => !(v > 0.001)), 'no transition duration on arrows: ' + values.join(','));
+    await pill(page).hover();
+    const running = await page.locator(CAPSULE).evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && (a.effect?.getComputedTiming().activeDuration ?? 0) > 0).length);
+    assert.equal(running, 0, 'revealing the arrows is instant');
+    assert.deepEqual(await arrowOpacity(page), [1, 1], 'revealed immediately with no fade');
+  });
+});
+
+test('arrows: forced colors paint a visible system-colour chevron when revealed', async () => {
+  await withFixture(BAR, 'arrows-forced-colors', { contextOptions: { viewport: { width: 1400, height: 120 }, forcedColors: 'active' } }, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await pill(page).hover();
+    await until(page, "Array.from(document.querySelectorAll('button.top-bar-island-arrow')).every((a) => Number(getComputedStyle(a).opacity) === 1)");
+    const probe = (color) => page.evaluate((name) => { const el = document.createElement('i'); el.style.color = name; document.body.append(el); const value = getComputedStyle(el).color; el.remove(); return value; }, color);
+    const allowed = [await probe('ButtonText'), await probe('CanvasText')];
+    const painted = await page.evaluate(() => Array.from(document.querySelectorAll('button.top-bar-island-arrow')).map((arrow) => {
+      const shape = arrow.querySelector('svg path, svg polyline, svg line, svg') ?? arrow;
+      const s = getComputedStyle(shape);
+      const a = getComputedStyle(arrow);
+      return { opacity: Number(a.opacity), stroke: s.stroke, strokeWidth: parseFloat(s.strokeWidth), color: a.color, svg: !!arrow.querySelector('svg'), ariaHidden: arrow.querySelector('svg')?.getAttribute('aria-hidden') };
+    }));
+    assert.equal(painted.length, 2);
+    for (const arrow of painted) {
+      assert.ok(arrow.svg && arrow.ariaHidden === 'true', 'chevron is an aria-hidden svg');
+      assert.equal(arrow.opacity, 1);
+      assert.ok(allowed.includes(arrow.stroke) || allowed.includes(arrow.color), 'system colour stroke ' + arrow.stroke + ' / ' + arrow.color + ' not in ' + allowed.join('|'));
+      assert.ok(arrow.strokeWidth > 0, 'chevron has a stroke');
+    }
+    await shot(page, 'pill-arrows-forced-colors');
+  });
+});
+
+test('arrows: a mouse click keeps focus on the main button, and Enter / Space on a focused arrow step the page', async () => {
+  await withFixture(BAR, 'arrows-focus-keys', BAR_VIEWPORT, async ({ page, base }) => {
+    await open(page, base);
+    await pill(page).waitFor();
+    await pill(page).focus();
+    await pill(page).hover();
+    await nextArrow(page).click();
+    await waitPage(page, 'weather');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-controls')), 'island-panel', 'mousedown is prevented: focus stays on the main button');
+    await prevArrow(page).click();
+    await waitPage(page, 'media');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-controls')), 'island-panel');
+
+    await nextArrow(page).focus();
+    await page.keyboard.press('Enter');
+    await waitPage(page, 'weather');
+    await page.keyboard.press('Space');
+    await waitPage(page, 'news');
+    assert.deepEqual((await pageCalls(page)).map((call) => call.page), ['weather', 'media', 'weather', 'news']);
+    // At the end Enter nudges without a write.
+    const before = (await pageCalls(page)).length;
+    await page.keyboard.press('Enter');
+    await until(page, "document.querySelector('[aria-controls=\"island-panel\"]')?.dataset.nudge === 'end'");
+    assert.equal((await pageCalls(page)).length, before, 'no write at the clamp');
+    assert.equal(await capAttr(page, 'data-page'), 'news');
+    assert.equal((await calls(page, 'show_island_panel')).length, 0);
+  });
+});
