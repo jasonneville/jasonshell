@@ -173,7 +173,7 @@
   {/if}
   <section class="taskbar-strip" aria-label="Taskbar">
     <div class="launcher-strip" aria-label="Pinned Explorer taskbar apps" {@attach trackLauncherStrip}>
-      <MeltActionButton class="quick-launch-button" type="button" ariaLabel="Quick Launch" ariaExpanded={quickLaunch.panelOpen} ariaHaspopup="dialog" onPointerDown={quickLaunch.handlePointerDown} onClick={quickLaunch.handleClick}>Quick Launch</MeltActionButton>
+      <MeltActionButton class="quick-launch-button" type="button" ariaLabel="Quick Launch" ariaExpanded={quickLaunch.panelOpen} ariaHaspopup="dialog" onPointerEnter={quickLaunch.prewarm} onFocus={quickLaunch.prewarm} onPointerDown={quickLaunch.handlePointerDown} onClick={quickLaunch.handleClick}>Quick Launch</MeltActionButton>
       {#if quickLaunch.error}<span class="quick-launch-error" role="alert">{quickLaunch.error}</span>{/if}
     </div>
 

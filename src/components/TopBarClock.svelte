@@ -7,7 +7,12 @@
   } from '../lib/shellPreferences';
   import MeltActionButton from './melt/MeltActionButton.svelte';
 
-  let { open, ontoggle }: { open: boolean; ontoggle: (target: EventTarget | null) => void } = $props();
+  let { open, ontoggle, onwarm }: {
+    open: boolean;
+    ontoggle: (target: EventTarget | null) => void;
+    /** Pointer or focus reached the button: the calendar window may be built ahead of the click. */
+    onwarm?: () => void;
+  } = $props();
 
   let now = $state(new Date());
   let preferences = $state.raw(getInitialShellPreferences());
@@ -36,6 +41,8 @@
     ariaExpanded={open}
     ariaControls="calendar-panel"
     tooltip="Calendar"
+    onPointerEnter={() => onwarm?.()}
+    onFocus={() => onwarm?.()}
     onClick={(event) => ontoggle(event.currentTarget)}
   >
     <strong>{shellTime} {shellDate}</strong>

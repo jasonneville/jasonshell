@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TopBar from '../../src/components/TopBar.svelte';
 import { MATERIAL_SYMBOL_ICON_PATHS } from '../../src/components/icons/materialSymbolIcons';
@@ -793,5 +793,204 @@ describe('tray hover preview events', () => {
     await env.events.emit('tray-panel:hover', { state: 'enter' });
     await env.events.emit('tray-panel:hover', { state: 'leave' });
     await waitFor(() => expect(env.commands()).toContain('hide_tray_panel'), { timeout: 1000 });
+  });
+});
+
+// Menu-open latency (fix #2): hovering or focusing a launcher button warms its lazy window so the click only has to
+// show it. The prewarm never opens anything, is fire-and-forget, and never fires for a panel the bar marks open.
+describe('launcher prewarm on hover and focus', () => {
+  const launchers: Array<[string, string | RegExp, string]> = [
+    ['Sound', 'Open sound controls', 'audio'],
+    ['Calendar', /^Open calendar/, 'calendar'],
+    ['Tray', 'Open notification area icons', 'tray']
+  ];
+  const prewarms = () => env.ipc.argsOf('prewarm_panel' as never).map((args) => {
+    const record = args as { panel?: string; request?: { panel?: string } };
+    return record.panel ?? record.request?.panel;
+  });
+  // A bubbling pointerenter reaches a handler on the button or on its wrapping control alike.
+  const enter = (target: HTMLElement) => target.dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }));
+  const leave = (target: HTMLElement) => target.dispatchEvent(new MouseEvent('pointerleave', { bubbles: true }));
+
+  beforeEach(() => { env.ipc.on('prewarm_panel' as never, (() => undefined) as never); });
+
+  for (const [name, label, panel] of launchers) {
+    it(`${name}: pointer enter warms exactly its own window and opens nothing`, async () => {
+      await mount();
+      env.ipc.on('prewarm_panel' as never, (() => undefined) as never);
+      enter(button(label));
+      await waitFor(() => expect(prewarms()).toEqual([panel]));
+      if (panel !== 'tray') expect(env.commands().filter((command) => command.startsWith('show_'))).toEqual([]);
+      leave(button(label));
+    });
+
+    it(`${name}: keyboard focus warms its window too`, async () => {
+      await mount();
+      env.ipc.on('prewarm_panel' as never, (() => undefined) as never);
+      button(label).focus();
+      await waitFor(() => expect(prewarms()).toEqual([panel]));
+    });
+
+    it(`${name}: enter plus focus while a prewarm is in flight issue one request`, async () => {
+      await mount();
+      let release!: () => void;
+      env.ipc.on('prewarm_panel' as never, (() => new Promise<void>((resolve) => { release = resolve; })) as never);
+      enter(button(label));
+      await waitFor(() => expect(prewarms()).toHaveLength(1));
+      enter(button(label));
+      button(label).focus();
+      await settle(40);
+      expect(prewarms()).toHaveLength(1);
+      release();
+      leave(button(label));
+    });
+
+    it(`${name}: no prewarm while the bar already marks it open`, async () => {
+      await mount();
+      env.ipc.on('prewarm_panel' as never, (() => undefined) as never);
+      await fireEvent.click(button(label));
+      await waitFor(() => expect(button(label).getAttribute('aria-expanded')).toBe('true'));
+      env.ipc.reset();
+      env.ipc.on('prewarm_panel' as never, (() => undefined) as never);
+      enter(button(label));
+      button(label).focus();
+      await settle(60);
+      expect(prewarms()).toEqual([]);
+    });
+
+    it(`${name}: a failing prewarm is swallowed and the click still opens the panel`, async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await mount();
+      env.ipc.on('prewarm_panel' as never, (() => { throw new Error('exiting'); }) as never);
+      enter(button(label));
+      await waitFor(() => expect(prewarms()).toHaveLength(1));
+      await settle(20);
+      expect(errors).not.toHaveBeenCalled();
+      await fireEvent.click(button(label));
+      await waitFor(() => expect(button(label).getAttribute('aria-expanded')).toBe('true'));
+      errors.mockRestore();
+    });
+  }
+
+  it('a launcher that has no lazy window (terminal, quick commands) is never prewarmed', async () => {
+    await mount();
+    env.ipc.on('prewarm_panel' as never, (() => undefined) as never);
+    for (const name of ['Open persistent terminal', 'Open quick commands']) {
+      enter(button(name));
+      button(name).focus();
+    }
+    await settle(60);
+    expect(prewarms()).toEqual([]);
+  });
+});
+
+// Menu-open latency (fix #2, D5): opening a panel must not spend IPC round trips hiding things that are not open.
+describe('sibling hides when a panel opens', () => {
+  const hides = () => env.commands().filter((command) => command.startsWith('hide_'));
+
+  it('opening the calendar with search closed and every sibling closed issues no hide at all', async () => {
+    await mount();
+    await fireEvent.click(button(/^Open calendar/));
+    await waitFor(() => expect(count('show_calendar_panel')).toBe(1));
+    expect(hides()).toEqual([]);
+  });
+
+  it('opening the tray, the terminal or the sound panel with everything closed issues no hide at all', async () => {
+    for (const [label, show] of [
+      ['Open notification area icons', 'show_tray_panel'],
+      ['Open persistent terminal', 'show_terminal_panel'],
+      ['Open sound controls', 'show_audio_panel']
+    ] as const) {
+      await mount({});
+      await fireEvent.click(button(label));
+      await waitFor(() => expect(count(show), label).toBe(1));
+      expect(hides(), label).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it('only the sibling that is open is hidden, before the new panel shows', async () => {
+    await mount();
+    await fireEvent.click(button('Open notification area icons'));
+    await waitFor(() => expect(expanded('Open notification area icons')).toBe('true'));
+    env.ipc.reset();
+    await fireEvent.click(button(/^Open calendar/));
+    await waitFor(() => expect(count('show_calendar_panel')).toBe(1));
+    expect(hides()).toEqual(['hide_tray_panel']);
+    expect(env.commands().indexOf('hide_tray_panel')).toBeLessThan(env.commands().indexOf('show_calendar_panel'));
+    expect(expanded('Open notification area icons')).toBe('false');
+  });
+
+  it('a terminal opened by its hotkey is still hidden when the calendar opens', async () => {
+    await mount();
+    await env.events.emit('terminal:toggle-panel');
+    await waitFor(() => expect(expanded('Open persistent terminal')).toBe('true'));
+    env.ipc.reset();
+    await fireEvent.click(button(/^Open calendar/));
+    await waitFor(() => expect(count('show_calendar_panel')).toBe(1));
+    expect(hides()).toEqual(['hide_terminal_panel']);
+  });
+
+  it('a sibling that closed itself (native closed event) is not hidden again', async () => {
+    await mount();
+    await fireEvent.click(button('Open notification area icons'));
+    await waitFor(() => expect(expanded('Open notification area icons')).toBe('true'));
+    await env.events.emit('tray-panel:closed');
+    await waitFor(() => expect(expanded('Open notification area icons')).toBe('false'));
+    env.ipc.reset();
+    await fireEvent.click(button(/^Open calendar/));
+    await waitFor(() => expect(count('show_calendar_panel')).toBe(1));
+    expect(hides()).toEqual([]);
+  });
+
+  it('regression pin: an open search panel is still closed before a calendar, tray or terminal opens', async () => {
+    await mount();
+    await fireEvent.click(button('Open search'));
+    await waitFor(() => expect(env.commands()).toContain('show_centered_search_panel'));
+    env.ipc.reset();
+    await fireEvent.click(button(/^Open calendar/));
+    await waitFor(() => expect(count('show_calendar_panel')).toBe(1));
+    expect(hides()).toContain('hide_search_panel');
+    expect(env.commands().indexOf('hide_search_panel')).toBeLessThan(env.commands().indexOf('show_calendar_panel'));
+  });
+});
+
+// A show that rejects may still have built or placed the window: the bar clears its flag and sends one best-effort hide.
+describe('a rejected show hides the panel it tried to open', () => {
+  const cases: Array<[string, string | RegExp, string, string]> = [
+    ['tray', 'Open notification area icons', 'show_tray_panel', 'hide_tray_panel'],
+    ['calendar', /^Open calendar/, 'show_calendar_panel', 'hide_calendar_panel'],
+    ['terminal', 'Open persistent terminal', 'show_terminal_panel', 'hide_terminal_panel'],
+    ['audio', 'Open sound controls', 'show_audio_panel', 'hide_audio_panel']
+  ];
+  for (const [panel, label, show, hide] of cases) {
+    it(`${panel}: one hide for that panel, the control stays collapsed`, async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await mount();
+      env.ipc.on(show as never, (() => { throw new Error('no window'); }) as never);
+      await fireEvent.click(button(label));
+      await waitFor(() => expect(count(show)).toBe(1));
+      await waitFor(() => expect(count(hide)).toBe(1));
+      await settle(40);
+      expect(count(hide)).toBe(1);
+      expect(expanded(label)).toBe('false');
+      errors.mockRestore();
+    });
+  }
+
+  it('a failed tray pin after a hover preview also hides the tray once', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await mount();
+    const tray = button('Open notification area icons').closest('.tray-control') as HTMLElement;
+    tray.dispatchEvent(new MouseEvent('pointerenter'));
+    await waitFor(() => expect(count('show_tray_panel')).toBe(1), { timeout: 1000 });
+    env.ipc.reset();
+    env.ipc.on('show_tray_panel', () => { throw new Error('gone'); });
+    await fireEvent.click(button('Open notification area icons'));
+    await waitFor(() => expect(count('show_tray_panel')).toBe(1));
+    await waitFor(() => expect(count('hide_tray_panel')).toBe(1));
+    await settle(40);
+    expect(count('hide_tray_panel')).toBe(1);
+    errors.mockRestore();
   });
 });

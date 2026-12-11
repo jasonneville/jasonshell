@@ -155,7 +155,9 @@ describe('slice 3: audio and tray icons', () => {
     render(AudioPanelSurface);
     await advance(0);
     await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
-    expect(commandsCalled()).not.toContain('subscribe_state'); // a hidden panel costs Rust nothing
+    // Mount does one non-following read (so the first open has data) and releases it: a hidden panel follows nothing.
+    await waitFor(() => expect(commandsCalled().filter((command) => command === 'subscribe_state')).toHaveLength(1));
+    await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
     await events.emit('audio-panel:open');
     const master = (await screen.findByRole('slider', { name: 'Master volume' })) as HTMLInputElement;
     expect(master.value).toBe('40');
@@ -169,19 +171,23 @@ describe('slice 3: audio and tray icons', () => {
     install('audio-panel', { audio: audioState(40) }, { hide_audio_panel: () => undefined } as never);
     render(AudioPanelSurface);
     await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
+    await waitFor(() => expect(server.subscribers('audio')).toEqual([])); // the mount read is released
+    const unsubscribesAtMount = commandsCalled().filter((command) => command === 'unsubscribe_state').length;
     await events.emit('audio-panel:open');
     await screen.findByRole('slider', { name: 'Master volume' });
     server.publish('audio', audioState(55));
     await waitFor(() => expect((screen.getByRole('slider', { name: 'Master volume' }) as HTMLInputElement).value).toBe('55'));
     await events.emit('audio-panel:closed');
     await waitFor(() => expect(server.subscribers('audio')).toEqual([]));
-    expect(commandsCalled().filter((command) => command === 'unsubscribe_state')).toHaveLength(1);
+    expect(commandsCalled().filter((command) => command === 'unsubscribe_state')).toHaveLength(unsubscribesAtMount + 1);
   });
 
   it('slice 3: reopening the audio panel resubscribes and shows the newer state', async () => {
     install('audio-panel', { audio: audioState(40) }, { hide_audio_panel: () => undefined } as never);
     render(AudioPanelSurface);
     await waitFor(() => expect(events.listenerCount('audio-panel:open')).toBe(1));
+    await waitFor(() => expect(server.subscribers('audio')).toEqual([])); // the mount read is released
+    const subscribesAtMount = server.subscribeCalls.length;
     await events.emit('audio-panel:open');
     await screen.findByRole('slider', { name: 'Master volume' });
     await events.emit('audio-panel:closed');
@@ -189,8 +195,8 @@ describe('slice 3: audio and tray icons', () => {
     server.publish('audio', audioState(10));
     await events.emit('audio-panel:open');
     await waitFor(() => expect((screen.getByRole('slider', { name: 'Master volume' }) as HTMLInputElement).value).toBe('10'));
-    expect(server.subscribeCalls).toHaveLength(2);
-    expect(server.subscribeCalls[1].owner).toBeGreaterThan(server.subscribeCalls[0].owner);
+    expect(server.subscribeCalls).toHaveLength(subscribesAtMount + 2);
+    expect(server.subscribeCalls[subscribesAtMount + 1].owner).toBeGreaterThan(server.subscribeCalls[subscribesAtMount].owner);
   });
 
   it('slice 3: an audio error frame keeps the panel usable and shows the unavailable message once the feed reports failure', async () => {

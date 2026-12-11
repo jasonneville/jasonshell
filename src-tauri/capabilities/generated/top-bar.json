@@ -32,6 +32,7 @@
     "allow-open-stack-folder-in-vscode",
     "allow-open-task-view",
     "allow-pin-stack-folder",
+    "allow-prewarm-panel",
     "allow-publish-search-panel",
     "allow-publish-search-panel-selection",
     "allow-relay-shell-event",

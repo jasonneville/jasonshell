@@ -6,6 +6,7 @@
 //! Complements the pure policy tests (`tests/lazy_windows_policy.rs`) and the in-module tests of
 //! `lazy_windows.rs`: these pin the glue's concurrency and lifecycle promises.
 use super::*;
+use crate::ipc::IpcErrorCode;
 use crate::shell_windows::{self, LAZY_SPECS};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tauri::{
@@ -1357,4 +1358,338 @@ fn a_controller_that_keeps_refusing_to_hide_is_retried_at_the_stage_cadence_not_
         .count();
     assert!(attempts >= 1, "it was tried");
     assert!(attempts <= 12, "bounded by the backoff: {attempts}");
+}
+
+// ------------------------------------------------------------------ hover/focus prewarm (menu open latency)
+//
+// A launcher button warms its lazy window with `prepare`, so the click that follows finds a ready window.
+
+/// The four panels a launcher can warm, with the label each one builds.
+const PREWARMABLE: [&str; 4] = [AUDIO, "calendar-panel", "tray-panel", "quick-launch-panel"];
+
+/// `prepare` from a worker thread, the renderer reporting ready once the window is registered.
+fn prepared(handle: &AppHandle<MockRuntime>, label: &'static str) {
+    let preparing = {
+        let handle = handle.clone();
+        std::thread::spawn(move || tauri::async_runtime::block_on(prepare(&handle, label)))
+    };
+    wait_registered(handle, label);
+    report_ready(handle, label);
+    preparing.join().expect("prepare").expect("prepared");
+}
+
+#[test]
+fn prepare_then_open_on_a_ready_window_delivers_at_once_without_the_ready_fallback_wait() {
+    for label in PREWARMABLE {
+        let app = app_with(FALLBACK_MS, 600_000);
+        let handle = app.handle().clone();
+        prepared(&handle, label);
+        let query = shared(&handle).expect("registry").lock().query(label);
+        assert!(query.exists && query.ready, "{label}: built and ready");
+        assert!(!query.visible, "{label}: prepare never opens");
+        assert!(!is_open(&handle, label), "{label}");
+        let started = Instant::now();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let outcome = spawn_open(&handle, label, 9, order.clone());
+        assert_eq!(outcome.join().expect("open").expect("open"), Some(9));
+        assert!(
+            started.elapsed() < Duration::from_millis(FALLBACK_MS / 4),
+            "{label}: delivered without waiting for the ready fallback ({:?})",
+            started.elapsed()
+        );
+        assert_eq!(*order.lock().expect("order"), vec![9]);
+        assert_eq!(created(&handle), 1, "{label}: no second build");
+    }
+}
+
+#[test]
+fn prepare_on_a_building_or_existing_window_never_builds_twice() {
+    let app = app();
+    let handle = app.handle().clone();
+    controls(&handle).close_gate(); // the first build parks, so the others arrive while it is in flight
+    let first = std::thread::spawn({
+        let handle = handle.clone();
+        move || tauri::async_runtime::block_on(prepare(&handle, AUDIO))
+    });
+    wait_until("first build started", || created(&handle) == 1);
+    let second = std::thread::spawn({
+        let handle = handle.clone();
+        move || tauri::async_runtime::block_on(prepare(&handle, AUDIO))
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    controls(&handle).open_gate();
+    wait_registered(&handle, AUDIO);
+    report_ready(&handle, AUDIO);
+    first.join().expect("first").expect("prepared");
+    second.join().expect("second").expect("prepared");
+    // And once it exists, a further prepare is a no-op that resolves at once.
+    let started = Instant::now();
+    tauri::async_runtime::block_on(prepare(&handle, AUDIO)).expect("exists");
+    assert!(started.elapsed() < Duration::from_millis(FALLBACK_MS / 4));
+    assert_eq!(created(&handle), 1);
+}
+
+#[test]
+fn a_prepared_window_that_is_never_opened_is_torn_down_after_the_idle_clock() {
+    for label in PREWARMABLE {
+        let app = app_with_timer(FALLBACK_MS, IDLE_MS, false);
+        let handle = app.handle().clone();
+        prepared(&handle, label);
+        let instance = instance_of(&handle, label);
+        let registry = shared(&handle).expect("registry");
+        assert!(
+            !registry.update(|registry, now| registry.begin_teardown(label, instance, now)),
+            "{label}: not before the idle clock"
+        );
+        std::thread::sleep(Duration::from_millis(IDLE_MS + 20));
+        assert_eq!(
+            registry.lock().idle_due(u64::MAX),
+            vec![(label, instance)],
+            "{label}: a prepared, never opened window is an idle teardown candidate"
+        );
+        assert!(registry.update(|registry, now| registry.begin_teardown(label, instance, now)));
+    }
+}
+
+#[test]
+fn a_repeated_prepare_does_not_restart_the_idle_clock_so_hovering_cannot_pin_memory() {
+    let app = app_with_timer(FALLBACK_MS, IDLE_MS, false);
+    let handle = app.handle().clone();
+    prepared(&handle, AUDIO);
+    let instance = instance_of(&handle, AUDIO);
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 6 / 10));
+    tauri::async_runtime::block_on(prepare(&handle, AUDIO)).expect("hover again");
+    std::thread::sleep(Duration::from_millis(IDLE_MS * 6 / 10));
+    // 1.2 idle periods after the build, 0.6 after the second prepare: still due.
+    let registry = shared(&handle).expect("registry");
+    assert!(
+        registry.update(|registry, now| registry.begin_teardown(AUDIO, instance, now)),
+        "a prepare on an existing window leaves its teardown clock alone"
+    );
+}
+
+#[test]
+fn prepare_is_refused_during_exit_for_every_prewarmable_panel_and_builds_nothing() {
+    let app = app();
+    let handle = app.handle().clone();
+    begin_exit(&handle);
+    for label in PREWARMABLE {
+        assert!(
+            tauri::async_runtime::block_on(prepare(&handle, label)).is_err(),
+            "{label}"
+        );
+        assert!(handle.get_webview_window(label).is_none(), "{label}");
+    }
+    assert_eq!(created(&handle), 0);
+}
+
+#[test]
+fn authorize_prewarm_admits_only_the_decided_caller_panel_pairs() {
+    use crate::shell_windows::{BOTTOM_BAR_LABEL, TOP_BAR_LABEL};
+    let admitted = [
+        (TOP_BAR_LABEL, PrewarmPanel::Audio, "audio-panel"),
+        (TOP_BAR_LABEL, PrewarmPanel::Calendar, "calendar-panel"),
+        (TOP_BAR_LABEL, PrewarmPanel::Tray, "tray-panel"),
+        (
+            BOTTOM_BAR_LABEL,
+            PrewarmPanel::QuickLaunch,
+            "quick-launch-panel",
+        ),
+    ];
+    for (caller, panel, label) in admitted {
+        assert_eq!(authorize_prewarm(caller, panel).expect("admitted"), label);
+    }
+    let callers = [
+        TOP_BAR_LABEL,
+        BOTTOM_BAR_LABEL,
+        "audio-panel",
+        "quick-launch-panel",
+        "search-panel",
+        "settings-panel",
+        "secondary-bar-1",
+        "",
+    ];
+    let panels = [
+        PrewarmPanel::Audio,
+        PrewarmPanel::Calendar,
+        PrewarmPanel::Tray,
+        PrewarmPanel::QuickLaunch,
+    ];
+    for caller in callers {
+        for panel in panels {
+            let allowed = admitted.iter().any(|(c, p, _)| {
+                *c == caller && std::mem::discriminant(p) == std::mem::discriminant(&panel)
+            });
+            let outcome = authorize_prewarm(caller, panel);
+            if allowed {
+                assert!(outcome.is_ok(), "{caller}");
+            } else {
+                assert_eq!(
+                    outcome.expect_err("refused").code,
+                    IpcErrorCode::Unauthorized,
+                    "{caller} may not warm {panel:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unauthorized_prewarm_builds_nothing_and_an_authorized_one_builds_one_hidden_window() {
+    use crate::shell_windows::{BOTTOM_BAR_LABEL, TOP_BAR_LABEL};
+    let app = app();
+    let handle = app.handle().clone();
+    let refused =
+        tauri::async_runtime::block_on(prewarm(&handle, BOTTOM_BAR_LABEL, PrewarmPanel::Audio));
+    assert_eq!(
+        refused.expect_err("refused").code,
+        IpcErrorCode::Unauthorized
+    );
+    let refused =
+        tauri::async_runtime::block_on(prewarm(&handle, TOP_BAR_LABEL, PrewarmPanel::QuickLaunch));
+    assert_eq!(
+        refused.expect_err("refused").code,
+        IpcErrorCode::Unauthorized
+    );
+    assert_eq!(created(&handle), 0, "a refused prewarm builds nothing");
+    assert!(handle.get_webview_window(AUDIO).is_none());
+
+    let warming = std::thread::spawn({
+        let handle = handle.clone();
+        move || tauri::async_runtime::block_on(prewarm(&handle, TOP_BAR_LABEL, PrewarmPanel::Audio))
+    });
+    wait_registered(&handle, AUDIO);
+    report_ready(&handle, AUDIO);
+    warming.join().expect("prewarm").expect("prewarmed");
+    assert_eq!(created(&handle), 1);
+    let query = shared(&handle).expect("registry").lock().query(AUDIO);
+    assert!(
+        query.exists && query.ready && !query.visible,
+        "built, ready, never shown"
+    );
+    // A second hover is idempotent and the click that follows is delivered at once.
+    tauri::async_runtime::block_on(prewarm(&handle, TOP_BAR_LABEL, PrewarmPanel::Audio))
+        .expect("idempotent");
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let started = Instant::now();
+    assert_eq!(
+        spawn_open(&handle, AUDIO, 4, order)
+            .join()
+            .expect("open")
+            .expect("open"),
+        Some(4)
+    );
+    assert!(started.elapsed() < Duration::from_millis(FALLBACK_MS / 4));
+    assert_eq!(created(&handle), 1);
+}
+
+#[test]
+fn prewarm_during_exit_is_refused_and_builds_nothing() {
+    use crate::shell_windows::TOP_BAR_LABEL;
+    let app = app();
+    let handle = app.handle().clone();
+    begin_exit(&handle);
+    assert!(
+        tauri::async_runtime::block_on(prewarm(&handle, TOP_BAR_LABEL, PrewarmPanel::Tray))
+            .is_err()
+    );
+    assert_eq!(created(&handle), 0);
+}
+
+// ------------------------------------------------------------------ open-to-shown trace (menu open latency)
+
+/// A process-wide debug capture of the lazy window module: the open job runs on the UI thread, so a
+/// thread-local subscriber cannot see it.
+fn trace_capture() -> &'static Arc<Mutex<Vec<u8>>> {
+    use std::sync::OnceLock;
+    static CAPTURE: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+    CAPTURE.get_or_init(|| {
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().expect("capture").extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let sink = buffer.clone();
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(
+                "jason_shell::lazy_windows=debug",
+            ))
+            .with_ansi(false)
+            .with_writer(move || Sink(sink.clone()))
+            .try_init()
+            .expect("another global tracing subscriber is installed: the open-to-shown trace cannot be captured");
+        buffer
+    })
+}
+
+fn open_trace_lines(label: &str) -> Vec<String> {
+    String::from_utf8_lossy(&trace_capture().lock().expect("capture"))
+        .lines()
+        .filter(|line| line.contains("lazy window open") && line.contains(label))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn the_open_job_traces_open_to_shown_ms_at_debug_level_and_cold_only_when_it_waited_for_a_build() {
+    // Labels no other test opens, so their lines are this test's.
+    let (created_by_open, prepared_first) = ("process-manager", "speech-history-panel");
+    let _ = trace_capture();
+    let app = app();
+    let handle = app.handle().clone();
+    let order = Arc::new(Mutex::new(Vec::new()));
+
+    // An open that has to create the window is cold.
+    let opener = spawn_open(&handle, created_by_open, 1, order.clone());
+    wait_registered(&handle, created_by_open);
+    report_ready(&handle, created_by_open);
+    opener.join().expect("open").expect("open");
+    wait_until("create path traced", || {
+        !open_trace_lines(created_by_open).is_empty()
+    });
+    let line = open_trace_lines(created_by_open).remove(0);
+    assert!(line.contains("DEBUG"), "debug level only: {line}");
+    assert!(line.contains("open_to_shown_ms="), "{line}");
+    assert!(line.contains("cold=true"), "{line}");
+
+    // A click that arrives while a prewarm is still building the window waited for the build: cold.
+    let preparing = {
+        let handle = handle.clone();
+        std::thread::spawn(move || tauri::async_runtime::block_on(prepare(&handle, prepared_first)))
+    };
+    wait_registered(&handle, prepared_first);
+    let click = spawn_open(&handle, prepared_first, 2, order.clone());
+    std::thread::sleep(Duration::from_millis(50));
+    report_ready(&handle, prepared_first);
+    click.join().expect("open").expect("open");
+    preparing.join().expect("prepare").expect("prepared");
+    wait_until("queued open traced", || {
+        !open_trace_lines(prepared_first).is_empty()
+    });
+    let queued = open_trace_lines(prepared_first).remove(0);
+    assert!(queued.contains("cold=true"), "{queued}");
+    assert!(
+        queued.contains("open_to_shown_ms="),
+        "the wait for the build is part of the measured time: {queued}"
+    );
+
+    // An open on a ready window is warm.
+    spawn_open(&handle, prepared_first, 3, order)
+        .join()
+        .expect("open")
+        .expect("open");
+    wait_until("ready open traced", || {
+        open_trace_lines(prepared_first).len() >= 2
+    });
+    let warm = open_trace_lines(prepared_first).remove(1);
+    assert!(
+        warm.contains("open_to_shown_ms=") && warm.contains("cold=false"),
+        "{warm}"
+    );
 }

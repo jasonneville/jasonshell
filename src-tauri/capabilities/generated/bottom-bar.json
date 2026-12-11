@@ -15,6 +15,7 @@
     "allow-hide-task-window-preview",
     "allow-launch-task-window-instance",
     "allow-migrate-ui-state-if-absent",
+    "allow-prewarm-panel",
     "allow-relay-shell-event",
     "allow-report-shell-surface-runtime-metrics",
     "allow-request-taskbar-windows-refresh",

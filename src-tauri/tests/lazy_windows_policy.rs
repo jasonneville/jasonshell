@@ -1198,3 +1198,75 @@ fn a_destroy_that_cannot_be_requested_reverts_the_teardown() {
     );
     assert_eq!(reg.idle_due(10 + IDLE_TEARDOWN_MS * 2).len(), 1);
 }
+
+// ---------------------------------------------------------------- prewarm (menu open latency, fix #2)
+
+const PREWARMABLE: [&str; 4] = [AUDIO, CALENDAR, TRAY, QUICK_LAUNCH];
+
+#[test]
+fn a_prepared_ready_window_delivers_an_open_at_once_and_leaves_nothing_for_the_fallback() {
+    for label in PREWARMABLE {
+        let mut reg = registry();
+        let instance = boot(&mut reg, label, 0);
+        assert!(!reg.query(label).visible, "{label}: prepare never opens");
+        assert!(matches!(
+            reg.open(label, "now".into(), 5),
+            OpenStep::Deliver { instance: delivered, .. } if delivered == instance
+        ));
+        assert!(
+            reg.fallback_due_open(5 + Config::DEFAULT.ready_fallback_ms * 10)
+                .is_empty(),
+            "{label}: nothing pending, so the ready fallback has nothing to run"
+        );
+    }
+}
+
+#[test]
+fn ensure_on_a_building_or_existing_window_never_starts_a_second_build_and_keeps_the_idle_clock() {
+    for label in PREWARMABLE {
+        let mut reg = registry();
+        let EnsureStep::Create { instance } = reg.ensure(label, 0) else {
+            panic!()
+        };
+        assert_eq!(
+            reg.ensure(label, 1),
+            EnsureStep::InFlight { instance },
+            "{label}: building"
+        );
+        assert!(reg.created(label, instance, 2));
+        assert_eq!(
+            reg.ensure(label, 3),
+            EnsureStep::Exists { instance },
+            "{label}: awaiting ready"
+        );
+        assert!(matches!(
+            reg.ready(label, instance, 4),
+            ReadyStep::Ready { pending: None }
+        ));
+        // A hover long after the build must not push the teardown out: aged from creation (t = 2).
+        assert_eq!(
+            reg.ensure(label, IDLE_TEARDOWN_MS),
+            EnsureStep::Exists { instance }
+        );
+        assert_eq!(
+            reg.idle_due(2 + IDLE_TEARDOWN_MS),
+            vec![(label, instance)],
+            "{label}"
+        );
+        assert!(reg.idle_due(1 + IDLE_TEARDOWN_MS).is_empty());
+    }
+}
+
+#[test]
+fn ensure_during_exit_is_refused_for_every_prewarmable_panel() {
+    let mut reg = registry();
+    reg.begin_exit();
+    for label in PREWARMABLE {
+        assert_eq!(
+            reg.ensure(label, 1),
+            EnsureStep::Refused(Refusal::Exiting),
+            "{label}"
+        );
+        assert!(!reg.query(label).exists);
+    }
+}

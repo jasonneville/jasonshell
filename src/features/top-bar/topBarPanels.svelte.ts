@@ -3,6 +3,7 @@ import { AUDIO_PANEL_CLOSED_EVENT, hideAudioPanel, showAudioPanel } from '../../
 import { CALENDAR_PANEL_CLOSED_EVENT, hideCalendarPanel, showCalendarPanel } from '../../lib/calendarPanel';
 import { COMMAND_PANEL_CLOSED_EVENT, hideCommandPanel, showCommandPanel } from '../../lib/commandPanel';
 import { createLauncherPressGuard, type LauncherPressGuard } from '../../lib/launcherPress';
+import { prewarmPanel } from '../../lib/prewarmPanel';
 import { showProcessManager } from '../../lib/processManager';
 import { showSettingsPanel } from '../../lib/settingsPanel';
 import { showStackPopup, requestStackPopupClose, toggleStackPopup } from '../../lib/stackPopup';
@@ -50,16 +51,15 @@ const LAUNCHER_PANEL_KINDS: Record<string, AnchoredPanelKind | undefined> = {
 type TogglePlan = {
   /** Close the search panel before (true) or after (false) the other closes. */
   searchFirst: boolean;
+  /** Siblings hidden first; only those marked open (every native open goes through this bar, so the flag is reliable). */
   closes: AnchoredPanelKind[];
-  /** Only hide panels that are marked open, instead of always asking native to hide them. */
-  onlyIfOpen: boolean;
 };
 
 const TOGGLE_PLANS: Record<Exclude<AnchoredPanelKind, 'command'>, TogglePlan> = {
-  audio: { searchFirst: false, closes: ['tray', 'command', 'calendar'], onlyIfOpen: true },
-  tray: { searchFirst: true, closes: ['audio', 'command', 'terminal', 'calendar'], onlyIfOpen: false },
-  terminal: { searchFirst: true, closes: ['audio', 'tray', 'command', 'calendar'], onlyIfOpen: false },
-  calendar: { searchFirst: true, closes: ['audio', 'tray', 'command', 'terminal'], onlyIfOpen: false }
+  audio: { searchFirst: false, closes: ['tray', 'command', 'calendar'] },
+  tray: { searchFirst: true, closes: ['audio', 'command', 'terminal', 'calendar'] },
+  terminal: { searchFirst: true, closes: ['audio', 'tray', 'command', 'calendar'] },
+  calendar: { searchFirst: true, closes: ['audio', 'tray', 'command', 'terminal'] }
 };
 
 export type PanelsDeps = {
@@ -125,6 +125,11 @@ export class PanelsController {
   #trayHoverBlocked(): boolean {
     return this.trayOpen || this.audioOpen || this.terminalOpen || this.commandOpen || this.calendarOpen
       || this.#deps.isSearchOpen();
+  }
+
+  /** Hover or focus on a launcher: build its hidden window ahead of the click, unless it is already open. */
+  prewarm(kind: 'audio' | 'calendar' | 'tray') {
+    if (!this.disposed && !this.isOpen(kind)) prewarmPanel(kind);
   }
 
   /** Pointer entered the tray button: preview the panel after a short delay, unless something else is open. */
@@ -298,14 +303,22 @@ export class PanelsController {
     }
     if (!rect) return;
     const plan = TOGGLE_PLANS[kind];
-    if (plan.searchFirst) await this.#deps.closeSearch();
-    const closing = plan.closes.filter((other) => !plan.onlyIfOpen || this.isOpen(other));
-    await Promise.all(closing.map((other) => this.close(other)));
-    if (!plan.searchFirst) await this.#deps.closeSearch();
+    const closeSearchIfOpen = () => (this.#deps.isSearchOpen() ? this.#deps.closeSearch() : undefined);
+    if (plan.searchFirst) await closeSearchIfOpen();
+    await Promise.all(plan.closes.filter((other) => this.isOpen(other)).map((other) => this.close(other)));
+    if (!plan.searchFirst) await closeSearchIfOpen();
     this.#setOpen(kind, true);
     await PANELS[kind].show({ anchorLeft: rect.left, anchorWidth: rect.width }).catch((error) => {
       this.#setOpen(kind, false);
       console.error(`Failed to show ${PANELS[kind].label} panel`, error);
+      this.#hideAfterFailedShow(kind);
+    });
+  }
+
+  /** Sibling hides skip closed panels, so a show that failed (or timed out) may still land late: hide it, best effort. */
+  #hideAfterFailedShow(kind: AnchoredPanelKind) {
+    void PANELS[kind].hide().catch((error) => {
+      console.error(`Failed to hide ${PANELS[kind].label} panel`, error);
     });
   }
 
@@ -316,6 +329,7 @@ export class PanelsController {
     await showTrayPanel({ anchorLeft: rect.left, anchorWidth: rect.width }).catch((error) => {
       this.#setOpen('tray', false);
       console.error('Failed to focus tray panel', error);
+      this.#hideAfterFailedShow('tray');
     });
   }
 

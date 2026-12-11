@@ -29,7 +29,7 @@ pub const IDLE_TEARDOWN_MS: Millis = 600_000;
 #[allow(dead_code)]
 pub const EAGER_LABELS: &[&str] = &["top-bar", "bottom-bar", "search-panel"];
 
-/// Created on first use through the registry. Nothing is built ahead of use: there is no prewarm.
+/// Created on first use through the registry. Nothing is built at startup; only the audio, calendar, tray and quick-launch panels are warmed, on launcher hover or focus (`prewarm_panel` -> `prepare`), and the idle teardown is unchanged.
 pub const LAZY_LABELS: &[&str] = &[
     "task-preview",
     "stack-popup",
