@@ -160,6 +160,17 @@ fn shared<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<Shared<R>>> {
         .map(|state| state.0.clone())
 }
 
+/// A show of `label` right now is the click of the press whose blur just dismissed it (`Reason::FocusLoss`
+/// less than `policy::REOPEN_REFUSAL_MS` ago): the caller shows nothing. False when the module is not installed.
+pub(crate) fn refuse_show<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
+    let Some(shared) = shared(app) else {
+        return false;
+    };
+    let now = shared.now();
+    let refused = shared.lock().machine.refuse_show(label, now);
+    refused
+}
+
 /// Registers the module. Called once from setup. The timer thread starts with the first closing.
 pub(crate) fn install<R: Runtime>(app: &AppHandle<R>, config: Config) {
     let installed = app.manage(SurfaceHide::<R>(Arc::new(Shared {

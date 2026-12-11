@@ -15,11 +15,15 @@
     type MicControlModel
   } from '../features/top-bar/micControlState';
   import {
+    SPEECH_HISTORY_PANEL_CLOSED_EVENT,
     captureSpeechPasteTarget,
+    hideSpeechHistoryPanel,
     showSpeechHistoryPanel,
     startSpeechCapture,
     stopSpeechCapture
   } from '../lib/speech';
+  import { listenHere, subscribeAll } from '../ipc/subscriptions';
+  import { createLauncherPressGuard } from '../lib/launcherPress';
   import MeltActionButton from './melt/MeltActionButton.svelte';
   import { stateFeed } from '../lib/stateFeed.svelte';
 
@@ -60,11 +64,16 @@
       micModel = reduceSpeechEvent(micModel, event);
     });
     const release = statusFeed.start();
+    // Registered at mount: native reports every dismissal (blur, Escape, toggle) through this event.
+    const stopHistoryClosed = subscribeAll([
+      () => listenHere(SPEECH_HISTORY_PANEL_CLOSED_EVENT, () => { historyOpen = false; launcherPress.markClosed(); })
+    ]);
     return () => {
       disposed = true;
       pendingStopNonce = null;
       stop();
       release();
+      stopHistoryClosed();
     };
   });
 
@@ -118,6 +127,42 @@
     }
   }
 
+  // The history flyout opens from the context menu gesture. A right-button press on the open control blurs the flyout
+  // and native hides it before the `contextmenu` event arrives: close at once and swallow that event (DISMISS-04).
+  let historyOpen = false;
+  const launcherPress = createLauncherPressGuard({
+    button: 2,
+    isOpen: () => historyOpen,
+    close: closeSpeechHistory,
+    now: () => performance.now()
+  });
+
+  function closeSpeechHistory() {
+    historyOpen = false;
+    void hideSpeechHistoryPanel().catch(() => undefined);
+  }
+
+  function toggleSpeechHistory(anchor: HTMLElement) {
+    pasteTargetCapture = null;
+    if (historyOpen) {
+      closeSpeechHistory();
+      return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    historyOpen = true;
+    void showSpeechHistoryPanel({
+      anchorLeft: rect.left,
+      anchorWidth: rect.width
+    }).catch(() => {
+      historyOpen = false;
+    });
+  }
+
+  function handleMicPointerDown(event: PointerEvent) {
+    launcherPress.pointerdown(event);
+    capturePasteTargetBeforeMicFocus(event);
+  }
+
   function capturePasteTargetBeforeMicFocus(event: PointerEvent) {
     if (event.button === 0 && event.isPrimary && (micModel.state === 'idle' || (micModel.state === 'error' && micModel.nonce === null))) {
       pasteTargetCapture = captureSpeechPasteTarget();
@@ -128,22 +173,15 @@
     pasteTargetCapture = null;
     event.preventDefault();
     event.stopPropagation();
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    void showSpeechHistoryPanel({
-      anchorLeft: rect.left,
-      anchorWidth: rect.width
-    });
+    if (launcherPress.consumeClick(event)) return;
+    toggleSpeechHistory(event.currentTarget as HTMLElement);
   }
 
   function handleSpeechHistoryKeydown(event: KeyboardEvent) {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault();
       event.stopPropagation();
-      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      void showSpeechHistoryPanel({
-        anchorLeft: rect.left,
-        anchorWidth: rect.width
-      });
+      toggleSpeechHistory(event.currentTarget as HTMLElement);
     }
   }
 </script>
@@ -160,7 +198,8 @@
     disabled={micPresentation.disabled || (micModel.state === 'error' && micModel.nonce !== null)}
     tooltip={micLabel}
     onClick={() => { void toggleSpeech(); }}
-    onPointerDown={capturePasteTargetBeforeMicFocus}
+    onPointerDown={handleMicPointerDown}
+    onPointerUp={launcherPress.pointerup}
     onContextMenu={openSpeechHistory}
     onKeyDown={handleSpeechHistoryKeydown}
   >

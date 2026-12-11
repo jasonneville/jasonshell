@@ -13,6 +13,7 @@
   import { parseIslandMetrics } from '../features/island/island';
   import { PANEL_DEFAULT_HEIGHT, PANEL_DEFAULT_WIDTH, panelLayout, radarPlacement, type PanelSize } from '../features/island/panelLayout';
   import { hideIslandPanel } from '../lib/islandPanel';
+  import { handlePanelEscape } from '../lib/panelEscape';
   import { listenPanelGeometryPlaced } from '../lib/panelGeometryIpc';
   import { MovablePanelChrome, MovablePanelController, PanelGrabDots } from '../ui/movablePanel';
     import { PANEL_WAVEFORM_BARS, createLevelShaper, parseAudioPeak, pushLevel } from '../features/island/waveform';
@@ -408,7 +409,7 @@
         managerOpen = false;
         return;
       }
-      void hideIslandPanel().catch((error) => console.error('Island panel: hide failed', error));
+      handlePanelEscape(event, () => hideIslandPanel().catch((error) => console.error('Island panel: hide failed', error)));
       return;
     }
     if (managerOpen || pickerOpen || isEditableTarget(event.target)) return;

@@ -12,6 +12,7 @@
   } from '../features/top-bar/topBarUxState';
   import { formatShellTime, getInitialShellPreferences, type ShellPreferences } from '../lib/shellPreferences';
   import { hideCalendarPanel } from '../lib/calendarPanel';
+  import { handlePanelEscape } from '../lib/panelEscape';
   import { Button, IconButton, panelEnter, panelExit } from '../ui';
 
   const CLOCK_INTERVAL_MS = 1_000;
@@ -86,10 +87,7 @@
   }
 
   function handleCalendarKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      void hideCalendarPanel();
-    }
+    handlePanelEscape(event, hideCalendarPanel);
   }
 
   onMount(() => {

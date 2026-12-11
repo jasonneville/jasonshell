@@ -665,3 +665,94 @@ fn snipping_settle_commits_a_pending_closing_without_waiting() {
 fn settle_for_snipping(app: &tauri::App<MockRuntime>) {
     super::settle(app.handle(), Reason::SnippingCapture);
 }
+
+// ------------------------------------------------------------- reopen refusal (fix #3, DISMISS-01 backstop)
+//
+// Required glue API in `surface_hide/mod.rs`:
+//   `pub(crate) fn refuse_show<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool`
+// true when the label's last `Reason::FocusLoss` dismissal (recorded by `request_hide`, through the policy's
+// `Machine::refuse_show`) was less than `policy::REOPEN_REFUSAL_MS` (300) ago. The show commands of the seven
+// transient flyouts call it first and, when it is true, show nothing and re-emit their closed event.
+
+#[test]
+fn a_focus_loss_dismissal_refuses_a_show_for_300ms_then_allows_it_again() {
+    let app = app();
+    let _window = shown(&app, AUDIO);
+    let ledger = record_events(&app);
+    assert!(!refuse_show(app.handle(), AUDIO), "nothing dismissed yet");
+    request_hide(
+        app.handle(),
+        AUDIO,
+        Reason::FocusLoss,
+        dismissed(&ledger, "a"),
+        tail(&ledger, "a"),
+    );
+    assert!(refuse_show(app.handle(), AUDIO), "the click that follows the blur is refused");
+    settle(policy::REOPEN_REFUSAL_MS + 80);
+    assert!(!refuse_show(app.handle(), AUDIO), "a deliberate later open is allowed");
+}
+
+#[test]
+fn the_refusal_is_per_label() {
+    let app = app();
+    let _window = shown(&app, AUDIO);
+    let ledger = record_events(&app);
+    request_hide(
+        app.handle(),
+        AUDIO,
+        Reason::FocusLoss,
+        dismissed(&ledger, "a"),
+        tail(&ledger, "a"),
+    );
+    assert!(refuse_show(app.handle(), AUDIO));
+    assert!(!refuse_show(app.handle(), "calendar-panel"));
+    assert!(!refuse_show(app.handle(), SETTINGS));
+}
+
+#[test]
+fn only_a_focus_loss_dismissal_refuses_a_show() {
+    for reason in [
+        Reason::Escape,
+        Reason::CloseButton,
+        Reason::ToggleOff,
+        Reason::Activation,
+        Reason::SynchronousContract,
+    ] {
+        let app = app();
+        let _window = shown(&app, AUDIO);
+        let ledger = record_events(&app);
+        request_hide(
+            app.handle(),
+            AUDIO,
+            reason,
+            dismissed(&ledger, "a"),
+            tail(&ledger, "a"),
+        );
+        assert!(
+            !refuse_show(app.handle(), AUDIO),
+            "{reason:?} must never refuse a reopen"
+        );
+    }
+}
+
+#[test]
+fn a_harness_without_the_module_never_refuses() {
+    let app = mock_builder()
+        .build(mock_context(noop_assets()))
+        .expect("mock app");
+    assert!(!refuse_show(app.handle(), AUDIO));
+}
+
+#[test]
+fn a_blur_request_for_a_window_that_does_not_exist_never_arms_the_refusal() {
+    let app = app();
+    let ledger = record_events(&app);
+    request_hide(
+        app.handle(),
+        AUDIO,
+        Reason::FocusLoss,
+        dismissed(&ledger, "a"),
+        tail(&ledger, "a"),
+    );
+    assert!(!refuse_show(app.handle(), AUDIO));
+}

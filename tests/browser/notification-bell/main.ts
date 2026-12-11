@@ -1,6 +1,7 @@
 import '../../../src/app.css';
 import { mount } from 'svelte';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { emit } from '@tauri-apps/api/event';
 import TopBar from '../../../src/components/TopBar.svelte';
 import { defaultShellSettings } from '../../../src/lib/settings';
 import { uiState } from '../../../src/lib/uiState';
@@ -53,7 +54,9 @@ host.fixture = {
   ledger,
   calls: (command: string) => ledger.filter((entry) => entry.command === command),
   publish: (unreadCount: number, doNotDisturb = false) => feed.publish('notification-center', frame(unreadCount, doNotDisturb)),
-  subscribers: () => feed.subscribers('notification-center').length
+  subscribers: () => feed.subscribers('notification-center').length,
+  // Native announces a flyout closed (blur dismissal) to this window: the launcher-press race journey.
+  emitNative: (event: string) => emit(event)
 };
 
 mount(TopBar, { target: document.querySelector<HTMLElement>('#surface')! });

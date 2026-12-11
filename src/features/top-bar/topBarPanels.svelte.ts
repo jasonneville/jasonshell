@@ -2,6 +2,7 @@ import { EVENTS } from '../../ipc/events.js';
 import { AUDIO_PANEL_CLOSED_EVENT, hideAudioPanel, showAudioPanel } from '../../lib/audio';
 import { CALENDAR_PANEL_CLOSED_EVENT, hideCalendarPanel, showCalendarPanel } from '../../lib/calendarPanel';
 import { COMMAND_PANEL_CLOSED_EVENT, hideCommandPanel, showCommandPanel } from '../../lib/commandPanel';
+import { createLauncherPressGuard, type LauncherPressGuard } from '../../lib/launcherPress';
 import { showProcessManager } from '../../lib/processManager';
 import { showSettingsPanel } from '../../lib/settingsPanel';
 import { showStackPopup, requestStackPopupClose, toggleStackPopup } from '../../lib/stackPopup';
@@ -35,6 +36,14 @@ const PANELS: Record<AnchoredPanelKind, PanelDescriptor> = {
   terminal: { label: 'terminal', closedEvent: TERMINAL_PANEL_CLOSED_EVENT, show: showTerminalPanel, hide: hideTerminalPanel },
   command: { label: 'command', closedEvent: COMMAND_PANEL_CLOSED_EVENT, show: showCommandPanel, hide: hideCommandPanel },
   calendar: { label: 'calendar', closedEvent: CALENDAR_PANEL_CLOSED_EVENT, show: showCalendarPanel, hide: hideCalendarPanel }
+};
+
+/** `aria-controls` of the launchers whose panel a blur dismisses (matched from the window pointerdown). */
+const LAUNCHER_PANEL_KINDS: Record<string, AnchoredPanelKind | undefined> = {
+  'audio-panel': 'audio',
+  'tray-panel': 'tray',
+  'command-panel': 'command',
+  'calendar-panel': 'calendar'
 };
 
 /** What a toggle closes before it opens its own panel, and in which order. */
@@ -83,6 +92,10 @@ export class PanelsController {
   #commandRevision = 0;
   #processPress: { dragStarted: () => boolean; target: EventTarget | null; timer: ReturnType<typeof setTimeout> } | undefined;
   #transitions: Promise<void> = Promise.resolve();
+  readonly #launcherGuards = new Map<AnchoredPanelKind, LauncherPressGuard>();
+  #launcherClickCleanup: (() => void) | undefined;
+  /** The tray last closed out of a hover preview (the native closed event arrives after the mode reset). */
+  #trayHoverClosed = false;
   readonly #deps: PanelsDeps;
 
   constructor(deps: PanelsDeps) {
@@ -96,6 +109,7 @@ export class PanelsController {
   #setOpen(kind: AnchoredPanelKind, open: boolean) {
     this[`${kind}Open`] = open;
     if (kind !== 'tray') return;
+    this.#trayHoverClosed = open ? false : this.#trayHoverClosed || this.trayMode === 'hover';
     // Every close path resets the hover state; an explicit open is a pinned one.
     this.#clearTrayTimers();
     this.trayMode = open ? 'pinned' : 'closed';
@@ -132,6 +146,7 @@ export class PanelsController {
     if (!rect) return;
     this.trayOpen = true;
     this.trayMode = 'hover';
+    this.#trayHoverClosed = false;
     await showTrayPanel({ anchorLeft: rect.left, anchorWidth: rect.width, activate: false }).catch((error) => {
       if (this.trayMode === 'hover') {
         this.trayOpen = false;
@@ -180,7 +195,63 @@ export class PanelsController {
   /** Native close notification: the panel closed itself. */
   markClosed(kind: AnchoredPanelKind) {
     if (kind === 'command') ++this.#commandRevision;
+    // A hover-preview auto-close (read before #setOpen resets the mode) must not arm the press swallow.
+    const hoverClose = kind === 'tray' && (this.trayMode === 'hover' || this.#trayHoverClosed);
     this.#setOpen(kind, false);
+    if (kind === 'tray') this.#trayHoverClosed = false;
+    if (!hoverClose) this.#launcherGuard(kind)?.markClosed();
+  }
+
+  /** The press guard of a blur-dismissed launcher (terminal is persistent and has none). */
+  #launcherGuard(kind: AnchoredPanelKind): LauncherPressGuard | undefined {
+    if (kind === 'terminal') return undefined;
+    let guard = this.#launcherGuards.get(kind);
+    if (!guard) {
+      guard = createLauncherPressGuard({
+        // A hover preview is not "open" for a press: the click pins it.
+        isOpen: () => this.isOpen(kind) && !(kind === 'tray' && this.trayMode === 'hover'),
+        close: () => {
+          if (kind === 'audio' || kind === 'command') void this.queueTransition(() => this.close(kind));
+          else void this.close(kind);
+        },
+        now: () => performance.now()
+      });
+      this.#launcherGuards.set(kind, guard);
+    }
+    return guard;
+  }
+
+  /**
+   * A press on the launcher of an open panel (or one that closed <300 ms ago) closes it on pointerdown and swallows
+   * the pointer click that follows, so the blur dismissal cannot be undone by the click reopening the panel.
+   */
+  #handleLauncherPress(event: MouseEvent, target: Node | null) {
+    this.#launcherClickCleanup?.();
+    this.#launcherClickCleanup = undefined;
+    const launcher = target instanceof Element ? target.closest('[aria-controls]') : null;
+    const kind = launcher ? LAUNCHER_PANEL_KINDS[launcher.getAttribute('aria-controls') ?? ''] : undefined;
+    const guard = kind ? this.#launcherGuard(kind) : undefined;
+    if (!launcher || !guard) return;
+    guard.pointerdown(event as PointerEvent);
+    const swallow = (click: MouseEvent) => {
+      if (!(click.target instanceof Node) || !launcher.contains(click.target)) return;
+      cleanup();
+      if (!guard.consumeClick(click)) return;
+      click.stopImmediatePropagation();
+      click.preventDefault();
+    };
+    // The swallow window runs from the release, so a long hold still swallows its click.
+    const released = (up: PointerEvent) => guard.pointerup(up);
+    const cleanup = () => {
+      window.removeEventListener('click', swallow, true);
+      window.removeEventListener('pointerup', released, true);
+      window.removeEventListener('pointercancel', cleanup, true);
+      if (this.#launcherClickCleanup === cleanup) this.#launcherClickCleanup = undefined;
+    };
+    window.addEventListener('click', swallow, true);
+    window.addEventListener('pointerup', released, true);
+    window.addEventListener('pointercancel', cleanup, true);
+    this.#launcherClickCleanup = cleanup;
   }
 
   closedEvent(kind: AnchoredPanelKind): string {
@@ -468,6 +539,7 @@ export class PanelsController {
     const target = event.target instanceof Node ? event.target : null;
     // Snipping captures deliberately open shell surfaces; it must not dismiss them.
     if (target instanceof Element && target.closest('.snip-button')) return;
+    this.#handleLauncherPress(event, target);
     const stackBrowserTarget = target instanceof Element && target.closest('.stack-browser-button');
     if (!this.#deps.isPinTarget(target) && !stackBrowserTarget && this.stackBrowserOpen) {
       void requestStackPopupClose().catch((error) => {
@@ -491,6 +563,7 @@ export class PanelsController {
   hideAllNative() {
     this.#clearTrayTimers();
     this.cancelProcessManagerPress();
+    this.#launcherClickCleanup?.();
     for (const kind of ['audio', 'tray', 'terminal', 'command'] as const) {
       void PANELS[kind].hide().catch(() => undefined);
     }
