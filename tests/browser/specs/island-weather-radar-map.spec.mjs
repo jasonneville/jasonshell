@@ -339,3 +339,18 @@ test('webgl off: no GPU context reads "Radar unavailable" inside the card, the f
     assert.equal(await page.getByTestId('weather-error').count(), 0);
   });
 });
+
+test('network cost: while the radar was never played only the newest frame requests rv tiles; Play then requests the other frames', async () => {
+  await withFixture(PANEL, 'map-paused-tiles', viewport(1400, 1000), async ({ page, base }) => {
+    await ready(page, base);
+    await pollUntil(() => radarTiles(page), (tiles) => tiles.length > 0, { message: 'newest-frame radar tiles' });
+    await settle(page, 2500);
+    const NEWEST = 'a1b2c3d4e5f60005'; // fixture frames a1b2c3d4e5f6000{0..5}, oldest first
+    const perFrame = {};
+    for (const tile of await radarTiles(page)) perFrame[tile.id] = (perFrame[tile.id] ?? 0) + 1;
+    assert.deepEqual(Object.keys(perFrame), [NEWEST], `only the newest frame is requested before Play: ${JSON.stringify(perFrame)}`);
+    await button(page, /^Play radar loop/).click();
+    const ids = await pollUntil(async () => [...new Set((await radarTiles(page)).map((tile) => tile.id))], (found) => found.length > 1, { timeout: 15000, message: 'other frames requested after Play' });
+    assert.ok(ids.includes(NEWEST) && ids.length > 1, `Play loads the older frames: ${ids}`);
+  });
+});

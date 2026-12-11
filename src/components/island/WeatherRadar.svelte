@@ -9,10 +9,11 @@
   import { userClock } from './weatherView';
 
   // Radar map of the Weather tab: a MapLibre vector base map (OpenFreeMap, greyscale, labels in the user's language) under
-  // the RainViewer precipitation frames of the last hour, with the city marker, the frame time and Play / Pause (it loops
-  // unless the user prefers reduced motion). The map pans by dragging or with the arrow keys and zooms (4 .. 11) with the
-  // wheel, the buttons or + / -; Recenter (or 0 / Home) returns to the city at zoom 7, as does a city change. The map is
-  // built while the panel is open and this card is shown, and destroyed when either ends (a reopen builds a fresh one).
+  // the RainViewer precipitation frames of the last hour, with the city marker, the frame time and Play / Pause (paused
+  // on the newest frame until the user presses Play; only that frame's tiles load before the first Play, and a panel
+  // close resets it). The map pans by dragging or with the arrow keys and zooms (4 .. 11) with the wheel, the buttons
+  // or + / -; Recenter (or 0 / Home) returns to the city at zoom 7, as does a city change. The map is built while the
+  // panel is open and this card is shown, and destroyed when either ends (a reopen builds a fresh one).
   // Rust lists the frames (RadarController) and proxies every tile; nothing is requested while the panel is closed.
   interface Props {
     controller: RadarController;
@@ -48,8 +49,12 @@
   const frames = $derived(controller.frames);
   /** The shown frame: the newest until the loop (or nothing) moves it; a new list starts again at the newest. */
   let frameIndex = $derived(Math.max(0, frames.length - 1));
-  let userPlaying = $state<boolean | null>(null);
-  const playing = $derived(open && frames.length > 1 && (userPlaying ?? !reducedMotion()));
+  /** The loop is paused until the user presses Play (not persisted; a remount starts paused again). */
+  let userPlaying = $state(false);
+  /** Set by the first Play: until then only the newest frame's tiles are loaded by the map. */
+  let started = $state(false);
+  const playing = $derived(open && frames.length > 1 && userPlaying);
+  const mapFrames = $derived(started ? frames : frames.slice(-1));
   const frame = $derived(frames[Math.min(frameIndex, frames.length - 1)] ?? null);
   const time = $derived(frame ? userClock(frame.time * 1000) : '');
 
@@ -76,6 +81,9 @@
       clearInterval(refresh);
       // A reopen tries the map again (a lost GPU context may be back).
       mapFailed = false;
+      // The card stays mounted while the panel is closed: a reopen is paused (newest frame only) again.
+      userPlaying = false;
+      started = false;
     };
   });
 
@@ -128,11 +136,11 @@
   });
 
   $effect(() => {
-    handle?.setFrames(frames);
+    handle?.setFrames(mapFrames);
   });
 
   $effect(() => {
-    handle?.showFrame(Math.min(frameIndex, frames.length - 1));
+    handle?.showFrame(started ? Math.min(frameIndex, frames.length - 1) : mapFrames.length - 1);
   });
 
   // The loop: one frame every 600 ms, holding the newest a little longer.
@@ -146,6 +154,7 @@
   });
 
   function toggle() {
+    if (!playing) started = true;
     userPlaying = !playing;
   }
 
