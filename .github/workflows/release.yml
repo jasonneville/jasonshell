@@ -147,7 +147,7 @@ jobs:
             if ($thumbprint -match '^[0-9A-Fa-f]{40}$') { Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -Force -ErrorAction SilentlyContinue }
           }
           Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'jasonshell-signing.pfx') -Force -ErrorAction SilentlyContinue
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-artifacts
           path: |
